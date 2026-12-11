@@ -250,6 +250,13 @@ pub(crate) struct Extra {
     /// or deferred: they may still add conjuncts. Each is counted from when its struct
     /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
     pub comps_active: u32,
+    /// The field set was iterated over while still being evaluated (Go's
+    /// `frozen&fieldSetKnown`): where, and the fields its comprehensions declared then
+    /// (Go's pending arcs), the only ones that may still be added.
+    pub frozen: Option<(Pos, Vec<Label>)>,
+    /// Comprehensions (by body) that last waited on another vertex still being evaluated,
+    /// with the fields they declare: Go's pending arcs whose parent task is blocked.
+    pub blocked: Vec<(ExprId, VertexId, Vec<Label>)>,
     pub patterns: Vec<Pattern>,
     pub allowed: Vec<Allowed>,
     /// Constraints that are not yet satisfied by a concrete value (bounds, validators).

@@ -24,6 +24,16 @@ impl Probe {
     }
 }
 
+/// A vertex whose waiting comprehensions are forced: Go's `unblockTasks` first lets a wait
+/// on an arc no task declared find it absent, then freezes a field set iterated over.
+#[derive(Debug, Clone)]
+pub(crate) struct Unblock {
+    pub(crate) v: VertexId,
+    pub(crate) freeze: bool,
+    /// The fields the waiting comprehensions declare (Go's pending arcs, `pushDownDeps`).
+    pub(crate) declared: Vec<Label>,
+}
+
 /// The fields a comprehension body may yield into, by label path.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Yields {
@@ -113,6 +123,89 @@ impl Engine {
         }
     }
 
+    /// Go's `unblockTasks` for the comprehensions of `ctx` that wait with nothing left to
+    /// run: those waiting on an arc that no comprehension declares find it absent, then the
+    /// rest run with what they iterate over frozen. Whether that made progress.
+    pub(crate) fn unblock(&mut self, ctx: &mut NodeCtx) -> bool {
+        if !ctx
+            .pending
+            .iter()
+            .any(|p| matches!(p.0, Pending::Comp { .. }))
+        {
+            return false;
+        }
+        let before = ctx.progress;
+        for freeze in [false, true] {
+            let (comps, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut ctx.pending)
+                .into_iter()
+                .partition(|p| matches!(p.0, Pending::Comp { .. }));
+            ctx.pending = rest;
+            let labels: Vec<Vec<Label>> = (comps.iter())
+                .map(|(p, ..)| match p {
+                    Pending::Comp { comp, .. } => self
+                        .yields(comp.body)
+                        .fields
+                        .into_iter()
+                        .map(|f| f.0)
+                        .collect(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            // Go first lets the waits on arcs no task declares find them absent; a task
+            // waiting on a pending arc of another runs only once conditions are frozen, in
+            // order: one that ran is done, so its fields are no longer pending arcs, and one
+            // meeting a pending arc fails the node (`cyclic reference to field`).
+            let mut waiting = vec![true; comps.len()];
+            for (k, (p, ..)) in comps.into_iter().enumerate() {
+                let declared: Vec<Label> = (0..labels.len())
+                    .filter(|&j| j != k && waiting[j])
+                    .flat_map(|j| labels[j].iter().copied())
+                    .collect();
+                let outer = self.unblocking.replace(Unblock {
+                    v: ctx.v,
+                    freeze,
+                    declared,
+                });
+                let hits = self.pending_hits.get();
+                let n = ctx.pending.len();
+                self.run_pending(ctx, p);
+                self.unblocking = outer;
+                let deferred = ctx.pending.len() > n;
+                if deferred && self.pending_hits.get() != hits {
+                    if freeze && let Some((_, b, _)) = ctx.pending.pop() {
+                        self.comp_done(ctx.v);
+                        self.add_err(ctx.v, b);
+                        ctx.progress += 1;
+                        waiting[k] = false;
+                    }
+                } else {
+                    waiting[k] = deferred;
+                }
+            }
+            self.drain(ctx);
+        }
+        ctx.progress != before
+    }
+
+    /// Whether arc `label` of `p`, not there, is known to be absent: no waiting
+    /// comprehension declares it (see [`Engine::unblock`]).
+    pub(crate) fn absent_now(&self, p: VertexId, label: Label) -> bool {
+        self.unblocking
+            .as_ref()
+            .is_some_and(|u| u.v == p && !u.declared.contains(&label))
+    }
+
+    /// Whether arc `label` of `p` is one a comprehension still waiting declares, while
+    /// another one is forced: a pending arc whose parent task is blocked.
+    pub(crate) fn declared_now(&self, p: VertexId, label: Label) -> bool {
+        let hit =
+            (self.unblocking.as_ref()).is_some_and(|u| u.v == p && u.declared.contains(&label));
+        if hit {
+            self.pending_hits.set(self.pending_hits.get() + 1);
+        }
+        hit
+    }
+
     /// A comprehension task of `v` completed, failed or was dropped (see
     /// `Extra::comps_active`).
     pub(crate) fn comp_done(&mut self, v: VertexId) {
@@ -183,9 +276,13 @@ impl Engine {
         let w = self.resolve(src, env).ok()??;
         let w = self.store.deref(w);
         let x = self.store.v(w);
+        let frozen = self
+            .unblocking
+            .as_ref()
+            .is_some_and(|u| u.freeze && u.v == w);
         (x.status == Status::Expanding
             && x.err.is_none()
-            && x.extra.as_ref().is_some_and(|e| e.fields_known))
+            && (frozen || x.extra.as_ref().is_some_and(|e| e.fields_known)))
         .then_some(w)
     }
 
@@ -230,7 +327,36 @@ impl Engine {
         env: EnvId,
         close: CloseCtx,
     ) {
-        match self.yield_envs(comp, env) {
+        self.wait_target.set(None);
+        let r = self.yield_envs(comp, env);
+        // Go's blocked parent task: a wait on another vertex still being evaluated.
+        let on = self
+            .wait_target
+            .take()
+            .filter(|&w| w != ctx.v && self.store.v(w).status == Status::Expanding);
+        let on = on.filter(|_| {
+            r.as_ref()
+                .is_err_and(|b| b.code == crate::error::ErrCode::Cycle)
+        });
+        let had = self
+            .store
+            .v(ctx.v)
+            .extra
+            .as_ref()
+            .is_some_and(|e| !e.blocked.is_empty());
+        if on.is_some() || had {
+            let body = comp.body;
+            let labels = match on {
+                Some(_) => self.yields(body).fields.into_iter().map(|f| f.0).collect(),
+                None => Vec::new(),
+            };
+            let x = self.store.vm(ctx.v).extra();
+            x.blocked.retain(|b| b.0 != body);
+            if let Some(w) = on {
+                x.blocked.push((body, w, labels));
+            }
+        }
+        match r {
             Ok(envs) => {
                 ctx.progress += 1;
                 self.next_comp += 1;
@@ -292,7 +418,20 @@ impl Engine {
                     } => {
                         let pos = self.prog.pos(*src);
                         let sv = match self.fields_known_source(*src, e) {
-                            Some(w) => Value::Vertex(w),
+                            Some(w) => {
+                                // Go's `freeze(fieldSetKnown)` by this clause.
+                                if let Some(u) = &self.unblocking
+                                    && u.freeze
+                                    && u.v == w
+                                {
+                                    let d = u.declared.clone();
+                                    let x = self.store.vm(w).extra();
+                                    if x.frozen.is_none() {
+                                        x.frozen = Some((*at, d));
+                                    }
+                                }
+                                Value::Vertex(w)
+                            }
                             None => self.eval_expr(*src, e),
                         };
                         let sv = self.concrete(&sv);

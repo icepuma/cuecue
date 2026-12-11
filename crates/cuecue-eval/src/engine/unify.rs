@@ -180,6 +180,9 @@ impl Engine {
         // Each evaluation runs its tasks in its own mode: what a lookup ran ahead
         // (`attemptOnly`) ends at the vertices it looked in.
         let attempt = std::mem::replace(&mut self.attempt_only, false);
+        // Forcing a vertex's waiting tasks concerns their own lookups, not those of the
+        // vertices they evaluate.
+        let unblocking = self.unblocking.take();
         // Go's `CycleInfo.Refs` travel with conjuncts: a field evaluated on demand starts with
         // its own, only inline values continue the chain of the conjunct that made them.
         let fresh = !self.inline_between(VertexId(0), v) && !self.store.v(v).is_disjunct;
@@ -193,6 +196,7 @@ impl Engine {
             self.copying = outer;
         }
         self.attempt_only = attempt;
+        self.unblocking = unblocking;
     }
 
     fn expand_inner(&mut self, v: VertexId) {
@@ -355,7 +359,7 @@ impl Engine {
                 self.check_bounds(ctx.v);
                 return;
             }
-            if ctx.progress == before {
+            if ctx.progress == before && !self.unblock(ctx) {
                 break;
             }
         }

@@ -26,7 +26,32 @@ impl Engine {
                 a
             }
         };
+        let frozen = self
+            .store
+            .v(v)
+            .extra
+            .as_ref()
+            .and_then(|e| e.frozen.clone());
+        let late =
+            frozen.filter(|(_, d)| self.store.v(a).conjuncts.is_empty() && !d.contains(&label));
         self.add_arc_conjunct(a, c);
+        if let Some((by, _)) = late {
+            // Go's `getArc` on a frozen field set.
+            let n = label.name(&self.int);
+            let pos = match self.store.v(a).conjuncts.last().map(|c| &c.expr) {
+                Some(ConjExpr::Expr(e)) => self.prog.pos(*e),
+                _ => Pos::NONE,
+            };
+            let b = Bottom::eval(format!(
+                "adding field {n} not allowed as field set was already iterated over by comprehension"
+            ))
+            .at(pos)
+            .primary_if_placed()
+            .at(by);
+            self.add_err(v, b.arc());
+            self.store.vm(a).arc_type = ArcType::NotPresent;
+            return a;
+        }
         let ax = self.store.vm(a);
         ax.arc_type = ax.arc_type.unify(at);
         if !group.is_none() {
