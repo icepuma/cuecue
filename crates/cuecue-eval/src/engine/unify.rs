@@ -389,13 +389,27 @@ impl Engine {
             }
             Ir::Unify(x, y) => {
                 let (x, y) = (*x, *y);
+                // A predeclared range is one value (Go's `Conjunction`): it sets the kind as such.
+                let outer = self.cur_range;
+                if self.prog.ranges.contains_key(&e) {
+                    self.cur_range = Some(e);
+                }
                 self.add_expr(ctx, x, env, close);
                 self.add_expr(ctx, y, env, close);
+                self.cur_range = outer;
             }
             Ir::Disjunction {
                 elems,
                 has_defaults,
             } => {
+                let (elems, has_defaults) = (elems.clone(), *has_defaults);
+                // A settled, single shared value stays shared when a term refers to a vertex
+                // (Go: the disjuncts keep or end it on their own). Decided as Go's original
+                // node scheduled the disjunction, which its disjuncts are cloned from: so also
+                // where this disjunct has the term chosen or leaves it to a later step.
+                if !(ctx.share.is_some() && self.has_resolver(e) && self.shares_single_value(ctx)) {
+                    self.unshare_ctx(ctx);
+                }
                 let key = Self::disj_key(ctx, e);
                 if let Some(i) = self.choice(ctx.v, key) {
                     if let Some(&(x, _)) = elems.get(i) {
@@ -420,12 +434,6 @@ impl Engine {
                         )
                     })
                     .collect();
-                let has_defaults = *has_defaults;
-                // A settled, single shared value stays shared when a term refers to a vertex
-                // (Go: the disjuncts keep or end it on their own).
-                if !(ctx.share.is_some() && self.has_resolver(e) && self.shares_single_value(ctx)) {
-                    self.unshare_ctx(ctx);
-                }
                 ctx.disjunctions.push(Disj {
                     key,
                     terms,

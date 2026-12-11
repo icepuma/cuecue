@@ -121,6 +121,8 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The predeclared range whose parts are being added (see [`Program::ranges`]).
+    pub(crate) cur_range: Option<crate::ir::ExprId>,
     /// Validators running on a composite value, by function and position (see
     /// `check_composite_validators`).
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
@@ -145,6 +147,7 @@ impl Engine {
             next_comp: 0,
             probe: None,
             copying: Vec::new(),
+            cur_range: None,
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),
             printing: Vec::new(),

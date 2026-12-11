@@ -157,6 +157,26 @@ pub(crate) struct Allowed {
     pub open: bool,
 }
 
+/// What last changed the kind of a vertex (Go's `nodeContext.kindExpr`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KindExpr {
+    /// Not tracked: messages describe the vertex by its value.
+    #[default]
+    None,
+    /// The scalar of the vertex.
+    Scalar,
+    /// A type (`int`).
+    Basic(Kind),
+    /// A predeclared range (`int8`), by its expression in [`Program::ranges`].
+    ///
+    /// [`Program::ranges`]: crate::ir::Program::ranges
+    Range(ExprId),
+    /// [`Extra::kind_constraint`].
+    Constraint,
+    /// The struct or list literal ([`Extra::literal`]).
+    Literal,
+}
+
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
@@ -182,11 +202,16 @@ pub(crate) struct Extra {
     /// For disjunct vertices: the default mode of the cross product so far (Go's
     /// `defaultMode` handed to a disjunct).
     pub left_mode: crate::kind::DefaultMode,
+    /// For disjunct vertices entered with no default mode: the mode their own disjunctions
+    /// gave them on coming down to one result (Go sets the disjunct node's `defaultMode`).
+    pub own_mode: Option<crate::kind::DefaultMode>,
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,
     /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
     pub kind_conflict: bool,
+    /// The bound or validator that is the [`Vertex::kind_expr`].
+    pub kind_constraint: Option<Value>,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
     /// The length of a closed list.
@@ -241,6 +266,10 @@ pub(crate) struct Vertex {
     pub is_struct: bool,
     /// The vertex is a disjunct being evaluated (not a field of the tree).
     pub is_disjunct: bool,
+    /// What last changed the kind (Go's `nodeContext.kindExpr`), which kind conflicts name.
+    pub kind_expr: KindExpr,
+    /// Where [`Vertex::kind_expr`] is written.
+    pub kind_pos: Pos,
     /// Positions of the conjuncts that determined the value, for messages.
     pub pos: Vec<Pos>,
     /// Where the conjuncts that last set the kind and the scalar came from (Go's `kindID`,
@@ -269,6 +298,8 @@ impl Vertex {
             list_open: false,
             is_struct: false,
             is_disjunct: false,
+            kind_expr: KindExpr::None,
+            kind_pos: Pos::NONE,
             pos: Vec::new(),
             kind_def: 0,
             scalar_def: 0,

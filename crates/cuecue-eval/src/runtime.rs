@@ -379,24 +379,17 @@ impl Runtime {
                 }]),
             );
         };
-        let x = self.eng.store.new_vertex(Label::index(0), None);
-        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         let env = self.eng.store.new_env(crate::store::Env {
             up: None,
             vertex: scope,
             label: None,
         });
-        // Go's `adt.Resolve`: a reference is the vertex it refers to.
-        if matches!(
-            self.eng.prog.ir(e),
-            crate::ir::Ir::FieldRef { .. }
-                | crate::ir::Ir::Selector { .. }
-                | crate::ir::Ir::Index { .. }
-                | crate::ir::Ir::LetRef { .. }
-        ) && let Ok(Some(w)) = self.eng.resolve(e, env)
-        {
-            return (prefix, Ok(w));
+        // Go's `BuildExpr` (`adt.Resolve`): a reference is the vertex it resolves to.
+        if let Ok(Some(w)) = self.eng.resolve(e, env) {
+            return (prefix, Ok(self.eng.store.deref(w)));
         }
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
             expr: crate::store::ConjExpr::Expr(e),
             env,
