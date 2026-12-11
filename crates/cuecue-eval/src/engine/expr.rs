@@ -398,6 +398,7 @@ impl Engine {
                     open: false,
                     via: None,
                     cyclic: false,
+                    optional: false,
                 },
             });
         } else {
@@ -409,6 +410,7 @@ impl Engine {
                         open: c.close.open,
                         via: c.close.via,
                         cyclic: c.close.cyclic,
+                        optional: c.close.optional,
                     },
                     ..c
                 })

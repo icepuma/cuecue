@@ -42,11 +42,8 @@ pub(crate) struct NodeCtx {
     pub(crate) disjunctions: Vec<Disj>,
     /// Pre-v0.18 struct literals embedding a definition: (literal, first group index, env).
     pub(crate) legacy: Vec<(crate::ir::StructId, usize, EnvId)>,
-    /// Vertices already unified in, with the closedness context. The same vertex spread
-    /// (`#Base...`) under a new context is unified again so its declarations land in that
-    /// group too, but only a few times: recursive definitions nest new groups forever.
-    /// Re-unifying closed references too is exponential on shared task graphs.
-    // ponytail: the cap is a heuristic; compare group chains if a case needs more depth.
+    /// Vertices already unified in, with the closedness context of the first time. A vertex
+    /// is unified in once (Go's `arcMap`); met again, only its closedness applies (`aliases`).
     seen: Vec<(VertexId, CloseCtx)>,
     /// `(new, old)`: a vertex seen again under group `new` was unified only under `old`; what
     /// `old` allows is copied to `new` once the node settles.
@@ -62,6 +59,20 @@ pub(crate) struct NodeCtx {
     cyclic: bool,
     /// Some conjunct did not come through such a cyclic reference.
     noncyclic: bool,
+    /// The vertex shared instead of unified in (Go's `isShared`, see `share.rs`).
+    pub(crate) share: Option<VertexId>,
+    /// The references held while sharing, unified in if sharing ends: `(vertex, closedness,
+    /// position, cyclic, noncyclic before)`.
+    pub(crate) shared: Vec<(VertexId, CloseCtx, Pos, bool, bool)>,
+    /// A conjunct ruled sharing out (Go's `noSharing`).
+    pub(crate) no_share: bool,
+    /// Resolved references not yet unified in, in order (Go's resolver tasks, which run after
+    /// the conjuncts scheduled before them, struct literals at once).
+    pub(crate) queue: std::collections::VecDeque<(VertexId, CloseCtx, Pos)>,
+    /// The terms of disjunctions this disjunct chose, added once the other conjuncts are in
+    /// (Go evaluates the disjuncts after the rest of the node).
+    /// With each, the disjunction it came from.
+    terms: std::collections::VecDeque<(ExprId, EnvId, CloseCtx, ExprId)>,
 }
 
 /// How deeply unifying one vertex's conjuncts may nest others' (see `Engine::copying`).
@@ -91,19 +102,6 @@ impl Engine {
         if let Some(p) = &mut self.probe {
             p.expanded.push(v);
         }
-        if let Some((w, typed)) = self.share_target(v) {
-            let vx = self.store.vm(v);
-            vx.forward = Some(w);
-            vx.shared = true;
-            vx.sorted = typed;
-            vx.status = Status::Expanded;
-            self.expand(w);
-            return;
-        }
-        if self.store.v(v).status != Status::Unprocessed {
-            // Evaluated while deciding, through a reference cycle.
-            return;
-        }
         if let Err(b) = self.enter() {
             let vx = self.store.vm(v);
             vx.err = Some(b);
@@ -111,7 +109,6 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Expanding;
-        self.expanding += 1;
         let mut ctx = NodeCtx {
             v,
             pending: Vec::new(),
@@ -126,12 +123,22 @@ impl Engine {
             occurrences: Vec::new(),
             cyclic: false,
             noncyclic: false,
+            share: None,
+            shared: Vec::new(),
+            no_share: false,
+            queue: std::collections::VecDeque::new(),
+            terms: std::collections::VecDeque::new(),
         };
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
             self.add_conjunct(&mut ctx, c);
         }
+        self.drain(&mut ctx);
         self.settle(&mut ctx);
+        if self.finish_sharing(&mut ctx) {
+            self.leave();
+            return;
+        }
         if ctx.cyclic && !ctx.noncyclic {
             let pos = self.conjunct_positions(v);
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
@@ -161,20 +168,43 @@ impl Engine {
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
         }
-        self.expanding -= 1;
         self.leave();
     }
 
+    /// Unifies in the queued references, first come first served.
+    pub(crate) fn drain(&mut self, ctx: &mut NodeCtx) {
+        loop {
+            if let Some((w, close, pos)) = ctx.queue.pop_front() {
+                self.add_vertex(ctx, w, close, pos);
+            } else if let Some((x, env, close, d)) = ctx.terms.pop_front() {
+                // Go's disjunct starts from the state where the disjunction was met, once the
+                // references before it were in: it keeps sharing as there (below).
+                if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
+                    self.unshare_ctx(ctx);
+                }
+                let close = CloseCtx {
+                    optional: true,
+                    ..close
+                };
+                self.add_expr(ctx, x, env, close);
+            } else {
+                return;
+            }
+        }
+    }
+
     /// Retries pending work and runs comprehensions until nothing changes.
-    fn settle(&mut self, ctx: &mut NodeCtx) {
+    pub(crate) fn settle(&mut self, ctx: &mut NodeCtx) {
         for _ in 0..10_000 {
             let before = ctx.progress;
             let pending = std::mem::take(&mut ctx.pending);
             for (p, _) in pending {
                 self.run_pending(ctx, p);
             }
+            self.drain(ctx);
             let comps = std::mem::take(&mut ctx.comps);
             self.run_comps(ctx, comps);
+            self.drain(ctx);
             if ctx.pending.is_empty() && ctx.comps.is_empty() {
                 return;
             }
@@ -263,9 +293,13 @@ impl Engine {
             Ir::Top => ctx.progress += 1,
             Ir::Struct(sid) => {
                 let sid = *sid;
+                self.unshare_ctx(ctx);
                 self.add_struct(ctx, sid, e, env, close, pos);
             }
-            Ir::List { .. } => self.add_list(ctx, e, env, close),
+            Ir::List { .. } => {
+                self.unshare_ctx(ctx);
+                self.add_list(ctx, e, env, close);
+            }
             Ir::Unify(x, y) => {
                 let (x, y) = (*x, *y);
                 self.add_expr(ctx, x, env, close);
@@ -278,7 +312,8 @@ impl Engine {
                 let key = Self::disj_key(ctx, e);
                 if let Some(i) = self.choice(ctx.v, key) {
                     if let Some(&(x, _)) = elems.get(i) {
-                        self.add_expr(ctx, x, env, close);
+                        ctx.progress += 1;
+                        ctx.terms.push_back((x, env, close, e));
                     }
                     return;
                 }
@@ -295,10 +330,16 @@ impl Engine {
                         )
                     })
                     .collect();
+                let has_defaults = *has_defaults;
+                // A settled, single shared value stays shared when a term refers to a vertex
+                // (Go: the disjuncts keep or end it on their own).
+                if !(ctx.share.is_some() && self.has_resolver(e) && self.shares_single_value(ctx)) {
+                    self.unshare_ctx(ctx);
+                }
                 ctx.disjunctions.push(Disj {
                     key,
                     terms,
-                    has_defaults: *has_defaults,
+                    has_defaults,
                 });
             }
             Ir::Open(x) => {
@@ -321,7 +362,17 @@ impl Engine {
                         via: close.via.or(Some(e)),
                         ..close
                     };
-                    self.add_vertex(ctx, w, close, pos);
+                    ctx.progress += 1;
+                    // Followed from here on, for structural cycle detection below this vertex
+                    // (Go records the reference when it resolves it).
+                    let w = self.current_disjunct(w, ctx.v);
+                    if w != ctx.v {
+                        let ex = self.store.vm(ctx.v).extra();
+                        if !ex.followed.contains(&w) {
+                            ex.followed.push(w);
+                        }
+                    }
+                    ctx.queue.push_back((w, close, pos));
                 }
                 Ok(None) => {
                     let val = self.eval_expr(e, env);
@@ -337,6 +388,7 @@ impl Engine {
                 }
             },
             _ => {
+                self.unshare_ctx(ctx);
                 let val = self.eval_expr(e, env);
                 self.add_value_or_defer(ctx, val, e, env, close, pos);
             }
@@ -490,22 +542,14 @@ impl Engine {
             ctx.progress += 1;
             return;
         }
-        let first = ctx.seen.iter().find(|(x, _)| *x == w).map(|&(_, c)| c);
-        if let Some(old) = first
-            && (!close.open || ctx.seen.iter().filter(|(x, _)| *x == w).count() >= 3)
-        {
-            // Unifying `w` again is exponential on shared graphs; its declarations only need
-            // to be allowed by the new groups too.
+        // Held, not unified in: a reference met later still unifies it in (Go's `addShared`
+        // leaves `arcMap` alone).
+        if self.keeps_sharing(ctx, w, close) {
             ctx.progress += 1;
-            let keep = self.keeps_closedness(w);
-            for c in self.store.v(w).conjuncts.clone() {
-                let c = self.drop_inherited(c, keep);
-                let n = self.combine_ctx(c.close, close).group;
-                let o = self.combine_ctx(c.close, old).group;
-                if n != o && !n.is_none() && !ctx.aliases.contains(&(n, o)) {
-                    ctx.aliases.push((n, o));
-                }
-            }
+            ctx.shared.push((w, close, pos, false, ctx.noncyclic));
+            return;
+        }
+        if self.unified_before(ctx, w, close) {
             return;
         }
         if self.is_ancestor(w, ctx.v) && !self.inline_between(w, ctx.v) {
@@ -513,8 +557,8 @@ impl Engine {
             self.add_err(ctx.v, b.arc());
             return;
         }
-        ctx.seen.push((w, close));
         ctx.progress += 1;
+        let noncyclic_before = ctx.noncyclic;
         let cyclic = self.followed_above(ctx.v, w);
         // A cycle reached again through what a cycle brought in, in a vertex with nothing
         // else (no data below `tail: #list | *null`), only unrolls further.
@@ -529,18 +573,93 @@ impl Engine {
         } else {
             ctx.noncyclic = true;
         }
+        // A cycle through a disjunction term, in a vertex with other conjuncts, may go round
+        // once more, no longer placed at the references that led to it (Go's `MaybeCyclic`
+        // drops `CycleInfo.Refs`).
+        let via = if cyclic && close.optional && noncyclic_before {
+            None
+        } else {
+            close.via
+        };
         let close = CloseCtx {
             cyclic: close.cyclic || cyclic,
+            via,
             ..close
         };
         // What a cyclic reference brings in is cyclic too (`foo?: Foo` inside `Foo`, printed
         // with `eval -O`, would otherwise unfold forever).
         let noncyclic = ctx.noncyclic;
-        let ex = self.store.vm(ctx.v).extra();
-        ex.followed.push(w);
-        if !close.open {
-            ex.typed.push(w);
+        self.store.vm(ctx.v).extra().followed.push(w);
+        if !cyclic && self.can_share(ctx, w, close) {
+            ctx.share = Some(w);
+            ctx.shared.push((w, close, pos, cyclic, noncyclic));
+            return;
         }
+        self.copy_vertex(ctx, w, close, pos, cyclic, noncyclic);
+    }
+
+    /// Whether `w` was unified in before, so that only its closedness applies now.
+    pub(crate) fn unified_before(
+        &mut self,
+        ctx: &mut NodeCtx,
+        w: VertexId,
+        close: CloseCtx,
+    ) -> bool {
+        if ctx.seen.contains(&(w, close)) {
+            ctx.progress += 1;
+            return true;
+        }
+        // Each vertex is unified in once (Go's `arcMap`): unification is idempotent, so its
+        // declarations only need to be allowed by the new groups too. That takes an earlier
+        // context that put them in groups: under a spread at the top (`#Base...`) they landed in
+        // none, so the vertex is unified in again for a closed context (`#Project`).
+        let olds: Vec<CloseCtx> = (ctx.seen.iter())
+            .filter(|(x, _)| *x == w)
+            .map(|&(_, c)| c)
+            .collect();
+        if !olds.is_empty() {
+            let keep = self.keeps_closedness(w);
+            let conjuncts = self.store.v(w).conjuncts.clone();
+            for old in olds {
+                let mut pairs = Vec::new();
+                let mut usable = true;
+                for c in &conjuncts {
+                    let c = self.drop_inherited(c.clone(), keep);
+                    let n = self.combine_ctx(c.close, close).group;
+                    let o = self.combine_ctx(c.close, old).group;
+                    if n != o && !n.is_none() {
+                        if o.is_none() {
+                            usable = false;
+                            break;
+                        }
+                        pairs.push((n, o));
+                    }
+                }
+                if usable {
+                    ctx.progress += 1;
+                    for p in pairs {
+                        if !ctx.aliases.contains(&p) {
+                            ctx.aliases.push(p);
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Unifies the conjuncts of `w` into the vertex being expanded (see `add_vertex`).
+    pub(crate) fn copy_vertex(
+        &mut self,
+        ctx: &mut NodeCtx,
+        w: VertexId,
+        close: CloseCtx,
+        pos: Pos,
+        cyclic: bool,
+        noncyclic: bool,
+    ) {
+        ctx.seen.push((w, close));
         let conjuncts = self.store.v(w).conjuncts.clone();
         if conjuncts.is_empty() {
             self.add_computed(ctx, w, close);
@@ -588,6 +707,17 @@ impl Engine {
     pub(crate) fn add_value(&mut self, ctx: &mut NodeCtx, val: Value, close: CloseCtx, pos: Pos) {
         ctx.progress += 1;
         let origin = ctx.origin.take();
+        // Top keeps sharing; a vertex with conjuncts is a reference (`add_vertex`).
+        let reference = match &val {
+            Value::Top => true,
+            Value::Vertex(w) => {
+                !self.store.v(*w).conjuncts.is_empty() && self.store.v(*w).forward.is_none()
+            }
+            _ => false,
+        };
+        if !reference {
+            self.unshare_ctx(ctx);
+        }
         match val {
             Value::Top => {}
             Value::Vertex(w) => {

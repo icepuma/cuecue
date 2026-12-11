@@ -32,7 +32,23 @@ impl Engine {
     /// field constraints are left unevaluated (they are only evaluated when looked up).
     pub(crate) fn finalize(&mut self, v: VertexId) {
         self.expand(v);
-        let v = self.store.deref(v);
+        let t = self.store.deref(v);
+        if t != v && self.store.v(v).shared && self.store.v(t).status == Status::Finalizing {
+            // The vertex `v` shares is being finalized above it: `v` lies within its own value
+            // (`D: a: T, T: b: D`), a structural cycle.
+            self.unshare(v);
+            let pos = self.conjunct_positions(v);
+            let b = crate::error::Bottom::new(
+                crate::error::ErrCode::StructuralCycle,
+                "structural cycle",
+            )
+            .at_all(&pos);
+            let vx = self.store.vm(v);
+            vx.err = Some(b.arc());
+            vx.status = Status::Final;
+            return;
+        }
+        let v = t;
         if self.store.v(v).status >= Status::Finalizing {
             return;
         }
@@ -54,15 +70,7 @@ impl Engine {
             }
         }
         self.check_composite_validators(v);
-        // Fields below a structural cycle stay unfinished.
-        let deep = !cycle
-            && arcs.iter().all(|&a| {
-                self.store.v(a).arc_type != ArcType::Member
-                    || self.store.v(self.store.deref(a)).deep
-            });
-        let vx = self.store.vm(v);
-        vx.status = Status::Final;
-        vx.deep = deep;
+        self.store.vm(v).status = Status::Final;
         self.leave();
     }
 }
