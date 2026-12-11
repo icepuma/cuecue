@@ -345,7 +345,7 @@ impl Printer<'_> {
                     self.field_list(&inner, depth);
                     continue;
                 }
-                self.strukt(&inner, depth, false);
+                self.strukt(&inner, depth);
             } else {
                 self.value(v, depth);
             }
@@ -357,8 +357,8 @@ impl Printer<'_> {
         }
     }
 
-    /// A struct literal; a single field stays on one line when `inline` and it fits.
-    fn strukt(&mut self, fs: &[crate::Field], depth: usize, inline: bool) {
+    /// A struct literal; a single field stays on one line when it fits.
+    fn strukt(&mut self, fs: &[crate::Field], depth: usize) {
         if fs.is_empty() {
             self.out.push_str("{}");
             return;
@@ -369,12 +369,14 @@ impl Printer<'_> {
             self.out.push('}');
             return;
         }
-        if fs.len() == 1 || inline {
+        // Only a single field can stay on one line: rendering more to find out would be
+        // thrown away, at every level of nesting.
+        if fs.len() == 1 {
             let mark = self.out.len();
             self.out.push('{');
             self.field_list(fs, depth + 1);
             self.out.push('}');
-            if fs.len() == 1 && !self.out[mark..].contains('\n') {
+            if !self.out[mark..].contains('\n') {
                 return;
             }
             self.out.truncate(mark);
@@ -463,7 +465,7 @@ impl Printer<'_> {
         }
         if self.is_struct(v) {
             let fs = self.shown(v);
-            self.strukt(&fs, depth, true);
+            self.strukt(&fs, depth);
             return;
         }
         if let Some(l) = self.ctx.literal(v) {
@@ -495,7 +497,7 @@ impl Printer<'_> {
             }
             if self.is_struct(x) {
                 let fs = self.shown(x);
-                self.strukt(&fs, d, true);
+                self.strukt(&fs, d);
             } else if !self.opts.schema
                 && self.ctx.literal(x).is_some()
                 && let Some(t) = self.ctx.literal_text(e.value)
