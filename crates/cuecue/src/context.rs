@@ -848,7 +848,11 @@ impl Context {
             primary: b.primary,
         });
         for c in &b.children {
-            self.push_bottom(out, path, c);
+            // A listed error keeps the path of the field it occurred in.
+            match &c.path {
+                Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),
+                None => self.push_bottom(out, path, c),
+            }
         }
     }
 
@@ -1210,13 +1214,13 @@ mod tests {
 
     #[test]
     fn error_positions() {
-        // Sorted by file and offset, unless the error has a primary position.
+        // The primary position first (here the interpolation), then the others sorted.
         let e = export_err("a: int\nb: \"x\\(a)\"\n");
         let (msg, pos) = &e[1];
         assert!(msg.contains("invalid interpolation"), "{msg}");
         assert_eq!(pos.len(), 2);
         assert!(
-            pos[0].ends_with("1:4") && pos[1].ends_with("2:4"),
+            pos[0].ends_with("2:4") && pos[1].ends_with("1:4"),
             "{pos:?}"
         );
         // A selector error: the selector first, then the selected struct.

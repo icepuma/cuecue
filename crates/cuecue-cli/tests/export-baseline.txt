@@ -132,6 +132,7 @@ cmd/eval_e.2 yaml
 cmd/eval_e.3
 cmd/eval_e.3 msg
 cmd/eval_e.4
+cmd/eval_e.4 msg
 cmd/eval_e.5
 cmd/eval_e_hidden.1
 cmd/eval_e_hidden.1 yaml
@@ -141,6 +142,7 @@ cmd/eval_e_hidden.3
 cmd/eval_e_hidden.3 yaml
 cmd/eval_errs.1
 cmd/eval_expr.1
+cmd/eval_expr.1 msg
 cmd/eval_flags.1
 cmd/eval_flags.1 msg
 cmd/eval_flags.2
@@ -171,6 +173,7 @@ cmd/eval_incomplete.2
 cmd/eval_incomplete.3
 cmd/eval_incomplete.4
 cmd/eval_issue2944.1
+cmd/eval_issue2944.1 msg
 cmd/eval_issue4176.1
 cmd/eval_issue4176.1 yaml
 cmd/eval_issue4176.2
@@ -212,6 +215,7 @@ cmd/export_compact.1 yaml
 cmd/export_defaulterr.1
 cmd/export_defaulterr.1 msg
 cmd/export_err.1
+cmd/export_err.1 msg
 cmd/export_escape.1
 cmd/export_escape.1 yaml
 cmd/export_incomplete.1
@@ -357,6 +361,7 @@ cmd/issue3144.1 yaml
 cmd/issue3147.1
 cmd/issue3147.1 yaml
 cmd/issue315.1
+cmd/issue315.1 msg
 cmd/issue322.1
 cmd/issue322.1 msg
 cmd/issue3228.1
@@ -528,6 +533,7 @@ cmd/vet_file.2
 cmd/vet_func_contracts.1
 cmd/vet_hidden_import.1
 cmd/vet_issue1319.1
+cmd/vet_issue1319.1 msg
 cmd/vet_issue1319.2
 cmd/vet_issue1319.3
 cmd/vet_issue1319.4
@@ -606,7 +612,9 @@ cue/basicrewrite/008_escaping yaml
 cue/basicrewrite/009_reference
 cue/basicrewrite/009_reference yaml
 cue/basicrewrite/010_lists
+cue/basicrewrite/010_lists msg
 cue/basicrewrite/012_selecting
+cue/basicrewrite/012_selecting msg
 cue/basicrewrite/013_obj_unify
 cue/basicrewrite/013_obj_unify msg
 cue/basicrewrite/014_disjunctions
@@ -614,6 +622,7 @@ cue/basicrewrite/014_disjunctions msg
 cue/basicrewrite/015_types
 cue/basicrewrite/016_comparison
 cue/basicrewrite/017_null
+cue/basicrewrite/017_null msg
 cue/basicrewrite/018_self-reference_cycles
 cue/basicrewrite/019_resolved_self-reference_cycles
 cue/basicrewrite/019_resolved_self-reference_cycles msg
@@ -633,6 +642,7 @@ cue/benchmarks/decimal yaml
 cue/benchmarks/deduparc
 cue/benchmarks/deduparc yaml
 cue/benchmarks/dedupelem
+cue/benchmarks/dedupelem msg
 cue/benchmarks/disjunctelim
 cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
@@ -642,6 +652,7 @@ cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
 cue/benchmarks/issue2176
 cue/benchmarks/issue3307
+cue/benchmarks/issue3307 msg
 cue/benchmarks/issue3334
 cue/benchmarks/issue3334 yaml
 cue/benchmarks/issue3514
@@ -668,6 +679,7 @@ cue/benchmarks/typocheck yaml
 cue/builtins/056_issue314
 cue/builtins/056_issue314 yaml
 cue/builtins/all
+cue/builtins/all msg
 cue/builtins/and
 cue/builtins/args
 cue/builtins/args yaml
@@ -707,7 +719,9 @@ cue/choosedefault/002_associativity_of_defaults
 cue/compile/alias
 cue/compile/alias yaml
 cue/compile/err_top
+cue/compile/err_top msg
 cue/compile/erralias
+cue/compile/erralias msg
 cue/compile/experiment
 cue/compile/fields
 cue/compile/fields msg
@@ -716,12 +730,14 @@ cue/compile/files yaml
 cue/compile/json
 cue/compile/json yaml
 cue/compile/labels
+cue/compile/labels msg
 cue/compile/let
 cue/compile/numlit
 cue/compile/postfixexpr
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
 cue/compile/scope
+cue/compile/scope msg
 cue/comprehensions/015_list_comprehension
 cue/comprehensions/015_list_comprehension yaml
 cue/comprehensions/045_comprehension_and_skipped_field
@@ -734,11 +750,14 @@ cue/comprehensions/else
 cue/comprehensions/else_compile_errors
 cue/comprehensions/else_compile_errors msg
 cue/comprehensions/else_on_error
+cue/comprehensions/else_on_error msg
 cue/comprehensions/errors
 cue/comprehensions/fields
 cue/comprehensions/for
+cue/comprehensions/for msg
 cue/comprehensions/iferror
 cue/comprehensions/incomplete
+cue/comprehensions/incomplete msg
 cue/comprehensions/issue1732
 cue/comprehensions/issue1732 yaml
 cue/comprehensions/issue2171
@@ -833,6 +852,7 @@ cue/cycle/inline_non_recursive
 cue/cycle/issue1446
 cue/cycle/issue1446 msg
 cue/cycle/issue1960
+cue/cycle/issue1960 msg
 cue/cycle/issue241
 cue/cycle/issue242
 cue/cycle/issue242 yaml
@@ -840,6 +860,7 @@ cue/cycle/issue2526
 cue/cycle/issue2627
 cue/cycle/issue2766
 cue/cycle/issue306
+cue/cycle/issue306 msg
 cue/cycle/issue3118
 cue/cycle/issue3364
 cue/cycle/issue3393
@@ -909,17 +930,21 @@ cue/definitions/028_recursive_closing_starting_at_non-definition
 cue/definitions/028_recursive_closing_starting_at_non-definition yaml
 cue/definitions/032_definitions_with_embedding
 cue/definitions/033_Issue_#153
+cue/definitions/033_Issue_#153 msg
 cue/definitions/036_closing_with_failed_optional
 cue/definitions/036_closing_with_failed_optional yaml
 cue/definitions/036_optionals_in_open_structs
 cue/definitions/036_optionals_in_open_structs yaml
 cue/definitions/037_closing_with_comprehensions
+cue/definitions/037_closing_with_comprehensions msg
 cue/definitions/037_conjunction_of_optional_sets
+cue/definitions/037_conjunction_of_optional_sets msg
 cue/definitions/038_continue_recursive_closing_for_optionals
 cue/definitions/038_continue_recursive_closing_for_optionals msg
 cue/definitions/039_augment_closed_optionals
 cue/definitions/039_augment_closed_optionals yaml
 cue/definitions/comprehensions
+cue/definitions/comprehensions msg
 cue/definitions/defembed
 cue/definitions/defembed msg
 cue/definitions/embed
@@ -933,6 +958,7 @@ cue/definitions/files yaml
 cue/definitions/hidden
 cue/definitions/hidden msg
 cue/definitions/issue271
+cue/definitions/issue271 msg
 cue/definitions/issue317
 cue/definitions/issue320
 cue/definitions/issue320 msg
@@ -1029,14 +1055,18 @@ cue/disjunctions/issue4453
 cue/disjunctions/issue4453 msg
 cue/disjunctions/nested
 cue/disjunctions/operands
+cue/disjunctions/operands msg
 cue/disjunctions/propagate_err
+cue/disjunctions/propagate_err msg
 cue/disjunctions/resolve
 cue/disjunctions/specdeviation
 cue/eval/basictypes
+cue/eval/basictypes msg
 cue/eval/bounds
 cue/eval/bulk
 cue/eval/bulk msg
 cue/eval/closed_disjunction
+cue/eval/closed_disjunction msg
 cue/eval/closedness
 cue/eval/closedness_old
 cue/eval/comprehensions
@@ -1058,8 +1088,10 @@ cue/eval/errunifiy
 cue/eval/expressions
 cue/eval/expressions yaml
 cue/eval/fields
+cue/eval/fields msg
 cue/eval/incomplete
 cue/eval/incompleteperm
+cue/eval/incompleteperm msg
 cue/eval/issue1640
 cue/eval/issue1640 yaml
 cue/eval/issue1886
@@ -1126,8 +1158,10 @@ cue/eval/openinline
 cue/eval/openinline msg
 cue/eval/required
 cue/eval/resolve_basic
+cue/eval/resolve_basic msg
 cue/eval/resolve_env
 cue/eval/selectors
+cue/eval/selectors msg
 cue/eval/sharing
 cue/eval/shortcircuit
 cue/eval/shortcircuit msg
@@ -1153,7 +1187,9 @@ cue/export/004 msg
 cue/export/005
 cue/export/005 msg
 cue/export/006
+cue/export/006 msg
 cue/export/007
+cue/export/007 msg
 cue/export/008
 cue/export/008 msg
 cue/export/009
@@ -1185,6 +1221,7 @@ cue/export/023
 cue/export/023 yaml
 cue/export/024
 cue/export/025
+cue/export/025 msg
 cue/export/026
 cue/export/026 yaml
 cue/export/027
@@ -1213,6 +1250,7 @@ cue/fulleval/003_field_templates yaml
 cue/fulleval/004_field_comprehension
 cue/fulleval/004_field_comprehension yaml
 cue/fulleval/005_conditional_field
+cue/fulleval/005_conditional_field msg
 cue/fulleval/006_referencing_field_in_field_comprehension
 cue/fulleval/006_referencing_field_in_field_comprehension yaml
 cue/fulleval/007_different_labels_for_templates
@@ -1237,6 +1275,7 @@ cue/fulleval/017_resolutions_in_struct_comprehension_keys
 cue/fulleval/017_resolutions_in_struct_comprehension_keys yaml
 cue/fulleval/018_recursive_evaluation_within_list
 cue/fulleval/020_complex_interaction_of_groundness
+cue/fulleval/020_complex_interaction_of_groundness msg
 cue/fulleval/021_complex_groundness_2
 cue/fulleval/022_references_from_template_to_concrete
 cue/fulleval/022_references_from_template_to_concrete yaml
@@ -1280,6 +1319,7 @@ cue/fulleval/053_issue312 yaml
 cue/fulleval/054_issue312
 cue/fulleval/054_issue312 yaml
 cue/fulleval/055_issue318
+cue/fulleval/055_issue318 msg
 cue/functions/builtin_kind_only_stats
 cue/functions/builtins
 cue/functions/disabled
@@ -1305,11 +1345,14 @@ cue/inlinetest/permute yaml
 cue/inlinetest/struct_eq
 cue/inlinetest/struct_eq yaml
 cue/inlinetest/structural
+cue/inlinetest/structural msg
 cue/inlinetest/validators
 cue/interpolation/041_interpolation
+cue/interpolation/041_interpolation msg
 cue/interpolation/042_multiline_interpolation
 cue/interpolation/042_multiline_interpolation yaml
 cue/interpolation/incomplete
+cue/interpolation/incomplete msg
 cue/interpolation/issue2201
 cue/interpolation/issue487
 cue/interpolation/issue487 yaml
@@ -1317,7 +1360,9 @@ cue/interpolation/scalars
 cue/interpolation/scalars yaml
 cue/lists/019_list_types
 cue/lists/020_list_compilefail
+cue/lists/020_list_compilefail msg
 cue/lists/021_list_equality
+cue/lists/021_list_equality msg
 cue/lists/bottomellipsis
 cue/lists/closelist
 cue/lists/closeslice
@@ -1362,6 +1407,7 @@ cue/resolve/004 yaml
 cue/resolve/005_JSON
 cue/resolve/005_JSON yaml
 cue/resolve/006_arithmetic
+cue/resolve/006_arithmetic msg
 cue/resolve/007_inequality
 cue/resolve/007_inequality yaml
 cue/resolve/008_attributes
@@ -1369,6 +1415,7 @@ cue/resolve/008_attributes yaml
 cue/resolve/009_optional_field_unification
 cue/resolve/009_optional_field_unification yaml
 cue/resolve/010_optional_field_resolves_to_incomplete
+cue/resolve/010_optional_field_resolves_to_incomplete msg
 cue/resolve/011_bounds
 cue/resolve/012_bound_conversions
 cue/resolve/013_custom_validators
@@ -1378,16 +1425,20 @@ cue/resolve/016_index
 cue/resolve/017_disjunctions_of_lists
 cue/resolve/017_disjunctions_of_lists msg
 cue/resolve/018_slice
+cue/resolve/018_slice msg
 cue/resolve/022_list_unification
 cue/resolve/023_correct_error_messages
 cue/resolve/023_correct_error_messages msg
 cue/resolve/024_structs
+cue/resolve/024_structs msg
 cue/resolve/025_definitions
 cue/resolve/025_definitions msg
 cue/resolve/027_new-style_definitions
 cue/resolve/027_new-style_definitions yaml
 cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template
+cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template msg
 cue/resolve/030_definitions_with_disjunctions
+cue/resolve/030_definitions_with_disjunctions msg
 cue/resolve/031_definitions_with_disjunctions_recurisive
 cue/resolve/031_definitions_with_disjunctions_recurisive yaml
 cue/resolve/033_top-level_definition_with_struct_and_disjunction
@@ -1396,7 +1447,9 @@ cue/resolve/034_closing_structs
 cue/resolve/035_excluded_embedding_from_closing
 cue/resolve/035_excluded_embedding_from_closing msg
 cue/resolve/038_incomplete_comprehensions
+cue/resolve/038_incomplete_comprehensions msg
 cue/resolve/039_reference_to_root
+cue/resolve/039_reference_to_root msg
 cue/resolve/040_references_from_template_to_concrete
 cue/resolve/040_references_from_template_to_concrete yaml
 cue/resolve/043_diamond-shaped_constraints
@@ -1464,6 +1517,7 @@ pkg/math/consts
 pkg/math/consts yaml
 pkg/math/gen
 pkg/math/issue418
+pkg/math/issue418 msg
 pkg/math/mult
 pkg/math/mult yaml
 pkg/math/round
