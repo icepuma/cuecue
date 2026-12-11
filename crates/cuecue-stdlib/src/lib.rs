@@ -12,6 +12,7 @@
 pub mod crypto;
 pub mod encoding;
 mod error;
+pub mod math;
 pub mod net;
 pub mod text;
 pub mod uuid;

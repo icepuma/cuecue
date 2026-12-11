@@ -11,6 +11,8 @@ mod common;
 mod crypto;
 #[path = "oracle/encoding.rs"]
 mod encoding;
+#[path = "oracle/math.rs"]
+mod math;
 #[path = "oracle/net.rs"]
 mod net;
 #[path = "oracle/uuid.rs"]
@@ -20,6 +22,7 @@ fn call(name: &str, a: &[Value]) -> Result<Value, StdError> {
     None.or_else(|| encoding::call(name, a))
         .or_else(|| crypto::call(name, a))
         .or_else(|| net::call(name, a))
+        .or_else(|| math::call(name, a))
         .or_else(|| uuid::call(name, a))
         .unwrap_or_else(|| panic!("no dispatch for {name}"))
 }
@@ -101,4 +104,12 @@ fn uuid() {
     check("uuid");
 }
 
+#[test]
+fn math() {
+    check("math");
+}
 
+#[test]
+fn bits() {
+    check("bits");
+}
