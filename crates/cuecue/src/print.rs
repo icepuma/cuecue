@@ -1,16 +1,17 @@
 //! Printing values as CUE syntax, like `cue eval` and `cue export --out cue`.
 //!
-//! The value is written as CUE text from the introspection API (fields, defaults, literals,
-//! bounds, validators) and laid out by `cuecue-format` as a tree without positions, the one
-//! Go's export builds ([`cuecue_format::generated_tree`]): the text fixes the syntax, the
-//! formatter the layout.
-// ponytail: builds text and re-parses it rather than a `cuecue_format::Tree`; one extra parse.
+//! The value is built as the syntax tree Go's export builds, without positions, from the
+//! introspection API (fields, defaults, literals, bounds, validators): comments sit on the
+//! nodes Go attaches them to (an error's on its `_|_`), and the few layout hints Go's
+//! exporter sets are kept (a hoisted `let`'s section break, a doc comment's blank line).
+//! `cuecue-format` lays it out.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use cuecue_eval::{Clause, Decl, Elem, Expr, Kind, LinkTarget, Literal};
-use cuecue_format::{FormatError, Node, NodeId, Tree};
+use cuecue_format::{Comment, Constraint, FieldData, FormatError, Node, NodeId, Pos, RelPos, Tree};
+use cuecue_syntax::lexer::TokenKind as T;
 
 use crate::context::{Context, Value};
 
@@ -78,88 +79,25 @@ struct Printer<'a> {
     /// In `cue eval` of a value that is not a package root, the pivot its incomplete values
     /// are exported under (Go's `initPivot` in `Profile.Vertex`).
     pivot: Option<cuecue_eval::PivotSession>,
-    out: String,
-    /// Import paths in order of first use.
-    imports: Vec<String>,
-    /// Where the linked references, fields and predeclared identifiers of `cue def`'s file
-    /// start in `out`.
-    marks: Vec<(usize, Mark)>,
+    t: Tree<'static>,
+    /// Import specs in order of first use: the import path and the name written in the spec.
+    imports: Vec<(String, Option<String>)>,
     links: Vec<(u32, LinkTarget)>,
     /// The file of `cue def` is being printed: its references are linked.
     linking: bool,
-    /// Where the keywords written as identifiers start in `out` (see [`Printer::name`]).
-    keywords: Vec<usize>,
-    /// Layouts being tried (a one-line struct or list) that may be rendered again.
-    trying: u32,
-    /// While `trying`: values rendered at a depth and column, so that rendering a
-    /// layout again costs no more than the first time, at any level of nesting.
-    rendered: HashMap<(Value, usize, usize), String>,
-    /// A position in `out` with the display width of its line so far.
-    col: (usize, usize),
+    /// The field and value of each linked field, by its link number.
+    fields: HashMap<u32, (NodeId, NodeId)>,
+    /// Linked reference identifiers: their link number, or `None` if predeclared.
+    refs: Vec<(NodeId, Option<u32>)>,
 }
 
-/// What a keyword written as an identifier starts with (see [`Printer::name`]).
-const KEYWORD: &str = "_k";
-
-/// The text of [`Context::print`] before layout.
-#[derive(Debug)]
-struct Raw {
-    src: String,
-    marks: Vec<(u32, Mark)>,
-    links: Vec<(u32, LinkTarget)>,
-    /// Offsets in `src` of the keywords written as identifiers.
-    keywords: Vec<u32>,
-}
-
-impl Raw {
-    /// The tree of the text, with the keywords restored and the positions dropped.
-    fn tree(&self, version: Option<&str>) -> Result<(Tree<'_>, NodeId), FormatError> {
-        let (mut tree, root) = cuecue_format::generated_tree(&self.src, version)?;
-        if !self.keywords.is_empty() {
-            for i in 0..tree.len() {
-                #[allow(clippy::cast_possible_truncation)]
-                let id = NodeId(i as u32);
-                if let Node::Ident { pos, name } = *tree.node(id)
-                    && pos.offset().is_some_and(|o| self.keywords.contains(&o))
-                {
-                    let k = tree.text(name)[KEYWORD.len()..].to_owned();
-                    let s = tree.intern(&k);
-                    if let Node::Ident { name, .. } = tree.node_mut(id) {
-                        *name = s;
-                    }
-                }
-            }
-        }
-        Ok((tree, root))
-    }
-
-    /// The text with the keywords restored.
-    fn text(&self) -> String {
-        let mut out = self.src.clone();
-        for &k in self.keywords.iter().rev() {
-            let k = k as usize;
-            out.replace_range(k..k + KEYWORD.len(), "");
-        }
-        out
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mark {
-    Ref(u32),
-    Field(u32),
-    Predeclared,
-}
-
-/// [`Context::print`]'s CUE text before layout, with what its references point at (see
+/// [`Context::print`]'s tree before layout, with what its references point at (see
 /// [`DefOutput::tree`]).
 #[derive(Debug)]
 pub struct DefOutput {
-    raw: Raw,
-    version: Option<String>,
-    /// Offsets in the text of the reference identifiers and their targets: a field (its
-    /// label) and whether its value, or `None` for a predeclared identifier.
-    links: Vec<(u32, Option<(u32, bool)>)>,
+    tree: Tree<'static>,
+    root: NodeId,
+    links: Vec<(NodeId, NodeId)>,
 }
 
 /// [`DefOutput::tree`]: the tree, its root, and each linked identifier with its target.
@@ -170,9 +108,9 @@ impl DefOutput {
     /// `ast.NewPredeclared`).
     pub const PREDECLARED: NodeId = NodeId(u32::MAX);
 
-    /// The CUE text, laid out as [`Context::print`] prints it once the tree is printed.
+    /// The output on one line, without comments (`--out cue+compact`).
     pub fn source(&self) -> String {
-        self.raw.text()
+        compact(self.tree.clone(), self.root)
     }
 
     /// The output as a tree without positions, as Go's exporter builds it: printed with
@@ -182,43 +120,19 @@ impl DefOutput {
     /// an alias, or [`DefOutput::PREDECLARED`].
     ///
     /// # Errors
-    /// [`FormatError::Syntax`] if the text does not parse (a bug).
+    /// None: the tree is built, not parsed.
     pub fn tree(&self) -> Result<LinkedTree<'_>, FormatError> {
-        let (mut tree, root) = self.raw.tree(self.version.as_deref())?;
-        let mut idents = std::collections::HashMap::new();
-        let mut fields = std::collections::HashMap::new();
-        for i in 0..tree.len() {
-            #[allow(clippy::cast_possible_truncation)]
-            let id = NodeId(i as u32);
-            let Some(at) = tree.pos(id).offset() else {
-                continue;
-            };
-            match tree.node(id) {
-                Node::Ident { .. } => {
-                    idents.entry(at).or_insert(id);
-                }
-                Node::Field(f) => {
-                    fields.entry(at).or_insert((id, f.value));
-                }
-                _ => {}
-            }
-        }
-        let links = (self.links.iter())
-            .filter_map(|&(at, to)| {
-                let ident = *idents.get(&at)?;
-                let to = match to {
-                    None => Self::PREDECLARED,
-                    Some((f, value)) => {
-                        let (field, v) = *fields.get(&f)?;
-                        if value { v? } else { field }
-                    }
-                };
-                Some((ident, to))
-            })
-            .collect();
-        cuecue_format::unposition(&mut tree);
-        Ok((tree, root, links))
+        Ok((self.tree.clone(), self.root, self.links.clone()))
     }
+}
+
+/// Go's `format.Compact`: no comments, no line breaks but those the syntax needs.
+fn compact(mut tree: Tree<'static>, root: NodeId) -> String {
+    let fo = cuecue_format::FormatOptions {
+        compact: true,
+        ..cuecue_format::FormatOptions::default()
+    };
+    cuecue_format::print(&mut tree, root, &fo)
 }
 
 impl Context {
@@ -226,60 +140,22 @@ impl Context {
     /// expression. Defaults are applied and closed lists print without `...`, as `cue eval`
     /// does.
     pub fn print(&mut self, v: Value, opts: &PrintOptions) -> String {
-        let raw = self.print_src(v, opts);
+        let out = self.print_linked(v, opts);
         if opts.compact {
-            return raw.text();
+            return out.source();
         }
         let fo = cuecue_format::FormatOptions {
             indent: opts.indent.clone(),
             simplify: opts.simplify,
             ..cuecue_format::FormatOptions::default()
         };
-        match raw.tree(opts.language_version.as_deref()) {
-            Ok((mut tree, root)) => {
-                cuecue_format::unposition(&mut tree);
-                cuecue_format::print(&mut tree, root, &fo)
-            }
-            Err(_) => raw.text(),
-        }
+        let mut tree = out.tree;
+        cuecue_format::print(&mut tree, out.root, &fo)
     }
 
-    /// [`Context::print`] as the text before layout, with what the references of `cue
+    /// [`Context::print`] as the tree before layout, with what the references of `cue
     /// def`'s file (with [`PrintOptions::schema`]) point at, as Go's exporter links them.
     pub fn print_linked(&mut self, v: Value, opts: &PrintOptions) -> DefOutput {
-        let mut raw = self.print_src(v, opts);
-        let marks = std::mem::take(&mut raw.marks);
-        let at = |o: u32| o;
-        let fields: std::collections::HashMap<u32, u32> = (marks.iter())
-            .filter_map(|&(o, m)| match m {
-                Mark::Field(f) => Some((f, o)),
-                _ => None,
-            })
-            .collect();
-        let target: std::collections::HashMap<u32, LinkTarget> =
-            std::mem::take(&mut raw.links).into_iter().collect();
-        let links = (marks.iter())
-            .filter_map(|&(o, m)| match m {
-                Mark::Predeclared => Some((at(o), None)),
-                Mark::Ref(r) => {
-                    let (f, value) = match *target.get(&r)? {
-                        LinkTarget::Value(f) => (f, true),
-                        LinkTarget::Field(f) => (f, false),
-                        _ => return None,
-                    };
-                    Some((at(o), Some((at(*fields.get(&f)?), value))))
-                }
-                Mark::Field(_) => None,
-            })
-            .collect();
-        DefOutput {
-            raw,
-            version: opts.language_version.clone(),
-            links,
-        }
-    }
-
-    fn print_src(&mut self, v: Value, opts: &PrintOptions) -> Raw {
         let compact;
         let opts = if opts.compact {
             compact = PrintOptions {
@@ -294,89 +170,276 @@ impl Context {
             ctx: self,
             opts,
             pivot: None,
-            out: String::new(),
+            t: Tree::new(""),
             imports: Vec::new(),
-            marks: Vec::new(),
             links: Vec::new(),
             linking: false,
-            keywords: Vec::new(),
-            trying: 0,
-            rendered: HashMap::new(),
-            col: (0, 0),
+            fields: HashMap::new(),
+            refs: Vec::new(),
         };
-        if opts.schema {
-            p.file(v);
+        let mut decls = if opts.schema {
+            p.file(v)
         } else {
             let v = p.resolve(v);
             if let Some(m) = p.missing(v) {
-                let _ = write!(p.out, "_|_ // {m}");
+                let b = p.bottom(Some(&m));
+                vec![p.embed(b)]
             } else if p.ctx.is_incomplete(v) {
-                p.file(v);
+                p.file(v)
             } else if p.ctx.list_info(v).is_none()
                 && p.ctx.literal(v).is_none()
                 && !p.is_struct(v)
                 && matches!(p.ctx.incomplete_kind(v), Kind::BOTTOM | Kind::TOP)
             {
                 // An incomplete value prints as written, like Go's fallback to expressions.
-                p.file(v);
+                p.file(v)
             } else {
                 let postfix = p.postfix_aliases();
                 p.pivot = p.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
                 if p.pivot.is_some() {
                     // The first pass counts the references leaving `v`.
                     p.data(v);
-                    p.out.clear();
+                    p.t = Tree::new("");
                     p.imports.clear();
-                    p.marks.clear();
-                    p.keywords.clear();
-                    p.rendered.clear();
-                    p.col = (0, 0);
                     if let Some(s) = &mut p.pivot {
                         p.ctx.rt.pivot_counted(s);
                     }
                 }
-                p.data(v);
+                let mut decls = p.data(v);
                 if let Some(mut s) = p.pivot.take() {
                     let lets = p.ctx.rt.pivot_lets(&mut s);
-                    p.lets(lets);
+                    p.lets(lets, &mut decls);
                 }
+                decls
             }
+        };
+        if !p.imports.is_empty() {
+            let specs = std::mem::take(&mut p.imports)
+                .into_iter()
+                .map(|(path, name)| {
+                    let name = name.map(|n| p.ident(&n));
+                    let path = p.lit(T::String, &format!("{path:?}"));
+                    p.t.push(Node::ImportSpec { name, path })
+                })
+                .collect();
+            let d = p.t.push(Node::ImportDecl {
+                import: Pos::NONE,
+                lparen: Pos::NONE,
+                specs,
+                rparen: Pos::NONE,
+            });
+            decls.insert(0, d);
         }
-        p.out.push('\n');
-        let mut src = String::new();
-        match p.imports.len() {
-            0 => {}
-            1 => {
-                let _ = writeln!(
-                    src,
-                    "import {}\n",
-                    p.imports.first().map_or("", String::as_str)
-                );
-            }
-            _ => {
-                src.push_str("import (\n");
-                for i in &p.imports {
-                    let _ = writeln!(src, "\t{i}");
-                }
-                src.push_str(")\n\n");
-            }
-        }
-        let at = |o: usize| u32::try_from(o + src.len()).unwrap_or(u32::MAX);
-        let marks = p.marks.iter().map(|&(o, m)| (at(o), m)).collect();
-        let keywords = p.keywords.iter().map(|&o| at(o)).collect();
-        src.push_str(&p.out);
-        Raw {
-            src,
-            marks,
-            links: p.links,
-            keywords,
+        let root = p.t.push(Node::File { decls });
+        let target: HashMap<u32, LinkTarget> = std::mem::take(&mut p.links).into_iter().collect();
+        let links = (p.refs.iter())
+            .filter_map(|&(ident, r)| {
+                let Some(r) = r else {
+                    return Some((ident, DefOutput::PREDECLARED));
+                };
+                let (f, value) = match *target.get(&r)? {
+                    LinkTarget::Value(f) => (f, true),
+                    LinkTarget::Field(f) => (f, false),
+                    _ => return None,
+                };
+                let &(field, v) = p.fields.get(&f)?;
+                Some((ident, if value { v } else { field }))
+            })
+            .collect();
+        DefOutput {
+            tree: p.t,
+            root,
+            links,
         }
     }
 }
 
 impl Printer<'_> {
+    fn ident(&mut self, name: &str) -> NodeId {
+        let name = self.t.intern(name);
+        self.t.push(Node::Ident {
+            pos: Pos::NONE,
+            name,
+        })
+    }
+
+    fn lit(&mut self, kind: T, text: &str) -> NodeId {
+        let value = self.t.intern(text);
+        self.t.push(Node::BasicLit {
+            pos: Pos::NONE,
+            kind,
+            value,
+        })
+    }
+
+    fn embed(&mut self, expr: NodeId) -> NodeId {
+        self.t.push(Node::Embed { expr })
+    }
+
+    fn strukt(&mut self, elts: Vec<NodeId>) -> NodeId {
+        self.t.push(Node::Struct {
+            hash: Pos::NONE,
+            lbrace: Pos::NONE,
+            elts,
+            rbrace: Pos::NONE,
+        })
+    }
+
+    fn paren(&mut self, x: NodeId) -> NodeId {
+        self.t.push(Node::Paren {
+            lparen: Pos::NONE,
+            x,
+            rparen: Pos::NONE,
+        })
+    }
+
+    fn binary(&mut self, op: T, x: NodeId, y: NodeId) -> NodeId {
+        self.t.push(Node::Binary {
+            x,
+            pos: Pos::NONE,
+            op,
+            y,
+        })
+    }
+
+    fn unary(&mut self, op: T, x: NodeId) -> NodeId {
+        self.t.push(Node::Unary {
+            pos: Pos::NONE,
+            op,
+            x,
+        })
+    }
+
+    /// Go's export `bottom`: `_|_`, with the error message as a line comment.
+    fn bottom(&mut self, msg: Option<&str>) -> NodeId {
+        let b = self.t.push(Node::Bottom { pos: Pos::NONE });
+        if let Some(m) = msg {
+            let text = self.t.intern(&format!("// {m}"));
+            let cg = self.t.push(Node::CommentGroup {
+                doc: false,
+                line: true,
+                position: 2,
+                list: vec![Comment {
+                    slash: Pos::NONE,
+                    text,
+                }],
+            });
+            self.t.add_comment(b, cg);
+        }
+        b
+    }
+
+    /// A doc comment group of `node`, each line a comment; `rel` is the layout before its
+    /// first line (a section break for a blank line written before it).
+    fn doc(&mut self, node: NodeId, doc: &str, rel: RelPos) {
+        self.comment_group(node, doc, rel, 0);
+    }
+
+    /// The doc comments of field `node`, if shown: `doc` before it, `trailing` after it.
+    fn field_docs(
+        &mut self,
+        node: NodeId,
+        doc: Option<&str>,
+        rel: RelPos,
+        trailing: &[(String, bool)],
+    ) {
+        if !self.opts.docs {
+            return;
+        }
+        if let Some(d) = doc {
+            self.doc(node, d, rel);
+        }
+        self.trailing(node, trailing);
+    }
+
+    /// The doc comments closing a struct, kept after its last field (`node`) as Go's
+    /// `extractDocs` keeps them: each a doc group placed after the field, with a blank line
+    /// before it if it had one.
+    fn trailing(&mut self, node: NodeId, groups: &[(String, bool)]) {
+        for (doc, blank) in groups {
+            let rel = if *blank {
+                RelPos::NewSection
+            } else {
+                RelPos::Newline
+            };
+            // Go keeps the group's source position, the number of the field's tokens before
+            // it, so it prints after the field; 5 is that of the shortest field, `a: 1`.
+            self.comment_group(node, doc, rel, 5);
+        }
+    }
+
+    fn comment_group(&mut self, node: NodeId, doc: &str, rel: RelPos, position: i8) {
+        let mut list = Vec::new();
+        for (i, l) in doc.lines().enumerate() {
+            let text = if l.is_empty() {
+                self.t.intern("//")
+            } else {
+                self.t.intern(&format!("// {l}"))
+            };
+            let r = if i == 0 { rel } else { RelPos::Newline };
+            list.push(Comment {
+                slash: Pos::rel_only(r),
+                text,
+            });
+        }
+        let cg = self.t.push(Node::CommentGroup {
+            doc: true,
+            line: false,
+            position,
+            list,
+        });
+        self.t.add_comment(node, cg);
+    }
+
+    fn attr(&mut self, name: &str, body: &str) -> NodeId {
+        let text = self.t.intern(&format!("@{name}({body})"));
+        self.t.push(Node::Attribute {
+            pos: Pos::NONE,
+            text,
+        })
+    }
+
+    /// A field label written as a selector: an identifier, or a quoted string.
+    fn label(&mut self, sel: &str) -> NodeId {
+        if sel.trim_start_matches('#').starts_with(['"', '\'']) {
+            self.lit(T::String, sel)
+        } else {
+            self.ident(sel)
+        }
+    }
+
+    fn field(
+        &mut self,
+        label: NodeId,
+        alias: Option<NodeId>,
+        (optional, required): (bool, bool),
+        value: NodeId,
+        attrs: Vec<NodeId>,
+    ) -> NodeId {
+        let constraint = match (optional, required) {
+            (true, _) => Constraint::Optional,
+            (_, true) => Constraint::Required,
+            _ => Constraint::None,
+        };
+        self.t.push(Node::Field(FieldData {
+            label: Some(label),
+            alias,
+            constraint,
+            value: Some(value),
+            attrs,
+            ..FieldData::default()
+        }))
+    }
+
+    /// A reference identifier of `cue def`'s file, linked to what it points at.
+    fn link(&mut self, ident: NodeId, r: Option<u32>) {
+        if self.linking {
+            self.refs.push((ident, r));
+        }
+    }
+
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
-    fn file(&mut self, v: Value) {
+    fn file(&mut self, v: Value) -> Vec<NodeId> {
         let postfix = self.postfix_aliases();
         let (ds, lets, links) = if self.opts.schema {
             self.ctx
@@ -387,82 +450,83 @@ impl Printer<'_> {
         };
         self.links = links;
         self.linking = self.opts.schema;
-        match ds.as_slice() {
+        let mut decls = match ds.as_slice() {
             // `cue eval` prints expressions as they are, without `def`'s `_#def` wrapper.
             [Decl::Embed(Expr::Ident(n)), Decl::Field { value, .. }]
                 if !self.opts.schema && n == "_#def" =>
             {
                 match value {
                     Expr::Struct(ds) => self.decls(ds, 0),
-                    e => self.expr(e, 0, 0),
+                    e => {
+                        let x = self.expr(e, 0, 0);
+                        vec![self.embed(x)]
+                    }
                 }
             }
             _ => self.decls(&ds, 0),
-        }
-        self.lets(lets);
+        };
+        self.lets(lets, &mut decls);
         self.linking = false;
+        decls
     }
 
     /// In `cue eval`, a value that is not written as an expression.
-    fn data(&mut self, v: Value) {
+    fn data(&mut self, v: Value) -> Vec<NodeId> {
         if self.is_struct(v) {
-            self.fields(v, 0);
+            let fs = self.shown(v);
+            self.field_list(&fs, 0)
         } else {
-            self.value(v, 0);
+            let x = self.value(v, 0);
+            vec![self.embed(x)]
         }
     }
 
-    /// The `let`s hoisted for references that leave the value (Go's `completePivot`).
-    fn lets(&mut self, lets: Vec<cuecue_eval::Hoisted>) {
+    /// The `let`s hoisted for references that leave the value (Go's `completePivot`), each
+    /// as Go's `addExpr` adds it: after a section break, documented with the path of what
+    /// it holds.
+    fn lets(&mut self, lets: Vec<cuecue_eval::Hoisted>, decls: &mut Vec<NodeId>) {
         for h in lets {
-            self.out.push_str("\n\n//cue:path: ");
+            let mut path = String::from("//cue:path: ");
             if let Some(k) = &h.pkg {
-                let path = self.ctx.import_path(k).to_owned();
-                if path.contains(['.', '/', ':']) {
-                    let _ = write!(self.out, "{path:?}");
+                let p = self.ctx.import_path(k).to_owned();
+                if p.contains(['.', '/', ':']) {
+                    let _ = write!(path, "{p:?}");
                 } else {
-                    self.out.push_str(&path);
+                    path.push_str(&p);
                 }
                 if !h.path.is_empty() {
-                    self.out.push('.');
+                    path.push('.');
                 }
             }
-            self.out.push_str(&h.path);
-            self.out.push_str("\nlet ");
-            self.name(&h.name);
-            self.out.push_str(" = ");
-            self.expr(&h.value, 0, 0);
-        }
-    }
-
-    /// Writes the identifier `n`. In `cue def`'s file, a keyword, which Go's exporter may
-    /// bind (`let in = self`, `g~(for)`) before `astutil.Sanitize` renames it, is written
-    /// after [`KEYWORD`] for the text to parse; [`Raw`] drops it again.
-    fn name(&mut self, n: &str) {
-        if self.linking
-            && matches!(
-                n,
-                "if" | "else" | "for" | "in" | "let" | "try" | "fallback" | "otherwise" | "func"
-            )
-        {
-            self.keywords.push(self.out.len());
-            self.out.push_str(KEYWORD);
-        }
-        self.out.push_str(n);
-    }
-
-    fn mark(&mut self, m: Mark) {
-        if self.linking {
-            self.marks.push((self.out.len(), m));
+            path.push_str(&h.path);
+            let ident = self.ident(&h.name);
+            let expr = self.expr(&h.value, 0, 0);
+            let l = self.t.push(Node::Let {
+                pos: Pos::rel_only(RelPos::NewSection),
+                ident,
+                expr,
+            });
+            let text = self.t.intern(&path);
+            let cg = self.t.push(Node::CommentGroup {
+                doc: true,
+                line: false,
+                position: 0,
+                list: vec![Comment {
+                    slash: Pos::rel_only(RelPos::NewSection),
+                    text,
+                }],
+            });
+            self.t.add_comment(l, cg);
+            decls.push(l);
         }
     }
 
     /// In `cue eval`, an incomplete value as written (Go's fallback to expressions).
-    fn written(&mut self, v: Value, depth: usize) -> bool {
+    fn written(&mut self, v: Value, depth: usize) -> Option<NodeId> {
         // Go exports the conjuncts of an incomplete value (an `adt.Bottom` base); an
         // unresolved disjunction is a value (`{x: 1} | {x: 2, y: 3}`), printed arm by arm.
         if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
-            return false;
+            return None;
         }
         let e = if let Some(s) = &mut self.pivot {
             self.ctx.rt.leaf_syntax_in(s, v.0)
@@ -470,8 +534,7 @@ impl Printer<'_> {
             let postfix = self.postfix_aliases();
             self.ctx.leaf_syntax_for(v, postfix)
         };
-        self.expr(&e, depth, 0);
-        true
+        Some(self.expr(&e, depth, 0))
     }
 
     /// Aliases print in the postfix form (`a~(X)`) for a target language version from
@@ -540,206 +603,65 @@ impl Printer<'_> {
             .collect()
     }
 
-    /// A doc comment, each line followed by the indentation of the declaration it documents.
-    fn doc_lines(&mut self, doc: &str, depth: usize) {
-        for l in doc.lines() {
-            if l.is_empty() {
-                self.out.push_str("//\n");
-            } else {
-                let _ = writeln!(self.out, "// {l}");
-            }
-            self.indent(depth);
-        }
+    fn field_list(&mut self, fs: &[crate::Field], depth: usize) -> Vec<NodeId> {
+        cuecue_eval::grow_stack(|| self.field_list_inner(fs, depth))
     }
 
-    fn indent(&mut self, depth: usize) {
-        for _ in 0..depth {
-            self.out.push('\t');
-        }
-    }
-
-    /// The fields of struct `v`, one per line.
-    fn fields(&mut self, v: Value, depth: usize) {
-        let fs = self.shown(v);
-        self.field_list(&fs, depth);
-    }
-
-    fn field_list(&mut self, fs: &[crate::Field], depth: usize) {
-        // Folded single-field chains (`a: b: c: 1`) recurse here directly.
-        cuecue_eval::grow_stack(|| self.field_list_inner(fs, depth));
-    }
-
-    fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) {
-        for (i, f) in fs.iter().enumerate() {
-            if i > 0 && self.opts.compact {
-                self.out.push_str(", ");
-            } else if i > 0 {
-                self.out.push('\n');
-                // A doc comment written after a blank line keeps it, as in Go.
-                if self.opts.docs && f.doc.is_some() && f.section {
-                    self.out.push('\n');
-                }
-                self.indent(depth);
-            }
-            if self.opts.docs
-                && let Some(d) = &f.doc
-            {
-                for l in d.lines() {
-                    if l.is_empty() {
-                        self.out.push_str("//\n");
-                    } else {
-                        let _ = writeln!(self.out, "// {l}");
-                    }
-                    self.indent(depth);
-                }
-            }
-            self.out.push_str(&f.selector);
-            if f.optional {
-                self.out.push('?');
-            } else if f.required {
-                self.out.push('!');
-            }
-            self.out.push_str(": ");
-            let attrs = self.opts.attributes && !f.attrs.is_empty();
+    fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for f in fs {
             let v = self.resolve(f.value);
-            if let Some(e) = self.error(v) {
-                let _ = write!(self.out, "_|_ // {e}");
-                continue;
-            }
-            if !f.optional && self.written(v, depth) {
-                continue;
-            }
-            // Go's export (`vertex`): an optional field in error, such as a structural cycle
-            // (`foo?: Foo` in `Foo`), is shown as its conjuncts.
-            if f.optional && !self.opts.schema && self.ctx.incomplete_kind(v) == Kind::BOTTOM {
+            let value = if let Some(e) = self.error(v) {
+                self.bottom(Some(&e))
+            } else if let Some(x) = (!f.optional).then(|| self.written(v, depth)).flatten() {
+                x
+            } else if f.optional && !self.opts.schema && self.ctx.incomplete_kind(v) == Kind::BOTTOM
+            {
+                // Go's export (`vertex`): an optional field in error, such as a structural
+                // cycle (`foo?: Foo` in `Foo`), is shown as its conjuncts.
                 let mut es = self.ctx.syntax(v);
                 let e = if es.len() == 1 {
                     es.remove(0)
                 } else {
                     Expr::And(es)
                 };
-                self.expr(&e, depth, 0);
-                continue;
-            }
-            if !attrs && self.is_struct(v) {
-                let inner = self.shown(v);
-                if let [g] = inner.as_slice()
-                    && !(self.opts.docs && g.doc.is_some())
-                {
-                    self.field_list(&inner, depth);
-                    continue;
-                }
-                self.strukt(&inner, depth);
+                self.expr(&e, depth, 0)
             } else {
-                self.value(v, depth);
-            }
-            if attrs {
-                for a in &f.attrs {
-                    let _ = write!(self.out, " @{}({})", a.name, a.body);
-                }
-            }
+                self.value(v, depth)
+            };
+            let attrs = if self.opts.attributes {
+                (f.attrs.iter())
+                    .map(|a| self.attr(&a.name, &a.body))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let label = self.label(&f.selector);
+            let n = self.field(label, None, (f.optional, f.required), value, attrs);
+            // A doc comment written after a blank line keeps it, as in Go.
+            let rel = if f.section {
+                RelPos::NewSection
+            } else {
+                RelPos::Newline
+            };
+            self.field_docs(n, f.doc.as_deref(), rel, &f.trailing);
+            out.push(n);
         }
+        out
     }
 
-    /// A struct literal; a single field stays on one line when it fits.
-    fn strukt(&mut self, fs: &[crate::Field], depth: usize) {
-        if fs.is_empty() {
-            self.out.push_str("{}");
-            return;
-        }
-        if self.opts.compact {
-            self.out.push('{');
-            self.field_list(fs, depth + 1);
-            self.out.push('}');
-            return;
-        }
-        // Only a single field can stay on one line: rendering more to find out would be
-        // thrown away, at every level of nesting.
-        if fs.len() == 1 {
-            self.try_layout(|p| {
-                let mark = p.out.len();
-                p.out.push('{');
-                p.field_list(fs, depth + 1);
-                p.out.push('}');
-                if p.out[mark..].contains('\n') {
-                    p.truncate(mark);
-                    p.broken_struct(fs, depth);
-                }
-            });
-        } else {
-            self.broken_struct(fs, depth);
-        }
+    fn value(&mut self, v: Value, depth: usize) -> NodeId {
+        cuecue_eval::grow_stack(|| self.value_inner(v, depth))
     }
 
-    fn broken_struct(&mut self, fs: &[crate::Field], depth: usize) {
-        self.out.push_str("{\n");
-        self.indent(depth + 1);
-        self.field_list(fs, depth + 1);
-        self.out.push('\n');
-        self.indent(depth);
-        self.out.push('}');
-    }
-
-    /// Renders a layout that may be thrown away and rendered again: the values rendered
-    /// meanwhile are kept, as the second rendering meets them again.
-    fn try_layout(&mut self, f: impl FnOnce(&mut Self)) {
-        self.trying += 1;
-        f(self);
-        self.trying -= 1;
-        if self.trying == 0 {
-            self.rendered.clear();
-        }
-    }
-
-    fn truncate(&mut self, at: usize) {
-        self.out.truncate(at);
-        self.marks.retain(|m| m.0 < at);
-        self.keywords.retain(|&k| k < at);
-        if self.col.0 > at {
-            self.col = (0, 0);
-        }
-    }
-
-    /// The display width of the current line.
-    fn column(&mut self) -> usize {
-        let (from, w) = self.col;
-        let tail = &self.out[from..];
-        let w = match tail.rfind('\n') {
-            Some(i) => width(&tail[i + 1..]),
-            None => w + width(tail),
-        };
-        self.col = (self.out.len(), w);
-        w
-    }
-
-    fn value(&mut self, v: Value, depth: usize) {
-        if self.trying == 0 {
-            return cuecue_eval::grow_stack(|| self.value_inner(v, depth));
-        }
-        let key = (v, depth, self.column());
-        if let Some(t) = self.rendered.get(&key) {
-            self.out.push_str(t);
-            return;
-        }
-        let mark = self.out.len();
-        cuecue_eval::grow_stack(|| self.value_inner(v, depth));
-        self.rendered.insert(key, self.out[mark..].to_owned());
-    }
-
-    #[allow(clippy::too_many_lines)] // one arm per kind of value
-    fn value_inner(&mut self, v: Value, depth: usize) {
+    fn value_inner(&mut self, v: Value, depth: usize) -> NodeId {
         let v = self.resolve(v);
-        if self.written(v, depth) {
-            return;
+        if let Some(x) = self.written(v, depth) {
+            return x;
         }
         if let Some(d) = self.ctx.disjunction(v) {
+            let mut out: Option<NodeId> = None;
             for (i, x) in d.values.into_iter().enumerate() {
-                if i > 0 {
-                    self.out.push_str(" | ");
-                }
-                if d.default == Some(i) && self.opts.schema {
-                    self.out.push('*');
-                }
                 // A scalar arm with definitions beside it (`#D: int, #D | string`) is
                 // laid out like a struct with an embedded value, as Go does.
                 let fs = if self.is_struct(x) || self.ctx.list_info(x).is_some() {
@@ -747,144 +669,148 @@ impl Printer<'_> {
                 } else {
                     self.shown(x)
                 };
-                if fs.is_empty() {
-                    self.value(x, depth);
+                let mut arm = if fs.is_empty() {
+                    self.value(x, depth)
                 } else {
-                    self.out.push_str("{\n");
-                    self.indent(depth + 1);
-                    self.value(x, depth + 1);
-                    self.out.push('\n');
-                    self.indent(depth + 1);
-                    self.field_list(&fs, depth + 1);
-                    self.out.push('\n');
-                    self.indent(depth);
-                    self.out.push('}');
+                    let e = self.value(x, depth + 1);
+                    let mut elts = vec![self.embed(e)];
+                    elts.extend(self.field_list(&fs, depth + 1));
+                    self.strukt(elts)
+                };
+                if d.default == Some(i) && self.opts.schema {
+                    arm = self.unary(T::Mul, arm);
                 }
+                out = Some(match out {
+                    Some(o) => self.binary(T::Or, o, arm),
+                    None => arm,
+                });
             }
-            return;
+            return out.unwrap_or_else(|| self.ident("_"));
         }
         if let Some(open) = self.ctx.list_info(v) {
             let elems = self.ctx.fields(v);
             let rest = if open && self.opts.schema {
-                let t = self.ctx.any_element(v).map(|t| {
-                    let mut p = Printer {
-                        ctx: &mut *self.ctx,
-                        opts: self.opts,
-                        pivot: None,
-                        out: String::new(),
-                        imports: Vec::new(),
-                        marks: Vec::new(),
-                        links: Vec::new(),
-                        linking: false,
-                        keywords: Vec::new(),
-                        trying: 0,
-                        rendered: HashMap::new(),
-                        col: (0, 0),
-                    };
-                    p.value(t, depth);
-                    for i in p.imports {
-                        if !self.imports.contains(&i) {
-                            self.imports.push(i);
-                        }
-                    }
-                    p.out
-                });
-                Some(t.filter(|t| t != "_").unwrap_or_default())
+                let t = self.ctx.any_element(v).map(|t| self.value(t, depth));
+                Some(t.filter(|&t| !self.is_top(t)))
             } else {
                 None
             };
-            self.try_layout(|p| {
-                let mark = p.out.len();
-                p.list(&elems, rest.as_deref(), depth, false);
-                // Like Go's printer: a list that does not fit in the line width breaks.
-                let line = &p.out[p.out[..mark].rfind('\n').map_or(0, |i| i + 1)..];
-                if !line.contains('\n') && width(line) > 120 && !elems.is_empty() && !p.opts.compact
-                {
-                    p.truncate(mark);
-                    p.list(&elems, rest.as_deref(), depth, true);
-                }
-            });
-            return;
+            return self.list(&elems, rest, depth);
         }
         if self.is_struct(v) {
             let fs = self.shown(v);
-            self.strukt(&fs, depth);
-            return;
+            let elts = self.field_list(&fs, depth + 1);
+            return self.strukt(elts);
         }
         if let Some(l) = self.ctx.literal(v) {
-            self.literal(&l, depth);
-            return;
+            return self.literal(&l, depth);
         }
         let e = self.ctx.scalar_syntax(v);
-        self.expr(&e, depth, 0);
+        self.expr(&e, depth, 0)
     }
 
-    fn list(&mut self, elems: &[crate::Field], rest: Option<&str>, depth: usize, broken: bool) {
-        // An erroneous element (`cue eval -i`) gets its own line and comment.
-        if !broken && elems.iter().any(|e| self.error(e.value).is_some()) {
-            return self.list(elems, rest, depth, true);
-        }
-        self.out.push('[');
-        let d = depth + usize::from(broken);
-        for (i, e) in elems.iter().enumerate() {
-            if broken {
-                self.out.push('\n');
-                self.indent(d);
-            } else if i > 0 {
-                self.out.push_str(", ");
-            }
+    fn is_top(&self, n: NodeId) -> bool {
+        matches!(self.t.node(n), Node::Ident { name, .. } if self.t.text(*name) == "_")
+    }
+
+    /// `rest` is the list's `...` with its element type, if open (`Some(None)` for `...`).
+    #[expect(
+        clippy::option_option,
+        reason = "no `...`, `...`, or `...T`, as in `Expr::List`"
+    )]
+    fn list(
+        &mut self,
+        elems: &[crate::Field],
+        rest: Option<Option<NodeId>>,
+        depth: usize,
+    ) -> NodeId {
+        let d = depth + 1;
+        let mut elts = Vec::new();
+        for e in elems {
             let x = self.resolve(e.value);
-            if let Some(err) = self.error(x) {
-                let _ = write!(self.out, "_|_, // {err}");
-                continue;
-            }
-            if self.is_struct(x) {
+            let n = if let Some(err) = self.error(x) {
+                self.bottom(Some(&err))
+            } else if self.is_struct(x) {
                 let fs = self.shown(x);
-                self.strukt(&fs, d);
+                let inner = self.field_list(&fs, d + 1);
+                self.strukt(inner)
             } else if !self.opts.schema
                 && self.ctx.literal(x).is_some()
                 && let Some(t) = self.ctx.literal_text(e.value)
             {
                 // Go's `extractBasic`: an element as written.
-                self.out.push_str(&t);
+                self.lit(lit_kind(&t), &t)
             } else {
-                self.value(x, d);
-            }
-            if broken {
-                self.out.push(',');
-            }
+                self.value(x, d)
+            };
+            elts.push(n);
         }
-        if let Some(r) = rest {
-            if broken {
-                self.out.push('\n');
-                self.indent(d);
-            } else if !elems.is_empty() {
-                self.out.push_str(", ");
-            }
-            self.out.push_str("...");
-            self.out.push_str(r);
+        if let Some(ty) = rest {
+            elts.push(self.t.push(Node::Ellipsis { pos: Pos::NONE, ty }));
         }
-        if broken {
-            self.out.push('\n');
-            self.indent(depth);
-        }
-        self.out.push(']');
+        self.t.push(Node::List {
+            hash: Pos::NONE,
+            lbrack: Pos::NONE,
+            elts,
+            rbrack: Pos::NONE,
+        })
     }
 
-    fn literal(&mut self, l: &Literal, depth: usize) {
+    fn literal(&mut self, l: &Literal, depth: usize) -> NodeId {
         match l {
-            Literal::Null => self.out.push_str("null"),
-            Literal::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
-            Literal::Num(n) => self.out.push_str(&n.to_cue()),
+            Literal::Null => self.lit(T::Null, "null"),
+            Literal::Bool(true) => self.lit(T::True, "true"),
+            Literal::Bool(false) => self.lit(T::False, "false"),
+            Literal::Num(n) => {
+                let s = n.to_cue();
+                self.lit(lit_kind(&s), &s)
+            }
             Literal::String(s) => {
                 let s = string(s, depth, &self.opts.indent);
-                self.out.push_str(&s);
+                self.lit(T::String, &s)
             }
             Literal::Bytes(b) => {
                 let s = bytes(b, depth, &self.opts.indent);
-                self.out.push_str(&s);
+                self.lit(T::String, &s)
             }
         }
+    }
+}
+
+/// The token kind of a literal as written: a string, a number, or `null`, `true`, `false`.
+fn lit_kind(s: &str) -> T {
+    match s {
+        "null" => T::Null,
+        "true" => T::True,
+        "false" => T::False,
+        _ if s.trim_start_matches('#').starts_with(['"', '\'']) => T::String,
+        _ if s.starts_with("0x") || s.starts_with("0o") || s.starts_with("0b") => T::Int,
+        _ if s.contains(['.', 'e', 'E']) => T::Float,
+        _ => T::Int,
+    }
+}
+
+/// The token of an operator.
+fn op_token(op: &str) -> T {
+    match op {
+        "|" => T::Or,
+        "&" => T::And,
+        "||" => T::LOr,
+        "&&" => T::LAnd,
+        "==" => T::Eql,
+        "!=" => T::Neq,
+        "<" => T::Lss,
+        "<=" => T::Leq,
+        ">" => T::Gtr,
+        ">=" => T::Geq,
+        "=~" => T::Mat,
+        "!~" => T::NMat,
+        "+" => T::Add,
+        "-" => T::Sub,
+        "*" => T::Mul,
+        "/" => T::Quo,
+        "!" => T::Not,
+        _ => T::Illegal,
     }
 }
 
@@ -902,36 +828,34 @@ fn precedence(op: &str) -> u8 {
 }
 
 impl Printer<'_> {
-    /// Struct declarations, one per line (`cue def`).
-    fn decls(&mut self, ds: &[Decl], depth: usize) {
+    /// Struct declarations (`cue def`).
+    fn decls(&mut self, ds: &[Decl], depth: usize) -> Vec<NodeId> {
+        let mut out = Vec::new();
         let mut blank = false;
-        let mut first = true;
         for d in ds {
             if matches!(d, Decl::Blank) {
                 blank = true;
                 continue;
             }
-            if !first && self.opts.compact {
-                self.out.push_str(", ");
-            } else if !first {
-                self.newline();
-                // The blank line is the doc comment's (or the comprehension's) in Go.
-                if blank && (self.opts.docs || matches!(d, Decl::Comprehension { .. })) {
-                    self.out.push('\n');
-                }
-                self.indent(depth);
-            }
-            (blank, first) = (false, false);
-            self.decl(d, depth);
+            // The blank line is the doc comment's or the aliased label's in Go.
+            let rel = if blank {
+                RelPos::NewSection
+            } else {
+                RelPos::Newline
+            };
+            blank = false;
+            out.push(self.decl(d, depth, rel));
         }
+        out
     }
 
-    fn decl(&mut self, d: &Decl, depth: usize) {
-        // Chained fields (`a: b: 1`) recurse through `field_value` without `expr`.
-        cuecue_eval::grow_stack(|| self.decl_inner(d, depth));
+    fn decl(&mut self, d: &Decl, depth: usize, rel: RelPos) -> NodeId {
+        // Chained fields (`a: b: 1`) recurse through the value.
+        cuecue_eval::grow_stack(|| self.decl_inner(d, depth, rel))
     }
 
-    fn decl_inner(&mut self, d: &Decl, depth: usize) {
+    /// A declaration; `rel` is the layout before it (a section break for a blank line).
+    fn decl_inner(&mut self, d: &Decl, depth: usize, rel: RelPos) -> NodeId {
         match d {
             Decl::Field {
                 label,
@@ -941,43 +865,41 @@ impl Printer<'_> {
                 value,
                 doc,
                 attrs,
+                trailing,
                 link,
+                ..
             } => {
-                if self.opts.docs
-                    && let Some(doc) = doc
-                {
-                    self.doc_lines(doc, depth);
-                }
-                if let Some(l) = link {
-                    self.mark(Mark::Field(*l));
-                }
                 let postfix = self.postfix_aliases();
-                if let Some(a) = alias
-                    && !postfix
-                {
-                    self.name(a);
-                    self.out.push('=');
-                }
-                self.out.push_str(label);
-                if let Some(a) = alias
-                    && postfix
-                {
-                    self.out.push_str("~(");
-                    self.name(a);
-                    self.out.push(')');
-                }
-                self.out.push_str(match (optional, required) {
-                    (true, _) => "?",
-                    (_, true) => "!",
-                    _ => "",
-                });
-                self.out.push_str(": ");
-                self.field_value(value, depth, self.opts.attributes && !attrs.is_empty());
-                if self.opts.attributes {
-                    for a in attrs {
-                        let _ = write!(self.out, " @{}({})", a.name, a.body);
+                let mut l = self.label(label);
+                let mut field_alias = None;
+                if let Some(a) = alias {
+                    // Go's `prepareAliasedField` copies the label, and with it its position.
+                    self.t.set_pos(l, Pos::rel_only(rel));
+                    let ident = self.ident(a);
+                    if postfix {
+                        field_alias = Some(self.t.push(Node::PostfixAlias {
+                            tilde: Pos::NONE,
+                            label: None,
+                            field: ident,
+                        }));
+                    } else {
+                        l = self.t.push(Node::Alias { ident, expr: l });
                     }
                 }
+                let v = self.expr(value, depth + 1, 0);
+                let attrs = if self.opts.attributes {
+                    attrs.iter().map(|a| self.attr(&a.name, &a.body)).collect()
+                } else {
+                    Vec::new()
+                };
+                let n = self.field(l, field_alias, (*optional, *required), v, attrs);
+                self.field_docs(n, doc.as_deref(), rel, trailing);
+                if let Some(l) = link
+                    && self.linking
+                {
+                    self.fields.insert(*l, (n, v));
+                }
+                n
             }
             Decl::Dynamic {
                 key,
@@ -985,49 +907,58 @@ impl Printer<'_> {
                 required,
                 value,
             } => {
-                if matches!(key, Expr::Interpolation { .. }) {
-                    self.expr(key, depth, 0);
+                let k = self.expr(key, depth, 0);
+                let l = if matches!(key, Expr::Interpolation { .. }) {
+                    k
                 } else {
-                    self.out.push('(');
-                    self.expr(key, depth, 0);
-                    self.out.push(')');
-                }
-                self.out.push_str(match (optional, required) {
-                    (true, _) => "?",
-                    (_, true) => "!",
-                    _ => "",
-                });
-                self.out.push_str(": ");
-                self.expr(value, depth, 0);
+                    self.paren(k)
+                };
+                let v = self.expr(value, depth + 1, 0);
+                self.field(l, None, (*optional, *required), v, Vec::new())
             }
             Decl::Pattern { .. } => self.pattern(d, depth),
-            Decl::Ellipsis => self.out.push_str("..."),
-            Decl::Embed(e) => self.expr(e, depth, 0),
+            Decl::Ellipsis => self.t.push(Node::Ellipsis {
+                pos: Pos::NONE,
+                ty: None,
+            }),
+            Decl::Embed(e) => {
+                let x = self.expr(e, depth, 0);
+                self.embed(x)
+            }
             Decl::Attr { attr, doc } => {
+                let n = self.attr(&attr.name, &attr.body);
                 if self.opts.docs
                     && let Some(doc) = doc
                 {
-                    self.doc_lines(doc, depth);
+                    self.doc(n, doc, rel);
                 }
-                let _ = write!(self.out, "@{}({})", attr.name, attr.body);
+                n
             }
             Decl::Let { name, value } => {
-                self.out.push_str("let ");
-                self.name(name);
-                self.out.push_str(" = ");
-                self.expr(value, depth, 0);
+                let ident = self.ident(name);
+                let expr = self.expr(value, depth, 0);
+                self.t.push(Node::Let {
+                    pos: Pos::rel_only(RelPos::Newline),
+                    ident,
+                    expr,
+                })
             }
-            Decl::Comprehension { clauses, body } => {
-                self.clauses(clauses, depth);
-                self.body(body, depth);
+            Decl::Comprehension {
+                clauses,
+                rels,
+                body,
+                ..
+            } => self.comprehension(clauses, rels, body, depth),
+            _ => {
+                let x = self.ident("_");
+                self.embed(x)
             }
-            _ => self.out.push('_'),
         }
     }
 
     /// `[filter]: value` with its label alias and field alias, in the form of the target
     /// language version.
-    fn pattern(&mut self, d: &Decl, depth: usize) {
+    fn pattern(&mut self, d: &Decl, depth: usize) -> NodeId {
         let Decl::Pattern {
             filter,
             value,
@@ -1035,424 +966,375 @@ impl Printer<'_> {
             field_alias,
         } = d
         else {
-            return;
+            let top = self.ident("_");
+            return self.embed(top);
         };
         let (alias, field_alias) = (alias.as_deref(), field_alias.as_deref());
         let postfix = self.postfix_aliases();
-        if let Some(v) = field_alias
+        let mut filter = self.expr(filter, depth, 0);
+        if let Some(name) = alias
             && !postfix
         {
-            self.name(v);
-            self.out.push('=');
+            let ident = self.ident(name);
+            filter = self.t.push(Node::Alias {
+                ident,
+                expr: filter,
+            });
         }
-        self.out.push('[');
-        if let Some(a) = alias
+        let mut label = self.t.push(Node::List {
+            hash: Pos::NONE,
+            lbrack: Pos::NONE,
+            elts: vec![filter],
+            rbrack: Pos::NONE,
+        });
+        if let Some(name) = field_alias
             && !postfix
         {
-            self.name(a);
-            self.out.push('=');
+            let ident = self.ident(name);
+            label = self.t.push(Node::Alias { ident, expr: label });
         }
-        self.expr(filter, depth, 0);
-        self.out.push(']');
         // Only the dual form binds a label (Go's `setLabelAlias`).
-        if postfix {
-            match (alias, field_alias) {
-                (Some(k), v) => {
-                    self.out.push_str("~(");
-                    self.name(k);
-                    self.out.push(',');
-                    self.name(v.unwrap_or("_"));
-                    self.out.push(')');
-                }
-                (None, Some(v)) => {
-                    self.out.push_str("~(");
-                    self.name(v);
-                    self.out.push(')');
-                }
-                (None, None) => {}
+        let names = match (postfix, alias, field_alias) {
+            (true, Some(key), name) => {
+                let key = Some(self.ident(key));
+                let field = self.ident(name.unwrap_or("_"));
+                Some((key, field))
             }
-        }
-        self.out.push_str(": ");
-        self.field_value(value, depth, false);
+            (true, None, Some(name)) => Some((None, self.ident(name))),
+            _ => None,
+        };
+        let postfix_alias = names.map(|(key, field)| {
+            self.t.push(Node::PostfixAlias {
+                tilde: Pos::NONE,
+                label: key,
+                field,
+            })
+        });
+        let value = self.expr(value, depth + 1, 0);
+        self.field(label, postfix_alias, (false, false), value, Vec::new())
     }
 
-    /// A field's value; `a: b: c` for a struct of one field (Go's `inlineField`): not when
-    /// either field carries attributes, nor a doc comment on the inner one.
-    fn field_value(&mut self, value: &Expr, depth: usize, attrs: bool) {
-        let shown = |a: &Vec<crate::Attr>| self.opts.attributes && !a.is_empty();
-        match value {
-            Expr::Struct(inner)
-                if !attrs
-                    && match inner.as_slice() {
-                        [Decl::Field { doc, attrs, .. }] => {
-                            !shown(attrs) && (doc.is_none() || !self.opts.docs)
-                        }
-                        [Decl::Pattern { .. }] => true,
-                        _ => false,
-                    } =>
-            {
-                self.decl(&inner[0], depth);
-            }
-            v => self.expr(v, depth, 0),
-        }
-    }
-
-    /// Comprehension clauses, one per line, then a space for the body.
-    fn clauses(&mut self, cs: &[Clause], depth: usize) {
+    /// A comprehension, each clause on a line of its own: Go copies the clauses' source
+    /// positions, as written one per line. `rel` is the layout before the first.
+    /// Go's exporter copies each clause's source position (`copyMeta`), and with it the
+    /// layout before the clause.
+    fn comprehension(
+        &mut self,
+        cs: &[Clause],
+        rels: &[cuecue_syntax::RelPos],
+        body: &Expr,
+        depth: usize,
+    ) -> NodeId {
+        let mut clauses = Vec::new();
         for (i, c) in cs.iter().enumerate() {
-            if i > 0 {
-                self.newline();
-                self.indent(depth);
-            }
-            match c {
+            let pos = Pos::rel_only(rels.get(i).map_or(RelPos::Newline, |&r| r.into()));
+            let n = match c {
                 Clause::For { key, value, source } => {
-                    self.out.push_str("for ");
-                    if let Some(k) = key {
-                        self.name(k);
-                        self.out.push_str(", ");
-                    }
-                    self.name(value);
-                    self.out.push_str(" in ");
-                    self.expr(source, depth, 0);
+                    let key = key.as_ref().map(|k| self.ident(k));
+                    let value = self.ident(value);
+                    let source = self.expr(source, depth, 0);
+                    self.t.push(Node::For {
+                        pos,
+                        key,
+                        value,
+                        source,
+                    })
                 }
                 Clause::If(e) => {
-                    self.out.push_str("if ");
-                    self.expr(e, depth, 0);
+                    let cond = self.expr(e, depth, 0);
+                    self.t.push(Node::If { pos, cond })
                 }
                 Clause::Let { name, value } => {
-                    self.out.push_str("let ");
-                    self.name(name);
-                    self.out.push_str(" = ");
-                    self.expr(value, depth, 0);
+                    let ident = self.ident(name);
+                    let expr = self.expr(value, depth, 0);
+                    self.t.push(Node::Let { pos, ident, expr })
                 }
-                _ => {}
-            }
+                _ => continue,
+            };
+            clauses.push(n);
         }
-        if self.ends_line() {
-            self.indent(depth);
-        } else {
-            self.out.push(' ');
-        }
-    }
-
-    /// A comprehension body: a non-empty struct as a block, as Go prints it.
-    fn body(&mut self, body: &Expr, depth: usize) {
-        match body {
-            Expr::Struct(ds) if !ds.is_empty() => self.block(ds, depth),
-            e => self.expr(e, depth, 0),
-        }
-    }
-
-    /// Whether the output ends a line (after a line comment), ignoring indentation.
-    fn ends_line(&mut self) -> bool {
-        let t = self.out.trim_end_matches('\t').len();
-        if self.out[..t].ends_with('\n') {
-            self.truncate(t);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Ends the line unless a line comment already did.
-    fn newline(&mut self) {
-        if !self.ends_line() {
-            self.out.push('\n');
-        }
+        let value = self.expr(body, depth, 0);
+        self.t.push(Node::Comprehension {
+            clauses,
+            value,
+            fallback: None,
+        })
     }
 
     /// An import path's package name (`mod.test/a/pkg:x` is `x`), or `alias` as written.
-    fn import(&mut self, key: &str, alias: Option<&str>) -> String {
+    fn import(&mut self, key: &str, alias: Option<&str>) -> NodeId {
         let path = self.ctx.import_path(key).to_owned();
-        let spec = match alias {
-            Some(a) => format!("{a} {path:?}"),
-            None => format!("{path:?}"),
-        };
+        let spec = (path.clone(), alias.map(str::to_owned));
         if !self.imports.contains(&spec) {
             self.imports.push(spec);
         }
         if let Some(a) = alias {
-            return a.to_owned();
+            return self.ident(a);
         }
         // A loaded package's key is `dir:name`; a builtin's is its import path.
-        match key.rsplit_once(':') {
+        let name = match key.rsplit_once(':') {
             Some((_, n)) => n.to_owned(),
             None => path.rsplit('/').next().unwrap_or(&path).to_owned(),
+        };
+        self.ident(&name)
+    }
+
+    /// A function literal from its source, formatted (`format.Node`) and re-parsed as Go's
+    /// `reparseFunc` does.
+    fn func(&mut self, src: &str) -> NodeId {
+        let version = self.opts.language_version.clone();
+        let src = format_func(src);
+        let Ok((from, root)) = cuecue_format::generated_tree(&src, version.as_deref()) else {
+            return self.ident("_");
+        };
+        let x = match from.node(root) {
+            Node::File { decls } => match decls.as_slice() {
+                [d] => match from.node(*d) {
+                    Node::Embed { expr } => Some(*expr),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        match x {
+            Some(x) => self.t.copy_from(&from, x),
+            None => self.ident("_"),
         }
     }
 
     /// `e` as CUE syntax; `outer` is the precedence of the enclosing operator.
-    fn expr(&mut self, e: &Expr, depth: usize, outer: u8) {
-        cuecue_eval::grow_stack(|| self.expr_inner(e, depth, outer));
+    fn expr(&mut self, e: &Expr, depth: usize, outer: u8) -> NodeId {
+        cuecue_eval::grow_stack(|| self.expr_inner(e, depth, outer))
+    }
+
+    fn bin(&mut self, op: &str, xs: &[&Expr], depth: usize, outer: u8) -> NodeId {
+        let prec = precedence(op);
+        let mut acc: Option<NodeId> = None;
+        for (i, x) in xs.iter().enumerate() {
+            // Right operands bind tighter so `a - (b - c)` keeps its parentheses.
+            let y = self.expr(x, depth, if i > 0 && prec > 2 { prec + 1 } else { prec });
+            acc = Some(match acc {
+                Some(a) => self.binary(op_token(op), a, y),
+                None => y,
+            });
+        }
+        let n = acc.unwrap_or_else(|| self.ident("_"));
+        if prec < outer { self.paren(n) } else { n }
     }
 
     #[allow(clippy::too_many_lines)] // one arm per kind of expression
-    fn expr_inner(&mut self, e: &Expr, depth: usize, outer: u8) {
-        let bin = |p: &mut Self, op: &str, xs: &[&Expr]| {
-            let prec = precedence(op);
-            if prec < outer {
-                p.out.push('(');
-            }
-            for (i, x) in xs.iter().enumerate() {
-                if i > 0 {
-                    let _ = write!(p.out, " {op} ");
-                }
-                // Right operands bind tighter so `a - (b - c)` keeps its parentheses.
-                p.expr(x, depth, if i > 0 && prec > 2 { prec + 1 } else { prec });
-            }
-            if prec < outer {
-                p.out.push(')');
-            }
-        };
+    fn expr_inner(&mut self, e: &Expr, depth: usize, outer: u8) -> NodeId {
         match e {
-            Expr::Bottom => self.out.push_str("_|_"),
-            Expr::Error(msg) => {
-                let _ = writeln!(self.out, "_|_ // {msg}");
-                self.indent(depth);
+            Expr::Bottom => self.bottom(None),
+            Expr::Error(msg) => self.bottom(Some(msg)),
+            Expr::Null => self.lit(T::Null, "null"),
+            Expr::Bool(true) => self.lit(T::True, "true"),
+            Expr::Bool(false) => self.lit(T::False, "false"),
+            Expr::Num(n) => {
+                let s = n.to_cue();
+                self.lit(lit_kind(&s), &s)
             }
-            Expr::Null => self.out.push_str("null"),
-            Expr::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
-            Expr::Num(n) => self.out.push_str(&n.to_cue()),
-            Expr::NumText(_, t) | Expr::LitText(t) => self.out.push_str(t),
+            Expr::NumText(_, t) | Expr::LitText(t) => self.lit(lit_kind(t), t),
             Expr::String(s) => {
                 let s = string(s, depth, &self.opts.indent);
-                self.out.push_str(&s);
+                self.lit(T::String, &s)
             }
             Expr::Bytes(b) => {
                 let s = bytes(b, depth, &self.opts.indent);
-                self.out.push_str(&s);
+                self.lit(T::String, &s)
             }
             Expr::Kind(k) => {
                 let k = kind(*k);
-                if k.contains('|') && outer > 1 {
-                    let _ = write!(self.out, "({k})");
-                } else {
+                let mut acc: Option<NodeId> = None;
+                for name in k.split(" | ") {
+                    let n = self.ident(name);
                     // Go's `basicType`: a single predeclared type may be shadowed by a field.
-                    if matches!(
-                        &*k,
-                        "bool" | "string" | "bytes" | "int" | "float" | "number"
-                    ) {
-                        self.mark(Mark::Predeclared);
+                    if !k.contains('|')
+                        && matches!(
+                            name,
+                            "bool" | "string" | "bytes" | "int" | "float" | "number"
+                        )
+                    {
+                        self.link(n, None);
                     }
-                    self.out.push_str(&k);
+                    acc = Some(match acc {
+                        Some(a) => self.binary(T::Or, a, n),
+                        None => n,
+                    });
+                }
+                let n = acc.unwrap_or_else(|| self.ident("_"));
+                if k.contains('|') && outer > 1 {
+                    self.paren(n)
+                } else {
+                    n
                 }
             }
-            Expr::Type(t) => self.out.push_str(t),
+            Expr::Type(t) => self.ident(t),
             Expr::Interpolation {
                 parts,
                 exprs,
                 bytes,
             } => {
                 let q = if *bytes { '\'' } else { '"' };
-                self.out.push(q);
+                let mut elts = Vec::new();
                 for (i, part) in parts.iter().enumerate() {
-                    escape(&mut self.out, part, false);
+                    let mut s = String::new();
+                    s.push(if i == 0 { q } else { ')' });
+                    escape(&mut s, part, false);
+                    if exprs.get(i).is_some() {
+                        s.push_str("\\(");
+                    } else {
+                        s.push(q);
+                    }
+                    elts.push(self.lit(T::String, &s));
                     if let Some(x) = exprs.get(i) {
-                        self.out.push_str("\\(");
-                        self.expr(x, depth, 0);
-                        self.out.push(')');
+                        elts.push(self.expr(x, depth, 0));
                     }
                 }
-                self.out.push(q);
+                self.t.push(Node::Interpolation { elts })
             }
-            Expr::Struct(ds) => match ds.as_slice() {
-                [] => self.out.push_str("{}"),
-                [
-                    d @ (Decl::Field { doc: None, .. }
-                    | Decl::Embed(_)
-                    | Decl::Ellipsis
-                    | Decl::Pattern { .. }),
-                ] => {
-                    // Syntax prints the same at any column: a declaration that spans
-                    // lines moves into the block as printed, not printed again.
-                    let mark = self.out.len();
-                    self.out.push('{');
-                    self.decl(d, depth + 1);
-                    if !self.opts.compact && self.out[mark..].contains('\n') {
-                        let d = self.out.split_off(mark + 1);
-                        let (marks, keywords) = (self.marks.clone(), self.keywords.clone());
-                        self.truncate(mark + 1);
-                        self.out.push('\n');
-                        self.indent(depth + 1);
-                        // The marks of the declaration move with it.
-                        let by = self.out.len() - (mark + 1);
-                        let moved = |o: usize| if o > mark { o + by } else { o };
-                        self.marks = marks.into_iter().map(|(o, m)| (moved(o), m)).collect();
-                        self.keywords = keywords.into_iter().map(moved).collect();
-                        self.out.push_str(&d);
-                        self.newline();
-                        self.indent(depth);
-                    }
-                    self.out.push('}');
-                }
-                _ => self.block(ds, depth),
-            },
+            Expr::Struct(ds) => {
+                let elts = self.decls(ds, depth + 1);
+                self.strukt(elts)
+            }
             Expr::List { elems, rest } => {
-                // Like Go's printer, a list with comprehensions has one element per line.
-                let lines = elems
-                    .iter()
-                    .any(|e| matches!(e, Elem::Comprehension { .. }));
-                let d = depth + usize::from(lines);
-                self.out.push('[');
-                for (i, el) in elems.iter().enumerate() {
-                    if lines {
-                        self.out.push('\n');
-                        self.indent(d);
-                    } else if i > 0 {
-                        self.out.push_str(", ");
-                    }
-                    match el {
+                let d = depth + 1;
+                let mut elts = Vec::new();
+                for el in elems {
+                    let n = match el {
                         Elem::Expr(x) => self.expr(x, d, 0),
-                        Elem::Comprehension { clauses, body } => {
-                            self.clauses(clauses, d);
-                            self.body(body, d);
-                        }
-                        _ => self.out.push('_'),
-                    }
-                    if lines {
-                        self.out.push(',');
-                    }
-                }
-                if lines && rest.is_none() {
-                    self.out.push('\n');
-                    self.indent(depth);
+                        Elem::Comprehension {
+                            clauses,
+                            rels,
+                            body,
+                            ..
+                        } => self.comprehension(clauses, rels, body, d),
+                        _ => self.ident("_"),
+                    };
+                    elts.push(n);
                 }
                 if let Some(r) = rest {
-                    if !elems.is_empty() {
-                        self.out.push_str(", ");
-                    }
-                    self.out.push_str("...");
-                    if let Some(t) = r {
-                        self.expr(t, depth, 8);
-                    }
+                    let ty = r.as_ref().map(|t| self.expr(t, depth, 8));
+                    elts.push(self.t.push(Node::Ellipsis { pos: Pos::NONE, ty }));
                 }
-                self.out.push(']');
+                self.t.push(Node::List {
+                    hash: Pos::NONE,
+                    lbrack: Pos::NONE,
+                    elts,
+                    rbrack: Pos::NONE,
+                })
             }
             Expr::Ident(n) => {
+                let i = self.ident(n);
                 if n == "self" {
-                    self.mark(Mark::Predeclared);
+                    self.link(i, None);
                 }
-                self.name(n);
+                i
             }
             Expr::Ref(n, r) => {
-                self.mark(Mark::Ref(*r));
-                self.name(n);
+                let i = self.ident(n);
+                self.link(i, Some(*r));
+                i
             }
-            Expr::Import(path) => {
-                let n = self.import(path, None);
-                self.out.push_str(&n);
-            }
-            Expr::ImportAs(path, alias) => {
-                let n = self.import(path, Some(alias));
-                self.out.push_str(&n);
-            }
+            Expr::Import(path) => self.import(path, None),
+            Expr::ImportAs(path, alias) => self.import(path, Some(alias)),
             Expr::Builtin(name) => {
                 if let Some((path, f)) = name.rsplit_once('.') {
-                    let n = self.import(path, None);
-                    let _ = write!(self.out, "{n}.{f}");
+                    let x = self.import(path, None);
+                    let sel = self.ident(f);
+                    self.t.push(Node::Selector { x, sel })
                 } else {
-                    self.mark(Mark::Predeclared);
-                    self.out.push_str(name);
+                    let i = self.ident(name);
+                    self.link(i, None);
+                    i
                 }
             }
             Expr::Selector(x, sel) => {
-                self.expr(x, depth, 8);
-                self.out.push('.');
-                self.out.push_str(sel);
+                let x = self.expr(x, depth, 8);
+                let sel = self.label(sel);
+                self.t.push(Node::Selector { x, sel })
             }
             Expr::Index(x, i) => {
-                self.expr(x, depth, 8);
-                self.out.push('[');
-                self.expr(i, depth, 0);
-                self.out.push(']');
+                let x = self.expr(x, depth, 8);
+                let index = self.expr(i, depth, 0);
+                self.t.push(Node::Index {
+                    x,
+                    lbrack: Pos::NONE,
+                    index,
+                    rbrack: Pos::NONE,
+                })
             }
             Expr::Slice(x, lo, hi) => {
-                self.expr(x, depth, 8);
-                self.out.push('[');
-                if let Some(lo) = lo {
-                    self.expr(lo, depth, 0);
-                }
-                self.out.push(':');
-                if let Some(hi) = hi {
-                    self.expr(hi, depth, 0);
-                }
-                self.out.push(']');
+                let x = self.expr(x, depth, 8);
+                let low = lo.as_ref().map(|lo| self.expr(lo, depth, 0));
+                let high = hi.as_ref().map(|hi| self.expr(hi, depth, 0));
+                self.t.push(Node::Slice {
+                    x,
+                    lbrack: Pos::NONE,
+                    low,
+                    high,
+                    rbrack: Pos::NONE,
+                })
             }
             Expr::Call(f, args) => {
-                self.expr(f, depth, 8);
-                self.out.push('(');
-                for (i, a) in args.iter().enumerate() {
-                    if i > 0 {
-                        self.out.push_str(", ");
-                    }
-                    self.expr(a, depth, 0);
-                }
-                self.out.push(')');
+                let fun = self.expr(f, depth, 8);
+                let args: Vec<NodeId> = args.iter().map(|a| self.expr(a, depth, 0)).collect();
+                let labels = vec![None; args.len()];
+                self.t.push(Node::Call {
+                    fun,
+                    lparen: Pos::NONE,
+                    args,
+                    labels,
+                    ellipsis: Pos::NONE,
+                    rparen: Pos::NONE,
+                })
             }
             Expr::Unary(op, x) | Expr::Bound(op, x) => {
-                self.out.push_str(op);
-                self.expr(x, depth, 8);
+                let x = self.expr(x, depth, 8);
+                self.unary(op_token(op), x)
             }
-            Expr::Binary(op, x, y) => bin(self, op, &[x, y]),
-            Expr::And(xs) => bin(self, "&", &xs.iter().collect::<Vec<_>>()),
+            Expr::Binary(op, x, y) => self.bin(op, &[x, y], depth, outer),
+            Expr::And(xs) => self.bin("&", &xs.iter().collect::<Vec<_>>(), depth, outer),
             Expr::Or(xs) => {
-                if outer > 1 {
-                    self.out.push('(');
-                }
-                for (i, (x, def)) in xs.iter().enumerate() {
-                    if i > 0 {
-                        self.out.push_str(" | ");
-                    }
-                    if *def {
-                        self.out.push('*');
-                        self.expr(x, depth, 8);
+                let mut acc: Option<NodeId> = None;
+                for (x, def) in xs {
+                    let y = if *def {
+                        let x = self.expr(x, depth, 8);
+                        self.unary(T::Mul, x)
                     } else {
-                        self.expr(x, depth, 1);
-                    }
+                        self.expr(x, depth, 1)
+                    };
+                    acc = Some(match acc {
+                        Some(a) => self.binary(T::Or, a, y),
+                        None => y,
+                    });
                 }
-                if outer > 1 {
-                    self.out.push(')');
-                }
+                let n = acc.unwrap_or_else(|| self.ident("_"));
+                if outer > 1 { self.paren(n) } else { n }
             }
             Expr::Open(x) => {
-                self.expr(x, depth, 8);
-                self.out.push_str("...");
+                let x = self.expr(x, depth, 8);
+                self.t.push(Node::Postfix {
+                    x,
+                    op: T::Ellipsis,
+                    pos: Pos::NONE,
+                })
             }
-            // The source of a function literal, formatted as Go's `reparseFunc` formats it
-            // (`format.Node`) before re-parsing it.
-            Expr::Func(src) => self.out.push_str(&format_func(src)),
+            // The source of a function literal, formatted and re-parsed as Go's `reparseFunc`.
+            Expr::Func(src) => self.func(src),
             Expr::Alias(name, x) => {
-                self.out.push_str(name);
-                self.out.push('=');
-                self.expr(x, depth, outer);
+                let ident = self.ident(name);
+                let expr = self.expr(x, depth, outer);
+                self.t.push(Node::Alias { ident, expr })
             }
             // `Expr::Top` and kinds of expressions added later.
-            _ => self.out.push('_'),
+            _ => self.ident("_"),
         }
-    }
-
-    fn block(&mut self, ds: &[Decl], depth: usize) {
-        if self.opts.compact {
-            self.out.push('{');
-            self.decls(ds, depth + 1);
-            self.out.push('}');
-            return;
-        }
-        self.out.push_str("{\n");
-        self.indent(depth + 1);
-        self.decls(ds, depth + 1);
-        self.newline();
-        self.indent(depth);
-        self.out.push('}');
     }
 }
 
 /// A kind as a CUE expression (`int`, `int | string`, `_`).
-/// The display width of `s`, a tab counting 4.
-fn width(s: &str) -> usize {
-    s.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
-}
-
 fn kind(k: Kind) -> String {
     if k == Kind::BOTTOM {
         return "_".into();

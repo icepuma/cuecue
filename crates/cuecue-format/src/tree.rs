@@ -30,6 +30,17 @@ pub enum RelPos {
     NewSection = 5,
 }
 
+impl From<cuecue_syntax::RelPos> for RelPos {
+    fn from(r: cuecue_syntax::RelPos) -> RelPos {
+        match r {
+            cuecue_syntax::RelPos::NoSpace => RelPos::NoSpace,
+            cuecue_syntax::RelPos::Blank => RelPos::Blank,
+            cuecue_syntax::RelPos::Newline => RelPos::Newline,
+            cuecue_syntax::RelPos::NewSection => RelPos::NewSection,
+        }
+    }
+}
+
 impl RelPos {
     fn from_bits(b: u8) -> RelPos {
         match b & 7 {
@@ -999,15 +1010,38 @@ impl<'a> Tree<'a> {
         base: u32,
         map: &mut HashMap<NodeId, NodeId>,
     ) -> NodeId {
+        self.copy(from, id, Some(base), map)
+    }
+
+    /// Copies the subtree `id` of `from`, with its comments and positions, into this tree,
+    /// its strings into this tree's own text.
+    pub fn copy_from(&mut self, from: &Tree<'_>, id: NodeId) -> NodeId {
+        self.copy(from, id, None, &mut HashMap::new())
+    }
+
+    /// [`Tree::graft`] with `base`; else [`Tree::copy_from`].
+    fn copy(
+        &mut self,
+        from: &Tree<'_>,
+        id: NodeId,
+        base: Option<u32>,
+        map: &mut HashMap<NodeId, NodeId>,
+    ) -> NodeId {
         let mut node = from.node(id).clone();
-        node.shift_pos(base);
+        if let Some(b) = base {
+            node.shift_pos(b);
+        }
+        let str = |t: &mut Self, s: Str| match base {
+            Some(b) => t.graft_str(from, s, b),
+            None => t.intern(from.text(s)),
+        };
         match &mut node {
             Node::Ident { name: s, .. }
             | Node::BasicLit { value: s, .. }
-            | Node::Attribute { text: s, .. } => *s = self.graft_str(from, *s, base),
+            | Node::Attribute { text: s, .. } => *s = str(self, *s),
             Node::CommentGroup { list, .. } => {
                 for c in list {
-                    c.text = self.graft_str(from, c.text, base);
+                    c.text = str(self, c.text);
                 }
             }
             _ => {}
@@ -1022,14 +1056,14 @@ impl<'a> Tree<'a> {
             self.replace_child(n, k, NodeId(u32::MAX - i as u32));
         }
         for (i, &k) in kids.iter().enumerate() {
-            let new = self.graft(from, k, base, map);
+            let new = self.copy(from, k, base, map);
             #[allow(clippy::cast_possible_truncation)]
             self.replace_child(n, NodeId(u32::MAX - i as u32), new);
         }
         let cgs: Vec<NodeId> = from
             .comments(id)
             .iter()
-            .map(|&cg| self.graft(from, cg, base, map))
+            .map(|&cg| self.copy(from, cg, base, map))
             .collect();
         self.set_comments(n, cgs);
         map.insert(id, n);

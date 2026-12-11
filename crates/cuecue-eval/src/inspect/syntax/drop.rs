@@ -54,7 +54,9 @@ impl Expr {
                         Decl::Dynamic { key, value, .. } => stack.extend([key, value]),
                         Decl::Pattern { filter, value, .. } => stack.extend([filter, value]),
                         Decl::Embed(e) => stack.push(e),
-                        Decl::Comprehension { clauses, body } => clauses_and(clauses, body, stack),
+                        Decl::Comprehension { clauses, body, .. } => {
+                            clauses_and(clauses, body, stack);
+                        }
                         Decl::Ellipsis | Decl::Attr { .. } | Decl::Blank => {}
                     }
                 }
@@ -63,7 +65,9 @@ impl Expr {
                 for e in elems.drain(..) {
                     match e {
                         Elem::Expr(e) => stack.push(e),
-                        Elem::Comprehension { clauses, body } => clauses_and(clauses, body, stack),
+                        Elem::Comprehension { clauses, body, .. } => {
+                            clauses_and(clauses, body, stack);
+                        }
                     }
                 }
                 if let Some(Some(r)) = rest {

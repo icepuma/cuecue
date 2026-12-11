@@ -40,15 +40,6 @@ struct Lower<'s, 'a> {
     comments: Vec<Span>,
 }
 
-fn rel_of(r: cuecue_syntax::RelPos) -> RelPos {
-    match r {
-        cuecue_syntax::RelPos::NoSpace => RelPos::NoSpace,
-        cuecue_syntax::RelPos::Blank => RelPos::Blank,
-        cuecue_syntax::RelPos::Newline => RelPos::Newline,
-        cuecue_syntax::RelPos::NewSection => RelPos::NewSection,
-    }
-}
-
 fn unary_tok(op: UnaryOp) -> T {
     match op {
         UnaryOp::Pos => T::Add,
@@ -151,7 +142,7 @@ impl Lower<'_, '_> {
     fn pos(&self, off: u32) -> Pos {
         let prev = self.prev_tok_end(off);
         let comma = prev > 0 && self.byte(prev - 1) == b',';
-        Pos::scanned(off, rel_of(cuecue_syntax::RelPos::of(self.src, off)), comma)
+        Pos::scanned(off, cuecue_syntax::RelPos::of(self.src, off).into(), comma)
     }
 
     fn span(&self, id: ExprId) -> Span {
@@ -173,14 +164,14 @@ impl Lower<'_, '_> {
                 .map(|s| Comment {
                     slash: Pos::scanned(
                         s.start,
-                        rel_of(cuecue_syntax::RelPos::of(self.src, s.start)),
+                        cuecue_syntax::RelPos::of(self.src, s.start).into(),
                         false,
                     ),
                     text: Str::src(s.start, s.end),
                 })
                 .collect();
             if let Some(first) = list.first_mut() {
-                first.slash = first.slash.with_rel(rel_of(g.rel));
+                first.slash = first.slash.with_rel(g.rel.into());
             }
             ids.push(self.tree.push(Node::CommentGroup {
                 doc: g.doc,

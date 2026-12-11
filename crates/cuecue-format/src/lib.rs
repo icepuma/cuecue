@@ -67,6 +67,10 @@ pub struct FormatOptions {
     /// `TabIndent(false)`, as `cue eval` passes); `indent_width` and `line_width` are the v2
     /// formatter's.
     pub legacy: bool,
+    /// Go's `format.Compact`: positions and comments are dropped and the line width is
+    /// unbounded, so the only line breaks are those the syntax needs. It selects the v2
+    /// formatter whatever [`FormatOptions::legacy`] says.
+    pub compact: bool,
 }
 
 impl Default for FormatOptions {
@@ -78,6 +82,7 @@ impl Default for FormatOptions {
             line_width: 120,
             language_version: None,
             legacy: legacy(),
+            compact: false,
         }
     }
 }
@@ -157,7 +162,19 @@ pub fn format_source(src: &str, opts: &FormatOptions) -> Result<String, FormatEr
 /// expression) as CUE. Nodes without positions get the default layout; set [`RelPos`]
 /// hints (e.g. [`RelPos::Newline`] on a field) to force breaks.
 pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String {
-    if opts.legacy {
+    if opts.compact {
+        // Go's `ClearPositions` and `ClearComments`.
+        unposition(tree);
+        for i in 0..tree.len() {
+            #[allow(clippy::cast_possible_truncation)]
+            let id = NodeId(i as u32);
+            // The clauses and `let`s [`unposition`] keeps too.
+            tree.set_pos(id, Pos::NONE);
+            if !tree.comments(id).is_empty() {
+                tree.set_comments(id, Vec::new());
+            }
+        }
+    } else if opts.legacy {
         // An identifier that is not valid (only in trees not from the parser) prints as
         // `*bad identifier*`.
         let spaces = !opts.indent.is_empty() && opts.indent.bytes().all(|b| b == b' ');
@@ -173,7 +190,8 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
         tree,
         root,
         style::Style {
-            rel_pos: true,
+            // The house-style layout hints would undo the compaction.
+            rel_pos: !opts.compact,
             simplify: opts.simplify,
         },
     );
@@ -182,7 +200,11 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
     let cfg = render::Config {
         indent: &opts.indent,
         indent_width: opts.indent_width,
-        width: opts.line_width,
+        width: if opts.compact {
+            usize::MAX / 2
+        } else {
+            opts.line_width
+        },
         prefix: "",
     };
     let mut out = String::with_capacity(tree.source().len() + 64);

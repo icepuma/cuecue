@@ -779,8 +779,9 @@ mod tests {
         // `d`'s struct: `e` is first, the pattern follows a blank line; the file: `b`.
         assert!(secs.contains(&&[1][..]), "{secs:?}");
         assert_eq!(secs.iter().filter(|s| !s.is_empty()).count(), 2);
-        // `b` and the pattern constraint, which records its meta like a field.
-        assert_eq!(prog.meta.values().filter(|m| m.section).count(), 2);
+        // `b`, `e` (first in `d`, after a blank line) and the pattern constraint, which
+        // records its meta like a field.
+        assert_eq!(prog.meta.values().filter(|m| m.section).count(), 3);
 
         let src = "import _s \"strings\"\nimport \"list\"\na: _s.ToUpper(\"x\")\nb: list.Sum\n";
         let p = parse_file(src, FileId(0));

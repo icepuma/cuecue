@@ -7,6 +7,7 @@ use cuecue_syntax::{
 
 use super::{Binding, Compiler, Frame};
 use cuecue_syntax::ExprId as AstExpr;
+use cuecue_syntax::RelPos;
 use std::sync::Arc;
 
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, FieldMeta, Ir, StructLit};
@@ -81,7 +82,10 @@ impl Compiler<'_> {
                     | Decl::Pattern { value, .. },
                 ) = (ad, &d)
                 {
-                    self.record_meta(f, *value, docs, section);
+                    // The doc comment keeps a blank line before it also as a struct's first
+                    // declaration, as Go's copied comment group keeps its position.
+                    let blank = section || (out.is_empty() && self.new_section(id, ad));
+                    self.record_meta(f, *value, docs, blank);
                     last = last.map(|(end, _)| (end, Some(*value)));
                 }
                 if section {
@@ -661,8 +665,10 @@ impl Compiler<'_> {
     pub(crate) fn comprehension(&mut self, c: cuecue_syntax::Comprehension) -> Comprehension {
         let ast = self.ast;
         let mut clauses = Vec::new();
+        let mut rels = Vec::new();
         let mut pushed = 0;
         for cl in &ast[c.clauses] {
+            let n = clauses.len();
             match *cl {
                 AstClause::For {
                     key,
@@ -712,6 +718,9 @@ impl Compiler<'_> {
                 }
                 _ => {}
             }
+            if let (Some(_), Some(span)) = (clauses.get(n), clause_span(cl)) {
+                rels.push(RelPos::of(self.src, span.start));
+            }
         }
         let body = self.expr(c.value);
         for _ in 0..pushed {
@@ -723,6 +732,20 @@ impl Compiler<'_> {
         if let Some(fb) = c.fallback {
             let _ = self.expr(fb);
         }
-        Comprehension { clauses, body }
+        Comprehension {
+            clauses,
+            rels,
+            body,
+        }
+    }
+}
+
+fn clause_span(c: &AstClause) -> Option<cuecue_syntax::Span> {
+    match *c {
+        AstClause::For { span, .. }
+        | AstClause::If { span, .. }
+        | AstClause::Let { span, .. }
+        | AstClause::Try { span, .. } => Some(span),
+        _ => None,
     }
 }
