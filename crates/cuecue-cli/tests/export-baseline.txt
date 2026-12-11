@@ -736,6 +736,7 @@ cue/compile/labels
 cue/compile/labels msg
 cue/compile/let
 cue/compile/numlit
+cue/compile/numlit msg
 cue/compile/postfixexpr
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
@@ -1466,6 +1467,7 @@ cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
 cue/resolve/048_builtins
 cue/scalars/embed
+cue/scalars/embed msg
 cue/scalars/embed_bound
 cue/scalars/emptystruct
 cue/scalars/yield
