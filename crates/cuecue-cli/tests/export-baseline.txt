@@ -275,6 +275,7 @@ cmd/export_issue3371.4 msg
 cmd/export_issue3511.1
 cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
+cmd/export_issue3616.1 msg
 cmd/export_issue3986.1
 cmd/export_issue3999.1
 cmd/export_issue3999.1 msg
@@ -876,6 +877,7 @@ cue/comprehensions/issue837
 cue/comprehensions/issue843
 cue/comprehensions/issue843 yaml
 cue/comprehensions/lists
+cue/comprehensions/lists msg
 cue/comprehensions/multi
 cue/comprehensions/multi yaml
 cue/comprehensions/nested
@@ -1177,6 +1179,8 @@ cue/eval/fields msg
 cue/eval/incomplete
 cue/eval/incompleteperm
 cue/eval/incompleteperm msg
+cue/eval/insertion
+cue/eval/insertion yaml
 cue/eval/issue1640
 cue/eval/issue1640 yaml
 cue/eval/issue1886
@@ -1219,6 +1223,8 @@ cue/eval/issue3813
 cue/eval/issue3813 msg
 cue/eval/issue3905
 cue/eval/issue3905 yaml
+cue/eval/issue3919
+cue/eval/issue3919 yaml
 cue/eval/issue4392
 cue/eval/issue4392 yaml
 cue/eval/issue4512
@@ -1501,6 +1507,7 @@ cue/references/alias_err_old msg
 cue/references/embed_self
 cue/references/embed_self yaml
 cue/references/errors
+cue/references/errors msg
 cue/references/incomplete
 cue/references/index
 cue/references/index msg
@@ -1688,6 +1695,7 @@ pkg/strings/join yaml
 pkg/strings/repeat
 pkg/strings/repeat msg
 pkg/struct/gen
+pkg/struct/gen msg
 pkg/struct/struct
 pkg/struct/struct msg
 pkg/text/tabwriter/gen
