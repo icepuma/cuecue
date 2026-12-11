@@ -257,13 +257,13 @@ impl Engine {
                             Value::Vertex(w) => self.store.deref(w),
                             Value::Bottom(b) => return Err(b),
                             other => {
-                                return Err(self.range_error(*src, &other).at(pos).arc());
+                                return Err(self.range_error(*src, &other).at(pos).primary().arc());
                             }
                         };
                         let wx = self.store.v(w);
                         if !(wx.is_struct || wx.is_list) {
                             let b = self.range_error(*src, &Value::Vertex(w));
-                            return Err(b.at(pos).arc());
+                            return Err(b.at(pos).primary().arc());
                         }
                         if let Some(pr) = &mut self.probe {
                             pr.read(w, None, Some(w));
