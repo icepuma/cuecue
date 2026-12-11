@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use cuecue_syntax::{Ast, FileId, parse_file};
+use cuecue_syntax::{Ast, FileId, ParseOptions, parse_file, parse_file_with};
 
 use crate::builtin::Registry;
 use crate::compile::{CompileError, Compiler, Injection, SourceFile};
@@ -18,6 +18,8 @@ use crate::store::VertexId;
 pub struct Runtime {
     pub(crate) eng: Engine,
     legacy_embed: bool,
+    /// The language version last set, at which `-e` expressions are parsed.
+    language_version: String,
 }
 
 impl Runtime {
@@ -25,6 +27,7 @@ impl Runtime {
         Runtime {
             eng: Engine::new(Arc::new(registry)),
             legacy_embed: false,
+            language_version: String::new(),
         }
     }
 
@@ -39,6 +42,7 @@ impl Runtime {
             .and_then(|p| p.parse().ok())
             .unwrap_or(u32::MAX);
         self.legacy_embed = major == 0 && minor < 18;
+        version.clone_into(&mut self.language_version);
     }
 
     /// Reserves a package id for an import path (so packages can be compiled in any order).
@@ -239,7 +243,12 @@ impl Runtime {
         let prefix = u32::try_from(src.len()).unwrap_or(u32::MAX);
         src.push_str(expr);
         src.push('\n');
-        let parsed = parse_file(&src, FileId(file));
+        // Go parses expressions at the module's language version, like its files.
+        let mut opts = ParseOptions::default();
+        if !self.language_version.is_empty() {
+            opts = opts.with_version(self.language_version.clone());
+        }
+        let parsed = parse_file_with(&src, FileId(file), &opts);
         let files = [SourceFile {
             file,
             ast: &parsed.ast,

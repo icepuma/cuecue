@@ -195,7 +195,10 @@ impl Parser<'_> {
             .clone()
             .unwrap_or_else(|| self.cfg_version.clone());
         match Experiments::new(&self.version, &self.exp_list) {
-            Ok(e) => self.exp = e,
+            Ok(e) => {
+                self.exp = e;
+                self.ast.alias_v2 = e.alias_v2;
+            }
             Err(e) => {
                 let v = self.version.clone();
                 self.diags.push(Diagnostic {
