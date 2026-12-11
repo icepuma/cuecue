@@ -533,10 +533,20 @@ fn first_value_end(src: &str) -> usize {
                 }
             }
             _ if depth == 0 => {
+                let start = i - 1;
                 while i < b.len() && !ws(b[i]) && !b"{}[],:\"".contains(&b[i]) {
                     i += 1;
                 }
-                return if i < b.len() && ws(b[i]) { i + 1 } else { i };
+                // The scanner stops after a complete literal or number; within an
+                // incomplete one it rejects the next byte, which must be read too.
+                let tok = &b[start..i];
+                let complete = matches!(tok, b"true" | b"false" | b"null")
+                    || (!tok.is_empty() && tok[tok.len() - 1].is_ascii_digit());
+                return if i < b.len() && (ws(b[i]) || !complete) {
+                    i + 1
+                } else {
+                    i
+                };
             }
             _ => {}
         }
@@ -737,16 +747,41 @@ fn writefs() -> Result<()> {
                 let v = ctx
                     .compile_str("-", &f.contents)
                     .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?;
-                let exported = ctx
-                    .export(v)
-                    .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?;
-                let mut sink = output::Sink::new(None, None, false, false)?;
-                sink.format = format;
-                buf.push_str(
-                    &sink
-                        .encode(&[(String::new(), exported)])
-                        .map_err(|e| Fail::new(format!("failed to encode file: {}", e.msg)))?,
-                );
+                match format {
+                    // Go's CUE encoder: `Value.Syntax` of the compiled (not evaluated)
+                    // contents, which exports the expressions as written, as `cue def`
+                    // does (literals keep their text); simplified and formatted as a file.
+                    output::Format::Cue => {
+                        let mut popts = cuecue::PrintOptions::default();
+                        popts.docs = true;
+                        popts.schema = true;
+                        popts.indent = "\t".into();
+                        popts.simplify = true;
+                        let text = crate::cmd_eval::def_text(&mut ctx, v, &popts)?;
+                        buf.push_str(&text);
+                        if !text.ends_with('\n') {
+                            buf.push('\n');
+                        }
+                    }
+                    output::Format::Textproto => {
+                        buf.push_str(
+                            &ctx.textproto(v, &[])
+                                .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?,
+                        );
+                    }
+                    _ => {
+                        let exported = ctx
+                            .export(v)
+                            .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?;
+                        let mut sink = output::Sink::new(None, None, false, false)?;
+                        sink.format = format;
+                        buf.push_str(
+                            &sink.encode(&[(String::new(), exported)]).map_err(|e| {
+                                Fail::new(format!("failed to encode file: {}", e.msg))
+                            })?,
+                        );
+                    }
+                }
                 if std::fs::symlink_metadata(fp).is_ok_and(|m| m.file_type().is_symlink()) {
                     std::fs::remove_file(fp).map_err(|e| {
                         Fail::new(format!(
