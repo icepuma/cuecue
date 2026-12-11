@@ -229,6 +229,8 @@ impl Engine {
 
     /// Fills a package root vertex with the members of a builtin package.
     pub(crate) fn install_builtin_pkg(&mut self, root: VertexId, idx: usize, env: EnvId) {
+        // Like Go's package vertex, a builtin package is a struct of its members.
+        self.store.vm(root).kind = crate::kind::Kind::STRUCT;
         let members = self.registry.package_members(idx).to_vec();
         for (name, v) in members {
             let label = crate::label::Label::ident(&mut self.int, &name, "");

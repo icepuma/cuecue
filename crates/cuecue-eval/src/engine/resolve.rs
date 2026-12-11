@@ -161,9 +161,6 @@ impl Engine {
         scalar: bool,
     ) -> EvalResult<()> {
         use crate::kind::Kind;
-        if matches!(self.prog.ir(x), Ir::Import(_)) {
-            return Ok(());
-        }
         self.expand(w);
         let wd = self.store.deref(w);
         let k = self.kind_of(&Value::Vertex(wd));
