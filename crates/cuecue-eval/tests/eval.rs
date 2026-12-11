@@ -564,6 +564,14 @@ fn disjuncts_failing_alike_report_one_error() {
     );
 }
 
+/// A comprehension that yields nothing in one iteration does not make the literal a struct
+/// when another iteration yields a scalar (Go's validateValue marks it at the end).
+#[test]
+fn empty_comprehension_yields_leave_the_kind_open() {
+    ok("e: {for k in [1, 2] {if k == 2 {k}}}", r#"{"e":2}"#);
+    ok("a: {if false {1}}", r#"{"a":{}}"#);
+}
+
 #[test]
 fn repeat_counts_are_bounded_like_go() {
     fails(
