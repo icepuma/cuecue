@@ -12,6 +12,7 @@
 pub mod crypto;
 pub mod encoding;
 mod error;
+pub mod net;
 pub mod text;
 
 pub use error::StdError;

@@ -11,10 +11,13 @@ mod common;
 mod crypto;
 #[path = "oracle/encoding.rs"]
 mod encoding;
+#[path = "oracle/net.rs"]
+mod net;
 
 fn call(name: &str, a: &[Value]) -> Result<Value, StdError> {
     None.or_else(|| encoding::call(name, a))
         .or_else(|| crypto::call(name, a))
+        .or_else(|| net::call(name, a))
         .unwrap_or_else(|| panic!("no dispatch for {name}"))
 }
 
@@ -85,6 +88,10 @@ fn crypto() {
     check("crypto");
 }
 
+#[test]
+fn net() {
+    check("net");
+}
 
 
 
