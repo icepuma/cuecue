@@ -328,9 +328,11 @@ pub(crate) struct Program {
     pub(crate) lets: Vec<ExprId>,
     /// Doc comments and attributes of fields, by the field's value expression.
     pub(crate) meta: crate::hash::FxMap<ExprId, FieldMeta>,
-    /// Label positions of fields, by the field's value expression, and of selectors
-    /// (`x.sel`), by the selected expression `x` (Go reports errors there).
+    /// Label positions of fields, by the field's value expression.
     pub(crate) label_pos: crate::hash::FxMap<ExprId, Pos>,
+    /// Positions of selectors (`x.sel`), by the selected expression `x` (Go reports errors
+    /// there). Kept apart from `label_pos`: an inline struct selected from is not a field.
+    pub(crate) sel_pos: crate::hash::FxMap<ExprId, Pos>,
     /// Files with `@experiment(shortcircuit)`: there `&&` and `||` skip the right operand
     /// once the left decides; elsewhere both operands are evaluated.
     pub(crate) short_circuit: Vec<u32>,
@@ -448,8 +450,13 @@ impl Program {
         self.exprs[id.0 as usize].pos
     }
 
-    /// The position of the label declaring field value `value`, or of the selector applied
-    /// to `x` (see `label_pos`); else the expression's own position.
+    /// The position of the selector applied to `x` (see `sel_pos`); else `x`'s own.
+    pub(crate) fn sel_pos(&self, x: ExprId) -> Pos {
+        self.sel_pos.get(&x).copied().unwrap_or_else(|| self.pos(x))
+    }
+
+    /// The position of the label declaring field value `value`; else the expression's own
+    /// position.
     pub(crate) fn label_pos(&self, id: ExprId) -> Pos {
         self.label_pos
             .get(&id)

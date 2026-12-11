@@ -71,8 +71,7 @@ impl Engine {
                     .arc());
                 }
                 // Go reports selector errors at the selector (`b` of `x.b`).
-                self.lookup(w, label, self.prog.label_pos(x), false)
-                    .map(Some)
+                self.lookup(w, label, self.prog.sel_pos(x), false).map(Some)
             }
             Ir::Index { x, index } => {
                 let w = self.resolve_vertex(x, env)?;

@@ -81,7 +81,7 @@ impl Compiler<'_> {
             ExprKind::Selector { x, sel, quoted } => {
                 let xe = self.expr(x);
                 let sp = self.pos(sel.span);
-                self.prog.label_pos.insert(xe, sp);
+                self.prog.sel_pos.insert(xe, sp);
                 let name = self.ast.name(sel.name).to_owned();
                 let label = if quoted {
                     match literal::unquote(&name).map(cuecue_syntax::literal::Unquoted::into_string)
