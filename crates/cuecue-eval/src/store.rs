@@ -97,7 +97,6 @@ pub(crate) struct StructRec {
     pub env: EnvId,
     pub repeat_envs: Vec<EnvId>,
     /// Added through a definition (Go's `StructInfo.fromDef`).
-    // ponytail: any closedness group counts, close() included; Go marks definitions only.
     pub from_def: bool,
 }
 

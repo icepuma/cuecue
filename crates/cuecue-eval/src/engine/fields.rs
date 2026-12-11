@@ -125,10 +125,16 @@ impl Engine {
             self.mark_struct(v, pos, Some(lit_expr), close.def.id);
         }
         let env2 = self.new_env(Some(env), v);
+        // Go's `CloseInfo.FromDef`: added through a definition, whose group closes recursively
+        // (`close()` closes once and is not one).
+        let from_def =
+            self.groups.closing(close.group) == crate::engine::closedness::Closing::Recursively;
         let ex = self.store.vm(v).extra();
         if let Some(r) = ex.structs.iter_mut().find(|r| r.sid == sid) {
             r.repeats += 1;
             r.repeat_envs.push(env2);
+            // Go's `AddStruct`: from a definition only if every addition was.
+            r.from_def &= from_def;
         } else {
             ex.structs.push(crate::store::StructRec {
                 lit: lit_expr,
@@ -137,7 +143,7 @@ impl Engine {
                 repeats: 0,
                 env: env2,
                 repeat_envs: Vec::new(),
-                from_def: close.group != crate::store::GroupId::NONE,
+                from_def,
             });
         }
         let mut close = close;
