@@ -1332,8 +1332,13 @@ impl Context {
                 }
                 t.text.push('\'');
             }
-            // CUE source from the host's embed decoder.
-            (_, FileKind::Cue) => t.text.push_str(src),
+            // CUE source from the host's embed decoder: a file, built as a struct of its
+            // declarations (Go's `BuildFile`, `internal.ToExpr`).
+            (_, FileKind::Cue) => {
+                t.text.push('{');
+                t.text.push_str(src);
+                t.text.push_str("\n}");
+            }
             (_, FileKind::Text) => {
                 t.map
                     .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
