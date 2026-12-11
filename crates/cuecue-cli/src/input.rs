@@ -386,9 +386,9 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         } else {
             String::new()
         });
-        // `-e` values have no package head.
+        // `-e` values and values unified with another instance have no package head.
         l.heads
-            .push(opts.build.exprs.is_empty().then_some(s.instance));
+            .push((opts.build.exprs.is_empty() && !s.unified).then_some(s.instance));
         l.values.push((s.label, s.value));
     }
     l.instances = built.instances;

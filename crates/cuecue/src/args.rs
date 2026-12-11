@@ -44,6 +44,9 @@ pub struct Selected {
     /// Per placement label: written as an identifier (`-l '#A:'` places a definition) rather
     /// than computed as a string.
     pub placement_ident: Vec<bool>,
+    /// The value is its instance's unified with the package named next to the files, so it
+    /// is no instance's own value and has no package head (Go's `instanceIterator.value`).
+    pub unified: bool,
 }
 
 /// Instances with orphaned data files placed, and the values selected from them.
@@ -87,6 +90,20 @@ impl Context {
                 insts.len() - 1
             )));
         }
+        // Go's `buildInstances` with one package and CUE files named alongside it: the package
+        // is the schema (`p.instance`), and what is output is the files' instance, with the
+        // data placed in it, unified with the package (`instanceIterator.value`). Data that
+        // is not merged is checked against the package alone (`streamingIterator`).
+        let mut package = None;
+        if insts.len() == 2
+            && !opts.data.after_files
+            && opts.schema.is_empty()
+            && let Some(u) = insts.iter().position(|i| i.import_path.is_empty())
+            && !insts[u].files.is_empty()
+        {
+            let p = insts.remove(1 - u);
+            package = Some(self.build(&p)?);
+        }
         if insts.len() > 1
             && let Some(i) = insts
                 .iter()
@@ -113,7 +130,23 @@ impl Context {
         }
         let mut values = Vec::new();
         for (n, inst) in insts.iter().enumerate() {
-            for v in self.instance_values(inst, opts)? {
+            let mut opts = opts.clone();
+            if let Some(p) = package {
+                opts.data.schema.get_or_insert(p);
+            }
+            let opts = &opts;
+            let vs = match package {
+                Some(p) if opts.split && !inst.data.is_empty() => {
+                    let docs = self.data(inst, &opts.data)?;
+                    docs.into_iter().map(|d| self.unify(&[d, p])).collect()
+                }
+                Some(p) => {
+                    let vs = self.instance_values(inst, opts)?;
+                    vs.into_iter().map(|v| self.unify_at(v, p)).collect()
+                }
+                None => self.instance_values(inst, opts)?,
+            };
+            for v in vs {
                 for (label, value) in self.expressions(v, &opts.exprs)? {
                     let (mut placement, mut placement_ident) = (Vec::new(), Vec::new());
                     if place {
@@ -131,6 +164,7 @@ impl Context {
                         root: v,
                         placement,
                         placement_ident,
+                        unified: package.is_some(),
                     });
                 }
             }
