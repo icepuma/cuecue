@@ -272,7 +272,7 @@ impl Compiler<'_> {
                     if let Some(k) = f.postfix_alias.and_then(|pa| pa.label) {
                         let n = self.ast.name(k.name).to_owned();
                         if n != "_" {
-                            self.bind(&n, Binding::DynamicLabel(key));
+                            self.bind(&n, Binding::DynamicLabel);
                         }
                     }
                 }

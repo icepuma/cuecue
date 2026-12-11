@@ -58,7 +58,8 @@ impl Engine {
                 let env = self.env_up(env, *up);
                 match self.store.env(env).label {
                     Some(l) => Value::str(&l.name(&self.int)),
-                    None => Value::bottom(Bottom::eval("label reference outside pattern")),
+                    // Go: no label here (the reference is outside its field) reads as `string`.
+                    None => Value::Basic(Kind::STRING),
                 }
             }
             Ir::Struct(_)

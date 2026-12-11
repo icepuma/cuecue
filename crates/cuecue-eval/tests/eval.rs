@@ -583,6 +583,18 @@ fn ancestor_references_with_a_value_are_unified() {
     fails("a: b: {v: a.b & {}}", "a.b.v.v: structural cycle");
 }
 
+/// The label alias of a dynamic field is the label within the field; outside it, Go's
+/// `LabelReference` finds no label and reads `string`.
+#[test]
+fn dynamic_label_alias_outside_its_field_is_string() {
+    let e = export("t: {k: \"c\", (k)~(K,V): {v: 2, w: V.v, n: K}, z: K}").unwrap_err();
+    assert!(e.starts_with("t.z: incomplete value string"), "{e}");
+    ok(
+        "t: {k: \"c\", (k)~(K,V): {v: 2, w: V.v, n: K}}",
+        r#"{"t":{"k":"c","c":{"v":2,"w":2,"n":"c"}}}"#,
+    );
+}
+
 #[test]
 fn repeat_counts_are_bounded_like_go() {
     fails(
