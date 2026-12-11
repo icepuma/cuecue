@@ -4,7 +4,7 @@ use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Const, Package, Val};
 use cuecue_stdlib::net::{self as n, Addr, IpArg, Prefix};
 
-use crate::arg::{big, cue_text, std, string_list, vstd};
+use crate::arg::{big, cue_text, std, string_list, verr};
 
 const S: Kind = Kind::STRING;
 const T: Kind = Kind::TOP;
@@ -62,13 +62,9 @@ fn prefix(c: &mut Call<'_>, i: usize) -> Result<Prefix, CallError> {
     n::parse_prefix(&t).map_err(std)
 }
 
-/// A validator's error, reported without the `error in call to` prefix (see `vstd`).
-fn raw(e: CallError) -> CallError {
-    CallError { raw: true, ..e }
-}
-
 fn ip_check(c: &mut Call<'_>, f: fn(&Addr) -> bool) -> R {
-    Ok(Val::bool(f(&addr(c, 0).map_err(raw)?)))
+    let a = addr(c, 0);
+    Ok(Val::bool(f(&a.map_err(|e| verr(c, e))?)))
 }
 
 fn byte_list(c: &mut Call<'_>, b: &[u8]) -> Val {
@@ -119,7 +115,8 @@ pub fn package() -> Package {
         .validator("IPv6", &[T], |c| ip_check(c, Addr::is6))
         .validator("IP", &[T], |c| ip_check(c, |_| true))
         .validator("IPCIDR", &[T], |c| {
-            prefix(c, 0).map(|_| Val::bool(true)).map_err(raw)
+            let p = prefix(c, 0);
+            p.map(|_| Val::bool(true)).map_err(|e| verr(c, e))
         })
         .validator("LoopbackIP", &[T], |c| ip_check(c, Addr::is_loopback))
         .validator("MulticastIP", &[T], |c| ip_check(c, Addr::is_multicast))
@@ -196,10 +193,14 @@ pub fn package() -> Package {
             Ok(Val::string(n::query_unescape(&c.string(0)?).map_err(std)?))
         })
         .validator("URL", &[S], |c| {
-            Ok(Val::bool(n::url(&c.string(0)?).map_err(vstd)?))
+            Ok(Val::bool(
+                n::url(&c.string(0)?).map_err(|e| verr(c, std(e)))?,
+            ))
         })
         .validator("AbsURL", &[S], |c| {
-            Ok(Val::bool(n::abs_url(&c.string(0)?).map_err(vstd)?))
+            Ok(Val::bool(
+                n::abs_url(&c.string(0)?).map_err(|e| verr(c, std(e)))?,
+            ))
         })
         .cue("#IP: string | bytes | [...int]\n#CIDR: string | bytes\n")
 }

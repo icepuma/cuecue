@@ -1096,5 +1096,83 @@
   "field": "d",
   "src": "import \"encoding/toml\"\nd: toml.Marshal({f: 1.0, g: [[1, 2], [\"a\"]], h: [] , i: {}})\n",
   "want": "{\n    \"d\": \"f = 1.0\\ng = [[1, 2], ['a']]\\nh = []\\n\\n[i]\\n\"\n}\n"
+ },
+ {
+  "pkg": "r2math",
+  "field": "a",
+  "src": "import \"math\"\na: -1 & math.Signbit\n",
+  "want": "{\n    \"a\": -1\n}\n"
+ },
+ {
+  "pkg": "r2math",
+  "field": "b",
+  "src": "import \"math\"\nb: math.Signbit(-0.0)\n",
+  "want": "{\n    \"b\": false\n}\n"
+ },
+ {
+  "pkg": "r2math",
+  "field": "l",
+  "src": "import \"math\"\nl: math.Sqrt(1E-400)\n",
+  "want": "{\n    \"l\": 0\n}\n"
+ },
+ {
+  "pkg": "r2path",
+  "field": "c",
+  "src": "import \"path\"\nc: path.Join([\"a\", \"b/../c\"])\n",
+  "want": "{\n    \"c\": \"a/c\"\n}\n"
+ },
+ {
+  "pkg": "r2path",
+  "field": "d",
+  "src": "import \"path\"\nd: path.Base(\"/a/b\")\n",
+  "want": "{\n    \"d\": \"b\"\n}\n"
+ },
+ {
+  "pkg": "r2path",
+  "field": "e",
+  "src": "import \"path\"\ne: path.VolumeName(\"c:\\\\x\")\n",
+  "want": "{\n    \"e\": \"c:\"\n}\n"
+ },
+ {
+  "pkg": "r2path",
+  "field": "f",
+  "src": "import \"path\"\nf: path.Split(\"a/b\")\n",
+  "want": "{\n    \"f\": [\n        \"a/\",\n        \"b\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "r2list",
+  "field": "g",
+  "src": "import \"list\"\ng: [1, 2] & list.MatchN(2, int)\n",
+  "want": "{\n    \"g\": [\n        1,\n        2\n    ]\n}\n"
+ },
+ {
+  "pkg": "r2list",
+  "field": "h",
+  "src": "import \"list\"\nh: [1, 2] & list.IsSorted(list.Ascending)\n",
+  "want": "{\n    \"h\": [\n        1,\n        2\n    ]\n}\n"
+ },
+ {
+  "pkg": "r2list",
+  "field": "m",
+  "src": "import \"list\"\nm: [1, 2] & list.MinItems(1)\n",
+  "want": "{\n    \"m\": [\n        1,\n        2\n    ]\n}\n"
+ },
+ {
+  "pkg": "r2json",
+  "field": "i",
+  "src": "import \"encoding/json\"\ni: \"{\\\"a\\\": 1}\" & json.Validate({a: int})\n",
+  "want": "{\n    \"i\": \"{\\\"a\\\": 1}\"\n}\n"
+ },
+ {
+  "pkg": "r2yaml",
+  "field": "j",
+  "src": "import \"encoding/yaml\"\nj: \"a: 1\" & yaml.Validate({a: int})\n",
+  "want": "{\n    \"j\": \"a: 1\"\n}\n"
+ },
+ {
+  "pkg": "r2struct",
+  "field": "k",
+  "src": "import \"struct\"\nk: {a: 1} & struct.MinFields(1)\n",
+  "want": "{\n    \"k\": {\n        \"a\": 1\n    }\n}\n"
  }
 ]

@@ -5,7 +5,7 @@ use cuecue_eval::builtin::{Const, Package, Val};
 use cuecue_stdlib::time as t;
 use dashu_int::IBig;
 
-use crate::arg::{from_big, int64, std, vstd};
+use crate::arg::{from_big, int64, std, verr};
 
 pub fn package() -> Package {
     let s = Kind::STRING;
@@ -18,7 +18,7 @@ pub fn package() -> Package {
         .constant("Minute", Const::Int(t::MINUTE))
         .constant("Hour", Const::Int(t::HOUR))
         .validator("Duration", &[s], |c| {
-            t::duration(&c.string(0)?).map_err(vstd)?;
+            t::duration(&c.string(0)?).map_err(|e| verr(c, std(e)))?;
             Ok(Val::bool(true))
         })
         .func("FormatDuration", &[i], s, |c| {
@@ -44,12 +44,13 @@ pub fn package() -> Package {
         p = p.constant(name, Const::Int(n));
     }
     p.validator("Time", &[s], |c| {
-        t::time(&c.string(0)?).map_err(vstd)?;
+        t::time(&c.string(0)?).map_err(|e| verr(c, std(e)))?;
         Ok(Val::bool(true))
     })
     .validator("Format", &[s, s], |c| {
         let v = c.string(0)?;
-        t::format(&v, &c.string(1)?).map_err(std)?;
+        let layout = c.string(1)?;
+        t::format(&v, &layout).map_err(|e| verr(c, std(e)))?;
         Ok(Val::bool(true))
     })
     .func("FormatString", &[s, s], s, |c| {

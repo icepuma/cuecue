@@ -177,15 +177,12 @@ pub fn package() -> Package {
         Ok(Val::num(m::pow10(i32::try_from(n).unwrap_or_default())))
     })
     .func("Remainder", &[N, N], N, |c| fl2(c, f::remainder))
-    // A call, not a validator: one-parameter validators cannot be called in cuecue yet.
-    .func("Signbit", &[N], Kind::BOOL, |c| {
-        Ok(Val::bool(m::signbit(&c.num(0)?)))
-    })
+    .validator("Signbit", &[N], |c| Ok(Val::bool(m::signbit(&c.num(0)?))))
     .func("Cos", &[N], N, |c| fl1(c, f::cos))
     .func("Sin", &[N], N, |c| fl1(c, f::sin))
     .func("Sinh", &[N], N, |c| fl1(c, f::sinh))
     .func("Cosh", &[N], N, |c| fl1(c, f::cosh))
-    .func("Sqrt", &[N], N, |c| num1(c, |x| Ok(m::sqrt(x))))
+    .func("Sqrt", &[N], N, |c| fl1(c, f64::sqrt))
     .func("Tan", &[N], N, |c| fl1(c, f::tan))
     .func("Tanh", &[N], N, |c| fl1(c, f::tanh))
 }

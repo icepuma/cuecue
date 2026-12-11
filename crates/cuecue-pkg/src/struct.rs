@@ -1,21 +1,29 @@
 //! `struct`.
-//!
-//! Go explains a failure (`len(fields) < MinFields(1) (0 < 1)`) only when the function runs as
-//! a validator; the builtin API cannot tell a validator run from a call, so these return the
-//! call's `false`.
 
 use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Package, Val};
+
+use crate::arg::fail;
 
 pub fn package() -> Package {
     Package::new("struct")
         .validator("MinFields", &[Kind::STRUCT, Kind::INT], |c| {
             let (n, min) = count(c)?;
-            Ok(Val::bool(n >= min))
+            if n >= min {
+                return Ok(Val::bool(true));
+            }
+            fail(c, || {
+                format!("len(fields) < MinFields({min}) ({n} < {min})")
+            })
         })
         .validator("MaxFields", &[Kind::STRUCT, Kind::INT], |c| {
             let (n, max) = count(c)?;
-            Ok(Val::bool(n <= max))
+            if n <= max {
+                return Ok(Val::bool(true));
+            }
+            fail(c, || {
+                format!("len(fields) > MaxFields({max}) ({n} > {max})")
+            })
         })
 }
 

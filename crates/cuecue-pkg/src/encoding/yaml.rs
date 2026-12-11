@@ -26,6 +26,7 @@ fn validate(c: &mut Call<'_>, file: &str, concrete: bool) -> Result<Val, CallErr
 
 pub fn package() -> Package {
     let bs = Kind::BYTES;
+    let sb = bs | Kind::STRING;
     Package::new("encoding/yaml")
         .func("Marshal", &[Kind::TOP], Kind::STRING, |c| {
             let v = c.arg(0);
@@ -60,12 +61,10 @@ pub fn package() -> Package {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(c.make_list(docs))
         })
-        // ponytail: Go's Validate and ValidatePartial are also validators over a non-concrete
-        // schema; that needs a raw validator in the builtin API, so only calls work.
-        .raw_func("Validate", &[bs, Kind::TOP], Kind::BOOL, |c| {
+        .raw_validator("Validate", &[sb, Kind::TOP], |c| {
             validate(c, "yaml.Validate", true)
         })
-        .raw_func("ValidatePartial", &[bs, Kind::TOP], Kind::BOOL, |c| {
+        .raw_validator("ValidatePartial", &[sb, Kind::TOP], |c| {
             validate(c, "yaml.ValidatePartial", false)
         })
 }

@@ -24,7 +24,13 @@ pub(crate) fn text(c: &mut Call<'_>, i: usize) -> Result<String, CallError> {
 fn marshal(c: &mut Call<'_>, v: &Val) -> Result<String, CallError> {
     let d = to_data(c, v)?;
     let root = d.root().ok_or_else(|| CallError::new("no value"))?;
-    Ok(json::encode(root, "", false))
+    let out = json::encode(root, "", false);
+    // apd writes non-finite numbers as `Infinity`/`NaN`, which Go's encoder then rejects as
+    // JSON; only re-scan when such text can be present.
+    if out.contains("Infinity") || out.contains("NaN") {
+        json::compact(out.as_bytes()).map_err(enc_err)?;
+    }
+    Ok(out)
 }
 
 fn unmarshal(c: &mut Call<'_>, src: &str) -> R {
@@ -39,8 +45,10 @@ fn unmarshal(c: &mut Call<'_>, src: &str) -> R {
 }
 
 pub fn package() -> Package {
+    // Validators see a string as it is: their value parameter accepts both.
+    let sb = Kind::BYTES | Kind::STRING;
     Package::new("encoding/json")
-        .validator("Valid", &[BS], |c| Ok(Val::bool(json::valid(&c.bytes(0)?))))
+        .validator("Valid", &[sb], |c| Ok(Val::bool(json::valid(&c.bytes(0)?))))
         .func("Compact", &[BS], S, |c| {
             let b = json::compact(&c.bytes(0)?).map_err(enc_err)?;
             Ok(Val::string(String::from_utf8_lossy(&b)))
@@ -80,9 +88,7 @@ pub fn package() -> Package {
             let src = text(c, 0)?;
             unmarshal(c, &src)
         })
-        // ponytail: Go's Validate is also a validator over a non-concrete schema; that needs a
-        // raw validator in the builtin API, so only the call form works.
-        .raw_func("Validate", &[BS, Kind::TOP], Kind::BOOL, |c| {
+        .raw_validator("Validate", &[sb, Kind::TOP], |c| {
             let src = text(c, 0)?;
             let schema = c.arg(1);
             let v = unmarshal(c, &src)?;

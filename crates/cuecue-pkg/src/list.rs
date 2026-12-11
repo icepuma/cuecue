@@ -6,7 +6,7 @@ use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Package, Val};
 use cuecue_num::Num;
 
-use crate::arg::{nums, scalar_text, string_args, string_list};
+use crate::arg::{fail, nums, scalar_text, string_args, string_list};
 use crate::equal::equal;
 
 type R = Result<Val, CallError>;
@@ -63,9 +63,7 @@ pub fn package() -> Package {
             let v = c.arg(1);
             Ok(Val::bool(l.iter().any(|e| equal(c, e, &v))))
         })
-        // ponytail: needs a raw (non-concrete) validator in the builtin API; see the crate
-        // report. As a plain validator only concrete counts and matchers work.
-        .validator("MatchN", &[L, T, T], match_n)
+        .raw_validator("MatchN", &[L, T, T], match_n)
         .func("Avg", &[L], N, avg)
         .func("Max", &[L], N, |c| extreme(c, Ordering::Less))
         .func("Min", &[L], N, |c| extreme(c, Ordering::Greater))
@@ -80,9 +78,7 @@ pub fn package() -> Package {
             l.sort_unstable();
             Ok(string_list(c, &l))
         })
-        // ponytail: Go's IsSorted is also a validator; that needs a raw validator in the
-        // builtin API, so only the call form works.
-        .raw_func("IsSorted", &[L, T], Kind::BOOL, is_sorted)
+        .raw_validator("IsSorted", &[L, T], is_sorted)
         .validator("IsSortedStrings", &[L], |c| {
             let l = string_args(c, 0)?;
             Ok(Val::bool(l.is_sorted()))
@@ -185,16 +181,17 @@ fn min_items(c: &mut Call<'_>) -> R {
     if n >= min {
         return Ok(Val::bool(true));
     }
-    // Go explains the failure (`len(list) < MinItems(3) (2 < 3)`) only when called as a
-    // validator; the builtin API cannot tell, so this is the plain call's `false`.
-    Ok(Val::bool(false))
+    fail(c, || format!("len(list) < MinItems({min}) ({n} < {min})"))
 }
 
 fn max_items(c: &mut Call<'_>) -> R {
     let n = c.list(0)?.len();
     let max = c.int(1)?;
     let n = i64::try_from(n).unwrap_or(i64::MAX);
-    Ok(Val::bool(n <= max))
+    if n <= max {
+        return Ok(Val::bool(true));
+    }
+    fail(c, || format!("len(list) > MaxItems({max}) ({n} > {max})"))
 }
 
 fn unique_items(c: &mut Call<'_>) -> R {
@@ -202,8 +199,16 @@ fn unique_items(c: &mut Call<'_>) -> R {
     for i in 0..l.len() {
         for j in i + 1..l.len() {
             if equal(c, &l[i], &l[j]) {
-                // Go explains (`equal value (1) at position 0 and 2`) only as a validator.
-                return Ok(Val::bool(false));
+                if !c.in_validator() {
+                    return Ok(Val::bool(false));
+                }
+                let k = c.kind_of(&l[i]);
+                let msg = if k == Kind::LIST || k == Kind::STRUCT {
+                    format!("equal values at position {i} and {j}")
+                } else {
+                    format!("equal value ({}) at position {i} and {j}", c.format(&l[i]))
+                };
+                return fail(c, || msg);
             }
         }
     }
@@ -240,8 +245,12 @@ fn match_n(c: &mut Call<'_>) -> R {
             count += 1;
         }
     }
-    let u = c.unify(vec![n, Val::int(count)]);
-    Ok(Val::bool(!c.kind_of(&u).is_bottom()))
+    let u = c.unify(vec![n.clone(), Val::int(count)]);
+    if !c.kind_of(&u).is_bottom() {
+        return Ok(Val::bool(true));
+    }
+    let (m, n) = (c.format(&m), c.format(&n));
+    fail(c, || format!("{m} matches {count} list items, want {n}"))
 }
 
 fn sum(c: &mut Call<'_>) -> Result<Num, CallError> {

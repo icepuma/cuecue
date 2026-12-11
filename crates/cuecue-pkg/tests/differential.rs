@@ -11,10 +11,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 /// `pkg.field` cases that fail because of evaluator gaps (see the crate report).
-const KNOWN: &[&str] = &[
-    // A one-parameter validator called with its argument is not a call in the evaluator.
-    "json.c", "list.o",
-];
+const KNOWN: &[&str] = &[];
 
 #[test]
 fn differential() {

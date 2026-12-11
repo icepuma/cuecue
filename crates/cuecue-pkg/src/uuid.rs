@@ -5,7 +5,7 @@ use cuecue_eval::builtin::{Call, CallError, Package, Val};
 use cuecue_stdlib::StdError;
 use cuecue_stdlib::uuid as u;
 
-use crate::arg::{big, from_big, std, vstd};
+use crate::arg::{big, from_big, std, verr};
 
 const S: Kind = Kind::STRING;
 
@@ -16,7 +16,7 @@ fn s1(c: &mut Call<'_>, f: fn(&str) -> Result<String, StdError>) -> Result<Val, 
 pub fn package() -> Package {
     Package::new("uuid")
         .validator("Valid", &[S], |c| {
-            u::valid(&c.string(0)?).map_err(vstd)?;
+            u::valid(&c.string(0)?).map_err(|e| verr(c, std(e)))?;
             Ok(Val::bool(true))
         })
         .func("Parse", &[S], S, |c| s1(c, u::parse))

@@ -6,7 +6,7 @@ use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Package, Val};
 use cuecue_stdlib::text::regexp as re;
 
-use crate::arg::{std, string_list, vstd};
+use crate::arg::{std, string_list, verr};
 
 const S: Kind = Kind::STRING;
 const I: Kind = Kind::INT;
@@ -70,7 +70,9 @@ pub fn package() -> Package {
             ))
         })
         .validator("Valid", &[S], |c| {
-            Ok(Val::bool(re::valid(&c.string(0)?).map_err(vstd)?))
+            Ok(Val::bool(
+                re::valid(&c.string(0)?).map_err(|e| verr(c, std(e)))?,
+            ))
         })
         .validator("Match", &[S, S], |c| {
             let (p, s) = ps(c)?;

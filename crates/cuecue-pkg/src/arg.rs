@@ -146,12 +146,13 @@ pub(crate) fn bounded(
     }
 }
 
-/// A stdlib error from a validator. Go reports it after `invalid value X (does not satisfy
-/// V): `, without the `error in call to` prefix of a plain call; validators are mostly used as
-/// such, so they report it raw.
-#[allow(clippy::needless_pass_by_value)] // used as `map_err(vstd)`
-pub(crate) fn vstd(e: StdError) -> CallError {
-    CallError::raw(e.message().to_owned())
+/// A validator's error: as a validator (`"x" & net.IPv4`) Go reports it after `invalid value
+/// X (does not satisfy V): ` without the `error in call to` prefix a plain call gets.
+pub(crate) fn verr(c: &Call<'_>, e: CallError) -> CallError {
+    CallError {
+        raw: c.in_validator(),
+        ..e
+    }
 }
 
 /// A concrete value in CUE syntax as Go's `%v` of a `cue.Value` prints it in messages
@@ -182,4 +183,14 @@ pub(crate) fn cue_text(c: &mut Call<'_>, v: &Val) -> String {
 pub(crate) fn int64(c: &mut Call<'_>, i: usize) -> Result<i64, CallError> {
     let v = bounded(c, i, i64::MIN.into(), i64::MAX.into(), "int64")?;
     Ok(i64::try_from(v).unwrap_or_default())
+}
+
+/// A failed validator: as a validator (`[] & list.MinItems(1)`) Go explains the failure
+/// after `does not satisfy ...`; called directly it is plain `false`.
+pub(crate) fn fail(c: &Call<'_>, why: impl FnOnce() -> String) -> Result<Val, CallError> {
+    if c.in_validator() {
+        Err(CallError::raw(why()))
+    } else {
+        Ok(Val::bool(false))
+    }
 }

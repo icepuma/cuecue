@@ -737,6 +737,7 @@ pkg/encoding/csv/gen
 pkg/encoding/hex/gen
 pkg/encoding/json/gen
 pkg/encoding/json/issue2782
+pkg/encoding/json/marshalerror
 pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
@@ -748,6 +749,7 @@ pkg/list/issue2569
 pkg/list/issue4171
 pkg/list/issues
 pkg/list/list
+pkg/list/matchn
 pkg/list/matchn_err
 pkg/list/openlists
 pkg/list/range_wide
@@ -767,6 +769,7 @@ pkg/net/parsecidr
 pkg/net/toip4
 pkg/path/error
 pkg/path/issues
+pkg/path/join
 pkg/regexp/gen
 pkg/strconv/gen
 pkg/strings/gen

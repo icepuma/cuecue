@@ -66,7 +66,7 @@ pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, Cal
             parse_literal(t).map_err(|e| CallError::new(format!("invalid number {t}: {e}")))?,
         ),
         D::String(s) => Val::string(s),
-        D::DateTime(s, k) => datetime(s, *k)?,
+        D::DateTime(s, k) => datetime(c, s, *k)?,
         D::Bytes(b) => Val::bytes(b),
         D::List(_) => {
             let items = n
@@ -93,24 +93,17 @@ pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, Cal
     })
 }
 
-/// A decoded datetime: the string `& time.Format(layout)`, as CUE's TOML decoder makes it.
-// ponytail: the error is reported at the call, not at the datetime's field (the builtin API
-// cannot return a validator value to unify with).
-fn datetime(s: &str, k: DateTimeKind) -> Result<Val, CallError> {
-    use cuecue_stdlib::time as t;
-    let (layout, name) = match k {
-        DateTimeKind::LocalDate => (t::RFC3339_DATE, "\"2006-01-02\""),
-        DateTimeKind::LocalTime => ("15:04:05", "\"15:04:05\""),
-        DateTimeKind::LocalDateTime => ("2006-01-02T15:04:05", "\"2006-01-02T15:04:05\""),
-        DateTimeKind::DateTime => (t::RFC3339, "\"2006-01-02T15:04:05Z07:00\""),
+/// A decoded datetime: the string `& time.Format(layout)`, as CUE's TOML decoder makes it, so
+/// an invalid one fails at its field.
+fn datetime(c: &mut Call<'_>, s: &str, k: DateTimeKind) -> Result<Val, CallError> {
+    let layout = match k {
+        DateTimeKind::LocalDate => cuecue_stdlib::time::RFC3339_DATE,
+        DateTimeKind::LocalTime => "15:04:05",
+        DateTimeKind::LocalDateTime => "2006-01-02T15:04:05",
+        DateTimeKind::DateTime => cuecue_stdlib::time::RFC3339,
     };
-    t::format(s, layout).map_err(|e| {
-        CallError::raw(format!(
-            "invalid value {s:?} (does not satisfy time.Format({name})): {}",
-            e.message()
-        ))
-    })?;
-    Ok(Val::string(s))
+    let v = c.validator("time", "Format", vec![Val::string(layout)])?;
+    Ok(c.unify(vec![Val::string(s), v]))
 }
 
 /// Whether a value has no errors anywhere; with `concrete`, also whether it is concrete
