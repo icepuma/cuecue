@@ -17,13 +17,6 @@ pub(crate) struct Gen<'s> {
 }
 
 impl Gen<'_> {
-    pub(crate) fn mapped() -> Self {
-        Gen {
-            map: Some(Vec::new()),
-            ..Gen::default()
-        }
-    }
-
     fn line(&self, n: NodeRef<'_, '_>) -> Option<usize> {
         let src = self.src?;
         let at = (n.span().start as usize).min(src.len());

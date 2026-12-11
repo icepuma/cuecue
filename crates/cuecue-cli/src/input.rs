@@ -1,21 +1,13 @@
 //! Command-line inputs: CUE packages and files, data files (`.json`, `.yaml`, `.toml`,
 //! `.jsonl`, qualified `json: f`, stdin `-`) and `-e` expressions, loaded into one
 //! [`cuecue::Context`].
-//!
-//! The embedding API only loads CUE, so data files and non-path expressions become generated
-//! CUE files in an overlay over the real filesystem; positions in errors are mapped back to the
-//! data file (or `--expression`).
-// ponytail: data files and expressions go through generated CUE files; replace with
-// `cuecue` API support for data inputs and expression compilation when it lands.
 
-use std::collections::HashMap;
 use std::io::{self, Read as _};
 
-use cuecue::{FileSystem, OsFs};
+use cuecue::{DataOptions, LoadConfig, Loader, OsFs};
 use cuecue_encoding::{Data, FileId, json, toml, yaml};
-use cuecue_load::DirEntry;
+use cuecue_load::TagVar;
 
-use crate::cuetext::Gen;
 use crate::{Fail, Result};
 
 /// The data formats `cue` reads.
@@ -97,20 +89,6 @@ impl Env {
         } else {
             format!("./{}/{a}", self.cwd)
         }
-    }
-
-    /// Rewrites a position's file (relative to the root) as `cue` shows it (relative to the
-    /// working directory).
-    fn display(&self, p: &str) -> String {
-        if self.cwd.is_empty() {
-            return p.to_owned();
-        }
-        let rest = p.strip_prefix("./").unwrap_or(p);
-        if let Some(r) = rest.strip_prefix(&format!("{}/", self.cwd)) {
-            return format!("./{r}");
-        }
-        let ups = self.cwd.split('/').count();
-        format!("{}{rest}", "../".repeat(ups))
     }
 }
 
@@ -213,91 +191,235 @@ impl DataFile {
     }
 }
 
-/// A generated file and how to map its positions back.
+/// How `cue` names stdin CUE in the loader's filesystem (a hidden name, so package
+/// directories do not pick it up).
+const STDIN_CUE: &str = ".-stdin.cue";
+
+/// Options that shape how inputs are combined.
+#[derive(Debug, Default)]
+pub(crate) struct LoadOpts<'a> {
+    pub exprs: &'a [String],
+    /// `-d`: the schema each data document is unified with.
+    pub schema: Option<&'a str>,
+    pub data: DataOptions,
+    /// `-t`
+    pub tags: &'a [String],
+    /// `-T`
+    pub tag_vars: bool,
+    /// Each data document is its own value (`vet`).
+    pub split: bool,
+}
+
+/// A loaded set of instances with the selected values.
 #[derive(Debug)]
-struct Generated {
-    /// The overlay path (relative to the filesystem root).
-    path: String,
-    /// What `cue` calls the source in positions.
-    display: String,
-    gen_lines: Vec<u32>,
-    src_lines: Vec<u32>,
-    /// `(generated offset, source offset)`, sorted by generated offset.
-    map: Vec<(u32, u32)>,
+pub(crate) struct Loaded {
+    pub ctx: cuecue::Context,
+    /// Per value: its label in messages (a `-e` path, or empty) and the value.
+    pub values: Vec<(String, cuecue::Value)>,
 }
 
-fn line_starts(s: &str) -> Vec<u32> {
-    std::iter::once(0)
-        .chain(
-            s.match_indices('\n')
-                .map(|(i, _)| u32::try_from(i + 1).unwrap_or(u32::MAX)),
-        )
-        .collect()
-}
-
-impl Generated {
-    fn new(
-        path: String,
-        display: String,
-        gen_src: &str,
-        src: &str,
-        map: Vec<(u32, u32)>,
-    ) -> Generated {
-        Generated {
-            path,
-            display,
-            gen_lines: line_starts(gen_src),
-            src_lines: line_starts(src),
-            map,
+/// Fails like `cue` for file arguments that do not exist.
+fn stat(args: &[String]) -> Result<()> {
+    for a in args {
+        let name = a.rsplit_once(": ").map_or(a.as_str(), |(_, n)| n).trim();
+        let file = name.rsplit('/').next().unwrap_or(name);
+        if name == "-" || name.is_empty() || name.ends_with(':') || !file.contains('.') {
+            continue;
+        }
+        if file.starts_with('.') && !file[1..].contains('.') {
+            continue;
+        }
+        let p = std::path::Path::new(name);
+        if !p.exists() {
+            let abs = std::env::current_dir().map_or_else(|_| p.into(), |d| d.join(p));
+            return Err(Fail::new(format!(
+                "stat {}: no such file or directory",
+                abs.display()
+            )));
         }
     }
+    Ok(())
+}
 
-    fn remap(&self, line: u32, col: u32) -> (u32, u32) {
-        let Some(&start) = self.gen_lines.get(line.saturating_sub(1) as usize) else {
-            return (line, col);
+/// Host values for `@tag(x, var=name)` (`-T`).
+fn tag_vars(cfg: &mut LoadConfig, env: &Env) {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        o => o,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        "x86" => "386",
+        a => a,
+    };
+    let host = std::env::var("HOSTNAME").ok().or_else(|| {
+        std::process::Command::new("hostname")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    });
+    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
+    let rand = {
+        use std::hash::{BuildHasher as _, Hasher as _};
+        let h = |i: u64| {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(i);
+            h.finish()
         };
-        let off = start + col.saturating_sub(1);
-        let i = self.map.partition_point(|&(g, _)| g <= off);
-        let Some(&(g, s)) = i.checked_sub(1).and_then(|i| self.map.get(i)) else {
-            return (line, col);
-        };
-        let s = s + (off - g);
-        let l = self.src_lines.partition_point(|&x| x <= s);
-        let ls = self
-            .src_lines
-            .get(l.saturating_sub(1))
-            .copied()
-            .unwrap_or(0);
-        (u32::try_from(l).unwrap_or(1), s - ls + 1)
+        format!("0x{:016x}{:016x}", h(1), h(2))
+    };
+    let mut vars = vec![
+        ("now", TagVar::String(now())),
+        ("os", TagVar::String(os.into())),
+        ("arch", TagVar::String(arch.into())),
+        (
+            "cwd",
+            TagVar::String(env.root.join(&env.cwd).display().to_string()),
+        ),
+        ("rand", TagVar::Int(rand)),
+    ];
+    if let Some(h) = host {
+        vars.push(("hostname", TagVar::String(h)));
+    }
+    if let Ok(u) = user {
+        vars.push(("username", TagVar::String(u)));
+    }
+    for (k, v) in vars {
+        cfg.tag_vars
+            .get_or_insert_with(Default::default)
+            .insert(k.into(), v);
     }
 }
 
-/// A filesystem with generated files over the real one.
-struct Overlay<'a> {
-    base: &'a OsFs,
-    files: HashMap<String, String>,
+/// The current UTC time in RFC 3339 with nanoseconds (Go's `time.RFC3339Nano`).
+fn now() -> String {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = d.as_secs();
+    let days = i64::try_from(secs / 86400).unwrap_or(0);
+    let rem = secs % 86400;
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let mut frac = format!("{:09}", d.subsec_nanos());
+    while frac.ends_with('0') {
+        frac.pop();
+    }
+    let frac = if frac.is_empty() {
+        String::new()
+    } else {
+        format!(".{frac}")
+    };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{frac}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
-impl FileSystem for Overlay<'_> {
-    fn read_file(&self, path: &str) -> io::Result<String> {
-        let p = path.strip_prefix("./").unwrap_or(path);
-        match self.files.get(p) {
-            Some(s) => Ok(s.clone()),
-            None => self.base.read_file(path),
+/// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
+/// `-e` expressions applied.
+pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
+    stat(args)?;
+    let mut cfg = LoadConfig::new(env.cwd.clone());
+    cfg.tags = opts.tags.to_vec();
+    if opts.tag_vars {
+        tag_vars(&mut cfg, env);
+    }
+    let join = |n: &str| {
+        if env.cwd.is_empty() {
+            n.to_owned()
+        } else {
+            format!("{}/{n}", env.cwd)
+        }
+    };
+    let mut args = args.to_vec();
+    if args.iter().any(|a| a == "-") {
+        let src = read_stdin()?;
+        for i in 0..args.len() {
+            let qualified = i > 0 && args[i - 1].ends_with(':') && !args[i - 1].starts_with('.');
+            if args[i] == "-" && !qualified {
+                STDIN_CUE.clone_into(&mut args[i]);
+                cfg.overlay.insert(join(STDIN_CUE), src.clone());
+            } else if args[i] == "-" {
+                cfg.overlay.insert(join("-"), src.clone());
+            }
         }
     }
-
-    fn read_dir(&self, path: &str) -> io::Result<Vec<DirEntry>> {
-        self.base.read_dir(path)
+    let fs = OsFs::new(&env.root);
+    let loader = Loader::with_config(&fs, cfg);
+    let mut insts = loader.load(&args).map_err(|e| Fail::new(e.to_string()))?;
+    // Data files named next to packages join every package (Go's orphaned files).
+    if insts.len() > 1
+        && let Some(i) = insts
+            .iter()
+            .position(|i| i.files.is_empty() && !i.data.is_empty())
+    {
+        let orphan = insts.remove(i);
+        for inst in &mut insts {
+            inst.data.extend(orphan.data.iter().cloned());
+        }
     }
+    let mut ctx = cuecue::Context::new();
+    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    ctx.set_display_name(&join(STDIN_CUE), "-");
+    let mut l = Loaded {
+        ctx,
+        values: Vec::new(),
+    };
+    for inst in &insts {
+        let vs = if inst.data.is_empty() || (opts.schema.is_none() && !opts.split) {
+            vec![l.ctx.build_with(inst, &opts.data)?]
+        } else {
+            let mut cue_only = inst.clone();
+            cue_only.data.clear();
+            let root = l.ctx.build(&cue_only)?;
+            let schema = match opts.schema {
+                Some(d) => l.ctx.compile_expr(root, d)?,
+                None => root,
+            };
+            let docs = l.ctx.data(inst, &opts.data)?;
+            if opts.split {
+                docs.into_iter()
+                    .map(|d| l.ctx.unify(&[schema, d]))
+                    .collect()
+            } else {
+                let mut all = vec![schema];
+                all.extend(docs);
+                vec![l.ctx.unify(&all)]
+            }
+        };
+        for v in vs {
+            if opts.exprs.is_empty() {
+                l.values.push((String::new(), v));
+            }
+            for e in opts.exprs {
+                if is_path(e)
+                    && let Some(x) = l.ctx.lookup(v, e)
+                {
+                    l.values.push((e.clone(), x));
+                    continue;
+                }
+                let x = l.ctx.compile_expr(v, e)?;
+                l.values.push((String::new(), x));
+            }
+        }
+    }
+    Ok(l)
 }
 
-/// The field an expression is compiled into.
-fn expr_field(i: usize) -> String {
-    format!("cuecue__e{i}")
-}
-
-/// Whether `e` is a plain selector path (`a.b.#c`), which needs no compilation.
+/// Whether `e` is a plain selector path (`a.b.#c`), looked up rather than compiled so errors
+/// keep its path.
 fn is_path(e: &str) -> bool {
     !e.is_empty()
         && e.split('.').all(|p| {
@@ -308,247 +430,4 @@ fn is_path(e: &str) -> bool {
                 && cs.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
                 && !matches!(p, "true" | "false" | "null")
         })
-}
-
-/// Options that shape how inputs are combined.
-#[derive(Debug, Default)]
-pub(crate) struct LoadOpts<'a> {
-    pub exprs: &'a [String],
-    /// `-d`: the schema each data document is unified with.
-    pub schema: Option<&'a str>,
-    /// `--list`: data documents become one list.
-    pub list: bool,
-    /// Only this document (data file index, document index), for `vet`.
-    pub doc: Option<(usize, usize)>,
-}
-
-/// The field data documents go into with `-d` (regular: hidden labels are package-scoped and
-/// the API looks labels up unscoped).
-const SCHEMA_FIELD: &str = "cuecue__d";
-
-/// A loaded set of instances with the selected values.
-#[derive(Debug)]
-pub(crate) struct Loaded {
-    pub ctx: cuecue::Context,
-    /// Per value: its label in messages (`-e` text, or empty) and the value.
-    pub values: Vec<(String, cuecue::Value)>,
-    generated: Vec<Generated>,
-    env_cwd: Env,
-}
-
-impl Loaded {
-    /// An evaluation error as `cue` prints it: positions of generated files mapped back.
-    pub(crate) fn error(&self, mut e: cuecue::Error) -> Fail {
-        for d in &mut e.diagnostics {
-            if d.path.starts_with("cuecue__") {
-                d.path = d
-                    .path
-                    .split_once('.')
-                    .map_or_else(String::new, |(_, r)| r.to_owned());
-            }
-            for p in &mut d.positions {
-                *p = self.position(p);
-            }
-            d.positions.dedup();
-        }
-        Fail::new(e.to_string())
-    }
-
-    fn position(&self, p: &str) -> String {
-        let mut it = p.rsplitn(3, ':');
-        let (Some(col), Some(line), Some(file)) = (it.next(), it.next(), it.next()) else {
-            return p.to_owned();
-        };
-        let (Ok(line), Ok(col)) = (line.parse::<u32>(), col.parse::<u32>()) else {
-            return p.to_owned();
-        };
-        let bare = file.strip_prefix("./").unwrap_or(file);
-        if let Some(g) = self.generated.iter().find(|g| g.path == bare) {
-            let (l, c) = g.remap(line, col);
-            return format!("{}:{l}:{c}", g.display);
-        }
-        format!("{}:{line}:{col}", self.env_cwd.display(file))
-    }
-}
-
-/// Loads the inputs. Data documents are unified with the CUE instance (or, with `schema`,
-/// with that expression).
-pub(crate) fn load(env: Env, inp: &Inputs, opts: &LoadOpts<'_>) -> Result<Loaded> {
-    let base = OsFs::new(&env.root);
-    let ctx = cuecue::Context::new();
-    let mut ov = Overlay {
-        base: &base,
-        files: HashMap::new(),
-    };
-    let mut generated = Vec::new();
-    let mut extra = Vec::new();
-
-    if let Some(src) = &inp.stdin_cue {
-        let path = "_cuecue_stdin.cue".to_owned();
-        let map = vec![(0, 0)];
-        generated.push(Generated::new(path.clone(), "-".into(), src, src, map));
-        ov.files.insert(path.clone(), src.clone());
-        extra.push(path);
-    }
-    if opts.list && inp.data.len() > 1 {
-        return Err(Fail::unsupported("--list with several data files"));
-    }
-    for (i, d) in inp.data.iter().enumerate() {
-        let data = d.decode()?;
-        let mut g = Gen::mapped();
-        let docs: Vec<_> = data
-            .documents()
-            .enumerate()
-            .filter(|(k, _)| opts.doc.is_none_or(|(f, dk)| f == i && dk == *k))
-            .map(|(_, d)| d)
-            .collect();
-        if opts.doc.is_some_and(|(f, _)| f != i) {
-            continue;
-        }
-        if opts.list {
-            g.out.push('[');
-        }
-        for (k, doc) in docs.iter().enumerate() {
-            if opts.list {
-                if k > 0 {
-                    g.out.push_str(", ");
-                }
-            } else if k > 0 {
-                g.out.push('\n');
-            }
-            if let Some(s) = opts.schema {
-                g.out.push_str(SCHEMA_FIELD);
-                g.out.push_str(": ");
-                g.out.push_str(s);
-                g.out.push_str(" & ");
-            }
-            g.value(*doc, 0);
-        }
-        if opts.list {
-            g.out.push(']');
-        }
-        g.out.push('\n');
-        let path = format!("_cuecue_data{i}.cue");
-        let map = g.map.take().unwrap_or_default();
-        generated.push(Generated::new(
-            path.clone(),
-            d.display.clone(),
-            &g.out,
-            &d.src,
-            map,
-        ));
-        ov.files.insert(path.clone(), g.out);
-        extra.push(path);
-    }
-
-    let mut lookups: Vec<(String, Option<usize>)> = Vec::new();
-    let mut expr_src = String::new();
-    let mut expr_map = Vec::new();
-    for e in opts.exprs {
-        if is_path(e) {
-            lookups.push((e.clone(), None));
-        } else {
-            let i = lookups.len();
-            let field = expr_field(i);
-            expr_src.push_str(&field);
-            expr_src.push_str(": ");
-            expr_map.push((u32::try_from(expr_src.len()).unwrap_or(0), 0));
-            expr_src.push_str(e);
-            expr_src.push('\n');
-            lookups.push((field, Some(i)));
-        }
-    }
-    if !expr_src.is_empty() {
-        let path = "_cuecue_expr.cue".to_owned();
-        generated.push(Generated::new(
-            path.clone(),
-            "--expression".into(),
-            &expr_src,
-            "",
-            expr_map,
-        ));
-        ov.files.insert(path.clone(), expr_src);
-        extra.push(path);
-    }
-
-    let mut args = inp.cue.clone();
-    if !extra.is_empty() {
-        let default_pkg = inp.data.is_empty() && inp.stdin_cue.is_none();
-        args = expand(&ov, &env.cwd, &args, default_pkg)?;
-        args.extend(extra);
-    }
-    if args.is_empty() {
-        args.push(env.path("."));
-    }
-    let mut l = Loaded {
-        ctx,
-        values: Vec::new(),
-        generated,
-        env_cwd: env,
-    };
-    let insts = match l.ctx.load(&ov, &l.env_cwd.cwd, &args) {
-        Ok(v) => v,
-        Err(e) => return Err(l.error(e)),
-    };
-    let mut values = Vec::new();
-    if lookups.is_empty() && opts.schema.is_some() && !inp.data.is_empty() {
-        lookups.push((SCHEMA_FIELD.to_owned(), Some(usize::MAX)));
-    }
-    for v in insts {
-        if lookups.is_empty() {
-            values.push((String::new(), v));
-            continue;
-        }
-        for (name, orig) in &lookups {
-            let label = name.clone();
-            match l.ctx.lookup(v, name) {
-                Some(x) => values.push((if orig.is_some() { String::new() } else { label }, x)),
-                None => {
-                    return Err(Fail::new(format!(
-                        "reference \"{}\" not found:\n    --expression:1:1",
-                        name.split('.').next().unwrap_or(name)
-                    )));
-                }
-            }
-        }
-    }
-    l.values = values;
-    Ok(l)
-}
-
-/// Replaces directory and package arguments with their files, so generated files can join
-/// the instance.
-fn expand(
-    fs: &dyn FileSystem,
-    cwd: &str,
-    args: &[String],
-    default_pkg: bool,
-) -> Result<Vec<String>> {
-    let (files, others): (Vec<&String>, Vec<&String>) =
-        args.iter().partition(|a| a.ends_with(".cue"));
-    let mut out: Vec<String> = files.into_iter().cloned().collect();
-    let loader = cuecue_load::Loader::new(fs, cwd);
-    let others: Vec<String> = if others.is_empty() && out.is_empty() && default_pkg {
-        vec![if cwd.is_empty() {
-            ".".into()
-        } else {
-            format!("./{cwd}")
-        }]
-    } else {
-        others.into_iter().cloned().collect()
-    };
-    if others.len() > 1 {
-        return Err(Fail::unsupported(
-            "data files or expressions with several packages",
-        ));
-    }
-    if !others.is_empty() {
-        let insts = loader
-            .load_args(&others)
-            .map_err(|e| Fail::new(e.to_string()))?;
-        for i in insts {
-            out.extend(i.files.into_iter().map(|f| f.path));
-        }
-    }
-    Ok(out)
 }

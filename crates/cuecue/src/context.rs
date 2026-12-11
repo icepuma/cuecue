@@ -1,6 +1,7 @@
 //! The evaluation context: loaded files, compiled packages and their values.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 use cuecue_eval::builtin::Registry;
 use cuecue_eval::{Bottom, ExportError, Exported, PkgId, Pos, Runtime, SourceFile, VertexId};
@@ -16,6 +17,22 @@ pub struct Value(pub(crate) VertexId);
 struct SrcFile {
     display: String,
     map: SourceMap,
+    /// For generated text: `(text offset, source offset)` pairs mapping it back to `map`'s
+    /// source.
+    remap: Vec<(u32, u32)>,
+}
+
+/// How the data files of an instance become values (`cue`'s `-l`, `--with-context` and
+/// `--list` flags).
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct DataOptions {
+    /// Label expressions placing each document (`-l`), evaluated in the document (or, with
+    /// `with_context`, in `{data, filename, index, recordCount}`).
+    pub path: Vec<String>,
+    pub with_context: bool,
+    /// All documents form one list (per placement path).
+    pub list: bool,
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -24,6 +41,12 @@ pub struct Context {
     files: Vec<SrcFile>,
     pkgs: HashMap<String, PkgId>,
     anon: u32,
+    /// Positions are shown relative to this directory of the loader's filesystem.
+    dir: String,
+    /// The filesystem root on disk, for decode errors that name a file without a position.
+    os_root: Option<String>,
+    /// Display names of files that are not shown by path (stdin).
+    names: HashMap<String, String>,
 }
 
 impl std::fmt::Debug for Context {
@@ -55,6 +78,9 @@ impl Context {
             files: Vec::new(),
             pkgs: HashMap::new(),
             anon: 0,
+            dir: String::new(),
+            os_root: None,
+            names: HashMap::new(),
         }
     }
 
@@ -65,7 +91,56 @@ impl Context {
         cwd: &str,
         args: &[String],
     ) -> Result<Vec<Value>, Error> {
+        self.set_dir(cwd, None);
         self.load_with(&Loader::new(fs, cwd), args)
+    }
+
+    /// Shows files in positions relative to `dir` (a directory of the loader's filesystem,
+    /// usually its working directory). `os_root` is where the filesystem's root is on disk:
+    /// data decode errors without a position name the file by its full path.
+    pub fn set_dir(&mut self, dir: &str, os_root: Option<&str>) {
+        dir.trim_start_matches("./")
+            .trim_matches('/')
+            .clone_into(&mut self.dir);
+        self.os_root = os_root.map(|r| r.trim_end_matches('/').to_owned());
+    }
+
+    /// Shows file `path` (of the loader's filesystem) as `name` in positions, e.g. `-` for
+    /// CUE read from stdin into an overlay file.
+    pub fn set_display_name(&mut self, path: &str, name: &str) {
+        self.names
+            .insert(path.trim_start_matches("./").to_owned(), name.to_owned());
+    }
+
+    /// How `cue` shows a file: relative to the working directory, `-` for stdin.
+    fn display(&self, path: &str) -> String {
+        let path = path.trim_start_matches("./");
+        if let Some(n) = self.names.get(path) {
+            return n.clone();
+        }
+        if path == "-" || path.ends_with("/-") {
+            return "-".into();
+        }
+        let mut d = self.dir.as_str();
+        let mut up = String::new();
+        loop {
+            if d.is_empty() {
+                return if up.is_empty() {
+                    format!("./{path}")
+                } else {
+                    format!("{up}{path}")
+                };
+            }
+            if let Some(r) = path.strip_prefix(d).and_then(|r| r.strip_prefix('/')) {
+                return if up.is_empty() {
+                    format!("./{r}")
+                } else {
+                    format!("{up}{r}")
+                };
+            }
+            up.push_str("../");
+            d = d.rsplit_once('/').map_or("", |(p, _)| p);
+        }
     }
 
     /// Loads instances with a configured loader (tags, package, overlay, resolver, cache:
@@ -79,9 +154,263 @@ impl Context {
 
     /// Builds an instance loaded by the host (who may keep it for
     /// [`Instance::fingerprint`]/[`Instance::dependencies`]).
+    ///
+    /// Data files of the instance (`cue export x.cue data.yaml`) are unified with it.
     pub fn build(&mut self, inst: &Instance) -> Result<Value, Error> {
+        self.build_with(inst, &DataOptions::default())
+    }
+
+    /// Like [`Context::build`], placing data documents as `opts` says.
+    pub fn build_with(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Value, Error> {
         let id = self.compile_instance(inst, None)?;
+        let root = Value(self.rt.root(id));
+        if inst.data.is_empty() {
+            return Ok(root);
+        }
+        let mut vs = vec![root];
+        vs.extend(self.data(inst, opts)?);
+        Ok(self.unify(&vs))
+    }
+
+    /// The documents of the instance's data files, each its own value (placed by
+    /// [`DataOptions::path`]); with [`DataOptions::list`], one list of all of them.
+    pub fn data(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Vec<Value>, Error> {
+        let mut docs: Vec<(Vec<String>, usize, crate::data::Text)> = Vec::new();
+        for df in &inst.data {
+            let src = df.text().unwrap_or_default();
+            let fi = self.add_file(self.display(&df.path), src, Vec::new());
+            let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
+            let data = df.decode(fid).map_err(|e| {
+                let name = match &self.os_root {
+                    Some(r) => format!("{r}/{}", df.path.trim_start_matches("./")),
+                    None => df.path.clone(),
+                };
+                let mut d = Diagnostic {
+                    path: String::new(),
+                    msg: e.cue_message(&name),
+                    positions: Vec::new(),
+                    incomplete: false,
+                };
+                if e.location == cuecue_encoding::Location::Span
+                    && let Some(sp) = e.span
+                {
+                    d.positions = self.positions(&[Pos {
+                        file: u32::try_from(fi).unwrap_or(u32::MAX),
+                        offset: sp.start,
+                    }]);
+                }
+                Error {
+                    diagnostics: vec![d],
+                }
+            })?;
+            let json = matches!(
+                df.kind,
+                cuecue_load::FileKind::Json | cuecue_load::FileKind::Jsonl
+            );
+            let n = data.documents().len();
+            for (index, doc) in data.documents().enumerate() {
+                let mut t = crate::data::Text::default();
+                t.node(doc, src, json);
+                let labels = if opts.path.is_empty() {
+                    Vec::new()
+                } else {
+                    let scope = if opts.with_context {
+                        let mut c = crate::data::Text::default();
+                        c.text.push_str("data: ");
+                        c.append(&t);
+                        c.text.push_str("\nfilename: ");
+                        let name = match &self.os_root {
+                            Some(r) if df.path != "-" && !df.path.ends_with("/-") => {
+                                format!("{r}/{}", df.path.trim_start_matches("./"))
+                            }
+                            _ => "-".to_owned(),
+                        };
+                        crate::data::quote(&mut c.text, &name, '"');
+                        let _ = write!(c.text, "\nindex: {index}\nrecordCount: {n}\n");
+                        c
+                    } else {
+                        let mut c = crate::data::Text::default();
+                        c.append(&t);
+                        c
+                    };
+                    let v = self.compile_text(fi, &scope)?;
+                    let mut ls = Vec::new();
+                    for l in &opts.path {
+                        ls.push(self.label(v, l)?);
+                    }
+                    ls
+                };
+                docs.push((labels, fi, t));
+            }
+        }
+        if opts.list {
+            // One list per placement path, in order of first appearance.
+            let mut groups: Vec<(Vec<String>, crate::data::Text)> = Vec::new();
+            let mut file = 0;
+            for (ls, fi, t) in docs {
+                file = fi;
+                let i = if let Some(i) = groups.iter().position(|(l, _)| *l == ls) {
+                    i
+                } else {
+                    groups.push((ls, crate::data::Text::default()));
+                    groups.len() - 1
+                };
+                let g = &mut groups[i].1;
+                g.text.push_str(if g.text.is_empty() { "[" } else { ", " });
+                g.append(&t);
+            }
+            let mut all = crate::data::Text::default();
+            for (ls, mut g) in groups {
+                g.text.push(']');
+                crate::data::place(&mut all, &ls, &g);
+            }
+            return Ok(vec![self.compile_text(file, &all)?]);
+        }
+        let mut out = Vec::new();
+        for (ls, fi, t) in docs {
+            let mut all = crate::data::Text::default();
+            crate::data::place(&mut all, &ls, &t);
+            out.push(self.compile_text(fi, &all)?);
+        }
+        Ok(out)
+    }
+
+    /// Evaluates `-l` label expression `l` in `scope` to a string.
+    fn label(&mut self, scope: Value, l: &str) -> Result<String, Error> {
+        if l.trim_end().ends_with(':') {
+            return Err(Error::msg(format!(
+                "full label paths are not supported yet: {l}"
+            )));
+        }
+        let fail = |m: String| Error::msg(format!("error evaluating label {l}: {m}"));
+        let v = self.compile_expr(scope, l).map_err(|e| {
+            if e.diagnostics.first().is_some_and(|d| d.positions.iter().all(|p| !p.starts_with("--"))) {
+                fail(e.diagnostics[0].msg.clone())
+            } else {
+                Error::msg(format!(
+                    "labels must be expressions (-l foo -l 'strings.ToLower(bar)') or full paths (-l '\"foo\": \"\\(strings.ToLower(bar))\":) : path {l:?} must end with a colon"
+                ))
+            }
+        })?;
+        match self.export(v) {
+            Ok(cuecue_eval::Exported::String(s)) => Ok(s),
+            Ok(x) => Err(fail(x.to_json())),
+            Err(e) => Err(fail(
+                e.diagnostics
+                    .first()
+                    .map_or_else(String::new, |d| d.msg.clone()),
+            )),
+        }
+    }
+
+    /// Registers a source file for positions; returns its index.
+    fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
+        self.files.push(SrcFile {
+            display,
+            map: SourceMap::new(src),
+            remap,
+        });
+        self.files.len() - 1
+    }
+
+    /// Compiles generated CUE text whose positions map back to file `real`, as its own
+    /// package.
+    fn compile_text(&mut self, real: usize, t: &crate::data::Text) -> Result<Value, Error> {
+        let fi = self.files.len();
+        let f = &self.files[real];
+        self.files.push(SrcFile {
+            display: f.display.clone(),
+            map: f.map.clone(),
+            remap: t.map.clone(),
+        });
+        let file = u32::try_from(fi).unwrap_or(u32::MAX);
+        let parsed = cuecue_syntax::parse_file(&t.text, cuecue_syntax::FileId(file));
+        if let Some(d) = parsed.diagnostics.first() {
+            return Err(Error {
+                diagnostics: vec![Diagnostic {
+                    path: String::new(),
+                    msg: d.message.clone(),
+                    positions: self.positions(&[Pos {
+                        file,
+                        offset: d.span.start,
+                    }]),
+                    incomplete: false,
+                }],
+            });
+        }
+        self.anon += 1;
+        let key = format!("data:{}", self.anon);
+        let id = self.rt.declare_package(&key);
+        let srcs = [SourceFile {
+            file,
+            ast: &parsed.ast,
+            src: &t.text,
+        }];
+        let errs = self.rt.compile_package(id, &key, &srcs, &|_| None);
+        if !errs.is_empty() {
+            return Err(self.compile_errors(&errs));
+        }
         Ok(Value(self.rt.root(id)))
+    }
+
+    /// Compiles CUE expression `expr` in the scope of `scope`: identifiers refer to its
+    /// fields, unresolved names such as `strings` to standard library packages (like
+    /// `cue eval -e`). Positions in it show as `--expression`.
+    pub fn compile_expr(&mut self, scope: Value, expr: &str) -> Result<Value, Error> {
+        let fi = self.add_file("--expression".into(), expr, vec![(0, 0)]);
+        let file = u32::try_from(fi).unwrap_or(u32::MAX);
+        // It must be one expression: a file of a single embedded declaration.
+        let p = cuecue_syntax::parse_file(expr, cuecue_syntax::FileId(file));
+        let err = |this: &Self, msg: String, offset: u32| Error {
+            diagnostics: vec![Diagnostic {
+                path: String::new(),
+                msg,
+                positions: this.positions(&[Pos { file, offset }]),
+                incomplete: false,
+            }],
+        };
+        if let Some(d) = p.diagnostics.first() {
+            return Err(err(self, d.message.clone(), d.span.start));
+        }
+        let decls = &p.ast[p.ast.file.decls];
+        match decls {
+            [cuecue_syntax::Decl::Embed(_)] => {}
+            [] => return Err(err(self, "expected operand, found 'EOF'".into(), 0)),
+            _ => {
+                let at = expr.find(':').unwrap_or(0);
+                return Err(err(
+                    self,
+                    "expected 'EOF', found ':'".into(),
+                    u32::try_from(at).unwrap_or(0),
+                ));
+            }
+        }
+        let (prefix, r) = self.rt.compile_expr(scope.0, file, expr);
+        self.files[fi].remap = vec![(prefix, 0)];
+        r.map(Value).map_err(|errs| self.compile_errors(&errs))
+    }
+
+    /// The unification of `values` (`a & b`).
+    pub fn unify(&mut self, values: &[Value]) -> Value {
+        if let [v] = values {
+            return *v;
+        }
+        let ids: Vec<_> = values.iter().map(|v| v.0).collect();
+        Value(self.rt.unify(&ids))
+    }
+
+    fn compile_errors(&self, errs: &[cuecue_eval::CompileError]) -> Error {
+        Error {
+            diagnostics: errs
+                .iter()
+                .map(|e| Diagnostic {
+                    path: e.path.clone(),
+                    msg: e.msg.clone(),
+                    positions: self.positions(&[e.pos]),
+                    incomplete: false,
+                })
+                .collect(),
+        }
     }
 
     /// Compiles a single file without imports of non-builtin packages.
@@ -139,7 +468,14 @@ impl Context {
             .iter()
             .filter_map(|p| {
                 let f = self.files.get(p.file as usize)?;
-                let lc = f.map.line_col(p.offset);
+                let off = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
+                    0 => f.remap.first().map_or(p.offset, |&(_, s)| s),
+                    i => {
+                        let (g, s) = f.remap[i - 1];
+                        s + (p.offset - g)
+                    }
+                };
+                let lc = f.map.line_col(off);
                 Some((
                     p.file as usize,
                     p.offset,
@@ -168,8 +504,8 @@ impl Context {
                     path: String::new(),
                     msg: d.message.clone(),
                     positions: vec![format!(
-                        "./{}:{}:{}",
-                        f.path,
+                        "{}:{}:{}",
+                        self.display(&f.path),
                         SourceMap::new(&f.src).line_col(d.span.start).line,
                         SourceMap::new(&f.src).line_col(d.span.start).col
                     )],
@@ -203,8 +539,9 @@ impl Context {
         let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
         for f in &inst.files {
             self.files.push(SrcFile {
-                display: format!("./{}", f.path),
+                display: self.display(&f.path),
                 map: SourceMap::new(&f.src),
+                remap: Vec::new(),
             });
         }
         let srcs: Vec<SourceFile<'_>> = inst
@@ -228,16 +565,7 @@ impl Context {
             .rt
             .compile_package(id, scope, &srcs, &|p| map.get(p).copied());
         if !errs.is_empty() {
-            let diagnostics = errs
-                .iter()
-                .map(|e| Diagnostic {
-                    path: e.path.clone(),
-                    msg: e.msg.clone(),
-                    positions: self.positions(&[e.pos]),
-                    incomplete: false,
-                })
-                .collect();
-            return Err(Error { diagnostics });
+            return Err(self.compile_errors(&errs));
         }
         Ok(id)
     }

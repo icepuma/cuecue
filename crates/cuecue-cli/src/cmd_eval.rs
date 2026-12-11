@@ -1,32 +1,37 @@
 //! `export`, `vet`, `eval` and `def`.
 
-use crate::input::{self, Env, Inputs, LoadOpts};
+use crate::input::{self, Env, LoadOpts};
 use crate::output::{Format, Sink};
 use crate::{EvalArgs, Fail, Result};
 
 /// Flags the embedding API cannot honour yet.
 fn reject_unsupported(a: &EvalArgs) -> Result<()> {
-    if !a.inject.is_empty() || EvalArgs::on(a.inject_vars) {
-        return Err(Fail::unsupported("tag injection (-t/-T)"));
-    }
-    if !a.path.is_empty() || EvalArgs::on(a.with_context) {
-        return Err(Fail::unsupported("placing data with -l/--with-context"));
-    }
     if a.schema.len() > 1 {
         return Err(Fail::unsupported("several -d schemas"));
     }
     if a.merge == Some(false) {
         return Err(Fail::unsupported("--merge=false"));
     }
+    if EvalArgs::on(a.with_context) && a.path.is_empty() && !EvalArgs::on(a.list) {
+        return Err(Fail::new(
+            "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
+        ));
+    }
     Ok(())
 }
 
 fn opts(a: &EvalArgs) -> LoadOpts<'_> {
+    let mut data = cuecue::DataOptions::default();
+    data.path.clone_from(&a.path);
+    data.with_context = EvalArgs::on(a.with_context);
+    data.list = EvalArgs::on(a.list);
     LoadOpts {
         exprs: &a.expression,
         schema: a.schema.first().map(String::as_str),
-        list: EvalArgs::on(a.list),
-        doc: None,
+        data,
+        tags: &a.inject,
+        tag_vars: EvalArgs::on(a.inject_vars),
+        split: false,
     }
 }
 
@@ -40,16 +45,12 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     )?;
     sink.package.clone_from(&a.package);
     let env = Env::new()?;
-    let inp = input::classify(&env, &a.args)?;
-    let mut l = input::load(env, &inp, &opts(a))?;
+    let mut l = input::load(&env, &a.args, &opts(a))?;
     let mut docs = Vec::new();
     for (label, v) in l.values.clone() {
-        match l.ctx.export_json(v) {
-            Ok(j) => docs.push((label, j)),
-            Err(e) => return Err(l.error(e)),
-        }
+        docs.push((label, l.ctx.export_json(v)?));
     }
-    if EvalArgs::on(a.list) && inp.data.is_empty() {
+    if EvalArgs::on(a.list) && !has_data(&a.args) {
         let joined = docs
             .iter()
             .map(|(_, j)| j.as_str())
@@ -60,16 +61,16 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     sink.write(&sink.encode(&docs)?)
 }
 
-/// Messages of errors that only mean "not concrete yet".
-// ponytail: classifies by message text; use a diagnostic kind once `cuecue::Error` has one.
-fn incomplete(d: &cuecue::Diagnostic) -> bool {
-    d.msg.starts_with("incomplete value")
-        || d.msg.starts_with("non-concrete value")
-        || d.msg.contains("undefined field")
-        || d.msg.starts_with("cannot reference optional field")
-        || d.msg.starts_with("invalid non-concrete")
-        || d.msg.starts_with("unresolved disjunction")
-        || d.msg == "field is required but not present"
+/// Whether the arguments name data files (`--list` then lists their documents).
+fn has_data(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        a.ends_with(':')
+            || [
+                ".json", ".jsonl", ".ldjson", ".ndjson", ".yaml", ".yml", ".toml",
+            ]
+            .iter()
+            .any(|e| a.ends_with(e))
+    })
 }
 
 pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
@@ -78,58 +79,39 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
         return Err(Fail::new("unknown shorthand flag: 'e' in -e"));
     }
     let env = Env::new()?;
-    let inp = input::classify(&env, &a.args)?;
-    if inp.data.is_empty() {
-        return vet_one(a, env, &inp, &opts(a), a.concrete);
-    }
+    let data = has_data(&a.args);
+    let mut o = opts(a);
     // Every data document is validated on its own; errors of all of them are reported.
-    let mut errs = Vec::new();
-    for (f, d) in inp.data.iter().enumerate() {
-        let n = d.decode()?.documents().len();
-        for k in 0..n {
-            let mut o = opts(a);
-            o.doc = Some((f, k));
-            let env = Env::new()?;
-            if let Err(e) = vet_one(a, env, &inp, &o, Some(a.concrete.unwrap_or(true))) {
-                errs.push(e.msg);
-            }
-        }
-    }
-    if errs.is_empty() {
-        Ok(())
+    o.split = data;
+    let mut l = input::load(&env, &a.args, &o)?;
+    let concrete = if data {
+        Some(a.concrete.unwrap_or(true))
     } else {
-        Err(Fail::new(errs.join("\n")))
-    }
-}
-
-fn vet_one(
-    a: &EvalArgs,
-    env: Env,
-    inp: &Inputs,
-    o: &LoadOpts<'_>,
-    concrete: Option<bool>,
-) -> Result<()> {
-    let _ = a;
-    let mut l = input::load(env, inp, o)?;
-    let mut all = cuecue::Error {
-        diagnostics: Vec::new(),
+        a.concrete
     };
+    let mut errs = Vec::new();
     for (_, v) in l.values.clone() {
         if let Err(e) = l.ctx.export_json(v) {
-            all.diagnostics.extend(e.diagnostics);
+            errs.push(e);
         }
     }
-    if all.diagnostics.is_empty() {
-        return Ok(());
+    let mut msgs = Vec::new();
+    let mut incomplete = false;
+    for e in errs {
+        if concrete == Some(true) {
+            msgs.push(e.to_string());
+            continue;
+        }
+        let (inc, real): (Vec<_>, Vec<_>) = e.diagnostics.into_iter().partition(|d| d.incomplete);
+        incomplete |= !inc.is_empty();
+        if !real.is_empty() {
+            msgs.push(cuecue::Error { diagnostics: real }.to_string());
+        }
     }
-    if concrete == Some(true) {
-        return Err(l.error(all));
+    if !msgs.is_empty() {
+        return Err(Fail::new(msgs.join("\n")));
     }
-    let (inc, real): (Vec<_>, Vec<_>) = all.diagnostics.into_iter().partition(incomplete);
-    if !real.is_empty() {
-        return Err(l.error(cuecue::Error { diagnostics: real }));
-    }
-    if concrete.is_none() && !inc.is_empty() {
+    if concrete.is_none() && incomplete {
         return Err(Fail::new(
             "some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances",
         ));

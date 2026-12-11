@@ -1,0 +1,139 @@
+//! Data documents (YAML, TOML, ...) as CUE source text, with an offset map back to the data
+//! file so errors point into it. JSON is valid CUE and is compiled as written.
+
+use std::fmt::Write as _;
+
+use cuecue_encoding::{Kind, NodeRef};
+
+/// CUE text and `(text offset, source offset)` pairs, sorted by text offset.
+#[derive(Debug, Default)]
+pub(crate) struct Text {
+    pub text: String,
+    pub map: Vec<(u32, u32)>,
+}
+
+impl Text {
+    fn off(&self) -> u32 {
+        u32::try_from(self.text.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Appends source text that maps to itself at `src_offset`.
+    pub(crate) fn source(&mut self, s: &str, src_offset: u32) {
+        let o = self.off();
+        self.map.push((o, src_offset));
+        self.text.push_str(s);
+    }
+
+    /// Appends text of another `Text`.
+    pub(crate) fn append(&mut self, t: &Text) {
+        let o = self.off();
+        self.map.extend(t.map.iter().map(|&(g, s)| (g + o, s)));
+        self.text.push_str(&t.text);
+    }
+
+    /// Appends a document node: JSON as written, other formats generated.
+    pub(crate) fn node(&mut self, n: NodeRef<'_, '_>, src: &str, json: bool) {
+        if json {
+            let sp = n.span();
+            let s = src
+                .get(sp.start as usize..sp.end as usize)
+                .unwrap_or("null");
+            self.source(s, sp.start);
+        } else {
+            self.value(n);
+        }
+    }
+
+    fn value(&mut self, n: NodeRef<'_, '_>) {
+        let o = self.off();
+        self.map.push((o, n.span().start));
+        let t = &mut self.text;
+        match n.kind() {
+            Kind::Null => t.push_str("null"),
+            Kind::Empty => t.push_str("*null | _"),
+            Kind::Bool(b) => t.push_str(if *b { "true" } else { "false" }),
+            Kind::Int(s) => t.push_str(s),
+            Kind::Float(s) => {
+                // A float written like an integer (YAML `!!float 1`) keeps its type.
+                if !s.contains(['.', 'e', 'E']) && !s.starts_with(['+', '-', 'N', 'I']) {
+                    t.push_str("number & ");
+                }
+                t.push_str(s);
+            }
+            Kind::String(s) | Kind::DateTime(s, _) => quote(t, s, '"'),
+            Kind::Bytes(b) => {
+                t.push('\'');
+                for &c in b.iter() {
+                    match c {
+                        b'\'' | b'\\' => {
+                            t.push('\\');
+                            t.push(char::from(c));
+                        }
+                        0x20..=0x7e => t.push(char::from(c)),
+                        _ => {
+                            let _ = write!(t, "\\x{c:02x}");
+                        }
+                    }
+                }
+                t.push('\'');
+            }
+            Kind::List(_) => {
+                t.push('[');
+                for (i, it) in n.items().enumerate() {
+                    if i > 0 {
+                        self.text.push_str(", ");
+                    }
+                    self.value(it);
+                }
+                self.text.push(']');
+            }
+            Kind::Map(_) => {
+                t.push('{');
+                for (i, (k, v)) in n.entries().enumerate() {
+                    if i > 0 {
+                        self.text.push_str(", ");
+                    }
+                    let o = self.off();
+                    self.map.push((o, k.span().start));
+                    quote(&mut self.text, k.as_str().unwrap_or_default(), '"');
+                    self.text.push_str(": ");
+                    self.value(v);
+                }
+                self.text.push('}');
+            }
+            _ => t.push('_'),
+        }
+    }
+}
+
+/// A quoted CUE string or label.
+pub(crate) fn quote(t: &mut String, s: &str, q: char) {
+    t.push(q);
+    for c in s.chars() {
+        match c {
+            '\\' => t.push_str("\\\\"),
+            '\n' => t.push_str("\\n"),
+            '\r' => t.push_str("\\r"),
+            '\t' => t.push_str("\\t"),
+            c if c == q => {
+                t.push('\\');
+                t.push(c);
+            }
+            c if c.is_control() => {
+                let _ = write!(t, "\\u{:04x}", c as u32);
+            }
+            c => t.push(c),
+        }
+    }
+    t.push(q);
+}
+
+/// Appends `labels: … : value` (just `value` without labels), each placement on its own line.
+pub(crate) fn place(out: &mut Text, labels: &[String], value: &Text) {
+    for l in labels {
+        quote(&mut out.text, l, '"');
+        out.text.push_str(": ");
+    }
+    out.append(value);
+    out.text.push('\n');
+}

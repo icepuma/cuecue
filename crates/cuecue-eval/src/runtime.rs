@@ -1,5 +1,6 @@
 //! The public entry point: register packages, compile them, evaluate and export.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use cuecue_syntax::{Ast, FileId, parse_file};
@@ -140,6 +141,171 @@ impl Runtime {
     /// Formats a label path as CUE does in messages (`a.b."c-d"`).
     pub fn path_string(&self, path: &[Label]) -> String {
         self.eng.path_string(path)
+    }
+
+    /// Compiles expression `expr` in the scope of `scope` (a package value or a struct of it):
+    /// its identifiers refer to `scope`'s fields, and names such as `strings` that nothing
+    /// declares to standard library packages (Go's `cue.InferBuiltins`). Positions are in
+    /// `file`, at offsets that start `prefix` bytes before the expression: the result is
+    /// `prefix` and the value. `expr` must parse as a single expression.
+    pub fn compile_expr(
+        &mut self,
+        scope: VertexId,
+        file: u32,
+        expr: &str,
+    ) -> (u32, Result<VertexId, Vec<CompileError>>) {
+        let mut root = scope;
+        while let Some(p) = self.eng.store.v(root).parent {
+            root = p;
+        }
+        let pkg = self
+            .eng
+            .pkgs
+            .iter()
+            .find(|p| p.root == Some(root))
+            .map_or_else(String::new, |p| p.scope.clone());
+        self.eng.expand(scope);
+        let scope = self.eng.store.deref(scope);
+        let names: Vec<String> = self
+            .eng
+            .store
+            .v(scope)
+            .arcs
+            .clone()
+            .into_iter()
+            .map(|a| self.eng.store.v(a).label.name(&self.eng.int))
+            .filter(|n| {
+                let b = n.strip_prefix('_').unwrap_or(n);
+                let b = b.strip_prefix('#').unwrap_or(b);
+                !b.is_empty() && crate::label::is_identifier(b)
+            })
+            .collect();
+        // The scope's names are declared in the synthetic file, so references to them resolve
+        // like references to top-level fields; the expression is its last (embedded)
+        // declaration.
+        let mut src = String::new();
+        let mut imports = Vec::new();
+        // ponytail: package names are found textually (`name.` not after `.`); an AST walk
+        // would skip names inside string literals (their unused imports are ignored below).
+        let b = expr.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            if i > start
+                && b.get(i) == Some(&b'.')
+                && (start == 0 || !matches!(b[start - 1], b'.' | b'#' | b'_'))
+                && b[start].is_ascii_lowercase()
+            {
+                let w = &expr[start..i];
+                if !names.iter().any(|n| n == w) {
+                    let path = ["", "encoding/", "crypto/", "math/", "text/", "net/"]
+                        .iter()
+                        .map(|d| format!("{d}{w}"))
+                        .find(|p| self.eng.registry.has_package(p));
+                    if let Some(p) = path
+                        && !imports.iter().any(|(q, _)| *q == p)
+                        && let Some(id) = self.builtin_package(&p)
+                    {
+                        imports.push((p, id));
+                    }
+                }
+            }
+            i = i.max(start + 1);
+        }
+        for (p, _) in &imports {
+            let _ = writeln!(src, "import \"{p}\"");
+        }
+        for n in &names {
+            src.push_str(n);
+            src.push_str(": _\n");
+        }
+        let prefix = u32::try_from(src.len()).unwrap_or(u32::MAX);
+        src.push_str(expr);
+        src.push('\n');
+        let parsed = parse_file(&src, FileId(file));
+        let files = [SourceFile {
+            file,
+            ast: &parsed.ast,
+            src: &src,
+        }];
+        let registry = self.eng.registry.clone();
+        let empty = Ast::default();
+        let lookup = |p: &str| imports.iter().find(|(q, _)| q == p).map(|(_, id)| *id);
+        let (exprs, errors) = {
+            let mut c = Compiler::new(
+                &mut self.eng.prog,
+                &mut self.eng.int,
+                &registry,
+                &pkg,
+                &lookup,
+                &empty,
+            );
+            c.legacy_embed = self.legacy_embed;
+            let exprs = c.compile_files(&files);
+            (exprs, c.errors)
+        };
+        let errors: Vec<CompileError> = errors
+            .into_iter()
+            .filter(|e| !e.msg.starts_with("imported and not used"))
+            .collect();
+        if !errors.is_empty() {
+            return (prefix, Err(errors));
+        }
+        let embed = exprs.first().and_then(|&e| match self.eng.prog.ir(e) {
+            crate::ir::Ir::Struct(sid) => {
+                self.eng
+                    .prog
+                    .strukt(*sid)
+                    .decls
+                    .iter()
+                    .rev()
+                    .find_map(|d| match d {
+                        crate::ir::Decl::Embed(x) => Some(*x),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        });
+        let Some(e) = embed else {
+            return (
+                prefix,
+                Err(vec![CompileError {
+                    path: String::new(),
+                    msg: "not an expression".into(),
+                    pos: Pos {
+                        file,
+                        offset: prefix,
+                    },
+                }]),
+            );
+        };
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
+        let env = self.eng.store.new_env(crate::store::Env {
+            up: None,
+            vertex: scope,
+            label: None,
+        });
+        self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
+            expr: crate::store::ConjExpr::Expr(e),
+            env,
+            close: crate::store::CloseCtx::default(),
+        });
+        (prefix, Ok(x))
+    }
+
+    /// A new value: the unification of `values` (like `a & b`, conjuncts are shared).
+    pub fn unify(&mut self, values: &[VertexId]) -> VertexId {
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
+        for &v in values {
+            let cs = self.eng.store.v(v).conjuncts.clone();
+            self.eng.store.vm(x).conjuncts.extend(cs);
+        }
+        x
     }
 
     /// The engine, for crates that build on the evaluator.

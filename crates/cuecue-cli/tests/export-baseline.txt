@@ -1,6 +1,7 @@
 # `cuecue export` exact matches. Rewrite with CUECUE_BLESS=1.
 cmd/cmd_embed.1
 cmd/cmd_embed.1 yaml
+cmd/cmd_filetypes.1
 cmd/cmd_filetypes.2
 cmd/cmd_filetypes.3
 cmd/cmd_filetypes.3 msg
@@ -29,8 +30,12 @@ cmd/empty_yaml.1
 cmd/empty_yaml.1 yaml
 cmd/empty_yaml.2
 cmd/empty_yaml.2 yaml
+cmd/encoding_empty.1
+cmd/encoding_empty.1 yaml
 cmd/encoding_empty.10
 cmd/encoding_empty.10 yaml
+cmd/encoding_empty.11
+cmd/encoding_empty.11 yaml
 cmd/encoding_empty.12
 cmd/encoding_empty.12 msg
 cmd/encoding_empty.13
@@ -45,6 +50,8 @@ cmd/encoding_empty.4
 cmd/encoding_empty.4 yaml
 cmd/encoding_empty.5
 cmd/encoding_empty.5 yaml
+cmd/encoding_empty.6
+cmd/encoding_empty.6 yaml
 cmd/encoding_empty.7
 cmd/encoding_empty.7 msg
 cmd/encoding_empty.9
@@ -55,8 +62,12 @@ cmd/encoding_jsonl.2
 cmd/encoding_jsonl.2 yaml
 cmd/encoding_jsonl.3
 cmd/encoding_jsonl.3 yaml
+cmd/encoding_jsonl.4
+cmd/encoding_jsonl.4 msg
 cmd/encoding_jsonl.5
 cmd/encoding_jsonl.5 yaml
+cmd/encoding_jsonl.6
+cmd/encoding_jsonl.6 msg
 cmd/encoding_jsonl.7
 cmd/encoding_jsonl.7 msg
 cmd/encoding_jsonl.8
@@ -77,6 +88,12 @@ cmd/eval_e.2 yaml
 cmd/eval_e.3
 cmd/eval_e.4
 cmd/eval_e.5
+cmd/eval_e_hidden.1
+cmd/eval_e_hidden.1 yaml
+cmd/eval_e_hidden.2
+cmd/eval_e_hidden.2 yaml
+cmd/eval_e_hidden.3
+cmd/eval_e_hidden.3 yaml
 cmd/eval_errs.1
 cmd/eval_expr.1
 cmd/eval_flags.1
@@ -106,6 +123,10 @@ cmd/eval_incomplete.2
 cmd/eval_incomplete.3
 cmd/eval_incomplete.4
 cmd/eval_issue2944.1
+cmd/eval_issue4176.1
+cmd/eval_issue4176.1 yaml
+cmd/eval_issue4176.2
+cmd/eval_issue4176.2 yaml
 cmd/eval_issue4449.1
 cmd/eval_loaderr.1
 cmd/eval_mixedfiletypes.1
@@ -121,6 +142,10 @@ cmd/eval_resolve.1
 cmd/eval_resolve.1 msg
 cmd/eval_resolve.4
 cmd/eval_resolve.4 yaml
+cmd/eval_tags.1
+cmd/eval_tags.1 yaml
+cmd/eval_tool.1
+cmd/eval_tool.1 yaml
 cmd/eval_toplevel_layout.1
 cmd/eval_toplevel_layout.1 yaml
 cmd/eval_toplevel_layout.2
@@ -144,6 +169,7 @@ cmd/export_issue3341.4
 cmd/export_issue3341.6
 cmd/export_issue3368.1
 cmd/export_issue3368.2
+cmd/export_issue3368.2 msg
 cmd/export_issue3371.1
 cmd/export_issue3371.1 yaml
 cmd/export_issue3371.2
@@ -157,6 +183,8 @@ cmd/export_issue3986.1
 cmd/export_issue3999.1
 cmd/export_issue3999.2
 cmd/export_issue3999.3
+cmd/export_list.1
+cmd/export_list.1 yaml
 cmd/export_required.1
 cmd/export_required.1 yaml
 cmd/export_required.2
@@ -180,11 +208,16 @@ cmd/filetypes_matrix.7 yaml
 cmd/filetypes_pb.3
 cmd/import_yaml_numbers.1
 cmd/import_yaml_numbers.1 yaml
+cmd/inject.1
+cmd/inject.1 yaml
 cmd/inject.2
 cmd/inject.2 msg
 cmd/injecterr.1
+cmd/inside_cuemod.1
+cmd/inside_cuemod.1 msg
 cmd/inside_cuemod.2
 cmd/inside_cuemod.2 yaml
+cmd/issue-2945-with-modules.1
 cmd/issue-2945-with-modules.3
 cmd/issue-2945-with-modules.3 yaml
 cmd/issue-2945-with-modules.4
@@ -193,6 +226,7 @@ cmd/issue-2945-with-modules.5
 cmd/issue-2945-with-modules.5 yaml
 cmd/issue-2945-with-modules.6
 cmd/issue-2945-with-modules.6 yaml
+cmd/issue-2945.1
 cmd/issue-2945.3
 cmd/issue-2945.3 yaml
 cmd/issue-2945.4
@@ -200,6 +234,7 @@ cmd/issue-2945.4 yaml
 cmd/issue-2945.5
 cmd/issue-2945.5 yaml
 cmd/issue174.1
+cmd/issue174.1 msg
 cmd/issue217.1
 cmd/issue2207.1
 cmd/issue2207.1 yaml
@@ -211,6 +246,8 @@ cmd/issue2707.1
 cmd/issue2707.1 yaml
 cmd/issue2707.2
 cmd/issue2707.2 yaml
+cmd/issue2707.3
+cmd/issue2707.3 msg
 cmd/issue2966.1
 cmd/issue2966.1 yaml
 cmd/issue2966.2
@@ -222,7 +259,23 @@ cmd/issue3147.1 yaml
 cmd/issue315.1
 cmd/issue322.1
 cmd/issue322.1 msg
+cmd/issue3228.1
+cmd/issue3228.1 msg
+cmd/issue3228.2
+cmd/issue3228.2 yaml
+cmd/issue3228.3
+cmd/issue3228.3 yaml
+cmd/issue3228.4
+cmd/issue3228.4 yaml
+cmd/issue3228.5
+cmd/issue3228.5 yaml
+cmd/issue3228.6
+cmd/issue3228.6 yaml
 cmd/issue324.1
+cmd/issue3250.1
+cmd/issue3250.1 yaml
+cmd/issue3250.2
+cmd/issue3250.2 yaml
 cmd/issue3281.1
 cmd/issue3281.1 msg
 cmd/issue3282.1
@@ -230,6 +283,8 @@ cmd/issue3640.1
 cmd/issue3640.1 yaml
 cmd/issue3640.2
 cmd/issue3640.2 yaml
+cmd/issue3819.1
+cmd/issue3819.1 yaml
 cmd/issue398.1
 cmd/issue398.1 yaml
 cmd/issue4065.1
@@ -260,17 +315,34 @@ cmd/load_pkg.3 yaml
 cmd/load_pkg.4
 cmd/load_pkg.5
 cmd/load_pkg.5 msg
+cmd/load_underscore.1
+cmd/load_underscore.2
+cmd/load_underscore.2 msg
+cmd/modupgrade_gen.1
+cmd/modupgrade_gen.1 yaml
+cmd/modupgrade_pkg_intermediate.1
+cmd/modupgrade_pkg_intermediate.1 yaml
+cmd/modupgrade_unloadable.1
+cmd/modupgrade_unloadable.1 yaml
+cmd/modupgrade_unparseable.1
+cmd/modupgrade_unparseable.1 yaml
 cmd/no_read_stdin.1
 cmd/no_read_stdin.1 msg
 cmd/pkg_resolution_multiple_packages_build_attr.2
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.1
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.1 msg
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.2
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.2 msg
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.3
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.3 msg
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.4
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.4 msg
 cmd/pkg_resolution_multiple_packages_one_matching_path_element.1
 cmd/pkg_resolution_multiple_packages_one_matching_path_element.1 yaml
 cmd/pkg_resolution_multiple_packages_one_matching_path_element.2
 cmd/pkg_resolution_multiple_packages_one_matching_path_element.2 yaml
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.4
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.4 yaml
 cmd/pkg_resolution_path_element_invalid_ident.1
 cmd/pkg_resolution_path_element_invalid_ident.1 yaml
 cmd/pkg_resolution_path_element_invalid_ident.2
@@ -278,6 +350,9 @@ cmd/pkg_resolution_path_element_invalid_ident.2 yaml
 cmd/pkg_resolution_path_element_invalid_ident.3
 cmd/pkg_resolution_path_element_invalid_ident.3 yaml
 cmd/pkg_resolution_path_element_invalid_ident.4
+cmd/pkg_resolution_path_element_invalid_ident.4 msg
+cmd/pkg_resolution_path_element_invalid_ident.5
+cmd/pkg_resolution_path_element_invalid_ident.5 msg
 cmd/pkg_resolution_path_element_invalid_ident.6
 cmd/pkg_resolution_path_element_invalid_ident.6 yaml
 cmd/pkg_resolution_single_package_matching_path_element.1
@@ -292,10 +367,16 @@ cmd/pkg_resolution_single_package_matching_path_element.5
 cmd/pkg_resolution_single_package_matching_path_element.5 yaml
 cmd/pkg_resolution_single_package_matching_path_element.6
 cmd/pkg_resolution_single_package_matching_path_element.6 yaml
+cmd/pkg_resolution_single_package_not_matching_path_element.1
+cmd/pkg_resolution_single_package_not_matching_path_element.1 msg
+cmd/pkg_resolution_single_package_not_matching_path_element.2
+cmd/pkg_resolution_single_package_not_matching_path_element.2 msg
 cmd/pkg_resolution_single_package_not_matching_path_element.3
 cmd/pkg_resolution_single_package_not_matching_path_element.3 yaml
 cmd/sortfields.1
 cmd/sortfields.1 yaml
+cmd/stdin_read_once.1
+cmd/stdin_read_once.1 yaml
 cmd/unknown_filetype_attrval.1
 cmd/vet.1
 cmd/vet_altdata.1
@@ -500,6 +581,8 @@ cue/comprehensions/issue436
 cue/comprehensions/issue436 yaml
 cue/comprehensions/issue4423
 cue/comprehensions/issue4423 yaml
+cue/comprehensions/issue4448
+cue/comprehensions/issue4448 yaml
 cue/comprehensions/issue4487
 cue/comprehensions/issue4487 yaml
 cue/comprehensions/issue4521
@@ -546,6 +629,8 @@ cue/cycle/issue2766
 cue/cycle/issue306
 cue/cycle/issue3118
 cue/cycle/issue3364
+cue/cycle/issue3393
+cue/cycle/issue3393 yaml
 cue/cycle/issue3527
 cue/cycle/issue3527 yaml
 cue/cycle/issue3570
@@ -566,7 +651,11 @@ cue/cycle/issue4475
 cue/cycle/issue4475 yaml
 cue/cycle/issue4495
 cue/cycle/issue494
+cue/cycle/issue990
+cue/cycle/issue990 yaml
 cue/cycle/patterns
+cue/cycle/pushdown_reclaim_inflight
+cue/cycle/pushdown_reclaim_inflight yaml
 cue/cycle/self
 cue/cycle/selfold
 cue/cycle/structural
@@ -619,6 +708,10 @@ cue/definitions/issue533
 cue/definitions/issue539
 cue/definitions/issue539 yaml
 cue/definitions/list
+cue/definitions/root1
+cue/definitions/root1 yaml
+cue/definitions/root2
+cue/definitions/root2 yaml
 cue/definitions/root3
 cue/definitions/root4
 cue/definitions/root6
@@ -662,6 +755,8 @@ cue/eval/comprehensions
 cue/eval/conflicts
 cue/eval/conjuncts
 cue/eval/counters
+cue/eval/deref
+cue/eval/deref yaml
 cue/eval/discontinuous
 cue/eval/discontinuous yaml
 cue/eval/disjselfcycle
@@ -676,6 +771,8 @@ cue/eval/fields
 cue/eval/incomplete
 cue/eval/incompleteperm
 cue/eval/issue1886
+cue/eval/issue2146
+cue/eval/issue2146 yaml
 cue/eval/issue2337
 cue/eval/issue2337 msg
 cue/eval/issue2550
@@ -686,9 +783,15 @@ cue/eval/issue285
 cue/eval/issue285 yaml
 cue/eval/issue295
 cue/eval/issue295 yaml
+cue/eval/issue3301
+cue/eval/issue3301 yaml
 cue/eval/issue3330
 cue/eval/issue349
 cue/eval/issue349 yaml
+cue/eval/issue3672
+cue/eval/issue3672 yaml
+cue/eval/issue3688
+cue/eval/issue3688 yaml
 cue/eval/issue3709
 cue/eval/issue3709 yaml
 cue/eval/issue3787
@@ -967,6 +1070,8 @@ pkg/encoding/hex/gen
 pkg/encoding/hex/gen msg
 pkg/encoding/json/gen
 pkg/encoding/json/issue2782
+pkg/encoding/json/marshalerror
+pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
@@ -979,6 +1084,8 @@ pkg/list/issue2569 msg
 pkg/list/issue4171
 pkg/list/issues
 pkg/list/list
+pkg/list/matchn
+pkg/list/matchn yaml
 pkg/list/matchn_err
 pkg/list/openlists
 pkg/list/range_wide
@@ -1006,6 +1113,8 @@ pkg/net/toip4
 pkg/path/error
 pkg/path/issues
 pkg/path/issues yaml
+pkg/path/join
+pkg/path/join yaml
 pkg/regexp/gen
 pkg/strconv/gen
 pkg/strconv/gen msg

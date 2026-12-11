@@ -8,6 +8,7 @@ export_defaulterr
 export_escape
 export_issue3999
 export_let_nested
+export_list
 export_out
 export_select
 export_yaml_indentseq
@@ -23,11 +24,15 @@ fmt_issue3329
 fmt_simplify
 help_doc
 import_quoting
+issue174
 issue2207
 issue312
 issue3144
 issue3147
 issue322
+issue3228
+issue324
+issue3250
 issue4025
 issue4065
 issue4131

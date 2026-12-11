@@ -7,10 +7,11 @@
 //! ```
 
 mod context;
+mod data;
 mod error;
 mod inspect;
 
-pub use context::{Context, Value};
+pub use context::{Context, DataOptions, Value};
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{Attr, Constraint, Exported, Int, Kind, Literal, Num, NumKind, Reference};
 pub use cuecue_load::{
