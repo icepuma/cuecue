@@ -20,6 +20,9 @@ use crate::store::{Allowed, CloseCtx, GroupId, VertexId};
 struct Node {
     parent: GroupId,
     recursive: bool,
+    /// The closing instance the group belongs to: itself for a definition, `close()` or
+    /// nested copy of one, the instance's group for its fields (Go's defID).
+    base: GroupId,
 }
 
 /// The group tree.
@@ -38,6 +41,7 @@ impl Default for Groups {
             nodes: vec![Node {
                 parent: GroupId::NONE,
                 recursive: false,
+                base: GroupId::NONE,
             }],
             child: FxMap::default(),
             nest: FxMap::default(),
@@ -49,8 +53,32 @@ impl Default for Groups {
 impl Groups {
     fn add(&mut self, parent: GroupId, recursive: bool) -> GroupId {
         let id = GroupId(u32::try_from(self.nodes.len()).unwrap_or(u32::MAX));
-        self.nodes.push(Node { parent, recursive });
+        self.nodes.push(Node {
+            parent,
+            recursive,
+            base: id,
+        });
         id
+    }
+
+    fn base(&self, g: GroupId) -> GroupId {
+        self.nodes
+            .get(g.0 as usize)
+            .map_or(GroupId::NONE, |n| n.base)
+    }
+
+    /// Whether `g` or one of its ancestors belongs to closing instance `base`.
+    fn reaches_base(&self, mut g: GroupId, base: GroupId) -> bool {
+        for _ in 0..10_000 {
+            if g.is_none() {
+                return false;
+            }
+            if self.base(g) == base {
+                return true;
+            }
+            g = self.parent(g);
+        }
+        false
     }
 
     /// A fresh group (for `close()`: not recursive).
@@ -78,6 +106,7 @@ impl Groups {
         }
         let parent = self.child(node.parent, label);
         let c = self.add(parent, true);
+        self.nodes[c.0 as usize].base = node.base;
         self.child.insert((g, label), c);
         c
     }
@@ -101,6 +130,10 @@ impl Groups {
         };
         let n = self.add(parent, node.recursive);
         self.nest.insert((g, p), n);
+        if node.base != g {
+            let b = self.nest(node.base, p);
+            self.nodes[n.0 as usize].base = b;
+        }
         n
     }
 
@@ -159,8 +192,18 @@ impl Engine {
                 ..outer
             };
         }
+        // A field of a closing instance that already encloses the reference site (`#F: {k: V,
+        // a: #W & k}`) adds no requirement of its own: Go keeps its defID, which the fields
+        // declared at the site satisfy. A reference to the definition itself (the instance's
+        // root group) still starts a new one.
+        let base = self.groups.base(inner.group);
+        let group = if base != inner.group && self.groups.reaches_base(outer.group, base) {
+            outer.group
+        } else {
+            self.groups.nest(inner.group, outer.group)
+        };
         CloseCtx {
-            group: self.groups.nest(inner.group, outer.group),
+            group,
             open: inner.open,
             via: outer.via.or(inner.via),
         }

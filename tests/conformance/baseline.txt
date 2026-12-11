@@ -326,6 +326,7 @@ cue/comprehensions/issue293
 cue/comprehensions/issue3007
 cue/comprehensions/issue3762
 cue/comprehensions/issue3763
+cue/comprehensions/issue3929
 cue/comprehensions/issue3996
 cue/comprehensions/issue4091
 cue/comprehensions/issue4094
@@ -442,6 +443,7 @@ cue/definitions/issue342
 cue/definitions/issue359
 cue/definitions/issue367
 cue/definitions/issue370
+cue/definitions/issue3834
 cue/definitions/issue3851
 cue/definitions/issue4000
 cue/definitions/issue419

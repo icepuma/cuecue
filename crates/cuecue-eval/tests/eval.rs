@@ -172,6 +172,18 @@ fn ellipsis_opens_enclosing_definition() {
 }
 
 #[test]
+fn field_of_enclosing_definition_adds_no_requirement() {
+    ok(
+        "#W: x: 1\nV: {}\n#F: {k: V, a: #W & k}\nf: #F",
+        r#"{"V":{},"f":{"k":{},"a":{"x":1}}}"#,
+    );
+    fails(
+        "#W: x: 1\n#F: {k: close({}), a: #W & k}\nf: #F",
+        "field not allowed",
+    );
+}
+
+#[test]
 fn let_bound_to_self() {
     ok(
         "#t: {let S = self\nfoo: 1, k: foo: S.foo}\ny: #t",
