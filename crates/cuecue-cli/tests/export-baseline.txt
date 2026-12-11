@@ -46,6 +46,7 @@ cmd/embed_allowEmptyGlob.1 yaml
 cmd/embed_allowEmptyGlob_err.1
 cmd/embed_allowEmptyGlob_err.1 msg
 cmd/embed_err.1
+cmd/embed_err.1 msg
 cmd/embed_err.2
 cmd/embed_err.2 msg
 cmd/embed_file_err.1
@@ -559,6 +560,7 @@ cmd/vet_expr.1 msg
 cmd/vet_file.1
 cmd/vet_file.2
 cmd/vet_func_contracts.1
+cmd/vet_func_contracts.1 msg
 cmd/vet_hidden_import.1
 cmd/vet_hidden_import.1 msg
 cmd/vet_issue1319.1
@@ -682,6 +684,7 @@ cue/benchmarks/disjunctelim
 cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
 cue/benchmarks/functions
+cue/benchmarks/functions msg
 cue/benchmarks/inlinedisjunction
 cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
@@ -717,6 +720,7 @@ cue/builtins/056_issue314 yaml
 cue/builtins/all
 cue/builtins/all msg
 cue/builtins/and
+cue/builtins/and msg
 cue/builtins/args
 cue/builtins/args yaml
 cue/builtins/closeall
@@ -729,6 +733,7 @@ cue/builtins/explicitopen_gate msg
 cue/builtins/export
 cue/builtins/export yaml
 cue/builtins/incomplete
+cue/builtins/incomplete msg
 cue/builtins/intdiv
 cue/builtins/intdiv msg
 cue/builtins/issue2571
@@ -909,6 +914,7 @@ cue/cycle/issue306
 cue/cycle/issue306 msg
 cue/cycle/issue3118
 cue/cycle/issue3364
+cue/cycle/issue3364 msg
 cue/cycle/issue3393
 cue/cycle/issue3393 yaml
 cue/cycle/issue3527
@@ -1386,10 +1392,14 @@ cue/fulleval/055_issue318 msg
 cue/functions/builtin_kind_only_stats
 cue/functions/builtins
 cue/functions/disabled
+cue/functions/disabled msg
 cue/functions/errors
+cue/functions/errors msg
 cue/functions/native
 cue/functions/recursive_types_stats
+cue/functions/recursive_types_stats msg
 cue/functions/shared_structs_stats
+cue/functions/shared_structs_stats msg
 cue/functions/tighten
 cue/inlinetest/closedness
 cue/inlinetest/closedness yaml

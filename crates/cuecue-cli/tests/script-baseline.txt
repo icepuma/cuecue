@@ -34,11 +34,13 @@ cmd_ref
 cmd_run
 cmd_run_list
 cmd_short
+cmd_tags_vars
 cmd_task_failed_path
 cmd_textproto
 cmd_textproto_required_optional
 cmd_typocheck
 cmd_undefined
+cross_module_builtin_versions
 cyclecomp
 def_basic
 def_force
@@ -59,6 +61,7 @@ def_spread_roundtrip
 dotfile
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
+embed_err
 embed_file_err
 embed_missing_extern
 embed_mod
@@ -150,6 +153,7 @@ fmt_multi
 fmt_parent
 fmt_simplify
 fmt_stdin
+func_lazy_argument
 get_crd_basic
 get_crd_complex
 get_crd_errors
@@ -369,6 +373,7 @@ vet_disjunction
 vet_embed
 vet_expr
 vet_file
+vet_func_contracts
 vet_hidden_import
 vet_issue1926
 vet_issue2273
