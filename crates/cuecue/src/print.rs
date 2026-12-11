@@ -34,6 +34,8 @@ pub struct PrintOptions {
     /// Disjunctions keep their alternatives (default marked `*`) and open lists their
     /// `...` (`cue def`), instead of defaults and closed lists (`cue eval`).
     pub schema: bool,
+    /// Erroneous values print as `_|_ // path: message` (`cue eval -i`).
+    pub errors: bool,
     /// The indentation unit: four spaces for `cue eval`, a tab for `--out cue`.
     pub indent: String,
 }
@@ -48,6 +50,7 @@ impl Default for PrintOptions {
             definitions: true,
             docs: false,
             schema: false,
+            errors: false,
             indent: "    ".into(),
         }
     }
@@ -120,6 +123,20 @@ impl Printer<'_> {
         }
     }
 
+    /// With [`PrintOptions::errors`], the first error of a value that is an error itself.
+    fn error(&mut self, v: Value) -> Option<String> {
+        if !self.opts.errors || self.ctx.incomplete_kind(v) != Kind::BOTTOM {
+            return None;
+        }
+        let e = self.ctx.validate(v, false).err()?;
+        let d = e.diagnostics.into_iter().find(|d| !d.incomplete)?;
+        Some(if d.path.is_empty() {
+            d.msg
+        } else {
+            format!("{}: {}", d.path, d.msg)
+        })
+    }
+
     fn is_struct(&mut self, v: Value) -> bool {
         self.ctx.list_info(v).is_none() && self.ctx.incomplete_kind(v) == Kind::STRUCT
     }
@@ -176,6 +193,10 @@ impl Printer<'_> {
             self.out.push_str(": ");
             let attrs = self.opts.attributes && !f.attrs.is_empty();
             let v = self.resolve(f.value);
+            if let Some(e) = self.error(v) {
+                let _ = write!(self.out, "_|_ // {e}");
+                continue;
+            }
             if !attrs && self.is_struct(v) {
                 let inner = self.shown(v);
                 if let [g] = inner.as_slice()
@@ -322,6 +343,10 @@ impl Printer<'_> {
     }
 
     fn list(&mut self, elems: &[crate::Field], rest: Option<&str>, depth: usize, broken: bool) {
+        // An erroneous element (`cue eval -i`) gets its own line and comment.
+        if !broken && elems.iter().any(|e| self.error(e.value).is_some()) {
+            return self.list(elems, rest, depth, true);
+        }
         self.out.push('[');
         let d = depth + usize::from(broken);
         for (i, e) in elems.iter().enumerate() {
@@ -332,6 +357,10 @@ impl Printer<'_> {
                 self.out.push_str(", ");
             }
             let x = self.resolve(e.value);
+            if let Some(err) = self.error(x) {
+                let _ = write!(self.out, "_|_, // {err}");
+                continue;
+            }
             if self.is_struct(x) {
                 let fs = self.shown(x);
                 self.strukt(&fs, d, true);

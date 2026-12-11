@@ -137,3 +137,11 @@ pub(crate) fn place(out: &mut Text, labels: &[String], value: &Text) {
     out.append(value);
     out.text.push('\n');
 }
+
+/// Whether `s` is a CUE identifier (a label written without quotes).
+pub(crate) fn is_ident(s: &str) -> bool {
+    let mut cs = s.chars();
+    cs.next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$' || c == '#')
+        && cs.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}

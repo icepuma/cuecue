@@ -173,6 +173,8 @@ cmd/export_issue3341.6
 cmd/export_issue3368.1
 cmd/export_issue3368.2
 cmd/export_issue3368.2 msg
+cmd/export_issue3368.3
+cmd/export_issue3368.3 yaml
 cmd/export_issue3371.1
 cmd/export_issue3371.1 yaml
 cmd/export_issue3371.2
@@ -454,7 +456,13 @@ cmd/vet_issue2704.1
 cmd/vet_issue2704.1 yaml
 cmd/vet_issue2778.1
 cmd/vet_issue3726.1
+cmd/vet_issue3726.1 msg
 cmd/vet_issue3726.2
+cmd/vet_issue3726.2 msg
+cmd/vet_issue3726.3
+cmd/vet_issue3726.3 yaml
+cmd/vet_issue3726.4
+cmd/vet_issue3726.4 yaml
 cmd/vet_issue4200.1
 cmd/vet_issue4200.1 yaml
 cmd/vet_issue4200.2

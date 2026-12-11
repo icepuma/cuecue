@@ -6,12 +6,6 @@ use crate::{EvalArgs, Fail, Result};
 
 /// Flags the embedding API cannot honour yet.
 fn reject_unsupported(a: &EvalArgs) -> Result<()> {
-    if a.schema.len() > 1 {
-        return Err(Fail::unsupported("several -d schemas"));
-    }
-    if a.merge == Some(false) {
-        return Err(Fail::unsupported("--merge=false"));
-    }
     if EvalArgs::on(a.with_context) && a.path.is_empty() && !EvalArgs::on(a.list) {
         return Err(Fail::new(
             "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
@@ -27,11 +21,11 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
     data.list = EvalArgs::on(a.list);
     LoadOpts {
         exprs: &a.expression,
-        schema: a.schema.first().map(String::as_str),
+        schema: &a.schema,
         data,
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
-        split: false,
+        split: a.merge == Some(false),
     }
 }
 
@@ -58,9 +52,6 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         let mut texts: Vec<String> = Vec::new();
         for (_, v) in l.values.clone() {
             texts.push(l.ctx.print(v, &popts));
-        }
-        if EvalArgs::on(a.list) && !has_data(&a.args) {
-            return Err(Fail::unsupported("export --list --out cue"));
         }
         return sink.write(&sink.cue(&texts));
     }
@@ -92,7 +83,7 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     let data = has_data(&a.args);
     let mut o = opts(a);
     // Every data document is validated on its own; errors of all of them are reported.
-    o.split = data;
+    o.split |= data;
     let mut l = input::load(&env, &a.args, &o)?;
     let concrete = if data {
         Some(a.concrete.unwrap_or(true))
@@ -129,7 +120,7 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn eval(a: &EvalArgs) -> Result<()> {
+pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     reject_unsupported(a)?;
     if a.out.as_deref().is_some_and(|o| !o.starts_with("cue")) {
         // `eval --out json|yaml|...` writes data like `export`.
@@ -147,6 +138,7 @@ pub(crate) fn eval(a: &EvalArgs) -> Result<()> {
     popts.optional = all || EvalArgs::on(a.show_optional);
     popts.attributes = EvalArgs::on(a.show_attributes);
     popts.definitions = !EvalArgs::on(a.concrete);
+    popts.errors = ignore;
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let n = a.expression.len();
@@ -159,7 +151,9 @@ pub(crate) fn eval(a: &EvalArgs) -> Result<()> {
         } else if i > 0 && (n == 0 || i % n == 0) {
             out.push_str("// ---\n");
         }
-        l.ctx.validate(v, EvalArgs::on(a.concrete))?;
+        if !ignore {
+            l.ctx.validate(v, EvalArgs::on(a.concrete))?;
+        }
         out.push_str(&l.ctx.print(v, &popts));
     }
     sink.write(&out)

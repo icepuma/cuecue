@@ -199,8 +199,8 @@ const STDIN_CUE: &str = ".-stdin.cue";
 #[derive(Debug, Default)]
 pub(crate) struct LoadOpts<'a> {
     pub exprs: &'a [String],
-    /// `-d`: the schema each data document is unified with.
-    pub schema: Option<&'a str>,
+    /// `-d`: the schemas each data document is unified with.
+    pub schema: &'a [String],
     pub data: DataOptions,
     /// `-t`
     pub tags: &'a [String],
@@ -376,17 +376,27 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         values: Vec::new(),
     };
     for inst in &insts {
-        let vs = if inst.data.is_empty() || (opts.schema.is_none() && !opts.split) {
+        let vs = if inst.data.is_empty() || (opts.schema.is_empty() && !opts.split) {
             vec![l.ctx.build_with(inst, &opts.data)?]
         } else {
             let mut cue_only = inst.clone();
             cue_only.data.clear();
             let root = l.ctx.build(&cue_only)?;
-            let schema = match opts.schema {
-                Some(d) => l.ctx.compile_expr(root, d)?,
-                None => root,
+            let schema = if opts.schema.is_empty() {
+                root
+            } else {
+                let mut ss = Vec::new();
+                for d in opts.schema {
+                    ss.push(l.ctx.compile_expr(root, d)?);
+                }
+                l.ctx.unify(&ss)
             };
-            let docs = l.ctx.data(inst, &opts.data)?;
+            let mut inst = inst.clone();
+            if opts.split {
+                // `cue` takes the documents of separate files in path order.
+                inst.data.sort_by(|a, b| a.path.cmp(&b.path));
+            }
+            let docs = l.ctx.data(&inst, &opts.data)?;
             if opts.split {
                 docs.into_iter()
                     .map(|d| l.ctx.unify(&[schema, d]))
@@ -428,4 +438,22 @@ fn is_path(e: &str) -> bool {
                 && cs.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
                 && !matches!(p, "true" | "false" | "null")
         })
+}
+
+/// The `-l` labels of every document of the data files named by `args` (for `import`).
+pub(crate) fn data_labels(
+    env: &Env,
+    args: &[String],
+    opts: &DataOptions,
+) -> Result<Vec<Vec<String>>> {
+    let fs = OsFs::new(&env.root);
+    let loader = Loader::with_config(&fs, LoadConfig::new(env.cwd.clone()));
+    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
+    let mut ctx = cuecue::Context::new();
+    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    let mut out = Vec::new();
+    for i in &insts {
+        out.extend(ctx.data_labels(i, opts)?);
+    }
+    Ok(out)
 }

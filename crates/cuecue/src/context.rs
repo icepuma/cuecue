@@ -175,6 +175,60 @@ impl Context {
     /// The documents of the instance's data files, each its own value (placed by
     /// [`DataOptions::path`]); with [`DataOptions::list`], one list of all of them.
     pub fn data(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Vec<Value>, Error> {
+        let docs = self.documents(inst, opts)?;
+        if opts.list {
+            // One list per placement path, in order of first appearance.
+            let mut groups: Vec<(Vec<String>, crate::data::Text)> = Vec::new();
+            let mut file = 0;
+            for (ls, fi, t) in docs {
+                file = fi;
+                let i = if let Some(i) = groups.iter().position(|(l, _)| *l == ls) {
+                    i
+                } else {
+                    groups.push((ls, crate::data::Text::default()));
+                    groups.len() - 1
+                };
+                let g = &mut groups[i].1;
+                g.text.push_str(if g.text.is_empty() { "[" } else { ", " });
+                g.append(&t);
+            }
+            let mut all = crate::data::Text::default();
+            for (ls, mut g) in groups {
+                g.text.push(']');
+                crate::data::place(&mut all, &ls, &g);
+            }
+            return Ok(vec![self.compile_text(file, &all)?]);
+        }
+        let mut out = Vec::new();
+        for (ls, fi, t) in docs {
+            let mut all = crate::data::Text::default();
+            crate::data::place(&mut all, &ls, &t);
+            out.push(self.compile_text(fi, &all)?);
+        }
+        Ok(out)
+    }
+
+    /// The placement labels ([`DataOptions::path`]) of every document of the instance's data
+    /// files, in order (for `cue import -l`).
+    pub fn data_labels(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+    ) -> Result<Vec<Vec<String>>, Error> {
+        Ok(self
+            .documents(inst, opts)?
+            .into_iter()
+            .map(|(ls, ..)| ls)
+            .collect())
+    }
+
+    /// The documents of the data files as CUE text, with their labels and file.
+    #[allow(clippy::type_complexity)]
+    fn documents(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+    ) -> Result<Vec<(Vec<String>, usize, crate::data::Text)>, Error> {
         let mut docs: Vec<(Vec<String>, usize, crate::data::Text)> = Vec::new();
         for df in &inst.data {
             let src = df.text().unwrap_or_default();
@@ -236,51 +290,30 @@ impl Context {
                     let v = self.compile_text(fi, &scope)?;
                     let mut ls = Vec::new();
                     for l in &opts.path {
-                        ls.push(self.label(v, l)?);
+                        ls.extend(self.label(v, l)?);
                     }
                     ls
                 };
                 docs.push((labels, fi, t));
             }
         }
-        if opts.list {
-            // One list per placement path, in order of first appearance.
-            let mut groups: Vec<(Vec<String>, crate::data::Text)> = Vec::new();
-            let mut file = 0;
-            for (ls, fi, t) in docs {
-                file = fi;
-                let i = if let Some(i) = groups.iter().position(|(l, _)| *l == ls) {
-                    i
-                } else {
-                    groups.push((ls, crate::data::Text::default()));
-                    groups.len() - 1
-                };
-                let g = &mut groups[i].1;
-                g.text.push_str(if g.text.is_empty() { "[" } else { ", " });
-                g.append(&t);
-            }
-            let mut all = crate::data::Text::default();
-            for (ls, mut g) in groups {
-                g.text.push(']');
-                crate::data::place(&mut all, &ls, &g);
-            }
-            return Ok(vec![self.compile_text(file, &all)?]);
-        }
-        let mut out = Vec::new();
-        for (ls, fi, t) in docs {
-            let mut all = crate::data::Text::default();
-            crate::data::place(&mut all, &ls, &t);
-            out.push(self.compile_text(fi, &all)?);
-        }
-        Ok(out)
+        Ok(docs)
     }
 
-    /// Evaluates `-l` label expression `l` in `scope` to a string.
-    fn label(&mut self, scope: Value, l: &str) -> Result<String, Error> {
+    /// Evaluates `-l` label expression `l` in `scope` to labels: one for an expression, one
+    /// per element of a full path (`a: "\(b)":`, identifiers taken literally).
+    fn label(&mut self, scope: Value, l: &str) -> Result<Vec<String>, Error> {
         if l.trim_end().ends_with(':') {
-            return Err(Error::msg(format!(
-                "full label paths are not supported yet: {l}"
-            )));
+            let mut out = Vec::new();
+            for part in split_path(l) {
+                let part = part.trim();
+                if crate::data::is_ident(part) {
+                    out.push(part.to_owned());
+                } else {
+                    out.extend(self.label(scope, part)?);
+                }
+            }
+            return Ok(out);
         }
         let fail = |m: String| Error::msg(format!("error evaluating label {l}: {m}"));
         let v = self.compile_expr(scope, l).map_err(|e| {
@@ -293,7 +326,7 @@ impl Context {
             }
         })?;
         match self.export(v) {
-            Ok(cuecue_eval::Exported::String(s)) => Ok(s),
+            Ok(cuecue_eval::Exported::String(s)) => Ok(vec![s]),
             Ok(x) => Err(fail(x.to_json())),
             Err(e) => Err(fail(
                 e.diagnostics
@@ -568,5 +601,54 @@ impl Context {
             return Err(self.compile_errors(&errs));
         }
         Ok(id)
+    }
+}
+
+/// The elements of a full label path `a: "b\(c)":`, split at top-level colons.
+fn split_path(l: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    let b = l.as_bytes();
+    let (mut start, mut i) = (0, 0);
+    while i < b.len() {
+        let c = b[i];
+        if stack.last() == Some(&b'"') {
+            match c {
+                b'\\' if b.get(i + 1) == Some(&b'(') => {
+                    stack.push(b'(');
+                    i += 1;
+                }
+                b'\\' => i += 1,
+                b'"' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        } else {
+            match c {
+                b'"' | b'(' | b'[' | b'{' => stack.push(c),
+                b')' | b']' | b'}' => {
+                    stack.pop();
+                }
+                b':' if stack.is_empty() => {
+                    out.push(&l[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn label_paths() {
+        assert_eq!(
+            super::split_path(r#"a: "x\(b: 1)y": c:"#),
+            ["a", r#" "x\(b: 1)y""#, " c"]
+        );
     }
 }

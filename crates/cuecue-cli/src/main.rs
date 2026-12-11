@@ -204,7 +204,7 @@ fn main() -> ExitCode {
             print_help(&[]);
             Ok(())
         }
-        Some(Cmd::Eval(a)) => cmd_eval::eval(&a),
+        Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Export(a)) => cmd_eval::export(&a),
         Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
         Some(Cmd::Def(a)) => cmd_eval::def(&a),

@@ -47,7 +47,7 @@ impl Gen<'_> {
     }
 
     /// A field's value: single-field structs fold into `a: b: c`.
-    fn field_value(&mut self, v: NodeRef<'_, '_>, depth: usize) {
+    pub(crate) fn field_value(&mut self, v: NodeRef<'_, '_>, depth: usize) {
         if v.entries().len() == 1 {
             self.fields(v, depth);
         } else {

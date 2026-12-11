@@ -22,10 +22,10 @@ cuecue-format = { path = "../cuecue-format" }
 cuecue-load = { path = "../cuecue-load" }
 cuecue-registry = { path = "../cuecue-registry" }
 cuecue-syntax = { path = "../cuecue-syntax" }
+regex = { workspace = true }
 
 [dev-dependencies]
 cuecue-conformance = { path = "../cuecue-conformance" }
-regex = { workspace = true }
 
 [lints]
 workspace = true

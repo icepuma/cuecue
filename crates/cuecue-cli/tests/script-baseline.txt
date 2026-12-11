@@ -41,6 +41,13 @@ fmt_issue3329
 fmt_simplify
 help_doc
 hidden
+import_context
+import_dir
+import_files
+import_list
+import_match
+import_merge
+import_path
 import_quoting
 issue-2945
 issue-2945-with-modules
@@ -89,6 +96,7 @@ vet_data
 vet_disjunction
 vet_issue1926
 vet_issue2704
+vet_issue3726
 vet_issue4200
 vet_listmax
 vet_matchn
