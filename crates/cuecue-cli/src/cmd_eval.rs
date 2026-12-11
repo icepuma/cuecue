@@ -428,10 +428,13 @@ fn resolve(ctx: &mut cuecue::Context, v: cuecue::Value, labels: &[String]) -> Re
                 return Ok(p.clone());
             }
             let x = ctx.compile_expr(v, p)?;
-            Ok(match ctx.export(x)? {
-                cuecue::Exported::String(s) => s,
-                _ => p.clone(),
-            })
+            match ctx.export(x)? {
+                cuecue::Exported::String(_) if !ctx.is_label(x) => {
+                    Err(Fail::new(format!("expression is not a valid label: {p}")))
+                }
+                cuecue::Exported::String(s) => Ok(s),
+                _ => Ok(p.clone()),
+            }
         })
         .collect()
 }

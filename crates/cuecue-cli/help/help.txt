@@ -1,0 +1,3036 @@
+-- help  --
+CUE makes it easy to validate data, write schemas,
+and ensure configurations align with policies.
+
+CUE works with a wide range of tools and formats that you're already using
+such as Go, JSON, YAML, OpenAPI, and JSON Schema.
+
+For more information and documentation, see: https://cuelang.org
+
+Available Commands:
+  cmd         run a user-defined workflow command
+  completion  Generate completion script
+  def         print consolidated definitions
+  eval        evaluate and print a configuration
+  export      output data in a standard format
+  fix         rewrite packages to latest standards
+  fmt         formats CUE configuration files
+  get         add non-CUE dependencies to the current module
+  import      convert other formats to CUE files
+  login       log into a CUE registry
+  lsp         start or interact with a CUE Language Server instance
+  mod         module maintenance
+  trim        remove superfluous fields
+  version     print the CUE version and build information
+  vet         validate data
+
+Use "cue help [command]" for more information about a command.
+
+Additional help topics:
+  cue help commands       user-defined commands
+  cue help embed          file embedding
+  cue help environment    environment variables
+  cue help experiments    experimental language features
+  cue help filetypes      supported file types and qualifiers
+  cue help flags          common flags for composing packages
+  cue help injection      inject files or values into specific fields for a build
+  cue help inputs         package list, patterns, and files
+  cue help modules        module support
+  cue help registryconfig module registry configuration
+-- usage  --
+Usage:
+  cue [command]
+
+Available Commands:
+  cmd         run a user-defined workflow command
+  completion  Generate completion script
+  def         print consolidated definitions
+  eval        evaluate and print a configuration
+  export      output data in a standard format
+  fix         rewrite packages to latest standards
+  fmt         formats CUE configuration files
+  get         add non-CUE dependencies to the current module
+  help        show help text for a command or topic
+  import      convert other formats to CUE files
+  login       log into a CUE registry
+  lsp         start or interact with a CUE Language Server instance
+  mod         module maintenance
+  trim        remove superfluous fields
+  version     print the CUE version and build information
+  vet         validate data
+
+Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue [command] --help" for more information about a command.
+-- help cmd --
+cmd executes the named workflow command for each of the named instances.
+
+Workflow commands are defined in tool files, which are regular CUE
+files within the same package with a filename ending in _tool.cue.
+
+Run "cue help commands" for more details on authoring tasks and
+workflow commands.
+
+Usage:
+  cue cmd [flags] <name> [inputs]
+
+Flags:
+  -t, --inject stringArray         set the value of a tagged field
+  -T, --inject-vars[=true|false]   inject system variables in tags (default true)
+      --language-version string    fallback language version for input outside a module (for example, v0.17.0)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage cmd --
+Usage:
+  cue cmd [flags] <name> [inputs]
+
+Flags:
+  -t, --inject stringArray         set the value of a tagged field
+  -T, --inject-vars[=true|false]   inject system variables in tags (default true)
+      --language-version string    fallback language version for input outside a module (for example, v0.17.0)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help completion --
+Generate completion script
+
+Usage:
+  cue completion [bash zsh fish powershell] [flags]
+
+Examples:
+
+Bash:
+
+$ source <(cue completion bash)
+
+# To load completions for each session, execute once:
+Linux:
+  $ cue completion bash > /etc/bash_completion.d/cue
+MacOS:
+  $ cue completion bash > /usr/local/etc/bash_completion.d/cue
+
+Zsh:
+
+$ source <(cue completion zsh)
+
+# To load completions for each session, execute once:
+$ cue completion zsh > "${fpath[1]}/_cue"
+
+Fish:
+
+$ cue completion fish | source
+
+# To load completions for each session, execute once:
+$ cue completion fish > ~/.config/fish/completions/cue.fish
+
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage completion --
+Usage:
+  cue completion [bash zsh fish powershell] [flags]
+
+Examples:
+
+Bash:
+
+$ source <(cue completion bash)
+
+# To load completions for each session, execute once:
+Linux:
+  $ cue completion bash > /etc/bash_completion.d/cue
+MacOS:
+  $ cue completion bash > /usr/local/etc/bash_completion.d/cue
+
+Zsh:
+
+$ source <(cue completion zsh)
+
+# To load completions for each session, execute once:
+$ cue completion zsh > "${fpath[1]}/_cue"
+
+Fish:
+
+$ cue completion fish | source
+
+# To load completions for each session, execute once:
+$ cue completion fish > ~/.config/fish/completions/cue.fish
+
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help def --
+def prints consolidated configuration as a single file.
+
+Printing is skipped if validation fails.
+
+Input arguments can be CUE packages, CUE files, non-CUE files, or some
+combinations of those. See "cue help inputs" for more detail.
+
+The --expression flag is used to only print parts of a configuration.
+
+Usage:
+  cue def [flags] [inputs]
+
+Flags:
+  -e, --expression stringArray         evaluate this expression only
+  -f, --force[=true|false]             overwrite existing regular files
+  -t, --inject stringArray             set the value of a tagged field
+  -T, --inject-vars[=true|false]       inject system variables in tags
+      --inline-imports[=true|false]    expand references to non-core imports
+      --language-version string        fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]              concatenate multiple objects into a list
+      --merge[=true|false]             merge non-CUE files (default true)
+      --out string                     output format (run 'cue help filetypes' for more info)
+  -o, --outfile string                 filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string                 package name for non-CUE files and CUE output
+  -l, --path stringArray               CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string              mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray         paths in which to search for imports
+  -d, --schema stringArray             expression to select schema for evaluating values in non-CUE files
+  -A, --show-attributes[=true|false]   display field attributes
+      --with-context[=true|false]      import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage def --
+Usage:
+  cue def [flags] [inputs]
+
+Flags:
+  -e, --expression stringArray         evaluate this expression only
+  -f, --force[=true|false]             overwrite existing regular files
+  -t, --inject stringArray             set the value of a tagged field
+  -T, --inject-vars[=true|false]       inject system variables in tags
+      --inline-imports[=true|false]    expand references to non-core imports
+      --language-version string        fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]              concatenate multiple objects into a list
+      --merge[=true|false]             merge non-CUE files (default true)
+      --out string                     output format (run 'cue help filetypes' for more info)
+  -o, --outfile string                 filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string                 package name for non-CUE files and CUE output
+  -l, --path stringArray               CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string              mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray         paths in which to search for imports
+  -d, --schema stringArray             expression to select schema for evaluating values in non-CUE files
+  -A, --show-attributes[=true|false]   display field attributes
+      --with-context[=true|false]      import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help eval --
+eval evaluates, validates, and prints a configuration.
+
+Printing is skipped if validation fails.
+
+Input arguments can be CUE packages, CUE files, non-CUE files, or some
+combinations of those. See "cue help inputs" for more detail.
+
+The --expression flag is used to evaluate an expression within the
+configuration file, instead of the entire configuration file itself.
+
+Examples:
+
+  $ cat <<EOF > foo.cue
+  a: ["a", "b", "c"]
+  EOF
+
+  $ cue eval foo.cue -e a[0] -e a[2]
+  "a"
+  "c"
+
+Usage:
+  cue eval [flags] [inputs]
+
+Flags:
+  -a, --all[=true|false]               show optional and hidden fields
+  -c, --concrete[=true|false]          require the evaluation to be concrete
+  -e, --expression stringArray         evaluate this expression only
+  -f, --force[=true|false]             overwrite existing regular files
+  -t, --inject stringArray             set the value of a tagged field
+  -T, --inject-vars[=true|false]       inject system variables in tags
+      --language-version string        fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]              concatenate multiple objects into a list
+      --merge[=true|false]             merge non-CUE files (default true)
+      --out string                     output format (run 'cue help filetypes' for more info)
+  -o, --outfile string                 filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string                 package name for non-CUE files and CUE output
+  -l, --path stringArray               CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string              mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray         paths in which to search for imports
+  -d, --schema stringArray             expression to select schema for evaluating values in non-CUE files
+  -A, --show-attributes[=true|false]   display field attributes
+  -H, --show-hidden[=true|false]       display hidden fields
+  -O, --show-optional[=true|false]     display optional fields
+  -s, --simplify[=true|false]          simplify output
+      --with-context[=true|false]      import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage eval --
+Usage:
+  cue eval [flags] [inputs]
+
+Flags:
+  -a, --all[=true|false]               show optional and hidden fields
+  -c, --concrete[=true|false]          require the evaluation to be concrete
+  -e, --expression stringArray         evaluate this expression only
+  -f, --force[=true|false]             overwrite existing regular files
+  -t, --inject stringArray             set the value of a tagged field
+  -T, --inject-vars[=true|false]       inject system variables in tags
+      --language-version string        fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]              concatenate multiple objects into a list
+      --merge[=true|false]             merge non-CUE files (default true)
+      --out string                     output format (run 'cue help filetypes' for more info)
+  -o, --outfile string                 filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string                 package name for non-CUE files and CUE output
+  -l, --path stringArray               CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string              mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray         paths in which to search for imports
+  -d, --schema stringArray             expression to select schema for evaluating values in non-CUE files
+  -A, --show-attributes[=true|false]   display field attributes
+  -H, --show-hidden[=true|false]       display hidden fields
+  -O, --show-optional[=true|false]     display optional fields
+  -s, --simplify[=true|false]          simplify output
+      --with-context[=true|false]      import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help export --
+The export command evaluates a configuration and emits the value of one or more
+expressions.
+
+## Inputs
+
+When invoked without any arguments the command evaluates the CUE package in the
+current directory. If more than one package is present in the current directory
+then an input argument must be provided.
+
+Input arguments can be CUE packages, CUE files, non-CUE files, or some
+combinations of those. See "cue help inputs" for more detail.
+
+## Output
+
+By default the top-level of the evaluation is emitted to standard output,
+encoded as JSON. A different destination can be specified using the
+--outfile/-o flag. An alternative encoding can be selected with the --out flag.
+One or more different expressions can be emitted using the --expression/-e flag.
+
+The command reports an error if the value of any expression to be emitted is
+incomplete - that is, if it contains any non-concrete values that cannot be
+represented in data-only encodings such as JSON.
+
+The following encodings are recognized by the --out flag:
+
+    cue        Output as CUE    (can encode any value)
+    json       Output as JSON   (can encode any value)
+    toml       Output as TOML   (can encode any value)
+    yaml       Output as YAML   (can encode any value)
+    text       Output as text   (can only encode values of type string)
+    binary     Output as binary (can only encode values of type string or bytes)
+
+See "cue help filetypes" for more information on values accepted by --out.
+
+## Examples
+
+- Export the contents of the only CUE package in the current directory as JSON:
+  $ cue export
+
+- Export the contents of an absolute package path as YAML:
+  $ cue export cue.example/foo/bar --out yaml
+
+- Unify the contents of the "example" package (which exists alongside other
+  package in the current directory) with a YAML file, emitting the value of the
+  "aKey" field as JSON:
+  $ cue export .:example path/to/data.yml --expression aKey
+
+- Export the contents of one of many CUE packages in a different, relative
+  directory as TOML:
+  $ cue export ./relative/path/to/directory:example --out toml
+
+- Export the unified contents of multiple CUE files as CUE:
+  $ cue export config.cue dir/extraData.cue --out cue
+
+- Unify the contents of a CUE package and a TOML file, emittting the values of
+  multiple expressions (rather than the top-level of the evaluation) as JSON:
+  $ cue export cue.example/some/package data.toml -e key1 -e key2
+
+## More help
+
+- An in-depth guide to the "cue export" command:
+    https://cuelang.org/docs/concept/using-the-cue-export-command/
+- The "cue help inputs" command:
+    https://cuelang.org/docs/reference/command/cue-help-inputs/
+- The "cue help filetypes" command:
+    https://cuelang.org/docs/reference/command/cue-help-filetypes/
+
+Usage:
+  cue export [flags] [inputs]
+
+Flags:
+      --escape[=true|false]         use HTML escaping
+  -e, --expression stringArray      export this expression only
+  -f, --force[=true|false]          overwrite existing regular files
+  -t, --inject stringArray          set the value of a tagged field
+  -T, --inject-vars[=true|false]    inject system variables in tags
+      --language-version string     fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]           concatenate multiple objects into a list
+      --merge[=true|false]          merge non-CUE files (default true)
+      --out string                  output format (run 'cue help filetypes' for more info)
+  -o, --outfile string              filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string              package name for non-CUE files and CUE output
+  -l, --path stringArray            CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string           mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray      paths in which to search for imports
+  -d, --schema stringArray          expression to select schema for evaluating values in non-CUE files
+      --with-context[=true|false]   import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage export --
+Usage:
+  cue export [flags] [inputs]
+
+Flags:
+      --escape[=true|false]         use HTML escaping
+  -e, --expression stringArray      export this expression only
+  -f, --force[=true|false]          overwrite existing regular files
+  -t, --inject stringArray          set the value of a tagged field
+  -T, --inject-vars[=true|false]    inject system variables in tags
+      --language-version string     fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]           concatenate multiple objects into a list
+      --merge[=true|false]          merge non-CUE files (default true)
+      --out string                  output format (run 'cue help filetypes' for more info)
+  -o, --outfile string              filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string              package name for non-CUE files and CUE output
+  -l, --path stringArray            CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string           mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray      paths in which to search for imports
+  -d, --schema stringArray          expression to select schema for evaluating values in non-CUE files
+      --with-context[=true|false]   import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help fix --
+Fix finds CUE programs that use old syntax and old APIs and rewrites them to use newer ones.
+After you update to a new CUE release, fix helps make the necessary changes
+to your program.
+
+Without any packages, fix applies to every file of the module, from
+whichever directory it is run: the files of the module's own tree, the
+packages ./... denotes from the module root and _ and testdata
+directories included, and every CUE file under cue.mod/gen, cue.mod/pkg
+and cue.mod/usr, found by walking the module and rewritten one package at
+a time without loading, so a package whose import cannot be resolved is
+rewritten all the same. Symbolic links are handled as cue mod upgrade
+handles them. A file the parser rejects at the module's language version
+is skipped and reported. With packages named, the loader selects the
+files, and its errors are reported.
+
+A file that cannot be rewritten stops fix from writing anything, unless
+-f is given, in which case the files that converted are written; either
+way the errors are printed and the exit status is non-zero.
+
+
+Experiments
+
+CUE experiments are features that are not yet part of the stable language but
+are being tested for future inclusion. Some of these may introduce backwards
+incompatible changes for which there is a cue fix. The --exp flag is used to
+change a file or package to use the new, experimental semantics. Experiments
+are enabled on a per-file basis.
+
+For example, to enable the "explicitopen" experiment for all files in a
+package whose module is on a language version before v0.18.0, which is where
+that experiment became stable, you would run:
+
+	cue fix . --exp=explicitopen
+
+For this to succeed, your current language version must support the experiment.
+If an experiment has not yet been accepted for the current version, an
+@experiment attribute is added in each affected file to mark the transition as
+complete. An experiment which is already stable for that version needs no
+fix, as files use it without an attribute, and asking for one is an error.
+
+The special value --exp=all enables all experimental features that apply to the
+current version.
+
+To move a module to a newer language version, including the rewrites for the
+experiments which are stable at that version, run "cue mod upgrade" instead.
+
+A TODO(cue-fix) comment marks a construct whose rewritten form does not
+mean what it did: the rewrite could not keep its behavior, and someone
+must decide what the file should say. A NOTE(cue-fix) comment marks a
+rewrite which keeps the behavior but may do more than needed, such as a
+spread on an embedded reference the rewrite cannot see to be open or
+closed; the file is correct as written, and the NOTE says what can go.
+
+Usage:
+  cue fix [flags] [packages]
+
+Flags:
+      --exp strings                       list of experiments to port
+  -f, --force[=true|false]                rewrite even when there are errors
+      --language-version string           fallback language version for input outside a module (for example, v0.17.0)
+      --remove-list-commas[=true|false]   remove commas from multiline list elements (v0.17.0+)
+  -s, --simplify[=true|false]             simplify output
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage fix --
+Usage:
+  cue fix [flags] [packages]
+
+Flags:
+      --exp strings                       list of experiments to port
+  -f, --force[=true|false]                rewrite even when there are errors
+      --language-version string           fallback language version for input outside a module (for example, v0.17.0)
+      --remove-list-commas[=true|false]   remove commas from multiline list elements (v0.17.0+)
+  -s, --simplify[=true|false]             simplify output
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help fmt --
+fmt rewrites CUE files in the standard format.
+
+Arguments are interpreted as import paths (see 'cue help inputs') and all CUE files
+in them are formatted, including those behind build attributes or without package names.
+
+Use --files to treat arguments as paths to files or directories to recursively format.
+--files cannot be combined with --language-version.
+Directories named "cue.mod" and those beginning with "." and "_" are skipped unless
+given as explicit arguments.
+
+Examples:
+
+  # Format stdin
+  cue fmt -
+
+  # Fail with a diff if a subset of packages needs formatting
+  cue fmt --diff ./foo/...
+
+  # Fail with a list of files if any CUE file in a whole repository needs formatting
+  cue fmt --check --files .
+
+Usage:
+  cue fmt [flags] [inputs]
+
+Flags:
+      --check[=true|false]        exits with non-zero status if any files are not formatted
+  -d, --diff[=true|false]         display diffs instead of rewriting files
+      --files[=true|false]        treat arguments as paths to files or directories to recursively format
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+  -s, --simplify[=true|false]     simplify output
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage fmt --
+Usage:
+  cue fmt [flags] [inputs]
+
+Flags:
+      --check[=true|false]        exits with non-zero status if any files are not formatted
+  -d, --diff[=true|false]         display diffs instead of rewriting files
+      --files[=true|false]        treat arguments as paths to files or directories to recursively format
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+  -s, --simplify[=true|false]     simplify output
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help get --
+Get downloads packages or modules for non-CUE languages
+to include them in the module's pkg directory.
+
+Get requires an additional language field to determine for which
+language definitions should be fetched. Definitions are extracted
+from the source of the respective language and stored.
+The specifics on how dependencies are fetched and converted vary
+per language and are documented in the respective subcommands.
+
+For information on native CUE modules:
+
+    cue help modules
+
+Usage:
+  cue get <language> [flags] [packages]
+  cue get [command]
+
+Available Commands:
+  crd         convert Kubernetes CRDs to packages in the current module
+  go          add Go dependencies to the current module
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue get [command] --help" for more information about a command.
+-- usage get --
+Usage:
+  cue get <language> [flags] [packages]
+  cue get [command]
+
+Available Commands:
+  crd         convert Kubernetes CRDs to packages in the current module
+  go          add Go dependencies to the current module
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue get [command] --help" for more information about a command.
+-- help import --
+import converts other formats, like JSON and YAML to CUE files
+
+Files can either be specified explicitly, or inferred from the
+specified packages. Within packages, import only looks for JSON
+and YAML files by default (see the "filetypes" help topic for
+more info). This behavior can be overridden by specifying one of
+the following modes:
+
+   Mode       Extensions
+   json       Look for JSON files (.json .jsonl .ndjson).
+   yaml       Look for YAML files (.yaml .yml).
+   toml       Look for TOML files (.toml).
+   text       Look for text files (.txt).
+   binary     Look for files with extensions specified by --ext
+              and interpret them as binary.
+   jsonschema Interpret JSON, YAML or CUE files as JSON Schema.
+   openapi    Interpret JSON, YAML or CUE files as OpenAPI.
+   auto       Look for JSON or YAML files and interpret them as
+              data, JSON Schema, or OpenAPI, depending on
+              existing fields.
+   data       Look for JSON or YAML files and interpret them
+              as data.
+   proto      Convert Protocol buffer definition files and
+              transitive dependencies.
+
+Using the --ext flag in combination with a mode causes matched files to be
+interpreted as the format indicated by the mode, overriding any other meaning
+attributed to that extension.
+
+The --name flag selects which files to import from directories by matching
+a regular expression against their paths, taking precedence over the
+extensions implied by the mode and --ext. Files given explicitly as arguments
+are always imported.
+
+auto mode
+
+In auto mode, data files are interpreted based on some marker
+fields. JSON Schema is identified by a top-level "$schema" field
+with a URL of the form "https?://json-schema.org/.*schema#?".
+OpenAPI is identified by the existence of a top-level field
+"openapi", which must have a major semantic version of 3, and
+the info.title and info.version fields.
+
+
+proto mode
+
+Proto mode converts .proto files containing Prototcol Buffer
+definitions to CUE. The -I defines the path for includes. The
+module root is added implicitly if it exists.
+
+The package name for a converted file is derived from the
+go_package option. It can be overridden with the -p flag.
+
+A module root must be specified if a .proto files includes other
+files within the module. Files include from outside the module
+are also imported and stored within the cue.mod directory. The
+import path is defined by either the go_package option or, in the
+absence of this option, the googleapis.com/<proto package>
+convention.
+
+The following command imports all .proto files in all
+subdirectories as well all dependencies.
+
+   cue import proto -I ../include ./...
+
+The module root is implicitly added as an import path.
+
+
+Binary mode
+
+Loads matched files as binary.
+
+
+JSON/YAML mode
+
+The -f option allows overwriting of existing files. This only
+applies to files generated for explicitly specified files or
+files contained in explicitly specified packages.
+
+Use the -R option in addition to overwrite files generated for
+transitive dependencies (files written to cue.mod/gen/...).
+
+The -n option is a regexp used to filter file names in the
+matched package directories.
+
+The -I flag is used to specify import paths for proto mode.
+The module root is implicitly added as an import if it exists.
+
+Examples:
+
+  # Convert individual files:
+  $ cue import foo.json bar.json  # create foo.cue and bar.cue
+
+  # Convert all json files in the indicated directories:
+  $ cue import json ./...
+
+The "flags" help topic describes how to assign values to a
+specific path within a CUE namespace. Some examples of that
+
+Examples:
+
+  $ cat <<EOF > foo.yaml
+  kind: Service
+  name: booster
+  EOF
+
+  # include the parsed file as an emit value:
+  $ cue import foo.yaml
+  $ cat foo.cue
+  {
+      kind: Service
+      name: booster
+  }
+
+  # include the parsed file at the root of the CUE file:
+  $ cue import -f foo.yaml
+  $ cat foo.cue
+  kind: Service
+  name: booster
+
+  # include the import config at the mystuff path
+  $ cue import -f -l '"mystuff"' foo.yaml
+  $ cat foo.cue
+  myStuff: {
+      kind: Service
+      name: booster
+  }
+
+  # append another object to the input file
+  $ cat <<EOF >> foo.yaml
+  ---
+  kind: Deployment
+  name: booster
+  replicas: 1
+  EOF
+
+  # base the path values on the input
+  $ cue import -f -l 'strings.ToLower(kind)' -l name foo.yaml
+  $ cat foo.cue
+  service: booster: {
+      kind: "Service"
+      name: "booster"
+  }
+
+  # base the path values on the input and file name
+  $ cue import -f --with-context -l 'path.Base(filename)' -l data.kind foo.yaml
+  $ cat foo.cue
+  "foo.yaml": Service: {
+      kind: "Service"
+      name: "booster"
+  }
+
+  "foo.yaml": Deployment: {
+      kind:     "Deployment"
+      name:     "booster
+      replicas: 1
+  }
+
+  # include all files as list elements
+  $ cue import -f --list foo.yaml
+  $ cat foo.cue
+  [{
+      kind: "Service"
+      name: "booster"
+  }, {
+      kind:     "Deployment"
+      name:     "booster
+      replicas: 1
+  }]
+
+  # collate files with the same path into a list
+  $ cue import -f -list -l 'strings.ToLower(kind)' foo.yaml
+  $ cat foo.cue
+  service: [{
+      kind: "Service"
+      name: "booster"
+  }
+  deployment: [{
+      kind:     "Deployment"
+      name:     "booster
+      replicas: 1
+  }]
+
+
+Embedded data files
+
+The --recursive or -R flag enables the parsing of fields that are string
+representations of data formats themselves. A field that can be parsed is
+replaced with a call encoding the data from a structured form that is placed
+in a sibling field.
+
+It is also possible to recursively hoist data formats:
+
+Example:
+  $ cat <<EOF > example.json
+  "a": {
+      "data": '{ "foo": 1, "bar": 2 }',
+  }
+  EOF
+
+  $ cue import -R example.json
+  $ cat example.cue
+  import "encoding/json"
+
+  a: {
+      data: json.Encode(_data),
+      _data = {
+          foo: 1
+          bar: 2
+      }
+  }
+
+Usage:
+  cue import [flags] [mode] [inputs]
+
+Flags:
+      --dry-run[=true|false]        show what files would be created
+      --ext stringArray             match files with these extensions
+      --files[=true|false]          split multiple entries into different files
+  -f, --force[=true|false]          overwrite existing regular files
+      --language-version string     fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]           concatenate multiple objects into a list
+      --merge[=true|false]          merge non-CUE files (default true)
+  -n, --name string                 regular expression to match the paths of files to import from directories
+  -o, --outfile string              filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string              package name for non-CUE files and CUE output
+  -l, --path stringArray            CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string           mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray      paths in which to search for imports
+  -R, --recursive[=true|false]      recursively parse string values
+  -d, --schema stringArray          expression to select schema for evaluating values in non-CUE files
+      --with-context[=true|false]   import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage import --
+Usage:
+  cue import [flags] [mode] [inputs]
+
+Flags:
+      --dry-run[=true|false]        show what files would be created
+      --ext stringArray             match files with these extensions
+      --files[=true|false]          split multiple entries into different files
+  -f, --force[=true|false]          overwrite existing regular files
+      --language-version string     fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]           concatenate multiple objects into a list
+      --merge[=true|false]          merge non-CUE files (default true)
+  -n, --name string                 regular expression to match the paths of files to import from directories
+  -o, --outfile string              filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -p, --package string              package name for non-CUE files and CUE output
+  -l, --path stringArray            CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string           mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray      paths in which to search for imports
+  -R, --recursive[=true|false]      recursively parse string values
+  -d, --schema stringArray          expression to select schema for evaluating values in non-CUE files
+      --with-context[=true|false]   import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help login --
+Log into a CUE registry via the OAuth 2.0 Device Authorization Grant.
+Without an argument, CUE_REGISTRY is used if it points to a single registry.
+
+Use the --token flag to provide a token generated via the web interface,
+removing the need for a human to interact with the OAuth device flow.
+
+Once the authorization is successful, a token is stored in a logins.json file
+inside $CUE_CONFIG_DIR; see 'cue help environment'.
+
+To log into other OCI registries, use 'docker login' or 'podman login'.
+The cue tool supports credentials configured via these tools:
+
+	https://cuelang.org/docs/reference/modules/#authorization
+
+Usage:
+  cue login [registry] [flags]
+
+Flags:
+      --token string   provide an access token rather than starting the OAuth device flow
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage login --
+Usage:
+  cue login [registry] [flags]
+
+Flags:
+      --token string   provide an access token rather than starting the OAuth device flow
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help lsp --
+lsp runs a CUE language server.
+
+The server communicates using the Language Server Protocol (LSP), with
+JSONRPC2 over stdin and stdout, and is intended to be run as a child
+process of an editor. Running "cue lsp" with no subcommand is
+equivalent to running "cue lsp serve".
+
+By default, the server serves a single editor session over stdin and
+stdout. It can instead run as a shared daemon serving several editors:
+start the daemon with --listen, and configure each editor to run
+"cue lsp --remote" to connect to it. With --remote=auto, an editor's
+"cue lsp" starts the daemon automatically if it is not already
+running.
+
+Usage:
+  cue lsp [flags]
+  cue lsp [command]
+
+Available Commands:
+  serve       run a CUE language server
+
+Flags:
+      --extconfig string                 path to config file for external validators
+      --extprofile string                profile name for external validators
+      --listen string                    run as a daemon, listening on this address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. Otherwise, TCP is used.
+      --listen-timeout duration          when used with --listen, shut down the server when there are no connected clients for this duration
+      --remote string                    forward the connection to a remote server at this address. With no special prefix, this is assumed to be a TCP address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. If 'auto', or prefixed by 'auto;', the remote address is automatically resolved based on the executing environment.
+      --remote-listen-timeout duration   when used with --remote=auto, the --listen-timeout value used to start the daemon (default 1m0s)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue lsp [command] --help" for more information about a command.
+-- usage lsp --
+Usage:
+  cue lsp [flags]
+  cue lsp [command]
+
+Available Commands:
+  serve       run a CUE language server
+
+Flags:
+      --extconfig string                 path to config file for external validators
+      --extprofile string                profile name for external validators
+      --listen string                    run as a daemon, listening on this address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. Otherwise, TCP is used.
+      --listen-timeout duration          when used with --listen, shut down the server when there are no connected clients for this duration
+      --remote string                    forward the connection to a remote server at this address. With no special prefix, this is assumed to be a TCP address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. If 'auto', or prefixed by 'auto;', the remote address is automatically resolved based on the executing environment.
+      --remote-listen-timeout duration   when used with --remote=auto, the --listen-timeout value used to start the daemon (default 1m0s)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue lsp [command] --help" for more information about a command.
+-- help mod --
+Mod groups commands which operate on CUE modules.
+
+Note that support for modules is built into all the cue commands, not
+just 'cue mod'.
+
+See also:
+	cue help modules
+
+Usage:
+  cue mod <cmd> [arguments] [flags]
+  cue mod [command]
+
+Available Commands:
+  edit        edit cue.mod/module.cue
+  fix         fix a legacy cue.mod/module.cue file
+  get         add and upgrade module dependencies
+  init        initialize new module in current directory
+  mirror      mirror module content between registries
+  publish     publish the current module to a registry
+  registry    start a local in-memory module registry
+  rename      rename the current module
+  resolve     Show how a module path resolves to a registry
+  tidy        download and tidy module dependencies
+  upgrade     upgrade the module to a new language version
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue mod [command] --help" for more information about a command.
+-- usage mod --
+Usage:
+  cue mod <cmd> [arguments] [flags]
+  cue mod [command]
+
+Available Commands:
+  edit        edit cue.mod/module.cue
+  fix         fix a legacy cue.mod/module.cue file
+  get         add and upgrade module dependencies
+  init        initialize new module in current directory
+  mirror      mirror module content between registries
+  publish     publish the current module to a registry
+  registry    start a local in-memory module registry
+  rename      rename the current module
+  resolve     Show how a module path resolves to a registry
+  tidy        download and tidy module dependencies
+  upgrade     upgrade the module to a new language version
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue mod [command] --help" for more information about a command.
+-- help trim --
+trim removes fields from structs that can be inferred from constraints
+
+A field, struct, or list is removed if it is implied by a constraint, such
+as from an optional field matching a required field, a list type value,
+a comprehension or any other implied content. It will modify the files in place,
+except for standard input given as "-", which is written to standard output.
+
+
+Limitations
+
+Removal is on a best effort basis. Some caveats:
+- Fields in implied content may refer to fields within the struct in which
+  they are included, but are only resolved on a best-effort basis.
+- Disjunctions that contain structs in implied content cannot be used to
+  remove fields.
+- There is currently no verification step: manual verification is required.
+
+Examples:
+
+	$ cat <<EOF > foo.cue
+	light: [string]: {
+		room:          string
+		brightnessOff: *0.0 | >=0 & <=100.0
+		brightnessOn:  *100.0 | >=0 & <=100.0
+	}
+
+	light: ceiling50: {
+		room:          "MasterBedroom"
+		brightnessOff: 0.0    // this line
+		brightnessOn:  100.0  // and this line will be removed
+	}
+	EOF
+
+	$ cue trim foo.cue
+	$ cat foo.cue
+	light: [string]: {
+		room:          string
+		brightnessOff: *0.0 | >=0 & <=100.0
+		brightnessOn:  *100.0 | >=0 & <=100.0
+	}
+
+	light: ceiling50: {
+		room: "MasterBedroom"
+	}
+
+It is guaranteed that the resulting files give the same output as before the
+removal.
+
+Usage:
+  cue trim [flags] [inputs]
+
+Flags:
+  -n, --dry-run[=true|false]      only run simulation
+  -f, --force[=true|false]        overwrite existing regular files
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+  -o, --outfile string            filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -s, --simplify[=true|false]     simplify output
+      --trace[=true|false]        trace computation
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage trim --
+Usage:
+  cue trim [flags] [inputs]
+
+Flags:
+  -n, --dry-run[=true|false]      only run simulation
+  -f, --force[=true|false]        overwrite existing regular files
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+  -o, --outfile string            filename or - for stdout with optional file prefix (run 'cue help filetypes' for more info)
+  -s, --simplify[=true|false]     simplify output
+      --trace[=true|false]        trace computation
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help version --
+print the CUE version and build information
+
+Usage:
+  cue version [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage version --
+Usage:
+  cue version [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help vet --
+The vet command validates CUE and other data files.
+The command is silent when it succeeds; otherwise it reports any errors found.
+
+Input arguments can be CUE packages, CUE files, non-CUE files, or some
+combinations of those. See "cue help inputs" for more detail.
+
+By default, vet ensures that the result of validation is concrete
+by reporting an error if any resulting regular fields have non-concrete values.
+Use -c=false to not require concreteness, or -c to show these error messages.
+
+vet can also validate non-CUE files in these file formats:
+
+  Format       Extensions
+	JSON       .json .jsonl .ndjson
+	YAML       .yaml .yml
+	TOML       .toml
+	TEXT       .txt  (validate a single string value)
+
+Data files with multiple values, such as YAML with --- document separators,
+are validated one object at a time. Use --list to validate them as a list.
+
+By default, each file is checked against the root of the loaded CUE.
+Use the -d flag to select a schema at a particular expression instead.
+
+Examples:
+
+  # Check that a collection of CUE packages has no errors.
+  cue vet -c=false ./...
+
+  # Check against a schema at the root of a CUE file:
+  cue vet -c foo.cue foo.yaml
+
+  # Check against a schema from a registry:
+  cue vet -c -d '#Workflow' cue.dev/x/githubactions@latest workflow.yml
+
+The -d flag can be repeated to validate against multiple schemas at once.
+
+Usage:
+  cue vet [flags] [inputs]
+
+Flags:
+  -c, --concrete[=true|false]       require the evaluation to be concrete, or set -c=false to allow incomplete values
+  -t, --inject stringArray          set the value of a tagged field
+  -T, --inject-vars[=true|false]    inject system variables in tags
+      --language-version string     fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]           concatenate multiple objects into a list
+      --merge[=true|false]          merge non-CUE files (default true)
+  -p, --package string              package name for non-CUE files and CUE output
+  -l, --path stringArray            CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string           mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray      paths in which to search for imports
+  -d, --schema stringArray          expression to select schema for evaluating values in non-CUE files
+      --with-context[=true|false]   import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage vet --
+Usage:
+  cue vet [flags] [inputs]
+
+Flags:
+  -c, --concrete[=true|false]       require the evaluation to be concrete, or set -c=false to allow incomplete values
+  -t, --inject stringArray          set the value of a tagged field
+  -T, --inject-vars[=true|false]    inject system variables in tags
+      --language-version string     fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]           concatenate multiple objects into a list
+      --merge[=true|false]          merge non-CUE files (default true)
+  -p, --package string              package name for non-CUE files and CUE output
+  -l, --path stringArray            CUE expression for single path component (see 'cue help flags' for details)
+      --proto_enum string           mode for rendering enums (int|json) (default "int")
+  -I, --proto_path stringArray      paths in which to search for imports
+  -d, --schema stringArray          expression to select schema for evaluating values in non-CUE files
+      --with-context[=true|false]   import as object with contextual data (see 'cue help flags' for details)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help get crd --
+crd converts Kubernetes Custom Resource Definitions (CRDs)
+to CUE packages.
+
+It reads all the argument files and creates a version package
+in the current directory for each CRD found that matches the group
+specified by the --group flag, as determined by the spec.group field.
+
+If the --group flag is not provided, then all the CRDs found must have the same group.
+
+Each package contains a definition named after the spec.names.kind field in
+each extracted CRD.
+
+Example:
+
+	cue get crd --group example.com ./crds/*.yaml
+	curl https://raw.githubusercontent.com/example/crd.yaml | cue get crd yaml: -
+
+Usage:
+  cue get crd <files> [flags]
+
+Flags:
+  -g, --group string              CRD group to filter by
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage get crd --
+Usage:
+  cue get crd <files> [flags]
+
+Flags:
+  -g, --group string              CRD group to filter by
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help get go --
+go converts Go types into CUE definitions
+
+The command "cue get go" is like "go get", but converts the retrieved Go
+packages to CUE. The retrieved packages are put in the CUE module's pkg
+directory at the import path of the corresponding Go package. The converted
+definitions are available to any CUE file within the CUE module by using
+this import path.
+
+The Go type definitions are converted to CUE based on how they would be
+interpreted by Go's encoding/json package. Definitions for a Go file foo.go
+are written to a CUE file named foo_go_gen.cue.
+
+It is safe for users to add additional files to the generated directories,
+as long as their name does not end with _gen.*.
+
+
+Rules of Converting Go types to CUE
+
+Go structs are converted to cue structs adhering to the following conventions:
+
+	- each struct follows a single codec: the first one in the priority list
+	  given by the --codec flag, "json,yaml" by default, whose tag appears
+	  on any of its fields, or else the first codec. Field names are
+	  translated based on the tags of that codec.
+
+	- the "jsonv2" codec reads "json" tags like the "json" codec, but follows
+	  encoding/json/v2 rather than the v1 API of encoding/json. For example,
+	  an "omitempty" option does not make a boolean or number optional, and
+	  types which encoding/json/v2 rejects are dropped, such as time.Duration
+	  or a struct whose json tags have invalid options.
+
+	- the codec also decides how the fields are encoded: a field is optional
+	  if its tag has an "omitempty" or "omitzero" option, a "json" tag with
+	  a "string" option encodes a boolean, number, or string as a string,
+	  and a pointer field is not nullable under "toml", as TOML has no null.
+
+	- the fields of an embedded struct, or pointer to struct, are promoted
+	  like encoding/json does, unless the field's tag gives it a name.
+	  Under the "yaml" codec, they are only promoted with an "inline" option,
+	  following libraries like gopkg.in/yaml.v3. For instance, the Go struct
+
+	    type MyStruct struct {
+			Common
+			Field string
+		}
+
+	  translates to the CUE struct
+
+		#MyStruct: {
+			#Common...
+			Field: string
+		}
+
+	  where the postfix spread keeps the struct open to its own fields,
+	  as embedding a definition closes it since language version v0.18.0.
+	  Older language versions embed #Common as is.
+	  When some of the promoted fields are hidden by other fields
+	  with the same name, the remaining ones are added individually.
+	  An "embed" option also promotes the fields of a named field,
+	  or holds any other object members in a map or jsontext.Value.
+
+	- a type that implements MarshalJSON, UnmarshalJSON, MarshalJSONTo,
+	  UnmarshalJSONFrom, MarshalYAML, or UnmarshalYAML is translated to
+	  top (_) to indicate it may be any value. For some Go core types for
+	  which the implementation of these methods is known, like time.Time,
+	  the type may be more specific. These methods can be omitted with the
+	  --omit flag, as described below.
+
+	- a type implementing MarshalText or UnmarshalText is represented as
+	  the CUE type string
+
+	- slices and arrays convert to CUE lists, except when the element type is
+	  byte, in which case it translates to the CUE bytes type.
+	  In the case of arrays, the length of the CUE value is constrained
+	  accordingly, when possible.
+
+	- Maps translate to a CUE struct, where all elements are constrained to
+	  be of Go map element type. Like for JSON, map keys must be strings,
+	  integers, floats, or types implementing MarshalText or UnmarshalText,
+	  and are all translated to string labels.
+
+	- Pointers translate to a sum type with the default value of null and
+	  the Go type as an alternative value.
+
+	- Field tags are translated to CUE's field attributes. In some cases,
+	  the contents are rewritten to reflect the corresponding types in CUE.
+	  The @go attribute is added if the field name or type definition differs
+	  between the generated CUE and the original Go.
+
+
+Omitting Declarations and Methods
+
+The --omit flag leaves out the type and constant declarations matched by
+any of its selectors written as pkg.Name. The package is given either by
+its name, such as "v1", or by its import path, such as
+"k8s.io/api/core/v1". Each element is a glob, such as "*" to match any
+package, as understood by Go's path.Match. For example:
+
+	--omit='*.Internal*'                 # declarations in any package
+	--omit=v1.PodSpec                    # by package name
+	--omit=k8s.io/api/core/v1.PodSpec    # by import path
+
+References to omitted types are translated to top, and the fields of an
+omitted embedded struct are added individually.
+
+A selector written as pkg.Name.Method instead translates the matched types
+as if they lacked the matched methods among those which make a type
+translate to top or string, such as MarshalJSON or UnmarshalText.
+This is useful when a type only implements them to validate its input,
+or to encode it the same way. For example:
+
+	--omit='v1.PodSpec.*'                # all encoding methods
+	--omit=v1.PodSpec.UnmarshalJSON      # just one of them
+	--omit='*.*.*YAML'                   # YAML methods of all types
+
+Note how --omit=v1.PodSpec omits the type, whereas --omit='v1.PodSpec.*'
+keeps the type and omits its encoding methods.
+A selector which matches nothing is an error.
+
+
+Native CUE Constraints
+
+Native CUE constraints may be defined in separate cue files alongside the
+generated files either in the original Go directory or in the generated
+directory. These files can impose additional constraints on types and values
+that are not otherwise expressible in Go. The package name for these CUE files
+must be the same as that of the Go package.
+
+For instance, for the type
+
+	package foo
+
+	type IP4String string
+
+defined in the Go package, one could add a cue file foo.cue with the following
+contents to allow IP4String to assume only valid IP4 addresses:
+
+	package foo
+
+	// IP4String defines a valid IP4 address.
+	#IP4String: =~#"^\#(byte)\.\#(byte)\.\#(byte)\.\#(byte)$"#
+
+	// byte defines string allowing integer values of 0-255.
+	byte = #"([01]?\d?\d|2[0-4]\d|25[0-5])"#
+
+
+The "cue get go" command copies any cue files in the original Go package
+directory that has a package clause with the same name as the Go package to the
+destination directory, replacing its .cue ending with _gen.cue.
+
+Alternatively, the additional native constraints can be added to the generated
+package, as long as the file name does not end with _gen.cue.
+Running cue get go again to regenerate the package will never overwrite any
+files not ending with _gen.*.
+
+
+Constants and Enums
+
+Go does not have an enum or sum type. Conventionally, a type that is supposed
+to be an enum is followed by a const block with the allowed values for that
+type. However, as that is only a guideline and not a hard rule, these cases
+cannot be translated to CUE disjunctions automatically.
+
+Constant values, however, are generated in a way that makes it easy to convert
+a type to a proper enum using native CUE constraints. For instance, the Go type
+
+	package foo
+
+	type Switch int
+
+	const (
+		Off Switch = iota
+		On
+	)
+
+translates into the following CUE definitions:
+
+	package foo
+
+	#Switch: int // #enumSwitch
+
+	#enumSwitch: Off | On
+
+	Off: 0
+	On:  1
+
+This definition allows any integer value for #Switch, while the #enumSwitch
+value defines all defined constants for Switch and thus all valid values if
+#Switch were to be interpreted as an enum type. To turn #Switch into an enum,
+include the following constraint in, say, enum.cue, in either the original
+source directory or the generated directory:
+
+	package foo
+
+	// limit the valid values for Switch to those existing as constants with
+	// the same type.
+	#Switch: #enumSwitch
+
+This tells CUE that only the values enumerated by #enumSwitch are valid values
+for #Switch. Note that there are now two definitions of #Switch. CUE handles
+this in the usual way by unifying the two definitions, in which case the more
+restrictive enum interpretation of #Switch remains.
+
+
+Alternatives
+
+Go types cannot express enums, sum types, defaults, or most constraints,
+so converting them to CUE is lossy. Use this command only when the schemas
+you depend on are solely defined as Go types.
+
+When the schemas are also defined in a format such as JSON Schema or OpenAPI,
+"cue import" gives much more precise results. Schemas for many well-known
+projects, such as Kubernetes or GitHub Actions, are already imported this way
+and published as curated modules in the Central Registry. See:
+
+	https://cue.dev/getting-started/schema-library/
+
+When writing or maintaining the schemas yourself, write them in CUE and
+generate Go types from them with "cue exp gengotypes".
+
+Usage:
+  cue get go [flags] [packages]
+
+Flags:
+      --codec string              comma-separated priority list of codecs, such as json, jsonv2, yaml, or toml (default "json,yaml")
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+      --local[=true|false]        generates files in the main module locally
+      --omit stringArray          comma-separated selectors of declarations or methods to omit, such as pkg.Name or pkg.Name.Method
+      --outfile string            generate one CUE file for a single Go package
+  -p, --package string            package name for generated CUE files
+  -v, --verbose[=true|false]      print information about progress
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage get go --
+Usage:
+  cue get go [flags] [packages]
+
+Flags:
+      --codec string              comma-separated priority list of codecs, such as json, jsonv2, yaml, or toml (default "json,yaml")
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+      --local[=true|false]        generates files in the main module locally
+      --omit stringArray          comma-separated selectors of declarations or methods to omit, such as pkg.Name or pkg.Name.Method
+      --outfile string            generate one CUE file for a single Go package
+  -p, --package string            package name for generated CUE files
+  -v, --verbose[=true|false]      print information about progress
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help lsp serve --
+serve runs a CUE language server. This is the default command of
+"cue lsp"; see "cue help lsp" for details.
+
+Usage:
+  cue lsp serve [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]          print all available errors
+  -C, --chdir string                     change working directory before running command (must be the first flag)
+      --extconfig string                 path to config file for external validators
+      --extprofile string                profile name for external validators
+  -i, --ignore[=true|false]              proceed in the presence of errors
+      --listen string                    run as a daemon, listening on this address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. Otherwise, TCP is used.
+      --listen-timeout duration          when used with --listen, shut down the server when there are no connected clients for this duration
+      --remote string                    forward the connection to a remote server at this address. With no special prefix, this is assumed to be a TCP address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. If 'auto', or prefixed by 'auto;', the remote address is automatically resolved based on the executing environment.
+      --remote-listen-timeout duration   when used with --remote=auto, the --listen-timeout value used to start the daemon (default 1m0s)
+-- usage lsp serve --
+Usage:
+  cue lsp serve [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]          print all available errors
+  -C, --chdir string                     change working directory before running command (must be the first flag)
+      --extconfig string                 path to config file for external validators
+      --extprofile string                profile name for external validators
+  -i, --ignore[=true|false]              proceed in the presence of errors
+      --listen string                    run as a daemon, listening on this address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. Otherwise, TCP is used.
+      --listen-timeout duration          when used with --listen, shut down the server when there are no connected clients for this duration
+      --remote string                    forward the connection to a remote server at this address. With no special prefix, this is assumed to be a TCP address. If prefixed by 'unix;', the subsequent address is assumed to be a unix domain socket. If 'auto', or prefixed by 'auto;', the remote address is automatically resolved based on the executing environment.
+      --remote-listen-timeout duration   when used with --remote=auto, the --listen-timeout value used to start the daemon (default 1m0s)
+-- help mod edit --
+Edit provides a command-line interface for editing cue.mod/module.cue.
+It reads only that file; it does not look up information about the modules
+involved.
+
+The editing flags specify a sequence of editing operations.
+
+The --require=path@version and --drop-require=path@majorversion flags add
+and drop a requirement on the given module path and version. Note that
+--require overrides any existing requirements on path. These flags are
+mainly for tools that understand the module graph. Users should prefer
+'cue mod get path@version' which makes other cue.mod adjustments as
+needed to satisfy constraints imposed by other modules.
+
+The --replace=path@majorversion=replacement and
+--drop-replace=path@majorversion flags add and drop a module replace for
+the given module path. A replacement is either a local directory or a module
+path with version (e.g. example.com/bar@v0.1.0). Because module replaces
+are not permitted in published modules, these edits are applied to
+cue.mod/local-module.cue rather than cue.mod/module.cue.
+
+The --module flag changes the module's path (the module.cue file's module field).
+The --source flag changes the module's declared source.
+The --drop-source flag removes the source field.
+
+Usage:
+  cue mod edit [flags]
+
+Flags:
+      --drop-replace string        remove a module replace from local-module.cue
+      --drop-require string        remove a requirement
+      --drop-source[=true|false]   remove the source field
+      --language-version string    set language.version ('current' means current language version)
+      --module string              set the module path
+      --replace string             add a module replace (path@majorversion=replacement) to local-module.cue
+      --require string             add a required module@version
+      --source string              set the source field
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod edit --
+Usage:
+  cue mod edit [flags]
+
+Flags:
+      --drop-replace string        remove a module replace from local-module.cue
+      --drop-require string        remove a requirement
+      --drop-source[=true|false]   remove the source field
+      --language-version string    set language.version ('current' means current language version)
+      --module string              set the module path
+      --replace string             add a module replace (path@majorversion=replacement) to local-module.cue
+      --require string             add a required module@version
+      --source string              set the source field
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod fix --
+Fix provides a way to migrate from a legacy module.cue file
+to the new standard syntax. It
+
+- adds a language.version field
+- moves unrecognized fields into the custom.legacy field
+- adds a major version to the module path
+
+If there is no module path, it chooses an arbitrary path (test.example@v0).
+
+If the module.cue file is already compatible with the new syntax,
+it is just formatted without making any other changes.
+
+Usage:
+  cue mod fix [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod fix --
+Usage:
+  cue mod fix [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod get --
+Get updates module dependencies, fetching new dependencies if
+needed and changing versions to specified versions. It can downgrade
+a version only when a higher version is not required by other
+dependencies.
+
+Each argument specifies a module path and optionally a version
+suffix. If there is no version suffix, the latest non-prerelease version
+of the module will be requested; alternatively a suffix of "@latest"
+also specifies the latest version.
+
+A version suffix can contain a major version only (@v1), a major and minor
+version (@v1.2) or full version (@v1.2.3). If minor or patch version is omitted, the
+latest non-prerelease version will be chosen that has the same major
+and minor versions.
+
+If the desired version cannot be chosen (for example because a
+dependency already uses a later version than the desired version),
+this command will fail.
+
+See "cue help environment" for details on how $CUE_REGISTRY is used to
+determine the modules registry.
+
+Usage:
+  cue mod get [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod get --
+Usage:
+  cue mod get [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod init --
+Init initializes a cue.mod directory in the current directory, in effect
+creating a new module rooted at the current directory. The cue.mod
+directory must not already exist.
+
+If the module name is not provided, a default module path (cue.example) will be
+used.
+
+Usage:
+  cue mod init [module] [flags]
+
+Flags:
+  -f, --force[=true|false]        force moving old-style cue.mod file
+      --language-version string   set the language version ('current' means current language version) (default "current")
+      --source string             set the source field
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod init --
+Usage:
+  cue mod init [module] [flags]
+
+Flags:
+  -f, --force[=true|false]        force moving old-style cue.mod file
+      --language-version string   set the language version ('current' means current language version) (default "current")
+      --source string             set the source field
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod mirror --
+This commmand ensures that a set of modules and their dependencies
+are available ("mirrored") in a registry.
+
+For each module specified on the command line, it ensures that the module and
+all the modules it depends on are present in both the "from" registry and the
+"to" registry, and that the contents are the same in each. If --no-deps is
+specified then the module will be mirrored without its dependencies.
+
+A module may be specified as <module>@<version>, in which case the
+specified version will be mirrored. If the version is canonical (for example v1.2.3), then
+exactly that version will be mirrored, otherwise (for example v1) the latest
+corresponding version will be mirrored (or all corresponding versions if --all-versions
+is specified).
+
+For example:
+
+	# Copy from $CUE_REGISTRY (usually the Central Registry) to my.registry.example
+	cue mod mirror --to my.registry.example foo.com/m1@v1.2.3 bar.org@v2
+
+will copy the exact module foo.com/m1@v1.2.3 but the latest version
+of bar.org@2, or all v2.x.y versions if --all-versions is given.
+If no major version is specified, the latest major version will be chosen.
+
+By default the latest version is chosen by consulting the source registry,
+unless the --mod flag is specified, in which case the current module's
+dependencies will be used. When --mod is given and no modules
+are specified on the command line, all the current module's dependencies will
+be mirrored.
+
+Usage:
+  cue mod mirror [module...] [flags]
+
+Flags:
+  -a, --all-versions[=true|false]   copy all available versions of the specified modules
+  -n, --dry-run[=true|false]        only run simulation
+      --from string                 source registry (defaults to $CUE_REGISTRY)
+  -m, --mod[=true|false]            mirror the current main module's dependency modules by default
+      --no-deps[=true|false]        do not copy module dependencies
+      --to string                   destination registry (defaults to $CUE_REGISTRY)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod mirror --
+Usage:
+  cue mod mirror [module...] [flags]
+
+Flags:
+  -a, --all-versions[=true|false]   copy all available versions of the specified modules
+  -n, --dry-run[=true|false]        only run simulation
+      --from string                 source registry (defaults to $CUE_REGISTRY)
+  -m, --mod[=true|false]            mirror the current main module's dependency modules by default
+      --no-deps[=true|false]        do not copy module dependencies
+      --to string                   destination registry (defaults to $CUE_REGISTRY)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod publish --
+Publish the current module to an OCI registry. It consults
+$CUE_REGISTRY to determine where the module should be published (see
+"cue help environment" for details). Also note that this command does
+no dependency or other checks at the moment.
+
+When the --dry-run flag is specified, nothing will actually be written
+to a registry, but all other checks will take place.
+
+The --json flag can be used to find out more information about the upload.
+
+The --out flag can be used to write the module's contents to a directory
+in OCI Image Layout format. See this link for more details on the format:
+https://github.com/opencontainers/image-spec/blob/8f3820ccf8f65db8744e626df17fe8a64462aece/image-layout.md
+
+Usage:
+  cue mod publish <version> [flags]
+
+Flags:
+  -n, --dry-run[=true|false]   only run simulation
+      --json[=true|false]      print verbose information in JSON format (implies --dry-run)
+      --out string             write module contents to specified directory in OCI Image Layout format (implies --dry-run)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod publish --
+Usage:
+  cue mod publish <version> [flags]
+
+Flags:
+  -n, --dry-run[=true|false]   only run simulation
+      --json[=true|false]      print verbose information in JSON format (implies --dry-run)
+      --out string             write module contents to specified directory in OCI Image Layout format (implies --dry-run)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod registry --
+This command starts an OCI-compliant server that stores all its
+contents in memory. It can serve as a scratch CUE modules registry
+for use in testing.
+
+For example, start a local registry with:
+
+	cue mod registry localhost:8080
+
+and point CUE_REGISTRY to it to publish a module version:
+
+	CUE_REGISTRY=localhost:8080 cue mod publish v0.0.1
+
+Note: this command might be removed or changed significantly in the future.
+
+Usage:
+  cue mod registry [listen-address] [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod registry --
+Usage:
+  cue mod registry [listen-address] [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod rename --
+Rename changes the name of the current module,
+updating import statements in source files as required.
+
+Usage:
+  cue mod rename <newModulePath> [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod rename --
+Usage:
+  cue mod rename <newModulePath> [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod resolve --
+This command prints information about how a given
+module path will resolve to an actual registry in the
+form of an OCI reference.
+
+If the module version (which must be a canonical semver version)
+is omitted, it omits the tag from the reference.
+
+It only consults local information - it works lexically
+with respect to the registry configuration (see "cue help registryconfig")
+and does not make any network calls to check whether
+the module exists.
+
+If no arguments are provided, the current module path is used.
+This is equivalent to specifying "." as an argument, which
+also refers to the current module.
+
+If the --deps flag is provided, all dependencies from the current
+module are resolved and displayed. The --deps flag cannot be used
+with module path arguments.
+
+Usage:
+  cue mod resolve [<modulepath>[@<version>] ...] [flags]
+
+Flags:
+      --deps[=true|false]   resolve all dependencies in the current module
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod resolve --
+Usage:
+  cue mod resolve [<modulepath>[@<version>] ...] [flags]
+
+Flags:
+      --deps[=true|false]   resolve all dependencies in the current module
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod tidy --
+Tidy resolves all module dependencies in the current module and updates
+the cue.mod/module.cue file to reflect them.
+
+It also removes dependencies that are not needed.
+
+It will attempt to fetch modules that aren't yet present in the
+dependencies by fetching the latest available version from
+a registry.
+
+See "cue help environment" for details on how $CUE_REGISTRY is used to
+determine the modules registry.
+
+Usage:
+  cue mod tidy [flags]
+
+Flags:
+      --check[=true|false]        check for tidiness after fetching dependencies; fail if module.cue would be updated
+      --local-only[=true|false]   only update cue.mod/local-module.cue, leaving cue.mod/module.cue unchanged
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod tidy --
+Usage:
+  cue mod tidy [flags]
+
+Flags:
+      --check[=true|false]        check for tidiness after fetching dependencies; fail if module.cue would be updated
+      --local-only[=true|false]   only update cue.mod/local-module.cue, leaving cue.mod/module.cue unchanged
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help mod upgrade --
+Upgrade moves the module to language version <version>: it rewrites the
+module's files for the syntax and semantics of that version, and then
+records the version in cue.mod/module.cue.
+
+The files rewritten are the CUE files of the module's own tree, those
+of the packages ./... denotes from the module root and of _ and testdata
+directories, which can still be imported, plus every CUE file under
+cue.mod/gen, cue.mod/pkg and cue.mod/usr, which the module evaluates at
+its own language version. They are found by walking the module and
+rewritten one package at a time, without loading: a package whose import
+cannot be resolved is rewritten all the same. A nested module, a
+directory with its own cue.mod, is left alone and upgrades on its own.
+
+A symbolic link to a file is read through: a target inside the module is
+converted once, under its own path. A link to a directory is not
+followed, and a link to a file outside the module or inside a nested
+module is not written through; the loader still reads such files, so
+they fail the upgrade like a file that cannot be converted. A link that
+does not resolve is skipped. cue.mod itself may be a link; it is read
+through, as the loader reads it.
+
+A file the parser rejects at the module's current version is skipped and
+reported, and does not stop the upgrade; the module could not evaluate
+it before either. A file that parses but cannot be rewritten, or whose
+rewritten form the new version does not accept, is a failure: nothing is
+then written and the version is left as it is, so the module never
+claims a version its files do not satisfy. The report names the files
+and the way through, which takes two steps:
+
+	cue fix -f --exp=<experiments>
+
+converts every file that converts and leaves the version alone, so the
+module keeps evaluating as it is; the files it reports are then fixed by
+hand, and running the upgrade again finds nothing left to convert and
+records the version. --force is the shortcut that skips the second step:
+it writes the files that converted and bumps the version anyway, leaving
+the files it reports invalid at the new version until they are fixed.
+
+A TODO(cue-fix) comment marks a construct whose rewritten form does not
+mean what it did: the rewrite could not keep its behavior, and someone
+must decide what the file should say. A NOTE(cue-fix) comment marks a
+rewrite which keeps the behavior but may do more than needed, such as a
+spread on an embedded reference the rewrite cannot see to be open or
+closed; the file is correct as written, and the NOTE says what can go.
+The summary names the files with a TODO for review.
+
+Fixes are applied on a best-effort basis; check the result, for instance
+by comparing the output of cue export before and after. A module whose
+cue.mod/module.cue has no language version must run cue mod fix first.
+
+Usage:
+  cue mod upgrade [flags] <version>
+
+Flags:
+  -f, --force[=true|false]   write the files that converted and bump the version even when some file could not be converted
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage mod upgrade --
+Usage:
+  cue mod upgrade [flags] <version>
+
+Flags:
+  -f, --force[=true|false]   write the files that converted and bump the version even when some file could not be converted
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help commands --
+Workflow commands define actions on instances. For example, they
+may specify how to upload a configuration to Kubernetes. Workflow
+commands are defined directly in tool files, which are regular
+CUE files within the same package with a filename ending in
+_tool.cue.  These are typically defined at the module root so
+that they apply to all instances.
+
+Each workflow command consists of one or more tasks. A task may,
+for example, load or write a file, consult a user on the command
+line, fetch a web page, and so on. Each task has inputs and
+outputs. Outputs are typically filled out by the task
+implementation as the task completes.
+
+Tasks are found as regular fields underneath the top-level "command" field,
+excluding hidden fields and definitions. Note that regular fields
+may be produced by comprehensions or from the result of other tasks,
+which can result in discovering more tasks.
+
+Inputs of tasks may refer to outputs of other tasks. The cue tool
+does a static analysis of the configuration and only starts tasks
+that are fully specified. Upon completion of each task, cue
+rewrites the instance, filling in the completed task, and
+reevaluates which other tasks can now start, and so on until all
+tasks have completed.
+
+Available tasks can be found in the package documentation at
+
+	https://cuelang.org/go/pkg/tool#section-directories
+
+Examples:
+
+In this simple example, we define a workflow command called
+"hello", which declares a single task called "print" which uses
+"tool/exec.Run" to execute a shell command that echos output to
+the terminal:
+
+	$ cat <<EOF > hello_tool.cue
+	package foo
+
+	import "tool/exec"
+
+	city: "Amsterdam"
+	who: *"World" | string @tag(who)
+
+	// Say hello!
+	command: hello: {
+		print: exec.Run & {
+			cmd: "echo Hello \(who)! Welcome to \(city)."
+		}
+	}
+	EOF
+
+We run the "hello" workflow command like this:
+
+	$ cue cmd hello
+	Hello World! Welcome to Amsterdam.
+
+	$ cue cmd --inject who=Jan hello
+	Hello Jan! Welcome to Amsterdam.
+
+
+In this example we declare the "prompted" workflow command which
+has four tasks. The first task prompts the user for a string
+input. The second task depends on the first, and echos the
+response back to the user with a friendly message. The third task
+pipes the output from the second to a file. The fourth task pipes
+the output from the second to standard output (i.e. it echos it
+again).
+
+	package foo
+
+	import (
+		"tool/cli"
+		"tool/exec"
+		"tool/file"
+	)
+
+	city: "Amsterdam"
+
+	// Say hello!
+	command: prompter: {
+		// save transcript to this file
+		var: file: *"out.txt" | string @tag(file)
+
+		ask: cli.Ask & {
+			prompt:   "What is your name?"
+			response: string
+		}
+
+		// starts after ask
+		echo: exec.Run & {
+			cmd:    ["echo", "Hello", ask.response + "!"]
+			stdout: string // capture stdout
+		}
+
+		// starts after echo
+		append: file.Append & {
+			filename: var.file
+			contents: echo.stdout
+		}
+
+		// also starts after echo
+		print: cli.Print & {
+			text: echo.stdout
+		}
+	}
+
+The types of the commands and tasks are defined in CUE itself at
+cuelang.org/go/pkg/tool/tool.cue.
+
+	command: [Name]: Command
+
+	Command: {
+		// Tasks specifies the things to run to complete a command. Tasks are
+		// typically underspecified and completed by the particular internal
+		// handler that is running them. Tasks can be a single task, or a full
+		// hierarchy of tasks.
+		//
+		// Tasks that depend on the output of other tasks are run after such tasks.
+		// Use $after if a task needs to run after another task but does not
+		// otherwise depend on its output.
+		Tasks
+
+		// $usage summarizes how a command takes arguments.
+		//
+		// Example:
+		//     mycmd [-n] names
+		$usage?: string
+
+		// $short is short description of what the command does.
+		$short?: string
+
+		// $long is a longer description that spans multiple lines and
+		// likely contain examples of usage of the command.
+		$long?: string
+	}
+
+	// Tasks defines a hierarchy of tasks. A command completes if all
+	// tasks have run to completion.
+	Tasks: Task | {
+		[Name]: Tasks
+	}
+
+	// Name defines a valid task or command name.
+	Name: =~#"^\PL([-](\PL|\PN))*$"#
+
+	// A Task defines a step in the execution of a command.
+	Task: {
+		// $id indicates the operation to run. Do not use this field directly;
+		// instead unify with a task imported from one of the tool packages.
+		$id: =~#"\."#
+
+		// $after can be used to specify a task is run after another one,
+		// when it does not otherwise refer to an output of that task.
+		$after?: Task | [...Task]
+	}
+
+-- help embed --
+The @embed attribute can be used to load files as part of CUE evaluation.
+Embedding must be enabled by a file-level @extern(embed) attribute.
+
+Embed a single file as follows, which must exist when evaluating:
+
+	@extern(embed)
+
+	package foo
+
+	a: _ @embed(file=foo.json)
+
+Embed many files of the same type with a glob pattern,
+which inserts one field per file matched:
+
+	b: _ @embed(glob=images/*.*, type=binary)
+	b: [string]: bytes
+
+Note that "**" glob patterns are not supported at this time.
+
+By default, a glob pattern that matches no files results in an error.
+To allow empty results, use the "allowEmptyGlob" option:
+
+	c: _ @embed(glob=optional/*.json, allowEmptyGlob)
+	c: [string]: {...}
+
+If the file extension in "file" or "glob" does not imply a file type,
+it must be specified with the "type" encoding as shown above.
+See the "filetypes" help topic for more.
+
+Files containing multiple documents cannot be embedded directly.
+For NDJSON or multi-document YAML files, embed as type=text
+and use APIs like yaml.Extract to decode as a list.
+
+Only files in the same module containing the CUE file can be embedded.
+Embedding is forbidden when outside a module, and parent directory
+references are not allowed.
+
+Note that embedding CUE files is not supported at this time.
+
+For more details and discussion, see the proposal linked from
+https://cuelang.org/discussion/3264.
+
+-- help environment --
+The cue command consults environment variables for configuration.
+If an environment variable is unset or empty, sensible default setting is used.
+
+	CUE_CACHE_DIR
+		A directory structure to hold files which are reused between operations.
+		It defaults to a directory for user-specific temporary data, such as:
+
+		- "$XDG_CACHE_HOME/cue" or "$HOME/.cache/cue" on Linux
+		- "$HOME/Library/Caches/cue" on MacOS
+		- "%LocalAppData%/cue" on Windows
+
+		Its contents are generally read-only and include:
+
+		- mod/download for modules fetched from registries
+		- mod/extract for extracted module archives
+
+	CUE_CONFIG_DIR
+		A directory to hold configuration and long-lived state files.
+		It defaults to a directory for user-specific persistent data, such as:
+
+		- "$XDG_CONFIG_HOME/cue" or "$HOME/.config/cue" on Linux
+		- "$HOME/Library/Application Support/cue" on MacOS
+		- "%AppData%/cue" on Windows
+
+	CUE_REGISTRY
+		The configuration to use when downloading and publishing modules.
+		See "cue help registryconfig" for details.
+
+	CUE_EXPERIMENT
+		Comma-separated list of experiment flags to enable or disable.
+		See "cue help experiments" for details.
+
+	CUE_DEBUG
+		Comma-separated list of debug flags to enable or disable, such as:
+
+		http
+			Enables JSON logging per HTTP request and response made
+			when interacting with module registries.
+		strict
+			Sets whether extra aggressive checking should be done.
+		logeval
+			Sets the log level for the evaluator.
+			There are currently only two levels:
+			0: no logging
+			1: logging
+		sharing
+			Enables structure sharing.
+		sortfields
+			Forces fields in a struct to be sorted
+			lexicographically.
+		opendef
+			Disables the check for closedness of definitions.
+		toolsflow
+			Causes cuelang.org/go/tools/flow to print a task dependency mermaid graph.
+		parsertrace
+			Causes cuelang.org/go/cue/parser to print a trace of parsed productions.
+
+CUE_EXPERIMENT and CUE_DEBUG are comma-separated lists of key-value strings,
+where the value is a boolean "true" or "1" if omitted. For example:
+
+	CUE_EXPERIMENT=toenable,todisable=0
+
+-- help experiments --
+Experimental features that can be enabled in CUE.
+
+There are two types of experiments:
+
+1. Per-file experiments: Enabled via @experiment attribute in CUE files
+2. Global experiments: Enabled via the CUE_EXPERIMENT environment variable
+
+## Per-file Experiments
+
+Experiments are enabled in CUE files using file-level attributes:
+
+	@experiment(try)
+
+	package mypackage
+
+	// experiment is now active for this file
+
+Multiple experiments can be enabled:
+
+	@experiment(try,shortcircuit)
+	@experiment(functions)
+
+The behavior of per-file experiments tracks the language version declared in their module,
+or if none exists, the language version reported by "cue version".
+
+Available per-file experiments:
+
+  structcmp (preview: v0.14.0, stable: v0.15.0)
+    structcmp enables comparison of structs. This also defines the ==
+    operator to be defined on all values. For instance, comparing 1 and
+    "foo" will return false, whereas previously it would return an error.
+    Proposal: https://cuelang.org/issue/2583
+
+  aliasv2 (preview: v0.15.0, stable: v0.18.0)
+    aliasv2 enables the use of 'self' identifier to refer to the
+    enclosing struct and enables the postfix alias syntax (~X and ~(K,V)).
+    The file where this experiment is enabled disallows the use of old prefix
+    alias syntax (X=). It is stable as of v0.18.0, so a file at that
+    language version or later must use the postfix syntax.
+    Proposal: https://cuelang.org/issue/4014
+    Note: Requires cue fix when upgrading
+
+  explicitopen (preview: v0.15.0, stable: v0.18.0)
+    explicitopen enables the postfix ... operator to explicitly open
+    closed structs, allowing additional fields to be added. It is stable as
+    of v0.18.0, so a file at that language version or later embeds strictly
+    and may use the postfix ... operator; cue fix migrates older files.
+    Proposal: https://cuelang.org/issue/4032
+    Note: Requires cue fix when upgrading
+
+  try (preview: v0.16.0)
+    try enables the try clause and optional reference markers (?).
+    The try clause allows conditional field inclusion based on whether
+    optional references resolve. The ? marker on references (a?, a.b?, a[i]?)
+    is only valid within a try context.
+    Proposal: https://cuelang.org/issue/4019
+
+  shortcircuit (preview: v0.17.0)
+    shortcircuit enables short-circuit evaluation for the logical operators
+    && and ||. When the result is fully determined by the left operand alone
+    (false && ... or true || ...), the right operand is not evaluated and any
+    error or incomplete value it carries is suppressed.
+    This matches the behavior documented in the CUE spec ("The right operand
+    is evaluated conditionally") and is consistent with all mainstream
+    languages.
+
+  functions (preview: v0.18.0)
+    functions enables experimental function signatures and native CUE
+    function bodies.
+    Proposal: https://cuelang.org/issue/4484
+
+  openlists (preview: v0.18.0)
+    openlists makes list literals open by default outside definitions,
+    analogous to structs. A list without a trailing ellipsis is closed
+    only within a definition or when closed with the close builtin.
+    It also enables closed literals, #[...] and #{...}, which close a list
+    or struct at its own level; #[1, 2] means what [1, 2] means without
+    the experiment. An index on a definition named # is written (#)[i].
+    Proposal: https://cuelang.org/issue/1999
+
+
+## Global Experiments
+
+Global experiments are enabled via the CUE_EXPERIMENT environment variable:
+
+	export CUE_EXPERIMENT=openapiv2,formatv2=0
+	cue export myfile.cue
+
+An experiment which is on by default can be turned off with a value of 0,
+as with formatv2=0 above.
+
+The behavior of global experiments tracks the language version reported by "cue version".
+
+Available global experiments:
+
+  modules (preview: v0.8.0, default: v0.9.0, stable: v0.11.0)
+    modules enables support for the modules and package management proposal
+    as described in https://cuelang.org/discussion/2939.
+
+  evalv3 (preview: v0.9.0, default: v0.13.0, stable: v0.15.0)
+    evalv3 enables the new CUE evaluator, addressing performance issues
+    and bringing better algorithms for disjunctions, closedness, and cycles.
+
+  yamlv3decoder (preview: v0.9.0, default: v0.9.0, stable: v0.11.0)
+    yamlv3decoder swaps the old internal/third_party/yaml decoder with the new
+    decoder implemented in internal/encoding/yaml on top of yaml.v3.
+
+  embed (preview: v0.10.0, default: v0.12.0, stable: v0.14.0)
+    embed enables support for embedded data files as described in
+    https://cuelang.org/discussion/3264.
+
+  decodeint64 (preview: v0.11.0, default: v0.12.0, stable: v0.13.0)
+    decodeint64 changes [cuelang.org/go/cue.Value.Decode] to choose
+    'int64' rather than 'int' as the default type for CUE integer values
+    to ensure consistency with 32-bit platforms.
+
+  toposort (preview: v0.11.0, default: v0.12.0, stable: v0.14.0)
+    toposort enables topological sorting of struct fields.
+    Provide feedback via https://cuelang.org/issue/3558.
+
+  cmdreferencepkg (preview: v0.13.0, default: v0.14.0, stable: v0.16.0)
+    cmdreferencepkg requires referencing an imported tool package to declare tasks.
+    Otherwise, declaring tasks via "$id" or "kind" string fields is allowed.
+
+  keepvalidators (preview: v0.14.0, default: v0.14.0, stable: v0.15.0)
+    keepvalidators prevents validators from simplifying into concrete values,
+    even if their concrete value could be derived, such as '>=1 & <=1' to '1'.
+    Proposal: https://cuelang.org/discussion/3775.
+
+  formatv2 (preview: v0.18.0, default: v0.18.0)
+    formatv2 selects the Wadler-Lindig pretty-printer as the
+    implementation behind "cue fmt" and "cue/format".
+
+  openapiv2 (preview: v0.18.0)
+    openapiv2 selects the new whole-document OpenAPI implementation behind
+    the openapi encoding used by "cue import" and "cue export", extracting
+    and generating a complete OpenAPI document rather than only its schemas.
+
+  yamlgoccy (preview: v0.18.0)
+    yamlgoccy selects the github.com/goccy/go-yaml based YAML decoder
+    and encoder. The new decoder retains more precise position and
+    comment information than the default go.yaml.in/yaml/v3 based
+    implementation.
+
+Each experiment's lifecycle tracks language versions as follows:
+- preview:   experimental feature that can be enabled
+- default:   experiment enabled by default, can still be disabled
+- stable:    experiment permanently enabled, experiment flag has no effect
+- withdrawn: experiment removed and permanently disabled
+
+Language experiments may change behavior, syntax, or semantics.
+Use with caution in production code.
+
+-- help filetypes --
+The cue tool supports the following file types:
+
+    Tag         Extensions      Description
+    cue         .cue            CUE source files.
+    json        .json           JSON files.
+    yaml        .yaml/.yml      YAML files.
+    toml        .toml           TOML files
+    ini         .ini            INI files.
+    jsonl       .jsonl/.ndjson  Line-separated JSON values.
+    jsonschema                  JSON Schema.
+    openapi                     OpenAPI schema.
+	pb                          Use Protobuf mappings (e.g. json+pb)
+    textproto    .textproto     Text-based protocol buffers.
+    proto        .proto         Protocol Buffer definitions.
+    go           .go            Go source files.
+    text         .txt           Raw text file; the evaluated value
+                                must be of type string.
+    binary                      Raw binary file; the evaluated value
+                                must be of type string or bytes.
+
+OpenAPI, JSON Schema and Protocol Buffer definitions are
+always interpreted as schema. YAML and JSON are always
+interpreted as data. CUE and Go are interpreted as schema by
+default, but may be selected to operate in data mode.
+
+The cue tool will infer a file's type from its extension by
+default. The user may override this behavior by using qualifiers.
+A qualifier takes the form
+
+	<tag>{'+'<tag>}':'
+
+For instance,
+
+	cue eval json: foo.data
+
+specifies that 'foo.data' should be read as a JSON file. File
+formats that do not have a default extension may be represented
+in any data format using the same notation:
+
+	cue def jsonschema: bar.cue foo.yaml openapi+yaml: baz.def
+
+interprets the files bar.cue and foo.yaml as data in the
+respective formats encoding an JSON Schema, while 'baz.def' is
+defined to be a YAML file which contents encode OpenAPI
+definitions.
+
+A qualifier applies to all files following it on the command line
+until the next qualifier. The cue tool does not allow a ':' in
+relative filenames.
+
+The following tags can be used in qualifiers to further
+influence input or output. For input these act as
+restrictions, validating the input. For output these act
+as filters, showing only the requested data and picking
+defaults as requested.
+
+    Tag         Description
+    data        Require concrete input and output that does
+                not require any evaluation.
+    graph       Like data, but allow references.
+    schema      Export data and definitions.
+
+The following tags are only valid in combination with other tags,
+and influence the functioning of the codec. The tag they are
+valid with is mentioned in parentheses at the end.
+
+    strictFeatures  report errors for lossy mappings. (jsonschema)
+    strictKeywords  report errors for unknown keywords (jsonschema)
+    strict          report errors for either of the above (jsonschema)
+    openOnlyWhenExplicit
+                    require a schema to be explicitly opened before a
+                    ... will be added to a struct (jsonschema)
+
+    allSchemas      emit an entry under components.schemas for every
+                    top-level schema, even when unreferenced (openapi)
+
+    indentSequences
+                    indent sequence elements relative to their
+                    enclosing mapping key; true by default (yaml)
+
+    flavor=<name>   read or write INI as the named tool does: git
+                    for git-config, python for Python's configparser,
+                    systemd for systemd unit files, or windows for
+                    the Windows profile API (ini)
+
+Many commands also support the --out and --outfile/-o flags.
+The --out flag specifies the output type using a qualifier
+(without the ':'). The -o flag specifies an output file
+possibly prefixed with a qualifier.
+
+Note that jsonschema is currently experimental as an output type: the
+form of generated schemas may change from release to release.
+
+Note that ini is currently experimental: its flavors, the CUE it
+decodes to, and the INI it encodes to may change from release to
+release.
+
+Examples:
+
+# Interpret bar.cue and foo.yaml as OpenAPI data.
+$ cue def openapi: bar.cue foo.yaml
+
+# Write a CUE package as OpenAPI encoded as YAML, using
+# an alternate file extension.
+$ cue def -o openapi+yaml:foo.openapi
+
+# Print the data for the current package as YAML.
+$ cue export --out=yaml
+
+# Print the string value of the "name" field as a string.
+$ cue export -e name --out=text
+
+# Write the string value of the "name" field to a text file.
+$ cue export -e name -o=foo.txt
+
+# Write the string value of the "name" field to a file foo.
+$ cue export -e name -o=text:foo
+
+-- help flags --
+Non-CUE files are merged at their roots by default.
+The can be combined differently or treated as different files
+by using a combination of the following flags.
+
+
+Individual files
+
+To treat non-cue files as individual files, use --no-merge flag.
+This is the default for vet. This flag only applies to data files
+when used in combination with the --schema/-d flag.
+
+
+Assigning values to a CUE path
+
+The --path/-l flag can be used to specify a CUE path at which to
+place a value. Each -l flag specifies either a CUE expression or
+a CUE field (without the value following the colon), both of
+which are evaluated within the value. Together, the -l flags
+specify the path at increasingly deeper nesting. An expression
+may refer to builtin packages as long as the name can be uniquely
+identified.
+
+The --with-context flag can be used to evaluate the label
+expression within a struct of contextual data, instead of
+within the value itself. This struct has the following fields:
+
+{
+	// data holds the original source data
+	// (perhaps one of several records in a file).
+	data: _
+	// filename holds the full path to the file.
+	filename: string
+	// index holds the 0-based index element of the
+	// record within the file. For files containing only
+	// one record, this will be 0.
+	index: uint & <recordCount
+	// recordCount holds the total number of records
+	// within the file.
+	recordCount: int & >=1
+}
+
+
+Handling multiple documents or streams
+
+To handle multi-document files, such as JSON Lines or YAML
+files with document separators (---), the user must specify
+the --path, --list, or --files flag.
+The --path flag merges each element into a single package as
+if each element was defined in a separate file. The --list flag
+concatenates each entry in a file into a list.
+Using --list flag in combination with the --path flag
+concatenates entries with the same path into a list, instead of
+unifying them.
+Finally, the --files option causes each entry to be written to
+a different file. The -files flag may only be used in
+combination with the import command.
+
+
+Choosing the language version
+
+The --language-version flag selects a fallback language version
+for CUE that belongs to no module, such as files outside any
+module, standard input, and the --expression and --schema flags,
+and the target version of CUE that commands generate from it. It
+accepts a canonical semantic version, such as v0.17.0.
+
+The flag is only a fallback. The files of a module that declares a
+language version keep that version, and a file's @version attribute
+takes precedence. It is not an error if the flag applies to no
+input, so the same command can be repeated while files move into
+modules or gain @version attributes.
+
+A file outside any module may declare its own version with a
+@version(v0.17.0) file attribute. It must be the file's first
+attribute, before the package clause and any @experiment attribute.
+In a file of a module that declares a language version, it is an
+error.
+
+
+Examples:
+
+# Put a value at a path based on its "kind" and "name" fields.
+$ cue eval -l 'strings.ToLower(kind)' -l name foo.yaml
+
+# Include a schema under the "myschema" field using the path notation.
+$ cue eval -l myschema: schema: foo.json
+
+# Base the path values on its kind and file name.
+$ cue eval --with-context -l 'path.Base(filename)' -l data.kind foo.yaml
+
+# Evaluate a file outside any module as written for v0.17.0.
+$ cue eval --language-version v0.17.0 report.cue
+
+-- help injection --
+Many of the cue commands allow injecting values or
+selecting files from the command line using the --inject/-t flag.
+
+
+Injecting files
+
+A "build" attribute defines a boolean expression that causes a file
+to only be included in a build if its expression evaluates to true.
+There may only be a single @if attribute per file and it must
+appear before a package clause, or before any CUE declarations
+if there is no package clause.
+
+The expression is a subset of CUE consisting only of identifiers
+and the operators &&, ||, !, where identifiers refer to tags
+defined by the user on the command line.
+
+For example, the following file will only be included in a build
+if the user includes the flag "-t prod" on the command line.
+
+	// File prod.cue
+	@if(prod)
+
+	package foo
+
+Ignoring files
+
+An "ignore" attribute causes a file to be unconditionally excluded
+from a build. The @ignore attribute must appear before a package
+clause or before any other CUE syntax if there is no package clause.
+
+For example:
+
+	@ignore()
+
+	// This file will be excluded for all purposes.
+
+	package foo
+
+Injecting values
+
+The injection mechanism allows values to be injected into fields
+that are not defined within the scope of a comprehension, list, or
+optional field and that are marked with a "tag" attribute. For any
+field of the form
+
+	field: x @tag(key)
+
+an "--inject key=value" flag will modify the field to
+
+	field: x & "value"
+
+By default, the injected value is treated as a string.
+Alternatively, the "type" option allows a value to be interpreted
+as an int, number, or bool. For instance, for a field
+
+	field: x @tag(key,type=int)
+
+the flag "-t key=2" modifies the field to
+
+	field: x & 2
+
+Valid values for type are "int", "number", "bool", and "string".
+
+A tag attribute can also define shorthand values, which can be
+injected into the fields without having to specify the key. For
+instance, for
+
+	environment: string @tag(env,short=prod|staging)
+
+"-t prod" sets the environment field to the value "prod". It is
+still possible to specify "-t env=prod" in this case.
+
+Use the usual CUE constraints to limit the possible values of a
+field. For instance
+
+	environment: "prod" | "staging" @tag(env,short=prod|staging)
+
+ensures the user may only specify "prod" or "staging".
+
+
+Tag variables
+
+The injection mechanism allows for the injection of system variables:
+when variable injection is enabled by passing the --inject-vars/-T flag,
+tags of the form
+
+	@tag(dir,var=cwd)
+
+will inject the named variable (here cwd) into the tag. An explicitly
+set value for a tag using --inject/-t takes precedence over an
+available tag variable.
+
+The following variables are supported:
+
+   now        current time in RFC3339 format.
+   os         OS identifier of the current system. Valid values:
+                aix       android   darwin    dragonfly
+                freebsd   illumos   ios       js (wasm)
+                linux     netbsd    openbsd   plan9
+                solaris   windows
+   arch       architecture identifier of the current system. Valid values:
+                386        amd64        amd64p32  arm
+                armbe      arm64        arm64be   loong64
+                mips       mipsle       mips64    mips64le
+                mips64p32  mips64p32le  ppc       ppc64
+                ppc64le    riscv        riscv64   s390
+                s390x      sparc        sparc64   wasm
+   cwd        working directory
+   username   current username
+   hostname   current hostname
+   rand       a random 128-bit integer
+
+-- help inputs --
+Many commands apply to a set of inputs:
+
+cue <command> [inputs]
+
+The list [inputs] may specify CUE packages, CUE files, non-CUE
+files or some combinations of those. An empty list specifies
+the package in the current directory, provided there is a single
+named package in this directory.
+
+CUE packages are specified as an import path. An import path
+that begins with a "." or ".." element is a relative import path,
+is interpreted as a file system path, and denotes the
+package instance in that directory.
+
+Otherwise, the import path P is absolute and denotes a package that
+may be external, usually found in an external registry. It may also
+refer to a package in cue.mod/{pkg|gen|usr}/P - this is legacy
+behavior that might be removed at a later date.
+
+An absolute import path is of the form P or P@vN where vN is the major
+version of the module containing the package. An import path is mapped
+to a registry location by consulting cue.mod/module.cue and the
+registry configuration (see "cue help modules" and "cue help
+registryconfig" for more details).
+
+A package is loaded as a package instance: the unification of all CUE
+files with the same package name found in the package's directory and
+every ancestor directory leading up to the module root.
+
+An import may contain a ":name" suffix to indicate a specific
+package to load within a given path. It is necessary to specify this
+when there is more than one package at the path.
+
+For example, the following import path specifies a package
+named "other" in some external module with major version v1.
+
+	foo.example/bar/baz@v1:other
+
+A local import path may contain one or more "..." to match any
+subdirectory: pkg/... matches all packages below pkg, including pkg
+itself, while foo/.../bar matches all directories named bar within
+foo. In all cases, directories containing cue.mod directories are
+excluded from the result. "..." is not currently supported in external
+import paths.
+
+Directory and file names that begin with "." or "_" are ignored,
+unless explicitly listed as inputs. File with names ending "_tool.cue"
+are ignored unless running "cue cmd" and they are in packages
+explicitly mentioned on the command line. Files with names ending
+"_test.cue" are ignored for the time being; they are reserved for
+future testing functionality.
+
+A package may also be specified as a list of .cue files.
+The special symbol '-' denotes stdin or stdout and defaults to
+the cue file type for stdin. For stdout, the default depends on
+the cue command. A .cue file package may not be combined with
+regular packages.
+
+Non-cue files are interpreted based on their file extension or,
+if present, an explicit file qualifier (see the "filetypes"
+help topic). By default, all recognized files are unified at
+their root value. See the "filetypes" and "flags" help topics
+on how to treat each file individually or how to combine them
+differently.
+
+If a data file has multiple values, such as allowed with JSON
+Lines or YAML, each value is interpreted as a separate file.
+
+If the --schema/-d is specified, data files are not merged, and
+are compared against the specified schema within a package or
+non-data file. For OpenAPI, the -d flag specifies a schema name.
+For JSON Schema the -d flag specifies a schema defined in
+"definitions". In all other cases, the -d flag is a CUE
+expression that is evaluated within the package.
+
+Examples (also see also "flags" and "filetypes" help topics):
+
+# Show the definition of each package named foo for each
+# directory dir under path.
+$ cue def ./path/.../dir:foo
+
+# Unify each document in foo.yaml with the value Foo in pkg.
+$ cue export ./pkg -d Foo foo.yaml
+
+# Unify data.json with schema.json.
+$ cue export data.json schema: schema.json
+
+-- help modules --
+Modules are how CUE publishes packages and manages dependencies.
+
+A module is a collection of packages that are released, versioned, and
+distributed together. Modules are downloaded from OCI-compliant
+artifact registries.
+
+The Central Registry for CUE modules (registry.cue.works) is
+used as the source for external modules by default.
+
+For a detailed reference on modules:
+
+	https://cuelang.org/docs/reference/modules/
+
+For information on commands that interact with modules:
+
+	cue help mod
+
+For tutorials on how to use the Central Registry, see:
+
+	https://cuelang.org/docs/tutorial/working-with-the-central-registry/
+	https://cuelang.org/docs/tutorial/publishing-modules-to-the-central-registry/
+
+For a tutorial on how to work with a custom OCI registry for CUE modules:
+
+	https://cuelang.org/docs/tutorial/working-with-a-custom-module-registry/
+
+For information on how to specify the CUE registry:
+
+	cue help registryconfig
+
+-- help registryconfig --
+The registry configuration determines how CUE maps modules to their locations in
+OCI registries.
+
+Given a particular registry configuration, it's possible to work what registry a
+given module is stored in, and what repository within that registry, without
+making any network calls.
+
+If no explicit registry configuration is present, a default Central Registry
+(registry.cue.works) is used for all modules.
+
+The simplest way of specifying a registry configuration is to set $CUE_REGISTRY
+to the hostname of that registry.
+
+Examples:
+
+	CUE_REGISTRY=myregistry.example
+	CUE_REGISTRY=localhost:5000
+	CUE_REGISTRY='[::1]:5000'
+
+The special name "none" can be used to indicate that no registry
+should be used.
+
+If a path is present too, all modules will be stored under that path.
+
+For example:
+
+	CUE_REGISTRY=localhost:5000/all/modules/will/be/stored/here
+
+By default for hosts other than localhost, a secure (HTTPS) connection will be
+used. This default can be set by appending "+insecure" or "+secure".
+
+For example:
+
+	CUE_REGISTRY=100.98.141.117:5000+insecure
+	CUE_REGISTRY=localhost:5000/modules+secure
+
+When specified in this way, the registry is used to fetch all modules.
+
+To use a specific registry for only certain subsets of modules, a prefix can be
+specified. This constrains a registry to be used only for modules that match
+that prefix. If there are multiple registries with a prefix, the longest
+matching prefix wins. When matching a prefix, only complete path elements
+(non-slash characters) are considered. It's an error if there are two identical
+prefixes in the same registry configuration.
+
+For example:
+
+	CUE_REGISTRY='foo.example/bar=localhost:5000,myregistry.example'
+
+In the above example, modules with the prefix "foo.example/bar", such as
+"foo.example/bar/somemodule" (but not "foo.example/barry"), will be fetched from
+the registry at localhost:5000. All other modules will be fetched from
+"myregistry.example".
+
+Note that the syntax above implies that the ordering of the elements in
+CUE_REGISTRY isn't important because the resolution algorithm is
+order-independent.
+
+To specify that no registry should be used for a given module prefix,
+the special name "none" can be used.
+
+For example:
+
+	CUE_REGISTRY='foo.example/bar=none,myregistry.example'
+
+In the above example, any attempt to fetch a module under
+"foo.example/bar" will result in a failure. Note that this will not
+take effect if the module is already present in the on-disk cache,
+which is consulted before looking at CUE_REGISTRY.
+
+
+Customizing Name Resolution
+
+Some registries have restrictions on what repositories can be used. For example,
+a registry implementation might restrict the depth of the available repository
+paths, or might even provide access to a single repository only. In order to
+accommodate these kinds of limitation, a registry configuration can also be
+specified in CUE syntax, usually as a configuration file.
+
+To do this, set CUE_REGISTRY to "file:" followed by the path to the
+configuration file. For example:
+
+	CUE_REGISTRY=file:/home/alice/.config/cue/registry.cue
+
+To remove ambiguity, the simpler syntax described earlier can be explicitly
+requested with the "simple:" prefix. For example:
+
+	CUE_REGISTRY=simple:myregistry.example
+
+If it is preferable not to create a file on disk for the configuration, the
+"inline:" prefix can be used:
+
+	CUE_REGISTRY='inline:defaultRegistry: registry: "myregistry.example"'
+
+The configuration file syntax is described by the following CUE #file schema
+definition:
+
+	// #file represents the registry configuration schema.
+	#file: {
+		// moduleRegistries specifies a mapping from module path prefix
+		// (excluding any version suffix) to the registry to be used for
+		// all modules under that path.
+		//
+		// A prefix is considered to match if a non-zero number of
+		// initial path elements (sequences of non-slash characters) in
+		// a module path match the prefix.
+		//
+		// If there are multiple matching prefixes, the longest
+		// is chosen.
+		moduleRegistries?: [#modulePath]: #registry
+
+		// defaultRegistry specifies a fallback registry to be used if no
+		// prefix from moduleRegistry matches.
+		// If it's not present, a system default will be used.
+		defaultRegistry?: #registry
+	}
+
+	#registry: {
+		// registry specifies the registry host name and optionally, the
+		// repository prefix to use for all modules in the repository,
+		// and the security to use when accessing the host.
+		//
+		// It is in the form:
+		// 	hostname[:port][/repoPrefix][+insecure]
+		//
+		// The hostname must be specified in square brackets if it's an
+		// IPv6 address.
+		//
+		// Connections will be secure unless explicitly specified
+		// otherwise, except for localhost connections which default to
+		// insecure.
+		//
+		// See the doc comment on pathEncoding for details as to how
+		// repoPrefix is used to determine the repository to use for a
+		// specific module.
+		//
+		// As a special case, the registry may be "none", indicating
+		// that there is no registry for its associated modules.
+		// If a module resolves to a "none" registry, the resolver
+		// will return an error.
+		//
+		// Examples:
+		//	"localhost:1234"
+		//	"myregistry.example/my-modules+secure"
+		//	"none"
+		registry!: string
+
+		// pathEncoding specifies how module versions map to
+		// repositories within a registry.
+		// Possible values are:
+		// - "path": the repository is used as a prefix to the unencoded
+		// module path. The version of the module is used as a tag.
+		// - "hashAsPath": the hex-encoded SHA256 hash of the path is
+		// used as a suffix to the above repository value. The version
+		// of the module is used as a tag.
+		// - "hashAsTag": the repository is used as is: the hex-encoded
+		// SHA256 hash of the path followed by a hyphen and the version
+		// is used as a tag.
+		pathEncoding?: "path" | "hashAsRepo" | "hashAsTag"
+
+		// prefixForTags specifies an arbitrary prefix that's added to
+		// all tags. This can be used to disambiguate tags when there
+		// might be some possibility of confusion with tags in use for
+		// other purposes.
+		prefixForTags?: #tag
+
+		// TODO we could encode the invariant below in CUE but that
+		// would result in poor error messages. With an error builtin,
+		// that could perhaps be improved.
+
+		// stripPrefix specifies that the pattern prefix should be
+		// stripped from the module path before using as a repository
+		// path. This only applies when pathEncoding is "path".
+		stripPrefix?: bool
+	}
+
+	// TODO more specific schemas below
+	#modulePath: string
+	#tag:        string
+

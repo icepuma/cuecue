@@ -371,6 +371,10 @@ impl Context {
             }
         })?;
         match self.export(v) {
+            Ok(cuecue_eval::Exported::String(_)) if !self.is_label(v) => Err(Error::msg(format!(
+                "expression is not a valid label: {}",
+                l.trim()
+            ))),
             Ok(cuecue_eval::Exported::String(s)) => Ok(vec![s]),
             Ok(x) => Err(fail(x.to_json())),
             Err(e) => Err(fail(
@@ -379,6 +383,12 @@ impl Context {
                     .map_or_else(String::new, |d| d.msg.clone()),
             )),
         }
+    }
+
+    /// Whether string value `v` is a single string, as a `-l` label must be: `cue` rejects
+    /// one that is a disjunction even with a default (`*x | "foo"`).
+    pub fn is_label(&mut self, v: Value) -> bool {
+        self.disjunction(v).is_none()
     }
 
     /// Registers a source file for positions; returns its index.

@@ -17,6 +17,7 @@ mod cmd_get;
 mod cmd_import;
 mod cmd_mod;
 mod cuetext;
+mod help;
 mod input;
 mod output;
 
@@ -180,6 +181,9 @@ CUE language version v0.18.0
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
+    if let Some(path) = help::requested(&argv[1..]) {
+        return finish(help::print(&path));
+    }
     let cli = match Cli::try_parse_from(&argv) {
         Ok(c) => c,
         Err(e) => return clap_error(&e),
@@ -206,10 +210,7 @@ fn main() -> ExitCode {
         }
     }
     let res = match cli.cmd {
-        None => {
-            print_help(&[]);
-            Ok(())
-        }
+        None => help::print(&[]),
         Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Export(a)) => cmd_eval::export(&a),
         Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
@@ -219,11 +220,12 @@ fn main() -> ExitCode {
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
         Some(Cmd::Version) => output::stdout(VERSION),
-        Some(Cmd::Help { topic }) => {
-            print_help(&topic);
-            Ok(())
-        }
+        Some(Cmd::Help { topic }) => help::print(&topic),
     };
+    finish(res)
+}
+
+fn finish(res: Result<()>) -> ExitCode {
     match res {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => report(&f),
@@ -237,20 +239,6 @@ fn report(f: &Fail) -> ExitCode {
         let _ = write!(err, "{}{nl}", f.msg);
     }
     ExitCode::from(f.code)
-}
-
-fn print_help(topic: &[String]) {
-    use clap::CommandFactory as _;
-    let mut cmd = Cli::command();
-    let mut cur = &mut cmd;
-    for t in topic {
-        let Some(c) = cur.find_subcommand_mut(t) else {
-            let _ = writeln!(std::io::stderr(), "Unknown help topic: {}", topic.join(" "));
-            return;
-        };
-        cur = c;
-    }
-    let _ = write!(std::io::stdout(), "{}", cur.render_long_help());
 }
 
 /// Renders clap's errors the way cobra does (`unknown flag: --x`, `unknown command "x" for "cue"`).

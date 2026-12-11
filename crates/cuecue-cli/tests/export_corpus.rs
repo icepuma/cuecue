@@ -13,6 +13,8 @@ use std::process::Command;
 
 use cuecue_conformance::{Case, Expect, corpus_dir, load_corpus, parse_txtar};
 
+mod timeout;
+
 /// Runs one case; returns the baseline keys it earns.
 fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) -> Vec<String> {
     let work = tmp.join(case.id.replace('/', "_"));
@@ -26,13 +28,15 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
     }
     let _ = fs::create_dir_all(&work);
     let export = |fmt: &str| {
-        Command::new(bin)
-            .args(["export", "--out", fmt])
-            .args(&case.args)
-            .current_dir(&work)
-            .env("CUE_REGISTRY", "none")
-            .env("CUE_CACHE_DIR", work.join(".cache"))
-            .output()
+        timeout::output(
+            Command::new(bin)
+                .args(["export", "--out", fmt])
+                .args(&case.args)
+                .current_dir(&work)
+                .env("CUE_REGISTRY", "none")
+                .env("CUE_CACHE_DIR", work.join(".cache")),
+            None,
+        )
     };
     let out = export("json");
     let mut keys = Vec::new();

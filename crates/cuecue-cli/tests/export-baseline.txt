@@ -600,6 +600,8 @@ cue/builtins/export
 cue/builtins/export yaml
 cue/builtins/incomplete
 cue/builtins/intdiv
+cue/builtins/issue2571
+cue/builtins/issue2571 yaml
 cue/builtins/issue299
 cue/builtins/issue4208
 cue/builtins/issue490
@@ -673,6 +675,8 @@ cue/comprehensions/issue4091
 cue/comprehensions/issue4091 yaml
 cue/comprehensions/issue4094
 cue/comprehensions/issue4094 yaml
+cue/comprehensions/issue4098
+cue/comprehensions/issue4098 yaml
 cue/comprehensions/issue4174
 cue/comprehensions/issue4174 yaml
 cue/comprehensions/issue436
@@ -689,6 +693,8 @@ cue/comprehensions/issue4520
 cue/comprehensions/issue4520 yaml
 cue/comprehensions/issue4521
 cue/comprehensions/issue4521 yaml
+cue/comprehensions/issue4533
+cue/comprehensions/issue4533 yaml
 cue/comprehensions/issue507
 cue/comprehensions/issue507 yaml
 cue/comprehensions/issue837
@@ -787,6 +793,10 @@ cue/cycle/issue4374
 cue/cycle/issue4374 yaml
 cue/cycle/issue4377
 cue/cycle/issue4377 yaml
+cue/cycle/issue4397
+cue/cycle/issue4397 yaml
+cue/cycle/issue4399
+cue/cycle/issue4399 yaml
 cue/cycle/issue4430
 cue/cycle/issue4475
 cue/cycle/issue4475 yaml
