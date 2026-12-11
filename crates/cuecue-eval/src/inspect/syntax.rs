@@ -481,6 +481,8 @@ impl Runtime {
     /// [`Runtime::def_syntax`] for a target language version: `postfix_aliases` from
     /// v0.18.0 on, else aliases print as `X=` (Go's `Profile.TargetLanguageVersion`).
     pub fn def_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
+        // Go's `Profile.Def` evaluates in an `OpContext` of its own.
+        self.eng.new_op_context();
         let cs = self.eng.store.v(v).conjuncts.clone();
         Syn {
             rt: self,
@@ -1076,6 +1078,8 @@ impl Syn<'_> {
             let tx = self.rt.eng.store.vm(t);
             tx.arc_type = ArcType::Member;
             tx.conjuncts = std::mem::take(&mut m.values);
+            // Go's `e.values.Finalize`.
+            self.rt.eng.finalize(t);
             let mut e = self.value_syntax(t);
             if let Expr::Num(n) = &e
                 && let Some((_, text)) = texts

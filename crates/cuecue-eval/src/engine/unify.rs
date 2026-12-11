@@ -88,6 +88,8 @@ pub(crate) struct NodeCtx {
     /// References to ancestors parked until such a conjunct shows up (Go's
     /// `cyclicConjuncts`).
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
+    /// What Go's node context records for its statistics (see `stats.rs`).
+    pub(crate) stat: crate::engine::stats::NodeStats,
 }
 
 impl NodeCtx {
@@ -148,6 +150,7 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Expanding;
+        self.stat_unify(v);
         let mut ctx = NodeCtx {
             v,
             pending: Vec::new(),
@@ -172,6 +175,7 @@ impl Engine {
             ancestor_cycle: false,
             has_non_cycle: false,
             cyclic_conjuncts: Vec::new(),
+            stat: crate::engine::stats::NodeStats::new(self.stat_counting(v)),
         };
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
@@ -181,6 +185,7 @@ impl Engine {
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         if self.finish_sharing(&mut ctx) {
+            self.stat_keep_infos(&mut ctx);
             self.leave();
             return;
         }
@@ -211,6 +216,7 @@ impl Engine {
         if !ctx.disjunctions.is_empty() && self.store.v(v).err.is_none() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
         }
+        self.stat_keep_infos(&mut ctx);
         let vx = self.store.vm(v);
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
@@ -227,6 +233,7 @@ impl Engine {
             let Some((x, env, close, d)) = ctx.terms.pop_front() else {
                 return;
             };
+            ctx.stat.counting = true;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
             if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
@@ -309,7 +316,11 @@ impl Engine {
 
     pub(crate) fn run_pending(&mut self, ctx: &mut NodeCtx, p: Pending) {
         match p {
-            Pending::Conj(c) => self.add_conjunct(ctx, c),
+            Pending::Conj(c) => {
+                ctx.stat.retry = true;
+                self.add_conjunct(ctx, c);
+                ctx.stat.retry = false;
+            }
             Pending::Dynamic {
                 sid,
                 idx,
@@ -352,12 +363,16 @@ impl Engine {
             return;
         }
         match c.expr {
-            ConjExpr::Value(val) => self.add_value(ctx, val, c.close, Pos::NONE),
+            ConjExpr::Value(val) => {
+                self.count_conjunct(ctx, None);
+                self.add_value(ctx, val, c.close, Pos::NONE);
+            }
             ConjExpr::Expr(e) => self.add_expr(ctx, e, c.env, c.close),
         }
     }
 
     pub(crate) fn add_expr(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
+        self.count_conjunct(ctx, Some(e));
         let pos = self.prog.pos(e);
         if !matches!(
             self.prog.ir(e),
@@ -377,16 +392,19 @@ impl Engine {
                 ctx.progress += 1;
                 ctx.has_top = true;
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
             }
             Ir::Struct(sid) => {
                 let sid = *sid;
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
                 self.add_struct(ctx, sid, e, env, close, pos);
             }
             Ir::List { .. } => {
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
                 self.add_list(ctx, e, env, close);
             }
             Ir::Unify(x, y) => {
@@ -405,6 +423,7 @@ impl Engine {
                 has_defaults,
             } => {
                 let (elems, has_defaults) = (elems.clone(), *has_defaults);
+                self.stat_info(ctx, close);
                 // A settled, single shared value stays shared when a term refers to a vertex
                 // (Go: the disjuncts keep or end it on their own). Decided as Go's original
                 // node scheduled the disjunction, which its disjuncts are cloned from: so also
@@ -736,6 +755,8 @@ impl Engine {
             ctx.shared.push((w, close, pos, cyclic, noncyclic));
             return;
         }
+        let mut close = close;
+        close.def.stat = self.stat_resolver(ctx, w);
         self.copy_vertex(ctx, w, close, pos, cyclic, noncyclic);
     }
 
@@ -859,6 +880,9 @@ impl Engine {
         };
         if !reference {
             self.unshare_ctx(ctx);
+        }
+        if !matches!(val, Value::Vertex(_)) || !reference {
+            self.stat_info(ctx, close);
         }
         match val {
             Value::Top => {

@@ -20,7 +20,11 @@ impl Engine {
     ) -> VertexId {
         let a = match self.store.arc(v, label) {
             Some(a) => a,
-            None => self.store.push_arc(v, label),
+            None => {
+                let a = self.store.push_arc(v, label);
+                self.stat_alloc(a);
+                a
+            }
         };
         self.add_arc_conjunct(a, c);
         let ax = self.store.vm(a);

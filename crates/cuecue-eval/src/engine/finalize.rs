@@ -151,6 +151,7 @@ impl Engine {
         }
         self.check_composite_validators(v);
         self.store.vm(v).status = Status::Final;
+        self.stat_reclaim(v);
         self.leave();
     }
 }

@@ -69,9 +69,11 @@ impl Engine {
     /// ones are unified in (Go's `unshare`).
     pub(crate) fn unshare_ctx(&mut self, ctx: &mut NodeCtx) {
         ctx.no_share = true;
-        if ctx.share.take().is_none() {
+        if ctx.share.is_none() {
             return;
         }
+        self.stat_shared(ctx);
+        ctx.share = None;
         for (w, close, pos, cyclic, noncyclic) in std::mem::take(&mut ctx.shared) {
             if self.unified_before(ctx, w, close) {
                 continue;
@@ -117,6 +119,7 @@ impl Engine {
             return false;
         };
         let v = ctx.v;
+        self.stat_shared(ctx);
         if !ctx.disjunctions.is_empty() {
             ctx.share = None;
             ctx.shared.clear();

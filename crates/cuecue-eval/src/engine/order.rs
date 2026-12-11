@@ -30,6 +30,8 @@ struct Graph {
     owner: Vec<Option<usize>>,
     edges: Vec<Vec<usize>>,
     edge_set: FxSet<(usize, usize)>,
+    /// Edges requested, also those that exist (Go's `Stats::order_edges`).
+    requested: i64,
 }
 
 impl Graph {
@@ -46,6 +48,7 @@ impl Graph {
     }
 
     fn edge(&mut self, from: Label, to: Label) {
+        self.requested += 1;
         let (a, b) = (self.node(from), self.node(to));
         if self.edge_set.insert((a, b)) {
             self.edges[a].push(b);
@@ -63,7 +66,8 @@ impl Engine {
             .extra
             .as_ref()
             .map_or_else(Vec::new, |e| e.structs.clone());
-        if arcs.len() <= 1 || recs.is_empty() {
+        // A single literal orders at most one field: Go requests no edges for it.
+        if recs.is_empty() || (arcs.len() <= 1 && recs.len() <= 1) {
             return arcs;
         }
         let labels = self.sorted_labels(v, &arcs, recs);
@@ -295,6 +299,7 @@ impl Engine {
             previous = next;
             prev_file = Some(file);
         }
+        self.stats.counts.order_edges += graph.requested;
         self.sort_graph(&graph)
     }
 
