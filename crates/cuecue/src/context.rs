@@ -620,6 +620,18 @@ impl Context {
             .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
     }
 
+    /// A file of the runtime by index: the loader's path of a loaded file, else the name it
+    /// is shown as.
+    pub(crate) fn file_path(&self, file: u32) -> String {
+        self.files
+            .get(file as usize)
+            .map_or_else(String::new, |f| f.key.clone())
+    }
+
+    pub(crate) fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
     /// Registers a file the loader read from `path`; returns its index.
     fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         let fi = self.add_file(self.display(path), src, Vec::new());
