@@ -209,6 +209,7 @@ impl Engine {
     pub(crate) fn resolve_vertex(&mut self, x: ExprId, env: EnvId) -> EvalResult<VertexId> {
         let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
         if let Some(w) = r? {
+            self.process_ref(w);
             return Ok(w);
         }
         match self.eval_expr(x, env) {
@@ -231,6 +232,29 @@ impl Engine {
                 };
                 Err(b.at(pos).arc())
             }
+        }
+    }
+
+    /// Go's `processRef`: an operand reference not reached through a cycle counts as new
+    /// structure on the vertex it reads (see "Lookups in inline cycles" in Go's cycle.go),
+    /// and on the vertex that one comes to share once evaluated.
+    /// Go calls it from `unifyNode`, for the operands of selectors and indices and the
+    /// sources of `for` clauses.
+    pub(crate) fn process_ref(&mut self, w: VertexId) {
+        let mut v = self.store.deref(w);
+        loop {
+            let status = self.store.v(v).status;
+            if !self.ci_cyclic && status < Status::Expanded {
+                self.store.vm(v).extra().looked_up = true;
+            }
+            if status == Status::Unprocessed {
+                self.expand(v);
+            }
+            let w = self.store.deref(v);
+            if w == v {
+                return;
+            }
+            v = w;
         }
     }
 
@@ -446,6 +470,20 @@ impl Engine {
             .at_all(&self.decl_positions(p))
             .primary()
             .arc()
+    }
+
+    /// The arc a field reference or selector `e` names, before following structure sharing
+    /// (Go's `LookupRaw`).
+    pub(crate) fn raw_arc(&mut self, e: ExprId, env: EnvId) -> Option<VertexId> {
+        let (p, label) = match self.prog.ir(e).clone() {
+            Ir::FieldRef { up, label } => {
+                let env = self.env_up(env, up);
+                (self.store.env(env).vertex, label)
+            }
+            Ir::Selector { x, label } => (self.resolve(x, env).ok()??, label),
+            _ => return None,
+        };
+        self.store.arc(self.store.deref(p), label)
     }
 
     /// Whether `p` is closed and does not accept `label` (Go's `!v.IsOpenStruct() &&

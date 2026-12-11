@@ -240,7 +240,8 @@ impl Put<'_> {
                 manifest,
                 r#","annotations":{{"org.cuelang.vcs-commit":{},"org.cuelang.vcs-commit-time":{},"org.cuelang.vcs-type":{}}}"#,
                 json_string(&m.vcs_commit),
-                json_string(&crate::auth::format_rfc3339(m.vcs_commit_time)),
+                // `time.Unix(t, 0)` is in the local zone, which `json.Marshal` keeps.
+                json_string(&crate::localtime::format_rfc3339(m.vcs_commit_time)),
                 json_string(&m.vcs_type)
             );
         }

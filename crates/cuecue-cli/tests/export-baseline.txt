@@ -678,6 +678,7 @@ cue/basicrewrite/014_disjunctions msg
 cue/basicrewrite/015_types
 cue/basicrewrite/015_types msg
 cue/basicrewrite/016_comparison
+cue/basicrewrite/016_comparison msg
 cue/basicrewrite/017_null
 cue/basicrewrite/017_null msg
 cue/basicrewrite/018_self-reference_cycles
@@ -724,6 +725,7 @@ cue/benchmarks/issue4513 yaml
 cue/benchmarks/issue572
 cue/benchmarks/issue572 yaml
 cue/benchmarks/listdedup
+cue/benchmarks/listdedup msg
 cue/benchmarks/listdisj
 cue/benchmarks/listdisj yaml
 cue/benchmarks/mergeddisjunction
@@ -930,6 +932,7 @@ cue/cycle/expression yaml
 cue/cycle/freeze
 cue/cycle/inline
 cue/cycle/inline_non_recursive
+cue/cycle/inline_non_recursive msg
 cue/cycle/issue1446
 cue/cycle/issue1446 msg
 cue/cycle/issue1960
@@ -965,6 +968,7 @@ cue/cycle/issue4228
 cue/cycle/issue4230
 cue/cycle/issue4230 yaml
 cue/cycle/issue4231
+cue/cycle/issue4231 msg
 cue/cycle/issue4244
 cue/cycle/issue4244 yaml
 cue/cycle/issue4253
@@ -996,6 +1000,8 @@ cue/cycle/issue4475 yaml
 cue/cycle/issue4495
 cue/cycle/issue494
 cue/cycle/issue494 msg
+cue/cycle/issue502
+cue/cycle/issue502 yaml
 cue/cycle/issue990
 cue/cycle/issue990 yaml
 cue/cycle/patterns
@@ -1486,6 +1492,7 @@ cue/interpolation/042_multiline_interpolation yaml
 cue/interpolation/incomplete
 cue/interpolation/incomplete msg
 cue/interpolation/issue2201
+cue/interpolation/issue2201 msg
 cue/interpolation/issue487
 cue/interpolation/issue487 yaml
 cue/interpolation/scalars

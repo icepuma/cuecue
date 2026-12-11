@@ -135,6 +135,20 @@ impl Engine {
     /// expression recurring among its ancestors is an inline structural cycle (`f: out: (f &
     /// {}).out`), which would otherwise recurse forever.
     fn eval_inline(&mut self, e: ExprId, env: EnvId, pos: crate::ir::Pos) -> Value {
+        match self.temp_inline(e, env, pos) {
+            Ok(t) => self.value_of(t),
+            Err(b) => b,
+        }
+    }
+
+    /// The vertex evaluating the inline expression `e` (Go's `newInlineVertex`), or the
+    /// structural cycle evaluating it again would be.
+    fn temp_inline(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        pos: crate::ir::Pos,
+    ) -> Result<VertexId, Value> {
         let parent = self.store.env(env).vertex;
         let mut cur = Some(parent);
         while let Some(c) = cur {
@@ -149,7 +163,7 @@ impl Engine {
             };
             if repeats {
                 let b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
-                return Value::bottom(b.at(pos));
+                return Err(Value::bottom(b.at(pos)));
             }
             cur = next;
         }
@@ -157,7 +171,7 @@ impl Engine {
         self.store.set_parent(t, Some(parent));
         self.store.vm(t).is_disjunct = true; // not part of paths
         self.store.mark_temp(t, e);
-        self.value_of(t)
+        Ok(t)
     }
 
     /// Whether a conjunct of `v` is `e.sel` (or `e[i]`).
@@ -488,8 +502,8 @@ impl Engine {
                 group: g,
                 open: false,
                 via: None,
-                cyclic: false,
-                optional: false,
+                cycle: crate::store::CycleType::No,
+                refs: crate::store::RefId(0),
                 def: crate::store::DefId::default(),
             },
         });
@@ -516,8 +530,8 @@ impl Engine {
                     group: g,
                     open: false,
                     via: None,
-                    cyclic: false,
-                    optional: false,
+                    cycle: crate::store::CycleType::No,
+                    refs: crate::store::RefId(0),
                     def: crate::store::DefId::default(),
                 },
             });
@@ -529,8 +543,8 @@ impl Engine {
                         group: self.groups.nest(c.close.group, g),
                         open: c.close.open,
                         via: c.close.via,
-                        cyclic: c.close.cyclic,
-                        optional: c.close.optional,
+                        cycle: c.close.cycle,
+                        refs: c.close.refs,
                         def: c.close.def,
                     },
                     ..c
@@ -670,7 +684,17 @@ impl Engine {
         for (i, p) in parts.iter().enumerate() {
             out.extend_from_slice(p.as_bytes());
             let Some(&x) = exprs.get(i) else { break };
-            let v = self.eval_expr(x, env);
+            // An inline unification is kept as its vertex, whose value is reported where it
+            // is written (Go's `Pos(v)` of the `BasicType` its `kindExpr` gave).
+            let (v, inline) = match self.prog.ir(x) {
+                Ir::Unify(..) | Ir::Disjunction { .. } | Ir::Open(_) => {
+                    match self.temp_inline(x, env, self.prog.pos(x)) {
+                        Ok(t) => (self.value_of(t), Some(t)),
+                        Err(b) => (b, None),
+                    }
+                }
+                _ => (self.eval_expr(x, env), None),
+            };
             let c = self.concrete(&v);
             if err.is_some() && !matches!(c, Value::Bottom(_)) {
                 continue;
@@ -718,16 +742,14 @@ impl Engine {
                         .at(pos)
                         .arc()
                     } else {
-                        // Go: where the value is declared.
+                        // Go: `NewPosf(c.pos(), ..., v)` with `v` the part's value
+                        // (`Unwrap`ped), at its own source.
                         let w = match v {
                             Value::Vertex(w) => Some(w),
-                            _ => self.resolve(x, env).ok().flatten(),
+                            _ => inline.or_else(|| self.resolve(x, env).ok().flatten()),
                         };
                         let decl = match w {
-                            Some(w) => {
-                                let w = self.store.deref(w);
-                                self.store.v(w).pos.clone()
-                            }
+                            Some(w) => self.value_pos(self.store.deref(w)),
                             None => vec![pos],
                         };
                         Bottom::incomplete(format!("non-concrete value {s} (type {})", k.name()))

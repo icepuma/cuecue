@@ -77,7 +77,7 @@ impl Engine {
         if attempt {
             x.extra().attempt_only = true;
         }
-        self.retired.extend(arcs);
+        self.store.recycle(arcs);
     }
 
     /// Marks `v` as a struct, written as literal `lit` if known.
@@ -125,10 +125,16 @@ impl Engine {
             self.mark_struct(v, pos, Some(lit_expr), close.def.id);
         }
         let env2 = self.new_env(Some(env), v);
+        // Go's `CloseInfo.FromDef`: added through a definition, whose group closes recursively
+        // (`close()` closes once and is not one).
+        let from_def =
+            self.groups.closing(close.group) == crate::engine::closedness::Closing::Recursively;
         let ex = self.store.vm(v).extra();
         if let Some(r) = ex.structs.iter_mut().find(|r| r.sid == sid) {
             r.repeats += 1;
             r.repeat_envs.push(env2);
+            // Go's `AddStruct`: from a definition only if every addition was.
+            r.from_def &= from_def;
         } else {
             ex.structs.push(crate::store::StructRec {
                 lit: lit_expr,
@@ -137,7 +143,7 @@ impl Engine {
                 repeats: 0,
                 env: env2,
                 repeat_envs: Vec::new(),
-                from_def: close.group != crate::store::GroupId::NONE,
+                from_def,
             });
         }
         let mut close = close;
@@ -179,7 +185,10 @@ impl Engine {
                 Decl::Field {
                     label, arc, value, ..
                 } => {
-                    let cc = self.child_ctx(close, label, v.0);
+                    let mut cc = self.child_ctx(close, label, v.0);
+                    if arc == ArcType::Optional {
+                        cc.set_optional();
+                    }
                     self.insert_field(
                         v,
                         label,
@@ -201,12 +210,14 @@ impl Engine {
                     chain: self.copying.clone(),
                 }),
                 Decl::Pattern { filter, value } => {
+                    let mut pc = close;
+                    pc.set_optional();
                     let ex = self.store.vm(v).extra();
                     ex.patterns.push(Pattern {
                         filter,
                         value,
                         env: env2,
-                        close,
+                        close: pc,
                     });
                     let i = u32::try_from(ex.patterns.len() - 1).unwrap_or(u32::MAX);
                     if !close.group.is_none() {

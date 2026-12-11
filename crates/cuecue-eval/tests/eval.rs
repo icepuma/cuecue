@@ -217,6 +217,15 @@ fn inline_value_below_its_own_reference() {
 }
 
 #[test]
+fn lookup_counts_as_structure_for_the_vertex_shared() {
+    ok(
+        "#P: {v: 1, a: q.x}\np: #P\nq: {m: p, if m.v == 1 {x: 1}}",
+        r#"{"p":{"v":1,"a":1},"q":{"m":{"v":1,"a":1},"x":1}}"#,
+    );
+    fails("a: {X: a, if X {}}", "structural cycle");
+}
+
+#[test]
 fn field_of_vertex_in_cycle_yields_to_concrete_value() {
     ok(
         "Y: host: \"m\"\nY: host: Z.host\nX: Y.host\nZ: {host: X}",

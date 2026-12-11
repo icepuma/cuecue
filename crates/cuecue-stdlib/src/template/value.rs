@@ -36,10 +36,179 @@ pub(crate) enum Go<'a> {
     Float(f64),
     Complex(f64, f64),
     Str(Cow<'a, [u8]>),
-    Bytes(Cow<'a, [u8]>),
-    List(&'a [Data]),
+    Bytes(Bytes<'a>),
+    List(List<'a>),
     Map(&'a BTreeMap<String, Data>),
     Big(&'a IBig),
+}
+
+/// A `[]uint8` from `bytes.Clone` of the data: `len` bytes from `start` of a backing array of
+/// capacity `start + cap`, whose bytes past the data are zero (`buf` is padded once a slice
+/// reaches them).
+#[derive(Debug, Clone)]
+pub(crate) struct Bytes<'a> {
+    buf: Cow<'a, [u8]>,
+    start: usize,
+    len: usize,
+    cap: usize,
+}
+
+impl<'a> Bytes<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            buf: Cow::Borrowed(data),
+            start: 0,
+            len: data.len(),
+            cap: bytes_clone_cap(data.len()),
+        }
+    }
+
+    /// `reflect.Value.Cap`.
+    pub(crate) fn cap(&self) -> usize {
+        self.cap
+    }
+
+    /// `reflect.Value.Slice3(i, j, k)` (`k` is the capacity for `Slice`); the caller checks
+    /// `i <= j <= k <= cap`.
+    pub(crate) fn slice(mut self, i: usize, j: usize, k: usize) -> Self {
+        if self.start + j > self.buf.len() {
+            self.buf.to_mut().resize(self.start + self.cap, 0);
+        }
+        Self {
+            buf: self.buf,
+            start: self.start + i,
+            len: j - i,
+            cap: k - i,
+        }
+    }
+}
+
+impl std::ops::Deref for Bytes<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.buf[self.start..self.start + self.len]
+    }
+}
+
+/// A `[]interface{}` as `cue.Value.Decode` builds it: `len` elements from `start` of a backing
+/// array of capacity `start + cap`, whose elements past the data are nil.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct List<'a> {
+    data: &'a [Data],
+    start: usize,
+    len: usize,
+    cap: usize,
+}
+
+static NIL: Data = Data::Null;
+
+impl<'a> List<'a> {
+    fn new(data: &'a [Data]) -> Self {
+        Self {
+            data,
+            start: 0,
+            len: data.len(),
+            cap: decoded_list_cap(data.len()),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// `reflect.Value.Cap`.
+    pub(crate) fn cap(&self) -> usize {
+        self.cap
+    }
+
+    pub(crate) fn get(&self, i: usize) -> Option<&'a Data> {
+        (i < self.len).then(|| self.data.get(self.start + i).unwrap_or(&NIL))
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &'a Data> + use<'a> {
+        let this = *self;
+        (0..self.len).filter_map(move |i| this.get(i))
+    }
+
+    /// `reflect.Value.Slice3(i, j, k)` (`k` is the capacity for `Slice`); the caller checks
+    /// `i <= j <= k <= cap`.
+    pub(crate) fn slice(self, i: usize, j: usize, k: usize) -> Self {
+        Self {
+            data: self.data,
+            start: self.start + i,
+            len: j - i,
+            cap: k - i,
+        }
+    }
+}
+
+/// The capacity of the `[]interface{}` that `cue.Value.Decode` builds for a list of `n`
+/// elements by appending them one at a time to a nil slice.
+fn decoded_list_cap(n: usize) -> usize {
+    const ELEM: usize = 16; // an interface value
+    let mut cap = 0;
+    while cap < n {
+        cap = roundupsize(next_slice_cap(cap + 1, cap) * ELEM, false) / ELEM;
+    }
+    cap
+}
+
+/// The capacity of `bytes.Clone` of `n` bytes: `append([]byte{}, b...)`.
+fn bytes_clone_cap(n: usize) -> usize {
+    if n == 0 {
+        0
+    } else {
+        roundupsize(next_slice_cap(n, 0), true)
+    }
+}
+
+/// Go's `runtime.nextslicecap`.
+fn next_slice_cap(new_len: usize, old_cap: usize) -> usize {
+    const THRESHOLD: usize = 256;
+    let double = old_cap + old_cap;
+    if new_len > double {
+        return new_len;
+    }
+    if old_cap < THRESHOLD {
+        return double;
+    }
+    let mut cap = old_cap;
+    while cap < new_len {
+        cap += (cap + 3 * THRESHOLD) >> 2;
+    }
+    cap
+}
+
+/// Go's `runtime.roundupsize` (go1.27, 64-bit): the size class (or page multiple) an allocation
+/// of `size` bytes gets, minus the malloc header of a pointerful object over 512 bytes.
+/// `SizeToSizeClass8`/`SizeToSizeClass128` map a size to the smallest class that holds it,
+/// which is what the search below finds.
+fn roundupsize(size: usize, noscan: bool) -> usize {
+    const MAX_SMALL_SIZE: usize = 32768;
+    const MALLOC_HEADER_SIZE: usize = 8;
+    const MIN_SIZE_FOR_MALLOC_HEADER: usize = 512;
+    const PAGE_SIZE: usize = 8192;
+    const SIZE_CLASSES: [usize; 68] = [
+        0, 8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288,
+        320, 352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536,
+        1792, 2048, 2304, 2688, 3072, 3200, 3456, 4096, 4864, 5376, 6144, 6528, 6784, 6912, 8192,
+        9472, 9728, 10240, 10880, 12288, 13568, 14336, 16384, 18432, 19072, 20480, 21760, 24576,
+        27264, 28672, 32768,
+    ];
+    if size <= MAX_SMALL_SIZE - MALLOC_HEADER_SIZE {
+        let mut req = size;
+        if !noscan && req > MIN_SIZE_FOR_MALLOC_HEADER {
+            req += MALLOC_HEADER_SIZE;
+        }
+        let class = SIZE_CLASSES[SIZE_CLASSES.partition_point(|&c| c < req)];
+        return class - (req - size);
+    }
+    size.div_ceil(PAGE_SIZE) * PAGE_SIZE
 }
 
 /// A `reflect.Value` as `text/template` sees it.
@@ -79,8 +248,8 @@ impl<'a> Go<'a> {
             Data::BigInt(b) => Go::Big(b),
             Data::Float(f) => Go::Float(*f),
             Data::String(s) => Go::Str(Cow::Borrowed(s.as_bytes())),
-            Data::Bytes(b) => Go::Bytes(Cow::Borrowed(b)),
-            Data::List(l) => Go::List(l),
+            Data::Bytes(b) => Go::Bytes(Bytes::new(b)),
+            Data::List(l) => Go::List(List::new(l)),
             Data::Map(m) => Go::Map(m),
         })
     }
@@ -118,7 +287,8 @@ impl<'a> Go<'a> {
     /// `reflect.Value.Len` for the kinds that have one.
     pub(crate) fn len(&self) -> Option<usize> {
         match self {
-            Go::Str(s) | Go::Bytes(s) => Some(s.len()),
+            Go::Str(s) => Some(s.len()),
+            Go::Bytes(b) => Some(b.len()),
             Go::List(l) => Some(l.len()),
             Go::Map(m) => Some(m.len()),
             _ => None,

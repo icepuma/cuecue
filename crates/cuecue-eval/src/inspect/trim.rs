@@ -219,28 +219,14 @@ impl Runtime {
         Some(self.rooted_arc(f))
     }
 
-    /// The vertex Go's evaluator has for `v`. Evaluating a vertex again (adding a conjunct
-    /// to it once evaluated, as a comprehension yielding into the struct it ranges over does)
-    /// replaces its arcs, where Go adds to the same ones: a retired arc, or one below it,
-    /// stands for the arc at the same place in the live vertex (a `for` variable bound
-    /// before is the rooted arc in Go). A `for` variable is the arc it is bound to.
-    fn rooted_arc(&mut self, v: VertexId) -> VertexId {
+    /// The vertex Go's evaluator has for `v`: a `for` value variable is the arc it is
+    /// bound to.
+    fn rooted_arc(&self, v: VertexId) -> VertexId {
         let x = self.eng.store.v(v);
-        // A `for` value variable is bound to the arc it ranges over.
-        if x.conjuncts.is_empty()
-            && !x.shared
-            && let Some(f) = x.forward
-        {
-            return self.rooted_arc(f);
+        match x.forward {
+            Some(f) if x.conjuncts.is_empty() && !x.shared => self.rooted_arc(f),
+            _ => v,
         }
-        let (label, parent) = (x.label, x.parent);
-        let Some(p) = parent else { return v };
-        let q = self.rooted_arc(p);
-        if q == p && !self.eng.retired.contains(&v) {
-            return v;
-        }
-        self.eng.expand(q);
-        self.eng.store.arc(q, label).unwrap_or(v)
     }
 
     /// `v`, or the disjunct it resolved to (Go's `Vertex.DerefDisjunct`): forwarding is

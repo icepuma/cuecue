@@ -430,7 +430,12 @@ impl Runtime {
         });
         // Go's `BuildExpr` (`adt.Resolve`): a reference is the vertex it resolves to.
         if let Ok(Some(w)) = self.eng.resolve(e, env) {
-            return (prefix, Ok(self.eng.store.deref(w)));
+            // The arc itself (`LookupRaw`): a field sharing another value is reported at its
+            // own path.
+            let raw = self.eng.raw_arc(e, env).filter(|&a| {
+                self.eng.store.v(a).shared && self.eng.store.deref(a) == self.eng.store.deref(w)
+            });
+            return (prefix, Ok(raw.unwrap_or_else(|| self.eng.store.deref(w))));
         }
         let x = self.eng.store.new_vertex(Label::index(0), None);
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;

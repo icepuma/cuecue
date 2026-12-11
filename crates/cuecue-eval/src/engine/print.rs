@@ -176,6 +176,21 @@ impl Engine {
 
     /// A field or element, so that an error in it prints with its path.
     fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32) {
+        // Go's compact printer: a field not evaluated yet (no `BaseValue`, as the arcs of an
+        // inline value only completed shallowly) is printed as its conjuncts.
+        if self.store.v(a).status == crate::store::Status::Unprocessed {
+            let cs = self.store.v(a).conjuncts.clone();
+            for (i, c) in cs.iter().enumerate() {
+                if i > 0 {
+                    s.push_str(" & ");
+                }
+                match &c.expr {
+                    ConjExpr::Expr(x) => self.write_expr(s, *x, depth),
+                    ConjExpr::Value(v) => self.write_value(s, v, depth),
+                }
+            }
+            return;
+        }
         self.expand(a);
         // A field sharing another value stands for it with its own (single) reference.
         if self.store.v(a).shared

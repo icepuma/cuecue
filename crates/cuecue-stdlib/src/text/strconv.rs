@@ -2,8 +2,6 @@
 
 mod float;
 mod number;
-#[path = "strconv/print_tables.rs"]
-mod print_tables;
 
 pub use float::{float_format_from_int, float_format_from_str, format_float, parse_float};
 pub use number::parse_number;
@@ -206,19 +204,18 @@ pub fn format_uint(i: &IBig, base: i64) -> Result<String, StdError> {
     format_int(i, base)
 }
 
-fn in_ranges(table: &[(u32, u32)], c: u32) -> bool {
-    let i = table.partition_point(|&(_, hi)| hi < c);
-    table.get(i).is_some_and(|&(lo, _)| lo <= c)
-}
-
 /// `strconv.IsPrint` (also a validator): Go's definition, for any `rune` value.
 pub fn is_print(r: i64) -> bool {
-    u32::try_from(r).is_ok_and(|r| in_ranges(print_tables::IS_PRINT, r))
+    rune(r).is_some_and(cuecue_syntax::literal::is_print)
 }
 
 /// `strconv.IsGraphic` (also a validator): printable or a Unicode space (`Zs`).
 pub fn is_graphic(r: i64) -> bool {
-    is_print(r) || u32::try_from(r).is_ok_and(|r| in_ranges(print_tables::IS_GRAPHIC_EXTRA, r))
+    rune(r).is_some_and(cuecue_syntax::literal::is_graphic)
+}
+
+fn rune(r: i64) -> Option<char> {
+    u32::try_from(r).ok().and_then(char::from_u32)
 }
 
 #[derive(Clone, Copy, PartialEq)]

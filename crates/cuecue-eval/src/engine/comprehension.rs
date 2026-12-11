@@ -77,11 +77,14 @@ impl Engine {
                 let others: Vec<&Yields> = (left[k + 1..].iter().chain(&waiting))
                     .filter_map(|&j| yields[j].as_ref())
                     .collect();
-                if let Some(Pending::Comp { comp, env, .. }) = &comps[i]
+                if let Some(Pending::Comp { comp, env, close }) = &comps[i]
                     && !others.is_empty()
                 {
                     let (comp, env) = (comp.clone(), *env);
-                    if self.waits(ctx.v, &comp, env, &others) {
+                    let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                    let waits = self.waits(ctx.v, &comp, env, &others);
+                    self.ci_cyclic = outer;
+                    if waits {
                         waiting.push(i);
                         continue;
                     }

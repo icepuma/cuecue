@@ -528,6 +528,7 @@ cue/cycle/issue4430
 cue/cycle/issue4475
 cue/cycle/issue4495
 cue/cycle/issue494
+cue/cycle/issue502
 cue/cycle/issue990
 cue/cycle/patterns
 cue/cycle/pushdown_reclaim_inflight
@@ -996,6 +997,7 @@ pkg/encoding/toml/marshal
 pkg/encoding/yaml/gen
 pkg/encoding/yaml/issue2718
 pkg/encoding/yaml/validate
+pkg/list/equal
 pkg/list/gen
 pkg/list/issue2569
 pkg/list/issue4171
@@ -1009,6 +1011,8 @@ pkg/list/repeat
 pkg/list/sort
 pkg/list/unique
 pkg/math/bits/gen
+pkg/math/bits/lsh_alloc
+pkg/math/bits/shift_large
 pkg/math/consts
 pkg/math/gen
 pkg/math/issue418
