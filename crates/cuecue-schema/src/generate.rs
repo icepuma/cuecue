@@ -209,6 +209,9 @@ enum Item {
     False,
     AllOf(Vec<I>),
     AnyOf(Vec<I>),
+    OneOf(Vec<I>),
+    /// `if`, `then`, `else`; a missing branch is `true`.
+    IfThenElse(I, Option<I>, Option<I>),
     Not(I),
     Const(Literal),
     Enum(Vec<Literal>),
@@ -243,6 +246,7 @@ struct Dialect {
     supports_const: bool,
     tuples: Tuples,
     pattern_properties: bool,
+    if_then_else: bool,
     ref_siblings: bool,
     bytes_content_encoding: bool,
     numeric_formats: bool,
@@ -266,6 +270,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             supports_const: true,
             tuples: Tuples::PrefixItems,
             pattern_properties: true,
+            if_then_else: true,
             ref_siblings: true,
             bytes_content_encoding: true,
             numeric_formats: false,
@@ -279,6 +284,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             supports_const: true,
             tuples: Tuples::ItemsArray,
             pattern_properties: true,
+            if_then_else: true,
             ref_siblings: false,
             bytes_content_encoding: true,
             numeric_formats: false,
@@ -292,6 +298,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             supports_const: false,
             tuples: Tuples::Widen,
             pattern_properties: false,
+            if_then_else: false,
             ref_siblings: false,
             bytes_content_encoding: false,
             numeric_formats: true,
@@ -610,6 +617,46 @@ impl<V: SchemaValue> Gen<'_, V> {
                     Item::LengthBounds(bound(&name), n),
                 ])
             }
+            "matchN" => {
+                let (Some(n), Some(list)) = (args.get(1), args.get(2)) else {
+                    return Some(Item::True);
+                };
+                let elems: Vec<V> = list.list().0;
+                let items: Vec<I> = elems.iter().map(|e| self.make_item(e, mode)).collect();
+                let int = |l: Option<Literal>| match l {
+                    Some(Literal::Int(n)) => n.parse::<i64>().ok(),
+                    _ => None,
+                };
+                match n.expr() {
+                    (Op::GreaterEqual, a) => match int(a.first().and_then(SchemaValue::literal)) {
+                        Some(1) if items.is_empty() => Item::False,
+                        Some(1) => Item::AnyOf(items),
+                        _ => Item::True,
+                    },
+                    _ => match int(n.literal()) {
+                        Some(0) if items.len() == 1 => Item::Not(items[0]),
+                        Some(1) if items.is_empty() => Item::False,
+                        Some(1) => Item::OneOf(items),
+                        Some(k) if usize::try_from(k).is_ok_and(|k| k == items.len()) => {
+                            Item::AllOf(items)
+                        }
+                        _ => Item::True,
+                    },
+                }
+            }
+            "matchIf" => {
+                let [_, c, t, e] = args else {
+                    return Some(Item::True);
+                };
+                let c = self.make_item(c, mode);
+                let mut branch = |v: &V| {
+                    let i = self.make_item(v, mode);
+                    (self.item(i) != &Item::True).then_some(i)
+                };
+                let t = branch(t);
+                let e = branch(e);
+                Item::IfThenElse(c, t, e)
+            }
             "time.Format" => {
                 let Some(Literal::String(layout)) = args.get(1).and_then(SchemaValue::literal)
                 else {
@@ -843,6 +890,10 @@ impl<V: SchemaValue> Gen<'_, V> {
         let new = match it {
             Item::AllOf(e) => Item::AllOf(e.into_iter().map(|x| f(self, x)).collect()),
             Item::AnyOf(e) => Item::AnyOf(e.into_iter().map(|x| f(self, x)).collect()),
+            Item::OneOf(e) => Item::OneOf(e.into_iter().map(|x| f(self, x)).collect()),
+            Item::IfThenElse(c, t, e) => {
+                Item::IfThenElse(f(self, c), t.map(|x| f(self, x)), e.map(|x| f(self, x)))
+            }
             Item::Not(x) => Item::Not(f(self, x)),
             Item::Description(d, x) => Item::Description(d, f(self, x)),
             Item::Items(p, r) => Item::Items(
@@ -953,6 +1004,23 @@ impl<V: SchemaValue> Gen<'_, V> {
             Item::Not(x) => {
                 let v = self.render_value(o, x);
                 one("not", v)
+            }
+            Item::OneOf(elems) => {
+                let l = self.render_list(o, &elems);
+                one("oneOf", l)
+            }
+            Item::IfThenElse(c, t, e) => {
+                if !self.d.if_then_else {
+                    // OpenAPI 3.0 has no if/then/else: the constraint is dropped.
+                    return R::Struct(Vec::new());
+                }
+                let mut f = vec![("if".to_owned(), self.render_value(o, c))];
+                for (k, x) in [("then", t), ("else", e)] {
+                    if let Some(x) = x {
+                        f.push((k.to_owned(), self.render_value(o, x)));
+                    }
+                }
+                R::Struct(f)
             }
             Item::Const(l) => {
                 let v = literal(o, &l);
