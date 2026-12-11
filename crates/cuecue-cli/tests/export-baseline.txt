@@ -800,6 +800,7 @@ cue/compile/err_top msg
 cue/compile/erralias
 cue/compile/erralias msg
 cue/compile/experiment
+cue/compile/experiment msg
 cue/compile/fields
 cue/compile/fields msg
 cue/compile/files
@@ -1670,6 +1671,7 @@ pkg/encoding/yaml/gen msg
 pkg/encoding/yaml/issue2718
 pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate
+pkg/encoding/yaml/validate msg
 pkg/list/equal
 pkg/list/equal msg
 pkg/list/gen

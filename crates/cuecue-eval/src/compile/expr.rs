@@ -348,6 +348,13 @@ impl Compiler<'_> {
         {
             return Some(self.add(Ir::Builtin(f), pos));
         }
+        if name == "__test_experiment" {
+            let f = self.registry.lookup("", "testExperiment")?;
+            return Some(self.add(Ir::Builtin(f), pos));
+        }
+        if matches!(name, "testExperiment" | "__testExperiment") {
+            return None;
+        }
         let n = name.strip_prefix("__").unwrap_or(name);
         let kind = match n {
             "string" => Some(Kind::STRING),

@@ -269,6 +269,9 @@ impl<'a> Compiler<'a> {
             if experiment("shortcircuit") {
                 self.prog.short_circuit.push(f.file);
             }
+            if experiment("testing") {
+                self.prog.testing.push(f.file);
+            }
             if experiment("openlists") {
                 self.prog.open_lists.push(f.file);
             }

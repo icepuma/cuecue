@@ -128,23 +128,35 @@ fn lit(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Lit, CallError
     c.lit(&v, file, at)
 }
 
-/// Whether a value has no errors anywhere (Go `Validate()`; see `Call::check_final` for
-/// `Final`).
+/// Whether a value has no errors anywhere (Go `Validate()`, which reports every error; see
+/// `Call::check_final` for `Final`).
 pub(crate) fn check(c: &mut Call<'_>, v: &Val) -> Result<(), CallError> {
+    let mut errs = Vec::new();
+    collect(c, v, &mut errs)?;
+    let mut all = errs.into_iter();
+    match all.next() {
+        None => Ok(()),
+        Some(mut first) => {
+            first.children.extend(all);
+            Err(first)
+        }
+    }
+}
+
+fn collect(c: &mut Call<'_>, v: &Val, out: &mut Vec<CallError>) -> Result<(), CallError> {
     let k = c.kind_of(v);
     if k.is_bottom() {
-        return Err(c.as_bool(v).err().map_or_else(
+        out.push(c.as_bool(v).err().map_or_else(
             || CallError::new("invalid value"),
             |e| CallError { raw: false, ..e },
         ));
-    }
-    if k == Kind::LIST {
+    } else if k == Kind::LIST {
         for e in c.as_list(v)? {
-            check(c, &e)?;
+            collect(c, &e, out)?;
         }
     } else if k == Kind::STRUCT {
         for (_, e) in c.as_fields(v)? {
-            check(c, &e)?;
+            collect(c, &e, out)?;
         }
     }
     Ok(())
