@@ -151,6 +151,11 @@ impl Runtime {
         if let Some(d) = self.disjuncts(a) {
             return d.into_iter().any(|x| self.subsumes_at(x, b, s));
         }
+        // Go: an error is subsumed, unless it is incomplete (the value is not final).
+        let wb = self.resolved(b);
+        if let Some(e) = &self.eng.store.v(wb).err {
+            return !e.is_incomplete();
+        }
         let (ka, kb) = (self.incomplete_kind(a), self.incomplete_kind(b));
         if kb == Kind::BOTTOM {
             return true;
@@ -252,12 +257,13 @@ impl Runtime {
                         // A regular field of `x` that `y` does not have.
                         return false;
                     }
-                    let wy = self.resolved(y);
-                    if !self.eng.allows(wy, a.label) {
-                        continue;
-                    }
+                    // Go: a field `y` does not accept is bottom there, so subsumed
+                    // (`Vertex.Accept`: a closed struct accepts only what its patterns
+                    // match, an open one anything).
+                    let closed = self.closed_struct(y);
                     match self.pattern_value(y, a.label) {
                         Some(b) => b,
+                        None if closed => continue,
                         // No value: `y` allows any, which `x`'s field does not.
                         None => return false,
                     }
@@ -311,6 +317,37 @@ impl Runtime {
             return false;
         }
         true
+    }
+
+    /// Whether struct `v` is closed for fields it does not have (Go's `!IsOpenStruct()`):
+    /// by `close()` or a definition, also an enclosing one (Go's `ClosedRecursive`, which a
+    /// vertex takes from its parent, as one evaluated in place of another does), unless it
+    /// has `...`.
+    fn closed_struct(&mut self, v: VertexId) -> bool {
+        if self.is_closed(v) {
+            return true;
+        }
+        let w = self.resolved(v);
+        self.closed_recursive(w) && !self.is_explicitly_open(w)
+    }
+
+    /// Go's `Vertex.ClosedRecursive`: `v` is a definition, is closed by one (a closedness
+    /// group closing recursively), or its parent is closed recursively.
+    fn closed_recursive(&self, v: VertexId) -> bool {
+        let mut cur = Some(v);
+        while let Some(x) = cur {
+            let vx = self.eng.store.v(x);
+            if vx.label.is_def()
+                || vx.allowed().iter().any(|a| {
+                    self.eng.groups.closing(a.group)
+                        == crate::engine::closedness::Closing::Recursively
+                })
+            {
+                return true;
+            }
+            cur = vx.parent;
+        }
+        false
     }
 
     /// Whether struct `v` and everything below it is closed, as for a value reached through
