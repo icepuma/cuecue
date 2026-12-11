@@ -69,6 +69,11 @@ pub struct Context {
     /// Generated CUE files by (path, text): the source they were converted from and the
     /// map of their offsets into it.
     remaps: HashMap<(String, String), crate::interpret::Converted>,
+    /// The interpretation of converted files, by path and CUE source (for their comments).
+    pub(crate) interpreted: HashMap<(String, String), cuecue_load::Interpretation>,
+    /// Schema files read as values (no other data): the interpretation and converted CUE of
+    /// their first document, by path, for the comments `cue def` prints.
+    pub(crate) orphan_heads: HashMap<String, (cuecue_load::Interpretation, String)>,
 }
 
 impl std::fmt::Debug for Context {
@@ -134,6 +139,8 @@ impl Context {
             os_root: None,
             interpreter: None,
             remaps: HashMap::new(),
+            interpreted: HashMap::new(),
+            orphan_heads: HashMap::new(),
         }
     }
 
@@ -247,7 +254,7 @@ impl Context {
             .collect();
         if opts.list {
             // One list per placement path, in order of first appearance.
-            let mut groups: Vec<(Vec<String>, crate::data::Text)> = Vec::new();
+            let mut groups: Vec<(Vec<crate::data::Label>, crate::data::Text)> = Vec::new();
             let mut file = 0;
             for (ls, fi, t) in docs {
                 file = fi;
@@ -292,7 +299,7 @@ impl Context {
         Ok(self
             .documents(inst, opts)?
             .into_iter()
-            .map(|(ls, ..)| ls)
+            .map(|(ls, ..)| ls.map(|ls| ls.into_iter().map(|l| l.name).collect()))
             .collect())
     }
 
@@ -302,8 +309,8 @@ impl Context {
         &mut self,
         inst: &Instance,
         opts: &DataOptions,
-    ) -> Result<Vec<(Option<Vec<String>>, usize, crate::data::Text)>, Error> {
-        let mut docs: Vec<(Option<Vec<String>>, usize, crate::data::Text)> = Vec::new();
+    ) -> Result<Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)>, Error> {
+        let mut docs: Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)> = Vec::new();
         for df in &inst.data {
             let src = df.text().unwrap_or_default();
             let fi = self.add_file(self.display(&df.path), src, Vec::new());
@@ -421,7 +428,7 @@ impl Context {
         opts: &DataOptions,
         fi: usize,
         src: &str,
-    ) -> Result<Option<(Option<Vec<String>>, crate::data::Text)>, Error> {
+    ) -> Result<Option<(Option<Vec<crate::data::Label>>, crate::data::Text)>, Error> {
         if kind == cuecue_load::FileKind::Text {
             let mut t = crate::data::Text::default();
             t.map.push((0, 0));
@@ -444,6 +451,7 @@ impl Context {
         let t = crate::data::Text {
             text,
             map: vec![(0, crate::data::NOPOS)],
+            imports: Vec::new(),
         };
         if opts.path.is_empty() {
             return Ok(Some((Some(Vec::new()), t)));
@@ -511,14 +519,14 @@ impl Context {
     fn pb_placed(
         &mut self,
         instance: Value,
-        labels: &[String],
+        labels: &[crate::data::Label],
         list: bool,
         node: &mut crate::jsonpb::Node<'_, '_>,
         fi: usize,
     ) -> Result<(), Error> {
         let mut v = instance;
         for l in labels {
-            let Some(x) = crate::jsonpb::regular_field(self, v, l) else {
+            let Some(x) = crate::jsonpb::regular_field(self, v, &l.name) else {
                 return Ok(());
             };
             v = x;
@@ -536,13 +544,20 @@ impl Context {
 
     /// Evaluates `-l` label expression `l` in `scope` to labels: one for an expression, one
     /// per element of a full path (`a: "\(b)":`, identifiers taken literally).
-    pub(crate) fn label(&mut self, scope: Value, l: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn label(
+        &mut self,
+        scope: Value,
+        l: &str,
+    ) -> Result<Vec<crate::data::Label>, Error> {
         if l.trim_end().ends_with(':') {
             let mut out = Vec::new();
             for part in split_path(l) {
                 let part = part.trim();
                 if crate::data::is_ident(part) {
-                    out.push(part.to_owned());
+                    out.push(crate::data::Label {
+                        name: part.to_owned(),
+                        ident: true,
+                    });
                 } else {
                     out.extend(self.label(scope, part)?);
                 }
@@ -575,7 +590,10 @@ impl Context {
                 "expression is not a valid label: {}",
                 l.trim()
             ))),
-            Ok(cuecue_eval::Exported::String(s)) => Ok(vec![s]),
+            Ok(cuecue_eval::Exported::String(s)) => Ok(vec![crate::data::Label {
+                name: s,
+                ident: false,
+            }]),
             Ok(x) => Err(fail(x.to_json())),
             Err(e) => Err(fail(
                 e.diagnostics
@@ -611,6 +629,22 @@ impl Context {
     /// Compiles generated CUE text whose positions map back to file `real`, as its own
     /// package.
     fn compile_text(&mut self, real: usize, t: &crate::data::Text) -> Result<Value, Error> {
+        if !t.imports.is_empty() {
+            let mut all = crate::data::Text::default();
+            all.text.push_str("import (\n");
+            for i in &t.imports {
+                all.text.push_str(i);
+                all.text.push('\n');
+            }
+            all.text.push_str(")\n");
+            all.map.push((0, crate::data::NOPOS));
+            all.append(&crate::data::Text {
+                text: t.text.clone(),
+                map: t.map.clone(),
+                imports: Vec::new(),
+            });
+            return self.compile_text(real, &all);
+        }
         let fi = self.files.len();
         let f = &self.files[real];
         self.files.push(SrcFile {

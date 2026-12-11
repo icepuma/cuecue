@@ -57,7 +57,6 @@ const MOD_OUT_OF_SCOPE: &[&str] = &["registry", "upgrade"];
 const OUT_OF_SCOPE: &[&str] = &[
     "cmd",
     "trim",
-    "fix",
     "lsp",
     "exp",
     "completion",

@@ -246,6 +246,18 @@ impl Printer<'_> {
             .collect()
     }
 
+    /// A doc comment, each line followed by the indentation of the declaration it documents.
+    fn doc_lines(&mut self, doc: &str, depth: usize) {
+        for l in doc.lines() {
+            if l.is_empty() {
+                self.out.push_str("//\n");
+            } else {
+                let _ = writeln!(self.out, "// {l}");
+            }
+            self.indent(depth);
+        }
+    }
+
     fn indent(&mut self, depth: usize) {
         for _ in 0..depth {
             self.out.push('\t');
@@ -609,14 +621,7 @@ impl Printer<'_> {
                 if self.opts.docs
                     && let Some(doc) = doc
                 {
-                    for l in doc.lines() {
-                        if l.is_empty() {
-                            self.out.push_str("//\n");
-                        } else {
-                            let _ = writeln!(self.out, "// {l}");
-                        }
-                        self.indent(depth);
-                    }
+                    self.doc_lines(doc, depth);
                 }
                 self.out.push_str(label);
                 self.out.push_str(match (optional, required) {
@@ -661,8 +666,13 @@ impl Printer<'_> {
             }
             Decl::Ellipsis => self.out.push_str("..."),
             Decl::Embed(e) => self.expr(e, depth, 0),
-            Decl::Attr(a) => {
-                let _ = write!(self.out, "@{}({})", a.name, a.body);
+            Decl::Attr { attr, doc } => {
+                if self.opts.docs
+                    && let Some(doc) = doc
+                {
+                    self.doc_lines(doc, depth);
+                }
+                let _ = write!(self.out, "@{}({})", attr.name, attr.body);
             }
             Decl::Let { name, value } => {
                 let _ = write!(self.out, "let {name} = ");
@@ -1228,6 +1238,22 @@ mod tests {
             super::bytes(b"l1\n\xfe '''#", 0, "\t"),
             "##'''\n\tl1\n\t\\##xfe '''#\n\t'''##"
         );
+    }
+
+    #[test]
+    fn declaration_attributes_keep_their_doc_comment() {
+        let mut ctx = crate::Context::new();
+        let src = "x: {\n\t// doc\n\t@bar(y)\n\tz: 1\n}\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            docs: true,
+            attributes: true,
+            indent: "\t".into(),
+            ..crate::PrintOptions::default()
+        };
+        let out = ctx.print(v, &opts);
+        assert!(out.contains("\t// doc\n\t@bar(y)\n\tz: 1"), "{out}");
     }
 
     #[test]

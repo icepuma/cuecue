@@ -2,7 +2,6 @@
 //! `.jsonl`, qualified `json: f`, stdin `-`) and `-e` expressions, loaded into one
 //! [`cuecue::Context`].
 
-use std::fmt::Write as _;
 use std::io::{self, Read as _};
 
 use cuecue::{DataOptions, LoadConfig, Loader, OsFs};
@@ -153,6 +152,8 @@ pub(crate) struct LoadOpts<'a> {
     pub tags: &'a [String],
     /// `-T`
     pub tag_vars: bool,
+    /// `--language-version`: the version of input outside a module.
+    pub language_version: Option<&'a str>,
     /// `-I` and `-p`, for `.proto` files read as CUE.
     pub proto: (&'a [String], Option<&'a str>),
 }
@@ -163,63 +164,20 @@ pub(crate) struct Loaded {
     pub ctx: cuecue::Context,
     /// Per value: its label in messages (a `-e` path, or empty) and the value.
     pub values: Vec<(String, cuecue::Value)>,
-    /// Per value: the file comments and `package` clause of its instance (`cue def`), or
-    /// empty for `-e` values and files without a package.
-    pub heads: Vec<String>,
+    /// The loaded instances.
+    pub instances: Vec<cuecue::Instance>,
+    /// Per value: its instance, whose files' comments and package clause `cue def` prints
+    /// ([`cuecue::Context::file_text`]); `None` for `-e` values.
+    pub heads: Vec<Option<usize>>,
     /// Per value: the instance value it was evaluated in, where its references resolve.
     pub roots: Vec<cuecue::Value>,
     /// Per value: the `-l` labels it is placed under ([`cuecue::Selected::placement`]).
     pub places: Vec<Vec<String>>,
+    /// Per value: which of its `-l` labels are identifiers ([`cuecue::Selected::placement_ident`]).
+    pub place_idents: Vec<Vec<bool>>,
     /// Per value: its instance's ID (Go's `build.Instance.ID()`) when there are several
     /// instances, else empty; `cue eval` heads its errors with it.
     pub ids: Vec<String>,
-}
-
-/// The comments before the package clauses of `inst`'s files and the clause itself, as
-/// `cue def` prints them: other comment groups first, then the clause's doc comments
-/// joined with `//`.
-fn head(inst: &cuecue::Instance) -> String {
-    // With data files merged in, `cue def` prints no clause.
-    if inst.package.is_empty() || inst.package == "_" || !inst.data.is_empty() {
-        return String::new();
-    }
-    let (mut groups, mut docs) = (Vec::new(), Vec::new());
-    for f in &inst.files {
-        if f.package.is_none() {
-            continue;
-        }
-        let mut gs: Vec<String> = vec![String::new()];
-        for line in f.src.lines() {
-            let t = line.trim();
-            if t.starts_with("package ") || t == "package" {
-                break;
-            }
-            if t.is_empty() {
-                gs.push(String::new());
-            } else if t.starts_with("//") {
-                if let Some(g) = gs.last_mut() {
-                    g.push_str(t);
-                    g.push('\n');
-                }
-            } else {
-                // A file attribute or other text: no package doc.
-                gs.push(String::new());
-            }
-        }
-        gs.retain(|g| !g.is_empty());
-        if let Some(d) = gs.pop() {
-            docs.push(d);
-        }
-        groups.extend(gs);
-    }
-    let mut out = String::new();
-    for g in groups {
-        out.push_str(&g);
-        out.push('\n');
-    }
-    out.push_str(&docs.join("//\n"));
-    let _ = write!(out, "package {}\n\n", inst.package);
-    out
 }
 
 /// Fails like `cue` for file arguments that do not exist.
@@ -399,6 +357,10 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     cfg.tags = opts.tags.to_vec();
     cfg.proto_paths = opts.proto.0.to_vec();
     cfg.proto_package = opts.proto.1.map(str::to_owned);
+    if let Some(v) = opts.language_version.filter(|v| !v.is_empty()) {
+        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
+        cfg.language_version = Some(v.to_owned());
+    }
     cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
@@ -417,14 +379,17 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     let mut l = Loaded {
         ctx,
         values: Vec::new(),
+        instances: Vec::new(),
         heads: Vec::new(),
         roots: Vec::new(),
         places: Vec::new(),
+        place_idents: Vec::new(),
         ids: Vec::new(),
     };
     let several = built.instances.len() > 1;
     for s in built.values {
         l.places.push(s.placement);
+        l.place_idents.push(s.placement_ident);
         l.roots.push(s.root);
         l.ids.push(if several {
             built.instances[s.instance].id.clone()
@@ -432,13 +397,11 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
             String::new()
         });
         // `-e` values have no package head.
-        l.heads.push(if opts.build.exprs.is_empty() {
-            head(&built.instances[s.instance])
-        } else {
-            String::new()
-        });
+        l.heads
+            .push(opts.build.exprs.is_empty().then_some(s.instance));
         l.values.push((s.label, s.value));
     }
+    l.instances = built.instances;
     Ok(l)
 }
 

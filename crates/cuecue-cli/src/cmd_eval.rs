@@ -49,6 +49,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
         proto: (&a.proto_path, a.package.as_deref()),
+        language_version: a.language_version.as_deref(),
     }
 }
 
@@ -67,7 +68,7 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     sink.check_form("export")?;
     sink.package.clone_from(&a.package);
     let env = Env::new()?;
-    let mut l = load(&env, a, &opts(a))?;
+    let mut l = input::load(&env, &a.args, &opts(a))?;
     let mut docs = Vec::new();
     for (i, (label, v)) in l.values.clone().into_iter().enumerate() {
         let mut e = l.ctx.export(v)?;
@@ -93,7 +94,12 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         popts.compact = sink.compact;
         let mut texts: Vec<String> = Vec::new();
         for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
-            texts.push(place_text(l.ctx.print(v, &popts), &l.places[i], "\t"));
+            texts.push(place_text(
+                l.ctx.print(v, &popts),
+                &l.places[i],
+                &l.place_idents[i],
+                "\t",
+            ));
         }
         return sink.write(&sink.cue(&texts));
     }
@@ -153,7 +159,7 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     let mut o = opts(a);
     // Every data document is validated on its own; errors of all of them are reported.
     o.build.split |= data;
-    let mut l = load(&env, a, &o)?;
+    let mut l = input::load(&env, &a.args, &o)?;
     let concrete = if data {
         Some(a.concrete.unwrap_or(true))
     } else {
@@ -219,13 +225,9 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.errors = ignore;
     popts.compact = sink.compact;
     let env = Env::new()?;
-    let mut l = load(&env, a, &opts(a))?;
+    let mut l = input::load(&env, &a.args, &opts(a))?;
     let n = a.expression.len();
     let mut out = String::new();
-    // Converted schemas are their own package, named by -p.
-    if let (Some(p), true) = (&a.package, l.heads.iter().any(|h| h == SCHEMA)) {
-        let _ = write!(out, "package {p}\n\n");
-    }
     // Like Go's runEval, an invalid value is reported (under a `// expr` header when there
     // are several expressions) and the others are still printed; the command then fails
     // without writing an output file.
@@ -249,7 +251,14 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
         } else if i > 0 && (n == 0 || i % n == 0) {
             out.push_str("// ---\n");
         }
-        out.push_str(&place_text(l.ctx.print(v, &popts), &l.places[i], "    "));
+        // The encoder gives the file `-p`'s package clause.
+        let body = place_text(
+            l.ctx.print(v, &popts),
+            &l.places[i],
+            &l.place_idents[i],
+            "    ",
+        );
+        out.push_str(&l.ctx.file_text(None, a.package.as_deref(), &body));
     }
     if failed {
         if sink.file.is_none() {
@@ -286,78 +295,25 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         popts.schema = false;
         popts.definitions = false;
     }
-    if let Some(schemas) = crate::cmd_import::schema_inputs(a)? {
-        return def_schemas(a, &sink, &popts, &schemas);
-    }
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let mut texts = Vec::new();
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
-        // `-p` names the package; else each instance keeps its own clause and file comments.
-        let head = match &a.package {
-            Some(p) => format!("package {p}\n\n"),
-            // A value placed with -l is no longer the package.
-            None if !l.places[i].is_empty() => String::new(),
-            None => l.heads[i].clone(),
-        };
-        texts.push(head + &place_text(l.ctx.print(v, &popts), &l.places[i], "\t"));
+        // An instance keeps its package clause and file comments; a value placed with -l is
+        // no longer the package. `-p` names a package that has no clause.
+        let inst = l.heads[i]
+            .filter(|_| l.places[i].is_empty())
+            .map(|k| &l.instances[k]);
+        let body = place_text(
+            l.ctx.print(v, &popts),
+            &l.places[i],
+            &l.place_idents[i],
+            "\t",
+        );
+        texts.push(l.ctx.file_text(inst, a.package.as_deref(), &body));
     }
     sink.write(&sink.cue(&texts))
-}
-
-/// `def` of JSON Schema and `OpenAPI` inputs: the converted files unified, under their
-/// comments and package clause.
-fn def_schemas(
-    a: &EvalArgs,
-    sink: &Sink,
-    popts: &cuecue::PrintOptions,
-    schemas: &[crate::cmd_import::SchemaInput],
-) -> Result<()> {
-    let env = Env::new()?;
-    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
-    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
-    let (mut docs, mut package, mut vs) = (Vec::new(), None, Vec::new());
-    let mut openapi = false;
-    for s in schemas {
-        // The leading comments and package clause are printed here.
-        let mut doc = String::new();
-        for line in s.text.lines() {
-            if line.starts_with("//") {
-                doc.push_str(line);
-                doc.push('\n');
-            } else if let Some(p) = line.strip_prefix("package ") {
-                package = Some(p.to_owned());
-            } else if !line.is_empty() {
-                break;
-            }
-        }
-        if !doc.is_empty() {
-            docs.push(doc);
-        }
-        openapi |= s.openapi;
-        vs.push(ctx.compile_source_mapped(&s.display, &s.text, &s.src, &s.map)?);
-    }
-    let v = ctx.unify(&vs);
-    ctx.validate(v, false)?;
-    let package = a.package.clone().or(package);
-    // A JSON Schema title is a file comment; an `OpenAPI` one is the package's doc comment,
-    // gone without a package.
-    let mut head = if openapi && package.is_none() {
-        String::new()
-    } else {
-        docs.join("//\n")
-    };
-    let body = ctx.print(v, popts);
-    // Before a package clause or imports the comment stands alone; else it documents the
-    // first field.
-    if !head.is_empty() && !openapi && (package.is_some() || body.starts_with("import")) {
-        head.push('\n');
-    }
-    if let Some(p) = package {
-        let _ = write!(head, "package {p}\n\n");
-    }
-    sink.write(&sink.cue(&[head + &body]))
 }
 
 /// `def --out jsonschema|openapi[+json|yaml|cue]` or `-o openapi[+…]:file`: the schema kind,
@@ -435,49 +391,20 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     sink.write(&sink.encode(&[(String::new(), exported)])?)
 }
 
-/// The `heads` marker of values converted from JSON Schema or `OpenAPI` inputs.
-const SCHEMA: &str = "\0schema";
-
-/// Loads the arguments: JSON Schema and `OpenAPI` inputs converted and unified, else
-/// [`input::load`].
-fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> {
-    let (schemas, rest) = crate::cmd_import::split_schemas(a)?;
-    if schemas.is_empty() || rest {
-        // With other inputs, the library reads the schema files into their instance.
-        return input::load(env, &a.args, lopts);
-    }
-    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
-    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
-    let mut vs = Vec::new();
-    for s in &schemas {
-        vs.push(ctx.compile_source_mapped(&s.display, &s.text, &s.src, &s.map)?);
-    }
-    let v = ctx.unify(&vs);
-    let mut l = input::Loaded {
-        ctx,
-        values: Vec::new(),
-        heads: Vec::new(),
-        roots: Vec::new(),
-        places: Vec::new(),
-        ids: Vec::new(),
-    };
-    l.values = l.ctx.expressions(v, &a.expression)?;
-    l.heads = vec![SCHEMA.to_owned(); l.values.len()];
-    l.roots = vec![v; l.values.len()];
-    l.places = vec![Vec::new(); l.values.len()];
-    l.ids = vec![String::new(); l.values.len()];
-    Ok(l)
-}
-
 /// Printed CUE `text` placed under `labels`; a single field folds into the path
 /// (`a: b: {...}`). `indent` is the printer's indent unit.
-fn place_text(text: String, labels: &[String], indent: &str) -> String {
+fn place_text(text: String, labels: &[String], idents: &[bool], indent: &str) -> String {
     if labels.is_empty() {
         return text;
     }
     let mut t = String::new();
-    for p in labels {
-        t.push_str(&crate::cuetext::label(p));
+    for (p, &ident) in labels.iter().zip(idents) {
+        // An identifier label (`-l '#A:'`) is written as is.
+        if ident {
+            t.push_str(p);
+        } else {
+            t.push_str(&crate::cuetext::label(p));
+        }
         t.push_str(": ");
     }
     let parsed = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(0));

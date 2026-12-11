@@ -176,64 +176,6 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     output::stdout(&stdout)
 }
 
-/// A JSON Schema or `OpenAPI` input of `def`/`eval`, converted to CUE.
-pub(crate) struct SchemaInput {
-    pub display: String,
-    /// The converted file.
-    pub text: String,
-    /// Offsets in `text` paired with offsets in `src`, for positions.
-    pub map: Vec<(u32, u32)>,
-    /// The schema source.
-    pub src: String,
-    /// `OpenAPI` (whose title is the package doc comment) rather than JSON Schema (whose
-    /// title is a file comment).
-    pub openapi: bool,
-}
-
-/// The schema inputs among `def`/`eval` arguments when all of them are: `jsonschema:`/
-/// `openapi:` files, or data files that `cue` detects as schemas. `None` otherwise.
-pub(crate) fn schema_inputs(a: &EvalArgs) -> Result<Option<Vec<SchemaInput>>> {
-    let (schemas, rest) = split_schemas(a)?;
-    Ok((!rest && !schemas.is_empty()).then_some(schemas))
-}
-
-/// Splits the arguments into schema inputs (converted to CUE) and whether there are others:
-/// files read with the `jsonschema`/`openapi` interpretation, and JSON/YAML files with a JSON
-/// Schema `$schema` or an `OpenAPI` version, as `cue` interprets them. A file of several
-/// documents is left to the library, which reads each document as Go does.
-pub(crate) fn split_schemas(a: &EvalArgs) -> Result<(Vec<SchemaInput>, bool)> {
-    let schema_q = |x: &str| x.contains("jsonschema") || x.contains("openapi");
-    let candidate = |x: &str| [".json", ".yaml", ".yml"].iter().any(|e| x.ends_with(e));
-    if !a.args.iter().any(|x| schema_q(x) || candidate(x)) {
-        return Ok((Vec::new(), !a.args.is_empty()));
-    }
-    let env = Env::new()?;
-    let mut opts = cuecue::DataOptions::default();
-    opts.path.clone_from(&a.path);
-    opts.with_context = EvalArgs::on(a.with_context);
-    let lang = language_version(&env, a.language_version.as_deref());
-    let inp = input::classify(&env, &a.args)?;
-    let mut rest = inp.cue;
-    let mut schemas = Vec::new();
-    for d in &inp.data {
-        let data = d.decode()?;
-        let interp = d.interp().or_else(|| detect(&data));
-        let (Some(interp), 1) = (interp, data.documents().len()) else {
-            rest = true;
-            continue;
-        };
-        let (text, map) = schema(&env, a, &opts, d, &data, interp, &lang)?;
-        schemas.push(SchemaInput {
-            display: d.display.clone(),
-            text,
-            map,
-            src: d.src().to_owned(),
-            openapi: interp == Interpretation::OpenApi,
-        });
-    }
-    Ok((schemas, rest))
-}
-
 /// Writes an imported file: to stdout (collected in `stdout`) or next to the input.
 fn out(a: &EvalArgs, d: &DataFile, text: &str, stdout: &mut String) -> Result<()> {
     let path = match a.outfile.as_deref() {

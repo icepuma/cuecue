@@ -42,6 +42,7 @@ phase 2; the data layout is already in place.
 | `cuecue-eval` | value model, compiler AST→IR, evaluator (unification, disjunction, defaults, closedness, comprehensions, cycles), builtin stdlib. Pure: no I/O. |
 | `cuecue-load` | file/module/package loading (`cue.mod`, imports, build tags) behind a filesystem trait. |
 | `cuecue-registry` | OCI module registry client implementing `ModuleResolver` (network I/O lives only here). |
+| `cuecue-tools` | source rewrites on `cuecue-format`'s tree: ports of Go's `cue/ast/astutil` (resolve, apply, sanitize) and `tools/fix`. Not published. |
 | `cuecue` | public embedding API: load, lookup, decode, export JSON/YAML, errors with positions. |
 | `cuecue-cli` | `cuecue eval/export/vet` binary, used for differential testing against `cue`. |
 | `cuecue-bench` | benchmarks over `tests/bench` (divan wall clock and allocations, gungraun instruction counts). Not published. |

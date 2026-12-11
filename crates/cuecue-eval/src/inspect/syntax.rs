@@ -110,8 +110,11 @@ pub enum Decl {
         name: String,
         value: Expr,
     },
-    /// A declaration attribute: `@name(body)`.
-    Attr(Attr),
+    /// A declaration attribute `@name(body)`, with the doc comment written before it.
+    Attr {
+        attr: Attr,
+        doc: Option<String>,
+    },
     /// A blank line before the next declaration, kept from the source like Go does: before
     /// a commented field or a comprehension written after one.
     Blank,
@@ -204,7 +207,7 @@ impl Decl {
                 }
                 body.walk(f);
             }
-            Decl::Ellipsis | Decl::Attr(_) | Decl::Blank => {}
+            Decl::Ellipsis | Decl::Attr { .. } | Decl::Blank => {}
         }
     }
 }
@@ -327,8 +330,8 @@ struct Merge {
     structs: usize,
     /// `let` declarations of the merged literals, in order.
     lets: Vec<(LetId, EnvId)>,
-    /// Declaration attributes of the merged literals, in order.
-    attrs: Vec<Attr>,
+    /// Declaration attributes of the merged literals with their doc comments, in order.
+    attrs: Vec<(Attr, Option<String>)>,
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -962,7 +965,7 @@ impl Syn<'_> {
         }
         let mut decls: Vec<Decl> = std::mem::take(&mut m.attrs)
             .into_iter()
-            .map(Decl::Attr)
+            .map(|(attr, doc)| Decl::Attr { attr, doc })
             .collect();
         for (id, env) in std::mem::take(&mut m.lets) {
             decls.push(self.let_decl(id, env, depth));
@@ -1060,12 +1063,20 @@ impl Syn<'_> {
                     return;
                 }
                 m.structs += 1;
-                for (_, n, b) in self.rt.eng.prog.struct_attrs(sid) {
-                    if shown(n) && !m.attrs.iter().any(|a| *a.name == **n && *a.body == **b) {
-                        m.attrs.push(Attr {
+                let prog = &self.rt.eng.prog;
+                for (i, (_, n, b)) in prog.struct_attrs(sid).iter().enumerate() {
+                    if shown(n)
+                        && !m
+                            .attrs
+                            .iter()
+                            .any(|(a, _)| *a.name == **n && *a.body == **b)
+                    {
+                        let attr = Attr {
                             name: n.to_string(),
                             body: b.to_string(),
-                        });
+                        };
+                        let doc = prog.struct_attr_doc(sid, i).map(ToString::to_string);
+                        m.attrs.push((attr, doc));
                     }
                 }
                 let f = self.frame(env, src);
@@ -1343,15 +1354,20 @@ impl Syn<'_> {
             Ir::Struct(sid) => {
                 let lit = self.rt.eng.prog.strukt(sid).clone();
                 let lets = self.rt.eng.prog.struct_lets(sid).to_vec();
-                let mut attrs = self.rt.eng.prog.struct_attrs(sid).to_vec();
-                attrs.retain(|a| shown(&a.1));
-                let f = self.frame(env, None);
-                let attr = |(_, n, b): &crate::ir::DeclAttr| {
-                    Decl::Attr(Attr {
-                        name: n.to_string(),
-                        body: b.to_string(),
+                let prog = &self.rt.eng.prog;
+                let attrs: Vec<(u32, Decl)> = (prog.struct_attrs(sid).iter().enumerate())
+                    .filter(|(_, a)| shown(&a.1))
+                    .map(|(i, (at, n, b))| {
+                        let attr = Attr {
+                            name: n.to_string(),
+                            body: b.to_string(),
+                        };
+                        let doc = prog.struct_attr_doc(sid, i).map(ToString::to_string);
+                        (*at, Decl::Attr { attr, doc })
                     })
-                };
+                    .collect();
+                let f = self.frame(env, None);
+                let attr = |(_, d): &(u32, Decl)| d.clone();
                 let sections = self.rt.eng.prog.struct_sections(sid).to_vec();
                 let mut out = Vec::with_capacity(lit.decls.len() + lets.len());
                 let mut tail = Vec::new();
