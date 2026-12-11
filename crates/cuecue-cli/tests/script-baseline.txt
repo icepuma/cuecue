@@ -416,6 +416,7 @@ stdin_read_once
 symlink
 test_files
 toolonly
+trim
 trim_force
 trim_package
 trim_stdin

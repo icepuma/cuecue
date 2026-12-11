@@ -34,4 +34,4 @@ pub use cuecue_load::{
 pub use error::{Diagnostic, Error};
 pub use inspect::{ConjunctInfo, Disjunction, Field, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};
-pub use print::PrintOptions;
+pub use print::{DefOutput, PrintOptions};

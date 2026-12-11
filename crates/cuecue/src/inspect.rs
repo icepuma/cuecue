@@ -264,6 +264,17 @@ impl Context {
         self.rt.def_file_for(v.0, inline_imports, postfix_aliases)
     }
 
+    /// [`Context::def_file_for`] with what its references point at (see
+    /// [`cuecue_eval::Runtime::def_file_links`]).
+    pub fn def_file_links(
+        &mut self,
+        v: Value,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, cuecue_eval::LinkTarget)>) {
+        self.rt.def_file_links(v.0, inline_imports, postfix_aliases)
+    }
+
     /// [`Context::def_syntax`] for a target language version (see
     /// [`Context::def_file_for`]).
     pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
@@ -1032,5 +1043,59 @@ mod syntax_tests {
         assert!(ctx.is_closed_recursively(d));
         assert!(ctx.is_closed(e));
         assert!(!ctx.is_closed_recursively(e));
+    }
+
+    #[test]
+    fn def_links_references_as_go_exporter() {
+        // As Go's `linkIdentifier`/`linkField`: a reference points at the value of the
+        // field of the arc it resolves to, shared ones followed (`d` is `a.b`'s `1`); a
+        // reference to an aliased field at the field; a value alias at nothing; a
+        // predeclared type at `PREDECLARED`.
+        let src = "@version(v0.17.0)\n\na: {b: 1, c: b}\nd: a.c\ne: {f: d, g: a}\n\
+                   x: int\nF=y: {p: 1}\nz: F.p\nv: X={q: 1, r: X.q}\n";
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            indent: "\t".into(),
+            language_version: Some("v0.17.0".into()),
+            ..Default::default()
+        };
+        let out = ctx.print_linked(root, &opts);
+        let (mut t, r, links) = out.tree().unwrap();
+        let fo = cuecue_format::FormatOptions::default();
+        let text = cuecue_format::print(&mut t, r, &fo);
+        assert_eq!(text, ctx.print(root, &opts), "the tree prints as the text");
+        let got: Vec<String> = links
+            .iter()
+            .map(|&(i, n)| {
+                let name = match t.node(i) {
+                    cuecue_format::Node::Ident { name, .. } => t.text(*name).to_owned(),
+                    _ => String::new(),
+                };
+                let to = if n == crate::DefOutput::PREDECLARED {
+                    "predeclared".to_owned()
+                } else {
+                    match t.node(n) {
+                        cuecue_format::Node::BasicLit { .. } => "lit".into(),
+                        cuecue_format::Node::Struct { .. } => "struct".into(),
+                        cuecue_format::Node::Field(_) => "field".into(),
+                        n => format!("{n:?}"),
+                    }
+                };
+                format!("{name}->{to}")
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "b->lit",
+                "a->struct",
+                "d->lit",
+                "a->struct",
+                "int->predeclared",
+                "F->field"
+            ]
+        );
     }
 }
