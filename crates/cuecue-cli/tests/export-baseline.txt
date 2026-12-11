@@ -1213,6 +1213,7 @@ cue/export/010 msg
 cue/export/011
 cue/export/011 yaml
 cue/export/012
+cue/export/012 msg
 cue/export/013
 cue/export/013 msg
 cue/export/014
@@ -1292,6 +1293,7 @@ cue/fulleval/018_recursive_evaluation_within_list msg
 cue/fulleval/020_complex_interaction_of_groundness
 cue/fulleval/020_complex_interaction_of_groundness msg
 cue/fulleval/021_complex_groundness_2
+cue/fulleval/021_complex_groundness_2 msg
 cue/fulleval/022_references_from_template_to_concrete
 cue/fulleval/022_references_from_template_to_concrete yaml
 cue/fulleval/024_Issue_#23
