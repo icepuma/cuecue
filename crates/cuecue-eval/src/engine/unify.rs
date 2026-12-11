@@ -62,6 +62,9 @@ pub(crate) struct NodeCtx {
     cyclic: bool,
     /// Some conjunct did not come through such a cyclic reference.
     noncyclic: bool,
+    /// Own fields (or fields below them) embedded here (`t: {c, c: c: g: 1}`) with how many of their conjuncts were
+    /// unified; what the embedding adds to them is embedded too (`reembed`).
+    pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
 }
 
 impl Engine {
@@ -109,12 +112,14 @@ impl Engine {
             occurrences: Vec::new(),
             cyclic: false,
             noncyclic: false,
+            embeds: Vec::new(),
         };
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
             self.add_conjunct(&mut ctx, c);
         }
         self.settle(&mut ctx);
+        self.reembed(&mut ctx);
         if ctx.cyclic && !ctx.noncyclic {
             let pos = self.conjunct_positions(v);
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
@@ -148,7 +153,7 @@ impl Engine {
     }
 
     /// Retries pending work and runs comprehensions until nothing changes.
-    fn settle(&mut self, ctx: &mut NodeCtx) {
+    pub(crate) fn settle(&mut self, ctx: &mut NodeCtx) {
         for _ in 0..10_000 {
             let before = ctx.progress;
             let pending = std::mem::take(&mut ctx.pending);
@@ -430,7 +435,7 @@ impl Engine {
     /// definition. Go keeps it only where `w` is part of a definition, directly or through
     /// structure sharing (`a: #A` makes `a.b` the definition's `b`); selecting into a value
     /// that only unifies a definition with more (`p: #P, p: {...}`) gives an open value.
-    fn keeps_closedness(&self, w: VertexId) -> bool {
+    pub(crate) fn keeps_closedness(&self, w: VertexId) -> bool {
         let mut cur = Some(w);
         while let Some(u) = cur {
             let x = self.store.v(u);
@@ -456,7 +461,7 @@ impl Engine {
     }
 
     /// `c` without the group it inherited from an enclosing definition, unless `keep`.
-    fn drop_inherited(&self, mut c: Conjunct, keep: bool) -> Conjunct {
+    pub(crate) fn drop_inherited(&self, mut c: Conjunct, keep: bool) -> Conjunct {
         if !keep && self.groups.is_inherited(c.close.group) {
             c.close.group = GroupId::NONE;
         }
@@ -537,6 +542,7 @@ impl Engine {
             return;
         }
         self.copying.push(w);
+        let copied = conjuncts.len();
         let keep = self.keeps_closedness(w);
         for c in conjuncts {
             let c = self.drop_inherited(c, keep);
@@ -551,6 +557,9 @@ impl Engine {
             );
         }
         self.copying.pop();
+        if let Some(path) = self.path_below(ctx.v, w) {
+            ctx.embeds.push((path, copied, close));
+        }
         // ponytail: only for optional fields, where Go stops expanding a cycle; elsewhere
         // `followed_above` also flags references from an embedding parent (root5).
         if cyclic && self.store.v(ctx.v).arc_type == crate::ir::ArcType::Optional {
@@ -660,7 +669,8 @@ impl Engine {
             if wx.list_open {
                 self.store.vm(v).list_open = true;
             } else {
-                self.set_list_len(v, u32::try_from(n).unwrap_or(u32::MAX), false);
+                let p = lit.map_or(Pos::NONE, |e| self.prog.pos(e));
+                self.set_list_len(v, u32::try_from(n).unwrap_or(u32::MAX), p, true);
             }
         }
         for a in wx.arcs {

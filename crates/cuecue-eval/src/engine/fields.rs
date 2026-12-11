@@ -413,6 +413,83 @@ impl Engine {
 }
 
 impl Engine {
+    /// Embeds again what embedding an own field added to it (`t: {c, c: c: g: 1}` gives `t.c`
+    /// a `g`, which `t` embeds too), until nothing changes.
+    pub(crate) fn reembed(&mut self, ctx: &mut NodeCtx) {
+        // ponytail: bounded rounds; each round only adds conjuncts that appeared since.
+        for _ in 0..16 {
+            let mut changed = false;
+            for k in 0..ctx.embeds.len() {
+                let (path, n, close) = ctx.embeds[k].clone();
+                // The embedding may have reset vertices on the way: look the field up again.
+                let mut expanded = Vec::new();
+                let Some(w) = self.field_at(ctx.v, &path, &mut expanded) else {
+                    continue;
+                };
+                let all = self.store.v(w).conjuncts.clone();
+                if all.len() <= n {
+                    // Expanded only to look: leave them to be evaluated in their own turn.
+                    for e in expanded {
+                        self.reset(e);
+                    }
+                    continue;
+                }
+                ctx.embeds[k].1 = all.len();
+                changed = true;
+                let keep = self.keeps_closedness(w);
+                for c in all.into_iter().skip(n) {
+                    let c = self.drop_inherited(c, keep);
+                    let close = self.combine_ctx(c.close, close);
+                    self.add_conjunct(ctx, Conjunct { close, ..c });
+                }
+            }
+            if !changed {
+                return;
+            }
+            self.settle(ctx);
+        }
+    }
+
+    /// The field at `path` below `v`. An unprocessed vertex on the way is expanded (and
+    /// recorded in `expanded`) only when the arc is missing because the embedding reset it.
+    fn field_at(
+        &mut self,
+        v: VertexId,
+        path: &[crate::label::Label],
+        expanded: &mut Vec<VertexId>,
+    ) -> Option<VertexId> {
+        let mut w = v;
+        for &l in path {
+            w = self.store.deref(w);
+            w = match self.store.arc(w, l) {
+                Some(a) => a,
+                None if w != v && self.store.v(w).status == crate::store::Status::Unprocessed => {
+                    expanded.push(w);
+                    self.expand(w);
+                    self.store.arc(self.store.deref(w), l)?
+                }
+                None => return None,
+            };
+        }
+        Some(w)
+    }
+
+    /// The labels from `v` down to its descendant `w`, if `w` is one.
+    pub(crate) fn path_below(&self, v: VertexId, w: VertexId) -> Option<Vec<crate::label::Label>> {
+        let mut path = Vec::new();
+        let mut cur = w;
+        while cur != v {
+            let x = self.store.v(cur);
+            if x.is_disjunct {
+                return None;
+            }
+            path.push(x.label);
+            cur = x.parent?;
+        }
+        path.reverse();
+        (!path.is_empty()).then_some(path)
+    }
+
     /// Whether embedded `x` is a field of the struct it is in (`#a` or `[#a][0]` next to
     /// `#a: _`), whose other conjuncts may still come.
     fn reads_own_field(&self, x: ExprId, up: u32) -> bool {

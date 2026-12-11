@@ -128,11 +128,10 @@ impl Engine {
 
 impl Exporter<'_> {
     fn err(&mut self, path: &[Label], err: Arc<Bottom>) {
-        if self
-            .errs
-            .iter()
-            .any(|e| e.path == path && e.err.msg == err.msg)
-        {
+        let path = err.path.as_deref().filter(|p| p.is_empty()).unwrap_or(path);
+        if self.errs.iter().any(|e| {
+            e.path == path && e.err.msg == err.msg && (!path.is_empty() || e.err.pos == err.pos)
+        }) {
             return;
         }
         self.errs.push(ExportError {

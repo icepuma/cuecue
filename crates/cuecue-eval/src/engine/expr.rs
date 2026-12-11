@@ -21,11 +21,16 @@ impl Engine {
         let v = match self.prog.ir(e) {
             Ir::Top => Value::Top,
             Ir::Bottom(msg) => {
-                let msg = msg
-                    .as_deref()
-                    .unwrap_or("explicit error (_|_ literal) in source")
-                    .to_owned();
-                Value::bottom(Bottom::new(crate::error::ErrCode::User, msg))
+                let mut b = Bottom::new(
+                    crate::error::ErrCode::User,
+                    msg.as_deref()
+                        .unwrap_or("explicit error (_|_ literal) in source"),
+                );
+                // Go reports a `_|_` literal without a path.
+                if msg.is_none() {
+                    b.path = Some(Vec::new());
+                }
+                Value::bottom(b)
             }
             Ir::Null => Value::Null,
             Ir::Bool(b) => Value::Bool(*b),

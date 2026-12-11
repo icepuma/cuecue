@@ -35,8 +35,10 @@ impl Engine {
             }
         }
         let xv = self.eval_expr(x, env);
-        // Short-circuit logical operators.
-        if matches!(op, BinOp::And | BinOp::Or) {
+        // Short-circuit logical operators (`@experiment(shortcircuit)`).
+        if matches!(op, BinOp::And | BinOp::Or)
+            && self.prog.short_circuit.contains(&self.prog.pos(x).file)
+        {
             let xc = self.concrete(&xv);
             match (&xc, op) {
                 (Value::Bool(false), BinOp::And) => return Value::Bool(false),

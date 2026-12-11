@@ -188,6 +188,15 @@ impl<'a> Compiler<'a> {
                 self.add_import(&mut frame, spec);
             }
             self.frames.push(frame);
+            let sc = f.ast[f.ast.file.attrs].iter().any(|a| {
+                a.name(self.src) == "experiment"
+                    && a.body(self.src)
+                        .split(',')
+                        .any(|e| e.trim() == "shortcircuit")
+            });
+            if sc {
+                self.prog.short_circuit.push(f.file);
+            }
             let decls = f.ast.file.decls;
             let span = Span::new(0, 0);
             let e = self.struct_lit(decls, false, span, true);

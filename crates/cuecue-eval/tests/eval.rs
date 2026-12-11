@@ -537,3 +537,15 @@ fn schema_validator_embedded_in_the_value_it_validates() {
         "0 matched, expected 1",
     );
 }
+
+#[test]
+fn embedded_own_field_embeds_what_the_embedding_adds() {
+    ok(
+        "t: {\n\tc\n\tc: c: g: 1\n}",
+        r#"{"t":{"c":{"g":1,"c":{"g":1}},"g":1}}"#,
+    );
+    ok(
+        "t: {\n\tc.d\n\te: f: 1\n\tc: d: c: d: e: g: 1\n}",
+        r#"{"t":{"e":{"g":1,"f":1},"c":{"d":{"e":{"g":1},"c":{"d":{"e":{"g":1}}}}}}}"#,
+    );
+}

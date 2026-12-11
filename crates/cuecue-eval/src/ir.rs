@@ -325,6 +325,9 @@ pub(crate) struct Program {
     /// Label positions of fields, by the field's value expression, and of selectors
     /// (`x.sel`), by the selected expression `x` (Go reports errors there).
     pub(crate) label_pos: crate::hash::FxMap<ExprId, Pos>,
+    /// Files with `@experiment(shortcircuit)`: there `&&` and `||` skip the right operand
+    /// once the left decides; elsewhere both operands are evaluated.
+    pub(crate) short_circuit: Vec<u32>,
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,

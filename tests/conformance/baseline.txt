@@ -578,6 +578,7 @@ cue/eval/resolve_env
 cue/eval/selectors
 cue/eval/sharing
 cue/eval/shortcircuit
+cue/eval/shortcircuit_noexp
 cue/eval/structs
 cue/eval/unify
 cue/eval/v0.7
