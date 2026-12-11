@@ -225,3 +225,56 @@ impl Validator<'_> {
         b
     }
 }
+
+impl Engine {
+    /// Go's `IsFinal`: whether `v` can no longer become more specific, considering regular
+    /// fields only.
+    pub(crate) fn is_final(&mut self, v: &Value) -> bool {
+        self.is_final_closed(v, false)
+    }
+
+    fn is_final_closed(&mut self, v: &Value, closed: bool) -> bool {
+        match v {
+            Value::Vertex(w) => {
+                self.finalize(*w);
+                let w = self.store.deref(*w);
+                let x = self.store.v(w);
+                let allowed = x.allowed();
+                let closed = closed || (!allowed.is_empty() && allowed.iter().all(|g| !g.open));
+                if let Some(e) = &x.err {
+                    // Incomplete errors could be resolved by making a struct more specific.
+                    return e.code != ErrCode::Incomplete && e.code != ErrCode::Cycle;
+                }
+                if x.is_disjunction {
+                    return false;
+                }
+                if !(x.is_struct || x.is_list) {
+                    let val = self.value_of(w);
+                    return match val {
+                        Value::Vertex(y) if y == w => false,
+                        val => self.is_final_closed(&val, closed),
+                    };
+                }
+                // If it is not closed, it can still become more specific.
+                if !closed {
+                    return false;
+                }
+                for a in x.arcs.clone() {
+                    let ax = self.store.v(a);
+                    if !ax.label.is_data() {
+                        continue;
+                    }
+                    if ax.arc_type != ArcType::Member && ax.err.is_none() {
+                        return false;
+                    }
+                    if !self.is_final_closed(&Value::Vertex(a), false) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Value::Bottom(b) => b.code != ErrCode::Incomplete && b.code != ErrCode::Cycle,
+            v => v.is_concrete_scalar(),
+        }
+    }
+}
