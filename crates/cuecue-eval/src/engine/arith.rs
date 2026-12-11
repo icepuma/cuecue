@@ -36,6 +36,8 @@ impl Engine {
             if let Some(o) = other {
                 let v = self.eval_expr(o, env);
                 let err = match &v {
+                    // Go's `validate`: a cycle is passed on, not tested.
+                    Value::Bottom(b) if b.code == crate::error::ErrCode::Cycle => return v,
                     Value::Bottom(_) => true,
                     Value::Vertex(w) => {
                         self.expand(*w);

@@ -50,6 +50,13 @@ fn fails(src: &str, want: &str) {
 }
 
 #[test]
+fn mutually_waiting_comprehensions_are_a_cycle() {
+    // Go's unblockTasks: the first one tried meets a field the other may still add.
+    let src = "t: {\n\tif t.b == _|_ {a: 1}\n\tif t.a == _|_ {b: 1}\n}\n";
+    fails(src, "t: cyclic reference to field b");
+}
+
+#[test]
 fn scalars_and_structs() {
     ok(
         "a: 1\nb: \"x\"\nc: true\nd: null",
