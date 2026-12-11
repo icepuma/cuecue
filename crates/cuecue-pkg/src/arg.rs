@@ -116,9 +116,12 @@ fn check_elem(
         return Err(e);
     }
     let text = c.format(v);
-    Err(CallError::incomplete(format!(
+    // Go's `NewErrf(..., w, ...)`: also where the element is written.
+    let mut e = CallError::incomplete(format!(
         "non-concrete value {text} for element {n} of {what} list argument {i}"
-    )))
+    ));
+    e.at_all(&c.positions(v));
+    Err(e)
 }
 
 /// Argument `i` as a list of numbers (Go's `CallCtxt.NumList`).

@@ -847,6 +847,27 @@ impl Call<'_> {
             let elems = elems.iter().map(|e| self.data_all(e)).collect();
             return self.make_list(elems);
         }
+        // A leaf is copied as data (`w := *v; w.isData = true`): its value alone, with the
+        // positions of where it is written, unified in as a value rather than as a vertex.
+        if let Value::Vertex(w) = &v.0 {
+            let w = self.eng.store.deref(*w);
+            let x = self.eng.store.v(w);
+            if let Some(s) = x.scalar.clone()
+                && x.arcs.is_empty()
+                && x.err.is_none()
+                && !x.is_disjunction
+            {
+                let (kind, pos) = (x.kind, self.eng.scalar_positions(w));
+                let n = self.eng.store.new_vertex(Label::index(0), None);
+                let nx = self.eng.store.vm(n);
+                nx.arc_type = ArcType::Member;
+                nx.scalar = Some(s);
+                nx.kind = kind;
+                nx.pos = pos;
+                nx.status = crate::store::Status::Final;
+                return Val(Value::Vertex(n));
+            }
+        }
         v.clone()
     }
 

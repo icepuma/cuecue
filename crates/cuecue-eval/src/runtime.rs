@@ -1,5 +1,7 @@
 //! The public entry point: register packages, compile them, evaluate and export.
 
+mod host;
+
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -13,6 +15,8 @@ use crate::ir::{PkgId, Pos};
 use crate::label::Label;
 use crate::store::VertexId;
 
+pub use host::HostExpr;
+
 /// An evaluation runtime: all packages of one evaluation and their values.
 #[derive(Debug, Clone)]
 pub struct Runtime {
@@ -23,6 +27,11 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// The evaluation statistics counted so far (Go's `stats.Counts`).
+    pub fn stats(&self) -> crate::Stats {
+        self.eng.stats()
+    }
+
     pub fn new(registry: Registry) -> Runtime {
         Runtime {
             eng: Engine::new(Arc::new(registry)),
@@ -67,6 +76,12 @@ impl Runtime {
     /// The language version set by [`Runtime::set_language_version`] (empty for the latest).
     pub fn language_version(&self) -> &str {
         &self.language_version
+    }
+
+    /// Go's `CUE_DEBUG=sortfields`: struct fields are ordered by name (indices first) instead
+    /// of by the topological sort of their source order.
+    pub fn set_sort_fields(&mut self, on: bool) {
+        self.eng.sort_fields = on;
     }
 
     pub fn set_language_version(&mut self, version: &str) {

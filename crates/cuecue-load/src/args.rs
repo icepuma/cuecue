@@ -481,7 +481,12 @@ impl Loader<'_> {
             }
             let display = self.display(&loc, &path);
             let mut set = |t: &str| self.tag_is_set(t);
-            match crate::attr::should_build(&file.parsed.ast, &file.src, &mut set) {
+            let build = if self.cfg.all_cue_files {
+                Ok(())
+            } else {
+                crate::attr::should_build(&file.parsed.ast, &file.src, &mut set)
+            };
+            match build {
                 Ok(()) => {}
                 Err(crate::attr::Exclude::Excluded(why, _)) => {
                     b.ignored.push((display, why, true));

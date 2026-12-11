@@ -14,11 +14,12 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use cuecue_conformance::parse_txtar;
 
 mod curl;
+mod programs;
 mod registry;
 mod timeout;
 use regex::Regex;
@@ -50,10 +51,12 @@ struct Background {
     maybe: bool,
     exitzero: bool,
     run: timeout::Running,
+    /// `cue_stdinpipe`'s stdin, held open while the command runs.
+    _stdin: Option<std::io::PipeWriter>,
 }
 
 /// `cue` commands cuecue does not implement.
-const OUT_OF_SCOPE: &[&str] = &["lsp", "completion", "add", "refactor"];
+const OUT_OF_SCOPE: &[&str] = &["lsp", "completion", "add"];
 
 const SUPPORTED: &[&str] = &[
     "exec",
@@ -88,12 +91,14 @@ const SUPPORTED: &[&str] = &[
 ];
 
 /// The program `exec` runs: the `cue` binary (also as Go's `cue_exitzero`, which ignores the
-/// exit status), or a host program found on `$PATH`. `None` for the programs of Go's test
-/// binary (`cuectx_export`, `testcmd`, ...) and the Go toolchain.
+/// exit status, and `cue_stdinpipe`, whose stdin is a pipe nothing writes to), this test
+/// binary for `cuectx_export` (see [`main`]), or a host program found on `$PATH`. `None` for
+/// the Go toolchain.
 fn program(name: &str, bin: &Path) -> Option<PathBuf> {
     match name {
-        "cue" | "cue_exitzero" => Some(bin.to_path_buf()),
-        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" => None,
+        "cue" | "cue_exitzero" | "cue_stdinpipe" => Some(bin.to_path_buf()),
+        programs::CUECTX_EXPORT => std::env::current_exe().ok(),
+        "go" | "gofmt" => None,
         "testcmd" => Some(test_bin().join("testcmd")),
         _ => lookpath(name),
     }
@@ -394,8 +399,21 @@ impl Script {
                 cmd.args(&args[1..])
                     .current_dir(&self.cwd)
                     .env_clear()
-                    .envs(self.env.iter().map(|(a, b)| (a, b)));
-                let stdin = self.stdin.take();
+                    .envs(self.env.iter().map(|(a, b)| (a, b)))
+                    .stdin(Stdio::null());
+                if name == programs::CUECTX_EXPORT {
+                    cmd.env(programs::PROGRAM_ENV, programs::CUECTX_EXPORT);
+                }
+                let mut stdin = self.stdin.take();
+                // Go's `mainStdinPipe`: stdin is a pipe whose write end stays open, as a
+                // terminal's would, so a task passing stdin on must not wait for its end.
+                let mut held = None;
+                if name == "cue_stdinpipe" {
+                    let (r, w) = std::io::pipe().map_err(|e| e.to_string())?;
+                    cmd.stdin(r);
+                    held = Some(w);
+                    stdin = None;
+                }
                 let line = args.join(" ");
                 let exitzero = name == "cue_exitzero";
                 if let Some(name) = bg {
@@ -410,11 +428,13 @@ impl Script {
                         maybe,
                         exitzero,
                         run,
+                        _stdin: held,
                     });
                     self.stdout.clear();
                     self.stderr.clear();
                 } else {
                     let o = timeout::output(&mut cmd, stdin.as_deref())?;
+                    drop(held);
                     self.finish(&line, (neg, maybe, exitzero), o)?;
                 }
             }
@@ -786,7 +806,7 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             if program(prog, bin).is_none() {
                 return Outcome::Unsupported(format!("program {prog}"));
             }
-            if !matches!(prog, "cue" | "cue_exitzero") {
+            if !matches!(prog, "cue" | "cue_exitzero" | "cue_stdinpipe") {
                 continue;
             }
             let sub = ws.next().unwrap_or_default();
@@ -923,7 +943,25 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
     Outcome::Pass
 }
 
-#[test]
+fn main() {
+    if std::env::var_os(programs::PROGRAM_ENV).is_some_and(|p| p == programs::CUECTX_EXPORT) {
+        programs::cuectx_export();
+    }
+    // libtest's listing protocol, which cargo-nextest uses to discover tests: one test,
+    // `scripts`, and no ignored ones.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--list") {
+        if !args.iter().any(|a| a == "--ignored") {
+            println!("scripts: test");
+        }
+        return;
+    }
+    if let Err(e) = scripts() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
 fn scripts() -> Result<(), String> {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_cuecue"));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");

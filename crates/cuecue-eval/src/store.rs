@@ -46,6 +46,8 @@ pub(crate) struct DefId {
     pub outer: bool,
     /// An embedding of a struct literal (Go's `FromEmbed`).
     pub from_embed: bool,
+    /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).
+    pub stat: u32,
 }
 
 impl PartialEq for DefId {
@@ -226,6 +228,8 @@ pub(crate) struct Extra {
     /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
     /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
     pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
+    /// Closedness was checked (Go's `checkTypos` runs once a node is complete).
+    pub typos_checked: bool,
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,
