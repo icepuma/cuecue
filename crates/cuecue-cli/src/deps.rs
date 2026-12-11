@@ -4,11 +4,13 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use cuecue_load::{ModuleResolver, RegistryResolver, ResolvedPackage};
-use cuecue_registry::{MainModule, ModFile, ModuleCache};
+use cuecue_load::{AbsolutePackage, ModuleResolver, RegistryResolver, ResolvedPackage};
+use cuecue_registry::{ImportPath, MainModule, ModFile, ModuleCache, semver};
 
 /// Resolves imports through the dependencies of the module containing a directory.
 pub(crate) struct Deps {
+    /// The root of the loader's file system.
+    fs_root: std::path::PathBuf,
     /// The main module, if it has dependencies (which need the registry).
     main: Option<MainModule>,
     resolver: OnceLock<Result<RegistryResolver, String>>,
@@ -17,9 +19,10 @@ pub(crate) struct Deps {
 impl Deps {
     /// Sets up the main module containing `cwd` as `cue/load` does: its `module.cue`, overlaid
     /// by `cue.mod/local-module.cue`, with module replaces checked now.
-    pub(crate) fn new(cwd: &Path) -> Result<Self, String> {
+    pub(crate) fn new(fs_root: &Path, cwd: &Path) -> Result<Self, String> {
         let main = Self::main(cwd)?;
         Ok(Deps {
+            fs_root: fs_root.to_owned(),
             main,
             resolver: OnceLock::new(),
         })
@@ -67,6 +70,31 @@ impl ModuleResolver for Deps {
             Some(Err(e)) => Err(e.clone()),
             None => Ok(import_path.to_owned()),
         }
+    }
+
+    /// Go's `loadAbsPackage`: the module is loaded from the cache as published, without any
+    /// `cue.mod/local-module.cue` it may contain.
+    fn absolute_package(&self, package: &str) -> Result<AbsolutePackage, String> {
+        let s = |e: cuecue_registry::Error| e.to_string();
+        let cache = ModuleCache::lazy_from_env().map_err(s)?;
+        let (mv, root) = cuecue_registry::resolve_absolute_package(&cache, package).map_err(s)?;
+        let path = root.join("cue.mod").join("module.cue");
+        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let mf = ModFile::parse(&data, &path.display().to_string()).map_err(s)?;
+        let main = MainModule::published(&root, mf).map_err(s)?;
+        let resolver = RegistryResolver::for_main(cache, main).map_err(s)?;
+        let mut ip = ImportPath::parse(package);
+        semver::major(mv.version()).clone_into(&mut ip.version);
+        let module_root = root
+            .strip_prefix(&self.fs_root)
+            .unwrap_or(&root)
+            .to_string_lossy()
+            .replace('\\', "/");
+        Ok(AbsolutePackage {
+            import_path: ip.to_string(),
+            module_root,
+            resolver: Box::new(resolver),
+        })
     }
 
     fn missing_hint(&self, import_path: &str) -> String {

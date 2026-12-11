@@ -72,4 +72,4 @@ pub use loader::{Loader, SkipReason, SkippedDir, is_builtin};
 pub use modfile::{LATEST_LANGUAGE_VERSION, Module};
 #[cfg(feature = "registry")]
 pub use resolver::RegistryResolver;
-pub use resolver::{ModuleResolver, ResolvedPackage};
+pub use resolver::{AbsolutePackage, ModuleResolver, ResolvedPackage};

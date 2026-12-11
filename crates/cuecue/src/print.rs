@@ -821,7 +821,7 @@ impl Printer<'_> {
             Expr::Null => self.out.push_str("null"),
             Expr::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
             Expr::Num(n) => self.out.push_str(&n.to_cue()),
-            Expr::NumText(_, t) => self.out.push_str(t),
+            Expr::NumText(_, t) | Expr::LitText(t) => self.out.push_str(t),
             Expr::String(s) => {
                 let s = string(s, depth, &self.opts.indent);
                 self.out.push_str(&s);
@@ -1254,6 +1254,20 @@ mod tests {
         };
         let out = ctx.print(v, &opts);
         assert!(out.contains("\t// doc\n\t@bar(y)\n\tz: 1"), "{out}");
+    }
+
+    #[test]
+    fn def_keeps_string_literals_as_written() {
+        let mut ctx = crate::Context::new();
+        let src = "a: \"x\\n\"\nb: \"y\" + \"\\n\"\nc: {d: 'e'}\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            indent: "\t".into(),
+            ..crate::PrintOptions::default()
+        };
+        let out = ctx.print(v, &opts);
+        assert_eq!(out, "a: \"x\\n\"\nb: \"\"\"\n\ty\n\n\t\"\"\"\nc: d: 'e'\n");
     }
 
     #[test]
