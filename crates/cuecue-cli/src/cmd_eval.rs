@@ -49,6 +49,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
         proto: (&a.proto_path, a.package.as_deref()),
+        tools: false,
         language_version: a.language_version.as_deref(),
     }
 }

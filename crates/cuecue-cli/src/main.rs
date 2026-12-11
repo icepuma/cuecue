@@ -11,6 +11,7 @@
     clippy::naive_bytecount
 )]
 
+mod cmd_cmd;
 mod cmd_eval;
 mod cmd_fix;
 mod cmd_fmt;
@@ -24,6 +25,7 @@ mod encodings;
 mod help;
 mod input;
 mod output;
+mod tool;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -98,6 +100,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
+    /// run a user-defined workflow command
+    #[command(name = "cmd")]
+    Custom(cmd_cmd::CmdArgs),
     /// evaluate and print a configuration
     Eval(EvalArgs),
     /// output data in a standard format
@@ -207,7 +212,7 @@ CUE language version v0.18.0
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     if let Some(path) = help::requested(&argv[1..]) {
-        return finish(help::print(&path));
+        return finish(help::print_flag(&path));
     }
     let cli = match Cli::try_parse_from(&argv) {
         Ok(c) => c,
@@ -231,6 +236,7 @@ fn main() -> ExitCode {
     }
     let res = match cli.cmd {
         None => help::print(&[]),
+        Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
         Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Export(a)) => cmd_eval::export(&a),
         Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
@@ -324,6 +330,8 @@ fn clap_error(e: &clap::Error) -> ExitCode {
                 Cli::command()
                     .get_subcommands()
                     .map(|s| s.get_name().to_owned())
+                    // Cobra's help command is not an available command, so never suggested.
+                    .filter(|n| n != "help")
                     .filter(|n| levenshtein(n, &c) <= 2 || n.starts_with(c.as_str()))
                     .collect()
             };

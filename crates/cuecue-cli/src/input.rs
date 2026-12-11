@@ -169,6 +169,8 @@ pub(crate) struct LoadOpts<'a> {
     pub language_version: Option<&'a str>,
     /// `-I` and `-p`, for `.proto` files read as CUE.
     pub proto: (&'a [String], Option<&'a str>),
+    /// Include `_tool.cue` files (`cue cmd`).
+    pub tools: bool,
 }
 
 /// A loaded set of instances with the selected values.
@@ -371,30 +373,7 @@ fn parser_trace(debug: &str) -> bool {
 /// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
 /// `-e` expressions applied.
 pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
-    stat(args)?;
-    let mut cfg = LoadConfig::new(env.cwd.clone());
-    cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
-    cfg.tags = opts.tags.to_vec();
-    cfg.proto_paths = opts.proto.0.to_vec();
-    cfg.proto_package = opts.proto.1.map(str::to_owned);
-    if let Some(v) = opts.language_version.filter(|v| !v.is_empty()) {
-        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
-        cfg.language_version = Some(v.to_owned());
-    }
-    cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
-    if opts.tag_vars {
-        tag_vars(&mut cfg, env);
-    }
-    if args.iter().any(|a| a == "-") {
-        cfg.stdin = Some(read_stdin()?);
-    }
-    let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
-    let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
-    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
-    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
-    ctx.set_interpreter(cuecue_schema::interpreter());
-    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    let (insts, mut ctx) = instances(env, args, opts)?;
     let built = ctx.build_instances(insts, &opts.build)?;
     let mut l = Loaded {
         ctx,
@@ -423,6 +402,45 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     }
     l.instances = built.instances;
     Ok(l)
+}
+
+/// Loads the instances named by the positional arguments, and a context to build them in.
+pub(crate) fn instances(
+    env: &Env,
+    args: &[String],
+    opts: &LoadOpts<'_>,
+) -> Result<(Vec<cuecue::Instance>, cuecue::Context)> {
+    stat(args)?;
+    let mut cfg = LoadConfig::new(env.cwd.clone());
+    cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
+    cfg.tags = opts.tags.to_vec();
+    cfg.tools = opts.tools;
+    cfg.proto_paths = opts.proto.0.to_vec();
+    cfg.proto_package = opts.proto.1.map(str::to_owned);
+    if let Some(v) = opts.language_version.filter(|v| !v.is_empty()) {
+        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
+        cfg.language_version = Some(v.to_owned());
+    }
+    cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
+    if opts.tag_vars {
+        tag_vars(&mut cfg, env);
+    }
+    if args.iter().any(|a| a == "-") {
+        cfg.stdin = Some(read_stdin()?);
+    }
+    let fs = OsFs::new(&env.root);
+    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
+    let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
+    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
+    Ok((insts, context(env)))
+}
+
+/// A context to build instances in.
+pub(crate) fn context(env: &Env) -> cuecue::Context {
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
+    ctx.set_interpreter(cuecue_schema::interpreter());
+    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    ctx
 }
 
 /// The `-l` labels of every document of the data files named by `args` (for `import`).

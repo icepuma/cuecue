@@ -328,7 +328,8 @@ impl Engine {
         if !self.store.v(w).is_struct {
             return None;
         }
-        let arcs = self.store.v(w).arcs.clone();
+        // In Go's field order, as `Value.Fields` iterates them.
+        let arcs = self.field_order(w);
         Some(
             arcs.into_iter()
                 .filter_map(|a| {

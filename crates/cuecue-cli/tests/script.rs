@@ -55,7 +55,6 @@ const MOD_OUT_OF_SCOPE: &[&str] = &["registry", "upgrade"];
 
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &[
-    "cmd",
     "trim",
     "lsp",
     "exp",
@@ -100,9 +99,15 @@ const SUPPORTED: &[&str] = &[
 fn program(name: &str, bin: &Path) -> Option<PathBuf> {
     match name {
         "cue" | "cue_exitzero" => Some(bin.to_path_buf()),
-        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" | "testcmd" => None,
+        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" => None,
+        "testcmd" => Some(test_bin().join("testcmd")),
         _ => lookpath(name),
     }
+}
+
+/// The commands Go's test binary provides (`testcmd`).
+fn test_bin() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bin")
 }
 
 /// `exec.LookPath` on the host `$PATH`.
@@ -745,7 +750,14 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
     let w = work.display().to_string();
     let mut env: Vec<(String, String)> = vec![
         ("WORK".into(), w.clone()),
-        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+        // Go's TestScript puts the commands of its test binary on `$PATH`.
+        (
+            "PATH".into(),
+            std::env::join_paths(std::iter::once(test_bin()).chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )))
+            .map_or(String::new(), |p| p.to_string_lossy().into_owned()),
+        ),
         ("HOME".into(), format!("{w}/.home")),
         ("TMPDIR".into(), format!("{w}/.tmp")),
         ("CUE_CONFIG_DIR".into(), format!("{w}/.config")),
