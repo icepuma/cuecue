@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, Pos};
+use crate::ir::{ArcType, ExprId, Pos};
 use crate::kind::Kind;
 use crate::num::Num;
 use crate::store::{ConjExpr, Conjunct, VertexId};
@@ -471,6 +471,11 @@ impl Val {
     pub fn bytes(b: &[u8]) -> Val {
         Val(Value::Bytes(Arc::from(b)))
     }
+    /// The value of a vertex (an argument or a value reached from one), as is: an error
+    /// stays the same error.
+    pub fn vertex(v: VertexId) -> Val {
+        Val(Value::Vertex(v))
+    }
     /// `_`
     pub fn top() -> Val {
         Val(Value::Top)
@@ -489,6 +494,10 @@ pub struct Call<'a> {
     pub(crate) arg_pos: Vec<Pos>,
     pub(crate) name: String,
     pub(crate) validating: bool,
+    /// The argument expressions, when called from CUE (not as a validator).
+    pub(crate) exprs: Vec<ExprId>,
+    /// The environment of [`Call::exprs`].
+    pub(crate) env: crate::store::EnvId,
 }
 
 impl fmt::Debug for Call<'_> {
@@ -516,6 +525,24 @@ impl Call<'_> {
     /// being called directly; validators may explain a failure instead of returning `false`.
     pub fn in_validator(&self) -> bool {
         self.validating
+    }
+
+    /// Runs `f` with the evaluator as a [`Runtime`](crate::Runtime) and the arguments as
+    /// vertices of it, so that a host builtin can inspect them with the embedding API (Go's
+    /// builtins get `cue.Value`s). The runtime is the call's own engine, lent for the
+    /// duration of `f`.
+    pub fn with_runtime<R>(&mut self, f: impl FnOnce(&mut crate::Runtime, &[VertexId]) -> R) -> R {
+        let args: Vec<VertexId> = self
+            .args
+            .clone()
+            .into_iter()
+            .map(|a| self.eng.value_vertex(a))
+            .collect();
+        let lent = Engine::new(Arc::clone(&self.eng.registry));
+        let mut rt = crate::Runtime::from_engine(std::mem::replace(self.eng, lent));
+        let r = f(&mut rt, &args);
+        *self.eng = rt.into_engine();
+        r
     }
 
     /// CUE syntax for a value, for messages.
@@ -892,7 +919,22 @@ impl Call<'_> {
 
     /// A value with closedness applied to its top level (`close`).
     pub fn close(&mut self, v: &Val) -> Val {
-        Val(self.eng.close_value(&v.0))
+        match self.literal_arg(0) {
+            Some(e) => Val(self.eng.close_expr(e, self.env, false)),
+            None => Val(self.eng.close_value(&v.0, false)),
+        }
+    }
+
+    /// Argument `i` if it is written as a struct or list literal. Closing builtins close the
+    /// literal itself, like Go's unevaluated `call.Value`: a comprehension in it reads the
+    /// fields unified with the call.
+    pub(crate) fn literal_arg(&self, i: usize) -> Option<ExprId> {
+        let &e = self.exprs.get(i)?;
+        matches!(
+            self.eng.prog.ir(e),
+            crate::ir::Ir::Struct(_) | crate::ir::Ir::List { .. }
+        )
+        .then_some(e)
     }
 
     fn mismatch(&mut self, got: &Value, want: Kind) -> CallError {

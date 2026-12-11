@@ -170,6 +170,13 @@ fn is_builtin(pkg: &str) -> bool {
 }
 
 impl SchemaValue for CueValue<'_> {
+    fn same_value(&self, other: &Self) -> bool {
+        match (&self.node, &other.node) {
+            (N::Value(a), N::Value(b)) => a == b,
+            _ => false,
+        }
+    }
+
     fn expr(&self) -> (Op, Vec<Self>) {
         match &self.node {
             N::Value(v) => {
@@ -428,6 +435,21 @@ impl SchemaValue for CueValue<'_> {
 
     fn same(&self, other: &Self) -> bool {
         matches!((&self.node, &other.node), (N::Value(a), N::Value(b)) if a == b)
+    }
+
+    fn dereference(&self) -> Option<Self> {
+        let N::Value(v) = self.node else {
+            return Some(self.clone());
+        };
+        let d = self.ctx.borrow_mut().dereference(v)?;
+        if d == v {
+            return Some(self.clone());
+        }
+        let mut c = self.with(N::Value(d));
+        if let Some((_, p)) = self.reference() {
+            c.path = p.to_string().into();
+        }
+        Some(c)
     }
 
     fn path(&self) -> String {

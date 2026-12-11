@@ -761,7 +761,7 @@ impl<'a> Extractor<'a> {
                 } else {
                     let (v, _) = number(FLOAT)?;
                     if n.tagged && !v.contains(['.', 'e', 'E', 'i', 'I', 'n', 'N']) {
-                        return Ok((Kind::Int(v), true));
+                        return Ok((Kind::Float(v), true));
                     }
                     Kind::Float(v)
                 }

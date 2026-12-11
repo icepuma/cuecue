@@ -131,12 +131,15 @@ fn shares_cache_and_tidy_output_with_go_cue() {
         ("CUE_CACHE_DIR", cache_ours.display().to_string()),
     ]);
     let cache = ModuleCache::with_env(env, false).unwrap();
-    let mf = cuecue_registry::tidy(&cache, &ours).unwrap();
+    let mf = cuecue_registry::tidy(&cache, &ours, false)
+        .unwrap()
+        .module
+        .unwrap();
     std::fs::write(ours.join("cue.mod/module.cue"), mf.format()).unwrap();
     cue(&theirs, &home, &registry, &cache_theirs, &["mod", "tidy"]);
     let want = std::fs::read_to_string(theirs.join("cue.mod/module.cue")).unwrap();
     assert_eq!(mf.format(), want, "tidy output differs from cue mod tidy");
-    cuecue_registry::check_tidy(&cache, &theirs).unwrap();
+    cuecue_registry::check_tidy(&cache, &theirs, false).unwrap();
 
     // cue reads the cache we populated, with no registry reachable.
     let dead = "127.0.0.1:1+insecure";

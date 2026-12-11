@@ -3,13 +3,17 @@
 use super::{MAX_CHAIN, MAX_NEST, Parser, is_def};
 use crate::Span;
 use crate::ast::{
-    Arg, BinaryOp, Comprehension, ExprId, ExprKind, Ident, NodeKey, NodeKind, PostfixAlias, Slice,
-    UnaryOp,
+    Arg, BinaryOp, Comprehension, Decl, ExprId, ExprKind, Ident, NodeKey, NodeKind, PostfixAlias,
+    Slice, UnaryOp,
 };
 use crate::lexer::TokenKind as T;
 
 impl Parser<'_> {
     pub(super) fn parse_operand(&mut self) -> ExprId {
+        traced!(self, "Operand", self.parse_operand_inner())
+    }
+
+    fn parse_operand_inner(&mut self) -> ExprId {
         let start = self.pos();
         match self.tok.kind {
             T::Ident => {
@@ -87,7 +91,7 @@ impl Parser<'_> {
     pub(super) fn parse_index_or_slice(&mut self, x: ExprId) -> ExprId {
         let c = self.c_open();
         self.c_set_pos(c, 1);
-        let r = self.parse_index_or_slice_inner(x);
+        let r = traced!(self, "IndexOrSlice", self.parse_index_or_slice_inner(x));
         self.c_close_expr(c, r);
         r
     }
@@ -145,6 +149,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_call(&mut self, fun: ExprId) -> ExprId {
+        traced!(self, "CallOrConversion", self.parse_call_inner(fun))
+    }
+
+    fn parse_call_inner(&mut self, fun: ExprId) -> ExprId {
         let c = self.c_open();
         self.c_open_list();
         let start = self.span_of(fun).start;
@@ -224,14 +232,7 @@ impl Parser<'_> {
     fn parse_struct_inner(&mut self) -> ExprId {
         let start = self.pos();
         self.expect(T::LBrace);
-        self.closers.push(T::RBrace);
-        let decls = if self.tok.kind == T::RBrace {
-            Slice::EMPTY
-        } else {
-            self.parse_field_list()
-        };
-        self.expect_closing(T::RBrace, "struct literal");
-        self.closers.pop();
+        let decls = traced!(self, "StructLit", self.parse_struct_body());
         self.node(
             ExprKind::Struct {
                 decls,
@@ -239,6 +240,23 @@ impl Parser<'_> {
             },
             start,
         )
+    }
+
+    /// The part of Go's `parseStruct` after the `{`, with its `parseStructBody`.
+    fn parse_struct_body(&mut self) -> Slice<Decl> {
+        self.closers.push(T::RBrace);
+        let decls = traced!(self, "StructBody", self.parse_struct_decls());
+        self.expect_closing(T::RBrace, "struct literal");
+        self.closers.pop();
+        decls
+    }
+
+    fn parse_struct_decls(&mut self) -> Slice<Decl> {
+        if self.tok.kind == T::RBrace {
+            Slice::EMPTY
+        } else {
+            self.parse_field_list()
+        }
     }
 
     /// `#{...}` or `#[...]` if the current token is the identifier `#` followed by a bracket.
@@ -291,19 +309,21 @@ impl Parser<'_> {
     pub(super) fn parse_list(&mut self) -> ExprId {
         let start = self.pos();
         self.expect(T::LBrack);
+        let elems = traced!(self, "ListLiteral", self.parse_list_body());
+        self.node(
+            ExprKind::List {
+                elems,
+                closed: false,
+            },
+            start,
+        )
+    }
+
+    /// The part of Go's `parseList` after the `[`.
+    fn parse_list_body(&mut self) -> Slice<ExprId> {
         self.closers.push(T::RBrack);
         let base = self.scratch_ids.len();
-        self.c_open_list();
-        while !matches!(self.tok.kind, T::RBrack | T::Ellipsis | T::Eof) {
-            let c = self.c_open();
-            let (e, ok) = self.parse_list_element();
-            self.c_close_expr(c, e);
-            self.scratch_ids.push(e);
-            if !ok {
-                break;
-            }
-        }
-        self.c_close_list();
+        traced!(self, "ListElements", self.parse_list_elements());
         if self.tok.kind == T::Ellipsis {
             let estart = self.pos();
             self.next();
@@ -316,14 +336,22 @@ impl Parser<'_> {
         }
         self.expect_closing(T::RBrack, "list literal");
         self.closers.pop();
-        let elems = commit!(self, scratch_ids, ids, base);
-        self.node(
-            ExprKind::List {
-                elems,
-                closed: false,
-            },
-            start,
-        )
+        commit!(self, scratch_ids, ids, base)
+    }
+
+    /// Go's `parseListElements`; the elements go to `scratch_ids`.
+    fn parse_list_elements(&mut self) {
+        self.c_open_list();
+        while !matches!(self.tok.kind, T::RBrack | T::Ellipsis | T::Eof) {
+            let c = self.c_open();
+            let (e, ok) = traced!(self, "ListElement", self.parse_list_element());
+            self.c_close_expr(c, e);
+            self.scratch_ids.push(e);
+            if !ok {
+                break;
+            }
+        }
+        self.c_close_list();
     }
 
     pub(super) fn parse_list_element(&mut self) -> (ExprId, bool) {
@@ -491,6 +519,11 @@ impl Parser<'_> {
         x
     }
 
+    fn parse_primary_expr(&mut self) -> ExprId {
+        let x = self.parse_operand();
+        self.parse_primary_expr_tail(x)
+    }
+
     #[allow(clippy::too_many_lines)] // mirrors Go's parsePrimaryExpr
     pub(super) fn parse_primary_expr_tail(&mut self, mut x: ExprId) -> ExprId {
         // Each iteration nests x one level deeper.
@@ -609,6 +642,10 @@ impl Parser<'_> {
     /// Go's `incNestLevel`/`decNestLevel` around `parseUnaryExpr`: every level of expression
     /// nesting passes through here, so this alone bounds the nesting depth.
     pub(super) fn parse_unary_expr(&mut self) -> ExprId {
+        traced!(self, "UnaryExpr", self.parse_unary_expr_nested())
+    }
+
+    fn parse_unary_expr_nested(&mut self) -> ExprId {
         self.nest += 1;
         if self.nest > MAX_NEST {
             self.too_deep(MAX_NEST);
@@ -631,8 +668,7 @@ impl Parser<'_> {
             self.pos(),
             format!("expression exceeds maximum nesting depth of {limit}"),
         );
-        // Go panics out of the parse; stop at end of input instead.
-        self.bail = true;
+        self.stop();
         self.tok = self.eof_token();
     }
 
@@ -655,10 +691,7 @@ impl Parser<'_> {
             T::Neq => UnaryOp::Neq,
             T::Mat => UnaryOp::Mat,
             T::NMat => UnaryOp::NMat,
-            _ => {
-                let x = self.parse_operand();
-                return self.parse_primary_expr_tail(x);
-            }
+            _ => return traced!(self, "PrimaryExpr", self.parse_primary_expr()),
         };
         let start = self.pos();
         let c = self.c_open();
@@ -671,6 +704,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_binary_expr(&mut self, prec1: u8) -> ExprId {
+        traced!(self, "BinaryExpr", self.parse_binary_expr_inner(prec1))
+    }
+
+    fn parse_binary_expr_inner(&mut self, prec1: u8) -> ExprId {
         self.c_open_list();
         let x = self.parse_unary_expr();
         let x = self.parse_binary_expr_tail(prec1, x);
@@ -745,6 +782,9 @@ impl Parser<'_> {
             more = seg.kind == T::Interpolation;
             last = seg.span;
             self.scratch_spans.push(seg.span);
+            if self.trace {
+                self.trace_as = Some(self.tok);
+            }
             self.tok = seg;
             self.next();
         }
@@ -760,7 +800,7 @@ impl Parser<'_> {
 
     pub(super) fn parse_expr(&mut self) -> ExprId {
         let c = self.c_open();
-        let x = self.parse_binary_expr(1);
+        let x = traced!(self, "Expression", self.parse_binary_expr(1));
         self.c_close_expr(c, x);
         x
     }

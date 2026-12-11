@@ -60,4 +60,4 @@ No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best
 
 ## Later
 
-LSP, `cue get go`, protobuf, a C ABI and Python bindings. Async resolver traits are a deliberate non-goal: hosts prefetch.
+LSP, `cue get go`, protobuf, a C ABI and Python bindings. `cue get go` needs Go's type checker on Go packages; v1 skips it (its 26 upstream scripts stay unsupported), and a later version may call the Go toolchain when it is installed. Async resolver traits are a deliberate non-goal: hosts prefetch.

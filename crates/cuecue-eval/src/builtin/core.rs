@@ -1,8 +1,11 @@
 //! Predeclared builtins: `len`, `close`, `and`, `or`, `div`, `mod`, `quo`, `rem`, `error`.
 
 use super::{Call, CallError, Imp, Mode, Package, Val};
+use crate::engine::Closing;
+use crate::ir::Ir;
 use crate::kind::Kind;
 use crate::num::Num;
+use crate::value::Value;
 
 pub(super) fn package() -> Package {
     let int2 = [Kind::INT, Kind::INT];
@@ -15,6 +18,8 @@ pub(super) fn package() -> Package {
             Imp::Static(len),
         )
         .raw_func("close", &[Kind::TOP], Kind::TOP, close)
+        .raw_func("__closeAll", &[Kind::TOP], Kind::TOP, close_all)
+        .raw_func("__reclose", &[Kind::TOP], Kind::TOP, reclose)
         .func_with(
             "and",
             &[Kind::LIST],
@@ -137,6 +142,82 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
 fn close(c: &mut Call<'_>) -> Result<Val, CallError> {
     let v = c.arg(0);
     Ok(c.close(&v))
+}
+
+/// What the argument of `__closeAll` or `__reclose` is, as Go checks it.
+enum ArgForm {
+    Literal,
+    /// A `close(...)` call (allowed for `__reclose`).
+    CloseCall,
+    OtherCall,
+    Other,
+}
+
+fn arg_form(c: &Call<'_>, name: &str) -> Result<ArgForm, CallError> {
+    let Some(&e) = c.exprs.first() else {
+        return Ok(ArgForm::Other);
+    };
+    let prog = &c.eng.prog;
+    let form = match prog.ir(e) {
+        Ir::Struct(_) | Ir::List { .. } => ArgForm::Literal,
+        Ir::Call { func, .. } => match prog.ir(*func) {
+            Ir::Builtin(f) if c.eng.registry.func(*f).is_some_and(|f| f.name == "close") => {
+                ArgForm::CloseCall
+            }
+            _ => ArgForm::OtherCall,
+        },
+        _ => ArgForm::Other,
+    };
+    if matches!(form, ArgForm::Literal | ArgForm::CloseCall)
+        && !prog.explicit_open.contains(&prog.pos(e).file)
+    {
+        return Err(CallError::new(format!(
+            "{name} may only be used when explicitopen is enabled"
+        )));
+    }
+    Ok(form)
+}
+
+/// `__closeAll(x)`: the struct or list literal `x`, closed recursively.
+fn close_all(c: &mut Call<'_>) -> Result<Val, CallError> {
+    if !matches!(arg_form(c, "__closeAll")?, ArgForm::Literal) {
+        return Err(CallError::new("argument must be a struct or list literal"));
+    }
+    match (c.literal_arg(0), c.arg(0).0) {
+        (Some(e), _) => {
+            let env = c.env;
+            Ok(Val(c.eng.close_expr(e, env, true)))
+        }
+        (None, v @ Value::Vertex(_)) => Ok(Val(c.eng.close_value(&v, true))),
+        _ => Err(CallError::new("struct argument must be concrete")),
+    }
+}
+
+/// `__reclose(x)`: `x` closed as strongly as the values spread into it (Go's
+/// `ApplyEmbedClosedness`).
+fn reclose(c: &mut Call<'_>) -> Result<Val, CallError> {
+    match arg_form(c, "__reclose")? {
+        ArgForm::Literal | ArgForm::CloseCall => {}
+        ArgForm::OtherCall => {
+            return Err(CallError::new(
+                "argument must be a struct or list literal, or a close() call",
+            ));
+        }
+        ArgForm::Other => {
+            return Err(CallError::new("argument must be a struct or list literal"));
+        }
+    }
+    let v = c.arg(0);
+    let Value::Vertex(w) = v.0 else {
+        return Ok(v);
+    };
+    c.eng.expand(w);
+    let w = c.eng.store.deref(w);
+    Ok(Val(match c.eng.embed_closing(w) {
+        Closing::No => Value::Vertex(w),
+        Closing::Once => c.eng.close_value(&Value::Vertex(w), false),
+        Closing::Recursively => c.eng.close_value(&Value::Vertex(w), true),
+    }))
 }
 
 fn and(c: &mut Call<'_>) -> Result<Val, CallError> {

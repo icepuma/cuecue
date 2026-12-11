@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use cuecue_syntax::{Ast, FileId, parse_file};
+use cuecue_syntax::{Ast, FileId, ParseOptions, parse_file, parse_file_with};
 
 use crate::builtin::Registry;
 use crate::compile::{CompileError, Compiler, Injection, SourceFile};
@@ -18,8 +18,8 @@ use crate::store::VertexId;
 pub struct Runtime {
     pub(crate) eng: Engine,
     legacy_embed: bool,
-    /// The language version set with [`Runtime::set_language_version`], if any.
-    language_version: Option<String>,
+    /// The language version last set, at which `-e` expressions are parsed.
+    language_version: String,
 }
 
 impl Runtime {
@@ -27,8 +27,21 @@ impl Runtime {
         Runtime {
             eng: Engine::new(Arc::new(registry)),
             legacy_embed: false,
-            language_version: None,
+            language_version: String::new(),
         }
+    }
+
+    /// A runtime over an engine in use (a builtin call's, see `Call::with_runtime`).
+    pub(crate) fn from_engine(eng: Engine) -> Runtime {
+        Runtime {
+            eng,
+            legacy_embed: false,
+            language_version: String::new(),
+        }
+    }
+
+    pub(crate) fn into_engine(self) -> Engine {
+        self.eng
     }
 
     /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
@@ -42,7 +55,7 @@ impl Runtime {
             .and_then(|p| p.parse().ok())
             .unwrap_or(u32::MAX);
         self.legacy_embed = major == 0 && minor < 18;
-        self.language_version = (!version.is_empty()).then(|| version.to_owned());
+        version.clone_into(&mut self.language_version);
     }
 
     /// Reserves a package id for an import path (so packages can be compiled in any order).
@@ -114,7 +127,8 @@ impl Runtime {
                 &empty,
             );
             c.legacy_embed = self.legacy_embed;
-            c.language_version = self.language_version.as_deref();
+            c.language_version =
+                (!self.language_version.is_empty()).then_some(self.language_version.as_str());
             c.injections = injections;
             let exprs = c.compile_files(files);
             (exprs, c.errors)
@@ -244,7 +258,12 @@ impl Runtime {
         let prefix = u32::try_from(src.len()).unwrap_or(u32::MAX);
         src.push_str(expr);
         src.push('\n');
-        let parsed = parse_file(&src, FileId(file));
+        // Go parses expressions at the module's language version, like its files.
+        let mut opts = ParseOptions::default();
+        if !self.language_version.is_empty() {
+            opts = opts.with_version(self.language_version.clone());
+        }
+        let parsed = parse_file_with(&src, FileId(file), &opts);
         let files = [SourceFile {
             file,
             ast: &parsed.ast,
@@ -263,7 +282,9 @@ impl Runtime {
                 &empty,
             );
             c.legacy_embed = self.legacy_embed;
-            c.language_version = self.language_version.as_deref();
+            c.language_version =
+                (!self.language_version.is_empty()).then_some(self.language_version.as_str());
+            c.anon_file_scope = true;
             let exprs = c.compile_files(&files);
             (exprs, c.errors)
         };
@@ -457,6 +478,16 @@ impl Runtime {
             out.push_str(&l.selector(&self.eng.int));
         }
         out
+    }
+
+    /// The root `v` is part of: the package or file value whose path [`Runtime::path_of`]
+    /// gives (Go's `ReferencePath` root for references within it).
+    pub fn root_of(&self, v: VertexId) -> VertexId {
+        let mut cur = v;
+        while let Some(p) = self.eng.store.v(cur).parent {
+            cur = p;
+        }
+        cur
     }
 
     /// Go's `cue.Dereference`: the value `v` refers to when its single conjunct is a

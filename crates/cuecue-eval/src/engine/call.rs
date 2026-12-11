@@ -46,7 +46,7 @@ impl Engine {
             arg_pos.push(self.arg_pos(a, env, &v));
             vals.push(v);
         }
-        self.call_func_as(f, vals, &arg_pos, false, src)
+        self.call_func_as(f, vals, &arg_pos, false, (src, args, env))
     }
 
     /// Go's `Pos` of an argument value: where a scalar came from (through a reference, the
@@ -80,15 +80,16 @@ impl Engine {
         }
     }
 
-    /// Calls builtin `f` at `src` with arguments `vals` from `arg_pos` (or makes a validator
-    /// of it when one argument is missing).
+    /// Calls builtin `f` with arguments `vals` from `arg_pos` (or makes a validator of it when
+    /// one argument is missing); `site` is the call's position and, called from CUE, its
+    /// argument expressions and their environment.
     fn call_func_as(
         &mut self,
         f: FuncId,
         mut vals: Vec<Value>,
         arg_pos: &[Pos],
         validating: bool,
-        src: Pos,
+        (src, exprs, env): (Pos, &[ExprId], EnvId),
     ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
@@ -151,6 +152,8 @@ impl Engine {
             arg_pos: arg_pos.to_vec(),
             name,
             validating,
+            exprs: exprs.to_vec(),
+            env,
         };
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
@@ -288,7 +291,7 @@ impl Engine {
             Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, &arg_pos, true, Pos::NONE) {
+        match self.call_func_as(vd.func, args, &arg_pos, true, (Pos::NONE, &[], EnvId(0))) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",
