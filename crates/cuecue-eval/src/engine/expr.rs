@@ -74,6 +74,8 @@ impl Engine {
             | Ir::ValueRef { .. }
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
+                // Go's `unifyNode`: a finalized value whose field failed is that error.
+                Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
                 Ok(Some(w)) => match self.value_of(w) {
                     // Go's `lookup`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to.

@@ -37,6 +37,32 @@ impl Engine {
         }
     }
 
+    /// The error, not incomplete, a finalized field `a` gives its parent: its own, or the
+    /// one it took from its fields (Go's `faultsParent` and `Vertex.Bottom`).
+    pub(crate) fn fault(&self, a: VertexId) -> Option<std::sync::Arc<crate::error::Bottom>> {
+        let x = self.store.v(self.store.deref(a));
+        if x.status != Status::Final {
+            return None;
+        }
+        (x.err.as_ref())
+            .or_else(|| x.extra.as_ref().and_then(|e| e.child_err.as_ref()))
+            .filter(|e| !e.is_incomplete())
+            .cloned()
+    }
+
+    /// The error a finalized value took from a failed field (Go's `AddChildError`, which
+    /// makes it the value's `BaseValue`); none before finalization.
+    pub(crate) fn finalized_fault(
+        &self,
+        v: VertexId,
+    ) -> Option<std::sync::Arc<crate::error::Bottom>> {
+        let x = self.store.v(self.store.deref(v));
+        if x.status != Status::Final || x.err.is_some() {
+            return None;
+        }
+        x.extra.as_ref().and_then(|e| e.child_err.clone())
+    }
+
     /// Fully evaluates `v`: expands it and finalizes every member arc. Optional and required
     /// field constraints are left unevaluated (they are only evaluated when looked up).
     pub(crate) fn finalize(&mut self, v: VertexId) {
@@ -96,6 +122,7 @@ impl Engine {
         } else {
             self.store.v(v).arcs.clone()
         };
+        let mut child_err = None;
         for &a in &arcs {
             if self.store.v(a).arc_type == ArcType::Member {
                 self.finalize(a);
@@ -103,10 +130,16 @@ impl Engine {
                 // so the remaining fields need no evaluation.
                 let failed = (self.store.v(self.store.deref(a)).err.as_ref())
                     .is_some_and(|e| !e.is_incomplete());
+                if child_err.is_none() {
+                    child_err = self.fault(a);
+                }
                 if failed && self.in_disjunct(v) {
                     break;
                 }
             }
+        }
+        if child_err.is_some() {
+            self.store.vm(v).extra().child_err = child_err;
         }
         self.check_composite_validators(v);
         self.store.vm(v).status = Status::Final;

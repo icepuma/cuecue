@@ -210,6 +210,9 @@ pub(crate) struct Extra {
     pub attempt_only: bool,
     /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
     pub kind_conflict: bool,
+    /// Set on finalizing: the first error, not incomplete, of a regular or required field
+    /// (Go's `AddChildError`, which makes it the struct's `BaseValue`).
+    pub child_err: Option<std::sync::Arc<crate::error::Bottom>>,
     /// The bound or validator that is the [`Vertex::kind_expr`].
     pub kind_constraint: Option<Value>,
     /// Struct literals unified in, in order.
