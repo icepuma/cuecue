@@ -28,7 +28,7 @@ impl Engine {
             Value::Top => s.push('_'),
             Value::Null => s.push_str("null"),
             Value::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
-            Value::Num(n) => s.push_str(&n.to_cue()),
+            Value::Num(n) => s.push_str(&num_string(n)),
             Value::Str(x) => s.push_str(&quote(x)),
             Value::Bytes(b) => s.push_str(&bytes_lit(b)),
             Value::Basic(k) => s.push_str(&k.name()),
@@ -267,7 +267,7 @@ impl Engine {
             }
             Ir::Null => s.push_str("null"),
             Ir::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
-            Ir::Num(n) => s.push_str(&n.to_cue()),
+            Ir::Num(n) => s.push_str(&num_string(n)),
             Ir::Str(x) => s.push_str(&quote(x)),
             Ir::Bytes(b) => s.push_str(&bytes_lit(b)),
             Ir::Basic(k) => s.push_str(&k.name()),
@@ -533,4 +533,14 @@ mod tests {
             ]
         );
     }
+}
+
+/// A number as Go's compact printer writes it in messages (`numString`): apd's form
+/// (`1E+3`), with `.0` added to a float that has neither exponent nor point.
+fn num_string(n: &crate::num::Num) -> String {
+    let mut s = n.to_json();
+    if !n.is_int() && !s.contains(['e', 'E', '.']) {
+        s.push_str(".0");
+    }
+    s
 }
