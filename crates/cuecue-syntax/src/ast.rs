@@ -436,9 +436,17 @@ pub struct Ast {
     pub(crate) node_comment_index: Vec<(NodeKey, u32, u32)>,
     pub(crate) node_comment_list: Vec<NodeComment>,
     pub(crate) import_decls: Vec<ImportDecl>,
+    /// Whether the file has the `aliasv2` experiment (by language version or attribute).
+    pub(crate) alias_v2: bool,
 }
 
 impl Ast {
+    /// Whether the file has the `aliasv2` experiment (`self`, postfix aliases): language
+    /// version v0.18.0 or later, or `@experiment(aliasv2)`.
+    pub fn alias_v2(&self) -> bool {
+        self.alias_v2
+    }
+
     /// The text of an interned identifier.
     pub fn name(&self, sym: Symbol) -> &str {
         &self.symbols[sym.0 as usize]

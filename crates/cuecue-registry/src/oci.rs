@@ -86,7 +86,7 @@ impl Client {
         let url = format!("{}/manifests/{}", base(loc), loc.tag);
         let mut resp = self
             .get(&url, loc, MANIFEST_ACCEPT)
-            .map_err(|e| in_module(e, loc, module))?;
+            .map_err(|e| request_err(e, loc, module, &url))?;
         if !resp.status().is_success() {
             return not_found_or_err(resp, loc, module);
         }
@@ -119,7 +119,7 @@ impl Client {
         let url = format!("{}/blobs/{digest}", base(loc));
         let resp = self
             .get(&url, loc, "*/*")
-            .map_err(|e| in_module(e, loc, module))?;
+            .map_err(|e| request_err(e, loc, module, &url))?;
         if !resp.status().is_success() {
             not_found_or_err::<()>(resp, loc, module)?;
             return Err(Error::NotFound {
@@ -156,7 +156,7 @@ impl Client {
         loop {
             let mut resp = self
                 .get(&url, loc, "application/json")
-                .map_err(|e| in_module(e, loc, module))?;
+                .map_err(|e| request_err(e, loc, module, &url))?;
             if !resp.status().is_success() {
                 return not_found_or_err::<()>(resp, loc, module).map(|_| None);
             }
@@ -756,13 +756,16 @@ fn net(loc: &Location, e: &dyn std::fmt::Display) -> Error {
     }
 }
 
-/// A request that never got an HTTP answer, as `ociclient` (`cannot do HTTP request: ...`) and
-/// `modregistry` (naming the module) report it.
-fn in_module(e: Error, loc: &Location, module: &str) -> Error {
+/// A failure inside the HTTP round trip (authentication, the network) as Go's `ociclient`
+/// reports it, `cannot do HTTP request: Get "<url>": <err>`, for module `module`.
+fn request_err(e: Error, loc: &Location, module: &str, url: &str) -> Error {
     match e {
-        Error::Auth { message, .. } | Error::Network { message, .. } => {
-            registry_err(loc, module, 0, format!("cannot do HTTP request: {message}"))
-        }
+        Error::Auth { message, .. } | Error::Network { message, .. } => registry_err(
+            loc,
+            module,
+            0,
+            format!("cannot do HTTP request: Get {url:?}: {message}"),
+        ),
         e => e,
     }
 }

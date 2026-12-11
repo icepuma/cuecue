@@ -58,7 +58,23 @@ impl Engine {
 
     fn finalize_inner(&mut self, v: VertexId) {
         self.expand(v);
-        let v = self.store.deref(v);
+        let t = self.store.deref(v);
+        if t != v && self.store.v(v).shared && self.store.v(t).status == Status::Finalizing {
+            // The vertex `v` shares is being finalized above it: `v` lies within its own value
+            // (`D: a: T, T: b: D`), a structural cycle.
+            self.unshare(v);
+            let pos = self.conjunct_positions(v);
+            let b = crate::error::Bottom::new(
+                crate::error::ErrCode::StructuralCycle,
+                "structural cycle",
+            )
+            .at_all(&pos);
+            let vx = self.store.vm(v);
+            vx.err = Some(b.arc());
+            vx.status = Status::Final;
+            return;
+        }
+        let v = t;
         if self.store.v(v).status >= Status::Finalizing {
             return;
         }
@@ -77,7 +93,7 @@ impl Engine {
         } else {
             self.store.v(v).arcs.clone()
         };
-        for a in arcs {
+        for &a in &arcs {
             if self.store.v(a).arc_type == ArcType::Member {
                 self.finalize(a);
                 // Go's `failsDisjunct`: in a disjunct, a field that fails fails the disjunct,
