@@ -18,6 +18,8 @@ use crate::store::VertexId;
 pub struct Runtime {
     pub(crate) eng: Engine,
     legacy_embed: bool,
+    /// The language version set with [`Runtime::set_language_version`], if any.
+    language_version: Option<String>,
 }
 
 impl Runtime {
@@ -25,6 +27,7 @@ impl Runtime {
         Runtime {
             eng: Engine::new(Arc::new(registry)),
             legacy_embed: false,
+            language_version: None,
         }
     }
 
@@ -39,6 +42,7 @@ impl Runtime {
             .and_then(|p| p.parse().ok())
             .unwrap_or(u32::MAX);
         self.legacy_embed = major == 0 && minor < 18;
+        self.language_version = (!version.is_empty()).then(|| version.to_owned());
     }
 
     /// Reserves a package id for an import path (so packages can be compiled in any order).
@@ -110,6 +114,7 @@ impl Runtime {
                 &empty,
             );
             c.legacy_embed = self.legacy_embed;
+            c.language_version = self.language_version.as_deref();
             c.injections = injections;
             let exprs = c.compile_files(files);
             (exprs, c.errors)
@@ -258,6 +263,7 @@ impl Runtime {
                 &empty,
             );
             c.legacy_embed = self.legacy_embed;
+            c.language_version = self.language_version.as_deref();
             let exprs = c.compile_files(&files);
             (exprs, c.errors)
         };

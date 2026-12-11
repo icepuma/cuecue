@@ -103,6 +103,8 @@ pub struct Func {
     pub defaults: Vec<Const>,
     /// The strings the last parameter accepts, if restricted (`path`'s `os`).
     pub choices: Vec<&'static str>,
+    /// The language version that added the builtin (`v0.14.0`), if it is checked.
+    pub added: Option<&'static str>,
     pub imp: Imp,
 }
 
@@ -185,6 +187,7 @@ impl Package {
             raw: matches!(mode, Mode::Raw | Mode::RawValidator),
             defaults: Vec::new(),
             choices: Vec::new(),
+            added: None,
             imp,
         };
         self.members.push((name.to_owned(), Member::Func(f)));
@@ -232,6 +235,16 @@ impl Package {
     pub fn choices(mut self, choices: &[&'static str]) -> Self {
         if let Some((_, Member::Func(f))) = self.members.last_mut() {
             f.choices = choices.to_vec();
+        }
+        self
+    }
+
+    /// Marks the function added last as available from language version `version` on
+    /// (`v0.14.0`); a file of an older module version cannot refer to it.
+    #[must_use]
+    pub fn added(mut self, version: &'static str) -> Self {
+        if let Some((_, Member::Func(f))) = self.members.last_mut() {
+            f.added = Some(version);
         }
         self
     }

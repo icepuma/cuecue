@@ -101,6 +101,8 @@ pub(crate) struct Compiler<'a> {
     pub(crate) errors: Vec<CompileError>,
     /// Compile for a language version before v0.18 (see `StructLit::legacy_embed`).
     pub(crate) legacy_embed: bool,
+    /// The module's language version, if set: builtins added later are not available.
+    pub(crate) language_version: Option<&'a str>,
     frames: Vec<Frame>,
     /// Top-level identifier labels of all files.
     file_scope: FxSet<Box<str>>,
@@ -135,6 +137,7 @@ impl<'a> Compiler<'a> {
             imports,
             errors: Vec::new(),
             legacy_embed: false,
+            language_version: None,
             frames: Vec::new(),
             file_scope: FxSet::default(),
             path: Vec::new(),
