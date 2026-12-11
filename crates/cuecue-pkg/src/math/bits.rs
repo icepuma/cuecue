@@ -16,14 +16,29 @@ fn uint(c: &mut Call<'_>, i: usize) -> Result<u64, CallError> {
     Ok(u64::try_from(v).unwrap_or(u64::MAX))
 }
 
-fn shift(c: &mut Call<'_>, g: fn(&IBig, usize) -> IBig) -> R {
+/// `Lsh(x, n)`: Go's `nat.lsh` allocates `len(x)+n/64+1` words for a non-zero `x`; a length
+/// past `maxAlloc` (2^48 bytes on 64-bit) panics in `makeslice`, which the builtin call
+/// reports.
+fn lsh(c: &mut Call<'_>) -> R {
+    const MAX_WORDS: u64 = (1 << 48) / 8;
     let x = big(c, 0)?;
-    let n = usize::try_from(uint(c, 1)?).map_err(|_| CallError::new("shift too large"))?;
-    // ponytail: Go would try to allocate; a shift past 2^32 bits is refused here instead.
-    if n > 1 << 32 {
-        return Err(CallError::new("shift too large"));
+    let n = uint(c, 1)?;
+    if x != IBig::ZERO {
+        let words = u64::try_from(b::len(&x)).unwrap_or(u64::MAX).div_ceil(64) + n / 64 + 1;
+        if words > MAX_WORDS {
+            return Err(CallError::new("runtime error: makeslice: len out of range"));
+        }
     }
-    Ok(from_big(&g(&x, n)))
+    let n = usize::try_from(n)
+        .map_err(|_| CallError::new("runtime error: makeslice: len out of range"))?;
+    Ok(from_big(&b::lsh(&x, n)))
+}
+
+/// `Rsh(x, n)`: any shift is fine (the result is 0 or -1 once `n` passes the length of `x`).
+fn rsh(c: &mut Call<'_>) -> R {
+    let x = big(c, 0)?;
+    let n = usize::try_from(uint(c, 1)?).unwrap_or(usize::MAX);
+    Ok(from_big(&b::rsh(&x, n)))
 }
 
 fn op2(c: &mut Call<'_>, g: fn(&IBig, &IBig) -> IBig) -> R {
@@ -33,8 +48,8 @@ fn op2(c: &mut Call<'_>, g: fn(&IBig, &IBig) -> IBig) -> R {
 
 pub fn package() -> Package {
     Package::new("math/bits")
-        .func("Lsh", &[I, I], I, |c| shift(c, b::lsh))
-        .func("Rsh", &[I, I], I, |c| shift(c, b::rsh))
+        .func("Lsh", &[I, I], I, lsh)
+        .func("Rsh", &[I, I], I, rsh)
         .func("At", &[I, I], I, |c| {
             let x = big(c, 0)?;
             Ok(Val::int(i64::from(b::at(&x, uint(c, 1)?).map_err(std)?)))

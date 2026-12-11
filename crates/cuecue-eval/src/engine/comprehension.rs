@@ -77,11 +77,14 @@ impl Engine {
                 let others: Vec<&Yields> = (left[k + 1..].iter().chain(&waiting))
                     .filter_map(|&j| yields[j].as_ref())
                     .collect();
-                if let Some(Pending::Comp { comp, env, .. }) = &comps[i]
+                if let Some(Pending::Comp { comp, env, close }) = &comps[i]
                     && !others.is_empty()
                 {
                     let (comp, env) = (comp.clone(), *env);
-                    if self.waits(ctx.v, &comp, env, &others) {
+                    let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                    let waits = self.waits(ctx.v, &comp, env, &others);
+                    self.ci_cyclic = outer;
+                    if waits {
                         waiting.push(i);
                         continue;
                     }
@@ -108,6 +111,17 @@ impl Engine {
             }
             left = waiting;
         }
+    }
+
+    /// A comprehension task of `v` completed, failed or was dropped (see
+    /// `Extra::comps_active`).
+    pub(crate) fn comp_done(&mut self, v: VertexId) {
+        let x = self.store.vm(v).extra();
+        debug_assert!(
+            x.comps_active > 0,
+            "comprehension task count of {v:?} underflows"
+        );
+        x.comps_active = x.comps_active.saturating_sub(1);
     }
 
     /// Whether arc `label` of `p` is one that a comprehension waiting in the deadlock being
@@ -225,6 +239,7 @@ impl Engine {
                     self.add_expr(ctx, comp.body, e, close);
                 }
                 ctx.comp = prev;
+                self.comp_done(ctx.v);
             }
             Err(b) => {
                 let p = Pending::Comp {

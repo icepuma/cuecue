@@ -44,7 +44,11 @@ impl Compiler<'_> {
         let mut attr_pos = Vec::new();
         let mut attr_docs = Vec::new();
         let mut sections = Vec::new();
+        let mut first_section = false;
+        // The end of the last declaration and, for a field, its value.
+        let mut last: Option<(u32, Option<ExprId>)> = None;
         for (id, ad) in decls_ids.zip(decls) {
+            last = Some((ast.decl_span(ad).end, None));
             let section = !out.is_empty() && self.new_section(id, ad);
             if let AstDecl::Attribute(a) = ad {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
@@ -78,12 +82,18 @@ impl Compiler<'_> {
                 ) = (ad, &d)
                 {
                     self.record_meta(f, *value, docs, section);
+                    last = last.map(|(end, _)| (end, Some(*value)));
                 }
                 if section {
                     sections.push(u32::try_from(out.len()).unwrap_or(u32::MAX));
+                } else if out.is_empty() {
+                    first_section = self.new_section(id, ad);
                 }
                 out.push(d);
             }
+        }
+        if !is_file && let Some((end, Some(value))) = last {
+            self.trailing_doc(span, end, value);
         }
         self.pop_frame();
         let id = self.prog.add_struct(StructLit {
@@ -104,7 +114,40 @@ impl Compiler<'_> {
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
         }
+        if first_section {
+            self.prog.first_sections.insert(id);
+        }
         self.add(Ir::Struct(id), pos)
+    }
+
+    /// Go's parser makes a comment group that ends on the line right before a struct's closing
+    /// brace a doc comment it cannot lead, so it stays on the last declaration, after it;
+    /// export carries it along with that field (`extractDocs`: `cg.Doc && cg.Position != 0`).
+    /// Records it for the field whose value is `value`, which ends at `after`.
+    fn trailing_doc(&mut self, span: Span, after: u32, value: ExprId) {
+        let close = span.end.saturating_sub(1);
+        if self.src.as_bytes().get(close as usize) != Some(&b'}') {
+            return;
+        }
+        let Some(g) = (self.ast.comments().iter().rev())
+            .find(|g| g.span.start >= after && g.span.end <= close)
+        else {
+            return;
+        };
+        let newlines = |s: &str| s.bytes().filter(|&b| b == b'\n').count();
+        let next = &self.src[g.span.end as usize..close as usize];
+        // The brace follows on the next line.
+        if !next.trim().is_empty() || newlines(next) != 1 {
+            return;
+        }
+        let blank = &self.src[..g.span.start as usize];
+        let blank = &blank[blank.trim_end().len()..];
+        // A group on the line of the code before it is a line comment, not a doc comment.
+        if newlines(blank) == 0 {
+            return;
+        }
+        let doc = self.comment_text(g);
+        self.prog.meta.entry(value).or_default().trailing = Some((doc, newlines(blank) > 1));
     }
 
     /// The text of a comment group without the `//` markers.
@@ -226,6 +269,7 @@ impl Compiler<'_> {
                     attrs,
                     attr_pos,
                     section,
+                    trailing: None,
                 },
             );
         }
@@ -638,6 +682,7 @@ impl Compiler<'_> {
                     let n = self.ast.name(value.name).to_owned();
                     let vl = self.ident_label(&n);
                     self.bind(&n, Binding::Var(vl));
+                    self.prog.for_vars.extend(key.into_iter().chain([vl]));
                     // Go's forScope: errors below carry `for[]` in their path.
                     self.path.push("for[]".into());
                     clauses.push(Clause::For {

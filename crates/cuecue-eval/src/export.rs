@@ -108,9 +108,11 @@ struct Exporter<'a> {
     clean: crate::hash::FxSet<VertexId>,
     /// The references of the shared vertices on the path (Go's `validator.sharedPositions`).
     shared: Vec<crate::ir::Pos>,
-    /// The vertices reached through sharing so far (Go's `validator.visited`): reached again,
-    /// their errors are not reported again.
+    /// Shared vertices reached through a field sharing them (Go's `validator.visited`): their
+    /// errors are reported through the first such field only.
     visited: crate::hash::FxSet<VertexId>,
+    /// Inside a shared vertex reached before: errors are not reported again.
+    muted: u32,
     /// The first value without a data form (a function): Go's marshaling stops there,
     /// after validation found no error.
     unconvertible: Option<ExportError>,
@@ -135,6 +137,7 @@ impl Engine {
             clean: crate::hash::FxSet::default(),
             shared: Vec::new(),
             visited: crate::hash::FxSet::default(),
+            muted: 0,
             unconvertible: None,
             path,
         };
@@ -172,6 +175,9 @@ impl Exporter<'_> {
     }
 
     fn push_err(&mut self, err: Arc<Bottom>, made: bool) {
+        if self.muted > 0 {
+            return;
+        }
         let path = err
             .path
             .as_deref()
@@ -219,13 +225,12 @@ impl Exporter<'_> {
         {
             self.shared.push(*p);
         }
+        // Go validates each dereferenced node once (`visited`); the value is still exported.
         let w = self.eng.store.deref(v);
-        let again = w != v && !self.visited.insert(w);
-        let errs = self.errs.len();
+        let mute = w != v && !self.visited.insert(w);
+        self.muted += u32::from(mute);
         let out = crate::engine::grow_stack(|| self.vertex_inner(v));
-        if again {
-            self.errs.truncate(errs);
-        }
+        self.muted -= u32::from(mute);
         self.shared.truncate(n);
         out
     }

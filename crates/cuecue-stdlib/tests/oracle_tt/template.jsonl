@@ -2430,6 +2430,15 @@
 {"fn": "template.Execute", "args": ["{{slice . 0 3}}", [1, 2, 3]], "ok": "[1 2 3]"}
 {"fn": "template.Execute", "args": ["{{slice . 0 4}}", "abc"], "err": "template: :1:2: executing \"\" at <slice . 0 4>: error calling slice: index out of range: 4"}
 {"fn": "template.Execute", "args": ["{{slice . 0 4}}", [1, 2, 3, 4, 5]], "ok": "[1 2 3 4]"}
+{"fn": "template.Execute", "args": ["{{slice . 0 4}}", [1, 2, 3]], "ok": "[1 2 3 <nil>]"}
+{"fn": "template.Execute", "args": ["{{slice . 0 4}}", {"$b": "616263"}], "ok": "[97 98 99 0]"}
+{"fn": "template.Execute", "args": ["{{slice . 0 5}}", [1, 2, 3]], "err": "template: :1:2: executing \"\" at <slice . 0 5>: error calling slice: index out of range: 5"}
+{"fn": "template.Execute", "args": ["{{slice . 0 8}}{{slice . 0 9}}", {"$b": "616263"}], "err": "template: :1:17: executing \"\" at <slice . 0 9>: error calling slice: index out of range: 9"}
+{"fn": "template.Execute", "args": ["{{slice . 0 8}}{{slice . 0 9}}", [1, 2, 3, 4, 5]], "err": "template: :1:17: executing \"\" at <slice . 0 9>: error calling slice: index out of range: 9"}
+{"fn": "template.Execute", "args": ["{{slice (slice . 1 2) 0 3}}{{slice (slice . 0 1 2) 0 2}}{{slice (slice . 0 1 2) 0 3}}", [1, 2, 3]], "err": "template: :1:58: executing \"\" at <slice (slice . 0 1 2) 0 3>: error calling slice: index out of range: 3"}
+{"fn": "template.Execute", "args": ["{{slice (slice . 1 2) 0 3}}{{slice (slice . 0 1 2) 0 2}}{{slice (slice . 0 1 2) 0 3}}", {"$b": "616263"}], "err": "template: :1:58: executing \"\" at <slice (slice . 0 1 2) 0 3>: error calling slice: index out of range: 3"}
+{"fn": "template.Execute", "args": ["{{len (slice . 0 71)}}{{len (slice . 0 72)}}", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]], "err": "template: :1:29: executing \"\" at <slice . 0 72>: error calling slice: index out of range: 72"}
+{"fn": "template.Execute", "args": ["{{index (slice . 0 4) 3}}", [1, 2, 3]], "ok": "<no value>"}
 {"fn": "template.Execute", "args": ["{{slice . 1 2 1}}", [1, 2, 3]], "err": "template: :1:2: executing \"\" at <slice . 1 2 1>: error calling slice: invalid slice index: 2 > 1"}
 {"fn": "template.Execute", "args": ["{{slice . 1 2 3 4}}", [1, 2, 3]], "err": "template: :1:2: executing \"\" at <slice . 1 2 3 4>: error calling slice: too many slice indexes: 4"}
 {"fn": "template.Execute", "args": ["{{slice . -1}}", "abc"], "err": "template: :1:2: executing \"\" at <slice . -1>: error calling slice: index out of range: -1"}

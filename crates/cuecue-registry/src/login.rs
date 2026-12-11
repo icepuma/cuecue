@@ -38,8 +38,8 @@ pub struct Token {
     pub access_token: String,
     pub token_type: String,
     pub refresh_token: String,
-    /// Seconds since the Unix epoch.
-    pub expiry: Option<i64>,
+    /// oauth2's `Token.Expiry`.
+    pub expiry: Option<cuecue_stdlib::time::Instant>,
 }
 
 /// The OAuth endpoints of one registry host.
@@ -154,7 +154,7 @@ impl OAuth {
                             .get("expires_in")
                             .and_then(Value::as_i64)
                             .filter(|&e| e > 0)
-                            .map(|e| auth::now_unix() + e),
+                            .map(auth::expiry_in),
                     });
                 }
                 Err(e) if e.message == "oauth2: \"authorization_pending\"" => {}

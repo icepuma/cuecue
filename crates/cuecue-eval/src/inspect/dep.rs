@@ -382,6 +382,24 @@ impl Runtime {
         }
     }
 
+    /// Go's `Vertex.IsDetached`: no vertex on the way up to the top is rooted, as only
+    /// the arcs below a package root are. A value computed in place is not an arc of its
+    /// parent.
+    pub(crate) fn is_detached(&self, mut v: VertexId) -> bool {
+        let st = &self.eng.store;
+        if st.v(v).parent.is_none() {
+            return !self.eng.pkgs.iter().any(|p| p.root == Some(v));
+        }
+        // Up through the arcs: a value computed in place has a parent it is no arc of.
+        while let Some(p) = st.v(v).parent {
+            if !st.v(st.deref(p)).arcs.contains(&v) {
+                return true;
+            }
+            v = p;
+        }
+        false
+    }
+
     /// Resolves reference `e` once per environment (Go's `resolved`): `None` when it was
     /// already resolved.
     fn resolve_dep(

@@ -63,6 +63,7 @@ cross_module_builtin_versions
 cyclecomp
 def_basic
 def_force
+def_functions
 def_inline
 def_issue2251
 def_issue2252
@@ -120,6 +121,7 @@ eval_mixedfiletypes
 eval_newline
 eval_notexistfatal
 eval_notexistincomplete
+eval_rec
 eval_resolve
 eval_stdin
 eval_tags
@@ -444,6 +446,7 @@ test_files
 toolonly
 trim
 trim_force
+trim_functions
 trim_package
 trim_stdin
 unknown_args
