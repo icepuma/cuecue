@@ -77,7 +77,7 @@ impl Engine {
         if attempt {
             x.extra().attempt_only = true;
         }
-        self.retired.extend(arcs);
+        self.store.recycle(arcs);
     }
 
     /// Marks `v` as a struct, written as literal `lit` if known.
