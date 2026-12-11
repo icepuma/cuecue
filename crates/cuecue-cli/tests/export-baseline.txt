@@ -109,6 +109,7 @@ cmd/eval_hidden.2 yaml
 cmd/eval_hidden.3
 cmd/eval_hidden.3 yaml
 cmd/eval_hiddenfail.1
+cmd/eval_hiddenfail.1 msg
 cmd/eval_import.1
 cmd/eval_import.1 yaml
 cmd/eval_import_bad.1
@@ -652,6 +653,8 @@ cue/comprehensions/issue4521
 cue/comprehensions/issue4521 yaml
 cue/comprehensions/issue507
 cue/comprehensions/issue507 yaml
+cue/comprehensions/issue843
+cue/comprehensions/issue843 yaml
 cue/comprehensions/lists
 cue/comprehensions/multi
 cue/comprehensions/multi yaml

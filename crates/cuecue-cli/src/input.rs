@@ -191,10 +191,6 @@ impl DataFile {
     }
 }
 
-/// How `cue` names stdin CUE in the loader's filesystem (a hidden name, so package
-/// directories do not pick it up).
-const STDIN_CUE: &str = ".-stdin.cue";
-
 /// Options that shape how inputs are combined.
 #[derive(Debug, Default)]
 pub(crate) struct LoadOpts<'a> {
@@ -334,29 +330,12 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }
-    let join = |n: &str| {
-        if env.cwd.is_empty() {
-            n.to_owned()
-        } else {
-            format!("{}/{n}", env.cwd)
-        }
-    };
-    let mut args = args.to_vec();
     if args.iter().any(|a| a == "-") {
-        let src = read_stdin()?;
-        for i in 0..args.len() {
-            let qualified = i > 0 && args[i - 1].ends_with(':') && !args[i - 1].starts_with('.');
-            if args[i] == "-" && !qualified {
-                STDIN_CUE.clone_into(&mut args[i]);
-                cfg.overlay.insert(join(STDIN_CUE), src.clone());
-            } else if args[i] == "-" {
-                cfg.overlay.insert(join("-"), src.clone());
-            }
-        }
+        cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
     let loader = Loader::with_config(&fs, cfg);
-    let mut insts = loader.load(&args).map_err(|e| Fail::new(e.to_string()))?;
+    let mut insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     // Data files named next to packages join every package (Go's orphaned files).
     if insts.len() > 1
         && let Some(i) = insts
@@ -370,7 +349,6 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     }
     let mut ctx = cuecue::Context::new();
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
-    ctx.set_display_name(&join(STDIN_CUE), "-");
     let mut l = Loaded {
         ctx,
         values: Vec::new(),

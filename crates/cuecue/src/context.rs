@@ -45,8 +45,6 @@ pub struct Context {
     dir: String,
     /// The filesystem root on disk, for decode errors that name a file without a position.
     os_root: Option<String>,
-    /// Display names of files that are not shown by path (stdin).
-    names: HashMap<String, String>,
 }
 
 impl std::fmt::Debug for Context {
@@ -80,7 +78,6 @@ impl Context {
             anon: 0,
             dir: String::new(),
             os_root: None,
-            names: HashMap::new(),
         }
     }
 
@@ -105,19 +102,9 @@ impl Context {
         self.os_root = os_root.map(|r| r.trim_end_matches('/').to_owned());
     }
 
-    /// Shows file `path` (of the loader's filesystem) as `name` in positions, e.g. `-` for
-    /// CUE read from stdin into an overlay file.
-    pub fn set_display_name(&mut self, path: &str, name: &str) {
-        self.names
-            .insert(path.trim_start_matches("./").to_owned(), name.to_owned());
-    }
-
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
     fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
-        if let Some(n) = self.names.get(path) {
-            return n.clone();
-        }
         if path == "-" || path.ends_with("/-") {
             return "-".into();
         }
