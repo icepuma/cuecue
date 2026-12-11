@@ -1327,9 +1327,9 @@ impl Printer<'_> {
                 self.expr(x, depth, 8);
                 self.out.push_str("...");
             }
-            // The source of a function literal; the final formatting pass gives it its
-            // canonical form, as Go re-parses and formats it.
-            Expr::Func(src) => self.out.push_str(src),
+            // The source of a function literal, formatted as Go's `reparseFunc` formats it
+            // (`format.Node`) before re-parsing it.
+            Expr::Func(src) => self.out.push_str(&format_func(src)),
             Expr::Alias(name, x) => {
                 self.out.push_str(name);
                 self.out.push('=');
@@ -1562,6 +1562,19 @@ fn triple_quote_hashes(b: &[u8]) -> usize {
         n = n.max(i - e);
     }
     n
+}
+
+/// The function literal `src` formatted (Go's `format.Node` in `reparseFunc`), parsed as
+/// the sole embedding of a file with the functions experiment, as Go re-parses it.
+fn format_func(src: &str) -> String {
+    const HEAD: &str = "@experiment(functions)\n\n";
+    let opts = cuecue_format::FormatOptions::default();
+    match cuecue_format::format_source(&format!("{HEAD}{src}"), &opts) {
+        Ok(s) => s
+            .strip_prefix(HEAD)
+            .map_or_else(|| src.to_owned(), |s| s.trim_end().to_owned()),
+        Err(_) => src.to_owned(),
+    }
 }
 
 #[cfg(test)]

@@ -58,6 +58,7 @@ cross_module_builtin_versions
 cyclecomp
 def_basic
 def_force
+def_functions
 def_inline
 def_issue2251
 def_issue2252
