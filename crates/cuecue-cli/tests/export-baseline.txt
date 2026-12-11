@@ -1120,6 +1120,7 @@ cue/disjunctions/operands msg
 cue/disjunctions/propagate_err
 cue/disjunctions/propagate_err msg
 cue/disjunctions/resolve
+cue/disjunctions/resolve msg
 cue/disjunctions/specdeviation
 cue/disjunctions/specdeviation msg
 cue/eval/basictypes
