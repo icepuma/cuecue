@@ -58,11 +58,7 @@ impl Engine {
                 typed(self);
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
-                        // The scalar's positions: a type noted before it adds none (Go's
-                        // `BasicType` has no place in the conflict).
-                        let vx = self.store.v(v);
-                        let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
-                        let ps = vx.pos.get(from..).unwrap_or_default().to_vec();
+                        let ps = self.scalar_positions(v);
                         let b = self.constraint_error(v, b, &val, pos, &ps);
                         self.add_err(v, b.arc());
                     }
@@ -85,9 +81,7 @@ impl Engine {
                             self.fmt_value(&s)
                         );
                         // Go's reportConflict(n.scalar, v): the positions of the two values.
-                        let vx = self.store.v(v);
-                        let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
-                        let mut ps = vx.pos.get(from..).unwrap_or_default().to_vec();
+                        let mut ps = self.scalar_positions(v);
                         ps.push(pos);
                         self.def_positions(self.store.v(v).scalar_def, &mut ps);
                         self.def_positions(def, &mut ps);
@@ -129,6 +123,10 @@ impl Engine {
             self.schedule_default_check(f.head, v);
         }
         let Some(s) = self.store.v(v).scalar.clone() else {
+            let noted = self.store.v(v).pos.len();
+            if noted > 0 {
+                self.store.vm(v).extra().scalar_from = u32::try_from(noted).unwrap_or(u32::MAX);
+            }
             let vx = self.store.vm(v);
             vx.scalar = Some(val);
             vx.scalar_pos = pos;
@@ -162,15 +160,13 @@ impl Engine {
                     self.fmt_value(&s)
                 );
                 // Go's reportConflict(x, n.scalar): the positions of the two values.
-                let mut ps = self.store.v(v).pos.clone();
+                let mut ps = self.scalar_positions(v);
                 ps.push(pos);
                 self.def_positions(self.store.v(v).scalar_def, &mut ps);
                 self.def_positions(def, &mut ps);
                 self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             }
-            // Invariant: the merge helpers return path-less errors, except `wrap_err`'s,
-            // whose path is set (empty); a path here marks a wrapped error.
-            Err(b) if b.path.is_some() => {
+            Err(b) if b.wrap > 0 => {
                 // An error wrapping another (Go's `errors.Wrapf`, such as conflicting
                 // defaults) keeps its positions; only where the value was added is noted.
                 let mut ps = Vec::new();
@@ -178,7 +174,7 @@ impl Engine {
                 self.add_err(v, (*b).clone().at_all(&ps).arc());
             }
             Err(b) if matches!((&s, &val), (Value::Fn(_), Value::Fn(_))) => {
-                let mut ps = self.store.v(v).pos.clone();
+                let mut ps = self.scalar_positions(v);
                 ps.push(pos);
                 self.add_err(v, (*b).clone().at_all(&ps).arc());
             }
@@ -237,6 +233,14 @@ impl Engine {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// The positions of the scalar of `v` (Go's `n.scalar`): those noted from when it was
+    /// set; a type noted before it has no place in its conflicts.
+    fn scalar_positions(&self, v: VertexId) -> Vec<Pos> {
+        let vx = self.store.v(v);
+        let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
+        vx.pos.get(from..).unwrap_or_default().to_vec()
     }
 
     fn note_pos(&mut self, v: VertexId, pos: Pos) {

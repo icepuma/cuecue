@@ -568,6 +568,7 @@ pub(crate) fn wrap_err(b: &Bottom, at: Pos, msg: &str) -> Bottom {
     let mut w = Bottom::new(b.code, format!("{msg}: {}", b.msg)).at(at);
     w = w.at_all(&b.pos).primary_if_placed();
     w.path = Some(Vec::new());
+    w.wrap = u32::try_from(msg.len()).unwrap_or(0);
     w
 }
 
