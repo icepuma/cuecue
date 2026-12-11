@@ -125,12 +125,7 @@ impl Processor<'_, '_, '_, '_> {
             }
         }
         let file = self.l.parse_file(loc, &path)?;
-        if let Some((at, msg)) =
-            self.l
-                .version_attr_in(loc.fs, !loc.external(), &path, &file.src, &file.parsed.ast)
-        {
-            return Err(LoadError::at(msg, self.l.pos(loc, &file, at)));
-        }
+        self.l.check_version_attr(loc, &path, &file)?;
         let pkg = file.package.clone().unwrap_or_else(|| "_".into());
         let all = self.req.mode == Mode::All;
         let target_is_main = if pkg == self.main.name && (same_dir || pkg != "_") {

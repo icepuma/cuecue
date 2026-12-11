@@ -172,9 +172,22 @@ impl<'a> Loader<'a> {
         self.version_attr_in(&self.fs, true, path, src, ast)
     }
 
+    /// [`Loader::version_attr_error`] for the file at `path` of `loc`, as a load error.
+    pub(crate) fn check_version_attr(
+        &self,
+        loc: &Loc<'_>,
+        path: &str,
+        file: &File,
+    ) -> Result<(), LoadError> {
+        match self.version_attr_in(loc.fs, !loc.external(), path, &file.src, &file.parsed.ast) {
+            Some((at, msg)) => Err(LoadError::at(msg, self.pos(loc, file, at))),
+            None => Ok(()),
+        }
+    }
+
     /// [`Loader::version_attr_error`] for a file of `fs`; `main` says whether `fs` is the main
     /// filesystem, whose module root's module file is already parsed.
-    pub(crate) fn version_attr_in(
+    fn version_attr_in(
         &self,
         fs: &dyn FileSystem,
         main: bool,
