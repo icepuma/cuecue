@@ -419,6 +419,22 @@ struct Syn<'r> {
 }
 
 impl Runtime {
+    /// The evaluated scalar `v` as simplified export prints it (Go's `exporter.value`): its
+    /// literal, or its kind and bounds, a predeclared type when they are exactly one
+    /// (`int64`, `uint & >0`), and validators.
+    pub fn scalar_syntax(&mut self, v: VertexId) -> Expr {
+        Syn {
+            rt: self,
+            piv: None,
+            merging: HashSet::new(),
+            postfix: true,
+            aliases: Vec::new(),
+            used: None,
+            root: Some(v),
+        }
+        .value_syntax(v)
+    }
+
     /// The conjuncts of `v` as written (Go's `Value.Source`, one per conjunct): `k: #D & {h:
     /// 1}` gives `[And([#D, {h: 1}])]`. References keep their names, struct literals all their
     /// declarations, `let`s included.
@@ -1516,10 +1532,8 @@ impl Syn<'_> {
             )),
             Ir::Null => Expr::Null,
             Ir::Bool(x) => Expr::Bool(x),
-            Ir::Num(n) => match self.rt.eng.prog.lit_text(e) {
-                Some(t) => Expr::NumText(n, t.to_owned()),
-                None => Expr::Num(n),
-            },
+            // Go's expression path exports a value without its conjuncts: canonically.
+            Ir::Num(n) => Expr::Num(n),
             Ir::Str(s) => Expr::String(s.to_string()),
             Ir::Bytes(x) => Expr::Bytes(x.to_vec()),
             Ir::Basic(k) => Expr::Kind(k),
