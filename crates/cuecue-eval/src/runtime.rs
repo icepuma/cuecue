@@ -702,6 +702,33 @@ impl Runtime {
         self.eng.store.v(w).err.clone()
     }
 
+    /// Go's `Value.Err` of an evaluated value: its own error, else the first error that is
+    /// not incomplete of a field or element, recursively (Go's `AddChildError`, which makes
+    /// it the struct's error), with the vertex it came from.
+    pub fn child_error(
+        &mut self,
+        v: VertexId,
+    ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
+        if let Some(b) = self.bottom(v) {
+            return Some((v, b));
+        }
+        for a in self.value_arcs(v) {
+            // `faultsParent`: fields and required fields, not optional ones.
+            if !matches!(
+                self.eng.store.v(a).arc_type,
+                crate::ir::ArcType::Member | crate::ir::ArcType::Required
+            ) {
+                continue;
+            }
+            if let Some((x, b)) = self.child_error(a)
+                && !b.is_incomplete()
+            {
+                return Some((x, b));
+            }
+        }
+        None
+    }
+
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).
     pub fn format(&mut self, v: VertexId) -> String {
         self.eng.expand(v);
