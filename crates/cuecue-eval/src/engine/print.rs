@@ -2,8 +2,7 @@
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ArcType;
-use crate::ir::Ir;
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, ListElem, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
 use crate::store::{ConjExpr, VertexId};
@@ -11,6 +10,13 @@ use crate::value::Value;
 
 /// Depth limit for printing nested values in messages.
 const MAX_DEPTH: u32 = 8;
+
+/// A bytes literal: `'a\'b'`.
+fn bytes_lit(b: &[u8]) -> String {
+    let q = quote(&String::from_utf8_lossy(b));
+    let body = q[1..q.len() - 1].replace("\\\"", "\"").replace('\'', "\\'");
+    format!("'{body}'")
+}
 
 impl Engine {
     /// Formats a value as CUE syntax (compact, for error messages).
@@ -27,12 +33,7 @@ impl Engine {
             Value::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
             Value::Num(n) => s.push_str(&n.to_cue()),
             Value::Str(x) => s.push_str(&quote(x)),
-            Value::Bytes(b) => {
-                let q = quote(&String::from_utf8_lossy(b));
-                s.push('\'');
-                s.push_str(&q[1..q.len() - 1].replace("\\\"", "\"").replace('\'', "\\'"));
-                s.push('\'');
-            }
+            Value::Bytes(b) => s.push_str(&bytes_lit(b)),
             Value::Basic(k) => s.push_str(&k.name()),
             Value::Bound(op, x) => {
                 s.push_str(op.token());
@@ -206,5 +207,294 @@ impl Engine {
             }
             s.push_str(&x.kind.name());
         }
+    }
+}
+
+impl Engine {
+    /// An expression in compact source form, as Go prints a conjunct in messages
+    /// (`conflicting values {a:1} and number`): struct and list literals with their
+    /// declarations, references by name, binary expressions parenthesized.
+    // Callers (`describe`, `meet_kind_only`) switch over to it next.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn fmt_expr(&self, e: ExprId) -> String {
+        let mut s = String::new();
+        self.write_expr(&mut s, e, 0);
+        s
+    }
+
+    fn write_expr(&self, s: &mut String, e: ExprId, depth: u32) {
+        if depth > MAX_DEPTH {
+            s.push_str("...");
+            return;
+        }
+        let d = depth + 1;
+        match self.prog.ir(e) {
+            Ir::Top => s.push('_'),
+            Ir::Bottom(_) => s.push_str("_|_"),
+            Ir::Null => s.push_str("null"),
+            Ir::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
+            Ir::Num(n) => s.push_str(&n.to_cue()),
+            Ir::Str(x) => s.push_str(&quote(x)),
+            Ir::Bytes(b) => s.push_str(&bytes_lit(b)),
+            Ir::Basic(k) => s.push_str(&k.name()),
+            Ir::Interpolation {
+                parts,
+                exprs,
+                bytes,
+            } => {
+                let q = if *bytes { '\'' } else { '"' };
+                s.push(q);
+                for (i, p) in parts.iter().enumerate() {
+                    s.push_str(p);
+                    if let Some(&x) = exprs.get(i) {
+                        s.push_str("\\(");
+                        self.write_expr(s, x, d);
+                        s.push(')');
+                    }
+                }
+                s.push(q);
+            }
+            Ir::Struct(id) => {
+                s.push('{');
+                for (i, decl) in self.prog.strukt(*id).decls.iter().enumerate() {
+                    if i > 0 {
+                        s.push(',');
+                    }
+                    self.write_decl(s, decl, d);
+                }
+                s.push('}');
+            }
+            Ir::List { elems, rest } => {
+                s.push('[');
+                for (i, el) in elems.iter().enumerate() {
+                    if i > 0 {
+                        s.push(',');
+                    }
+                    match el {
+                        ListElem::Expr(x) => self.write_expr(s, *x, d),
+                        ListElem::Comprehension(c) => self.write_comprehension(s, c, d),
+                    }
+                }
+                if let Some(r) = rest {
+                    if !elems.is_empty() {
+                        s.push(',');
+                    }
+                    s.push_str("...");
+                    if let Some(t) = r {
+                        self.write_expr(s, *t, d);
+                    }
+                }
+                s.push(']');
+            }
+            Ir::FieldRef { label, .. } => s.push_str(&label.selector(&self.int)),
+            // ponytail: Go prints the names of these identifiers, which the IR does not keep.
+            Ir::LabelRef { .. } | Ir::ValueRef { .. } => s.push_str("LABEL"),
+            Ir::LetRef { id, .. } => self.write_expr(s, self.prog.let_expr(*id), d),
+            Ir::SelfRef => s.push_str("self"),
+            Ir::Import(p) => {
+                let path = self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str());
+                s.push_str(path);
+            }
+            Ir::Builtin(f) => {
+                let name = self.registry.func(*f).map_or("", |f| f.name.as_str());
+                s.push_str(name);
+            }
+            Ir::Selector { x, label } => {
+                self.write_expr(s, *x, d);
+                s.push('.');
+                s.push_str(&label.selector(&self.int));
+            }
+            Ir::Index { x, index } => {
+                self.write_expr(s, *x, d);
+                s.push('[');
+                self.write_expr(s, *index, d);
+                s.push(']');
+            }
+            Ir::Slice { x, lo, hi } => {
+                self.write_expr(s, *x, d);
+                s.push('[');
+                if let Some(lo) = lo {
+                    self.write_expr(s, *lo, d);
+                }
+                s.push(':');
+                if let Some(hi) = hi {
+                    self.write_expr(s, *hi, d);
+                }
+                s.push(']');
+            }
+            Ir::Call { func, args } => {
+                self.write_expr(s, *func, d);
+                s.push('(');
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        s.push_str(", ");
+                    }
+                    self.write_expr(s, *a, d);
+                }
+                s.push(')');
+            }
+            Ir::Unary { op, x } => {
+                s.push_str(match op {
+                    UnOp::Neg => "-",
+                    UnOp::Pos => "+",
+                    UnOp::Not => "!",
+                });
+                self.write_expr(s, *x, d);
+            }
+            Ir::Bound { op, x } => {
+                s.push_str(op.token());
+                self.write_expr(s, *x, d);
+            }
+            Ir::Binary { op, x, y } => self.write_binary(s, op.token(), *x, *y, d),
+            Ir::Unify(x, y) => self.write_binary(s, "&", *x, *y, d),
+            Ir::Disjunction { elems, .. } => {
+                s.push('(');
+                for (i, (x, default)) in elems.iter().enumerate() {
+                    if i > 0 {
+                        s.push('|');
+                    }
+                    if *default {
+                        s.push('*');
+                    }
+                    self.write_expr(s, *x, d);
+                }
+                s.push(')');
+            }
+            Ir::Open(x) => {
+                self.write_expr(s, *x, d);
+                s.push_str("...");
+            }
+        }
+    }
+
+    fn write_binary(&self, s: &mut String, op: &str, x: ExprId, y: ExprId, depth: u32) {
+        s.push('(');
+        self.write_expr(s, x, depth);
+        s.push(' ');
+        s.push_str(op);
+        s.push(' ');
+        self.write_expr(s, y, depth);
+        s.push(')');
+    }
+
+    fn write_decl(&self, s: &mut String, decl: &Decl, depth: u32) {
+        let suffix = |a: &ArcType| match a {
+            ArcType::Optional => "?",
+            ArcType::Required => "!",
+            _ => "",
+        };
+        match decl {
+            Decl::Field { label, arc, value } => {
+                s.push_str(&label.selector(&self.int));
+                s.push_str(suffix(arc));
+                s.push(':');
+                self.write_expr(s, *value, depth);
+            }
+            Decl::Dynamic {
+                key, arc, value, ..
+            } => {
+                self.write_expr(s, *key, depth);
+                s.push_str(suffix(arc));
+                s.push(':');
+                self.write_expr(s, *value, depth);
+            }
+            Decl::Pattern { filter, value } => {
+                s.push('[');
+                self.write_expr(s, *filter, depth);
+                s.push_str("]:");
+                self.write_expr(s, *value, depth);
+            }
+            Decl::Ellipsis => s.push_str("..."),
+            Decl::Embed(x) => self.write_expr(s, *x, depth),
+            Decl::Comprehension(c) => self.write_comprehension(s, c, depth),
+        }
+    }
+
+    fn write_comprehension(&self, s: &mut String, c: &Comprehension, depth: u32) {
+        for clause in &c.clauses {
+            match clause {
+                Clause::For { key, value, src } => {
+                    s.push_str("for ");
+                    if let Some(k) = key {
+                        s.push_str(&k.selector(&self.int));
+                        s.push_str(", ");
+                    }
+                    s.push_str(&value.selector(&self.int));
+                    s.push_str(" in ");
+                    self.write_expr(s, *src, depth);
+                    s.push(' ');
+                }
+                Clause::If(x) => {
+                    s.push_str("if ");
+                    self.write_expr(s, *x, depth);
+                    s.push(' ');
+                }
+                Clause::Let { label, expr } => {
+                    s.push_str("let ");
+                    s.push_str(&label.selector(&self.int));
+                    s.push_str(" = ");
+                    self.write_expr(s, *expr, depth);
+                    s.push(' ');
+                }
+            }
+        }
+        self.write_expr(s, c.body, depth);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use crate::builtin::Registry;
+    use crate::label::Label;
+    use crate::store::ConjExpr;
+    use crate::{Runtime, SourceFile};
+    use cuecue_syntax::{FileId, parse_file};
+
+    /// The compact source form of the expression declaring each top-level field.
+    fn exprs(src: &str) -> Vec<String> {
+        let p = parse_file(src, FileId(0));
+        let mut rt = Runtime::new(Registry::with_core());
+        let id = rt.declare_package("main");
+        let files = [SourceFile {
+            file: 0,
+            ast: &p.ast,
+            src,
+        }];
+        assert!(rt.compile_package(id, "main", &files, &|_| None).is_empty());
+        let root = rt.root(id);
+        let eng = &mut rt.eng;
+        eng.expand(root);
+        let names = ["a", "b", "c", "d"];
+        let mut out = Vec::new();
+        for n in names {
+            let l = Label::ident(&mut eng.int, n, "");
+            let Some(a) = eng.store.arc(root, l) else {
+                break;
+            };
+            let ConjExpr::Expr(e) = eng.store.v(a).conjuncts[0].expr else {
+                panic!("not an expression")
+            };
+            out.push(eng.fmt_expr(e));
+        }
+        out
+    }
+
+    #[test]
+    fn compact_source_form() {
+        let got = exprs(
+            "a: {x: 1, y?: string, [=~\"^z\"]: int, ...}\nb: [1, \"s\", ...int]\n\
+             c: *1 | >2 & <5\nd: a.x + len(b)\n",
+        );
+        assert_eq!(
+            got,
+            [
+                "{x:1,y?:string,[=~\"^z\"]:int,...}",
+                "[1,\"s\",...int]",
+                "(*1|(>2 & <5))",
+                "(a.x + len(b))",
+            ]
+        );
     }
 }
