@@ -119,6 +119,12 @@ impl Ast {
         }
     }
 
+    /// Whether Go-style node comments were recorded: the parse used
+    /// [`crate::ParseOptions::node_comments`] and the file has comments.
+    pub fn has_node_comments(&self) -> bool {
+        !self.node_comment_index.is_empty()
+    }
+
     /// The `import` declarations, grouping [`crate::File::imports`] as written.
     pub fn import_decls(&self) -> &[ImportDecl] {
         &self.import_decls
