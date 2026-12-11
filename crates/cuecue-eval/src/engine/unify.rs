@@ -7,7 +7,9 @@ use crate::engine::sched::Task;
 use crate::error::{Bottom, ErrCode, combine};
 use crate::ir::{BoundOp, Comprehension, ExprId, Ir, Pos, StructId};
 use crate::kind::Kind;
-use crate::store::{CloseCtx, ConjExpr, Conjunct, DisjKey, EnvId, GroupId, Status, VertexId};
+use crate::store::{
+    CloseCtx, ConjExpr, Conjunct, CycleType, DisjKey, EnvId, GroupId, Status, VertexId,
+};
 use crate::value::Value;
 
 /// A disjunction found while expanding.
@@ -59,15 +61,17 @@ pub(crate) struct NodeCtx {
     origin: Option<ExprId>,
     /// How often each disjunction expression was met (for [`DisjKey::Expr`]).
     occurrences: Vec<(ExprId, u32)>,
-    /// A reference was followed to a vertex an ancestor also followed.
+    /// A conjunct is in a structural cycle (Go's `hasAnyCyclicConjunct`).
     cyclic: bool,
-    /// Some conjunct did not come through such a cyclic reference.
+    /// A conjunct with no cycle or an optional one was added (Go's `hasNonCyclic`).
     noncyclic: bool,
+    /// The depth of the vertex in the tree (Go's `nodeContext.depth`).
+    depth: u32,
     /// The vertex shared instead of unified in (Go's `isShared`, see `share.rs`).
     pub(crate) share: Option<VertexId>,
     /// The references held while sharing, unified in if sharing ends: `(vertex, closedness,
-    /// position, cyclic, noncyclic before)`.
-    pub(crate) shared: Vec<(VertexId, CloseCtx, Pos, bool, bool)>,
+    /// position)`.
+    pub(crate) shared: Vec<(VertexId, CloseCtx, Pos)>,
     /// A conjunct ruled sharing out (Go's `noSharing`).
     pub(crate) no_share: bool,
     /// Scheduled tasks not yet run, in order (see `sched.rs`).
@@ -90,6 +94,9 @@ pub(crate) struct NodeCtx {
     /// References to ancestors parked until such a conjunct shows up (Go's
     /// `cyclicConjuncts`).
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
+    /// Parked references let in by such a conjunct, for [`Engine::settle`] to add (Go's
+    /// `overrideCyclicConjuncts` schedules them).
+    released: Vec<(VertexId, CloseCtx, Pos)>,
     /// What Go's node context records for its statistics (see `stats.rs`).
     pub(crate) stat: crate::engine::stats::NodeStats,
 }
@@ -110,6 +117,7 @@ impl NodeCtx {
             occurrences: Vec::new(),
             cyclic: false,
             noncyclic: false,
+            depth: 0,
             share: None,
             shared: Vec::new(),
             no_share: false,
@@ -120,18 +128,49 @@ impl NodeCtx {
             ancestor_cycle: false,
             has_non_cycle: false,
             cyclic_conjuncts: Vec::new(),
+            released: Vec::new(),
             stat: crate::engine::stats::NodeStats::new(true),
+        }
+    }
+
+    /// Go's `markCyclic` (`ancestor`) and `markCyclicPath`: the conjunct is cyclic; it waits
+    /// for a conjunct of the vertex with a value of its own.
+    fn mark_cyclic(
+        &mut self,
+        w: VertexId,
+        mut close: CloseCtx,
+        pos: Pos,
+        ancestor: bool,
+    ) -> Option<CloseCtx> {
+        close.cycle = CycleType::Cyclic;
+        self.cyclic = true;
+        if ancestor {
+            self.ancestor_cycle = true;
+        }
+        if !self.has_non_cycle && (ancestor || !self.noncyclic) {
+            self.cyclic_conjuncts.push((w, close, pos));
+            return None;
+        }
+        Some(close)
+    }
+
+    /// Go's `markNonCyclic`.
+    pub(crate) fn mark_non_cyclic(&mut self, close: CloseCtx) {
+        if close.cycle <= crate::store::CycleType::Optional {
+            self.noncyclic = true;
         }
     }
 
     /// Go's `updateCyclicStatus` / `overrideCyclicConjuncts`: a conjunct not reached through
     /// a cycle that gives the vertex a value lets the parked references to ancestors in: they
-    /// are scheduled, so [`Engine::settle`] adds them.
+    /// are scheduled, so [`Engine::settle`] adds them. A lookup (`processRef`) only sets
+    /// `has_non_cycle`: what was parked before stays parked.
     fn update_cyclic_status(&mut self, close: CloseCtx) {
-        if close.cyclic || self.has_non_cycle {
+        if close.is_cyclic() {
             return;
         }
         self.has_non_cycle = true;
+        self.released.append(&mut self.cyclic_conjuncts);
     }
 }
 
@@ -187,6 +226,7 @@ impl Engine {
         self.store.vm(v).status = Status::Expanding;
         self.stat_unify(v);
         let mut ctx = NodeCtx::new(v);
+        ctx.depth = self.depth(v);
         ctx.stat = crate::engine::stats::NodeStats::new(self.stat_counting(v));
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
@@ -204,6 +244,7 @@ impl Engine {
         self.mark_embedding_struct(&ctx);
         // Go's `assertStructuralCycle` / `hasOnlyCyclicConjuncts`.
         ctx.cyclic_conjuncts.clear();
+        self.sync_lookups(&mut ctx);
         if (ctx.ancestor_cycle && !ctx.has_non_cycle) || (ctx.cyclic && !ctx.noncyclic) {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
@@ -268,10 +309,8 @@ impl Engine {
             if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
                 self.unshare_ctx(ctx);
             }
-            let close = CloseCtx {
-                optional: true,
-                ..close
-            };
+            let mut close = close;
+            close.set_optional();
             self.add_expr(ctx, x, env, close);
         }
     }
@@ -300,10 +339,8 @@ impl Engine {
         // A fixpoint: each round either makes progress or ends the loop.
         loop {
             let before = ctx.progress;
-            if ctx.has_non_cycle {
-                for (w, close, pos) in std::mem::take(&mut ctx.cyclic_conjuncts) {
-                    self.add_vertex(ctx, w, close, pos);
-                }
+            for (w, close, pos) in std::mem::take(&mut ctx.released) {
+                self.add_vertex(ctx, w, close, pos);
             }
             let pending = std::mem::take(&mut ctx.pending);
             for (p, ..) in pending {
@@ -313,7 +350,7 @@ impl Engine {
             let comps = std::mem::take(&mut ctx.comps);
             self.run_comps(ctx, comps);
             self.drain(ctx);
-            let parked = ctx.has_non_cycle && !ctx.cyclic_conjuncts.is_empty();
+            let parked = !ctx.released.is_empty();
             if ctx.pending.is_empty() && ctx.comps.is_empty() && !parked {
                 self.check_bounds(ctx.v);
                 return;
@@ -368,8 +405,16 @@ impl Engine {
                 idx,
                 env,
                 close,
-            } => self.add_dynamic(ctx, sid, idx, env, close),
-            Pending::Comp { comp, env, close } => self.run_comprehension(ctx, &comp, env, close),
+            } => {
+                let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                self.add_dynamic(ctx, sid, idx, env, close);
+                self.ci_cyclic = outer;
+            }
+            Pending::Comp { comp, env, close } => {
+                let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                self.run_comprehension(ctx, &comp, env, close);
+                self.ci_cyclic = outer;
+            }
         }
     }
 
@@ -437,6 +482,7 @@ impl Engine {
         }
         match c.expr {
             ConjExpr::Value(val) => {
+                ctx.mark_non_cyclic(c.close);
                 self.count_conjunct(ctx, None);
                 self.add_value(ctx, val, c.close, Pos::NONE);
             }
@@ -445,21 +491,15 @@ impl Engine {
     }
 
     pub(crate) fn add_expr(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
+        let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+        self.add_expr_inner(ctx, e, env, close);
+        self.ci_cyclic = outer;
+    }
+
+    fn add_expr_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         self.count_conjunct(ctx, Some(e));
         let pos = self.prog.pos(e);
-        if !matches!(
-            self.prog.ir(e),
-            Ir::FieldRef { .. }
-                | Ir::LetRef { .. }
-                | Ir::Selector { .. }
-                | Ir::Index { .. }
-                | Ir::Import(_)
-                | Ir::Unify(..)
-                | Ir::Disjunction { .. }
-                | Ir::Call { .. }
-        ) {
-            ctx.noncyclic = true;
-        }
+        ctx.mark_non_cyclic(close);
         match self.prog.ir(e) {
             Ir::Top => {
                 ctx.progress += 1;
@@ -559,17 +599,10 @@ impl Engine {
                         ..close
                     };
                     ctx.progress += 1;
-                    // Followed from here on, for structural cycle detection below this vertex
-                    // (Go records the reference when it resolves it).
                     let w = self.current_disjunct(w, ctx.v);
-                    if w != ctx.v {
-                        let ex = self.store.vm(ctx.v).extra();
-                        if !ex.followed.contains(&w) {
-                            ex.followed.push(w);
-                        }
-                    }
                     ctx.queue.push_back(Task::Ref {
                         w,
+                        x: e,
                         close,
                         pos,
                         chain: self.copying.clone(),
@@ -626,7 +659,9 @@ impl Engine {
             self.prog.pos(e)
         };
         let waits = self.waits.get();
+        let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
         let val = self.parked(ctx, |s| s.eval_expr(e, env));
+        self.ci_cyclic = outer;
         if let Value::Bottom(b) = &val
             && b.is_incomplete()
         {
@@ -697,27 +732,15 @@ impl Engine {
             .map(|&(_, i)| i as usize)
     }
 
-    /// Whether an ancestor of `v` (not counting the vertex `v` is a disjunct of) already
-    /// unified `w` through a reference.
-    // ponytail: walks the ancestor chain per reference, O(depth); keep a persistent set per
-    // vertex if deep trees make this hot.
-    pub(crate) fn followed_above(&self, v: VertexId, w: VertexId) -> bool {
-        let mut a = v;
-        while self.store.v(a).is_disjunct {
-            match self.store.v(a).parent {
-                Some(p) => a = p,
-                None => return false,
-            }
-        }
-        let mut cur = self.store.v(a).parent;
+    /// The number of ancestors of `v` (Go's `nodeContext.depth`).
+    pub(crate) fn depth(&self, v: VertexId) -> u32 {
+        let mut n = 0;
+        let mut cur = self.store.v(v).parent;
         while let Some(c) = cur {
-            let x = self.store.v(c);
-            if x.extra.as_ref().is_some_and(|e| e.followed.contains(&w)) {
-                return true;
-            }
-            cur = x.parent;
+            n += 1;
+            cur = self.store.v(c).parent;
         }
-        false
+        n
     }
 
     /// Whether an inline value (`({_i: w, o: _i.app}).o`) lies between ancestor `a` and `v`:
@@ -793,6 +816,126 @@ impl Engine {
         c
     }
 
+    /// Go's `processResolver`: `w`, which reference `x` resolved to, is unified in unless
+    /// the reference is a cycle.
+    pub(crate) fn add_resolved(
+        &mut self,
+        ctx: &mut NodeCtx,
+        w: VertexId,
+        x: ExprId,
+        close: CloseCtx,
+        pos: Pos,
+    ) {
+        // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
+        let w = self.current_disjunct(w, ctx.v);
+        let Some(close) = self.detect_cycle(ctx, w, Some(x), close, pos) else {
+            // Either a cycle or unified with another conjunct: no longer sharing.
+            self.unshare_ctx(ctx);
+            ctx.progress += 1;
+            return;
+        };
+        self.add_vertex(ctx, w, close, pos);
+    }
+
+    /// Go's `detectCycle`: the closedness context to unify `w` in with, or `None` to skip
+    /// it, as a reference cycle or a structural cycle parked until the vertex has a value of
+    /// its own (`markCyclic`).
+    fn detect_cycle(
+        &mut self,
+        ctx: &mut NodeCtx,
+        w: VertexId,
+        x: Option<ExprId>,
+        mut close: CloseCtx,
+        pos: Pos,
+    ) -> Option<CloseCtx> {
+        if w == ctx.v {
+            return Some(close);
+        }
+        self.sync_lookups(ctx);
+        // A reference to an ancestor, or to a vertex being evaluated, is a structural cycle.
+        if self.has_ancestor(ctx.v, w) {
+            return ctx.mark_cyclic(w, close, pos, true);
+        }
+        // Optional conjuncts that went round a cycle once proceed unchecked while the vertex
+        // has other evidence.
+        if ctx.noncyclic && close.cycle == CycleType::Maybe {
+            return Some(close);
+        }
+        let v = self.store.deref(ctx.v);
+        let mut r = close.refs;
+        while r.0 != 0 {
+            let n = self.refs[r.0 as usize];
+            r = n.next;
+            // The vertex whose conjuncts were unified in (Go dereferences it first, as it
+            // unifies in the shared vertex rather than the one sharing it).
+            if n.arc != w {
+                continue;
+            }
+            // The same reference on the same node is equality (`x: x`).
+            if self.store.deref(n.node) == v {
+                return None;
+            }
+            // An optional conjunct may go round once more while the vertex has other
+            // conjuncts, forgetting the references that led to it.
+            if close.cycle == CycleType::Optional && ctx.noncyclic {
+                close.cycle = CycleType::Maybe;
+                // A pattern unifying with itself is a reference cycle.
+                if n.depth == ctx.depth {
+                    return None;
+                }
+                close.refs = crate::store::RefId(0);
+                close.via = None;
+                return Some(close);
+            }
+            // A different reference reaching a vertex with conjuncts of its own is the
+            // structure shared again, not a cycle; unless it re-enters a disjunction from an
+            // inline value.
+            let dynamic = (self.store.v(ctx.v).extra.as_ref()).is_some_and(|e| e.temp_of.is_some());
+            if Some(n.x) != x
+                && ctx.has_non_cycle
+                && ctx.noncyclic
+                && !(dynamic && self.has_disjunct_conjunct(w))
+            {
+                continue;
+            }
+            return ctx.mark_cyclic(w, close, pos, false);
+        }
+        if let Some(x) = x {
+            self.refs.push(crate::store::RefNode {
+                x,
+                arc: w,
+                node: v,
+                next: close.refs,
+                depth: ctx.depth,
+            });
+            close.refs = crate::store::RefId(u32::try_from(self.refs.len() - 1).unwrap_or(0));
+        }
+        Some(close)
+    }
+
+    /// Go's `hasAncestor`: `w` is `v` or an ancestor of it, or its fields are being evaluated
+    /// (`hasDepthCycle`: a lower evaluation depth).
+    fn has_ancestor(&self, v: VertexId, w: VertexId) -> bool {
+        (self.is_ancestor(w, v) && !self.inline_between(w, v))
+            || (w != v && self.store.v(self.store.deref(w)).status == Status::Finalizing)
+    }
+
+    /// Go's `processRef` sets `hasNonCycle` on the node read: picks up such lookups.
+    fn sync_lookups(&self, ctx: &mut NodeCtx) {
+        let x = self.store.v(ctx.v);
+        if x.extra.as_ref().is_some_and(|e| e.looked_up) {
+            ctx.has_non_cycle = true;
+        }
+    }
+
+    /// Go's `hasDisjunctConjunct`.
+    fn has_disjunct_conjunct(&self, w: VertexId) -> bool {
+        (self.store.v(w).conjuncts.iter()).any(|c| match c.expr {
+            ConjExpr::Expr(e) => matches!(self.prog.ir(e), Ir::Disjunction { .. }),
+            ConjExpr::Value(_) => false,
+        })
+    }
+
     /// Unifies the conjuncts of `w` into the vertex being expanded.
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
         // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
@@ -808,65 +951,21 @@ impl Engine {
         // leaves `arcMap` alone).
         if self.keeps_sharing(ctx, w, close) {
             ctx.progress += 1;
-            ctx.shared.push((w, close, pos, false, ctx.noncyclic));
+            ctx.shared.push((w, close, pos));
             return;
         }
         if self.unified_before(ctx, w, close) {
             return;
         }
-        // Go's `markCyclic`: a reference to an ancestor waits for a conjunct with a value of
-        // its own; without one the vertex is a structural cycle.
-        let mut close = close;
-        if self.is_ancestor(w, ctx.v) && !self.inline_between(w, ctx.v) {
-            ctx.ancestor_cycle = true;
-            if !ctx.has_non_cycle {
-                ctx.progress += 1;
-                ctx.cyclic_conjuncts.push((w, close, pos));
-                return;
-            }
-            close.cyclic = true;
-        }
         ctx.progress += 1;
-        let noncyclic_before = ctx.noncyclic;
-        let cyclic = self.followed_above(ctx.v, w);
-        // A cycle reached again through what a cycle brought in, in a vertex with nothing
-        // else (no data below `tail: #list | *null`), only unrolls further.
-        if cyclic && close.cyclic && (self.store.v(ctx.v).conjuncts.iter()).all(|c| c.close.cyclic)
-        {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
-            self.add_err(ctx.v, b.arc());
-            return;
-        }
-        if cyclic {
-            ctx.cyclic = true;
-        } else {
-            ctx.noncyclic = true;
-        }
-        // A cycle through a disjunction term, in a vertex with other conjuncts, may go round
-        // once more, no longer placed at the references that led to it (Go's `MaybeCyclic`
-        // drops `CycleInfo.Refs`).
-        let via = if cyclic && close.optional && noncyclic_before {
-            None
-        } else {
-            close.via
-        };
-        let close = CloseCtx {
-            cyclic: close.cyclic || cyclic,
-            via,
-            ..close
-        };
-        // What a cyclic reference brings in is cyclic too (`foo?: Foo` inside `Foo`, printed
-        // with `eval -O`, would otherwise unfold forever).
-        let noncyclic = ctx.noncyclic;
-        self.store.vm(ctx.v).extra().followed.push(w);
-        if !cyclic && self.can_share(ctx, w, close) {
+        if !close.is_cyclic() && self.can_share(ctx, w, close) {
             ctx.share = Some(w);
-            ctx.shared.push((w, close, pos, cyclic, noncyclic));
+            ctx.shared.push((w, close, pos));
             return;
         }
         let mut close = close;
         close.def.stat = self.stat_resolver(ctx, w);
-        self.copy_vertex(ctx, w, close, pos, cyclic, noncyclic);
+        self.copy_vertex(ctx, w, close, pos);
     }
 
     /// Whether `w` was unified in before, so that only its closedness applies now.
@@ -927,8 +1026,6 @@ impl Engine {
         w: VertexId,
         close: CloseCtx,
         pos: Pos,
-        cyclic: bool,
-        noncyclic: bool,
     ) {
         ctx.seen.push((w, close));
         let conjuncts = self.store.v(w).conjuncts.clone();
@@ -967,11 +1064,6 @@ impl Engine {
         self.copying.pop();
         if let Some(path) = self.path_below(ctx.v, w) {
             ctx.embeds.push((path, copied, close));
-        }
-        // ponytail: only for optional fields, where Go stops expanding a cycle; elsewhere
-        // `followed_above` also flags references from an embedding parent (root5).
-        if cyclic && self.store.v(ctx.v).arc_type == crate::ir::ArcType::Optional {
-            ctx.noncyclic = noncyclic;
         }
     }
 

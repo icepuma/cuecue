@@ -209,6 +209,7 @@ impl Engine {
     pub(crate) fn resolve_vertex(&mut self, x: ExprId, env: EnvId) -> EvalResult<VertexId> {
         let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
         if let Some(w) = r? {
+            self.process_ref(w);
             return Ok(w);
         }
         match self.eval_expr(x, env) {
@@ -231,6 +232,29 @@ impl Engine {
                 };
                 Err(b.at(pos).arc())
             }
+        }
+    }
+
+    /// Go's `processRef`: an operand reference not reached through a cycle counts as new
+    /// structure on the vertex it reads (see "Lookups in inline cycles" in Go's cycle.go),
+    /// and on the vertex that one comes to share once evaluated.
+    /// Go calls it from `unifyNode`, for the operands of selectors and indices and the
+    /// sources of `for` clauses.
+    pub(crate) fn process_ref(&mut self, w: VertexId) {
+        let mut v = self.store.deref(w);
+        loop {
+            let status = self.store.v(v).status;
+            if !self.ci_cyclic && status < Status::Expanded {
+                self.store.vm(v).extra().looked_up = true;
+            }
+            if status == Status::Unprocessed {
+                self.expand(v);
+            }
+            let w = self.store.deref(v);
+            if w == v {
+                return;
+            }
+            v = w;
         }
     }
 
