@@ -223,21 +223,8 @@ impl Decoder<'_> {
     /// Go's `parseSchema`: the fields of struct `schema`, optional and required ones
     /// included.
     fn parse_schema(&mut self, schema: Value) -> Option<Mapping> {
-        if self.ctx.is_error(schema) {
-            let m = self.ctx.error_message(schema);
-            self.err(None, format!("textproto: {m}"));
-            return None;
-        }
-        let k = self.ctx.incomplete_kind(schema);
-        if k.bits() & Kind::STRUCT.bits() == 0 {
-            let s = self.ctx.final_syntax(schema);
-            self.err(
-                None,
-                format!(
-                    "textproto: cannot use value {s} (type {}) as struct",
-                    k.name()
-                ),
-            );
+        if let Some(e) = not_struct(self.ctx, schema) {
+            self.errs.push(e);
             return None;
         }
         let mut m = Mapping::default();
@@ -465,18 +452,75 @@ fn comments(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Go's `textproto.Encoder.Encode`: the regular concrete fields of struct `v` as textproto.
+/// Go's `textproto.Encoder.Encode` of `v` placed at `labels` (`-l`): the regular concrete
+/// fields of struct `v` as textproto.
 ///
 /// # Errors
 ///
-/// The messages of the values that have no textproto form (`textproto: unknown type null`).
-pub(crate) fn encode(ctx: &mut Context, v: Value) -> Result<String, Vec<String>> {
+/// The values that have no textproto form (`textproto: unknown type null`).
+pub(crate) fn encode(
+    ctx: &mut Context,
+    v: Value,
+    labels: &[String],
+) -> Result<String, Vec<Diagnostic>> {
     let mut errs = Vec::new();
-    let nodes = encode_msg(ctx, v, &mut errs);
+    let nodes = match labels.split_last() {
+        None => encode_msg(ctx, v, &mut errs),
+        Some((last, outer)) => {
+            let mut nodes = Vec::new();
+            encode_field(ctx, last, &[], None, v, &mut errs, &mut nodes);
+            // The enclosing labels are messages of one field each.
+            for l in outer.iter().rev() {
+                nodes = vec![Node {
+                    name: l.clone(),
+                    children: Some(nodes),
+                    ..Node::default()
+                }];
+            }
+            nodes
+        }
+    };
     if errs.is_empty() {
         Ok(tp::pretty(&nodes, 0))
     } else {
         Err(errs)
+    }
+}
+
+/// The error of Go's `Value.Fields` for a value that is not a struct: Go's `checkKind`
+/// error at the value, which `errors.Promote` keeps as is.
+fn not_struct(ctx: &mut Context, v: Value) -> Option<Diagnostic> {
+    if ctx.is_error(v) {
+        return Some(promoted(ctx.error_message(v)));
+    }
+    let k = ctx.incomplete_kind(v);
+    if k.bits() & Kind::STRUCT.bits() != 0 {
+        return None;
+    }
+    // Go's error is at the evaluated value: a reference (`-d x`) is the field it names.
+    let v = ctx.rt.dereference(v.0).map_or(v, Value);
+    let s = ctx.rt.message_str(v.0);
+    let positions = match ctx.rt.position(v.0) {
+        Some(p) => ctx.positions(&[p]),
+        None => Vec::new(),
+    };
+    Some(Diagnostic {
+        path: ctx.rt.path_of(v.0),
+        msg: format!("cannot use value {s} (type {}) as struct", k.name()),
+        primary: !positions.is_empty(),
+        positions,
+        incomplete: false,
+    })
+}
+
+/// An error without a position (Go's `errors.Promote`).
+fn promoted(msg: String) -> Diagnostic {
+    Diagnostic {
+        path: String::new(),
+        msg,
+        positions: Vec::new(),
+        primary: false,
+        incomplete: false,
     }
 }
 
@@ -490,83 +534,107 @@ fn meta(doc: Option<&str>) -> Vec<String> {
     })
 }
 
-fn encode_msg(ctx: &mut Context, v: Value, errs: &mut Vec<String>) -> Vec<Node> {
+fn encode_msg(ctx: &mut Context, v: Value, errs: &mut Vec<Diagnostic>) -> Vec<Node> {
     let mut out = Vec::new();
+    if let Some(e) = not_struct(ctx, v) {
+        errs.push(e);
+        return out;
+    }
     for f in ctx.fields(v) {
         // `Value.Fields()`: regular fields only.
         if f.optional || f.required || f.is_definition() || f.is_hidden() {
             continue;
         }
-        let x = f.value;
-        if ctx.kind(x) == Kind::BOTTOM {
-            continue; // not concrete
+        encode_field(
+            ctx,
+            &f.name,
+            &f.attrs,
+            f.doc.as_deref(),
+            f.value,
+            errs,
+            &mut out,
+        );
+    }
+    out
+}
+
+/// The nodes of field `name` with value `x` (one per element of a list or entry of a map).
+fn encode_field(
+    ctx: &mut Context,
+    name: &str,
+    attrs: &[cuecue_eval::Attr],
+    doc: Option<&str>,
+    x: Value,
+    errs: &mut Vec<Diagnostic>,
+    out: &mut Vec<Node>,
+) {
+    if ctx.kind(x) == Kind::BOTTOM {
+        return; // not concrete
+    }
+    let info = match info(ctx, name, attrs, x) {
+        Ok(i) => i,
+        Err(e) => {
+            errs.push(promoted(format!("textproto: {e}")));
+            return;
         }
-        let info = match info(ctx, &f.name, &f.attrs, x) {
-            Ok(i) => i,
-            Err(e) => {
-                errs.push(format!("textproto: {e}"));
-                continue;
-            }
-        };
-        let doc = meta(f.doc.as_deref());
-        match info.composite {
-            Composite::List => {
-                for (i, e) in ctx.fields(x).into_iter().enumerate() {
-                    let mut n = Node {
-                        name: info.name.clone(),
-                        ..Node::default()
-                    };
-                    if i == 0 {
-                        n.pre_comments.clone_from(&doc);
-                    }
-                    n.pre_comments.extend(meta(e.doc.as_deref()));
-                    encode_value(ctx, &mut n, e.value, false, errs);
-                    out.push(n);
-                }
-            }
-            Composite::Map => {
-                let entries = ctx
-                    .fields(x)
-                    .into_iter()
-                    .filter(|e| !(e.optional || e.required || e.is_definition() || e.is_hidden()));
-                for (i, e) in entries.enumerate() {
-                    let key = if info.string_key {
-                        tp::string_node("key", &e.name)
-                    } else {
-                        Node {
-                            name: "key".into(),
-                            values: vec![tp::Value {
-                                value: e.name.clone(),
-                                ..tp::Value::default()
-                            }],
-                            ..Node::default()
-                        }
-                    };
-                    let mut val = Node {
-                        name: "value".into(),
-                        ..Node::default()
-                    };
-                    encode_value(ctx, &mut val, e.value, false, errs);
-                    out.push(Node {
-                        name: info.name.clone(),
-                        pre_comments: if i == 0 { doc.clone() } else { Vec::new() },
-                        children: Some(vec![key, val]),
-                        ..Node::default()
-                    });
-                }
-            }
-            Composite::Normal => {
+    };
+    let doc = meta(doc);
+    match info.composite {
+        Composite::List => {
+            for (i, e) in ctx.fields(x).into_iter().enumerate() {
                 let mut n = Node {
                     name: info.name.clone(),
-                    pre_comments: doc,
                     ..Node::default()
                 };
-                encode_value(ctx, &mut n, x, info.is_enum, errs);
+                if i == 0 {
+                    n.pre_comments.clone_from(&doc);
+                }
+                n.pre_comments.extend(meta(e.doc.as_deref()));
+                encode_value(ctx, &mut n, e.value, false, errs);
                 out.push(n);
             }
         }
+        Composite::Map => {
+            let entries = ctx
+                .fields(x)
+                .into_iter()
+                .filter(|e| !(e.optional || e.required || e.is_definition() || e.is_hidden()));
+            for (i, e) in entries.enumerate() {
+                let key = if info.string_key {
+                    tp::string_node("key", &e.name)
+                } else {
+                    Node {
+                        name: "key".into(),
+                        values: vec![tp::Value {
+                            value: e.name.clone(),
+                            ..tp::Value::default()
+                        }],
+                        ..Node::default()
+                    }
+                };
+                let mut val = Node {
+                    name: "value".into(),
+                    ..Node::default()
+                };
+                encode_value(ctx, &mut val, e.value, false, errs);
+                out.push(Node {
+                    name: info.name.clone(),
+                    pre_comments: if i == 0 { doc.clone() } else { Vec::new() },
+                    children: Some(vec![key, val]),
+                    ..Node::default()
+                });
+            }
+        }
+        Composite::Normal => {
+            let mut n = Node {
+                name: info.name.clone(),
+                pre_comments: doc,
+                ..Node::default()
+            };
+            encode_value(ctx, &mut n, x, info.is_enum, errs);
+            out.push(n);
+        }
     }
-    out
 }
 
 /// Go's `encodeValue`; `is_enum` is what `pbinternal.FromValue` says of `val` itself.
@@ -575,7 +643,7 @@ fn encode_value(
     node: &mut Node,
     val: Value,
     is_enum: bool,
-    errs: &mut Vec<String>,
+    errs: &mut Vec<Diagnostic>,
 ) {
     let kind = ctx.kind(val);
     let text = if kind == Kind::STRUCT {
@@ -600,7 +668,18 @@ fn encode_value(
             _ => num,
         }
     } else {
-        errs.push(format!("textproto: unknown type {}", kind.name()));
+        // Go's `errors.Newf(v.Pos(), ...)`.
+        let positions = match ctx.rt.label_position(val.0) {
+            Some(p) => ctx.positions(&[p]),
+            None => Vec::new(),
+        };
+        errs.push(Diagnostic {
+            path: String::new(),
+            msg: format!("textproto: unknown type {}", kind.name()),
+            primary: !positions.is_empty(),
+            positions,
+            incomplete: false,
+        });
         return;
     };
     node.values.push(tp::Value {
@@ -736,7 +815,7 @@ mod tests {
             let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
             let mut ctx = Context::new();
             let v = ctx.load(&fs, "", &args).unwrap();
-            let got = ctx.textproto(v[0]).unwrap();
+            let got = ctx.textproto(v[0], &[]).unwrap();
             assert_eq!(got, want, "{name}");
         }
     }

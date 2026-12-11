@@ -46,6 +46,10 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         };
         args.retain(|f| exts.iter().any(|e| f.ends_with(e)));
     }
+    if args.iter().any(|f| is_textproto(f)) {
+        // Go's `getDecoders`: textproto needs a schema, which importing has none of.
+        return Err(Fail::new("cannot import textproto files"));
+    }
     let mut inp = input::classify(&env, &args)?;
     // `cue` imports the files of the instance, which it sorts by name.
     inp.data.sort_by(|x, y| x.display.cmp(&y.display));
@@ -586,4 +590,16 @@ fn write(path: &str, text: &str, force: bool) -> Result<()> {
         return Ok(());
     }
     std::fs::write(path, text).map_err(|e| Fail::new(format!("error writing \"{path}\": {e}")))
+}
+
+/// Whether import argument `a` is a textproto file (`x.textproto`, `textproto: x`).
+fn is_textproto(a: &str) -> bool {
+    use cuecue_load::FileKind;
+    let kind = match a.split_once(':') {
+        Some((q, _)) if !q.contains(['/', '.']) => {
+            FileKind::from_qualifier(q.split('+').next().unwrap_or(q))
+        }
+        _ => FileKind::of_path(a),
+    };
+    kind == Some(FileKind::Textproto)
 }
