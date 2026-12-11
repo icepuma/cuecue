@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::error::LoadError;
+
 /// A host-supplied value for `@tag(name, var=NAME)` (Go's `load.TagVar`). Values such as
 /// `now`, `os`, `cwd`, `username`, `hostname` and `rand` come from the host, so loading
 /// stays deterministic.
@@ -44,6 +46,31 @@ pub struct LoadConfig {
     /// The content of the file argument `-` (Go's `Config.Stdin`); positions name it `-`.
     /// Without it, `-` is read as a file named `-` in the loader's directory.
     pub stdin: Option<String>,
+    /// Decodes embedded files of types the loader does not know (`@embed(type=jsonschema)`,
+    /// `openapi`) to CUE source, so hosts can plug in schema converters.
+    pub embed_decoder: Option<EmbedDecoder>,
+}
+
+/// `(type, content, path relative to the embedding file's directory)` to CUE source, or the
+/// error (whose positions follow the attribute's).
+#[derive(Clone)]
+pub struct EmbedDecoder(
+    #[allow(clippy::type_complexity)]
+    pub  std::sync::Arc<dyn Fn(&str, &[u8], &str) -> Result<String, LoadError> + Send + Sync>,
+);
+
+impl EmbedDecoder {
+    pub fn new(
+        f: impl Fn(&str, &[u8], &str) -> Result<String, LoadError> + Send + Sync + 'static,
+    ) -> Self {
+        EmbedDecoder(std::sync::Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for EmbedDecoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmbedDecoder")
+    }
 }
 
 impl LoadConfig {

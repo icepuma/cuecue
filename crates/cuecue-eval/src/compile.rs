@@ -31,6 +31,21 @@ pub struct SourceFile<'a> {
     pub src: &'a str,
 }
 
+/// A value injected by the host into a package as an extra conjunct (`@embed`, `@tag`): the
+/// expression `expr` of `ast` (positions in file `ast_file`) is unified with the value of the
+/// field whose value starts at offset `at` of file `file`, or, with `decl`, embedded in the
+/// struct at the declaration attribute starting at `at`.
+#[derive(Clone, Copy, Debug)]
+pub struct Injection<'a> {
+    pub file: u32,
+    pub at: u32,
+    pub decl: bool,
+    pub ast_file: u32,
+    pub ast: &'a Ast,
+    pub src: &'a str,
+    pub expr: cuecue_syntax::ExprId,
+}
+
 /// A compile error: message, field path and position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompileError {
@@ -95,6 +110,8 @@ pub(crate) struct Compiler<'a> {
     /// Dynamic label expressions being compiled: (frame index, label start). Like Go's label
     /// pass, a label expression may only use dynamic aliases of earlier fields.
     keys: Vec<(usize, u32)>,
+    /// Host values to inject ([`Injection`]).
+    pub(crate) injections: &'a [Injection<'a>],
     file: u32,
     ast: &'a Ast,
     src: &'a str,
@@ -123,10 +140,28 @@ impl<'a> Compiler<'a> {
             used_lets: FxSet::default(),
             used_imports: FxSet::default(),
             keys: Vec::new(),
+            injections: &[],
             file: 0,
             ast: empty,
             src: "",
         }
+    }
+
+    /// The injections at offset `at` of the current file (see [`Injection`]), compiled.
+    pub(crate) fn injected(&mut self, at: u32, decl: bool) -> Vec<ExprId> {
+        let file = self.file;
+        let mut out = Vec::new();
+        let injections = self.injections;
+        for inj in injections {
+            if inj.file != file || inj.at != at || inj.decl != decl {
+                continue;
+            }
+            let saved = (self.file, self.ast, self.src);
+            (self.file, self.ast, self.src) = (inj.ast_file, inj.ast, inj.src);
+            out.push(self.expr(inj.expr));
+            (self.file, self.ast, self.src) = saved;
+        }
+        out
     }
 
     /// Compiles every file to a struct literal expression; the package value is their

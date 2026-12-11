@@ -64,6 +64,10 @@ enum State {
     End,
 }
 
+mod comments;
+
+pub(crate) use comments::EventComments;
+
 type R<T> = Result<T, YamlError>;
 
 pub(crate) struct Parser<'a> {
@@ -74,6 +78,13 @@ pub(crate) struct Parser<'a> {
     tag_directives: Vec<(String, String)>,
     pub(crate) stream_end_produced: bool,
     error: Option<YamlError>,
+    /// Comments unfolded from the scanner, not yet given to an event.
+    head_comment: String,
+    line_comment: String,
+    foot_comment: String,
+    stem_comment: Option<String>,
+    /// The comments of the event last returned by [`Parser::next`].
+    pub(crate) comments: EventComments,
 }
 
 impl<'a> Parser<'a> {
@@ -86,7 +97,18 @@ impl<'a> Parser<'a> {
             tag_directives: Vec::new(),
             stream_end_produced: false,
             error: None,
+            head_comment: String::new(),
+            line_comment: String::new(),
+            foot_comment: String::new(),
+            stem_comment: None,
+            comments: EventComments::default(),
         }
+    }
+
+    /// Peeks and moves out the next token (see [`Scanner::take_peeked`]).
+    fn take(&mut self) -> R<Token<'a>> {
+        self.peek()?;
+        self.s.take_peeked()
     }
 
     fn err<T>(&mut self, context: Option<Mark>, problem: &str, mark: Mark) -> R<T> {
@@ -101,6 +123,8 @@ impl<'a> Parser<'a> {
     }
 
     fn peek(&mut self) -> R<&Token<'a>> {
+        self.s.peek()?;
+        self.unfold();
         self.s.peek()
     }
 
@@ -113,6 +137,7 @@ impl<'a> Parser<'a> {
         if let Some(e) = &self.error {
             return Err(e.clone());
         }
+        self.comments = EventComments::default();
         if self.stream_end_produced || self.state == State::End {
             let m = Mark::default();
             return Ok(Event {
@@ -200,6 +225,27 @@ impl<'a> Parser<'a> {
             self.process_directives()?;
             self.states.push(State::DocumentEnd);
             self.state = State::BlockNode;
+            // The head comment up to its last empty line is the document's.
+            let h = &self.head_comment;
+            let split = h
+                .char_indices()
+                .rev()
+                .take_while(|&(i, _)| i > 0)
+                .find_map(|(i, c)| {
+                    if c != '\n' {
+                        None
+                    } else if i == h.len() - 1 {
+                        Some((i, i + 1))
+                    } else if h.as_bytes()[i - 1] == b'\n' {
+                        Some((i - 1, i + 1))
+                    } else {
+                        None
+                    }
+                });
+            if let Some((end, rest)) = split {
+                self.comments.head = h[..end].to_owned();
+                self.head_comment = h[rest..].to_owned();
+            }
             Ok(Event {
                 ev: Ev::DocumentStart,
                 start: t.start,
@@ -256,6 +302,10 @@ impl<'a> Parser<'a> {
         }
         self.tag_directives.clear();
         self.state = State::DocumentStart;
+        self.set_event_comments();
+        if self.comments.foot.is_empty() {
+            self.comments.foot = std::mem::take(&mut self.comments.head);
+        }
         Ok(Event {
             ev: Ev::DocumentEnd,
             start: t.start,
@@ -265,8 +315,9 @@ impl<'a> Parser<'a> {
 
     #[allow(clippy::too_many_lines)] // a direct port
     fn node(&mut self, block: bool, indentless_sequence: bool) -> R<Event<'a>> {
-        let mut t = self.s.take_peeked()?;
+        let mut t = self.take()?;
         if let Tok::Alias(name) = t.tok {
+            self.set_event_comments();
             self.pop_state();
             self.s.skip_token();
             return Ok(Event {
@@ -285,13 +336,13 @@ impl<'a> Parser<'a> {
             start = t.start;
             end = t.end;
             self.s.skip_token();
-            t = self.s.take_peeked()?;
+            t = self.take()?;
             if let Tok::Tag(h, s) = t.tok {
                 tag_tok = Some((h, s));
                 tag_mark = t.start;
                 end = t.end;
                 self.s.skip_token();
-                t = self.s.take_peeked()?;
+                t = self.take()?;
             }
         } else if let Tok::Tag(h, s) = t.tok {
             tag_tok = Some((h, s));
@@ -299,12 +350,12 @@ impl<'a> Parser<'a> {
             tag_mark = t.start;
             end = t.end;
             self.s.skip_token();
-            t = self.s.take_peeked()?;
+            t = self.take()?;
             if let Tok::Anchor(a) = t.tok {
                 anchor = Some(a);
                 end = t.end;
                 self.s.skip_token();
-                t = self.s.take_peeked()?;
+                t = self.take()?;
             }
         }
         let mut tag = None;
@@ -340,6 +391,7 @@ impl<'a> Parser<'a> {
         }
         match t.tok {
             Tok::Scalar(value, style) => {
+                self.set_event_comments();
                 self.pop_state();
                 self.s.skip_token();
                 Ok(Event {
@@ -354,6 +406,7 @@ impl<'a> Parser<'a> {
                 })
             }
             Tok::FlowSequenceStart => {
+                self.set_event_comments();
                 self.state = State::FlowSequenceFirstEntry;
                 self.s.restore_peeked(Token {
                     tok: Tok::FlowSequenceStart,
@@ -371,6 +424,7 @@ impl<'a> Parser<'a> {
                 })
             }
             Tok::FlowMappingStart => {
+                self.set_event_comments();
                 self.state = State::FlowMappingFirstKey;
                 self.s.restore_peeked(Token {
                     tok: Tok::FlowMappingStart,
@@ -388,6 +442,9 @@ impl<'a> Parser<'a> {
                 })
             }
             Tok::BlockSequenceStart if block => {
+                if let Some(stem) = self.stem_comment.take() {
+                    self.comments.head = stem;
+                }
                 self.state = State::BlockSequenceFirstEntry;
                 self.s.restore_peeked(Token {
                     tok: Tok::BlockSequenceStart,
@@ -405,6 +462,9 @@ impl<'a> Parser<'a> {
                 })
             }
             Tok::BlockMappingStart if block => {
+                if let Some(stem) = self.stem_comment.take() {
+                    self.comments.head = stem;
+                }
                 self.state = State::BlockMappingFirstKey;
                 self.s.restore_peeked(Token {
                     tok: Tok::BlockMappingStart,
@@ -461,7 +521,9 @@ impl<'a> Parser<'a> {
         let t = self.peek()?.clone();
         if t.tok == Tok::BlockEntry {
             let mark = t.end;
+            let prior = self.head_comment.len();
             self.s.skip_token();
+            self.split_stem_comment(prior)?;
             let t = self.peek()?;
             if t.tok != Tok::BlockEntry && t.tok != Tok::BlockEnd {
                 self.states.push(State::BlockSequenceEntry);
@@ -488,7 +550,9 @@ impl<'a> Parser<'a> {
         let t = self.peek()?.clone();
         if t.tok == Tok::BlockEntry {
             let mark = t.end;
+            let prior = self.head_comment.len();
             self.s.skip_token();
+            self.split_stem_comment(prior)?;
             let t = self.peek()?;
             if !matches!(
                 t.tok,
@@ -530,6 +594,7 @@ impl<'a> Parser<'a> {
             self.pop_state();
             self.marks.pop();
             self.s.skip_token();
+            self.set_event_comments();
             return Ok(Event {
                 ev: Ev::MappingEnd,
                 start: t.start,
@@ -594,6 +659,7 @@ impl<'a> Parser<'a> {
         self.pop_state();
         self.marks.pop();
         self.s.skip_token();
+        self.set_event_comments();
         Ok(Event {
             ev: Ev::SequenceEnd,
             start: t.start,
@@ -671,6 +737,7 @@ impl<'a> Parser<'a> {
         self.pop_state();
         self.marks.pop();
         self.s.skip_token();
+        self.set_event_comments();
         Ok(Event {
             ev: Ev::MappingEnd,
             start: t.start,

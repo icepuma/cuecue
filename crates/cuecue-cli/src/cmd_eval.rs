@@ -49,6 +49,7 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         EvalArgs::on(a.force),
         EvalArgs::on(a.escape),
     )?;
+    sink.check_form("export")?;
     sink.package.clone_from(&a.package);
     let env = Env::new()?;
     let mut l = load(&env, a, &opts(a))?;
@@ -151,6 +152,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
         EvalArgs::on(a.force),
         false,
     )?;
+    sink.check_form("eval")?;
     let all = EvalArgs::on(a.all);
     let mut popts = cuecue::PrintOptions::default();
     popts.hidden = all || EvalArgs::on(a.show_hidden);
@@ -203,6 +205,12 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.schema = true;
     popts.indent = "\t".into();
     popts.inline_imports = EvalArgs::on(a.inline_imports);
+    sink.check_form("def")?;
+    if sink.form == Some("graph") {
+        // A graph resolves references and drops definitions.
+        popts.schema = false;
+        popts.definitions = false;
+    }
     if let Some(schemas) = crate::cmd_import::schema_inputs(a)? {
         return def_schemas(a, &sink, &popts, &schemas);
     }
@@ -428,10 +436,13 @@ fn resolve(ctx: &mut cuecue::Context, v: cuecue::Value, labels: &[String]) -> Re
                 return Ok(p.clone());
             }
             let x = ctx.compile_expr(v, p)?;
-            Ok(match ctx.export(x)? {
-                cuecue::Exported::String(s) => s,
-                _ => p.clone(),
-            })
+            match ctx.export(x)? {
+                cuecue::Exported::String(_) if !ctx.is_label(x) => {
+                    Err(Fail::new(format!("expression is not a valid label: {p}")))
+                }
+                cuecue::Exported::String(s) => Ok(s),
+                _ => Ok(p.clone()),
+            }
         })
         .collect()
 }

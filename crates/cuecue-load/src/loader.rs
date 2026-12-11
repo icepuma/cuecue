@@ -14,7 +14,7 @@ use crate::embed;
 use crate::error::{ErrorPos, LoadError};
 use crate::filetype::FileKind;
 use crate::fs::{FileSystem, Overlay};
-use crate::instance::{Embed, File, Instance};
+use crate::instance::{DataFile, Embed, EmbedValue, File, Injected, Injection, Instance};
 use crate::modfile::{Module, parse_module};
 use crate::package::{Built, Loc, Mode, Request};
 use crate::path::{ImportPath, base, join, parent, rel, resolve, within};
@@ -172,6 +172,11 @@ impl<'a> Loader<'a> {
         if let Some(e) = &self.module_err {
             return Err(e.clone());
         }
+        if inside_cue_mod(&self.dir) {
+            return Err(LoadError::new(
+                "cannot load packages inside the cue.mod directory",
+            ));
+        }
         let dot = [".".to_owned()];
         let args = if args.is_empty() { &dot[..] } else { args };
         let (pkgs, files) = crate::args::split_args(args);
@@ -290,7 +295,7 @@ impl<'a> Loader<'a> {
         let src = self
             .read_text(loc.fs, path)
             .map_err(|e| LoadError::new(format!("open {}: {e}", self.display(loc, path))))?;
-        let f = self.parse_src(key.clone(), src, loc.version.clone(), Vec::new());
+        let f = self.parse_src(key.clone(), src, loc.version.clone());
         self.files.borrow_mut().insert(key, Arc::clone(&f));
         Ok(f)
     }
@@ -308,7 +313,6 @@ impl<'a> Loader<'a> {
         path: String,
         src: String,
         version: Option<String>,
-        injected: Vec<cuecue_syntax::Span>,
     ) -> Arc<File> {
         if let Some(f) = self.cache.get(&path, &src, version.as_deref()) {
             return f;
@@ -330,7 +334,7 @@ impl<'a> Loader<'a> {
             parsed: Arc::new(parsed),
             package,
             imports,
-            injected,
+            injections: Vec::new(),
             language_version: version,
         });
         self.cache.insert(&f);
@@ -402,6 +406,16 @@ impl<'a> Loader<'a> {
         if ip.qualifier == "_" {
             return Err(LoadError::new(format!(
                 "_ is not a valid import path qualifier in {path:?}"
+            )));
+        }
+        // Go's `isStdlibPackage`: no dot in the first element.
+        if !unq
+            .split('/')
+            .next()
+            .is_some_and(|e| e.is_empty() || e.contains('.'))
+        {
+            return Err(LoadError::new(format!(
+                "standard library import path {unq:?} cannot be imported as a CUE package"
             )));
         }
         let (Some(root), Some(module)) = (&self.root, &self.module) else {
@@ -547,7 +561,8 @@ impl<'a> Loader<'a> {
                 && e.0.starts_with("import failed")
                 && let Some(p) = self.canonical(inst)
             {
-                e.0 = format!("{p}: {}", e.0);
+                e.0 = format!("{p}: {}", e.0)
+                    .replace("\nimport failed", &format!("\n{p}: import failed"));
             }
             e
         })
@@ -579,7 +594,7 @@ impl<'a> Loader<'a> {
         for (i, f) in inst.files.iter().enumerate() {
             let sites = embed::find(&f.parsed.ast, &f.src)
                 .map_err(|(m, off)| LoadError::at(m, self.pos(loc, f, off)))?;
-            for (attr, spec) in sites {
+            for (attr, spec, target) in sites {
                 let fs_path = match loc.display_root {
                     Some(r) => f
                         .path
@@ -592,25 +607,35 @@ impl<'a> Loader<'a> {
                     // An error of the instance in `cue`, not of the field.
                     return Err(LoadError::new("cannot embed files when not in a module"));
                 }
-                let value = spec.clone().and_then(|s| {
+                let value = spec.clone().map_err(LoadError::new).and_then(|s| {
                     if let (None, Some(root)) = (loc.display_root, &self.root)
                         && !within(fs_path, root)
                     {
-                        return Err(
-                            "cannot embed files from a file outside of the current module".into(),
-                        );
+                        return Err(LoadError::new(
+                            "cannot embed files from a file outside of the current module",
+                        ));
                     }
-                    embed::resolve(loc.fs, dir, &s)
+                    embed::resolve(loc.fs, dir, &s, self.cfg.embed_decoder.as_ref())
                 });
-                embeds.push(Embed {
-                    file: i,
-                    attr,
-                    pattern: spec.ok().map(|s| s.pattern),
-                    value: value.map_err(|m| LoadError::at(m, self.pos(loc, f, attr.start))),
+                // The attribute's position, then those of the error (a decoder's).
+                let value = value.map_err(|e| {
+                    let mut ps: Vec<ErrorPos> = self.pos(loc, f, attr.start).into_iter().collect();
+                    ps.extend(e.1);
+                    LoadError(e.0, ps)
                 });
+                embeds.push((
+                    Embed {
+                        file: i,
+                        attr,
+                        pattern: spec.ok().map(|s| s.pattern),
+                        value,
+                    },
+                    target,
+                ));
             }
         }
-        inst.embeds = embeds;
+        Self::inject_embeds(inst, &embeds)?;
+        inst.embeds = embeds.into_iter().map(|(e, _)| e).collect();
         // Imports.
         let mut imports: BTreeMap<String, Arc<Instance>> = BTreeMap::new();
         for f in &inst.files {
@@ -625,16 +650,29 @@ impl<'a> Loader<'a> {
                 if is_builtin(&p) || imports.contains_key(&p) {
                     continue;
                 }
+                // Go's `ImportSpec.Pos`: the name if there is one, else the path.
+                let pos = self.pos(loc, f, spec.span.start);
+                let ip = ImportPath::parse(&p);
+                if ip.explicit && ip.qualifier == "_" {
+                    // `cue/load` and the module loader both report it.
+                    let msg = format!("_ is not a valid import path qualifier in {p:?}");
+                    let unq = ip.unqualified();
+                    return Err(LoadError::join(vec![
+                        LoadError::at(format!("import failed: {msg}"), pos.clone()),
+                        LoadError::at(
+                            format!("import failed: cannot find package {unq:?}: {msg}"),
+                            pos,
+                        ),
+                    ])
+                    .unwrap_or_else(|| LoadError::new(msg)));
+                }
                 match self.import(&p) {
                     Ok(i) => {
                         imports.insert(p, i);
                     }
                     Err(e) if !e.1.is_empty() => return Err(e),
                     Err(e) => {
-                        return Err(LoadError::at(
-                            format!("import failed: {}", e.0),
-                            self.pos(loc, f, spec.path.start),
-                        ));
+                        return Err(LoadError::at(format!("import failed: {}", e.0), pos));
                     }
                 }
             }
@@ -643,6 +681,59 @@ impl<'a> Loader<'a> {
         inst.compute_fingerprint();
         Ok(())
     }
+}
+
+impl Loader<'_> {
+    /// Records each embedded value as an [`Injection`] of its file: unified with the field
+    /// value, or, for a declaration attribute, embedded in the enclosing struct. Failed embeds
+    /// are reported together, like `cue` reports them.
+    fn inject_embeds(
+        inst: &mut Instance,
+        embeds: &[(Embed, Option<cuecue_syntax::Span>)],
+    ) -> Result<(), LoadError> {
+        let mut errs = Vec::new();
+        for (e, target) in embeds {
+            let (at, decl) = target.map_or((e.attr.start, true), |t| (t.start, false));
+            let files: Vec<(Vec<String>, DataFile)> = match &e.value {
+                Err(err) => {
+                    errs.push(LoadError(format!("@embed: {}", err.0), err.1.clone()));
+                    continue;
+                }
+                Ok(EmbedValue::File(d)) => vec![(Vec::new(), d.clone())],
+                // An empty glob (`allowEmptyGlob`) is an empty struct.
+                Ok(EmbedValue::Glob(ms)) if ms.is_empty() => {
+                    inst.files[e.file].injections.push(Injection {
+                        at,
+                        decl,
+                        value: Injected::Cue("{}".into()),
+                    });
+                    continue;
+                }
+                Ok(EmbedValue::Glob(ms)) => ms
+                    .iter()
+                    .map(|(m, d)| (vec![m.clone()], d.clone()))
+                    .collect(),
+            };
+            for (labels, file) in files {
+                inst.files[e.file].injections.push(Injection {
+                    at,
+                    decl,
+                    value: Injected::Data { labels, file },
+                });
+            }
+        }
+        LoadError::join(errs).map_or(Ok(()), Err)
+    }
+}
+
+/// Go's `insideCueMod`: `dir` is in a `cue.mod` directory, but not under its `pkg`, `usr` or
+/// `gen` (the old way to add dependencies).
+fn inside_cue_mod(dir: &str) -> bool {
+    let parts: Vec<&str> = dir.split('/').collect();
+    parts
+        .iter()
+        .rposition(|p| *p == "cue.mod")
+        .is_some_and(|i| !matches!(parts.get(i + 1), Some(&("pkg" | "usr" | "gen"))))
 }
 
 /// Rewrites a root-relative path argument (`./x`, `./x:pkg`, `x/y.cue`) relative to `dir`.

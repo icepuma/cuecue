@@ -32,7 +32,7 @@ mod runtime;
 mod store;
 mod value;
 
-pub use compile::{CompileError, SourceFile};
+pub use compile::{CompileError, Injection, SourceFile};
 pub use cuecue_num::Int;
 pub use engine::{Engine, Limits};
 pub use error::{Bottom, ErrCode};

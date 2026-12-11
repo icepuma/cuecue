@@ -235,7 +235,13 @@ impl Exporter<'_> {
             self.other_arc(a, path);
         }
         let val = self.eng.value_of(w);
-        if matches!(val, Value::Vertex(x) if x == w) {
+        // A non-concrete scalar is reported where it was written.
+        let open = match &val {
+            Value::Vertex(x) => *x == w,
+            Value::Bottom(_) => false,
+            v => !v.is_concrete_scalar(),
+        };
+        if open {
             self.incomplete(path, &val, Some(w));
             Exported::Null
         } else {

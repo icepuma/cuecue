@@ -1,12 +1,10 @@
 //! `@tag` injection (`cue -t key=value`, `-T`), after Go's `cue/load/tags.go`.
 //!
 //! Go replaces a tagged field's value `v` by `v & injected` in the AST. cuecue's AST is
-//! immutable, so the loader rewrites the source instead: `a: v @tag(a)` becomes
-//! `a:(v) & "x" @tag(a)`, taking the `(` from the blank before `v` where there is one so that
-//! every original token keeps its line and column. The inserted ranges are recorded in
-//! [`File::injected`](crate::File) (`cue` gives injected values no position).
+//! immutable, so the loader records the value as an [`Injection`] of the file, which the host
+//! compiles as an extra conjunct.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use cuecue_syntax::{Ast, Attribute, Field, Span};
@@ -14,7 +12,7 @@ use cuecue_syntax::{Ast, Attribute, Field, Span};
 use crate::attr::{is_ident, lookup, parse_body};
 use crate::config::TagVar;
 use crate::error::LoadError;
-use crate::instance::{File, Instance};
+use crate::instance::{File, Injected, Injection, Instance};
 use crate::loader::Loader;
 use crate::walk::{self, Ctx, Visitor};
 
@@ -210,45 +208,6 @@ pub(crate) fn var_expr(v: &TagVar) -> String {
     }
 }
 
-/// Applies injections (`value span`, expression text), in order, to `src`. Returns the new
-/// source and the inserted ranges.
-pub(crate) fn rewrite(src: &str, injections: &[(Span, String)]) -> (String, Vec<Span>) {
-    // (offset, is_close, order, text)
-    let mut events: Vec<(u32, bool, usize, String)> = Vec::new();
-    for (i, (span, x)) in injections.iter().enumerate() {
-        events.push((span.start, false, i, "(".into()));
-        events.push((span.end, true, i, format!(") & {x}")));
-    }
-    // At one offset, closes come before opens; opens of later injections go outside earlier
-    // ones (so they nest), closes in injection order.
-    events.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then(b.1.cmp(&a.1))
-            .then(if a.1 { a.2.cmp(&b.2) } else { b.2.cmp(&a.2) })
-    });
-    let mut out = String::with_capacity(src.len() + injections.len() * 8);
-    let mut injected = Vec::new();
-    let mut pos = 0usize;
-    for (off, close, _, text) in events {
-        let off = off as usize;
-        let mut upto = off;
-        // Reuse a blank before an opening paren to keep columns.
-        if !close && upto > pos && src.as_bytes()[upto - 1] == b' ' {
-            upto -= 1;
-        }
-        out.push_str(&src[pos..upto]);
-        let start = u32::try_from(out.len()).unwrap_or(u32::MAX);
-        out.push_str(&text);
-        injected.push(Span::new(
-            start,
-            u32::try_from(out.len()).unwrap_or(u32::MAX),
-        ));
-        pos = off;
-    }
-    out.push_str(&src[pos..]);
-    (out, injected)
-}
-
 impl Loader<'_> {
     pub(crate) fn inject_tags(&self, out: &mut [Instance]) -> Result<(), LoadError> {
         if self.cfg.tags.is_empty() && self.cfg.tag_vars.is_none() {
@@ -258,45 +217,42 @@ impl Loader<'_> {
         // (file path, tag), each file once.
         let mut found: Vec<(File, Tag)> = Vec::new();
         let mut seen = BTreeSet::new();
-        let mut find_err: Option<LoadError> = None;
+        let mut find_errs: Vec<LoadError> = Vec::new();
         for inst in out.iter() {
             for f in &inst.files {
                 if !seen.insert(f.path.clone()) {
                     continue;
                 }
                 let (ts, errs) = find_tags(&f.parsed.ast, &f.src);
-                if let Some((m, off)) = errs.into_iter().next() {
-                    find_err.get_or_insert_with(|| LoadError::at(m, self.pos(&loc, f, off)));
-                }
+                find_errs.extend(
+                    errs.into_iter()
+                        .map(|(m, off)| LoadError::at(m, self.pos(&loc, f, off))),
+                );
                 found.extend(ts.into_iter().map(|t| (f.clone(), t)));
             }
         }
         // Like `cue`, report injection errors before misplaced tags.
-        let inj = match (self.injections(&found), find_err) {
-            (Err(mut e), Some(f)) => {
-                e.0 = format!("{}\n{}", e.0, f.0);
-                e.1 = f.1;
-                return Err(e);
+        let inj = match self.injections(&found) {
+            Err(e) => {
+                find_errs.insert(0, e);
+                return Err(LoadError::join(find_errs).unwrap_or_else(|| LoadError::new("")));
             }
-            (Err(e), None) | (Ok(_), Some(e)) => return Err(e),
-            (Ok(inj), None) => inj,
+            Ok(inj) => inj,
         };
+        if let Some(e) = LoadError::join(find_errs) {
+            return Err(e);
+        }
         if inj.is_empty() {
             return Ok(());
         }
-        let mut new_files: HashMap<String, File> = HashMap::new();
-        for (path, list) in inj {
-            let Some((f, _)) = found.iter().find(|(f, _)| f.path == path) else {
-                continue;
-            };
-            let (src, spans) = rewrite(&f.src, &list);
-            let nf = self.parse_src(path.clone(), src, f.language_version.clone(), spans);
-            new_files.insert(path, (*nf).clone());
-        }
         for inst in out.iter_mut() {
             for f in &mut inst.files {
-                if let Some(nf) = new_files.get(&f.path) {
-                    f.clone_from(nf);
+                if let Some(list) = inj.get(&f.path) {
+                    f.injections.extend(list.iter().map(|(sp, x)| Injection {
+                        at: sp.start,
+                        decl: false,
+                        value: Injected::Cue(x.clone()),
+                    }));
                 }
             }
         }
@@ -402,27 +358,5 @@ mod tests {
             "invalid number for injection tag \"b\": illegal number start \"abc\""
         );
         assert_eq!(value_expr("d", "T", TagKind::Bool).unwrap(), "true");
-    }
-
-    #[test]
-    fn rewrites_keep_columns() {
-        let src = "a: *\"x\" | \"y\" @tag(a)\nb:1 @tag(b)\n";
-        let p = parse_file(src, cuecue_syntax::FileId(0));
-        let (t, _) = find_tags(&p.ast, src);
-        let inj: Vec<_> = t
-            .iter()
-            .map(|t| (t.value, quote(&t.key)))
-            .chain([(t[0].value, "\"z\"".to_owned())])
-            .collect();
-        let (out, spans) = rewrite(src, &inj);
-        assert_eq!(
-            out,
-            "a:((*\"x\" | \"y\") & \"a\") & \"z\" @tag(a)\nb:(1) & \"b\" @tag(b)\n"
-        );
-        assert_eq!(spans.len(), 6);
-        assert_eq!(
-            parse_file(&out, cuecue_syntax::FileId(0)).diagnostics,
-            [] as [cuecue_syntax::Diagnostic; 0]
-        );
     }
 }

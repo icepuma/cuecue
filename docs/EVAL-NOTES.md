@@ -80,6 +80,23 @@ open problems.
     `p.d.b & {y: 2}` open (issue4513).
 - **Cycles while selecting.** A field missing from a vertex that is still expanding is a
   `Cycle` error, so a concrete conjunct wins and the retry runs (compbottom).
+- **Comprehension scheduler** (`run_comps` in comprehension.rs). With two or more
+  comprehensions in a vertex, each is trial-evaluated with a `Probe` recording what it
+  reads. It waits while it reads a path another unrun comprehension may yield into (static
+  yield paths, `Yields`); when all wait they run in source order. A `for` may range over a
+  vertex still expanding once its field set is known (`Extra::fields_known`).
+- **Deferred embeds.** An embedded disjunction, interpolation, or reference to a field of
+  the same struct (`#a`, `[#a][0]`) runs after the vertex's other conjuncts
+  (`ctx.pending`). Incomplete work left in a vertex with disjunctions is dropped: every
+  disjunct evaluates it again with its term.
+- **Defaults of sibling disjunctions.** `r: string | *null, r: string | *_in`: a side none
+  of whose defaults survives drops its default marks (Go's cross product).
+- **Error positions.** Positions print sorted by file and offset; only errors with a
+  primary position (`Bottom::primary`, selector errors) keep it first. `field not allowed`
+  is at the field label and a selector error at the selector, then the selected struct's
+  declarations (`Program::label_pos`). Interpolation errors are at the interpolation and
+  the value's declaration. Files (CUE and data) are unified in Go's `normalizeFiles` order:
+  by directory depth, then name, so conflicts name the later file's value first.
 - **Inline values** (`eval_inline`). The same expression below an earlier evaluation of
   itself is a structural cycle only when its scope repeats the earlier scope's position
   (`same_inline_site`) or sits in a disjunct. A reference to an ancestor from inside an
@@ -92,21 +109,11 @@ open problems.
    `g: f` (one reference conjunct) with `f`, so `g` keeps `f`'s order. We copy the
    conjuncts, both struct infos batch as explicit, they form a cycle and sort
    alphabetically. The perf agent owns this (structure sharing).
-2. **Comprehension scheduling.** Several cases run a comprehension or a disjunction
-   default before another comprehension adds the fields they read:
-   - issue4098 `forBeforeIf`: a `for` over `a.items` runs before an `if` adds
-     `a.items.item1`.
-   - issue4533 `conflict`: `L.sel` is read before a comprehension makes `L.p` conflict.
-   - issue2571: `*#match.value | "bug"` is decided before `#parse` arrives.
-
-   Running `if`s first breaks the mirror cases, so this needs Go's "field set known"
-   conditions.
-3. **issue4397/4399**: pattern labels `[or(...)]` that depend on a comprehension over the
-   same struct's keys. This needs the same scheduler.
-4. **issue2209** reduced: field not allowed in a `#Out` disjunction with a comprehension.
-5. **definitions/dynamic**: Go drops `(x.hello): "true"` (a dynamic field keyed by another
+2. **issue2209** reduced: field not allowed in a `#Out` disjunction with a comprehension.
+3. **definitions/dynamic**: Go drops `(x.hello): "true"` (a dynamic field keyed by another
    dynamic field's result). This looks like a Go bug, marked TODO in the case.
-6. **insertion, shortcircuit_noexp**: not investigated.
-7. **Error positions**: Go puts `field not allowed` at the field label (we use the value)
-   and a selector error at the selector label plus the selected struct's declaration (we
-   use the reference start).
+4. **Per-file experiments** (openlists, shortcircuit_noexp, cmd/openlists_export): the
+   compiler does not see a file's `@experiment(...)`. Needs the syntax crate's experiment
+   set exposed to `compile`, then `#[...]`/open list literals and both-operand `&&`/`||`.
+5. **insertion** `recursive`/`cross`: embedding a child (`c` beside `c: c: g: 1`) must embed
+   again whatever the embedding adds to that child (Go notifies the embedder).

@@ -171,7 +171,8 @@ impl Engine {
                 if matches!(
                     self.prog.ir(x),
                     Ir::Disjunction { .. } | Ir::Interpolation { .. }
-                ) {
+                ) || self.reads_own_field(x, 0)
+                {
                     let c = Conjunct {
                         expr: ConjExpr::Expr(x),
                         env: env2,
@@ -403,5 +404,20 @@ impl Engine {
         let filter = self.eval_expr(p.filter, p.env);
         let name = Value::str(&label.name(&self.int));
         self.value_admits(&filter, &name)
+    }
+}
+
+impl Engine {
+    /// Whether embedded `x` is a field of the struct it is in (`#a` or `[#a][0]` next to
+    /// `#a: _`), whose other conjuncts may still come.
+    fn reads_own_field(&self, x: ExprId, up: u32) -> bool {
+        match self.prog.ir(x) {
+            Ir::FieldRef { up: u, .. } => *u == up,
+            Ir::Selector { x, .. } | Ir::Index { x, .. } => self.reads_own_field(*x, up),
+            Ir::List { elems, .. } => elems.iter().any(
+                |e| matches!(e, crate::ir::ListElem::Expr(e) if self.reads_own_field(*e, up + 1)),
+            ),
+            _ => false,
+        }
     }
 }

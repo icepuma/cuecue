@@ -23,7 +23,13 @@ impl Engine {
             b @ Value::Bottom(_) => return b,
             other => {
                 let s = self.fmt_value(&other);
-                return Value::bottom(Bottom::eval(format!("cannot call non-function {s}")));
+                // Go: a value that may still become a function (`_`) is incomplete.
+                let b = if self.kind_of(&other).overlaps(Kind::FUNC) {
+                    Bottom::incomplete(format!("cannot call non-concrete value {s}"))
+                } else {
+                    Bottom::eval(format!("cannot call non-function {s}"))
+                };
+                return Value::bottom(b);
             }
         };
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();

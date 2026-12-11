@@ -12,9 +12,11 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use cuecue_conformance::parse_txtar;
+
+mod timeout;
 use regex::Regex;
 
 enum Outcome {
@@ -162,21 +164,8 @@ impl Script {
                 cmd.args(&args[1..])
                     .current_dir(&self.cwd)
                     .env_clear()
-                    .envs(self.env.iter().map(|(a, b)| (a, b)))
-                    .stdin(if self.stdin.is_some() {
-                        Stdio::piped()
-                    } else {
-                        Stdio::null()
-                    })
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped());
-                let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-                if let Some(s) = self.stdin.take() {
-                    use std::io::Write as _;
-                    let mut i = child.stdin.take().ok_or("no stdin")?;
-                    let _ = i.write_all(s.as_bytes());
-                }
-                let o = child.wait_with_output().map_err(|e| e.to_string())?;
+                    .envs(self.env.iter().map(|(a, b)| (a, b)));
+                let o = timeout::output(&mut cmd, self.stdin.take().as_deref())?;
                 self.stdout = String::from_utf8_lossy(&o.stdout).into_owned();
                 self.stderr = String::from_utf8_lossy(&o.stderr).into_owned();
                 let ok = o.status.success();

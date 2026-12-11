@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use cuecue_encoding::{Kind, NodeRef};
+use cuecue_encoding::{CommentPos, Kind, NodeRef};
 
 /// A generator of CUE text. With `map` on, it records `(generated offset, source offset)` for
 /// every node, so positions in the generated file can be mapped back to the data file.
@@ -100,6 +100,30 @@ impl Gen<'_> {
         }
     }
 
+    /// Comments of `n` at `pos` (YAML imports), each line followed by a newline and indent.
+    fn comments(&mut self, n: NodeRef<'_, '_>, pos: CommentPos, depth: usize) {
+        for c in n.comments().filter(|c| c.pos == pos) {
+            if c.section && !self.out.is_empty() && !self.out.ends_with("\n\n") {
+                self.out.push('\n');
+            }
+            for l in &c.lines {
+                self.out.push_str(l);
+                self.out.push('\n');
+                indent(&mut self.out, depth);
+            }
+        }
+    }
+
+    /// The line comments of `n`, after it on its line.
+    fn line_comment(&mut self, n: NodeRef<'_, '_>) {
+        for c in n.comments().filter(|c| c.pos == CommentPos::Line) {
+            for l in &c.lines {
+                self.out.push(' ');
+                self.out.push_str(l);
+            }
+        }
+    }
+
     /// The fields of a top-level map, one per line (`cue import` and `--out cue` layout).
     pub(crate) fn fields(&mut self, n: NodeRef<'_, '_>, depth: usize) {
         for (i, (k, v)) in n.entries().enumerate() {
@@ -107,13 +131,33 @@ impl Gen<'_> {
                 self.out.push('\n');
                 indent(&mut self.out, depth);
             }
+            self.comments(k, CommentPos::Doc, depth);
             self.mark(k);
             let name = k.as_str().unwrap_or_default();
             self.out.push_str(&label(name));
-            self.out.push_str(": ");
+            self.out.push(':');
+            for c in k.comments().filter(|c| c.pos == CommentPos::Line) {
+                for l in &c.lines {
+                    self.out.push(' ');
+                    self.out.push_str(l);
+                    self.out.push('\n');
+                    indent(&mut self.out, depth);
+                }
+            }
+            self.out.push(' ');
             if !self.hoisted(name, v, depth) {
                 self.field_value(v, depth);
             }
+            self.line_comment(v);
+        }
+        if n.comments().any(|c| c.pos == CommentPos::End) {
+            self.out.push('\n');
+            if depth == 0 {
+                self.out.push('\n');
+            }
+            indent(&mut self.out, depth);
+            self.comments(n, CommentPos::End, depth);
+            self.out.truncate(self.out.trim_end().len());
         }
     }
 
@@ -158,7 +202,12 @@ impl Gen<'_> {
                 Kind::String(s) => Hoist::parse(s).is_some(),
                 _ => false,
             });
-        if v.entries().len() == 1 && !hoists {
+        // A field with comments before it, or comments at the end, keeps its braces.
+        let commented = v.comments().any(|c| c.pos == CommentPos::End)
+            || v.entries()
+                .next()
+                .is_some_and(|(k, _)| k.comments().any(|c| c.pos == CommentPos::Doc));
+        if v.entries().len() == 1 && !hoists && !commented {
             self.fields(v, depth);
         } else {
             self.value(v, depth);
@@ -185,8 +234,9 @@ impl Gen<'_> {
                 self.out.push('[');
                 // Elements spread over several source lines get one line each.
                 let lines: Vec<Option<usize>> = n.items().map(|it| self.line(it)).collect();
-                let broke =
-                    lines.first().is_some_and(Option::is_some) && lines.first() != lines.last();
+                let broke = (lines.first().is_some_and(Option::is_some)
+                    && lines.first() != lines.last())
+                    || n.items().any(|it| it.comments().next().is_some());
                 for (i, it) in n.items().enumerate() {
                     if broke {
                         self.out.push('\n');
@@ -194,10 +244,12 @@ impl Gen<'_> {
                     } else if i > 0 {
                         self.out.push_str(", ");
                     }
+                    self.comments(it, CommentPos::Doc, depth + usize::from(broke));
                     self.value(it, depth + usize::from(broke));
                     if broke {
                         self.out.push(',');
                     }
+                    self.line_comment(it);
                 }
                 if broke {
                     self.out.push('\n');

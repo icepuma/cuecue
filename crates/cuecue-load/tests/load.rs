@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use cuecue_load::{
-    EmbedValue, LoadConfig, Loader, MemFs, ModuleResolver, ParseCache, ResolvedPackage, SkipReason,
-    TagVar,
+    EmbedDecoder, EmbedValue, Injected, LoadConfig, LoadError, Loader, MemFs, ModuleResolver,
+    ParseCache, ResolvedPackage, SkipReason, TagVar,
 };
 
 const MODULE: &str = "module: \"mod.com\"\nlanguage: version: \"v0.15.0\"\n";
@@ -108,12 +108,10 @@ fn overlay_tag_vars_and_packages() {
     assert_eq!(pkgs, ["_", "a", "b"]);
     assert_eq!(paths(&insts[1]), ["a.cue", "d.cue"]);
     let f = &insts[1].files[0];
-    assert_eq!(
-        f.src,
-        "package a\nos:(string) & \"linux\" @tag(os, var=os)\n"
-    );
-    assert!(f.parsed.is_ok());
-    assert_eq!(f.injected.len(), 2);
+    assert_eq!(f.src, "package a\nos: string @tag(os, var=os)\n");
+    let j = &f.injections[0];
+    assert_eq!((j.at, j.decl), (14, false));
+    assert_eq!(j.value, Injected::Cue("\"linux\"".into()));
     assert_eq!(insts[1].key(), ":a");
 
     let missing = LoadConfig::new("")
@@ -291,4 +289,148 @@ fn stdin() {
         Loader::new(&m, "").load(&["-".into()]).unwrap()[0].files[0].src,
         "d: 1\n"
     );
+}
+
+#[test]
+fn embeds_are_injected() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        (
+            "x.cue",
+            "@extern(embed)\npackage x\n@embed(file=t.yaml)\na: _ @embed(glob=\"*.json\")\nb: 1\n",
+        ),
+        ("a.json", "{\"k\": [1, \"s\\n\"]}"),
+        ("t.yaml", "y: true\n"),
+    ]);
+    let i = &Loader::new(&m, "").load(&[]).unwrap()[0];
+    let f = &i.files[0];
+    assert!(f.src.starts_with("@extern(embed)\npackage x\n@embed"));
+    let got: Vec<_> = f
+        .injections
+        .iter()
+        .map(|j| match &j.value {
+            Injected::Data { labels, file } => (j.at, j.decl, labels.clone(), file.path.clone()),
+            v => panic!("{v:?}"),
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (25, true, vec![], "t.yaml".to_owned()),
+            (48, false, vec!["a.json".to_owned()], "a.json".to_owned()),
+        ]
+    );
+
+    // A decoder for types the loader does not know.
+    let m2 = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        (
+            "x.cue",
+            "@extern(embed)\npackage x\na: _ @embed(file=s.json, type=jsonschema)\n",
+        ),
+        ("s.json", "{}"),
+    ]);
+    let dec = EmbedDecoder::new(|t, b, p| {
+        if b == b"{}" {
+            Ok(format!("{{t: {t:?}, p: {p:?}}}"))
+        } else {
+            Err(LoadError::new("bad"))
+        }
+    });
+    let mut cfg = LoadConfig::new("");
+    cfg.embed_decoder = Some(dec);
+    let i = &Loader::with_config(&m2, cfg).load(&[]).unwrap()[0];
+    let Injected::Data { file, .. } = &i.files[0].injections[0].value else {
+        panic!()
+    };
+    assert_eq!(file.text(), Some("{t: \"jsonschema\", p: \"s.json\"}"));
+
+    // Failures are reported together; `@embed` needs `@extern(embed)`.
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        (
+            "x.cue",
+            "@extern(embed)\npackage x\na: _ @embed(glob=\"*.json\")\nb: _ @embed(file=no.json)\n",
+        ),
+        ("y/y.cue", "package y\na: _ @embed(file=t.txt)\n"),
+    ]);
+    assert_eq!(
+        Loader::new(&m, "").load(&[]).unwrap_err().to_string(),
+        "@embed: no matches for glob pattern \"*.json\":\n    ./x.cue:3:6\n\
+         @embed: open no.json: no such file or directory:\n    ./x.cue:4:6"
+    );
+    assert_eq!(
+        Loader::new(&m, "y").load(&[]).unwrap_err().to_string(),
+        "@embed attribute requires a file-level @extern(embed) declaration:\n    ./y.cue:2:6"
+    );
+}
+
+#[test]
+fn package_argument_errors() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a.cue", "package a\n"),
+        ("empty/sub/.keep", ""),
+        ("n/cue.mod/module.cue", MODULE),
+        ("n/n.cue", "package n\n"),
+        ("cue.mod/x/x.cue", "package x\n"),
+        ("x/x.cue", "package x\n"),
+    ]);
+    let err = |dir: &str, a: &str| {
+        Loader::new(&m, dir)
+            .load(&[a.to_owned()])
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(err("", "./empty"), "cue: \"./empty\" matched no packages");
+    assert_eq!(
+        err("", "./empty/:a"),
+        "cue: \"./empty\" matched no packages"
+    );
+    assert_eq!(
+        err("", "./n"),
+        "cannot determine import path for \"./n\" (directory is in a nested module)"
+    );
+    assert_eq!(
+        err("cue.mod/x", "."),
+        "cannot load packages inside the cue.mod directory"
+    );
+    assert_eq!(
+        err("", "noext"),
+        "standard library import path \"noext\" cannot be imported as a CUE package"
+    );
+    assert_eq!(
+        Loader::new(&m, "").load(&["mod.com/x/".into()]).unwrap()[0].package,
+        "x"
+    );
+}
+
+#[test]
+fn form_qualifiers() {
+    let m = fs(&[
+        (
+            "d.cue",
+            "import \"strings\"\n#d: 1\na: b\nc: *1 | 2\ne: [...]\n",
+        ),
+        ("ok.cue", "a: {b: -1, c: \"x\"} @attr()\n"),
+    ]);
+    let l = Loader::new(&m, "");
+    let err = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        l.load(&args).unwrap_err().to_string()
+    };
+    assert_eq!(
+        err(&["data:", "d.cue"]),
+        "imports not allowed in data mode:\n    ./d.cue:1:1\n\
+         definitions not allowed in data mode:\n    ./d.cue:2:1\n\
+         references not allowed in data mode:\n    ./d.cue:3:4\n\
+         expressions not allowed in data mode:\n    ./d.cue:4:4\n\
+         ellipsis not allowed in data mode:\n    ./d.cue:5:5"
+    );
+    assert!(err(&["graph:", "d.cue"]).contains("expressions not allowed in graph mode"));
+    assert!(!err(&["graph:", "d.cue"]).contains("references"));
+    assert!(l.load(&["data:".into(), "ok.cue".into()]).is_ok());
+    assert!(l.load(&["schema:".into(), "d.cue".into()]).is_ok());
+    assert_eq!(err(&["data+graph:", "ok.cue"]), "invalid tag combination");
+    assert_eq!(err(&["final:", "ok.cue"]), "unknown filetype final");
 }

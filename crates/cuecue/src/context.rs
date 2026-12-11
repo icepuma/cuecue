@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use cuecue_eval::builtin::Registry;
-use cuecue_eval::{Bottom, ExportError, Exported, PkgId, Pos, Runtime, SourceFile, VertexId};
+use cuecue_eval::{
+    Bottom, ExportError, Exported, Injection, PkgId, Pos, Runtime, SourceFile, VertexId,
+};
 use cuecue_load::{FileSystem, Instance, Loader};
 use cuecue_syntax::SourceMap;
 
@@ -157,8 +159,19 @@ impl Context {
         if inst.data.is_empty() {
             return Ok(root);
         }
-        let mut vs = vec![root];
-        vs.extend(self.data(inst, opts)?);
+        // Go unifies the files sorted by name (`normalizeFiles`, as the loader sorts them):
+        // the CUE files go where the first of them sorts among the data files (conflicts name
+        // the later value first).
+        let key = |p: &str| (p.matches('/').count(), p.to_owned());
+        let mut vs = self.data(inst, opts)?;
+        let at = match inst.files.first() {
+            Some(f) if vs.len() == inst.data.len() => {
+                let k = key(&f.path);
+                inst.data.iter().filter(|d| key(&d.path) < k).count()
+            }
+            _ => 0,
+        };
+        vs.insert(at, root);
         Ok(self.unify(&vs))
     }
 
@@ -360,6 +373,10 @@ impl Context {
             }
         })?;
         match self.export(v) {
+            Ok(cuecue_eval::Exported::String(_)) if !self.is_label(v) => Err(Error::msg(format!(
+                "expression is not a valid label: {}",
+                l.trim()
+            ))),
             Ok(cuecue_eval::Exported::String(s)) => Ok(vec![s]),
             Ok(x) => Err(fail(x.to_json())),
             Err(e) => Err(fail(
@@ -368,6 +385,12 @@ impl Context {
                     .map_or_else(String::new, |d| d.msg.clone()),
             )),
         }
+    }
+
+    /// Whether string value `v` is a single string, as a `-l` label must be: `cue` rejects
+    /// one that is a disjunction even with a default (`*x | "foo"`).
+    pub fn is_label(&mut self, v: Value) -> bool {
+        self.disjunction(v).is_none()
     }
 
     /// Registers a source file for positions; returns its index.
@@ -576,7 +599,7 @@ impl Context {
         out.push(Diagnostic {
             path: path.to_owned(),
             msg: b.msg.clone(),
-            positions: self.positions(&b.pos),
+            positions: self.positions_from(&b.pos, b.primary),
             incomplete: b.is_incomplete(),
         });
         for c in &b.children {
@@ -585,7 +608,13 @@ impl Context {
     }
 
     fn positions(&self, ps: &[Pos]) -> Vec<String> {
-        let mut v: Vec<(usize, u32, String)> = ps
+        self.positions_from(ps, false)
+    }
+
+    /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
+    /// name and offset.
+    fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
+        let mut v: Vec<(String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
                 let f = self.files.get(p.file as usize)?;
@@ -597,16 +626,23 @@ impl Context {
                     }
                 };
                 let lc = f.map.line_col(off);
+                // Go's token.Pos.Compare: by file name, then offset.
                 Some((
-                    p.file as usize,
+                    f.display.clone(),
                     p.offset,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
             })
             .collect();
-        v.sort();
-        v.dedup_by(|a, b| a.2 == b.2);
-        v.into_iter().map(|x| x.2).collect()
+        let from = usize::from(primary && !v.is_empty());
+        v[from..].sort();
+        let mut out: Vec<String> = Vec::with_capacity(v.len());
+        for (_, _, s) in v {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+        out
     }
 
     /// The import path a package key was imported as (`mod.test/a/pkg` for `/a/pkg:pkg`);
@@ -684,6 +720,8 @@ impl Context {
                 src: &f.src,
             })
             .collect();
+        let parsed = self.parse_injections(inst, base)?;
+        let injections = injections(&parsed);
         let scope = if inst.import_path.is_empty() {
             key.as_str()
         } else {
@@ -691,14 +729,145 @@ impl Context {
         };
         self.rt
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
-        let errs = self
-            .rt
-            .compile_package(id, scope, &srcs, &|p| map.get(p).copied());
+        let errs =
+            self.rt
+                .compile_package_with(id, scope, &srcs, &|p| map.get(p).copied(), &injections);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }
         Ok(id)
     }
+
+    /// Values injected by `-t` tags and `@embed`s, each parsed as its own file so that
+    /// positions point into the embedded file: (target file, offset, decl, file, parse, text).
+    #[allow(clippy::type_complexity)]
+    fn parse_injections(
+        &mut self,
+        inst: &Instance,
+        base: u32,
+    ) -> Result<Vec<(u32, u32, bool, u32, cuecue_syntax::ParseResult, String)>, Error> {
+        let mut parsed = Vec::new();
+        for (i, f) in inst.files.iter().enumerate() {
+            for inj in &f.injections {
+                let (fi, text) = self.injected_text(f, inj)?;
+                let fi = u32::try_from(fi).unwrap_or(u32::MAX);
+                let p = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(fi));
+                if let Some(d) = p.diagnostics.first() {
+                    return Err(Error::msg(format!("injected value: {}", d.message)));
+                }
+                let file = base + u32::try_from(i).unwrap_or(0);
+                parsed.push((file, inj.at, inj.decl, fi, p, text));
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// The CUE text of an injected value, registered as a file for positions (an embedded
+    /// file's positions map back into it).
+    fn injected_text(
+        &mut self,
+        f: &cuecue_load::File,
+        inj: &cuecue_load::Injection,
+    ) -> Result<(usize, String), Error> {
+        use cuecue_load::{Content, FileKind, Injected};
+        let (labels, file) = match &inj.value {
+            Injected::Data { labels, file } => (labels, file),
+            Injected::Cue(s) => {
+                let fi = self.add_file(self.display(&f.path), s, Vec::new());
+                return Ok((fi, s.clone()));
+            }
+            _ => return Err(Error::msg("unsupported injected value")),
+        };
+        let mut t = crate::data::Text::default();
+        for l in labels {
+            t.text.push('{');
+            crate::data::quote(&mut t.text, l, '"');
+            t.text.push_str(": ");
+        }
+        let src = match &file.content {
+            Content::Text(s) => s.as_str(),
+            Content::Bytes(_) => "",
+        };
+        match (&file.content, file.kind) {
+            (Content::Bytes(b), _) => {
+                t.map
+                    .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
+                t.text.push('\'');
+                for &c in b {
+                    match c {
+                        b'\'' | b'\\' => {
+                            t.text.push('\\');
+                            t.text.push(char::from(c));
+                        }
+                        0x20..=0x7e => t.text.push(char::from(c)),
+                        _ => {
+                            let _ = write!(t.text, "\\x{c:02x}");
+                        }
+                    }
+                }
+                t.text.push('\'');
+            }
+            // CUE source from the host's embed decoder.
+            (_, FileKind::Cue) => t.text.push_str(src),
+            (_, FileKind::Text) => {
+                t.map
+                    .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
+                crate::data::quote(&mut t.text, src, '"');
+            }
+            _ => {
+                let data = file
+                    .decode(cuecue_encoding::FileId(0))
+                    .map_err(|e| Error::msg(e.cue_message(&file.path)))?;
+                match data.documents().next() {
+                    Some(doc) => t.node(
+                        doc,
+                        src,
+                        matches!(file.kind, FileKind::Json | FileKind::Jsonl),
+                    ),
+                    // An empty YAML file.
+                    None => t.text.push_str("*null | _"),
+                }
+            }
+        }
+        for _ in labels {
+            t.text.push('}');
+        }
+        let shown = if file.kind == FileKind::Cue {
+            &t.text
+        } else {
+            src
+        };
+        // `cue` shows embedded files without `./`.
+        let display = self.display(&file.path);
+        let display = display.strip_prefix("./").unwrap_or(&display).to_owned();
+        let fi = self.add_file(display, shown, t.map);
+        Ok((fi, t.text))
+    }
+}
+
+/// The compiler's view of [`Context::parse_injections`].
+#[allow(clippy::type_complexity)]
+fn injections(
+    parsed: &[(u32, u32, bool, u32, cuecue_syntax::ParseResult, String)],
+) -> Vec<Injection<'_>> {
+    parsed
+        .iter()
+        .filter_map(|(file, at, decl, fi, p, text)| {
+            let expr = match p.ast[p.ast.file.decls].first() {
+                Some(cuecue_syntax::Decl::Embed(e)) => *e,
+                _ => return None,
+            };
+            Some(Injection {
+                file: *file,
+                at: *at,
+                decl: *decl,
+                ast_file: *fi,
+                ast: &p.ast,
+                src: text,
+                expr,
+            })
+        })
+        .collect()
 }
 
 /// The elements of a full label path `a: "b\(c)":`, split at top-level colons.
@@ -740,6 +909,7 @@ fn split_path(l: &str) -> Vec<&str> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     #[test]
     fn label_paths() {
@@ -747,5 +917,49 @@ mod tests {
             super::split_path(r#"a: "x\(b: 1)y": c:"#),
             ["a", r#" "x\(b: 1)y""#, " c"]
         );
+    }
+
+    fn export_err(src: &str) -> Vec<(String, Vec<String>)> {
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let e = ctx.export_json(v).unwrap_err();
+        e.diagnostics
+            .into_iter()
+            .map(|d| (d.msg, d.positions))
+            .collect()
+    }
+
+    #[test]
+    fn error_positions() {
+        // Sorted by file and offset, unless the error has a primary position.
+        let e = export_err("a: int\nb: \"x\\(a)\"\n");
+        let (msg, pos) = &e[1];
+        assert!(msg.contains("invalid interpolation"), "{msg}");
+        assert_eq!(pos.len(), 2);
+        assert!(
+            pos[0].ends_with("1:4") && pos[1].ends_with("2:4"),
+            "{pos:?}"
+        );
+        // A selector error: the selector first, then the selected struct.
+        let e = export_err("x: {a: 1}\ny: x.b\n");
+        let (msg, pos) = &e[0];
+        assert!(msg.contains("undefined field: b"), "{msg}");
+        assert!(
+            pos[0].ends_with("2:6") && pos[1].ends_with("1:1"),
+            "{pos:?}"
+        );
+    }
+
+    #[test]
+    fn printing_recursive_optional_field_terminates() {
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "Foo: {foo?: Foo, bar: string}\n")
+            .unwrap();
+        let opts = crate::PrintOptions {
+            optional: true,
+            ..crate::PrintOptions::default()
+        };
+        assert!(ctx.print(v, &opts).contains("foo?:"));
     }
 }

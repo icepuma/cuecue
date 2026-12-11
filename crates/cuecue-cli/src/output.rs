@@ -13,6 +13,10 @@ pub(crate) enum Format {
     Toml,
     Text,
     Cue,
+    /// `ini`, with its `flavor=` (`""`: generic).
+    Ini(&'static str),
+    /// Raw bytes of a string or bytes value.
+    Binary,
 }
 
 impl Format {
@@ -23,6 +27,8 @@ impl Format {
             "toml" => Format::Toml,
             "text" => Format::Text,
             "cue" => Format::Cue,
+            "binary" => Format::Binary,
+            _ if let Some(f) = crate::encodings::output_format(s)? => f,
             _ => return Err(Fail::new(format!("unknown file type \"{s}\""))),
         })
     }
@@ -35,6 +41,7 @@ impl Format {
             "toml" => Format::Toml,
             "txt" => Format::Text,
             "cue" => Format::Cue,
+            "ini" => Format::Ini(""),
             _ => return None,
         })
     }
@@ -53,6 +60,8 @@ pub(crate) struct Sink {
     pub indent_seq: bool,
     /// `-p`: the package clause of `--out cue` output.
     pub package: Option<String>,
+    /// The form qualifier of `-o form:file` (`data`, `graph`, `dag`, `schema`).
+    pub form: Option<&'static str>,
 }
 
 /// Splits `fmt+opt[=bool]+...` into the format and its boolean options.
@@ -82,6 +91,9 @@ impl Sink {
         escape: bool,
     ) -> Result<Sink> {
         let (out, opts) = match out {
+            Some(o) if let Ok(Some(_)) = crate::encodings::output_format(o) => {
+                (Some(o), Vec::new())
+            }
             Some(o) => {
                 let (f, opts) = split_opts(o)?;
                 (Some(f), opts)
@@ -98,11 +110,19 @@ impl Sink {
             }
         }
         let mut file = None;
+        let mut form = None;
         if let Some(of) = outfile.filter(|f| *f != "-") {
-            let (q, name) = match of.split_once(':') {
+            let (mut q, name) = match of.split_once(':') {
                 Some((q, n)) if !q.contains('/') && !q.contains('.') => (Some(q), n),
                 _ => (None, of),
             };
+            if let Some(f) = ["data", "graph", "dag", "schema"]
+                .into_iter()
+                .find(|f| q == Some(*f))
+            {
+                form = Some(f);
+                q = None;
+            }
             if format.is_none() {
                 format = match q {
                     Some(q) => Some(Format::parse(q)?),
@@ -126,7 +146,26 @@ impl Sink {
             compact,
             indent_seq,
             package: None,
+            form,
         })
+    }
+
+    /// Checks the `-o` form qualifier against the form `mode` (`export`, `eval`, `def`) writes
+    /// CUE in: export writes data, def a schema (or a graph), eval its final form.
+    pub(crate) fn check_form(&self, mode: &str) -> Result<()> {
+        let ok = match (self.form, mode) {
+            (None, _) => true,
+            _ if self.format != Format::Cue => true,
+            (Some("data"), "export") | (Some("graph" | "schema"), "def") => true,
+            _ => false,
+        };
+        if ok {
+            return Ok(());
+        }
+        Err(Fail::new(format!(
+            "form \"{}\" is not supported for encoding \"cue\" in {mode} mode",
+            self.form.unwrap_or_default()
+        )))
     }
 
     /// Encodes exported documents, with `cue`'s separators (not `--out cue`: see
@@ -162,6 +201,18 @@ impl Sink {
                     out.push_str(&toml::encode(root).map_err(|e| Fail::new(format!("toml: {e}")))?);
                 }
                 Format::Cue => return Err(Fail::new("internal: --out cue goes through Sink::cue")),
+                Format::Ini(f) => out.push_str(&crate::encodings::encode_ini(root, f)?),
+                Format::Binary => match root.kind() {
+                    Kind::String(s) => out.push_str(s),
+                    Kind::Bytes(b) => out.push_str(&String::from_utf8_lossy(b)),
+                    k => {
+                        return Err(Fail::new(format!(
+                            "cannot use value {} (type {}) as bytes",
+                            compact(root),
+                            kind_name(k)
+                        )));
+                    }
+                },
                 Format::Text => match root.kind() {
                     Kind::String(s) => {
                         out.push_str(s);

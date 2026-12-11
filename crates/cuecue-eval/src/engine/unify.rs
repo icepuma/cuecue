@@ -145,7 +145,11 @@ impl Engine {
         for (new, old) in std::mem::take(&mut ctx.aliases) {
             self.copy_allowed(v, new, old);
         }
-        self.check_closedness(v);
+        // With disjunctions, the terms may declare the fields (`#O: {{a: int} | {b: int}, ...}`):
+        // every disjunct checks closedness with its terms in.
+        if ctx.disjunctions.is_empty() {
+            self.check_closedness(v);
+        }
         self.check_list_len(v);
         if !ctx.disjunctions.is_empty() && self.store.v(v).err.is_none() {
             self.process_disjunctions(&mut ctx);
@@ -174,6 +178,13 @@ impl Engine {
             if ctx.progress == before {
                 break;
             }
+        }
+        // Every disjunct evaluates the conjuncts again, with its term: a comprehension that is
+        // incomplete here may run there (`if type == "bar"` beside
+        // `{type: "foo"} | {type: "bar"}`).
+        if !ctx.disjunctions.is_empty() {
+            ctx.pending
+                .retain(|(p, _)| !matches!(p, Pending::Comp { .. }));
         }
         for (_, b) in std::mem::take(&mut ctx.pending) {
             // A reference cycle through a vertex that has a concrete value from another
@@ -501,11 +512,15 @@ impl Engine {
         }
         ctx.seen.push((w, close));
         ctx.progress += 1;
-        if self.followed_above(ctx.v, w) {
+        let cyclic = self.followed_above(ctx.v, w);
+        if cyclic {
             ctx.cyclic = true;
         } else {
             ctx.noncyclic = true;
         }
+        // What a cyclic reference brings in is cyclic too (`foo?: Foo` inside `Foo`, printed
+        // with `eval -O`, would otherwise unfold forever).
+        let noncyclic = ctx.noncyclic;
         let ex = self.store.vm(ctx.v).extra();
         ex.followed.push(w);
         if !close.open {
@@ -528,6 +543,11 @@ impl Engine {
                     close,
                 },
             );
+        }
+        // ponytail: only for optional fields, where Go stops expanding a cycle; elsewhere
+        // `followed_above` also flags references from an embedding parent (root5).
+        if cyclic && self.store.v(ctx.v).arc_type == crate::ir::ArcType::Optional {
+            ctx.noncyclic = noncyclic;
         }
     }
 

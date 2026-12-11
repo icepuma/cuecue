@@ -19,8 +19,8 @@ pub use cuecue_eval::{
     NumKind, Op, Reference,
 };
 pub use cuecue_load::{
-    Dependencies, FileSystem, Instance, LoadConfig, LoadError, Loader, MemFs, ModuleResolver, OsFs,
-    ParseCache,
+    Dependencies, EmbedDecoder, FileSystem, Instance, LoadConfig, LoadError, Loader, MemFs,
+    ModuleResolver, OsFs, ParseCache,
 };
 pub use error::{Diagnostic, Error};
 pub use inspect::{Disjunction, Field};

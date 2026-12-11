@@ -4,6 +4,8 @@
 use cuecue_syntax::{Ast, Attribute, Field, Span};
 
 use crate::attr::{parse_body, preamble_attrs};
+use crate::config::EmbedDecoder;
+use crate::error::LoadError;
 use crate::filetype::{FileKind, extension};
 use crate::fs::FileSystem;
 use crate::instance::{Content, DataFile, EmbedPattern, EmbedValue};
@@ -17,8 +19,9 @@ pub(crate) struct Spec {
     pub(crate) allow_empty: bool,
 }
 
-/// An `@embed` attribute: its span and its validated arguments or the error.
-pub(crate) type Site = (Span, Result<Spec, String>);
+/// An `@embed` attribute: its span, its validated arguments or the error, and the value of
+/// its field (`None` for a declaration attribute, which embeds into the enclosing struct).
+pub(crate) type Site = (Span, Result<Spec, String>, Option<Span>);
 
 /// Go's `path.Clean`.
 pub(crate) fn clean_path(p: &str) -> String {
@@ -114,9 +117,9 @@ struct Finder<'a> {
 }
 
 impl Finder<'_> {
-    fn attr(&mut self, a: Attribute) {
+    fn attr(&mut self, a: Attribute, value: Option<Span>) {
         if a.name(self.src) == "embed" {
-            self.sites.push((a.span, validate(a.body(self.src))));
+            self.sites.push((a.span, validate(a.body(self.src)), value));
         }
     }
 }
@@ -124,12 +127,12 @@ impl Finder<'_> {
 impl Visitor for Finder<'_> {
     fn field(&mut self, f: &Field, _: Ctx) {
         for &a in &self.ast[f.attrs] {
-            self.attr(a);
+            self.attr(a, Some(self.ast[f.value].span));
         }
     }
 
     fn decl_attr(&mut self, a: Attribute, _: Ctx) {
-        self.attr(a);
+        self.attr(a, None);
     }
 }
 
@@ -154,22 +157,29 @@ pub(crate) fn find(ast: &Ast, src: &str) -> Result<Vec<Site>, (String, u32)> {
         }
         kinds.push(k);
     }
-    if !kinds.iter().any(|k| k == "embed") {
-        return Ok(Vec::new());
-    }
-    // Leading attribute declarations belong to the preamble.
-    let ds = &ast[ast.file.decls];
-    let skip = ds
-        .iter()
-        .take_while(|d| matches!(d, cuecue_syntax::Decl::Attribute(_)))
-        .count();
+    let enabled = kinds.iter().any(|k| k == "embed");
     let mut f = Finder {
         ast,
         src,
         sites: Vec::new(),
     };
-    walk::decls(ast, &ds[skip..], Ctx::default(), &mut f);
+    // Attributes after the package clause embed into the file.
+    if let Some(pkg) = ast.file.package {
+        for &a in &ast[ast.file.attrs] {
+            if a.span.start > pkg.span.start {
+                f.attr(a, None);
+            }
+        }
+    }
+    walk::decls(ast, &ast[ast.file.decls], Ctx::default(), &mut f);
     f.sites.sort_by_key(|s| s.0.start);
+    f.sites.dedup_by_key(|s| s.0.start);
+    if !enabled && let Some(s) = f.sites.first() {
+        return Err((
+            "@embed attribute requires a file-level @extern(embed) declaration".into(),
+            s.0.start,
+        ));
+    }
     Ok(f.sites)
 }
 
@@ -189,7 +199,12 @@ fn rel_dirs(p: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Resolves a spec relative to `dir` (the embedding file's directory in `fs`).
-pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<EmbedValue, String> {
+pub(crate) fn resolve(
+    fs: &dyn FileSystem,
+    dir: &str,
+    spec: &Spec,
+    decoder: Option<&EmbedDecoder>,
+) -> Result<EmbedValue, LoadError> {
     let in_other_module = |rel: &str| {
         rel_dirs(rel).any(|d| {
             let m = join(&join(dir, d), "cue.mod");
@@ -199,14 +214,18 @@ pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<Emb
     match &spec.pattern {
         EmbedPattern::File(file) => {
             if in_other_module(file) {
-                return Err(format!("cannot embed file {file:?}: in different module"));
+                return Err(LoadError::new(format!(
+                    "cannot embed file {file:?}: in different module"
+                )));
             }
-            read(fs, dir, file, spec.typ.as_deref()).map(EmbedValue::File)
+            read(fs, dir, file, spec.typ.as_deref(), decoder).map(EmbedValue::File)
         }
         EmbedPattern::Glob(glob) => {
-            let matches = glob_fs(fs, dir, glob)?;
+            let matches = glob_fs(fs, dir, glob).map_err(LoadError::new)?;
             if matches.is_empty() && !spec.allow_empty {
-                return Err(format!("no matches for glob pattern {glob:?}"));
+                return Err(LoadError::new(format!(
+                    "no matches for glob pattern {glob:?}"
+                )));
             }
             let mut out = Vec::new();
             for m in matches {
@@ -214,9 +233,11 @@ pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<Emb
                     continue;
                 }
                 if in_other_module(&m) {
-                    return Err(format!("cannot embed file {m:?}: in different module"));
+                    return Err(LoadError::new(format!(
+                        "cannot embed file {m:?}: in different module"
+                    )));
                 }
-                let d = read(fs, dir, &m, spec.typ.as_deref())?;
+                let d = read(fs, dir, &m, spec.typ.as_deref(), decoder)?;
                 out.push((m, d));
             }
             Ok(EmbedValue::Glob(out))
@@ -225,7 +246,38 @@ pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<Emb
 }
 
 /// Go's `decodeFile`: reads and checks one embedded file.
-fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result<DataFile, String> {
+fn read(
+    fs: &dyn FileSystem,
+    dir: &str,
+    file: &str,
+    typ: Option<&str>,
+    decoder: Option<&EmbedDecoder>,
+) -> Result<DataFile, LoadError> {
+    let path = join(dir, file);
+    if let (Some(t), Some(dec)) = (typ, decoder)
+        && FileKind::from_qualifier(t).is_none()
+    {
+        if fs.is_dir(&path) {
+            return Err(LoadError::new("cannot embed directories"));
+        }
+        let bytes = fs
+            .read_bytes(&path)
+            .map_err(|_| LoadError::new(format!("open {file}: no such file or directory")))?;
+        return Ok(DataFile {
+            path,
+            kind: FileKind::Cue,
+            content: Content::Text((dec.0)(t, &bytes, file)?),
+        });
+    }
+    read_known(fs, &path, file, typ).map_err(LoadError::new)
+}
+
+fn read_known(
+    fs: &dyn FileSystem,
+    path: &str,
+    file: &str,
+    typ: Option<&str>,
+) -> Result<DataFile, String> {
     let kind = if let Some(t) = typ {
         FileKind::from_qualifier(t).ok_or_else(|| format!("unknown file type {t:?}"))?
     } else {
@@ -238,12 +290,11 @@ fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result
             }
         })?
     };
-    let path = join(dir, file);
-    if fs.is_dir(&path) {
+    if fs.is_dir(path) {
         return Err("cannot embed directories".into());
     }
     let bytes = fs
-        .read_bytes(&path)
+        .read_bytes(path)
         .map_err(|_| format!("open {file}: no such file or directory"))?;
     let content = match kind {
         FileKind::Binary => Content::Bytes(bytes),
@@ -252,7 +303,7 @@ fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result
         ),
     };
     let d = DataFile {
-        path,
+        path: path.to_owned(),
         kind,
         content,
     };
@@ -486,25 +537,33 @@ mod tests {
         .map(|(a, b)| (a.to_owned(), b.to_owned()))
         .collect();
         let spec = |p| validate(p).unwrap();
-        let EmbedValue::Glob(g) = resolve(&fs, "d", &spec("glob=\"*.json\"")).unwrap() else {
+        let EmbedValue::Glob(g) = resolve(&fs, "d", &spec("glob=\"*.json\""), None).unwrap() else {
             panic!()
         };
         let keys: Vec<_> = g.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["a.json", "b.json"]);
         assert_eq!(
-            resolve(&fs, "d", &spec("glob=\"*/*.json\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("glob=\"*/*.json\""), None)
+                .unwrap_err()
+                .0,
             "cannot embed file \"m/x.json\": in different module"
         );
         assert_eq!(
-            resolve(&fs, "d", &spec("file=\"y.yaml\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("file=\"y.yaml\""), None)
+                .unwrap_err()
+                .0,
             "streaming not implemented: found more than one value in file"
         );
         assert_eq!(
-            resolve(&fs, "d", &spec("file=\"z.json\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("file=\"z.json\""), None)
+                .unwrap_err()
+                .0,
             "open z.json: no such file or directory"
         );
         assert_eq!(
-            resolve(&fs, "d", &spec("glob=\"q*.json\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("glob=\"q*.json\""), None)
+                .unwrap_err()
+                .0,
             "no matches for glob pattern \"q*.json\""
         );
     }

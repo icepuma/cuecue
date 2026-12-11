@@ -39,8 +39,10 @@ pub(crate) fn rel<'a>(p: &'a str, dir: &str) -> &'a str {
 }
 
 /// Joins a relative path (`./x`, `../y`, `z`) to a directory, resolving `.` and `..`.
+/// An absolute `p` (`/dev/stdin`) starts at the filesystem root instead.
 /// `None` if it climbs above the filesystem root.
 pub(crate) fn resolve(dir: &str, p: &str) -> Option<String> {
+    let dir = if p.starts_with('/') { "" } else { dir };
     let mut out: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
     for s in p.split('/') {
         match s {
@@ -122,6 +124,7 @@ mod tests {
         assert_eq!(ImportPath::parse(".:p").path, ".");
         assert_eq!(resolve("a/b", "../c").as_deref(), Some("a/c"));
         assert_eq!(resolve("", ".."), None);
+        assert_eq!(resolve("a/b", "/dev/stdin").as_deref(), Some("dev/stdin"));
         assert!(within("a/b", "a") && !within("ab", "a"));
     }
 }

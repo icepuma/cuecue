@@ -18,6 +18,10 @@ pub(crate) enum DataFmt {
     Jsonl,
     Yaml,
     Toml,
+    /// `xml+koala:`
+    Koala,
+    /// `ini`, with its `flavor=` (`""` for the generic flavor).
+    Ini(&'static str),
 }
 
 /// One non-CUE input, decoded later.
@@ -58,6 +62,7 @@ fn data_fmt(q: &str) -> Option<DataFmt> {
         "jsonl" | "ldjson" | "ndjson" => DataFmt::Jsonl,
         "yaml" | "yml" => DataFmt::Yaml,
         "toml" => DataFmt::Toml,
+        "ini" => DataFmt::Ini(""),
         _ => return None,
     })
 }
@@ -126,6 +131,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             .filter(|_| !name.ends_with('/'));
         // `interp+tag+…`: an encoding (`openapi+yaml:` reads YAML whatever the extension)
         // or options such as `strict` and `strictKeywords=0`.
+        let full_q = q.clone();
         let mut parts = q.as_deref().map(|q| q.split('+')).into_iter().flatten();
         let q = parts.next().map(str::to_owned);
         let mut enc = None;
@@ -145,6 +151,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             _ => None,
         };
         let fmt = match q.as_deref() {
+            _ if let Some(f) = crate::encodings::input_format(full_q.as_deref(), ext)? => Some(f),
             Some("cue") => None,
             Some(_) if interp.is_some() => Some(match enc.or(ext) {
                 Some("yaml" | "yml") => DataFmt::Yaml,
@@ -219,6 +226,12 @@ impl DataFile {
             DataFmt::Jsonl => json::decode_stream(&self.src, FileId(0)),
             DataFmt::Yaml => yaml::decode_stream(&self.src, FileId(0)),
             DataFmt::Toml => toml::decode(&self.src, FileId(0)),
+            DataFmt::Koala => cuecue_encoding::xml::decode_koala(&self.src, FileId(0)),
+            DataFmt::Ini(f) => cuecue_encoding::ini::decode(
+                &self.src,
+                FileId(0),
+                &cuecue_encoding::ini::Config::flavor(f).unwrap_or_default(),
+            ),
         };
         r.map_err(|e| {
             let mut m = e.cue_message(&self.long_name);
@@ -415,11 +428,60 @@ fn now() -> String {
     )
 }
 
+/// Decodes `@embed(type=jsonschema|openapi)` files (`path`, relative to the embedding file)
+/// to CUE source; errors point into the schema file.
+fn embed_schema(
+    typ: &str,
+    bytes: &[u8],
+    path: &str,
+) -> std::result::Result<String, cuecue_load::LoadError> {
+    use cuecue_load::{ErrorPos, LoadError};
+    use cuecue_schema::{jsonschema, openapi};
+    let src = String::from_utf8_lossy(bytes);
+    let yaml = path.ends_with(".yaml") || path.ends_with(".yml");
+    let data = if yaml {
+        yaml::decode(&src, FileId(0))
+    } else {
+        json::decode(&src, FileId(0))
+    }
+    .map_err(|e| LoadError::new(e.to_string()))?;
+    let format = if yaml {
+        jsonschema::Format::Yaml
+    } else {
+        jsonschema::Format::Json
+    };
+    let res = match typ {
+        "jsonschema" => {
+            jsonschema::extract(&data, path, &src, format, &jsonschema::Config::default())
+        }
+        "openapi" => openapi::extract(&data, path, &src, format, &openapi::Config::default()),
+        _ => return Err(LoadError::new(format!("unknown file type {typ:?}"))),
+    };
+    res.map_err(|e| {
+        let d = e.diagnostics.first();
+        let pos = d.and_then(|d| {
+            let mut it = d.position.rsplitn(3, ':');
+            let col = it.next()?.parse().ok()?;
+            let line = it.next()?.parse().ok()?;
+            Some(ErrorPos {
+                path: it.next()?.to_owned(),
+                line,
+                col,
+            })
+        });
+        LoadError(
+            d.map_or_else(|| e.to_string(), |d| d.message.clone()),
+            pos.into_iter().collect(),
+        )
+    })
+}
+
 /// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
 /// `-e` expressions applied.
 pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
     stat(args)?;
     let mut cfg = LoadConfig::new(env.cwd.clone());
+    cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
     cfg.tags = opts.tags.to_vec();
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
