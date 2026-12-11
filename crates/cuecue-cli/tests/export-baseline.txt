@@ -624,6 +624,7 @@ cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
 cue/benchmarks/issue2176
 cue/benchmarks/issue3307
+cue/benchmarks/issue3307 msg
 cue/benchmarks/issue3334
 cue/benchmarks/issue3334 yaml
 cue/benchmarks/issue3514
@@ -720,6 +721,7 @@ cue/comprehensions/fields
 cue/comprehensions/for
 cue/comprehensions/iferror
 cue/comprehensions/incomplete
+cue/comprehensions/incomplete msg
 cue/comprehensions/issue1732
 cue/comprehensions/issue1732 yaml
 cue/comprehensions/issue2171
@@ -1370,6 +1372,7 @@ cue/resolve/033_top-level_definition_with_struct_and_disjunction yaml
 cue/resolve/034_closing_structs
 cue/resolve/035_excluded_embedding_from_closing
 cue/resolve/038_incomplete_comprehensions
+cue/resolve/038_incomplete_comprehensions msg
 cue/resolve/039_reference_to_root
 cue/resolve/040_references_from_template_to_concrete
 cue/resolve/040_references_from_template_to_concrete yaml
