@@ -59,19 +59,42 @@ impl Compiler<'_> {
         self.add(Ir::Struct(id), pos)
     }
 
+    /// The text of a comment group without the `//` markers.
+    pub(super) fn comment_text(&self, g: &cuecue_syntax::CommentGroup) -> Arc<str> {
+        let lines: Vec<&str> = self.ast[g.comments]
+            .iter()
+            .map(|c| {
+                let t = c.text(self.src);
+                let t = t.strip_prefix("//").unwrap_or(t);
+                t.strip_prefix(' ').unwrap_or(t)
+            })
+            .collect();
+        Arc::from(lines.join("\n"))
+    }
+
+    /// The doc comment of the current file (Go: the comments before the package clause, or
+    /// a comment group opening a file without one that documents no declaration).
+    pub(super) fn file_doc(&self) -> Option<Arc<str>> {
+        let groups = self.ast.comments();
+        let docs: Vec<Arc<str>> = match self.ast.file.package {
+            Some(p) => groups
+                .iter()
+                .filter(|g| g.span.end <= p.span.start)
+                .map(|g| self.comment_text(g))
+                .collect(),
+            None => groups
+                .first()
+                .filter(|g| g.decl.is_none() && self.src[..g.span.start as usize].trim().is_empty())
+                .map(|g| self.comment_text(g))
+                .into_iter()
+                .collect(),
+        };
+        (!docs.is_empty()).then(|| Arc::from(docs.join("\n")))
+    }
+
     /// Records the doc comment and attributes of field `f` (declaration `id`).
     fn record_meta(&mut self, id: DeclId, f: &Field, value: ExprId) {
-        let doc = self.ast.doc_comment(id).map(|g| {
-            let lines: Vec<&str> = self.ast[g.comments]
-                .iter()
-                .map(|c| {
-                    let t = c.text(self.src);
-                    let t = t.strip_prefix("//").unwrap_or(t);
-                    t.strip_prefix(' ').unwrap_or(t)
-                })
-                .collect();
-            Arc::from(lines.join("\n"))
-        });
+        let doc = self.ast.doc_comment(id).map(|g| self.comment_text(g));
         let attrs: Vec<_> = self.ast[f.attrs]
             .iter()
             .map(|a| (Arc::from(a.name(self.src)), Arc::from(a.body(self.src))))

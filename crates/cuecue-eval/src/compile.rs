@@ -143,6 +143,16 @@ impl<'a> Compiler<'a> {
             let decls = f.ast.file.decls;
             let span = Span::new(0, 0);
             let e = self.struct_lit(decls, false, span, true);
+            if let Some(doc) = self.file_doc() {
+                let attrs = Vec::new();
+                self.prog.meta.insert(
+                    e,
+                    crate::ir::FieldMeta {
+                        doc: Some(doc),
+                        attrs,
+                    },
+                );
+            }
             self.pop_frame();
             out.push(e);
         }

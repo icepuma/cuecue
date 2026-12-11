@@ -300,6 +300,20 @@ mod recursion_tests {
     }
 
     #[test]
+    fn root_doc() {
+        let mut ctx = Context::new();
+        let src = "// Package doc.\n// Two.\npackage p\n\n// A doc\na: 1\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        assert_eq!(ctx.doc(root).as_deref(), Some("Package doc.\nTwo."));
+        let root = ctx
+            .compile_str("in.cue", "// File doc.\n\n// A doc\na: 1\n")
+            .unwrap();
+        assert_eq!(ctx.doc(root).as_deref(), Some("File doc."));
+        let a = ctx.lookup(root, "a").unwrap();
+        assert_eq!(ctx.doc(a).as_deref(), Some("A doc"));
+    }
+
+    #[test]
     fn explicit_ellipsis() {
         let mut ctx = Context::new();
         let src = "#A: {a!: number, ...}\n#B: {a!: number}\nc: {a: 1}\n";
