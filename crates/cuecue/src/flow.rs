@@ -26,6 +26,7 @@ use crate::context::{Context, Value};
 use crate::error::Error;
 
 /// Options for interpreting a value as a workflow (Go's `flow.Config`).
+#[allow(clippy::struct_excessive_bools)] // the options of Go's `flow.Config`
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct Config {
@@ -37,6 +38,9 @@ pub struct Config {
     pub ignore_concrete: bool,
     /// Tasks may be declared in hidden fields.
     pub find_hidden_tasks: bool,
+    /// Tasks waiting for a service are run too, rather than deferred (for a run loop forked
+    /// to serve a request, whose inputs are filled).
+    pub run_inferred_tasks: bool,
 }
 
 /// Values a task fills into the configuration (Go values for `convert.FromGoValue`).
@@ -63,6 +67,14 @@ pub type Job = Box<dyn FnOnce() -> Result<Option<Data>, TaskError> + Send>;
 pub trait Runner {
     /// Reads the inputs of the task `task` and returns the work to do.
     fn start(&mut self, ctx: &mut Context, task: Value) -> Result<Job, TaskError>;
+
+    /// Whether the task is a service (Go's `flow.Service`): a task, such as a server, that
+    /// produces values at run time. Tasks referring to a service do not wait for it; they
+    /// are deferred until a forked run loop serves an event. Cycles through a service are
+    /// no errors.
+    fn is_service(&self) -> bool {
+        false
+    }
 }
 
 /// Decides which values are tasks (Go's `flow.TaskFunc`): a runner for `v` if it is a
@@ -90,6 +102,12 @@ struct Task {
     /// The tasks this one depends on, in the order found.
     deps: Vec<usize>,
     dep_set: HashSet<usize>,
+    /// The runner is a service.
+    is_service: bool,
+    /// The task waits for a service: it is not run by this run loop.
+    deferred: bool,
+    /// The services it refers to.
+    runtime_deps: Vec<usize>,
 }
 
 /// What a node of the configuration belongs to (Go's `nodes` map values).
@@ -176,6 +194,9 @@ impl Controller {
             let mut waiting = false;
             let mut running = false;
             for i in 0..self.tasks.len() {
+                if self.tasks[i].deferred {
+                    continue;
+                }
                 match self.tasks[i].state {
                     State::Waiting => waiting = true,
                     State::Ready => {
@@ -309,18 +330,7 @@ impl Controller {
     ) -> Result<(), TaskError> {
         let mut text = String::new();
         data_text(d, &mut text);
-        for &l in self.tasks[i].labels.iter().rev() {
-            text = match l.as_index() {
-                Some(n) => {
-                    let mut s = String::from("[");
-                    for _ in 0..n {
-                        s.push_str("_, ");
-                    }
-                    format!("{s}{text}, ...]")
-                }
-                None => format!("{{{}: {text}}}", ctx.rt.label_selector(l)),
-            };
-        }
+        let text = wrap_labels(ctx, &self.tasks[i].labels, text);
         let v = ctx
             .compile_data(&self.scope, &text)
             .map_err(|e| TaskError::new(e.to_string()))?;
@@ -347,6 +357,55 @@ impl Controller {
         }
         true
     }
+}
+
+/// `text` as the value at `labels`: nested in structs and lists (`[_, _, text, ...]`).
+fn wrap_labels(ctx: &Context, labels: &[Label], mut text: String) -> String {
+    for &l in labels.iter().rev() {
+        text = match l.as_index() {
+            Some(n) => {
+                let mut s = String::from("[");
+                for _ in 0..n {
+                    s.push_str("_, ");
+                }
+                format!("{s}{text}, ...]")
+            }
+            None => format!("{{{}: {text}}}", ctx.rt.label_selector(l)),
+        };
+    }
+    text
+}
+
+/// Go's `Value.FillPath`: `root` with `d` filled in at the field `field` of `task`, a value
+/// below `root` (as a forked run loop fills in the event it serves).
+pub fn fill_task(
+    ctx: &mut Context,
+    root: Value,
+    task: Value,
+    field: &str,
+    d: &Data,
+) -> Result<Value, TaskError> {
+    let mut text = String::new();
+    data_text(
+        &Data::Struct(vec![(field.to_owned(), d.clone())]),
+        &mut text,
+    );
+    let labels = ctx.rt.path_labels(task.0);
+    let text = wrap_labels(ctx, &labels, text);
+    let scope = ctx.rt.package_scope(root.0);
+    let v = ctx
+        .compile_data(&scope, &text)
+        .map_err(|e| TaskError::new(e.to_string()))?;
+    Ok(ctx.unify(&[root, v]))
+}
+
+/// The names of the fields from the configuration's root to `v`, as a [`Config::root`].
+pub fn field_path(ctx: &Context, v: Value) -> Vec<String> {
+    ctx.rt
+        .path_labels(v.0)
+        .into_iter()
+        .map(|l| ctx.rt.label_name(l))
+        .collect()
 }
 
 /// Writes `d` as CUE.
