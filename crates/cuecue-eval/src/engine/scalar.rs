@@ -118,9 +118,15 @@ impl Engine {
                 k.name()
             );
             let mut ps = self.store.v(v).pos.clone();
-            // The kind expression is the struct or list literal (Go's `Pos(n.kindExpr)`).
+            // The kind expression is the struct or list literal (Go's `Pos(n.kindExpr)`),
+            // or the first bound or validator that restricted the kind.
             if let Some(e) = self.kind_literal(v) {
                 ps.push(self.prog.pos(e));
+            } else if self.store.v(v).scalar.is_none()
+                && let Some((_, p)) = self.store.v(v).constraints().first()
+                && !ps.contains(p)
+            {
+                ps.push(*p);
             }
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
