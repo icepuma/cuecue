@@ -19,6 +19,7 @@ pub fn parse_literal(src: &str) -> Result<Num, NumError> {
 }
 
 /// A scanned number literal, not yet converted: Go's `NumInfo` after `ParseNum`.
+#[derive(Debug)]
 pub struct NumLit<'a> {
     info: Info,
     src: &'a str,
@@ -117,7 +118,7 @@ struct Scanner<'a> {
     err: Option<NumError>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Info {
     base: u32,
     is_float: bool,
@@ -322,11 +323,11 @@ impl Info {
         let mut v = if self.base == 10 {
             // apd's `Decimal.SetString` is `BaseContext.SetString`: parse, then round, whose
             // exponent check catches a last digit below the minimum exponent (`1.5e-100000`).
-            let c = &Context::APD_BASE;
-            let (mut v, mut r) = Decimal::set_string(c, buf);
+            let ctx = &Context::APD_BASE;
+            let (mut v, mut r) = Decimal::set_string(ctx, buf);
             if r.is_ok() {
-                let res = c.round_in_place(&mut v);
-                r = c.go_error(res);
+                let res = ctx.round_in_place(&mut v);
+                r = ctx.go_error(res);
             }
             if r.is_err() && !v.is_zero() {
                 return Err(NumError::msg(format!(
