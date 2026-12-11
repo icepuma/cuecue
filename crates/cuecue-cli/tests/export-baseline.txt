@@ -1432,6 +1432,7 @@ pkg/list/gen
 pkg/list/issue2569
 pkg/list/issue2569 msg
 pkg/list/issue4171
+pkg/list/issue4171 msg
 pkg/list/issues
 pkg/list/list
 pkg/list/matchn
