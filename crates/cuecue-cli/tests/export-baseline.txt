@@ -313,6 +313,8 @@ cmd/issue4065.1 msg
 cmd/issue425.1
 cmd/issue425.1 yaml
 cmd/issue4477.1
+cmd/issue473.1
+cmd/issue473.1 yaml
 cmd/issue749.1
 cmd/issue749.1 yaml
 cmd/json_syntax_error.1
@@ -668,6 +670,7 @@ cue/comprehensions/issue4521
 cue/comprehensions/issue4521 yaml
 cue/comprehensions/issue507
 cue/comprehensions/issue507 yaml
+cue/comprehensions/issue837
 cue/comprehensions/issue843
 cue/comprehensions/issue843 yaml
 cue/comprehensions/lists
@@ -853,6 +856,8 @@ cue/definitions/selectclosed
 cue/definitions/typocheck
 cue/definitions/visibility
 cue/disjunctions/019_ips
+cue/disjunctions/confluence
+cue/disjunctions/confluence yaml
 cue/disjunctions/crossembed
 cue/disjunctions/crossembed yaml
 cue/disjunctions/defaults
@@ -1085,6 +1090,8 @@ cue/fulleval/029_Issue_#94
 cue/fulleval/030_retain_references_with_interleaved_embedding
 cue/fulleval/030_retain_references_with_interleaved_embedding yaml
 cue/fulleval/031_comparison_against_bottom
+cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list
+cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list yaml
 cue/fulleval/034_label_and_field_aliases
 cue/fulleval/034_label_and_field_aliases yaml
 cue/fulleval/035_optionals_with_label_filters
@@ -1111,6 +1118,7 @@ cue/fulleval/053_issue312
 cue/fulleval/053_issue312 yaml
 cue/fulleval/054_issue312
 cue/fulleval/054_issue312 yaml
+cue/fulleval/055_issue318
 cue/functions/builtin_kind_only_stats
 cue/functions/builtins
 cue/functions/disabled
@@ -1239,6 +1247,7 @@ cue/scalars/embed
 cue/scalars/embed_bound
 cue/scalars/emptystruct
 cue/scalars/yield
+cue/scalars/yield msg
 pkg/crypto/ed25519/gen
 pkg/crypto/ed25519/gen msg
 pkg/crypto/hmac/hmac

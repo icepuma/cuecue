@@ -5,6 +5,7 @@ def_basic
 def_force
 def_issue2251
 def_issue3646
+def_jsonschema_from_cue
 def_openapi_nodoc
 dotfile
 empty_yaml
@@ -80,6 +81,7 @@ issue4025
 issue4065
 issue4131
 issue425
+issue473
 issue512
 issue749
 issue986

@@ -41,7 +41,7 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     )?;
     sink.package.clone_from(&a.package);
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a))?;
+    let mut l = load(&env, a)?;
     let mut docs = Vec::new();
     for (label, v) in l.values.clone() {
         docs.push((label, l.ctx.export(v)?));
@@ -142,9 +142,13 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.definitions = !EvalArgs::on(a.concrete);
     popts.errors = ignore;
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a))?;
+    let mut l = load(&env, a)?;
     let n = a.expression.len();
     let mut out = String::new();
+    // Converted schemas are their own package, named by -p.
+    if let (Some(p), true) = (&a.package, l.heads.iter().any(|h| h == SCHEMA)) {
+        let _ = write!(out, "package {p}\n\n");
+    }
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         if n > 1 {
             out.push_str("// ");
@@ -163,6 +167,9 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
 
 pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     reject_unsupported(a)?;
+    if let Some(target) = schema_target(a) {
+        return def_generate(a, &target);
+    }
     let sink = Sink::new(
         Some("cue"),
         a.outfile.as_deref(),
@@ -252,4 +259,110 @@ fn def_schemas(
         let _ = write!(head, "package {p}\n\n");
     }
     sink.write(&sink.cue(&[head + &body]))
+}
+
+/// `def --out jsonschema|openapi[+json|yaml|cue]` or `-o openapi[+…]:file`: the schema kind,
+/// its encoding and the output file.
+struct SchemaTarget {
+    openapi: bool,
+    enc: String,
+    outfile: Option<String>,
+}
+
+fn schema_target(a: &EvalArgs) -> Option<SchemaTarget> {
+    let parse = |q: &str| {
+        let mut parts = q.split('+');
+        let openapi = match parts.next()? {
+            "jsonschema" => false,
+            "openapi" => true,
+            _ => return None,
+        };
+        let enc = parts.next().unwrap_or("json").to_owned();
+        Some((openapi, enc))
+    };
+    if let Some((openapi, enc)) = a.out.as_deref().and_then(parse) {
+        return Some(SchemaTarget {
+            openapi,
+            enc,
+            outfile: a.outfile.clone(),
+        });
+    }
+    let (q, file) = a.outfile.as_deref()?.split_once(':')?;
+    let (openapi, enc) = parse(q)?;
+    Some(SchemaTarget {
+        openapi,
+        enc,
+        outfile: Some(file.to_owned()),
+    })
+}
+
+/// Generates a JSON Schema or `OpenAPI` document from the instance and writes it in the
+/// target encoding.
+fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
+    use cuecue_schema::{cue::CueValue, generate, openapi};
+    let sink = Sink::new(
+        Some(&t.enc),
+        t.outfile.as_deref(),
+        EvalArgs::on(a.force),
+        false,
+    )?;
+    let env = Env::new()?;
+    let loaded = input::load(&env, &a.args, &opts(a))?;
+    let Some(&(_, root)) = loaded.values.first() else {
+        return Ok(());
+    };
+    let ctx = std::cell::RefCell::new(loaded.ctx);
+    let cv = CueValue::new(&ctx, root, root);
+    let text = if t.openapi {
+        openapi::generate(&cv, &openapi::GenConfig::default())
+    } else {
+        generate::generate(&cv, &generate::GenerateConfig::default())
+    }
+    .map_err(Fail::new)?;
+    // The generated document is CUE (JSON for `OpenAPI`): evaluate it and encode it.
+    let mut out = cuecue::Context::new();
+    let doc = out.compile_source("-", &text)?;
+    if sink.format == Format::Cue {
+        let mut popts = cuecue::PrintOptions::default();
+        popts.definitions = false;
+        popts.indent = "\t".into();
+        return sink.write(&sink.cue(&[out.print(doc, &popts)]));
+    }
+    let exported = out.export(doc)?;
+    sink.write(&sink.encode(&[(String::new(), exported)])?)
+}
+
+/// The `heads` marker of values converted from JSON Schema or `OpenAPI` inputs.
+const SCHEMA: &str = "\0schema";
+
+/// Loads the arguments: JSON Schema and `OpenAPI` inputs converted and unified, else
+/// [`input::load`].
+fn load(env: &Env, a: &EvalArgs) -> Result<input::Loaded> {
+    let Some(schemas) = crate::cmd_import::schema_inputs(a)? else {
+        return input::load(env, &a.args, &opts(a));
+    };
+    let mut ctx = cuecue::Context::new();
+    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    let mut vs = Vec::new();
+    for s in &schemas {
+        vs.push(ctx.compile_source(&s.display, &s.text)?);
+    }
+    let v = ctx.unify(&vs);
+    let mut l = input::Loaded {
+        ctx,
+        values: Vec::new(),
+        heads: Vec::new(),
+    };
+    if a.expression.is_empty() {
+        l.values.push((String::new(), v));
+    }
+    for e in &a.expression {
+        let x = match input::is_path(e).then(|| l.ctx.lookup(v, e)).flatten() {
+            Some(x) => (e.clone(), x),
+            None => (String::new(), l.ctx.compile_expr(v, e)?),
+        };
+        l.values.push(x);
+    }
+    l.heads = vec![SCHEMA.to_owned(); l.values.len()];
+    Ok(l)
 }

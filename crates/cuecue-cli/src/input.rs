@@ -132,7 +132,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
         let mut interp_opts = Vec::new();
         for t in parts {
             match t {
-                "yaml" | "json" => enc = Some(t),
+                "yaml" | "json" | "cue" => enc = Some(t),
                 _ => {
                     let (k, v) = t.split_once('=').unwrap_or((t, "true"));
                     interp_opts.push((k.to_owned(), !matches!(v, "0" | "false")));
@@ -182,6 +182,14 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
                     format!("./{name}")
                 };
             (src, display, abs.display().to_string())
+        };
+        // `openapi+cue:`: a schema written as CUE, converted through its JSON value.
+        let src = if interp.is_some() && enc == Some("cue") {
+            let mut ctx = cuecue::Context::new();
+            let v = ctx.compile_source(&display, &src)?;
+            ctx.export_json(v)?
+        } else {
+            src
         };
         inp.data.push(DataFile {
             display,
@@ -494,7 +502,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
 
 /// Whether `e` is a plain selector path (`a.b.#c`), looked up rather than compiled so errors
 /// keep its path.
-fn is_path(e: &str) -> bool {
+pub(crate) fn is_path(e: &str) -> bool {
     !e.is_empty()
         && e.split('.').all(|p| {
             let p = p.trim_start_matches(['#', '_']);
