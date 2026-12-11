@@ -86,7 +86,13 @@ impl Engine {
 
     /// Go's `LabelFromValue`: the label an index value selects. `pos` is the index
     /// expression's.
-    fn index_label(&mut self, src: ExprId, raw: &Value, env: EnvId, pos: Pos) -> EvalResult<Label> {
+    pub(crate) fn index_label(
+        &mut self,
+        src: ExprId,
+        raw: &Value,
+        env: EnvId,
+        pos: Pos,
+    ) -> EvalResult<Label> {
         let v = self.concrete(raw);
         let k = self.kind_of(&v);
         // Go's Pos(v): where the value is declared (a reference's target).
