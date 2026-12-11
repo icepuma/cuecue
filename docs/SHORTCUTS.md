@@ -19,6 +19,7 @@ goroutine stack must not overflow ours.
 | YAML `MaxAliasNodes` | 50,000 | 50,000 |
 | go-yaml flow level / indents | 10,000 | 10,000 |
 | JSON nesting (Go `encoding/json`) | 10,000 | 10,000 |
+| go-toml `maxValueNesting` | 10,000 | 10,000 |
 | evaluation steps | none | 5,000,000 default: make opt-in |
 | evaluation depth | none (1 GB goroutine stack) | 2,000 default: make opt-in, grow the stack |
 
@@ -33,7 +34,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-schema/src/generate.rs:532` | `make_item` stops at `MAX_DEPTH` 200 (Go: none) | track references in progress, as Go's generator | schema |
 | `cuecue-schema/src/openapi/build.rs:365` | `schema` stops at `MAX_DEPTH` 100 (Go: none) | Go's `checkCycle` (needs `dependencies`) | schema |
 | field order under structure sharing | rule inferred from ~40 `cue` runs | port Go's ordering from source | perf |
-| `cuecue-encoding/src/toml/encode.rs:59,133` | float digits ≤ 19, big ints assumed decimal | exact decimal/big.Float formatting like Go | encoding |
 | `cuecue-cli/src/cmd_import.rs:373,402` | splits on every `:`; line-based file split | real label/file parsing | encoding |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 

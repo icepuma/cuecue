@@ -7,6 +7,7 @@
 //! Redeclarations are rejected with CUE's messages. Encoding follows go-toml's encoder.
 
 mod encode;
+mod number;
 mod parser;
 
 use std::borrow::Cow;

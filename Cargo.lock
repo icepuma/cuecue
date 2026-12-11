@@ -255,7 +255,9 @@ dependencies = [
 name = "cuecue-encoding"
 version = "0.1.0"
 dependencies = [
+ "cuecue-num",
  "cuecue-syntax",
+ "dashu-int",
  "divan",
 ]
 

@@ -8,7 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cuecue-num = { path = "../cuecue-num" }
 cuecue-syntax = { path = "../cuecue-syntax" }
+dashu-int = { workspace = true }
 
 [lints]
 workspace = true
