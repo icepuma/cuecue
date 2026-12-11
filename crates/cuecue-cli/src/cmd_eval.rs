@@ -291,7 +291,6 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.indent = "\t".into();
     popts.inline_imports = EvalArgs::on(a.inline_imports);
     popts.compact = sink.compact;
-    popts.language_version.clone_from(&a.language_version);
     sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.
@@ -300,6 +299,13 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     }
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
+    // The output targets the language version of the first instance that has one (its
+    // module's, else --language-version), as Go's `TargetLanguageVersion`.
+    popts.language_version = l
+        .instances
+        .iter()
+        .find_map(|i| i.language_version.clone().filter(|v| !v.is_empty()))
+        .or_else(|| a.language_version.clone());
     let mut texts = Vec::new();
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
