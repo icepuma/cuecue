@@ -743,7 +743,7 @@ fn failing_field_fails_its_parent() {
         ast: &p.ast,
         src,
     }];
-    assert!(rt.compile_package(id, "main", &files, &|_| None).is_empty());
+    assert_eq!(rt.compile_package(id, "main", &files, &|_| None).len(), 0);
     let root = rt.root(id);
     let x = rt.lookup_path(root, &["x"]).unwrap();
     let e = rt.bottom(x).unwrap();
