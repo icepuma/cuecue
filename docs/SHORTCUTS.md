@@ -27,7 +27,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 
 | Where | Shortcut | Root-cause fix | Owner |
 |---|---|---|---|
-| `cuecue-eval/src/engine/share.rs` `finish_sharing` | a reference target that already failed is copied (unified in), not shared, so its parent's eager closedness errors are not inherited | lazy closedness checks as in Go (checked when the parent finalizes); then share failed targets like `finalizeSharing` | evaluator |
 | `cuecue-eval/src/engine/comprehension.rs` `run_comps` | a comprehension deadlock is only seen among the comprehensions of one vertex, through trial reads; `for` over a field set still being evaluated is a `cycle with field` error. Go reports `cyclic reference to field` across vertices too (`t: {x: {if t.y.q == _\|_ {p: 1}}, y: {if t.x.p == _\|_ {q: 1}}}`), and in `{for k, _ in t {...}, if t.c == _\|_ {b: 1}}` the `for` does not wait | Go's blocked tasks (`addBlocking`, `unblockTasks`) and `ArcPending` arcs with parent tasks | evaluator |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 

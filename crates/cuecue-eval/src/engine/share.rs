@@ -158,11 +158,7 @@ impl Engine {
             ctx.share = None;
             return false;
         }
-        // A target already failed is unified in instead: its parent's checks (`field not
-        // allowed`) run here when it is looked up, where Go runs them only when the parent
-        // itself is finalized, and are not part of its value.
-        let failed = self.store.v(self.store.deref(w)).err.is_some();
-        if failed || !self.store.v(v).arcs.is_empty() {
+        if !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);
