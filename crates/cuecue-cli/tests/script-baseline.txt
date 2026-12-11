@@ -2,6 +2,8 @@
 chdir
 cl-1204137
 cmd_jsonpb
+cmd_textproto
+cmd_textproto_required_optional
 cyclecomp
 def_basic
 def_force
