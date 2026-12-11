@@ -1,0 +1,298 @@
+//! Struct fields: struct literals, dynamic fields, pattern constraints and arcs.
+
+use crate::engine::Engine;
+use crate::engine::unify::{NodeCtx, Pending};
+use crate::error::Bottom;
+use crate::ir::{ArcType, Decl, Pos, StructId};
+use crate::label::Label;
+use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, Pattern, Status, VertexId};
+use crate::value::Value;
+
+impl Engine {
+    /// Adds a field conjunct to `v`'s arc `label`.
+    pub(crate) fn insert_field(
+        &mut self,
+        v: VertexId,
+        label: Label,
+        at: ArcType,
+        c: Conjunct,
+        group: crate::store::GroupId,
+    ) -> VertexId {
+        let a = match self.store.arc(v, label) {
+            Some(a) => a,
+            None => self.store.push_arc(v, label),
+        };
+        self.add_arc_conjunct(a, c);
+        let ax = self.store.vm(a);
+        ax.arc_type = ax.arc_type.unify(at);
+        if !group.is_none() {
+            self.declare_label(v, group, label);
+        }
+        a
+    }
+
+    /// Adds a conjunct to an arc, re-evaluating the arc if it was already evaluated.
+    pub(crate) fn add_arc_conjunct(&mut self, a: VertexId, c: Conjunct) {
+        let st = self.store.v(a).status;
+        self.store.vm(a).conjuncts.push(c);
+        if st >= Status::Expanded {
+            self.reset(a);
+        }
+    }
+
+    /// Forgets the evaluation of `v`, keeping its conjuncts.
+    pub(crate) fn reset(&mut self, v: VertexId) {
+        let x = self.store.vm(v);
+        let conjuncts = std::mem::take(&mut x.conjuncts);
+        let (label, parent, at, dj) = (x.label, x.parent, x.arc_type, x.is_disjunct);
+        let choices = x.extra.as_ref().map_or_default(|e| e.choices.clone());
+        *x = crate::store::Vertex::new(label, parent);
+        x.conjuncts = conjuncts;
+        x.arc_type = at;
+        x.is_disjunct = dj;
+        if !choices.is_empty() {
+            x.extra().choices = choices;
+        }
+    }
+
+    pub(crate) fn mark_struct(&mut self, v: VertexId, pos: Pos) {
+        self.meet_kind_only(v, crate::kind::Kind::STRUCT, "struct", pos);
+        self.store.vm(v).is_struct = true;
+    }
+
+    pub(crate) fn mark_list(&mut self, v: VertexId, pos: Pos) {
+        self.meet_kind_only(v, crate::kind::Kind::LIST, "list", pos);
+        self.store.vm(v).is_list = true;
+    }
+
+    pub(crate) fn add_struct(
+        &mut self,
+        ctx: &mut NodeCtx,
+        sid: StructId,
+        env: EnvId,
+        close: CloseCtx,
+        pos: Pos,
+    ) {
+        ctx.progress += 1;
+        let v = ctx.v;
+        let lit = self.prog.strukt(sid);
+        let has_embed = lit.decls.iter().any(|d| matches!(d, Decl::Embed(_)));
+        let has_field = lit.decls.iter().any(|d| match d {
+            Decl::Field { label, .. } => label.is_regular(),
+            Decl::Dynamic { .. } | Decl::Pattern { .. } => true,
+            _ => false,
+        });
+        let closed_lit = lit.closed;
+        let legacy = lit.legacy_embed && has_embed;
+        let n = lit.decls.len();
+        if !has_embed || has_field {
+            self.mark_struct(v, pos);
+        }
+        let env2 = self.new_env(Some(env), v);
+        let mut close = close;
+        if closed_lit {
+            let g = self.groups.fresh(false);
+            close.group = self.groups.nest(g, close.group);
+        }
+        self.ensure_groups(v, close.group);
+        let groups_before = self.store.v(v).allowed().len();
+        for idx in 0..n {
+            let decl = self.prog.strukt(sid).decls[idx].clone();
+            match decl {
+                Decl::Field {
+                    label, arc, value, ..
+                } => {
+                    let cc = self.child_ctx(close, label, sid.0);
+                    self.insert_field(
+                        v,
+                        label,
+                        arc,
+                        Conjunct {
+                            expr: ConjExpr::Expr(value),
+                            env: env2,
+                            close: cc,
+                        },
+                        close.group,
+                    );
+                }
+                Decl::Dynamic { .. } => self.add_dynamic(ctx, sid, idx, env2, close),
+                Decl::Pattern { filter, value } => {
+                    let ex = self.store.vm(v).extra();
+                    ex.patterns.push(Pattern {
+                        filter,
+                        value,
+                        env: env2,
+                        close,
+                    });
+                    let i = u32::try_from(ex.patterns.len() - 1).unwrap_or(u32::MAX);
+                    if !close.group.is_none() {
+                        self.declare_pattern(v, close.group, i);
+                    }
+                }
+                Decl::Ellipsis => {
+                    if !close.group.is_none() {
+                        self.declare_open(v, close.group);
+                    }
+                }
+                Decl::Embed(x) => self.add_expr(ctx, x, env2, close),
+                Decl::Comprehension(c) => ctx.comps.push(Pending::Comp {
+                    comp: Box::new(c),
+                    env: env2,
+                    close,
+                }),
+            }
+        }
+        if legacy {
+            self.allow_own_fields(v, sid, groups_before);
+        }
+    }
+
+    /// Before v0.18, a struct embedding a definition stays open to its own fields: declare
+    /// them in every group the embeddings brought in.
+    // ponytail: misses groups from embeddings deferred past this point; track per struct site
+    // if a case needs it.
+    fn allow_own_fields(&mut self, v: VertexId, sid: StructId, from: usize) {
+        let groups: Vec<_> = self.store.v(v).allowed()[from..]
+            .iter()
+            .map(|a| a.group)
+            .collect();
+        let decls = self.prog.strukt(sid).decls.clone();
+        for g in groups {
+            for d in &decls {
+                match d {
+                    Decl::Field { label, .. } => self.declare_label(v, g, *label),
+                    Decl::Dynamic { .. } | Decl::Comprehension(_) | Decl::Ellipsis => {
+                        self.declare_open(v, g);
+                    }
+                    Decl::Pattern { .. } => {
+                        let n = self
+                            .store
+                            .v(v)
+                            .extra
+                            .as_ref()
+                            .map_or(0, |e| e.patterns.len());
+                        for i in 0..n {
+                            self.declare_pattern(v, g, u32::try_from(i).unwrap_or(u32::MAX));
+                        }
+                    }
+                    Decl::Embed(_) => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn add_dynamic(
+        &mut self,
+        ctx: &mut NodeCtx,
+        sid: StructId,
+        idx: usize,
+        env: EnvId,
+        close: CloseCtx,
+    ) {
+        let Some(Decl::Dynamic {
+            key,
+            arc,
+            value,
+            pos,
+        }) = self.prog.strukt(sid).decls.get(idx).cloned()
+        else {
+            return;
+        };
+        let kv = self.eval_expr(key, env);
+        let kv = self.concrete(&kv);
+        let label = match kv {
+            Value::Str(s) => Label::string(&mut self.int, &s),
+            Value::Bottom(b) => {
+                let p = Pending::Dynamic {
+                    sid,
+                    idx,
+                    env,
+                    close,
+                };
+                self.defer(ctx, p, b);
+                return;
+            }
+            other => {
+                if !self.is_concrete_deep(&other) {
+                    let s = self.fmt_value(&other);
+                    let b = Bottom::incomplete(format!(
+                        "invalid non-ground value {s} (must be concrete string)"
+                    ))
+                    .at(pos);
+                    let p = Pending::Dynamic {
+                        sid,
+                        idx,
+                        env,
+                        close,
+                    };
+                    self.defer(ctx, p, b.arc());
+                    return;
+                }
+                let k = self.kind_of(&other).name();
+                let b = Bottom::eval(format!("invalid label type {k}")).at(pos);
+                self.add_err(ctx.v, b.arc());
+                return;
+            }
+        };
+        ctx.progress += 1;
+        let env2 = self.store.new_env(crate::store::Env {
+            label: Some(label),
+            ..*self.store.env(env)
+        });
+        let cc = self.child_ctx(close, label, sid.0);
+        self.insert_field(
+            ctx.v,
+            label,
+            arc,
+            Conjunct {
+                expr: ConjExpr::Expr(value),
+                env: env2,
+                close: cc,
+            },
+            close.group,
+        );
+    }
+
+    /// Applies pattern constraints to the matching arcs of `v`.
+    pub(crate) fn apply_patterns(&mut self, v: VertexId) {
+        let n = self.store.v(v).patterns().len();
+        if n == 0 {
+            return;
+        }
+        let arcs = self.store.v(v).arcs.clone();
+        for a in arcs {
+            let label = self.store.v(a).label;
+            if !label.is_regular() {
+                continue;
+            }
+            for i in 0..n {
+                if self.pattern_matches(v, i, label) {
+                    let p = self.store.v(v).patterns()[i].clone();
+                    let env = self.store.new_env(crate::store::Env {
+                        label: Some(label),
+                        ..*self.store.env(p.env)
+                    });
+                    let cc = self.child_ctx(p.close, label, u32::MAX);
+                    self.add_arc_conjunct(
+                        a,
+                        Conjunct {
+                            expr: ConjExpr::Expr(p.value),
+                            env,
+                            close: cc,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Whether pattern `i` of `v` matches `label`.
+    pub(crate) fn pattern_matches(&mut self, v: VertexId, i: usize, label: Label) -> bool {
+        let Some(p) = self.store.v(v).patterns().get(i).cloned() else {
+            return false;
+        };
+        let filter = self.eval_expr(p.filter, p.env);
+        let name = Value::str(&label.name(&self.int));
+        self.value_admits(&filter, &name)
+    }
+}

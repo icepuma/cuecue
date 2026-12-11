@@ -20,6 +20,7 @@ mod closedness;
 mod comprehension;
 mod disjunction;
 mod expr;
+mod fields;
 mod finalize;
 mod list;
 mod print;
