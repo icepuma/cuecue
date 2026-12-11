@@ -8,7 +8,7 @@ use super::{CompileError, Compiler};
 use crate::ir::{BinOp, BoundOp, ExprId, Ir, ListElem, Pos, UnOp};
 use crate::kind::Kind;
 use crate::label::Label;
-use crate::num::parse_literal;
+use crate::num::{parse_literal, scan_literal};
 
 impl Compiler<'_> {
     pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
@@ -21,7 +21,14 @@ impl Compiler<'_> {
             ExprKind::Bool(b) => Ir::Bool(b),
             ExprKind::Int | ExprKind::Float => {
                 let text = node.span.text(self.src);
-                match parse_literal(text) {
+                // Go's compiler: `literal.ParseNum`, then `NumInfo.Decimal`.
+                let n = match scan_literal(text) {
+                    Ok(lit) => lit
+                        .decimal()
+                        .map_err(|e| format!("error converting number to decimal: {e}")),
+                    Err(e) => Err(format!("parse error: {e}")),
+                };
+                match n {
                     Ok(n) => {
                         let id = self.add(Ir::Num(n), pos);
                         let plain = text == "0"
@@ -31,7 +38,7 @@ impl Compiler<'_> {
                         }
                         return id;
                     }
-                    Err(e) => return self.err(pos, e.to_string()),
+                    Err(e) => return self.err(pos, e),
                 }
             }
             ExprKind::String => match literal::unquote(node.span.text(self.src)) {
