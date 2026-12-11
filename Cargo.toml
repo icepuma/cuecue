@@ -31,6 +31,7 @@ syn = "2"
 quote = "1"
 proc-macro2 = "1"
 trybuild = "1"
+stacker = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -48,11 +49,3 @@ panic = "warn"
 
 [profile.release]
 lto = "thin"
-
-# The evaluator and number crates are hot in every test; unoptimised they make
-# corpus cases 10x+ slower and trip the per-case timeouts on CI's 2-core runners.
-[profile.dev.package.cuecue-eval]
-opt-level = 2
-
-[profile.dev.package.cuecue-num]
-opt-level = 2
