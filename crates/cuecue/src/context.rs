@@ -1548,6 +1548,18 @@ mod tests {
     }
 
     #[test]
+    fn a_disjunct_fails_with_every_field_closedness_rejects() {
+        // Go's `checkTypos` joins all of a disjunct's disallowed fields into its error.
+        let e = export_err("#A: {x: *{a: 1} | {c: 1}}\n#B: {x: {b: 1}}\nc: #A & #B\n");
+        assert!(e[0].0.starts_with("3 errors in empty disjunction"), "{e:?}");
+        // A disallowed field's own fields are not allowed either, so it fails the disjunct
+        // and the fields after it go unchecked (`getReqSets`, `failsDisjunct`).
+        let e =
+            export_err("o: x: {y: {t: 1}}\nn: x: *{r: 1} | {y: q: 1}\n#O: o\n#N: n\n#B: #O & #N\n");
+        assert!(e[0].0.starts_with("3 errors in empty disjunction"), "{e:?}");
+    }
+
+    #[test]
     fn kind_conflicts_name_what_set_the_kind() {
         // Go's `kindExpr`: the value that last changed the kind, a predeclared range as one.
         let e = export_err("a: int & 1 & \"a\"\nb: int8 & \"a\"\n");

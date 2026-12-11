@@ -562,10 +562,17 @@ impl Engine {
     /// fields, recursively: it eliminates a disjunct (Go's `getErrorAll`). An incomplete
     /// error counts, since a disjunct is evaluated to the end (`{b: y + 1} | {c: 1}`).
     pub(crate) fn hard_error(&mut self, v: VertexId) -> Option<Arc<Bottom>> {
+        self.hard_error_of(v, false)
+    }
+
+    /// [`Self::hard_error`], leaving out the error of `v` itself where closedness gave it
+    /// (`not_allowed`): Go's parent marks the field only after evaluating it.
+    fn hard_error_of(&mut self, v: VertexId, not_allowed: bool) -> Option<Arc<Bottom>> {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         if let Some(e) = &x.err
             && e.code != ErrCode::Cycle
+            && !not_allowed
         {
             // An error keeps the path of the field it is in (Go's `errNode`).
             if e.path.is_some() {
@@ -578,16 +585,49 @@ impl Engine {
         if x.status != Status::Final && x.status != Status::Finalizing {
             return None;
         }
+        let close_errs = x.extra.as_ref().map_or_default(|e| e.close_errs.clone());
         let arcs = x.arcs.clone();
+        // Go's `completeAllArcs`: the first error of a field, before `checkTypos` marks the
+        // fields closedness does not allow.
+        // A fatal error is the vertex's error (`AddChildError` sets the `BaseValue`) and
+        // fails the disjunct, so the fields after it are not evaluated (`failsDisjunct`);
+        // an incomplete one only joins `ChildErrors`, reported if nothing else is.
+        let (mut fatal, mut incomplete) = (None, None);
+        let mut evaluated = Vec::new();
         for a in arcs {
             if self.store.v(a).arc_type > ArcType::Required {
                 continue;
             }
-            if let Some(e) = self.hard_error(a) {
-                return Some(e);
+            evaluated.push(a);
+            let not_allowed = close_errs.iter().any(|(c, _)| *c == a);
+            match self.hard_error_of(a, not_allowed) {
+                Some(e) if !e.is_incomplete() => {
+                    fatal = Some(e);
+                    break;
+                }
+                Some(e) => {
+                    incomplete.get_or_insert(e);
+                }
+                None => {}
             }
         }
-        None
+        // `checkTypos` then joins the errors of the fields evaluated so far that closedness
+        // does not allow into one, which replaces an error from closedness.
+        let close_errs: Vec<_> = close_errs
+            .into_iter()
+            .filter(|(a, _)| evaluated.contains(a))
+            .collect();
+        if close_errs.is_empty() || fatal.as_ref().is_some_and(|e| !e.close_check) {
+            return fatal.or(incomplete);
+        }
+        let mut errs = close_errs.into_iter().map(|(a, b)| {
+            let mut b = (*b).clone();
+            b.path = Some(self.path_of(a));
+            b.arc()
+        });
+        let mut list = (*errs.next()?).clone();
+        list.children.extend(errs);
+        Some(list.arc())
     }
 
     /// The error of a disjunction none of whose disjuncts survived (Go's `collectErrors` and
