@@ -1,6 +1,6 @@
 //! Number facade over `cuecue-num` (apd-compatible decimals with CUE's kind rules).
 
-pub use cuecue_num::{Num, NumError, NumKind, parse_literal};
+pub use cuecue_num::{Num, NumError, NumKind, parse_literal, scan_literal};
 
 use crate::kind::Kind;
 

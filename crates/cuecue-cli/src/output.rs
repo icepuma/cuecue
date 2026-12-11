@@ -17,6 +17,8 @@ pub(crate) enum Format {
     Ini(&'static str),
     /// Raw bytes of a string or bytes value.
     Binary,
+    /// Protocol buffers text format (written from values: see `cuecue::Context::textproto`).
+    Textproto,
 }
 
 impl Format {
@@ -28,6 +30,7 @@ impl Format {
             "text" => Format::Text,
             "cue" => Format::Cue,
             "binary" => Format::Binary,
+            "textproto" => Format::Textproto,
             _ if let Some(f) = crate::encodings::output_format(s)? => f,
             _ => return Err(Fail::new(format!("unknown file type \"{s}\""))),
         })
@@ -42,6 +45,7 @@ impl Format {
             "txt" => Format::Text,
             "cue" => Format::Cue,
             "ini" => Format::Ini(""),
+            "textproto" | "textpb" => Format::Textproto,
             _ => return None,
         })
     }
@@ -215,7 +219,9 @@ impl Sink {
                 Format::Toml => {
                     out.push_str(&toml::encode(root).map_err(|e| Fail::new(format!("toml: {e}")))?);
                 }
-                Format::Cue => return Err(Fail::new("internal: --out cue goes through Sink::cue")),
+                Format::Cue | Format::Textproto => {
+                    return Err(Fail::new("internal: --out cue and textproto encode values"));
+                }
                 Format::Ini(f) => {
                     out.push_str(&crate::encodings::encode_ini(root, f, &mut |p| pos(i, p))?);
                 }

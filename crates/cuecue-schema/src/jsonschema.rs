@@ -306,6 +306,18 @@ pub fn extract_with_map(
     cfg: &Config,
 ) -> Result<(String, Vec<(u32, u32)>), Error> {
     let root = data.root().ok_or_else(|| Error::msg("empty input"))?.id();
+    extract_document(data, root, name, src, format, cfg)
+}
+
+/// Like [`extract_with_map`], for document `root` of `data` (a YAML stream has several).
+pub fn extract_document(
+    data: &Data<'_>,
+    root: cuecue_encoding::NodeId,
+    name: &str,
+    src: &str,
+    format: Format,
+    cfg: &Config,
+) -> Result<(String, Vec<(u32, u32)>), Error> {
     let doc = Doc::new(data, root, name, src, format);
     let (mut out, file) = extract_tree(&doc, doc.root(), cfg, |_, _| Vec::new())?;
     Ok(out.print_with_map(file))

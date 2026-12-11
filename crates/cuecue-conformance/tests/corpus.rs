@@ -53,7 +53,10 @@ fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
             "-t" | "--inject" => tags.push(value()),
             "-d" | "--schema" => opts.schema.push(value()),
             "-l" | "--path" => opts.data.path.push(value()),
-            "-p" | "--package" => opts.package = Some(value()),
+            "-p" | "--package" => {
+                opts.package = Some(value());
+                opts.schema_package.clone_from(&opts.package);
+            }
             "--list" => opts.data.list = on(&inline),
             "--with-context" => opts.data.with_context = on(&inline),
             "--merge" => opts.split = !on(&inline),
@@ -63,6 +66,7 @@ fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
     let fs: cuecue::MemFs = case.files.iter().cloned().collect();
     let loader = cuecue::Loader::with_config(&fs, cuecue::LoadConfig::new("").with_tags(tags));
     let mut ctx = cuecue::Context::new();
+    ctx.set_interpreter(cuecue_schema::interpreter());
     let built = ctx
         .load_instances(&loader, &positional, &opts)
         .map_err(|e| e.to_string())?;

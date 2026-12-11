@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use cuecue_syntax::{BinaryOp, ExprId as AstExpr, ExprKind, UnaryOp, literal};
 
-use super::Compiler;
+use super::{CompileError, Compiler};
 use crate::ir::{BinOp, BoundOp, ExprId, Ir, ListElem, Pos, UnOp};
 use crate::kind::Kind;
 use crate::label::Label;
-use crate::num::parse_literal;
+use crate::num::{parse_literal, scan_literal};
 
 impl Compiler<'_> {
     pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
@@ -21,7 +21,14 @@ impl Compiler<'_> {
             ExprKind::Bool(b) => Ir::Bool(b),
             ExprKind::Int | ExprKind::Float => {
                 let text = node.span.text(self.src);
-                match parse_literal(text) {
+                // Go's compiler: `literal.ParseNum`, then `NumInfo.Decimal`.
+                let n = match scan_literal(text) {
+                    Ok(lit) => lit
+                        .decimal()
+                        .map_err(|e| format!("error converting number to decimal: {e}")),
+                    Err(e) => Err(format!("parse error: {e}")),
+                };
+                match n {
                     Ok(n) => {
                         let id = self.add(Ir::Num(n), pos);
                         let plain = text == "0"
@@ -31,7 +38,7 @@ impl Compiler<'_> {
                         }
                         return id;
                     }
-                    Err(e) => return self.err(pos, e.to_string()),
+                    Err(e) => return self.err(pos, e),
                 }
             }
             ExprKind::String => match literal::unquote(node.span.text(self.src)) {
@@ -70,14 +77,18 @@ impl Compiler<'_> {
                 return self.struct_lit(decls, closed, node.span, false);
             }
             ExprKind::List { elems, .. } => return self.list(elems, pos),
-            ExprKind::Comprehension(_) | ExprKind::Ellipsis(_) => {
-                return self.err(pos, "unexpected comprehension or ellipsis");
+            // Go's `%s values not allowed in this position` with `ast.Name(n)`.
+            ExprKind::Comprehension(_) => {
+                return self.err(pos, "comprehension values not allowed in this position");
+            }
+            ExprKind::Ellipsis(_) => {
+                return self.err(pos, "ellipsis values not allowed in this position");
             }
             ExprKind::Paren(x) => return self.expr(x),
             ExprKind::Selector { x, sel, quoted } => {
                 let xe = self.expr(x);
                 let sp = self.pos(sel.span);
-                self.prog.label_pos.insert(xe, sp);
+                self.prog.sel_pos.insert(xe, sp);
                 let name = self.ast.name(sel.name).to_owned();
                 let label = if quoted {
                     match literal::unquote(&name).map(cuecue_syntax::literal::Unquoted::into_string)
@@ -224,9 +235,42 @@ impl Compiler<'_> {
                     _ => return self.err(pos, "unsupported binary operator"),
                 };
                 let (xe, ye) = (self.expr(x), self.expr(y));
+                self.assert_concrete_is_possible(x, xe, op);
+                self.assert_concrete_is_possible(y, ye, op);
                 self.add(Ir::Binary { op, x: xe, y: ye }, pos)
             }
         }
+    }
+
+    /// Go's `compiler.assertConcreteIsPossible`: an operand of an arithmetic or comparison
+    /// operator that is a non-concrete value (`int`, `<=2`, `_`) can never be concrete.
+    fn assert_concrete_is_possible(&mut self, src: AstExpr, e: ExprId, op: BinOp) {
+        if !matches!(self.prog.ir(e), Ir::Basic(_) | Ir::Bound { .. } | Ir::Top) {
+            return;
+        }
+        // Go's astinternal.DebugStr: a bound prints without the space after its operator.
+        let span = self.ast[src].span;
+        let text = match self.ast[src].kind {
+            ExprKind::Unary { x, .. } => {
+                let inner = self.ast[x].span;
+                let op = self.src[span.start as usize..inner.start as usize].trim();
+                format!(
+                    "{op}{}",
+                    &self.src[inner.start as usize..inner.end as usize]
+                )
+            }
+            _ => self.src[span.start as usize..span.end as usize].to_owned(),
+        };
+        let pos = self.pos(span);
+        self.errors.push(CompileError {
+            path: self.path.join("."),
+            prev: None,
+            msg: format!(
+                "invalid operand {text} ('{}' requires concrete value)",
+                op.token()
+            ),
+            pos,
+        });
     }
 
     /// Collects the terms of a syntactically consecutive disjunction with their default marks.
