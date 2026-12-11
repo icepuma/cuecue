@@ -249,6 +249,7 @@ impl Compiler<'_> {
                     let pos = self.pos(ident.span);
                     self.errors.push(super::CompileError {
                         path: self.path.join("."),
+                        prev: None,
                         msg: "cannot use _ as alias or let clause".into(),
                         pos,
                     });

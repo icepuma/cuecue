@@ -668,7 +668,14 @@ impl Context {
                 .iter()
                 .map(|e| Diagnostic {
                     path: e.path.clone(),
-                    msg: e.msg.clone(),
+                    msg: match e.prev {
+                        Some(p) => format!(
+                            "{}\n\tprevious declaration at {}",
+                            e.msg,
+                            self.positions(&[p]).concat()
+                        ),
+                        None => e.msg.clone(),
+                    },
                     positions: self.positions(&[e.pos]),
                     incomplete: false,
                     primary: true,
@@ -960,6 +967,9 @@ impl Context {
                         Some(&p) => p,
                         None => self.compile_instance(dep, Some(&k))?,
                     }
+                } else if !imp.contains('.') {
+                    // An undefined builtin package, which compiling reports.
+                    continue;
                 } else {
                     return Err(Error::msg(format!("cannot find package \"{imp}\"")));
                 };

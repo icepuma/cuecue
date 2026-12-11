@@ -160,7 +160,9 @@ cmd/eval_hiddenfail.1 msg
 cmd/eval_import.1
 cmd/eval_import.1 yaml
 cmd/eval_import_bad.1
+cmd/eval_import_bad.1 msg
 cmd/eval_import_bad.2
+cmd/eval_import_bad.2 msg
 cmd/eval_import_unused.1
 cmd/eval_import_unused.1 msg
 cmd/eval_import_unused.2
