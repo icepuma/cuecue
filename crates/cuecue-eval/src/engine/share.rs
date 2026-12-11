@@ -148,8 +148,7 @@ impl Engine {
             self.unshare(v);
             let pos = self.conjunct_positions(v);
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
-            let vx = self.store.vm(v);
-            vx.err = Some(b.arc());
+            self.add_err(v, b.arc());
         }
         true
     }

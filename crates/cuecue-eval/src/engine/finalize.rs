@@ -94,15 +94,15 @@ impl Engine {
             // The vertex `v` shares is being finalized above it: `v` lies within its own value
             // (`D: a: T, T: b: D`), a structural cycle.
             self.unshare(v);
-            let pos = self.conjunct_positions(v);
             let b = crate::error::Bottom::new(
                 crate::error::ErrCode::StructuralCycle,
                 "structural cycle",
-            )
-            .at_all(&pos);
-            let vx = self.store.vm(v);
-            vx.err = Some(b.arc());
-            vx.status = Status::Final;
+            );
+            // Go's `reportCycleError` while finalizing: no position (`Newf` without a source),
+            // and the error is the vertex's own (`Node`), named by its path wherever a value
+            // sharing it is reached.
+            self.add_err(v, b.arc());
+            self.store.vm(v).status = Status::Final;
             return;
         }
         let v = t;
