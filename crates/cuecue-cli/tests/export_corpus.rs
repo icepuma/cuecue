@@ -1,0 +1,152 @@
+//! Differential test of `cuecue export --out json` against the conformance corpus, whose
+//! `expect/*` sections are `cue export --out json` stdout/stderr recorded once by
+//! `scripts/oracle.sh`. Unlike the conformance crate's test (which compares JSON values through
+//! the embedding API), this compares the CLI's bytes: exact stdout for exports, and failure plus
+//! exact stderr for errors; plus `--out yaml` against `tests/export-yaml.oracle` (recorded by
+//! `tests/oracle-yaml.sh`). Ratcheted in `tests/export-baseline.txt` (`ID` = stdout/exit match,
+//! `ID msg` = stderr matches too, `ID yaml` = YAML output matches); `CUECUE_BLESS=1` rewrites it.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use cuecue_conformance::{Case, Expect, corpus_dir, load_corpus, parse_txtar};
+
+/// Runs one case; returns the baseline keys it earns.
+fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) -> Vec<String> {
+    let work = tmp.join(case.id.replace('/', "_"));
+    let _ = fs::remove_dir_all(&work);
+    for (p, body) in &case.files {
+        let f = work.join(p);
+        if let Some(d) = f.parent() {
+            let _ = fs::create_dir_all(d);
+        }
+        let _ = fs::write(&f, body);
+    }
+    let _ = fs::create_dir_all(&work);
+    let export = |fmt: &str| {
+        Command::new(bin)
+            .args(["export", "--out", fmt])
+            .args(&case.args)
+            .current_dir(&work)
+            .env("CUE_REGISTRY", "none")
+            .env("CUE_CACHE_DIR", work.join(".cache"))
+            .output()
+    };
+    let out = export("json");
+    let mut keys = Vec::new();
+    if let Some(want) = yaml
+        && export("yaml")
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout) == **want)
+    {
+        keys.push(format!("{} yaml", case.id));
+    }
+    let _ = fs::remove_dir_all(&work);
+    let Ok(out) = out else { return keys };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let (_, sections) = parse_txtar(raw);
+    let want = |name: &str| {
+        sections
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or_else(String::new, |(_, b)| b.clone())
+    };
+    match &case.expect {
+        Expect::Export(_) if out.status.success() && stdout == want("expect/export.json") => {
+            keys.push(case.id.clone());
+            keys
+        }
+        Expect::Error(_) if !out.status.success() => {
+            // `cue` prints the real path (macOS temp dirs live under /private).
+            let w = fs::canonicalize(tmp)
+                .unwrap_or_else(|_| tmp.to_path_buf())
+                .join(work.file_name().unwrap_or_default());
+            let w = w.display().to_string();
+            let got = stderr.replace(&format!("{w}/"), "").replace(&w, ".");
+            keys.push(case.id.clone());
+            if got.trim_end() == want("expect/error").trim_end() {
+                keys.push(format!("{} msg", case.id));
+            }
+            keys
+        }
+        _ => keys,
+    }
+}
+
+#[test]
+fn export_corpus() -> Result<(), String> {
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_cuecue"));
+    let dir = corpus_dir();
+    let cases: Vec<Case> = load_corpus(&dir)?
+        .into_iter()
+        .filter(|c| !matches!(c.expect, Expect::Skip(_)))
+        .collect();
+    let oracle =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/export-yaml.oracle"))
+            .map_err(|e| e.to_string())?;
+    let yaml: HashMap<String, String> = parse_txtar(&oracle).1.into_iter().collect();
+    let tmp = std::env::temp_dir().join(format!("cuecue-export-{}", std::process::id()));
+    let earned: BTreeSet<String> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..4)
+            .map(|i| {
+                let (bin, dir, tmp, cases, yaml) = (&bin, &dir, &tmp, &cases, &yaml);
+                sc.spawn(move || {
+                    let mut out = Vec::new();
+                    for c in cases.iter().skip(i).step_by(4) {
+                        let raw =
+                            fs::read_to_string(dir.join("cases").join(format!("{}.txtar", c.id)))
+                                .unwrap_or_default();
+                        out.extend(run(bin, c, &raw, yaml.get(&c.id), tmp));
+                    }
+                    out
+                })
+            })
+            .collect();
+        hs.into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    let _ = fs::remove_dir_all(&tmp);
+    let count = |suffix: &str| earned.iter().filter(|k| k.ends_with(suffix)).count();
+    let (msg, yaml_pass) = (count(" msg"), count(" yaml"));
+    let pass = earned.len() - msg - yaml_pass;
+    let errors = cases
+        .iter()
+        .filter(|c| matches!(c.expect, Expect::Error(_)))
+        .count();
+    println!(
+        "export corpus: {pass}/{} exact (stdout or failure), {msg}/{errors} error messages exact, \
+         {yaml_pass}/{} --out yaml exact",
+        cases.len(),
+        yaml.len()
+    );
+    let baseline_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/export-baseline.txt");
+    if std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
+        let mut t = String::from("# `cuecue export` exact matches. Rewrite with CUECUE_BLESS=1.\n");
+        for k in &earned {
+            t.push_str(k);
+            t.push('\n');
+        }
+        return fs::write(&baseline_path, t).map_err(|e| e.to_string());
+    }
+    let present: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+    let regressed: Vec<String> = fs::read_to_string(&baseline_path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        // cuenv fixtures are gitignored; absent cases are not regressions.
+        .filter(|l| present.contains(l.split(' ').next().unwrap_or_default()))
+        .filter(|l| !earned.contains(*l))
+        .map(str::to_owned)
+        .collect();
+    for r in &regressed {
+        println!("REGRESSED {r}");
+    }
+    if regressed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} export cases regressed", regressed.len()))
+    }
+}
