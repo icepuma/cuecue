@@ -718,6 +718,7 @@ cue/compile/alias yaml
 cue/compile/err_top
 cue/compile/err_top msg
 cue/compile/erralias
+cue/compile/erralias msg
 cue/compile/experiment
 cue/compile/fields
 cue/compile/fields msg
@@ -1075,6 +1076,7 @@ cue/eval/errunifiy
 cue/eval/expressions
 cue/eval/expressions yaml
 cue/eval/fields
+cue/eval/fields msg
 cue/eval/incomplete
 cue/eval/incompleteperm
 cue/eval/incompleteperm msg
