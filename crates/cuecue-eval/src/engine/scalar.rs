@@ -456,7 +456,11 @@ impl Engine {
                 };
                 if let Some(t) = tighter {
                     if t {
-                        self.store.vm(v).extra().constraints[i] = (c, pos);
+                        // Go's addValueConjunct drops the looser bound and inserts the
+                        // tighter one anew: it is the newest bound.
+                        let cs = &mut self.store.vm(v).extra().constraints;
+                        cs.remove(i);
+                        cs.push((c, pos));
                     }
                     return;
                 }

@@ -52,7 +52,7 @@ impl Expr {
                     match d {
                         Decl::Field { value, .. } | Decl::Let { value, .. } => stack.push(value),
                         Decl::Dynamic { key, value, .. } => stack.extend([key, value]),
-                        Decl::Pattern { filter, value } => stack.extend([filter, value]),
+                        Decl::Pattern { filter, value, .. } => stack.extend([filter, value]),
                         Decl::Embed(e) => stack.push(e),
                         Decl::Comprehension { clauses, body } => clauses_and(clauses, body, stack),
                         Decl::Ellipsis | Decl::Attr { .. } | Decl::Blank => {}

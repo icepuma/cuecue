@@ -198,6 +198,8 @@ impl Engine {
                 k.name()
             ))
             .at(self.prog.pos(x))
+            // Go's `addErrf(IncompleteError, Pos(x), …)`.
+            .primary()
             .arc());
         }
         Ok(())
@@ -281,8 +283,14 @@ impl Engine {
         }
         let px = self.store.v(p);
         // Selecting into an erroneous value fails with its error; a value still incomplete
-        // because of a reference cycle may yet resolve.
+        // because of a reference cycle may yet resolve. A let is evaluated per reference
+        // (Go's `LetReference` cache vertex) only as far as a lookup needs (`processRef`):
+        // its errors stay with its tasks (`nodeContext.errs`) until it is finalized or has
+        // disjunctions, so a lookup reads its fields so far.
+        let let_errs_pending =
+            self.let_vertices.contains(&p) && px.status != Status::Final && !px.is_disjunction;
         if let Some(e) = &px.err
+            && !let_errs_pending
             && (!e.is_incomplete() || (e.code != ErrCode::Cycle && px.status != Status::Expanding))
         {
             return Err(e.clone());
@@ -440,7 +448,13 @@ impl Engine {
     /// Whether `p` is closed and does not accept `label` (Go's `!v.IsOpenStruct() &&
     /// !v.Accept(f)`).
     fn rejects(&mut self, p: VertexId, label: Label) -> bool {
-        label.is_regular() && !self.store.v(p).allowed().is_empty() && !self.allows(p, label)
+        !self.is_open_struct(p) && !self.accepts(p, label)
+    }
+
+    /// Go's `Vertex.IsOpenStruct`: open with an ellipsis, closed by closedness that applies.
+    fn is_open_struct(&self, p: VertexId) -> bool {
+        let allowed = self.store.v(p).allowed();
+        allowed.is_empty() || allowed.iter().any(|a| a.open)
     }
 
     /// Go's `OpContext.node` and `value` on a `nil` lookup (see `lookup_arc`) inside an

@@ -561,7 +561,21 @@ impl Engine {
 
     /// Checks a concrete value against a validator.
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
-        self.run_validator_inner(vd, val).map_err(|b| {
+        self.run_validator_inner(vd, val).map_err(|mut b| {
+            // An error listed on its own (matchN's failed schemas) that `Validate` made
+            // (`ctx.Newf`) while the call was evaluated is at the call.
+            // ponytail: also one the value already had, which Go keeps at its own position;
+            // mark the errors `Validate` makes if that shows up.
+            if !vd.src.is_none() {
+                for c in &mut b.children {
+                    if c.call_rel.is_some() && !c.primary {
+                        let c = Arc::make_mut(c);
+                        c.pos.retain(|p| *p != vd.src);
+                        c.pos.insert(0, vd.src);
+                        c.primary = true;
+                    }
+                }
+            }
             let b = if vd.src.is_none() {
                 b
             } else {

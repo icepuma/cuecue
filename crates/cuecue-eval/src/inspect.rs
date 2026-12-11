@@ -217,13 +217,7 @@ impl Runtime {
                 k | self.eng.kind_of(&Value::Vertex(x))
             });
         }
-        let w = self.resolved(v);
-        let x = self.eng.store.v(w);
-        // An incomplete value (`number & >=x.y` with `x.y` not yet concrete) keeps the kind
-        // its other conjuncts allow.
-        if x.err.as_ref().is_some_and(|e| e.is_incomplete()) {
-            return x.kind;
-        }
+        // Go's `Vertex.Kind`: `_|_` for an incomplete value too.
         self.eng.kind_of(&Value::Vertex(v))
     }
 

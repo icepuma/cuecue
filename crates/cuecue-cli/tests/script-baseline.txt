@@ -78,6 +78,7 @@ dotfile
 embed
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
+embed_def
 embed_err
 embed_file_err
 embed_missing_extern
@@ -146,6 +147,7 @@ export_issue3999
 export_let_nested
 export_list
 export_out
+export_required
 export_select
 export_yaml
 export_yaml_indentseq
@@ -265,6 +267,7 @@ issue749
 issue826
 issue986
 json_syntax_error
+language_version_attr
 language_version_eval
 language_version_fix
 language_version_generate

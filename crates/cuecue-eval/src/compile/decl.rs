@@ -473,6 +473,22 @@ impl Compiler<'_> {
                 self.path.pop();
                 self.pop_frame();
                 self.prog.label_pos.insert(value, pos);
+                let label = alias
+                    .map(|a| self.ast.name(a.name).to_owned())
+                    .or_else(|| {
+                        let k = f.postfix_alias?.label?;
+                        Some(self.ast.name(k.name).to_owned())
+                    })
+                    .filter(|n| n != "_");
+                if let Some(n) = label {
+                    self.prog.label_aliases.insert(value, Arc::from(n.as_str()));
+                }
+                if let Some(pa) = f.postfix_alias {
+                    let n = self.ast.name(pa.field.name);
+                    if n != "_" {
+                        self.prog.pattern_aliases.insert(value, Arc::from(n));
+                    }
+                }
                 Some(Decl::Pattern { filter, value })
             }
             AstLabel::Bad(span) => {
