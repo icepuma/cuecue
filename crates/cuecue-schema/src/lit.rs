@@ -75,7 +75,7 @@ pub(crate) fn quote_with(s: &str, form: Form) -> String {
     let multiline = form.optional_tabs.is_some() && s.contains('\n');
     let indent = "\t".repeat(form.optional_tabs.unwrap_or(0));
     let hash_count = if multiline {
-        required_hash_count(s)
+        required_hash_count(s, b'"')
     } else if form.hashes {
         single_line_hash_count(s)
     } else {
@@ -153,13 +153,14 @@ fn escape_rune(out: &mut String, c: char, multiline: bool, hashes: &str) {
     }
 }
 
-fn required_hash_count(s: &str) -> usize {
+fn required_hash_count(s: &str, quote: u8) -> usize {
     let b = s.as_bytes();
+    let triple = [quote; 3];
     let mut hash_count = 0;
     let mut i = 0;
-    while let Some(j) = s[i..].find("\"\"\"") {
+    while let Some(j) = b[i..].windows(3).position(|w| w == triple) {
         i += j + 3;
-        while i < b.len() && b[i] == b'"' {
+        while i < b.len() && b[i] == quote {
             i += 1;
         }
         let e = i - 1;
@@ -221,6 +222,85 @@ pub(crate) fn go_quote(s: &str) -> String {
     out
 }
 
+/// Go's `literal.Bytes.WithOptionalTabIndent(tabs).Quote`: bytes that are not UTF-8 and
+/// control characters as `\xNN`, multi-line `'''` if there is a newline.
+pub(crate) fn quote_bytes(b: &[u8], tabs: usize) -> String {
+    let multiline = b.contains(&b'\n');
+    let indent = "\t".repeat(tabs);
+    let lossy = String::from_utf8_lossy(b);
+    let hashes = "#".repeat(if multiline {
+        required_hash_count(&lossy, b'\'')
+    } else {
+        0
+    });
+    let mut out = String::with_capacity(b.len() + 2);
+    out.push_str(&hashes);
+    if multiline {
+        out.push_str("\'\'\'\n");
+        if b.first() != Some(&b'\n') {
+            out.push_str(&indent);
+        }
+    } else {
+        out.push('\'');
+    }
+    let mut rest = b;
+    while !rest.is_empty() {
+        let Some((c, width)) = utf8_first(rest) else {
+            let _ = write!(out, "\\{hashes}x{:02x}", rest[0]);
+            rest = &rest[1..];
+            continue;
+        };
+        rest = &rest[width..];
+        if multiline && c == '\n' {
+            out.push('\n');
+            if rest.first().is_some_and(|&n| n != b'\n') {
+                out.push_str(&indent);
+            }
+            continue;
+        }
+        if (!multiline && c == '\'') || c == '\\' {
+            out.push('\\');
+            out.push_str(&hashes);
+            out.push(c);
+        } else if is_print(c) {
+            out.push(c);
+        } else if (c as u32) < 0x20 || c == '\x7f' {
+            match c {
+                '\x07' | '\x08' | '\x0c' | '\n' | '\r' | '\t' | '\x0b' => {
+                    escape_rune(&mut out, c, multiline, &hashes);
+                }
+                _ => {
+                    let _ = write!(out, "\\{hashes}x{:02x}", c as u32);
+                }
+            }
+        } else {
+            escape_rune(&mut out, c, multiline, &hashes);
+        }
+    }
+    if multiline {
+        out.push('\n');
+        out.push_str(&indent);
+        out.push_str("\'\'\'");
+    } else {
+        out.push('\'');
+    }
+    out.push_str(&hashes);
+    out
+}
+
+/// The first UTF-8 character of `b` and its width, if `b` starts with a valid one.
+fn utf8_first(b: &[u8]) -> Option<(char, usize)> {
+    let w = match b[0] {
+        0x00..=0x7f => 1,
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf7 => 4,
+        _ => return None,
+    };
+    let c = std::str::from_utf8(b.get(..w)?).ok()?.chars().next()?;
+    Some((c, w))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +317,14 @@ mod tests {
         assert_eq!(quote_with("a\nb", hashed), "\"\"\"\n\ta\n\tb\n\t\"\"\"");
         assert!(is_valid_ident("#foo") && is_valid_ident("$ref") && !is_valid_ident("a-b"));
         assert!(label_needs_quoting("_x") && !label_needs_quoting("$ref"));
+    }
+
+    #[test]
+    fn bytes() {
+        assert_eq!(super::quote_bytes(b"a'\xff", 0), r"'a\'\xff'");
+        assert_eq!(
+            super::quote_bytes(b"\x01\nb", 1),
+            "'''\n\t\\x01\n\tb\n\t'''"
+        );
     }
 }

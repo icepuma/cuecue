@@ -1,6 +1,8 @@
 //! CUE definitions to an `OpenAPI` 3 document (Go's `openapi.Generate`/`Gen`, the builder of
 //! `encoding/openapi/build.go`), over [`SchemaValue`].
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::generate::{FieldKind, Kind, Literal, Op, SchemaValue};
 use crate::path::{CuePath, Selector};
 
@@ -66,6 +68,7 @@ fn lit(l: &Literal) -> J {
         Literal::Bool(b) => J::Bool(*b),
         Literal::Int(n) | Literal::Float(n) => J::Num(n.clone()),
         Literal::String(s) => J::Str(s.clone()),
+        Literal::Bytes(b) => J::Str(base64(b)),
         Literal::List(xs) => J::List(xs.iter().map(lit).collect()),
         Literal::Struct(fs) => J::Obj(fs.iter().map(|(k, v)| (k.clone(), lit(v))).collect()),
     }
@@ -113,6 +116,8 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
         path: Vec::new(),
         errs: Vec::new(),
         depth: 0,
+        externals: BTreeMap::new(),
+        expand_next: false,
     };
     for (name, v) in root.definitions() {
         if name.ends_with("_value") {
@@ -125,6 +130,25 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
         }
         let s = c.build(sel, &v);
         set(&mut c.schemas, &r, J::Obj(s));
+    }
+    let mut done = BTreeSet::new();
+    while done.len() != c.externals.len() {
+        let todo: Vec<_> = c
+            .externals
+            .iter()
+            .filter(|(k, _)| !done.contains(*k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (name, (v, builtin)) in todo {
+            done.insert(name.clone());
+            c.expand_next = builtin;
+            let mut s = c.build(Selector::Str(name.clone()), &v);
+            if builtin {
+                // The doc comment is that of the field referring to the builtin.
+                s.retain(|(k, _)| k != "description");
+            }
+            set(&mut c.schemas, &name, J::Obj(s));
+        }
     }
     c.schemas.sort_by(|a, b| a.0.cmp(&b.0));
     if let Some(e) = c.errs.first() {
@@ -201,8 +225,13 @@ fn compose<V: SchemaValue>(root: &V, version: &str, schemas: Obj) -> Result<Obj,
     ])
 }
 
-struct Ctx<'c> {
+struct Ctx<'c, V> {
     cfg: &'c GenConfig,
+    /// Schemas referenced in other packages and builtins, built after the definitions
+    /// (Go's `externalRefs`): name, value, whether it is a builtin.
+    externals: BTreeMap<String, (V, bool)>,
+    /// Expand the references of the next `value` (a builtin's own schema).
+    expand_next: bool,
     exclusive_bool: bool,
     filter: Option<Regex>,
     schemas: Obj,
@@ -232,7 +261,7 @@ struct B {
 
 const MAX_DEPTH: usize = 100;
 
-impl Ctx<'_> {
+impl<V: SchemaValue> Ctx<'_, V> {
     fn make_ref(&self, p: &CuePath) -> String {
         if let Some(f) = &self.cfg.name_func {
             return f(p);
@@ -247,12 +276,12 @@ impl Ctx<'_> {
             .join(".")
     }
 
-    fn build<V: SchemaValue>(&mut self, name: Selector, v: &V) -> Obj {
+    fn build(&mut self, name: Selector, v: &V) -> Obj {
         self.schema(None, name, v)
     }
 
     /// Go's `builder.schema`.
-    fn schema<V: SchemaValue>(&mut self, core: Option<Core>, name: Selector, v: &V) -> Obj {
+    fn schema(&mut self, core: Option<Core>, name: Selector, v: &V) -> Obj {
         if self.depth > MAX_DEPTH {
             self.errs.push("value nested too deeply".into());
             return Vec::new();
@@ -269,7 +298,7 @@ impl Ctx<'_> {
         s
     }
 
-    fn fill_schema<V: SchemaValue>(&mut self, b: &mut B, v: &V) -> Obj {
+    fn fill_schema(&mut self, b: &mut B, v: &V) -> Obj {
         if b.core.is_none() {
             b.typ = value_type(v.incomplete_kind()).into();
         }
@@ -290,7 +319,7 @@ impl Ctx<'_> {
         s
     }
 
-    fn get_doc<V: SchemaValue>(&mut self, b: &mut B, v: &V) {
+    fn get_doc(&mut self, b: &mut B, v: &V) {
         let docs = v.doc();
         let doc = match &self.cfg.description_func {
             Some(f) => {
@@ -318,16 +347,33 @@ impl Ctx<'_> {
     }
 
     /// Go's `builder.value`: references become `$ref`s, the rest is dispatched on its kind.
-    fn value<V: SchemaValue>(&mut self, b: &mut B, v: &V) -> bool {
+    fn value(&mut self, b: &mut B, v: &V) -> bool {
         let mut values = Vec::new();
         let mut is_ref = false;
         let mut disallow_default = false;
-        if self.cfg.expand_references || !b.format.is_empty() {
+        if std::mem::take(&mut self.expand_next)
+            || self.cfg.expand_references
+            || !b.format.is_empty()
+        {
             values.push(deref(v));
         } else {
             let mut refs: Vec<String> = Vec::new();
             let mut has_no_ref = false;
             for c in split(Op::And, v) {
+                if let Some((root, path)) = c.reference()
+                    && let Some(f) = root.func_name().filter(|_| path.0.is_empty())
+                {
+                    // A builtin that is not a format: Go refers to it by its name in its
+                    // package.
+                    let r = f.rsplit('.').next().unwrap_or(&f).to_owned();
+                    if !refs.contains(&r) {
+                        refs.push(r.clone());
+                        add_ref(b, &r);
+                        self.externals.entry(r).or_insert((c.clone(), true));
+                    }
+                    disallow_default = true;
+                    continue;
+                }
                 if let Some((root, path)) = c.reference()
                     && !path.0.is_empty()
                 {
@@ -344,6 +390,11 @@ impl Ctx<'_> {
                     }
                     refs.push(r.clone());
                     add_ref(b, &r);
+                    if !root.package().is_empty()
+                        && let Some(t) = root.lookup(&path)
+                    {
+                        self.externals.entry(r).or_insert((t, false));
+                    }
                     disallow_default = true;
                     continue;
                 }
@@ -382,7 +433,7 @@ impl Ctx<'_> {
     }
 
     /// Go's `builder.disjunction`.
-    fn disjunction<V: SchemaValue>(&mut self, b: &mut B, a: &[V]) {
+    fn disjunction(&mut self, b: &mut B, a: &[V]) {
         let mut disjuncts = Vec::new();
         let mut enums = Vec::new();
         let mut nullable = false;
@@ -445,7 +496,7 @@ impl Ctx<'_> {
         b.set("oneOf", J::List(any_of));
     }
 
-    fn dispatch<V: SchemaValue>(&mut self, b: &mut B, v: &V) {
+    fn dispatch(&mut self, b: &mut B, v: &V) {
         let k = v.incomplete_kind();
         if k == Kind::NULL {
             set_single(b, "nullable", J::Bool(true));
@@ -472,7 +523,7 @@ impl Ctx<'_> {
         }
     }
 
-    fn object<V: SchemaValue>(&mut self, b: &mut B, v: &V) {
+    fn object(&mut self, b: &mut B, v: &V) {
         if let (Op::Call, a) = v.expr() {
             let n = a
                 .first()
@@ -526,7 +577,7 @@ impl Ctx<'_> {
         }
     }
 
-    fn array<V: SchemaValue>(&mut self, b: &mut B, v: &V) {
+    fn array(&mut self, b: &mut B, v: &V) {
         if let (Op::Call, a) = v.expr() {
             let n = a
                 .first()
@@ -552,6 +603,10 @@ impl Ctx<'_> {
         if !items.is_empty() {
             b.set("items", J::List(items));
         }
+        // Go's `listCap` of an open list's length `>=n`.
+        if rest.is_some() && n > 0 {
+            self.set_filter(b, "minItems", J::Num(n.to_string()));
+        }
         if let Some(t) = rest {
             let t = self.schema(None, Selector::Str("*".into()), &t);
             if n > 0 {
@@ -562,7 +617,7 @@ impl Ctx<'_> {
         }
     }
 
-    fn number<V: SchemaValue>(&mut self, b: &mut B, (op, a): (Op, Vec<V>)) {
+    fn number(&mut self, b: &mut B, (op, a): (Op, Vec<V>)) {
         let num = || {
             a.first()
                 .and_then(SchemaValue::literal)
@@ -604,7 +659,7 @@ impl Ctx<'_> {
         }
     }
 
-    fn string<V: SchemaValue>(&mut self, b: &mut B, (op, a): (Op, Vec<V>)) {
+    fn string(&mut self, b: &mut B, (op, a): (Op, Vec<V>)) {
         match op {
             Op::RegexMatch | Op::NotRegexMatch => {
                 let Some(Literal::String(s)) = a.first().and_then(SchemaValue::literal) else {
@@ -865,7 +920,8 @@ fn split<V: SchemaValue>(op: Op, v: &V) -> Vec<V> {
 
 /// Go's `isConcrete`: a concrete scalar.
 fn is_scalar_concrete<V: SchemaValue>(v: &V) -> bool {
-    v.literal().is_some() && !matches!(v.kind(), Kind::STRUCT | Kind::LIST)
+    // A disjunction with a concrete default is not concrete (Go's `Value.IsConcrete`).
+    v.literal().is_some() && !matches!(v.kind(), Kind::STRUCT | Kind::LIST) && v.expr().0 != Op::Or
 }
 
 /// Go's `json.Encoder` with `SetIndent("", "   ")` and no HTML escaping.
@@ -977,4 +1033,24 @@ fn glob(p: &[u8], s: &[u8]) -> bool {
             _ => false,
         },
     }
+}
+
+/// Standard base64 with padding, as Go's `encoding/json` writes `[]byte`.
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &x)| n | u32::from(x) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(char::from(A[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }

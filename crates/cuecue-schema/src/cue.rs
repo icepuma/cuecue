@@ -87,7 +87,7 @@ fn literal(l: cuecue::Literal) -> Literal {
         cuecue::Literal::Num(n) if n.is_int() => Literal::Int(n.to_cue()),
         cuecue::Literal::Num(n) => Literal::Float(n.to_cue()),
         cuecue::Literal::String(s) => Literal::String(s),
-        cuecue::Literal::Bytes(b) => Literal::String(String::from_utf8_lossy(&b).into_owned()),
+        cuecue::Literal::Bytes(b) => Literal::Bytes(b),
     }
 }
 
@@ -98,6 +98,7 @@ fn lit_kind(l: &Literal) -> Kind {
         Literal::Int(_) => Kind::INT,
         Literal::Float(_) => Kind::FLOAT,
         Literal::String(_) => Kind::STRING,
+        Literal::Bytes(_) => Kind::BYTES,
         Literal::List(_) => Kind::LIST,
         Literal::Struct(_) => Kind::STRUCT,
     }
@@ -198,7 +199,8 @@ impl SchemaValue for CueValue<'_> {
             root.root = p;
             root.node = N::Value(p);
         }
-        if !r.package.is_empty() {
+        // `main:N` is an instance loaded without an import path: the root's own.
+        if !r.package.is_empty() && !r.package.starts_with("main:") {
             root.pkg = Some(r.package.into());
         }
         Some((root, path))
@@ -339,7 +341,7 @@ impl SchemaValue for CueValue<'_> {
 
     fn subsumes(&self, other: &Self) -> bool {
         match (self.value(), other.value()) {
-            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes(a, b),
+            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes_schema(a, b),
             _ => false,
         }
     }
@@ -361,8 +363,13 @@ impl SchemaValue for CueValue<'_> {
 
     fn default(&self) -> Option<Self> {
         let v = self.value()?;
-        let d = self.ctx.borrow_mut().default(v)?;
-        Some(self.with(N::Value(d)))
+        let mut ctx = self.ctx.borrow_mut();
+        if let Some(d) = ctx.default(v) {
+            return Some(self.with(N::Value(d)));
+        }
+        // Go's `ConcreteDefault`: the default of an open list is the closed list of its
+        // elements, which is what `concrete` exports.
+        (ctx.list_info(v) == Some(true)).then(|| self.clone())
     }
 
     fn concrete(&self) -> Option<Literal> {
@@ -457,7 +464,7 @@ fn exported(e: cuecue::Exported) -> Literal {
         cuecue::Exported::Num(n) if n.is_int() => Literal::Int(n.to_cue()),
         cuecue::Exported::Num(n) => Literal::Float(n.to_cue()),
         cuecue::Exported::String(s) => Literal::String(s),
-        cuecue::Exported::Bytes(b) => Literal::String(String::from_utf8_lossy(&b).into_owned()),
+        cuecue::Exported::Bytes(b) => Literal::Bytes(b),
         cuecue::Exported::List(xs) => Literal::List(xs.into_iter().map(exported).collect()),
         cuecue::Exported::Struct(fs) => {
             Literal::Struct(fs.into_iter().map(|(k, v)| (k, exported(v))).collect())

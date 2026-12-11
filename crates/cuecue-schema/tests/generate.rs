@@ -52,6 +52,7 @@ fn lit_kind(l: &Literal) -> Kind {
         Literal::Int(_) => Kind::INT,
         Literal::Float(_) => Kind::FLOAT,
         Literal::String(_) => Kind::STRING,
+        Literal::Bytes(_) => Kind::BYTES,
         Literal::List(_) => Kind::LIST,
         Literal::Struct(_) => Kind::STRUCT,
     }

@@ -56,7 +56,7 @@ fn go_testdata_generate() {
 }
 
 /// Ratchet: raise as the facade and generator close gaps.
-const KNOWN_PASSING: usize = 30;
+const KNOWN_PASSING: usize = 33;
 
 /// Go's `TestGenerateMany`: two roots sharing one definition.
 #[test]

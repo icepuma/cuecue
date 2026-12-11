@@ -89,6 +89,7 @@ pub enum Literal {
     Int(String),
     Float(String),
     String(String),
+    Bytes(Vec<u8>),
     List(Vec<Literal>),
     Struct(Vec<(String, Literal)>),
 }
@@ -151,7 +152,8 @@ pub trait SchemaValue: Clone {
     fn package(&self) -> String {
         String::new()
     }
-    /// Whether every instance of `other` is an instance of `self` (Go's `Subsume`).
+    /// Whether every instance of `other` is an instance of `self`, ignoring closedness and
+    /// optionality (Go's `Subsume(other, cue.Schema())`).
     fn subsumes(&self, _other: &Self) -> bool {
         false
     }
@@ -1719,6 +1721,7 @@ fn literal(o: &mut Out, l: &Literal) -> NodeId {
         Literal::Int(n) => o.lit(T::Int, n),
         Literal::Float(n) => o.lit(T::Float, n),
         Literal::String(s) => o.string(s),
+        Literal::Bytes(b) => o.lit(T::String, &crate::lit::quote_bytes(b, 1)),
         Literal::List(xs) => {
             let vs = xs.iter().map(|x| literal(o, x)).collect();
             o.list(vs)
