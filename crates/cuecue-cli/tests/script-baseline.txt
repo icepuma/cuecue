@@ -71,9 +71,11 @@ export_err
 export_escape
 export_force
 export_issue2354
+export_issue2391
 export_issue3341
 export_issue3368
 export_issue3371
+export_issue3511
 export_issue3999
 export_let_nested
 export_list
@@ -277,6 +279,7 @@ vet_disjunction
 vet_embed
 vet_expr
 vet_file
+vet_hidden_import
 vet_issue1926
 vet_issue2273
 vet_issue2704
