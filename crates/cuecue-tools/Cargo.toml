@@ -16,6 +16,7 @@ cuecue-format = { path = "../cuecue-format" }
 cuecue-load = { path = "../cuecue-load" }
 cuecue-pkg = { path = "../cuecue-pkg" }
 cuecue-syntax = { path = "../cuecue-syntax" }
+stacker = { workspace = true }
 
 [lints]
 workspace = true

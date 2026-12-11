@@ -386,6 +386,7 @@ dependencies = [
  "cuecue-load",
  "cuecue-pkg",
  "cuecue-syntax",
+ "stacker",
 ]
 
 [[package]]
