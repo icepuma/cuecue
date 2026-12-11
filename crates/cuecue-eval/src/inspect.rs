@@ -96,7 +96,7 @@ impl Runtime {
     /// optional, required, hidden fields and definitions.
     pub fn fields(&mut self, v: VertexId) -> Vec<FieldInfo> {
         let w = self.resolved(v);
-        let arcs = self.eng.store.v(w).arcs.clone();
+        let arcs = self.eng.field_order(w);
         let mut out = Vec::with_capacity(arcs.len());
         for a in arcs {
             let x = self.eng.store.v(a);

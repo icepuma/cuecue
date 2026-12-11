@@ -69,10 +69,16 @@ impl Engine {
         let labels = self.sorted_labels(v, &arcs, recs);
         let mut by_label: FxMap<Label, VertexId> =
             arcs.iter().map(|&a| (self.store.v(a).label, a)).collect();
-        labels
+        let mut out: Vec<VertexId> = labels
             .into_iter()
             .filter_map(|l| by_label.remove(&l))
-            .collect()
+            .collect();
+        // Arcs the sort does not know keep their place at the end.
+        out.extend(
+            arcs.into_iter()
+                .filter(|a| by_label.contains_key(&self.store.v(*a).label)),
+        );
+        out
     }
 
     fn sorted_labels(

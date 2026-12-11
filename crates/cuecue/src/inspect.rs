@@ -300,6 +300,16 @@ mod recursion_tests {
     }
 
     #[test]
+    fn fields_in_go_order() {
+        let mut ctx = Context::new();
+        let src = "#Base: {id: uint64, ...}\n#Derived: {#Base, name: string}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let d = ctx.lookup(root, "#Derived").unwrap();
+        let names: Vec<String> = ctx.fields(d).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["id", "name"]);
+    }
+
+    #[test]
     fn root_doc() {
         let mut ctx = Context::new();
         let src = "// Package doc.\n// Two.\npackage p\n\n// A doc\na: 1\n";
