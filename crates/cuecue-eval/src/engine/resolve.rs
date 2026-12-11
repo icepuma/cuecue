@@ -281,8 +281,14 @@ impl Engine {
         }
         let px = self.store.v(p);
         // Selecting into an erroneous value fails with its error; a value still incomplete
-        // because of a reference cycle may yet resolve.
+        // because of a reference cycle may yet resolve. A let is evaluated per reference
+        // (Go's `LetReference` cache vertex) only as far as a lookup needs (`processRef`):
+        // its errors stay with its tasks (`nodeContext.errs`) until it is finalized or has
+        // disjunctions, so a lookup reads its fields so far.
+        let let_errs_pending =
+            self.let_vertices.contains(&p) && px.status != Status::Final && !px.is_disjunction;
         if let Some(e) = &px.err
+            && !let_errs_pending
             && (!e.is_incomplete() || (e.code != ErrCode::Cycle && px.status != Status::Expanding))
         {
             return Err(e.clone());
