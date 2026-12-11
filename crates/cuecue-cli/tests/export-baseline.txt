@@ -704,6 +704,7 @@ cue/compile/postfixexpr
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
 cue/compile/scope
+cue/compile/scope msg
 cue/comprehensions/015_list_comprehension
 cue/comprehensions/015_list_comprehension yaml
 cue/comprehensions/045_comprehension_and_skipped_field
@@ -824,6 +825,7 @@ cue/cycle/issue2526
 cue/cycle/issue2627
 cue/cycle/issue2766
 cue/cycle/issue306
+cue/cycle/issue306 msg
 cue/cycle/issue3118
 cue/cycle/issue3364
 cue/cycle/issue3393

@@ -65,7 +65,9 @@ impl Engine {
                 Ok(Some(w)) => match self.value_of(w) {
                     // Go's `lookup`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to.
-                    Value::Bottom(b) if b.code == crate::error::ErrCode::Cycle && b.msg == IN_PROGRESS => {
+                    Value::Bottom(b)
+                        if b.code == crate::error::ErrCode::Cycle && b.msg == IN_PROGRESS =>
+                    {
                         Value::bottom(Bottom::new(
                             crate::error::ErrCode::Cycle,
                             format!("cycle with field: {}", self.fmt_expr(e)),
