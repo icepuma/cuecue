@@ -508,14 +508,19 @@ impl Engine {
             return Value::Top;
         };
         let mut out: Vec<u8> = Vec::new();
-        // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine
-        // (the most severe wins).
+        // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine.
+        // Once an error is recorded, Go's evalState yields it for later parts, so those are
+        // not converted: only their own evaluation errors are added.
         let mut err: Option<Arc<Bottom>> = None;
         for (i, p) in parts.iter().enumerate() {
             out.extend_from_slice(p.as_bytes());
             let Some(&x) = exprs.get(i) else { break };
             let v = self.eval_expr(x, env);
-            let b = match self.concrete(&v) {
+            let c = self.concrete(&v);
+            if err.is_some() && !matches!(c, Value::Bottom(_)) {
+                continue;
+            }
+            let b = match c {
                 Value::Str(s) => {
                     out.extend_from_slice(s.as_bytes());
                     continue;

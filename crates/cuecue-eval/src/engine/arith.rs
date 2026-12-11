@@ -375,6 +375,11 @@ impl Engine {
         let mut index = |e: Option<ExprId>, dflt: u64, this: &mut Engine| -> u64 {
             let Some(e) = e else { return dflt };
             let v = this.eval_expr(e, env);
+            // Go's evalState yields the error already recorded, so a later index is only
+            // evaluated, not checked: only its own evaluation errors are added.
+            if err.is_some() && !matches!(this.concrete(&v), Value::Bottom(_)) {
+                return 0;
+            }
             let b = match this.concrete(&v) {
                 Value::Num(n) if n.is_int() => {
                     if n.value().is_negative() {
