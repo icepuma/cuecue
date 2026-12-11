@@ -433,7 +433,6 @@ impl Engine {
                 via: None,
                 cyclic: false,
                 optional: false,
-                def: 0,
             },
         });
         self.ensure_groups(t, g);
@@ -461,7 +460,6 @@ impl Engine {
                     via: None,
                     cyclic: false,
                     optional: false,
-                    def: 0,
                 },
             });
         } else {
@@ -474,7 +472,6 @@ impl Engine {
                         via: c.close.via,
                         cyclic: c.close.cyclic,
                         optional: c.close.optional,
-                        def: c.close.def,
                     },
                     ..c
                 })

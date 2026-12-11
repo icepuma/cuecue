@@ -47,9 +47,7 @@ impl Engine {
             }
         }
         ctx.progress += 1;
-        let outer = std::mem::replace(&mut self.cur_def, close.def);
         self.mark_list(v, pos, Some(e));
-        self.cur_def = outer;
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
         // Go's `processListLit`: a trailing `..._|_` limits the length like a list without an
         // ellipsis. Under the OpenLists experiment only that and a closed literal (`#[...]`)

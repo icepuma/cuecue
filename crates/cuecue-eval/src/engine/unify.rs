@@ -73,8 +73,6 @@ pub(crate) struct NodeCtx {
     /// `CycleInfo.Refs`, the chain travels with the conjunct, so a cycle through copies is
     /// still seen when the reference is unified in later.
     pub(crate) queue: std::collections::VecDeque<(VertexId, CloseCtx, Pos, Vec<VertexId>)>,
-    /// The `def` started for each vertex referenced here (Go's `reqDefIDs` / `reqIndex`).
-    reqs: Vec<(VertexId, u32)>,
     /// The terms of disjunctions this disjunct chose, added once the other conjuncts are in
     /// (Go evaluates the disjuncts after the rest of the node).
     /// With each, the disjunction it came from.
@@ -160,7 +158,6 @@ impl Engine {
             shared: Vec::new(),
             no_share: false,
             queue: std::collections::VecDeque::new(),
-            reqs: Vec::new(),
             terms: std::collections::VecDeque::new(),
             embeds: Vec::new(),
             has_top: false,
@@ -211,25 +208,6 @@ impl Engine {
             vx.status = Status::Expanded;
         }
         self.leave();
-    }
-
-    /// Go's `addResolver`, for error positions only: the reference at `pos` to `w` starts a
-    /// `def` (once per referenced vertex in this node) contained in `src`.
-    fn add_resolver(&mut self, ctx: &mut NodeCtx, w: VertexId, src: u32, pos: Pos) -> u32 {
-        let dst = match ctx.reqs.iter().find(|r| r.0 == w) {
-            Some(&(_, d)) => d,
-            None => {
-                let d = u32::try_from(self.defs.len()).unwrap_or(0);
-                self.defs.push((pos, 0));
-                ctx.reqs.push((w, d));
-                d
-            }
-        };
-        // Go's `addReplacement`: the first containing `def` wins.
-        if src != 0 && src < dst && self.defs[dst as usize].1 == 0 {
-            self.defs[dst as usize].1 = src;
-        }
-        dst
     }
 
     /// Unifies in the queued references, first come first served.
@@ -465,10 +443,8 @@ impl Engine {
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
                 Ok(Some(w)) => {
-                    let def = self.add_resolver(ctx, w, close.def, pos);
                     let close = CloseCtx {
                         via: close.via.or(Some(e)),
-                        def,
                         ..close
                     };
                     ctx.progress += 1;
@@ -834,12 +810,6 @@ impl Engine {
 
     /// Unifies a value into the vertex being expanded.
     pub(crate) fn add_value(&mut self, ctx: &mut NodeCtx, val: Value, close: CloseCtx, pos: Pos) {
-        let outer = std::mem::replace(&mut self.cur_def, close.def);
-        self.add_value_at(ctx, val, close, pos);
-        self.cur_def = outer;
-    }
-
-    fn add_value_at(&mut self, ctx: &mut NodeCtx, val: Value, close: CloseCtx, pos: Pos) {
         ctx.progress += 1;
         let origin = ctx.origin.take();
         // Top keeps sharing; a vertex with conjuncts is a reference (`add_vertex`).
@@ -941,12 +911,6 @@ impl Engine {
 
     /// Unifies an already evaluated vertex without conjuncts (a builtin result).
     fn add_computed(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx) {
-        let outer = std::mem::replace(&mut self.cur_def, close.def);
-        self.add_computed_at(ctx, w, close);
-        self.cur_def = outer;
-    }
-
-    fn add_computed_at(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx) {
         let v = ctx.v;
         let wx = self.store.v(w).clone();
         if let Some(e) = wx.err {
