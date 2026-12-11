@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 base64 = { workspace = true }
+crc32fast = { workspace = true }
 cuecue-syntax = { path = "../cuecue-syntax" }
 # Only to select the pure-Rust deflate backend for `zip`.
 flate2 = { workspace = true }

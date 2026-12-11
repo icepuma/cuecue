@@ -244,8 +244,10 @@ dependencies = [
  "cuecue-tools",
  "flate2",
  "regex",
+ "rustls",
  "serde_json",
  "sha2",
+ "ureq",
  "zip",
 ]
 
@@ -348,6 +350,7 @@ name = "cuecue-registry"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "crc32fast",
  "cuecue-syntax",
  "flate2",
  "rustls",
@@ -396,6 +399,7 @@ dependencies = [
 name = "cuecue-tools"
 version = "0.1.0"
 dependencies = [
+ "cuecue-encoding",
  "cuecue-eval",
  "cuecue-format",
  "cuecue-pkg",

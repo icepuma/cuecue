@@ -61,7 +61,14 @@ impl OAuth {
     fn post(&self, path: &str, form: &[(&str, &str)]) -> std::result::Result<Value, OAuthError> {
         let (status, body) = self
             .client
-            .post_form(&format!("{}{path}", self.base), form)
+            .post_form(
+                &format!("{}{path}", self.base),
+                form,
+                Some((
+                    "request body can contain sensitive data when logging in",
+                    "response body can contain sensitive data when logging in",
+                )),
+            )
             .map_err(|message| OAuthError {
                 status: None,
                 message,

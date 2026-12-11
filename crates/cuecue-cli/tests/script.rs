@@ -52,11 +52,8 @@ struct Background {
     run: timeout::Running,
 }
 
-/// `cue mod` commands cuecue does not implement.
-const MOD_OUT_OF_SCOPE: &[&str] = &["upgrade"];
-
 /// `cue` commands cuecue does not implement.
-const OUT_OF_SCOPE: &[&str] = &["trim", "lsp", "exp", "completion", "add", "refactor"];
+const OUT_OF_SCOPE: &[&str] = &["trim", "lsp", "completion", "add", "refactor"];
 
 const SUPPORTED: &[&str] = &[
     "exec",
@@ -756,6 +753,9 @@ fn cond(c: &str) -> Option<bool> {
         "race" => false,
         "symlink" => cfg!(unix),
         _ if c.starts_with("exec:") => lookpath(&c["exec:".len()..]).is_some(),
+        // `[go1.N]`: the Go release is at least 1.N. cuecue follows the oracle, built with
+        // Go 1.27 (its module zips use Go 1.27's compress/flate).
+        _ if c.starts_with("go1.") => c["go1.".len()..].parse::<u32>().ok()? <= 27,
         _ => return None,
     };
     Some(v != neg)
@@ -793,14 +793,8 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             if OUT_OF_SCOPE.contains(&sub) {
                 return Outcome::Unsupported(format!("cue {sub}"));
             }
-            // Their help text is supported.
-            let help = l.split_whitespace().any(|a| a == "-h" || a == "--help");
-            if sub == "mod"
-                && !help
-                && let Some(m) = ws.next()
-                && MOD_OUT_OF_SCOPE.contains(&m)
-            {
-                return Outcome::Unsupported(format!("cue mod {m}"));
+            if sub == "exp" && ws.clone().next() != Some("ast") {
+                return Outcome::Unsupported(format!("cue exp {}", ws.next().unwrap_or_default()));
             }
             if sub == "get" && ws.next() == Some("go") {
                 return Outcome::Unsupported("cue get go".to_owned());
@@ -862,6 +856,18 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             env.extend(renv);
             servers
         }
+        Err(e) => {
+            remove_all(&work);
+            return Outcome::Fail(format!("setup: {e}"));
+        }
+    };
+    // `goproxytest.Setup`.
+    let _goproxy = match registry::goproxy(&work) {
+        Ok(Some((penv, server))) => {
+            env.extend(penv);
+            Some(server)
+        }
+        Ok(None) => None,
         Err(e) => {
             remove_all(&work);
             return Outcome::Fail(format!("setup: {e}"));

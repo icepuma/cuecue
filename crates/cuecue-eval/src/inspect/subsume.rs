@@ -19,6 +19,8 @@ struct Sub {
     /// The pairs of (resolved) vertices being compared. Recursive values (`#T: {a?: #T}`)
     /// lead back to a pair in progress, which then holds (Go's `active` pairs).
     active: HashSet<(VertexId, VertexId)>,
+    /// Both sides take their defaults (Go's `Defaults` and `LeftDefault`, set by trim).
+    defaults: bool,
 }
 
 impl Sub {
@@ -27,6 +29,7 @@ impl Sub {
             schema,
             inexact: false,
             active: HashSet::new(),
+            defaults: false,
         }
     }
 }
@@ -92,6 +95,34 @@ impl Runtime {
         self.subsumes_at(a, b, &mut s) || s.inexact
     }
 
+    /// [`Runtime::subsumes`] with defaults taken on both sides (Go's
+    /// `subsume.Profile{Defaults: true, LeftDefault: true}`, as `cue trim` uses): `*1 | 2`
+    /// subsumes `1`, and `1` subsumes `*1 | 2`.
+    pub(crate) fn subsumes_defaults(&mut self, a: VertexId, b: VertexId) -> bool {
+        let mut s = Sub::new(false);
+        s.defaults = true;
+        self.subsumes_at(a, b, &mut s)
+    }
+
+    /// The defaults of a disjunction `v` (Go's `Disjunction.Default`), if it has any.
+    fn default_disjuncts(&mut self, v: VertexId) -> Option<Vec<VertexId>> {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        if !x.is_disjunction {
+            return None;
+        }
+        let ds: Vec<_> = x
+            .disjuncts()
+            .iter()
+            .filter(|d| d.mode == crate::kind::DefaultMode::Is)
+            .map(|d| d.value.clone())
+            .collect();
+        if ds.is_empty() {
+            return None;
+        }
+        Some(ds.into_iter().map(|d| self.eng.value_vertex(d)).collect())
+    }
+
     fn subsumes_at(&mut self, a: VertexId, b: VertexId, s: &mut Sub) -> bool {
         let key = (self.resolved(a), self.resolved(b));
         if a == b || key.0 == key.1 || !s.active.insert(key) {
@@ -105,6 +136,15 @@ impl Runtime {
     fn subsumes_pair(&mut self, a: VertexId, b: VertexId, s: &mut Sub) -> bool {
         // The evaluated disjunctions, not the written ones: a disjunct of `a | *b` still
         // carries that expression, but its value is one alternative.
+        if s.defaults {
+            // Go: `b` takes its default, `a` its default (a disjunction of several).
+            if let Some(d) = self.default_disjuncts(b) {
+                return d.into_iter().all(|x| self.subsumes_at(a, x, s));
+            }
+            if let Some(d) = self.default_disjuncts(a) {
+                return d.into_iter().any(|x| self.subsumes_at(x, b, s));
+            }
+        }
         if let Some(d) = self.disjuncts(b) {
             return d.into_iter().all(|x| self.subsumes_at(a, x, s));
         }

@@ -290,6 +290,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.indent = "\t".into();
     popts.inline_imports = EvalArgs::on(a.inline_imports);
     popts.compact = sink.compact;
+    popts.language_version.clone_from(&a.language_version);
     sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.
@@ -329,22 +330,20 @@ struct SchemaTarget {
 }
 
 fn schema_target(a: &EvalArgs) -> Option<SchemaTarget> {
+    // The qualifiers in any order: `openapi+yaml`, `yaml+openapi+allSchemas`.
     let parse = |q: &str| {
-        let mut parts = q.split('+');
-        let openapi = match parts.next()? {
-            "jsonschema" => false,
-            "openapi" => true,
-            _ => return None,
-        };
+        let mut openapi = None;
         let mut enc = "json".to_owned();
         let mut all_schemas = false;
-        for p in parts {
-            if p == "allSchemas" {
-                all_schemas = true;
-            } else {
-                p.clone_into(&mut enc);
+        for p in q.split('+') {
+            match p {
+                "jsonschema" => openapi = Some(false),
+                "openapi" => openapi = Some(true),
+                "allSchemas" => all_schemas = true,
+                _ => p.clone_into(&mut enc),
             }
         }
+        let openapi = openapi?;
         Some((openapi, enc, all_schemas))
     };
     if let Some((openapi, enc, all_schemas)) = a.out.as_deref().and_then(parse) {

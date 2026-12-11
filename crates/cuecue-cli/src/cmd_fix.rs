@@ -218,7 +218,7 @@ fn render(env: &Env, file: Option<(&str, &str)>, e: &cuecue_tools::Error) -> Str
 // ---- the module walk (Go's `fixModule`, `rewriteModule` and `moduleFiles`) ----
 
 /// Go's `findModuleRoot`.
-fn find_module_root() -> Result<PathBuf> {
+pub(crate) fn find_module_root() -> Result<PathBuf> {
     let cwd = crate::input::getwd().map_err(|e| Fail::new(e.to_string()))?;
     // Go's `modpkgload.InsideCueMod`.
     let parts: Vec<_> = cwd
@@ -245,7 +245,7 @@ fn find_module_root() -> Result<PathBuf> {
 }
 
 /// Go's `parseModuleFile`: the language version `root`'s module file declares.
-fn module_version(root: &Path) -> Result<String> {
+pub(crate) fn module_version(root: &Path) -> Result<String> {
     let path = root.join("cue.mod").join("module.cue");
     let data = std::fs::read(&path).map_err(|e| Fail::new(e.to_string()))?;
     let mf = cuecue_registry::ModFile::parse(&data, &path.to_string_lossy())
@@ -261,7 +261,7 @@ fn io_reason(op: &str, e: &std::io::Error) -> String {
 }
 
 /// An I/O error's reason as Go's `syscall.Errno` words it.
-fn io_why(e: &std::io::Error) -> String {
+pub(crate) fn io_why(e: &std::io::Error) -> String {
     use std::io::ErrorKind as K;
     match e.kind() {
         K::NotFound => "no such file or directory".to_owned(),
@@ -465,7 +465,7 @@ fn in_nested_module(root: &Path, rel: &str) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Outcome {
+pub(crate) enum Outcome {
     Pending,
     Skipped,
     Failed,
@@ -474,14 +474,18 @@ enum Outcome {
 }
 
 /// Go's `rewrittenFile`.
-struct Rewritten {
-    rel: String,
-    path: PathBuf,
-    out: String,
-    outcome: Outcome,
+pub(crate) struct Rewritten {
+    pub rel: String,
+    pub path: PathBuf,
+    pub out: String,
+    pub outcome: Outcome,
+    /// The rewrite added `TODO(cue-fix)` comments.
+    pub marked: bool,
+    /// The converted file is on disk.
+    pub written: bool,
     /// Rendered `pos: msg` heads and messages: the position (`rel` or `rel:line:col`) and
     /// the one-line message.
-    errs: Vec<(String, String)>,
+    pub errs: Vec<(String, String)>,
 }
 
 /// Go's `errorText`: a message on one line.
@@ -494,12 +498,28 @@ fn fix_module(force: bool, opts: &Options) -> Result<()> {
     let root = find_module_root()?;
     let version = module_version(&root)?;
     let root = std::fs::canonicalize(&root).unwrap_or(root);
-    let (results, run_err) = rewrite_module(&root, &version, opts)?;
-    // Go's `reportRewrites`.
-    let mut failed = 0;
-    for r in &results {
+    let (mut results, run_err) = rewrite_module(&root, &version, &version, opts)?;
+    let (_, failed) = report_rewrites(&results);
+    if let Some(e) = run_err {
+        return Err(Fail::new(e));
+    }
+    if failed > 0 && !force {
+        return Err(Fail::new(""));
+    }
+    let write_failed = write_rewrites(&mut results);
+    if write_failed > 0 || failed > 0 {
+        return Err(Fail::new(""));
+    }
+    Ok(())
+}
+
+/// Go's `reportRewrites`: reports the skipped and failed files; returns their counts.
+pub(crate) fn report_rewrites(results: &[Rewritten]) -> (usize, usize) {
+    let (mut skipped, mut failed) = (0, 0);
+    for r in results {
         match r.outcome {
             Outcome::Skipped => {
+                skipped += 1;
                 if let Some((pos, msg)) = r.errs.first() {
                     eprintln!("{pos}: skipped: {msg}");
                 }
@@ -513,31 +533,28 @@ fn fix_module(force: bool, opts: &Options) -> Result<()> {
             _ => {}
         }
     }
-    if let Some(e) = run_err {
-        return Err(Fail::new(e));
-    }
-    if failed > 0 && !force {
-        return Err(Fail::new(""));
-    }
-    // Go's `writeRewrites`.
-    let mut write_failed = 0;
-    for r in &results {
+    (skipped, failed)
+}
+
+/// Go's `writeRewrites`: writes every converted file, reporting failures; returns their count.
+pub(crate) fn write_rewrites(results: &mut [Rewritten]) -> usize {
+    let mut failed = 0;
+    for r in results {
         if r.outcome != Outcome::Converted {
             continue;
         }
         if let Err(e) = write_file_atomic(&r.path, &r.out) {
-            write_failed += 1;
+            failed += 1;
             eprintln!("{}: write: {}", r.rel, io_why(&e));
+            continue;
         }
+        r.written = true;
     }
-    if write_failed > 0 || failed > 0 {
-        return Err(Fail::new(""));
-    }
-    Ok(())
+    failed
 }
 
 /// Go's `writeFileAtomic`.
-fn write_file_atomic(path: &Path, data: &str) -> std::io::Result<()> {
+pub(crate) fn write_file_atomic(path: &Path, data: &str) -> std::io::Result<()> {
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let perm = std::fs::metadata(&path).map(|m| m.permissions()).ok();
     match std::fs::OpenOptions::new().write(true).open(&path) {
@@ -562,24 +579,30 @@ fn write_file_atomic(path: &Path, data: &str) -> std::io::Result<()> {
     r
 }
 
-/// The key grouping files into packages (Go's `rewriteModule` pass 1).
+/// The key grouping files into packages (Go's `rewriteModule` pass 1), from the package clause
+/// as `modimports` reads it: parsed `ImportsOnly`, which stops before any version-dependent
+/// syntax; a file that does not parse that far is a package of its own.
 fn package_key(rel: &str, src: &str) -> String {
-    match SourceFile::parse(src, None) {
-        Err(_) => format!("\0\0{rel}"),
-        Ok(f) => match f.package_name() {
-            n if n.is_empty() => {
-                format!("\0{}", rel.rsplit_once('/').map_or(".", |(d, _)| d))
-            }
-            n => n,
-        },
+    let opts = cuecue_syntax::ParseOptions::default().with_imports_only();
+    let res = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &opts);
+    let ast = &res.ast;
+    if !res.is_ok() {
+        return format!("\0\0{rel}");
+    }
+    match ast.file.package.map(|p| ast.name(p.name)) {
+        None | Some("_") => {
+            format!("\0{}", rel.rsplit_once('/').map_or(".", |(d, _)| d))
+        }
+        Some(n) => n.to_owned(),
     }
 }
 
-/// Go's `rewriteModule` with the target version equal to `version`: rewrites every file of
-/// the module one package at a time, writing nothing. The error, if any, concerns the run.
-fn rewrite_module(
+/// Go's `rewriteModule`: rewrites every file of the module, at `version`, for `target`, one
+/// package at a time, writing nothing. The error, if any, concerns the run.
+pub(crate) fn rewrite_module(
     root: &Path,
     version: &str,
+    target: &str,
     opts: &Options,
 ) -> Result<(Vec<Rewritten>, Option<String>)> {
     let mfiles = resolve_links(root, module_files(root))?;
@@ -595,6 +618,8 @@ fn rewrite_module(
             path: path.clone(),
             out: String::new(),
             outcome: Outcome::Pending,
+            marked: false,
+            written: false,
             errs: Vec::new(),
         };
         let src = std::fs::read_to_string(&path).unwrap_or_default();
@@ -624,6 +649,12 @@ fn rewrite_module(
             let src = srcs[i].as_str();
             match SourceFile::parse(src, Some(version)) {
                 Ok(f) => {
+                    members.push(i);
+                    files.push(f);
+                }
+                // A file an earlier run already wrote in the target's form, before a failed
+                // write left the version as it was, joins its package as it is.
+                Err(_) if let Ok(f) = SourceFile::parse(src, Some(target)) => {
                     members.push(i);
                     files.push(f);
                 }
@@ -666,7 +697,7 @@ fn rewrite_module(
             }
             let out = f.format();
             // The rewritten file must parse at the target version.
-            if let Err(d) = SourceFile::parse(&out, Some(version)) {
+            if let Err(d) = SourceFile::parse(&out, Some(target)) {
                 let (line, col) = line_col(&out, d[0].span.start);
                 let r = &mut results[i];
                 r.outcome = Outcome::Failed;
@@ -675,6 +706,8 @@ fn rewrite_module(
                 continue;
             }
             let r = &mut results[i];
+            r.marked =
+                out.matches("TODO(cue-fix)").count() > srcs[i].matches("TODO(cue-fix)").count();
             if out == srcs[i] {
                 r.outcome = Outcome::Unchanged;
             } else {

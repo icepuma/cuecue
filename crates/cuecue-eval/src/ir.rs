@@ -347,7 +347,15 @@ pub(crate) struct Program {
     pub(crate) let_names: Vec<Arc<str>>,
     /// The `let` declarations of struct literals: (index in `decls` they precede, let).
     pub(crate) struct_lets: crate::hash::FxMap<StructId, Vec<(u32, LetId)>>,
-    /// Alias names of [`Ir::LabelRef`] and [`Ir::ValueRef`] expressions.
+    /// Value aliases (`a: X={...}`), by the field's value expression.
+    pub(crate) value_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// The struct literals of whole files (Go's `StructLit` whose `Src` is an `ast.File`).
+    pub(crate) file_lits: crate::hash::FxSet<ExprId>,
+    /// Field aliases (`X=a: ...`, `a~X: ...`) of fields with a fixed label, by the field's
+    /// value expression.
+    pub(crate) field_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Alias names of [`Ir::LabelRef`] and [`Ir::ValueRef`] expressions, and of
+    /// [`Ir::FieldRef`] expressions written as an alias.
     pub(crate) ref_names: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Declaration attributes of struct literals: (index in `decls` they precede, name, body).
     pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
