@@ -312,7 +312,7 @@ impl Engine {
         self.add_err(v, b.arc());
     }
 
-    /// The message of Go's SimplifyBounds for numeric bounds `lo` and `hi` that admit no
+    /// The message of Go's `SimplifyBounds` for numeric bounds `lo` and `hi` that admit no
     /// value of kind `k`, with `{lo}` and `{hi}` for the bounds.
     fn num_bounds_conflict(
         k: Kind,
@@ -348,14 +348,15 @@ impl Engine {
             Ordering::Less => Some(incompatible),
             Ordering::Equal if closed => None,
             Ordering::Equal => Some(incompatible),
-            _ if int
-                && lop == BoundOp::Gt
-                && hop == BoundOp::Lt
-                && d.compare(&Num::int(1)) == Ordering::Equal =>
+            Ordering::Greater
+                if int
+                    && lop == BoundOp::Gt
+                    && hop == BoundOp::Lt
+                    && d.compare(&Num::int(1)) == Ordering::Equal =>
             {
                 Some("incompatible integer bounds {lo} and {hi}")
             }
-            _ => None,
+            Ordering::Greater => None,
         }
     }
 
