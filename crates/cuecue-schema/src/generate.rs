@@ -157,6 +157,11 @@ pub trait SchemaValue: Clone {
     fn subsumes_raw(&self, _other: &Self) -> bool {
         false
     }
+    /// Whether `self` and `other` are the same value (Go's `Value.Equals`); by default, whether
+    /// each subsumes the other.
+    fn equals(&self, other: &Self) -> bool {
+        self.subsumes_raw(other) && other.subsumes_raw(self)
+    }
     /// `self` evaluated (Go's `Value.Eval`): [`SchemaValue::expr`] of an unresolved
     /// disjunction then gives its alternatives, even if `self` was written as a selector.
     #[must_use]
