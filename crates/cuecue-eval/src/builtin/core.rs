@@ -238,7 +238,8 @@ fn int_op(
     let b = c.num(1)?;
     f(&a, &b)
         .map(Val::num)
-        .map_err(|e| CallError::raw(e.to_string()))
+        // Go's intDivOp returns a Bottom, which finishCall wraps as "error in call to".
+        .map_err(|e| CallError::new(e.to_string()))
 }
 
 fn div(c: &mut Call<'_>) -> Result<Val, CallError> {
