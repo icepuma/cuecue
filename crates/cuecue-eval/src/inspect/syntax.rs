@@ -445,6 +445,10 @@ struct Syn<'r> {
 
 /// A struct that merges files (Go's `mergesFiles` frame): the aliases and `let`s of the
 /// files are in one scope, so they are given names unique in the output.
+/// A `let` of a merged file, the environment it is declared in, and its name and value
+/// once referenced.
+type FileLet = (LetId, EnvId, Option<(String, Expr)>);
+
 struct FileScope {
     /// The merged value.
     node: Option<VertexId>,
@@ -453,7 +457,7 @@ struct FileScope {
     aliases: HashMap<ExprId, String>,
     /// The `let`s of the files, in order, with the environment they are declared in, and
     /// their name and value once referenced (Go's `markLetAlias`).
-    lets: Vec<(LetId, EnvId, Option<(String, Expr)>)>,
+    lets: Vec<FileLet>,
 }
 
 /// What a reference of [`Runtime::def_file_links`] points at, as Go's exporter links
