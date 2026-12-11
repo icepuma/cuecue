@@ -185,6 +185,7 @@ impl Engine {
         }
         self.run_default_checks(v);
         self.store.vm(v).status = Status::Final;
+        self.stat_reclaim(v);
         self.leave();
     }
 }

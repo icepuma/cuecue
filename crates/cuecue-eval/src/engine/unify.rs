@@ -90,6 +90,8 @@ pub(crate) struct NodeCtx {
     /// References to ancestors parked until such a conjunct shows up (Go's
     /// `cyclicConjuncts`).
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
+    /// What Go's node context records for its statistics (see `stats.rs`).
+    pub(crate) stat: crate::engine::stats::NodeStats,
 }
 
 impl NodeCtx {
@@ -118,6 +120,7 @@ impl NodeCtx {
             ancestor_cycle: false,
             has_non_cycle: false,
             cyclic_conjuncts: Vec::new(),
+            stat: crate::engine::stats::NodeStats::new(true),
         }
     }
 
@@ -182,7 +185,9 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Expanding;
+        self.stat_unify(v);
         let mut ctx = NodeCtx::new(v);
+        ctx.stat = crate::engine::stats::NodeStats::new(self.stat_counting(v));
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
             self.add_conjunct(&mut ctx, c);
@@ -191,6 +196,7 @@ impl Engine {
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         if self.finish_sharing(&mut ctx) {
+            self.stat_keep_infos(&mut ctx);
             self.leave();
             return;
         }
@@ -224,6 +230,7 @@ impl Engine {
         if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
         }
+        self.stat_keep_infos(&mut ctx);
         let vx = self.store.vm(v);
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
@@ -240,6 +247,7 @@ impl Engine {
             let Some((x, env, close, d)) = ctx.terms.pop_front() else {
                 return;
             };
+            ctx.stat.counting = true;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
             if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
@@ -324,7 +332,11 @@ impl Engine {
 
     pub(crate) fn run_pending(&mut self, ctx: &mut NodeCtx, p: Pending) {
         match p {
-            Pending::Conj(c) => self.add_conjunct(ctx, c),
+            Pending::Conj(c) => {
+                ctx.stat.retry = true;
+                self.add_conjunct(ctx, c);
+                ctx.stat.retry = false;
+            }
             Pending::Dynamic {
                 sid,
                 idx,
@@ -395,12 +407,16 @@ impl Engine {
             return;
         }
         match c.expr {
-            ConjExpr::Value(val) => self.add_value(ctx, val, c.close, Pos::NONE),
+            ConjExpr::Value(val) => {
+                self.count_conjunct(ctx, None);
+                self.add_value(ctx, val, c.close, Pos::NONE);
+            }
             ConjExpr::Expr(e) => self.add_expr(ctx, e, c.env, c.close),
         }
     }
 
     pub(crate) fn add_expr(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
+        self.count_conjunct(ctx, Some(e));
         let pos = self.prog.pos(e);
         if !matches!(
             self.prog.ir(e),
@@ -420,16 +436,19 @@ impl Engine {
                 ctx.progress += 1;
                 ctx.has_top = true;
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
             }
             Ir::Struct(sid) => {
                 let sid = *sid;
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
                 self.add_struct(ctx, sid, e, env, close, pos);
             }
             Ir::List { .. } => {
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
                 self.add_list(ctx, e, env, close);
             }
             Ir::Unify(x, y) => {
@@ -448,6 +467,7 @@ impl Engine {
                 has_defaults,
             } => {
                 let (elems, has_defaults) = (elems.clone(), *has_defaults);
+                self.stat_info(ctx, close);
                 // A settled, single shared value stays shared when a term refers to a vertex
                 // (Go: the disjuncts keep or end it on their own). Decided as Go's original
                 // node scheduled the disjunction, which its disjuncts are cloned from: so also
@@ -693,16 +713,11 @@ impl Engine {
     /// Whether `a` is `v` or one of its ancestors.
     pub(crate) fn is_ancestor(&self, a: VertexId, v: VertexId) -> bool {
         let mut cur = Some(v);
-        let mut n = 0;
         while let Some(c) = cur {
             if c == a {
                 return true;
             }
             cur = self.store.v(c).parent;
-            n += 1;
-            if n > 100_000 {
-                return false;
-            }
         }
         false
     }
@@ -815,6 +830,8 @@ impl Engine {
             ctx.shared.push((w, close, pos, cyclic, noncyclic));
             return;
         }
+        let mut close = close;
+        close.def.stat = self.stat_resolver(ctx, w);
         self.copy_vertex(ctx, w, close, pos, cyclic, noncyclic);
     }
 
@@ -941,6 +958,9 @@ impl Engine {
         if !reference && matches!(val, Value::Vertex(_) | Value::Func(..) | Value::Fn(_)) {
             self.unshare_ctx(ctx);
         }
+        if !matches!(val, Value::Vertex(_)) || !reference {
+            self.stat_info(ctx, close);
+        }
         match val {
             Value::Top => {
                 ctx.has_top = true;
@@ -1035,7 +1055,10 @@ impl Engine {
             self.add_err(v, e);
         }
         if let Some(s) = wx.scalar {
-            self.meet(v, s, Pos::NONE, close.def.id);
+            // Go's `insertValueConjunct` of the vertex's value: where that is written.
+            let from = wx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
+            let p = wx.pos.get(from).copied().unwrap_or(Pos::NONE);
+            self.meet(v, s, p, close.def.id);
         } else if wx.kind != crate::kind::Kind::TOP && !wx.is_struct && !wx.is_list {
             self.meet(v, Value::Basic(wx.kind), Pos::NONE, close.def.id);
         }

@@ -20,6 +20,7 @@ mod cmd_get;
 mod cmd_import;
 mod cmd_login;
 mod cmd_mod;
+mod cmd_refactor;
 mod cmd_trim;
 mod cuetext;
 mod deps;
@@ -28,6 +29,7 @@ mod help;
 mod input;
 mod output;
 mod signal;
+mod stats;
 mod tool;
 
 use std::io::Write as _;
@@ -123,6 +125,12 @@ enum Cmd {
     Fix(cmd_fix::FixArgs),
     /// remove superfluous fields
     Trim(cmd_trim::TrimArgs),
+    /// refactor and rewrite CUE code
+    #[command(hide = true)]
+    Refactor {
+        #[command(subcommand)]
+        cmd: cmd_refactor::RefactorCmd,
+    },
     /// formats CUE configuration files
     Fmt(cmd_fmt::FmtArgs),
     /// convert other formats to CUE files
@@ -257,6 +265,15 @@ fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
 }
 
 fn main() -> ExitCode {
+    let bench = stats::Bench::start();
+    let code = run();
+    if let Some(b) = bench {
+        b.finish();
+    }
+    code
+}
+
+fn run() -> ExitCode {
     let orig: Vec<String> = std::env::args().collect();
     // `-C dir` is only allowed as the very first argument.
     let first = orig.get(1).map_or("", String::as_str);
@@ -293,7 +310,26 @@ fn main() -> ExitCode {
             return report(&Fail::new(e));
         }
     }
-    let res = match cli.cmd {
+    // Go's `mkRunE`: the stats file is checked before the command runs, and the stats are
+    // written after it, whether it failed or not.
+    let stats = match &cli.cmd {
+        None | Some(Cmd::Help { .. }) => None,
+        Some(_) => match stats::encoder() {
+            Ok(s) => s,
+            Err(f) => return report(&f),
+        },
+    };
+    let res = run_cmd(cli);
+    if let Some(s) = stats
+        && let Err(f) = stats::write(&s)
+    {
+        return report(&f);
+    }
+    finish(res)
+}
+
+fn run_cmd(cli: Cli) -> Result<()> {
+    match cli.cmd {
         None => help::print(&[]),
         Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
         Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
@@ -305,13 +341,13 @@ fn main() -> ExitCode {
         Some(Cmd::Fix(a)) => cmd_fix::fix(&a),
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Trim(a)) => cmd_trim::trim(&a, EvalArgs::on(cli.ignore)),
+        Some(Cmd::Refactor { cmd }) => cmd_refactor::run(&cmd),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
         Some(Cmd::Login(a)) => cmd_login::login(&a),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
-    };
-    finish(res)
+    }
 }
 
 fn finish(res: Result<()>) -> ExitCode {
@@ -330,9 +366,44 @@ fn report(f: &Fail) -> ExitCode {
     ExitCode::from(f.code)
 }
 
-/// Renders clap's errors the way cobra does (`unknown flag: --x`, `unknown command "x" for "cue"`).
-const MOD_HELP: &str = "Run 'cue help mod' for known subcommands.";
+/// The command group (Go's `commandGroup`: `mod`, `exp`, `exp ast`, `get`, `refactor`) the
+/// arguments dispatch to, if they stop at one, with the first argument after it, which names
+/// no subcommand of it.
+fn command_group() -> Option<(String, Option<String>)> {
+    use clap::CommandFactory as _;
+    let root = Cli::command();
+    let mut cur = &root;
+    let mut depth = 0;
+    let mut args = std::env::args().skip(1).filter(|a| !a.starts_with('-'));
+    let mut rest = None;
+    for a in args.by_ref() {
+        match cur.find_subcommand(&a) {
+            Some(c) => {
+                cur = c;
+                depth += 1;
+            }
+            // At the top a word may be a flag's value (`-C dir`).
+            None if depth == 0 => {}
+            None => {
+                rest = Some(a);
+                break;
+            }
+        }
+    }
+    (depth > 0 && cur.has_subcommands()).then(|| (cur.get_name().to_owned(), rest))
+}
 
+/// Go's `commandGroup` run: the group needs one of its subcommands.
+fn group_error(name: &str, arg: Option<&str>) -> String {
+    let unknown = arg.map_or_else(String::new, |a| {
+        format!(": unknown subcommand {}", tool::go_quote(a))
+    });
+    format!(
+        "{name} must be run as one of its subcommands{unknown}\nRun 'cue help {name}' for known subcommands."
+    )
+}
+
+/// Renders clap's errors the way cobra does (`unknown flag: --x`, `unknown command "x" for "cue"`).
 fn clap_error(e: &clap::Error) -> ExitCode {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     let ctx = |k| match e.get(k) {
@@ -340,29 +411,22 @@ fn clap_error(e: &clap::Error) -> ExitCode {
         Some(ContextValue::Strings(s)) => s.join(" "),
         _ => String::new(),
     };
-    // The first non-flag argument: the command `cobra` would have dispatched to.
-    let cmd = std::env::args().skip(1).find(|a| !a.starts_with('-'));
-    let in_mod = cmd.as_deref() == Some("mod");
-    let msg = match e.kind() {
-        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand | ErrorKind::MissingSubcommand
-            if in_mod =>
-        {
-            format!("mod must be run as one of its subcommands\n{MOD_HELP}")
-        }
-        ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+    // The command group `cobra` would have run, which takes any flags (Go's
+    // `FParseErrWhitelist.UnknownFlags`).
+    let group = command_group();
+    let msg = match (e.kind(), &group) {
+        (
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            | ErrorKind::MissingSubcommand
+            | ErrorKind::InvalidSubcommand
+            | ErrorKind::UnknownArgument,
+            Some((name, arg)),
+        ) => group_error(name, arg.as_deref()),
+        (ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand, _) => {
             let _ = write!(std::io::stdout(), "{}", e.render());
             return ExitCode::SUCCESS;
         }
-        ErrorKind::InvalidSubcommand if in_mod => format!(
-            "mod must be run as one of its subcommands: unknown subcommand \"{}\"\n{MOD_HELP}",
-            ctx(ContextKind::InvalidSubcommand)
-        ),
-        ErrorKind::UnknownArgument
-            if in_mod && std::env::args().nth(2).is_none_or(|a| a.starts_with('-')) =>
-        {
-            format!("mod must be run as one of its subcommands\n{MOD_HELP}")
-        }
-        ErrorKind::InvalidValue if ctx(ContextKind::InvalidValue).is_empty() => {
+        (ErrorKind::InvalidValue, _) if ctx(ContextKind::InvalidValue).is_empty() => {
             let last = std::env::args().next_back().unwrap_or_default();
             if last.starts_with("--") {
                 format!("flag needs an argument: {last}")
@@ -371,7 +435,7 @@ fn clap_error(e: &clap::Error) -> ExitCode {
                 format!("flag needs an argument: '{short}' in -{short}")
             }
         }
-        ErrorKind::UnknownArgument => {
+        (ErrorKind::UnknownArgument, _) => {
             let a = ctx(ContextKind::InvalidArg);
             let a = a.split('=').next().unwrap_or_default().to_owned();
             if let Some(s) = a.strip_prefix("--") {
@@ -383,7 +447,7 @@ fn clap_error(e: &clap::Error) -> ExitCode {
                 )
             }
         }
-        ErrorKind::InvalidSubcommand => {
+        (ErrorKind::InvalidSubcommand, _) => {
             let c = ctx(ContextKind::InvalidSubcommand);
             let mut m = format!("unknown command \"{c}\" for \"cue\"");
             let near: Vec<String> = {

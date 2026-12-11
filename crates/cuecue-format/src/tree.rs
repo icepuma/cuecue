@@ -397,8 +397,8 @@ pub enum Node {
 }
 
 impl Pos {
-    /// The position a tree built without positions has: none, but a section break
-    /// (`token.NewSection`, which Go's export sets) is kept.
+    /// The position of a package clause built without positions: none, but a section break
+    /// (`token.NewSection`, which Go's export sets on it) is kept.
     fn unpositioned(self) -> Pos {
         if self.rel() == RelPos::NewSection {
             Pos::rel_only(RelPos::NewSection)
@@ -409,9 +409,12 @@ impl Pos {
 }
 
 impl Node {
-    /// Drops the node's positions as for a tree built without them ([`Pos::unpositioned`]).
+    /// Drops the node's positions as for a tree built without them: Go's export gives none,
+    /// but the package clause's section break ([`Pos::unpositioned`]).
     /// Comments and comprehension clauses keep theirs.
     pub(crate) fn unposition(&mut self) {
+        // Go's export sets a section break on the package clause only.
+        let package = matches!(self, Node::Package { .. });
         let ps: Vec<&mut Pos> = match self {
             Node::BadExpr { from, to } | Node::BadDecl { from, to } => vec![from, to],
             Node::Bottom { pos }
@@ -476,7 +479,7 @@ impl Node {
             | Node::File { .. } => Vec::new(),
         };
         for p in ps {
-            *p = p.unpositioned();
+            *p = if package { p.unpositioned() } else { Pos::NONE };
         }
     }
 }

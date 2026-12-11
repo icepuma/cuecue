@@ -807,6 +807,7 @@ cue/compile/let msg
 cue/compile/numlit
 cue/compile/numlit msg
 cue/compile/postfixexpr
+cue/compile/postfixexpr msg
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
 cue/compile/scope
@@ -1612,6 +1613,7 @@ cue/resolve/046_predefined_ranges_error
 cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
 cue/resolve/048_builtins
+cue/resolve/048_builtins msg
 cue/scalars/embed
 cue/scalars/embed msg
 cue/scalars/embed_bound

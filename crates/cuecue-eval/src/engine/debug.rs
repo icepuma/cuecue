@@ -80,7 +80,7 @@ impl Engine {
                 s.push_str(&self.debug_label(*label));
                 s.push(CLOSE);
             }
-            Ir::ValueRef { up } => {
+            Ir::ValueRef { up, .. } => {
                 s.push(OPEN);
                 s.push_str(&up.to_string());
                 s.push(CLOSE);

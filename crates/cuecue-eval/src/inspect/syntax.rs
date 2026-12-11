@@ -13,6 +13,7 @@ use crate::num::{Num, parse_literal};
 use crate::runtime::Runtime;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 
+mod arcs;
 mod drop;
 
 /// A CUE expression, as written or as [`Runtime::def_syntax`] merges it.
@@ -357,6 +358,9 @@ struct Merge {
     fields: Vec<MergedField>,
     ellipsis: bool,
     structs: usize,
+    /// The field labels of each merged literal that has fields, for their order (Go's
+    /// `extractFeatures(e.structs)`).
+    fronts: Vec<Vec<Label>>,
     /// `let` declarations of the merged literals, in order.
     lets: Vec<(LetId, EnvId)>,
     /// Declaration attributes of the merged literals with their doc comments, in order.
@@ -364,58 +368,6 @@ struct Merge {
     /// The declarations of files too complex to merge, spliced in rather than embedded, as
     /// files share the package scope (Go's `conjuncts.decls`).
     decls: Vec<Decl>,
-    /// The field labels of each merged literal, in declaration order (Go's
-    /// `extractFeatures(e.structs)`), which order the merged fields.
-    fronts: Vec<Vec<Label>>,
-}
-
-/// Go's `export.sortArcs`: a topological sort of the labels of `fronts` (a variant of Kahn's
-/// algorithm). Labels with a higher number sort first.
-fn sort_arcs(fronts: &[Vec<Label>]) -> HashMap<Label, i64> {
-    let mut counts: HashMap<Label, i64> = HashMap::new();
-    for a in fronts {
-        if a.len() > 1 {
-            for &f in &a[1..] {
-                *counts.entry(f).or_default() += 1;
-            }
-        }
-    }
-    // The heads of the lists (Go reslices them).
-    let mut heads = vec![0; fronts.len()];
-    let mut index = -1;
-    'outer: loop {
-        for (a, h) in fronts.iter().zip(&mut heads) {
-            if let Some(&f) = a.get(*h) {
-                let n = counts.get(&f).copied().unwrap_or(0);
-                if n > 0 {
-                    continue;
-                }
-                // Advance the list and decrease the dependency.
-                *h += 1;
-                if a.len() - *h > 1
-                    && let Some(c) = counts.get_mut(&a[*h])
-                    && *c > 0
-                {
-                    *c -= 1;
-                }
-                if n == 0 {
-                    // May be the head of other lists as well.
-                    counts.insert(f, index);
-                    index -= 1;
-                }
-                continue 'outer;
-            }
-        }
-        // A cycle: fire at will to make progress.
-        for (a, &h) in fronts.iter().zip(&heads) {
-            if let Some(&f) = a.get(h) {
-                counts.insert(f, 0);
-                continue 'outer;
-            }
-        }
-        break;
-    }
-    counts
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -727,6 +679,8 @@ impl Runtime {
     /// [`Runtime::def_syntax`] for a target language version: `postfix_aliases` from
     /// v0.18.0 on, else aliases print as `X=` (Go's `Profile.TargetLanguageVersion`).
     pub fn def_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
+        // Go's `Profile.Def` evaluates in an `OpContext` of its own.
+        self.eng.new_op_context();
         self.def_syntax_links(v, postfix_aliases).0
     }
 
@@ -778,12 +732,16 @@ impl Runtime {
         inline_imports: bool,
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
+        // Go's `Profile.Def` evaluates in an `OpContext` of its own.
+        self.eng.new_op_context();
         let root = self.export_root(v);
         let pivot = self.eng.store.v(root).parent.is_some();
         let closed = self.rec_closed(root);
         let mut lets = Vec::new();
         let (body, links) = if pivot || inline_imports {
             let dummy = self.eng.store.new_vertex(Label::index(0), None);
+            // Go's exporter frames have no node: nothing evaluated there counts.
+            self.eng.stat_detached(dummy);
             let cs = self.eng.store.v(root).conjuncts.clone();
             let mut s = Syn {
                 rt: self,
@@ -969,6 +927,8 @@ impl Syn<'_> {
             (None, None, Some(e)) => e,
             (None, None, None) => {
                 let e = self.rt.eng.store.new_vertex(Label::index(0), None);
+                // Go's exporter frames have no node: nothing evaluated there counts.
+                self.rt.eng.stat_detached(e);
                 self.links.empty = Some(e);
                 e
             }
@@ -1035,12 +995,20 @@ impl Syn<'_> {
             // Go's `markUsedFeatures` also counts the names references are written with.
             let prog = &self.rt.eng.prog;
             // A label reference has no feature (Go's `walk` skips `LabelReference`), nor
-            // does a pattern's field alias (a `DynamicReference` in Go).
+            // does a pattern's or dynamic field's field alias (a `DynamicReference` in Go);
+            // a value alias `f: X=v` has (a `ValueReference`).
             used.extend(
                 prog.ref_names
                     .iter()
                     .filter(|(e, _)| {
-                        !matches!(prog.ir(**e), Ir::LabelRef { .. } | Ir::ValueRef { .. })
+                        !matches!(
+                            prog.ir(**e),
+                            Ir::LabelRef { .. }
+                                | Ir::ValueRef {
+                                    field_alias: true,
+                                    ..
+                                }
+                        )
                     })
                     .map(|(_, n)| n.to_string()),
             );
@@ -1389,6 +1357,8 @@ impl Syn<'_> {
             let tx = self.rt.eng.store.vm(t);
             tx.arc_type = ArcType::Member;
             tx.conjuncts = std::mem::take(&mut m.values);
+            // Go's `e.values.Finalize`.
+            self.rt.eng.finalize(t);
             let mut e = self.value_syntax(t);
             if let Expr::Num(n) = &e
                 && let Some((_, text)) = texts
@@ -1434,10 +1404,11 @@ impl Syn<'_> {
             self.rt.eng.expand(s);
         }
         let src = src.map(|s| self.rt.eng.store.deref(s));
-        // Go's `sortArcs(extractFeatures(e.structs))`: fields of no literal go last.
-        let order = sort_arcs(&m.fronts);
+        // Go's `sortArcs(extractFeatures(e.structs))`, the highest rank first: fields of no
+        // literal go last.
+        let rank = arcs::sort_arcs(m.fronts.iter().map(Vec::as_slice).collect());
         m.fields
-            .sort_by_key(|f| std::cmp::Reverse(order.get(&f.0).copied().unwrap_or(i64::MIN)));
+            .sort_by_key(|f| std::cmp::Reverse(rank.get(&f.0).copied().unwrap_or(i64::MIN)));
         for (label, arc, exprs) in m.fields {
             let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
             // Go's `mergeValues`: a field of the exported vertex takes the evaluated arc's
@@ -1572,6 +1543,15 @@ impl Syn<'_> {
                     return;
                 }
                 m.structs += 1;
+                let labels: Vec<Label> = (lit.decls.iter())
+                    .filter_map(|d| match d {
+                        IrDecl::Field { label, .. } => Some(*label),
+                        _ => None,
+                    })
+                    .collect();
+                if !labels.is_empty() {
+                    m.fronts.push(labels);
+                }
                 let prog = &self.rt.eng.prog;
                 for (i, (_, n, b)) in prog.struct_attrs(sid).iter().enumerate() {
                     if shown(n)
@@ -1593,15 +1573,6 @@ impl Syn<'_> {
                     if !m.lets.iter().any(|l| l.0 == id) {
                         m.lets.push((id, f));
                     }
-                }
-                let labels: Vec<Label> = (lit.decls.iter())
-                    .filter_map(|d| match d {
-                        IrDecl::Field { label, .. } => Some(*label),
-                        _ => None,
-                    })
-                    .collect();
-                if !labels.is_empty() {
-                    m.fronts.push(labels);
                 }
                 for d in lit.decls {
                     match d {
@@ -1779,7 +1750,8 @@ impl Syn<'_> {
                         .into_iter()
                         .map(|a| match rt.literal(a) {
                             Some(l) => lit_expr(l),
-                            None => rt.def_syntax(a),
+                            // Within the same `OpContext` as the definition around it.
+                            None => rt.def_syntax_links(a, true).0,
                         })
                         .collect();
                     Expr::Call(Box::new(Expr::Builtin(name)), args)

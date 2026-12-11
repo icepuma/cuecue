@@ -142,7 +142,7 @@ impl Renamer {
 }
 
 /// Whether package `pkg1` is `pkg2` or below it.
-fn pkg_is_underneath(pkg1: &str, pkg2: &str) -> bool {
+pub(crate) fn pkg_is_underneath(pkg1: &str, pkg2: &str) -> bool {
     pkg1.strip_prefix(pkg2)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
