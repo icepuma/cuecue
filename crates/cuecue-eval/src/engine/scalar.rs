@@ -114,12 +114,25 @@ impl Engine {
                 k.name()
             );
             let mut ps = self.store.v(v).pos.clone();
+            // The kind expression is the struct or list literal (Go's `Pos(n.kindExpr)`).
+            if let Some(e) = self.kind_literal(v) {
+                ps.push(self.prog.pos(e));
+            }
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             return false;
         }
         self.store.vm(v).kind = new;
         true
+    }
+
+    /// The struct or list literal that set the kind of `v`, when it describes `v`.
+    fn kind_literal(&self, v: VertexId) -> Option<ExprId> {
+        let vx = self.store.v(v);
+        if vx.scalar.is_some() || !vx.constraints().is_empty() || !(vx.is_list || vx.is_struct) {
+            return None;
+        }
+        vx.extra.as_ref().and_then(|e| e.literal)
     }
 
     /// Kind restriction from a struct or list literal.
