@@ -6,8 +6,9 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 mod memory;
 
@@ -92,6 +93,8 @@ pub type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 pub struct Server {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
+    /// Requests being handled.
+    busy: Arc<AtomicUsize>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -113,6 +116,8 @@ impl Server {
         let addr = l.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let busy = Arc::new(AtomicUsize::new(0));
+        let in_flight = busy.clone();
         let thread = std::thread::spawn(move || {
             for conn in l.incoming() {
                 if stopped.load(Ordering::SeqCst) {
@@ -120,14 +125,16 @@ impl Server {
                 }
                 let Ok(conn) = conn else { continue };
                 let h = handler.clone();
+                let busy = in_flight.clone();
                 std::thread::spawn(move || {
-                    let _ = handle_conn(conn, &*h);
+                    let _ = handle_conn(conn, &*h, &busy);
                 });
             }
         });
         Ok(Server {
             addr,
             stop,
+            busy,
             thread: Some(thread),
         })
     }
@@ -137,11 +144,19 @@ impl Server {
         self.addr
     }
 
-    /// Serves until the process ends.
-    pub fn serve_forever(mut self) {
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+    /// Go's `http.Server.Shutdown`: stops accepting connections, then waits up to `timeout`
+    /// for the requests in progress to finish; `false` if they did not.
+    pub fn shutdown(self, timeout: Duration) -> bool {
+        let busy = self.busy.clone();
+        drop(self);
+        let deadline = Instant::now() + timeout;
+        while busy.load(Ordering::SeqCst) > 0 {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
+        true
     }
 }
 
@@ -157,7 +172,11 @@ impl Drop for Server {
 }
 
 /// Serves HTTP/1.1 requests on one connection until the client closes it.
-fn handle_conn(conn: TcpStream, handler: &dyn Fn(&Request) -> Response) -> io::Result<()> {
+fn handle_conn(
+    conn: TcpStream,
+    handler: &dyn Fn(&Request) -> Response,
+    busy: &AtomicUsize,
+) -> io::Result<()> {
     let mut reader = BufReader::new(conn.try_clone()?);
     let mut writer = conn;
     loop {
@@ -214,27 +233,34 @@ fn handle_conn(conn: TcpStream, handler: &dyn Fn(&Request) -> Response) -> io::R
             headers,
             body,
         };
-        let resp = handler(&req);
-        let mut out = format!(
-            "HTTP/1.1 {} {}\r\n",
-            resp.status,
-            crate::status_text(resp.status)
-        );
-        let mut has_len = false;
-        for (k, v) in &resp.headers {
-            has_len |= k.eq_ignore_ascii_case("Content-Length");
-            let _ = write!(out, "{k}: {v}\r\n");
-        }
-        if !has_len {
-            let _ = write!(out, "Content-Length: {}\r\n", resp.body.len());
-        }
-        out.push_str("\r\n");
-        writer.write_all(out.as_bytes())?;
-        if req.method != "HEAD" {
-            writer.write_all(&resp.body)?;
-        }
-        writer.flush()?;
+        busy.fetch_add(1, Ordering::SeqCst);
+        let res = respond(&mut writer, &req, &handler(&req));
+        busy.fetch_sub(1, Ordering::SeqCst);
+        res?;
     }
+}
+
+/// Writes `resp` to the request's connection.
+fn respond(writer: &mut impl Write, req: &Request, resp: &Response) -> io::Result<()> {
+    let mut out = format!(
+        "HTTP/1.1 {} {}\r\n",
+        resp.status,
+        crate::status_text(resp.status)
+    );
+    let mut has_len = false;
+    for (k, v) in &resp.headers {
+        has_len |= k.eq_ignore_ascii_case("Content-Length");
+        let _ = write!(out, "{k}: {v}\r\n");
+    }
+    if !has_len {
+        let _ = write!(out, "Content-Length: {}\r\n", resp.body.len());
+    }
+    out.push_str("\r\n");
+    writer.write_all(out.as_bytes())?;
+    if req.method != "HEAD" {
+        writer.write_all(&resp.body)?;
+    }
+    writer.flush()
 }
 
 /// A `Transfer-Encoding: chunked` request body (the client sends a body-less POST that way).

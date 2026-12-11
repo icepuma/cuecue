@@ -16,6 +16,7 @@ doc = false
 
 [dependencies]
 clap = { workspace = true }
+ctrlc = { workspace = true }
 cuecue = { path = "../cuecue" }
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-format = { path = "../cuecue-format" }
