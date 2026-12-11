@@ -267,6 +267,7 @@ impl Runtime {
                 &empty,
             );
             c.legacy_embed = self.legacy_embed;
+            c.anon_file_scope = true;
             let exprs = c.compile_files(&files);
             (exprs, c.errors)
         };
