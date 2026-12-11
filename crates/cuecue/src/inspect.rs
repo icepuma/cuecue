@@ -741,7 +741,7 @@ mod syntax_tests {
         let Expr::And(xs) = &def else {
             panic!("not a conjunction")
         };
-        assert!(matches!(&xs[0], Expr::Ident(i) if i == "#Def"));
+        assert!(matches!(&xs[0], Expr::Ref(i, _) if i == "#Def"));
         assert!(
             matches!(&xs[1], Expr::Struct(d) if matches!(d.as_slice(), [cuecue_eval::Decl::Embed(Expr::Num(_))]))
         );

@@ -159,6 +159,9 @@ pub struct DefOutput {
     links: Vec<(u32, Option<(u32, bool)>)>,
 }
 
+/// [`DefOutput::tree`]: the tree, its root, and each linked identifier with its target.
+pub type LinkedTree<'a> = (Tree<'a>, NodeId, Vec<(NodeId, NodeId)>);
+
 impl DefOutput {
     /// The [`DefOutput::tree`] link target of a predeclared identifier (Go's
     /// `ast.NewPredeclared`).
@@ -177,7 +180,7 @@ impl DefOutput {
     ///
     /// # Errors
     /// [`FormatError::Syntax`] if the text does not parse (a bug).
-    pub fn tree(&self) -> Result<(Tree<'_>, NodeId, Vec<(NodeId, NodeId)>), FormatError> {
+    pub fn tree(&self) -> Result<LinkedTree<'_>, FormatError> {
         let (mut tree, root) = self.raw.tree(self.version.as_deref())?;
         let mut idents = std::collections::HashMap::new();
         let mut fields = std::collections::HashMap::new();
@@ -1252,16 +1255,15 @@ impl Printer<'_> {
                 let n = self.import(path, Some(alias));
                 self.out.push_str(&n);
             }
-            Expr::Builtin(name) => match name.rsplit_once('.') {
-                Some((path, f)) => {
+            Expr::Builtin(name) => {
+                if let Some((path, f)) = name.rsplit_once('.') {
                     let n = self.import(path, None);
                     let _ = write!(self.out, "{n}.{f}");
-                }
-                None => {
+                } else {
                     self.mark(Mark::Predeclared);
                     self.out.push_str(name);
                 }
-            },
+            }
             Expr::Selector(x, sel) => {
                 self.expr(x, depth, 8);
                 self.out.push('.');
