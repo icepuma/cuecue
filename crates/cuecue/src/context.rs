@@ -590,6 +590,29 @@ impl Context {
         Ok(Value(self.rt.root(id)))
     }
 
+    /// Compiles CUE `text` that holds no references (generated data, such as the results
+    /// of workflow tasks) without source positions, as Go's `convert.FromGoValue` values
+    /// have none. Hidden labels in it are scoped to package `scope`.
+    pub(crate) fn compile_data(&mut self, scope: &str, text: &str) -> Result<Value, Error> {
+        let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(u32::MAX));
+        if let Some(d) = parsed.diagnostics.first() {
+            return Err(Error::msg(d.message.clone()));
+        }
+        self.anon += 1;
+        let key = format!("data:{}", self.anon);
+        let id = self.rt.declare_package(&key);
+        let srcs = [SourceFile {
+            file: u32::MAX,
+            ast: &parsed.ast,
+            src: text,
+        }];
+        let errs = self.rt.compile_package(id, scope, &srcs, &|_| None);
+        if !errs.is_empty() {
+            return Err(self.compile_errors(&errs));
+        }
+        Ok(Value(self.rt.root(id)))
+    }
+
     /// Compiles CUE expression `expr` in the scope of `scope`: identifiers refer to its
     /// fields, unresolved names such as `strings` to standard library packages (like
     /// `cue eval -e`). Positions in it show as `--expression`.
@@ -670,6 +693,13 @@ impl Context {
         v.into_iter()
             .next()
             .ok_or_else(|| Error::msg("no instance"))
+    }
+
+    /// The regular field `name` of `v` (Go's `LookupPath(MakePath(Str(name)))`), if it
+    /// exists.
+    pub fn lookup_field(&mut self, v: Value, name: &str) -> Option<Value> {
+        let l = self.rt.string_label(name);
+        self.rt.lookup_label(v.0, l).map(Value)
     }
 
     /// Looks up a field path such as `a.b.#c`.
@@ -858,11 +888,20 @@ impl Context {
 
     /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
     /// name and offset.
-    fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
+    pub(crate) fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
         let mut v: Vec<(String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
-                let f = self.files.get(p.file as usize)?;
+                let Some(f) = self.files.get(p.file as usize) else {
+                    // Go names the file of a builtin package by its import path.
+                    let (path, src) = self.rt.builtin_source(p.file)?;
+                    let lc = SourceMap::new(src).line_col(p.offset);
+                    return Some((
+                        path.to_owned(),
+                        p.offset,
+                        format!("{path}:{}:{}", lc.line, lc.col),
+                    ));
+                };
                 let off = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
                     0 => f.remap.first().map_or(p.offset, |&(_, s)| s),
                     i => {
