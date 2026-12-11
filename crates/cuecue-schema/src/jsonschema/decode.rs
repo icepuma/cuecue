@@ -271,7 +271,10 @@ impl Decoder<'_, '_, '_> {
     pub(crate) fn errf(&mut self, n: Option<V>, msg: String) -> NodeId {
         let diag = self.doc.diag(n, msg);
         self.errs.push(diag);
-        self.o.push(Node::BadExpr { from: Pos::NONE })
+        self.o.push(Node::BadExpr {
+            from: Pos::NONE,
+            to: Pos::NONE,
+        })
     }
 
     fn decode(&mut self, v: V) -> Option<NodeId> {
