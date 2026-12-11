@@ -322,6 +322,9 @@ pub(crate) struct Program {
     pub(crate) lets: Vec<ExprId>,
     /// Doc comments and attributes of fields, by the field's value expression.
     pub(crate) meta: crate::hash::FxMap<ExprId, FieldMeta>,
+    /// Label positions of fields, by the field's value expression, and of selectors
+    /// (`x.sel`), by the selected expression `x` (Go reports errors there).
+    pub(crate) label_pos: crate::hash::FxMap<ExprId, Pos>,
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,
@@ -401,6 +404,15 @@ impl Program {
 
     pub(crate) fn pos(&self, id: ExprId) -> Pos {
         self.exprs[id.0 as usize].pos
+    }
+
+    /// The position of the label declaring field value `value`, or of the selector applied
+    /// to `x` (see `label_pos`); else the expression's own position.
+    pub(crate) fn label_pos(&self, id: ExprId) -> Pos {
+        self.label_pos
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| self.pos(id))
     }
 
     pub(crate) fn strukt(&self, id: StructId) -> &StructLit {

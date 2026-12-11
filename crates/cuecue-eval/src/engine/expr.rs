@@ -465,12 +465,25 @@ impl Engine {
                             .at(pos),
                         );
                     }
+                    // Go: at the interpolation, then where the value is declared.
+                    let w = match v {
+                        Value::Vertex(w) => Some(w),
+                        _ => self.resolve(x, env).ok().flatten(),
+                    };
+                    let decl = match w {
+                        Some(w) => {
+                            let w = self.store.deref(w);
+                            self.store.v(w).pos.clone()
+                        }
+                        None => vec![pos],
+                    };
                     return Value::bottom(
                         Bottom::incomplete(format!(
                             "invalid interpolation: non-concrete value {s} (type {})",
                             k.name()
                         ))
-                        .at(pos),
+                        .at(self.prog.pos(e))
+                        .at_all(&decl),
                     );
                 }
             }

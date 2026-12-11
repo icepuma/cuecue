@@ -53,7 +53,26 @@ impl Engine {
             Ir::SelfRef => Ok(Some(self.store.env(env).vertex)),
             Ir::Selector { x, label } => {
                 let w = self.resolve_vertex(x, env)?;
-                self.lookup(w, label, pos, false).map(Some)
+                self.expand(w);
+                let wd = self.store.deref(w);
+                let k = self.kind_of(&Value::Vertex(wd));
+                let wx = self.store.v(wd);
+                if wx.err.is_none()
+                    && wx.status != Status::Expanding
+                    && !k.is_bottom()
+                    && !k.overlaps(crate::kind::Kind::STRUCT.join(crate::kind::Kind::LIST))
+                {
+                    return Err(Bottom::eval(format!(
+                        "invalid operand {} (found {}, want list or struct)",
+                        self.fmt_expr(x),
+                        k.name()
+                    ))
+                    .at(self.prog.pos(x))
+                    .arc());
+                }
+                // Go reports selector errors at the selector (`b` of `x.b`).
+                self.lookup(w, label, self.prog.label_pos(x), false)
+                    .map(Some)
             }
             Ir::Index { x, index } => {
                 let w = self.resolve_vertex(x, env)?;
@@ -205,6 +224,13 @@ impl Engine {
                 }
                 let n = label.selector(&self.int);
                 let msg = format!("undefined field: {n}");
+                // Go adds where the selected value was declared.
+                let decls: Vec<Pos> = (self.store.v(p).conjuncts.iter())
+                    .filter_map(|c| match c.expr {
+                        crate::store::ConjExpr::Expr(e) => self.prog.label_pos.get(&e).copied(),
+                        crate::store::ConjExpr::Value(_) => None,
+                    })
+                    .collect();
                 // A closed struct can never get the field: a hard error (Go reportFieldError).
                 let closed = label.is_regular()
                     && !self.store.v(p).allowed().is_empty()
@@ -214,7 +240,7 @@ impl Engine {
                 } else {
                     Bottom::incomplete(msg)
                 };
-                Err(b.at(pos).arc())
+                Err(b.at(pos).at_all(&decls).primary().arc())
             }
         }
     }

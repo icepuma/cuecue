@@ -297,7 +297,13 @@ impl Engine {
                 continue;
             }
             if !self.allows(v, label) {
-                let pos = self.conjunct_positions(a);
+                // Go reports the field's label.
+                let pos: Vec<_> = (self.store.v(a).conjuncts.iter())
+                    .filter_map(|c| match c.expr {
+                        crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
+                        crate::store::ConjExpr::Value(_) => None,
+                    })
+                    .collect();
                 let b = Bottom::eval("field not allowed").at_all(&pos).arc();
                 let ax = self.store.vm(a);
                 ax.err = Some(b);

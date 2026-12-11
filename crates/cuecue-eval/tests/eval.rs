@@ -423,3 +423,52 @@ fn arg_prechecks() {
     fails("x: string | \"n\"\na: len(x)", "");
     fails("x: {a!: string}\nb: x.a", "required field missing: a");
 }
+
+#[test]
+fn sibling_disjunctions_drop_defaults_none_of_which_survive() {
+    ok(
+        "#D: {\n\t_in: string\n\tr: string | *null\n\tr: string | *_in\n}\nout: #D & {_in: \"p\"}",
+        r#"{"out":{"r":"p"}}"#,
+    );
+    ok(
+        "c: *\"a\" | \"b\" | \"c\"\nc: \"b\" | *\"c\" | \"d\"",
+        r#"{"c":"c"}"#,
+    );
+}
+
+#[test]
+fn calling_a_value_that_may_become_a_function_is_incomplete() {
+    ok(
+        "#X: {\n\t_f: _\n\ta: string\n\tb: _f(a)\n}\nx: #X & {_f: len, a: \"foo\"}",
+        r#"{"x":{"a":"foo","b":3}}"#,
+    );
+    fails("f: 1\nb: f(2)", "cannot call non-function 1");
+}
+
+#[test]
+fn comprehension_beside_embedded_disjunction_sees_the_term() {
+    ok(
+        "type: _\n{type: \"foo\"} | *{type: \"bar\"}\nif type == \"bar\" {\n\tbar: true\n}",
+        r#"{"type":"bar","bar":true}"#,
+    );
+}
+
+#[test]
+fn embedded_own_field_sees_later_conjuncts() {
+    ok(
+        "t: {#a: _, _}\nt: {#a, #a: _}\nt: {_, #a: \"s\"}",
+        r#"{"t":"s"}"#,
+    );
+    ok(
+        "t: {#a: _, _}\nt: {[#a][0], #a: _}\nt: {#a: \"s\", _}",
+        r#"{"t":"s"}"#,
+    );
+}
+
+#[test]
+fn fields_declared_by_sibling_disjunction_terms_are_allowed() {
+    ok(
+        "#Out: {\n\t{a: int} | {b: int}\n\t*{n: null} | {m: null}\n}\n#o: #Out & {a: 1}\no: #o",
+        r#"{"o":{"a":1,"n":null}}"#,
+    );
+}

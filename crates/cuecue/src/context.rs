@@ -157,8 +157,19 @@ impl Context {
         if inst.data.is_empty() {
             return Ok(root);
         }
-        let mut vs = vec![root];
-        vs.extend(self.data(inst, opts)?);
+        // Go unifies the files sorted by name (`normalizeFiles`, as the loader sorts them):
+        // the CUE files go where the first of them sorts among the data files (conflicts name
+        // the later value first).
+        let key = |p: &str| (p.matches('/').count(), p.to_owned());
+        let mut vs = self.data(inst, opts)?;
+        let at = match inst.files.first() {
+            Some(f) if vs.len() == inst.data.len() => {
+                let k = key(&f.path);
+                inst.data.iter().filter(|d| key(&d.path) < k).count()
+            }
+            _ => 0,
+        };
+        vs.insert(at, root);
         Ok(self.unify(&vs))
     }
 
@@ -576,7 +587,7 @@ impl Context {
         out.push(Diagnostic {
             path: path.to_owned(),
             msg: b.msg.clone(),
-            positions: self.positions(&b.pos),
+            positions: self.positions_from(&b.pos, b.primary),
             incomplete: b.is_incomplete(),
         });
         for c in &b.children {
@@ -585,7 +596,13 @@ impl Context {
     }
 
     fn positions(&self, ps: &[Pos]) -> Vec<String> {
-        let mut v: Vec<(usize, u32, String)> = ps
+        self.positions_from(ps, false)
+    }
+
+    /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
+    /// name and offset.
+    fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
+        let mut v: Vec<(String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
                 let f = self.files.get(p.file as usize)?;
@@ -597,16 +614,23 @@ impl Context {
                     }
                 };
                 let lc = f.map.line_col(off);
+                // Go's token.Pos.Compare: by file name, then offset.
                 Some((
-                    p.file as usize,
+                    f.display.clone(),
                     p.offset,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
             })
             .collect();
-        v.sort();
-        v.dedup_by(|a, b| a.2 == b.2);
-        v.into_iter().map(|x| x.2).collect()
+        let from = usize::from(primary && !v.is_empty());
+        v[from..].sort();
+        let mut out: Vec<String> = Vec::with_capacity(v.len());
+        for (_, _, s) in v {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+        out
     }
 
     /// The import path a package key was imported as (`mod.test/a/pkg` for `/a/pkg:pkg`);
@@ -740,6 +764,7 @@ fn split_path(l: &str) -> Vec<&str> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     #[test]
     fn label_paths() {
@@ -747,5 +772,49 @@ mod tests {
             super::split_path(r#"a: "x\(b: 1)y": c:"#),
             ["a", r#" "x\(b: 1)y""#, " c"]
         );
+    }
+
+    fn export_err(src: &str) -> Vec<(String, Vec<String>)> {
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let e = ctx.export_json(v).unwrap_err();
+        e.diagnostics
+            .into_iter()
+            .map(|d| (d.msg, d.positions))
+            .collect()
+    }
+
+    #[test]
+    fn error_positions() {
+        // Sorted by file and offset, unless the error has a primary position.
+        let e = export_err("a: int\nb: \"x\\(a)\"\n");
+        let (msg, pos) = &e[1];
+        assert!(msg.contains("invalid interpolation"), "{msg}");
+        assert_eq!(pos.len(), 2);
+        assert!(
+            pos[0].ends_with("1:4") && pos[1].ends_with("2:4"),
+            "{pos:?}"
+        );
+        // A selector error: the selector first, then the selected struct.
+        let e = export_err("x: {a: 1}\ny: x.b\n");
+        let (msg, pos) = &e[0];
+        assert!(msg.contains("undefined field: b"), "{msg}");
+        assert!(
+            pos[0].ends_with("2:6") && pos[1].ends_with("1:1"),
+            "{pos:?}"
+        );
+    }
+
+    #[test]
+    fn printing_recursive_optional_field_terminates() {
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "Foo: {foo?: Foo, bar: string}\n")
+            .unwrap();
+        let opts = crate::PrintOptions {
+            optional: true,
+            ..crate::PrintOptions::default()
+        };
+        assert!(ctx.print(v, &opts).contains("foo?:"));
     }
 }

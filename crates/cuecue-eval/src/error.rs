@@ -33,6 +33,9 @@ pub struct Bottom {
     pub path: Option<Vec<Label>>,
     /// Errors folded into this one (e.g. every failed disjunct).
     pub children: Vec<Arc<Bottom>>,
+    /// The first position is where the error is (Go's `Position()`), reported before the
+    /// others; otherwise all positions are reported sorted.
+    pub primary: bool,
 }
 
 impl Bottom {
@@ -43,6 +46,7 @@ impl Bottom {
             pos: Vec::new(),
             path: None,
             children: Vec::new(),
+            primary: false,
         }
     }
 
@@ -59,6 +63,13 @@ impl Bottom {
         if !p.is_none() && !self.pos.contains(&p) {
             self.pos.push(p);
         }
+        self
+    }
+
+    /// Marks the first position as the primary one.
+    #[must_use]
+    pub fn primary(mut self) -> Bottom {
+        self.primary = true;
         self
     }
 

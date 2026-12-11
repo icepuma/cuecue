@@ -68,13 +68,22 @@ impl Engine {
         self.disj_siblings.truncate(mark);
         // A disjunction nested in a chosen term whose defaults were all eliminated has no
         // defaults (Go's `crossProduct`: `_ | *((_ | *"x") & "y")` is `*"y" | _`).
-        // ponytail: Go also drops a sibling disjunction's defaults when none survives its step
-        // of the cross product; that needs evaluating each prefix of the product on its own.
-        let drop = !base.is_empty() && !sibling && !raw.iter().any(|r| r.1 == DefaultMode::Is);
+        // With sibling disjunctions (`r: string | *null, r: string | *"x"`), Go's cross
+        // product drops the defaults of a side none of whose defaults survives (`*null`).
+        // ponytail: pairs this disjunction with the product of the later ones (A × (B × C)),
+        // not Go's left fold ((A × B) × C).
+        let pair = ctx.disjunctions.len() > 1;
+        let none_is = |k: usize| {
+            !raw.iter()
+                .any(|r| (if k == 1 { r.1 } else { r.2 }) == DefaultMode::Is)
+        };
+        let drop = (!base.is_empty() && !sibling || pair) && none_is(1);
+        let drop_sub = pair && none_is(2);
         let mut results: Vec<Disjunct> = Vec::with_capacity(raw.len());
         let mut non_maybe = false;
         for (value, outer, sub) in raw {
             let outer = if drop { DefaultMode::Maybe } else { outer };
+            let sub = if drop_sub { DefaultMode::Maybe } else { sub };
             let mode = outer.unify(sub);
             non_maybe |= mode != DefaultMode::Maybe;
             self.push_disjunct(&mut results, value, mode);

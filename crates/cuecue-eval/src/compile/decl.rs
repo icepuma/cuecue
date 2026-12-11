@@ -262,6 +262,7 @@ impl Compiler<'_> {
                     self.path.push(label.selector(self.int));
                     let value = self.field_value(f);
                     self.path.pop();
+                    self.prog.label_pos.insert(value, pos);
                     return Some(Decl::Field { label, arc, value });
                 }
                 // Interpolated string label.
