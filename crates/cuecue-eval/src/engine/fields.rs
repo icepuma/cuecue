@@ -280,48 +280,45 @@ impl Engine {
         env: EnvId,
         close: CloseCtx,
     ) {
-        let Some(Decl::Dynamic {
-            key,
-            arc,
-            value,
-            pos,
-        }) = self.prog.strukt(sid).decls.get(idx).cloned()
+        let Some(Decl::Dynamic { key, arc, value }) = self.prog.strukt(sid).decls.get(idx).cloned()
         else {
             return;
         };
-        let kv = self.eval_expr(key, env);
-        let kv = self.concrete(&kv);
+        let raw = self.eval_expr(key, env);
+        let kv = self.concrete(&raw);
+        // Go's dynamic field task (tasks.go): errors at the key.
+        let kpos = self.prog.pos(key);
+        let pending = Pending::Dynamic {
+            sid,
+            idx,
+            env,
+            close,
+        };
         let label = match kv {
             Value::Str(s) => Label::string(&mut self.int, &s),
             Value::Bottom(b) => {
-                let p = Pending::Dynamic {
-                    sid,
-                    idx,
-                    env,
-                    close,
-                };
-                self.defer(ctx, p, b);
+                let mut w = (*b).clone();
+                w.msg = format!("invalid dynamic field key: {}", b.msg);
+                w.pos = vec![kpos];
+                self.defer(ctx, pending, w.at_all(&b.pos).primary().arc());
                 return;
             }
             other => {
                 if !self.is_concrete_deep(&other) {
                     let s = self.fmt_value(&other);
                     let b = Bottom::incomplete(format!(
-                        "invalid non-ground value {s} (must be concrete string)"
+                        "key value of dynamic field must be concrete, found {s}"
                     ))
-                    .at(pos);
-                    let p = Pending::Dynamic {
-                        sid,
-                        idx,
-                        env,
-                        close,
-                    };
-                    self.defer(ctx, p, b.arc());
+                    .at(kpos);
+                    self.defer(ctx, pending, b.arc());
                     return;
                 }
-                let k = self.kind_of(&other).name();
-                let b = Bottom::eval(format!("invalid label type {k}")).at(pos);
-                self.add_err(ctx.v, b.arc());
+                // Go's ctx.Label(field.Key, v); integer labels are not supported yet.
+                let b = match self.index_label(key, &raw, env, self.prog.pos(value)) {
+                    Ok(_) => Bottom::eval("integer fields not supported").at(kpos).arc(),
+                    Err(b) => b,
+                };
+                self.add_err(ctx.v, b);
                 return;
             }
         };

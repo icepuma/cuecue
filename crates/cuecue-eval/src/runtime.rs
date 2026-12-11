@@ -298,6 +298,7 @@ impl Runtime {
                 prefix,
                 Err(vec![CompileError {
                     path: String::new(),
+                    prev: None,
                     msg: "not an expression".into(),
                     pos: Pos {
                         file,

@@ -36,9 +36,6 @@ pub struct Bottom {
     /// The first position is where the error is (Go's `Position()`), reported before the
     /// others; otherwise all positions are reported sorted.
     pub primary: bool,
-    /// The children are reported sorted by position and path (Go's `errors.Sanitize`, which
-    /// needs file names to order positions).
-    pub sorted_children: bool,
 }
 
 impl Bottom {
@@ -50,7 +47,6 @@ impl Bottom {
             path: None,
             children: Vec::new(),
             primary: false,
-            sorted_children: false,
         }
     }
 
@@ -60,11 +56,6 @@ impl Bottom {
 
     pub fn incomplete(msg: impl Into<String>) -> Bottom {
         Bottom::new(ErrCode::Incomplete, msg)
-    }
-
-    /// Go's `Error.Position()`: the primary position, if any.
-    pub fn position(&self) -> Option<Pos> {
-        self.pos.first().copied().filter(|_| self.primary)
     }
 
     #[must_use]

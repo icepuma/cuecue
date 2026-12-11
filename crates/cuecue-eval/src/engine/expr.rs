@@ -4,11 +4,15 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::Bottom;
-use crate::ir::{ArcType, ExprId, Ir, Pos, UnOp};
+use crate::ir::{ArcType, ExprId, Ir, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, Disjunct, EnvId, Status, VertexId};
 use crate::value::Value;
+
+/// The error of a vertex read while it is evaluated and has no value yet; a reference
+/// reports it as a cycle with the field it names.
+const IN_PROGRESS: &str = "cycle in evaluation";
 
 impl Engine {
     /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
@@ -69,15 +73,35 @@ impl Engine {
             | Ir::ValueRef { .. }
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
-                Ok(Some(w)) => self.value_of(w),
+                Ok(Some(w)) => match self.value_of(w) {
+                    // Go's `lookup`: a field still being evaluated, without a value yet,
+                    // is a cycle with the field referred to.
+                    Value::Bottom(b)
+                        if b.code == crate::error::ErrCode::Cycle && b.msg == IN_PROGRESS =>
+                    {
+                        Value::bottom(Bottom::new(
+                            crate::error::ErrCode::Cycle,
+                            format!("cycle with field: {}", self.fmt_expr(e)),
+                        ))
+                    }
+                    v => v,
+                },
                 Ok(None) => Value::Top,
                 Err(b) => Value::Bottom(b),
             },
             Ir::Interpolation { .. } => self.interpolate(e, env),
             Ir::Unary { op, x } => {
                 let (op, x) = (*op, *x);
+                let tok = match op {
+                    UnOp::Neg => "-",
+                    UnOp::Pos => "+",
+                    UnOp::Not => "!",
+                };
+                if let Some(b) = self.concrete_impossible(tok, x) {
+                    return b;
+                }
                 let xv = self.eval_expr(x, env);
-                self.unary(op, &xv)
+                self.unary(op, &xv, x, e)
             }
             Ir::Bound { op, x } => {
                 let (op, x) = (*op, *x);
@@ -96,7 +120,7 @@ impl Engine {
             }
             Ir::Binary { op, x, y } => {
                 let (op, x, y) = (*op, *x, *y);
-                self.binary(op, x, y, env)
+                self.binary(op, x, y, env, pos)
             }
             Ir::Call { func, args } => {
                 let (func, args) = (*func, args.clone());
@@ -104,7 +128,7 @@ impl Engine {
             }
             Ir::Slice { x, lo, hi } => {
                 let (x, lo, hi) = (*x, *lo, *hi);
-                self.slice(x, lo, hi, env)
+                self.slice(x, lo, hi, env, pos)
             }
         };
         match v {
@@ -198,10 +222,7 @@ impl Engine {
             {
                 return Value::Vertex(w);
             }
-            return Value::bottom(Bottom::new(
-                crate::error::ErrCode::Cycle,
-                "cycle in evaluation",
-            ));
+            return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
         }
         if let Some(e) = &x.err {
             return Value::Bottom(e.clone());
@@ -436,7 +457,8 @@ impl Engine {
         Value::Vertex(t)
     }
 
-    fn unary(&mut self, op: UnOp, x: &Value) -> Value {
+    /// `xe` is the operand expression and `e` the unary expression (Go's `x.X` and `x`).
+    fn unary(&mut self, op: UnOp, x: &Value, xe: ExprId, e: ExprId) -> Value {
         let c = self.concrete(x);
         match (op, &c) {
             (_, Value::Bottom(_)) => c,
@@ -444,18 +466,32 @@ impl Engine {
             (UnOp::Pos, Value::Num(..)) => c,
             (UnOp::Not, Value::Bool(b)) => Value::Bool(!b),
             _ => {
-                let s = self.fmt_value(&c);
                 let tok = match op {
                     UnOp::Neg => "-",
                     UnOp::Pos => "+",
                     UnOp::Not => "!",
                 };
-                if self.is_concrete_deep(&c) {
-                    Value::bottom(Bottom::eval(format!("invalid operation {tok}{s}")))
+                let k = self.kind_of(&c);
+                let want = if op == UnOp::Not {
+                    Kind::BOOL
                 } else {
-                    Value::bottom(Bottom::incomplete(format!(
-                        "operand {s} of '{tok}' not concrete (was {})",
-                        self.kind_of(&c).name()
+                    Kind::NUMBER
+                };
+                // Go's UnaryExpr.evaluate.
+                if k.overlaps(want) {
+                    let s = self.fmt_expr(xe);
+                    Value::bottom(
+                        Bottom::incomplete(format!(
+                            "operand {s} of '{tok}' not concrete (was {})",
+                            k.name()
+                        ))
+                        .at(self.prog.pos(xe)),
+                    )
+                } else {
+                    let s = self.fmt_expr(e);
+                    Value::bottom(Bottom::eval(format!(
+                        "invalid operation {s} ({tok} {})",
+                        k.name()
                     )))
                 }
             }
@@ -471,57 +507,85 @@ impl Engine {
         else {
             return Value::Top;
         };
-        // Go wraps every error of a part as "invalid interpolation", at the interpolation
-        // first, then the error's own positions.
-        let wrap = |b: Bottom, at: Pos| {
-            let mut w = Bottom::new(b.code, format!("invalid interpolation: {}", b.msg))
-                .at(at)
-                .at_all(&b.pos)
-                .primary();
-            w.children = b.children;
-            Value::bottom(w)
-        };
-        let at = self.prog.pos(e);
         let mut out: Vec<u8> = Vec::new();
+        // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine
+        // (the most severe wins).
+        let mut err: Option<Arc<Bottom>> = None;
         for (i, p) in parts.iter().enumerate() {
             out.extend_from_slice(p.as_bytes());
             let Some(&x) = exprs.get(i) else { break };
             let v = self.eval_expr(x, env);
-            match self.concrete(&v) {
-                Value::Str(s) => out.extend_from_slice(s.as_bytes()),
-                Value::Bytes(b) if bytes => out.extend_from_slice(&b),
-                Value::Bytes(b) => push_valid_utf8(&mut out, &b),
+            let b = match self.concrete(&v) {
+                Value::Str(s) => {
+                    out.extend_from_slice(s.as_bytes());
+                    continue;
+                }
+                Value::Bytes(b) if bytes => {
+                    out.extend_from_slice(&b);
+                    continue;
+                }
+                Value::Bytes(b) => {
+                    push_valid_utf8(&mut out, &b);
+                    continue;
+                }
                 // apd's String(): `2.00`, `1E+2`.
-                Value::Num(n) => out.extend_from_slice(n.to_json().as_bytes()),
-                Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
-                Value::Bottom(b) => return wrap((*b).clone(), at),
+                Value::Num(n) => {
+                    out.extend_from_slice(n.to_json().as_bytes());
+                    continue;
+                }
+                Value::Bool(b) => {
+                    out.extend_from_slice(if b { b"true" } else { b"false" });
+                    continue;
+                }
+                Value::Null => {
+                    out.extend_from_slice(b"null");
+                    continue;
+                }
+                Value::Bottom(b) => b,
                 other => {
                     let s = self.fmt_value(&other);
                     let pos = self.prog.pos(x);
                     let k = self.kind_of(&other);
-                    // Go's `ToString`: other kinds are a type error, the rest not concrete.
-                    let want = Kind::BOOL | Kind::STRING | Kind::BYTES | Kind::NUMBER;
-                    if !k.overlaps(want) {
-                        let msg =
-                            format!("cannot use {s} (type {}) as type {}", k.name(), want.name());
-                        return wrap(Bottom::eval(msg).at(pos), at);
+                    if self.is_concrete_deep(&other) {
+                        // Go's ToString: `cannot use %s (type %s) as type %s`.
+                        let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+                        Bottom::eval(format!(
+                            "cannot use {s} (type {}) as type {}",
+                            k.name(),
+                            want.name()
+                        ))
+                        .at(pos)
+                        .arc()
+                    } else {
+                        // Go: where the value is declared.
+                        let w = match v {
+                            Value::Vertex(w) => Some(w),
+                            _ => self.resolve(x, env).ok().flatten(),
+                        };
+                        let decl = match w {
+                            Some(w) => {
+                                let w = self.store.deref(w);
+                                self.store.v(w).pos.clone()
+                            }
+                            None => vec![pos],
+                        };
+                        Bottom::incomplete(format!("non-concrete value {s} (type {})", k.name()))
+                            .at_all(&decl)
+                            .arc()
                     }
-                    // Go: at the interpolation, then where the value is declared.
-                    let w = match v {
-                        Value::Vertex(w) => Some(w),
-                        _ => self.resolve(x, env).ok().flatten(),
-                    };
-                    let decl = match w {
-                        Some(w) => {
-                            let w = self.store.deref(w);
-                            self.store.v(w).pos.clone()
-                        }
-                        None => vec![pos],
-                    };
-                    let msg = format!("non-concrete value {s} (type {})", k.name());
-                    return wrap(Bottom::incomplete(msg).at_all(&decl), at);
                 }
-            }
+            };
+            err = Some(match err {
+                Some(a) => crate::error::combine(a, b),
+                None => b,
+            });
+        }
+        // Go wraps the error: `errors.Wrapf(err, Pos(x), "invalid interpolation")`.
+        if let Some(b) = err {
+            let mut w = (*b).clone();
+            w.msg = format!("invalid interpolation: {}", b.msg);
+            w.pos = vec![self.prog.pos(e)];
+            return Value::bottom(w.at_all(&b.pos).primary());
         }
         if bytes {
             Value::Bytes(Arc::from(out))

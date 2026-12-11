@@ -11,6 +11,7 @@ def_issue2252
 def_issue3484
 def_issue3646
 def_issue4350
+def_jsonschema
 def_jsonschema_from_cue
 def_openapi
 def_openapi_nodoc
@@ -42,6 +43,7 @@ eval_force
 eval_hidden
 eval_hiddenfail
 eval_import
+eval_import_bad
 eval_import_unused
 eval_issue1745
 eval_issue3376

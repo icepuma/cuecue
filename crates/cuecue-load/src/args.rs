@@ -7,7 +7,7 @@ use crate::error::LoadError;
 use crate::filetype::{FileKind, extension};
 use crate::form::Form;
 use crate::fs::FileSystem;
-use crate::instance::{Content, DataFile, Instance};
+use crate::instance::{Content, DataFile, Instance, Interpretation, SchemaTags};
 use crate::loader::{Loader, SkipReason, SkippedDir};
 use crate::package::{Built, Loc, Mode, Request, multiple_packages};
 use crate::path::{ImportPath, base, is_local, join, rel, resolve, within};
@@ -309,9 +309,22 @@ impl Loader<'_> {
                 scope = qualifier(q)?;
                 continue;
             }
+            if a.is_empty() {
+                // Go's `filetypes.ParseArgs`.
+                return Err(LoadError::new("empty file name"));
+            }
             let form = scope.form;
+            // `jsonschema:` and `openapi:` read JSON unless the file says otherwise
+            // (`encoding: *"json" | _`).
+            let schema_default = scope
+                .interpretation
+                .is_some_and(|i| i != Interpretation::Auto);
             let kind = match scope.kind {
                 Some(k) => k,
+                None if schema_default => match FileKind::of_path(a) {
+                    Some(k @ (FileKind::Yaml | FileKind::Json)) => k,
+                    _ => FileKind::Json,
+                },
                 None if *a == "-" => FileKind::Cue,
                 None => FileKind::of_path(a).ok_or_else(|| {
                     let ext = extension(a);
@@ -340,7 +353,16 @@ impl Loader<'_> {
                     "open {a}: no such file or directory"
                 )));
             };
-            if !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
+            // Go's `modes: input`: `.json`, `.yaml`, `.yml`, `.toml` and `.xml` files default to
+            // the `auto` interpretation; `pb` has its own.
+            let interpretation = scope.interpretation.or_else(|| {
+                let auto = [".json", ".yaml", ".yml", ".toml", ".xml"];
+                (!scope.protobuf && auto.contains(&extension(a).as_str()))
+                    .then_some(Interpretation::Auto)
+            });
+            // CUE read as a schema (`openapi+cue:`) is data to convert.
+            let schema = interpretation.is_some_and(|i| i != Interpretation::Auto);
+            if schema || !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
                 let display = self.display(&loc, &path);
                 let content = if kind == FileKind::Binary && path != "-" {
                     self.fs.read_bytes(&path).map(Content::Bytes)
@@ -353,6 +375,8 @@ impl Loader<'_> {
                     kind,
                     content,
                     protobuf: scope.protobuf,
+                    interpretation,
+                    tags: scope.tags,
                 });
                 continue;
             }
@@ -449,7 +473,21 @@ fn qualifier(q: &str) -> Result<Scope, LoadError> {
             sc.flavor = Some(name);
             continue;
         }
-        let dup = if t == "pb" {
+        // Go's `TagSubsidiaryBool` tags: `strict`, `strictKeywords=0`.
+        let (name, val) = t.split_once('=').map_or((t, None), |(n, v)| (n, Some(v)));
+        if SchemaTags::default().set(name, true) {
+            let on = match val {
+                None => true,
+                Some(v) => parse_bool(v).ok_or_else(|| {
+                    LoadError::new(format!("invalid boolean value for tag {name:?}"))
+                })?,
+            };
+            sc.tags.set(name, on);
+            continue;
+        }
+        let dup = if let Some(i) = Interpretation::from_qualifier(t) {
+            sc.interpretation.replace(i).is_some()
+        } else if t == "pb" {
             std::mem::replace(&mut sc.protobuf, true)
         } else if let Some(k) = FileKind::from_qualifier(t) {
             match (sc.kind, k) {
@@ -483,6 +521,18 @@ struct Scope {
     flavor: Option<&'static str>,
     /// `pb`: the protobuf JSON interpretation.
     protobuf: bool,
+    /// `auto`, `jsonschema`, `openapi`.
+    interpretation: Option<Interpretation>,
+    tags: SchemaTags,
+}
+
+/// Go's `strconv.ParseBool`.
+fn parse_bool(s: &str) -> Option<bool> {
+    match s {
+        "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
+        "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),
+        _ => None,
+    }
 }
 
 /// Go's `cleanPatterns`: a cleaned path, keeping a leading `./` and the `:qualifier`.

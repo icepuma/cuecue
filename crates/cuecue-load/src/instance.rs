@@ -5,7 +5,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use cuecue_encoding::{Data, FileId};
-use cuecue_syntax::{ParseResult, Span};
+use cuecue_syntax::literal::unquote;
+use cuecue_syntax::{ParseOptions, ParseResult, Span, parse_file_with};
 
 use crate::error::LoadError;
 use crate::filetype::FileKind;
@@ -30,6 +31,33 @@ pub struct File {
     pub injections: Vec<Injection>,
     /// The language version the file was parsed with (`None`: the latest).
     pub language_version: Option<String>,
+}
+
+impl File {
+    /// Parses CUE source `src` of the file at `path` with the given language version (`None`:
+    /// the latest). Syntax errors stay in [`File::parsed`].
+    pub fn parse(path: String, src: String, language_version: Option<String>) -> File {
+        let mut opts = ParseOptions::default();
+        if let Some(v) = &language_version {
+            opts = opts.with_version(v.clone());
+        }
+        let parsed = parse_file_with(&src, FileId(0), &opts);
+        let ast = &parsed.ast;
+        let package = ast.file.package.map(|id| ast.name(id.name).to_owned());
+        let imports = ast[ast.file.imports]
+            .iter()
+            .filter_map(|s| unquote(s.path.text(&src)).ok()?.into_string().ok())
+            .collect();
+        File {
+            path,
+            src,
+            parsed: Arc::new(parsed),
+            package,
+            imports,
+            injections: Vec::new(),
+            language_version,
+        }
+    }
 }
 
 /// A value to inject into a [`File`] as an extra conjunct.
@@ -76,6 +104,76 @@ pub struct DataFile {
     /// Read with the protobuf JSON interpretation (`pb:`, `json+pb:`, `yaml+pb:`): hosts
     /// rewrite strings the schema types as numbers or bytes (Go's `jsonpb`).
     pub protobuf: bool,
+    /// How the decoded data is read: as data (`None`), or as a schema to convert to CUE
+    /// (`jsonschema:`, `openapi:`, or detected for [`Interpretation::Auto`]).
+    pub interpretation: Option<Interpretation>,
+    /// The boolean tags of the qualifier (`jsonschema+strict:`, `openapi+strictKeywords=0:`).
+    pub tags: SchemaTags,
+}
+
+/// How a data file is interpreted (Go's `build.Interpretation`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Interpretation {
+    /// Detected from the value: JSON Schema or `OpenAPI`, else plain data (the default for
+    /// `.json`, `.yaml`, `.yml`, `.toml` and `.xml` files).
+    Auto,
+    JsonSchema,
+    OpenApi,
+}
+
+impl Interpretation {
+    /// The interpretation a qualifier names (`auto`, `jsonschema`, `openapi`).
+    pub fn from_qualifier(q: &str) -> Option<Interpretation> {
+        Some(match q {
+            "auto" => Interpretation::Auto,
+            "jsonschema" => Interpretation::JsonSchema,
+            "openapi" => Interpretation::OpenApi,
+            _ => return None,
+        })
+    }
+}
+
+/// The boolean tags of the schema interpretations as written (`None`: not given). Their
+/// defaults are Go's (`internal/filetypes`): see [`SchemaTags::resolved`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct SchemaTags {
+    pub strict: Option<bool>,
+    pub strict_keywords: Option<bool>,
+    pub strict_features: Option<bool>,
+    pub open_only_when_explicit: Option<bool>,
+    pub all_schemas: Option<bool>,
+}
+
+impl SchemaTags {
+    /// Sets tag `name` (Go's `TagSubsidiaryBool` tags); `false` if it is not one.
+    pub fn set(&mut self, name: &str, v: bool) -> bool {
+        let t = match name {
+            "strict" => &mut self.strict,
+            "strictKeywords" => &mut self.strict_keywords,
+            "strictFeatures" => &mut self.strict_features,
+            "openOnlyWhenExplicit" => &mut self.open_only_when_explicit,
+            "allSchemas" => &mut self.all_schemas,
+            _ => return false,
+        };
+        *t = Some(v);
+        true
+    }
+
+    /// The tags with Go's defaults filled in: `strictKeywords` and `strictFeatures` default to
+    /// `strict`, the others to `false`.
+    #[must_use]
+    pub fn resolved(self) -> SchemaTags {
+        let strict = self.strict.unwrap_or(false);
+        SchemaTags {
+            strict: Some(strict),
+            strict_keywords: Some(self.strict_keywords.unwrap_or(strict)),
+            strict_features: Some(self.strict_features.unwrap_or(strict)),
+            open_only_when_explicit: Some(self.open_only_when_explicit.unwrap_or(false)),
+            all_schemas: Some(self.all_schemas.unwrap_or(false)),
+        }
+    }
 }
 
 impl DataFile {
@@ -179,6 +277,9 @@ pub struct Instance {
     pub embeds: Vec<Embed>,
     /// Data files named on the command line, in order.
     pub data: Vec<DataFile>,
+    /// How `cue` identifies the instance (Go's `build.Instance.ID()`): the canonical import
+    /// path (`mod.com/x@v0`, `mod.com/x@v0:pkg`) of a package named on the command line.
+    pub id: String,
     pub(crate) fingerprint: u64,
 }
 
