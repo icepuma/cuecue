@@ -589,6 +589,7 @@ cmd/vet_issue2273.7 yaml
 cmd/vet_issue2273.8
 cmd/vet_issue2273.8 msg
 cmd/vet_issue2511.1
+cmd/vet_issue2511.1 msg
 cmd/vet_issue2511.2
 cmd/vet_issue2511.2 msg
 cmd/vet_issue2704.1
