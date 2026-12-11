@@ -926,6 +926,7 @@ cue/cycle/compbottom
 cue/cycle/compbottom yaml
 cue/cycle/compbottom2
 cue/cycle/compbottomnofinal
+cue/cycle/compbottomnofinal msg
 cue/cycle/comprehension
 cue/cycle/constraints
 cue/cycle/cycle_with_bounds
@@ -1554,6 +1555,7 @@ cue/references/let
 cue/references/letcycle
 cue/references/letcycle msg
 cue/references/optional
+cue/references/optional msg
 cue/references/package
 cue/references/package yaml
 cue/references/self
