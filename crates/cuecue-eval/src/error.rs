@@ -41,6 +41,10 @@ pub struct Bottom {
     pub sorted_children: bool,
     /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
     pub close_check: bool,
+    /// For an error that arose in the result of a function call, without a path yet: its
+    /// path within the result, which follows the path of the field holding the call (Go's
+    /// `atCallSite`).
+    pub call_rel: Option<Box<[Label]>>,
 }
 
 impl Bottom {
@@ -54,6 +58,7 @@ impl Bottom {
             primary: false,
             sorted_children: false,
             close_check: false,
+            call_rel: None,
         }
     }
 
@@ -88,6 +93,16 @@ impl Bottom {
     pub fn primary(mut self) -> Bottom {
         self.primary = true;
         self
+    }
+
+    /// Marks the first position as the primary one, if there is one.
+    #[must_use]
+    pub fn primary_if_placed(self) -> Bottom {
+        if self.pos.is_empty() {
+            self
+        } else {
+            self.primary()
+        }
     }
 
     #[must_use]

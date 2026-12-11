@@ -335,7 +335,7 @@ impl Runtime {
                 a.extend(lo.into_iter().chain(hi).map(|y| re(self, y)));
                 (Op::Slice, a)
             }
-            Ir::Call { func, args } => {
+            Ir::Call { func, args, .. } => {
                 let f = match self.eng.prog.ir(func) {
                     Ir::Builtin(f) => Some(*f),
                     _ => None,

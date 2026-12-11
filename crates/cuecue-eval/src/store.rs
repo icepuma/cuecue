@@ -160,6 +160,13 @@ pub(crate) struct Allowed {
     pub open: bool,
 }
 
+/// See [`Extra::call_part`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallPart {
+    Result,
+    Args,
+}
+
 /// What last changed the kind of a vertex (Go's `nodeContext.kindExpr`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum KindExpr {
@@ -188,6 +195,10 @@ pub(crate) struct Extra {
     pub followed: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
+    /// the result take the path of the call site followed by their path within the
+    /// result; errors at or under the arguments take the path of the call site.
+    pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
     pub patterns: Vec<Pattern>,
@@ -268,6 +279,8 @@ pub(crate) struct Vertex {
     pub kind: Kind,
     /// The concrete scalar, if any.
     pub scalar: Option<Value>,
+    /// Where the scalar came from (Go's `Pos` of the scalar value).
+    pub scalar_pos: Pos,
     /// The error, if the vertex evaluated to bottom.
     pub err: Option<Arc<Bottom>>,
     /// Set when the vertex was replaced by another (structure sharing, single disjunct).
@@ -307,6 +320,7 @@ impl Vertex {
             arcs: Vec::new(),
             kind: Kind::TOP,
             scalar: None,
+            scalar_pos: Pos::NONE,
             err: None,
             forward: None,
             shared: false,
