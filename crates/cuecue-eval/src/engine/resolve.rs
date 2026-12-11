@@ -41,7 +41,7 @@ impl Engine {
                 }
                 Ok(Some(self.let_vertex(env, id)))
             }
-            Ir::ValueRef { up } => {
+            Ir::ValueRef { up, .. } => {
                 let env = self.env_up(env, up);
                 let x = *self.store.env(env);
                 match x.label {

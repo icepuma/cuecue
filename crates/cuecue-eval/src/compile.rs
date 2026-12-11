@@ -71,6 +71,9 @@ enum Binding {
     LabelAlias,
     /// The value of the field a pattern applies to.
     ValueAlias,
+    /// The postfix field alias of a pattern or dynamic field (`[p]~(K,V)`, `(k)~V`): the
+    /// field's value, as Go's `DynamicReference`.
+    FieldAlias,
     /// An old-style value alias of field `f: X=v` (Go's `ValueReference`): the vertex `v` is
     /// evaluated in, as `f` of the instance being evaluated, not of where `v` is written.
     FieldValue(Label),
@@ -589,11 +592,21 @@ impl<'a> Compiler<'a> {
                 Ir::LetRef { up, id }
             }
             Some(Binding::LabelAlias) => Ir::LabelRef { up },
-            Some(Binding::ValueAlias) => Ir::ValueRef { up },
+            Some(Binding::ValueAlias) => Ir::ValueRef {
+                up,
+                field_alias: false,
+            },
+            Some(Binding::FieldAlias) => Ir::ValueRef {
+                up,
+                field_alias: true,
+            },
             // Go: `Env(UpCount-1)`, the struct the value is evaluated in; with no struct
             // between, the field itself.
             Some(Binding::FieldValue(label)) if up == 0 => Ir::FieldRef { up, label },
-            Some(Binding::FieldValue(_)) => Ir::ValueRef { up: up - 1 },
+            Some(Binding::FieldValue(_)) => Ir::ValueRef {
+                up: up - 1,
+                field_alias: false,
+            },
             Some(Binding::LabelString(l)) => Ir::Str(Arc::from(l.name(self.int).as_str())),
             // Go's `LabelReference` for `K` outside the field's value (within it `K` is a
             // [`Binding::LabelAlias`]): the field is not on the stack, so it counts up through
@@ -609,7 +622,13 @@ impl<'a> Compiler<'a> {
                 let key = self.dynamic_key_in(key, frame);
                 let index = self.add(Ir::Outer { up, x: key }, pos);
                 // `up` reaches the struct holding the field, whose environment has no label.
-                let x = self.add(Ir::ValueRef { up }, pos);
+                let x = self.add(
+                    Ir::ValueRef {
+                        up,
+                        field_alias: true,
+                    },
+                    pos,
+                );
                 self.prog.ref_names.insert(x, Arc::from(name));
                 Ir::Index { x, index }
             }

@@ -896,12 +896,20 @@ impl Syn<'_> {
             // Go's `markUsedFeatures` also counts the names references are written with.
             let prog = &self.rt.eng.prog;
             // A label reference has no feature (Go's `walk` skips `LabelReference`), nor
-            // does a pattern's field alias (a `DynamicReference` in Go).
+            // does a pattern's or dynamic field's field alias (a `DynamicReference` in Go);
+            // a value alias `f: X=v` has (a `ValueReference`).
             used.extend(
                 prog.ref_names
                     .iter()
                     .filter(|(e, _)| {
-                        !matches!(prog.ir(**e), Ir::LabelRef { .. } | Ir::ValueRef { .. })
+                        !matches!(
+                            prog.ir(**e),
+                            Ir::LabelRef { .. }
+                                | Ir::ValueRef {
+                                    field_alias: true,
+                                    ..
+                                }
+                        )
                     })
                     .map(|(_, n)| n.to_string()),
             );
