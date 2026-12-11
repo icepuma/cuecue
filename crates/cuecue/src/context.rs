@@ -28,6 +28,8 @@ struct SrcFile {
     /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
     /// loaded file, else `display`.
     key: String,
+    /// A file the loader read, whose `key` is a path.
+    loaded: bool,
     map: SourceMap,
     /// For generated text: `(text offset, source offset)` pairs mapping it back to `map`'s
     /// source.
@@ -636,6 +638,7 @@ impl Context {
     fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         let fi = self.add_file(self.display(path), src, Vec::new());
         path.clone_into(&mut self.files[fi].key);
+        self.files[fi].loaded = true;
         fi
     }
 
@@ -643,6 +646,7 @@ impl Context {
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
         self.files.push(SrcFile {
             key: display.clone(),
+            loaded: false,
             display,
             map: SourceMap::new(src),
             remap,
@@ -674,6 +678,7 @@ impl Context {
         self.files.push(SrcFile {
             display: f.display.clone(),
             key: f.key.clone(),
+            loaded: f.loaded,
             map: f.map.clone(),
             remap: t.map.clone(),
         });
@@ -1121,7 +1126,11 @@ impl Context {
                 let lc = f.map.line_col(off);
                 // Go's token.Pos.Compare: by file name, then offset in the source.
                 Some((
-                    f.key.clone(),
+                    if f.loaded {
+                        abs_key(&f.key)
+                    } else {
+                        f.key.clone()
+                    },
                     off,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
@@ -1230,6 +1239,7 @@ impl Context {
             self.files.push(SrcFile {
                 display: self.display(&f.path),
                 key: f.path.clone(),
+                loaded: true,
                 map: SourceMap::new(src),
                 remap,
             });
@@ -1465,6 +1475,17 @@ fn exported_cue(out: &mut String, e: &Exported) {
             }
             out.push('}');
         }
+    }
+}
+
+/// The name Go gives a file when sorting positions: the absolute path of a loaded file
+/// (the loader's paths are relative to the filesystem root, `var/x.cue`); standard input
+/// stays `-`.
+fn abs_key(path: &str) -> String {
+    if path.starts_with('/') || path == "-" {
+        path.to_owned()
+    } else {
+        format!("/{path}")
     }
 }
 

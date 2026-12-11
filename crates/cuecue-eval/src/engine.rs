@@ -104,6 +104,8 @@ pub struct Engine {
     /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
     pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
+    /// The vertices of `let` declarations (Go's let labels, `Feature.IsLet`).
+    pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
     steps: u64,
@@ -154,6 +156,7 @@ impl Engine {
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
+            let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
             steps: 0,
@@ -313,6 +316,7 @@ impl Engine {
             close: crate::store::CloseCtx::default(),
         });
         self.let_memo.insert((env, id), v);
+        self.let_vertices.insert(v);
         v
     }
 

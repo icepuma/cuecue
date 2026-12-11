@@ -532,6 +532,14 @@ impl Runtime {
         self.eng.store.v(w).pos.clone()
     }
 
+    /// Where the bounds and validators constraining `v` were written, in order.
+    pub fn constraint_positions(&mut self, v: VertexId) -> Vec<Pos> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let x = self.eng.store.v(w);
+        x.constraints().iter().map(|&(_, p)| p).collect()
+    }
+
     /// Go's `Value.Path().String()`: the labels from the package root to `v` (`a.#B[0]."c-d"`).
     pub fn path_of(&self, v: VertexId) -> String {
         let mut out = String::new();
