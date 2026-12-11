@@ -106,12 +106,18 @@ impl Engine {
         let new = old.meet(k);
         if new.is_bottom() {
             let existing = self.describe(v);
+            let new_s = self.fmt_value(val);
+            // Go names a concrete value first, otherwise the existing constraint.
+            let concrete_new = val.is_concrete_scalar() && self.store.v(v).scalar.is_none();
+            let ((a, ka), (b, kb)) = if concrete_new {
+                ((new_s, k), (existing, old))
+            } else {
+                ((existing, old), (new_s, k))
+            };
             let msg = format!(
-                "conflicting values {} and {} (mismatched types {} and {})",
-                self.fmt_value(val),
-                existing,
-                k.name(),
-                old.name()
+                "conflicting values {a} and {b} (mismatched types {} and {})",
+                ka.name(),
+                kb.name()
             );
             let mut ps = self.store.v(v).pos.clone();
             ps.push(pos);

@@ -151,3 +151,36 @@ fn cycles() {
     fails("a: b\nb: a", "incomplete");
     ok("a: b\nb: a & {x: 1}", r#"{"a":{"x":1},"b":{"x":1}}"#);
 }
+
+#[test]
+fn host_dyn_builtin() {
+    use cuecue_eval::Kind;
+    use cuecue_eval::builtin::{Mode, Package, Val};
+    use std::sync::Arc;
+    let greeting = String::from("hi ");
+    let pkg = Package::new("host.example/greet").dyn_func(
+        "Hello",
+        &[Kind::STRING],
+        Kind::STRING,
+        Mode::Concrete,
+        Arc::new(move |c| Ok(Val::string(format!("{greeting}{}", c.string(0)?)))),
+    );
+    let mut reg = Registry::with_core();
+    reg.register(pkg);
+    let src = "import \"host.example/greet\"\na: greet.Hello(\"bob\")";
+    let p = parse_file(src, FileId(0));
+    let mut rt = Runtime::new(reg);
+    let id = rt.declare_package("main");
+    let g = rt.builtin_package("host.example/greet");
+    let files = [SourceFile {
+        file: 0,
+        ast: &p.ast,
+        src,
+    }];
+    let errs = rt.compile_package(id, "main", &files, &|p| {
+        (p == "host.example/greet").then_some(g).flatten()
+    });
+    assert_eq!(errs.len(), 0);
+    let root = rt.root(id);
+    assert_eq!(rt.export_json(root).unwrap(), r#"{"a":"hi bob"}"#);
+}

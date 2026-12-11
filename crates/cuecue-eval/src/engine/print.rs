@@ -141,15 +141,15 @@ impl Engine {
             return;
         }
         let cs = x.constraints().to_vec();
-        let mut covered = Kind::BOTTOM;
+        let mut implied = Kind::TOP;
         for (i, (c, _)) in cs.iter().enumerate() {
             if i > 0 {
                 s.push_str(" & ");
             }
-            covered = covered | c.scalar_kind();
+            implied = implied & c.scalar_kind();
             self.write_value(s, c, depth + 1);
         }
-        if cs.is_empty() || !covered.leq(x.kind) || covered != x.kind && x.kind != Kind::TOP {
+        if cs.is_empty() || x.kind != implied {
             if !cs.is_empty() {
                 s.push_str(" & ");
             }

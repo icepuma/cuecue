@@ -150,7 +150,11 @@ impl Exporter<'_> {
             self.other_arc(a, path);
         }
         let val = self.eng.value_of(w);
-        self.value(&val, path);
+        if matches!(val, Value::Vertex(x) if x == w) {
+            self.incomplete(path, &val, Some(w));
+        } else {
+            self.value(&val, path);
+        }
     }
 
     /// Checks definitions and hidden fields for errors without exporting them.

@@ -31,6 +31,8 @@ impl Kind {
     );
     pub const COMPOSITE: Kind = Kind(Self::LIST.0 | Self::STRUCT.0);
     pub const TOP: Kind = Kind((1 << 9) - 1);
+    /// Everything but `null` (the kind of `!=null`).
+    pub const NOT_NULL: Kind = Kind(Self::TOP.0 & !Self::NULL.0);
 
     pub const fn bits(self) -> u16 {
         self.0
@@ -71,12 +73,14 @@ impl Kind {
         if self.is_bottom() {
             return "_|_".into();
         }
+        // Like Go's `Kind.String`: bit order, `number` last, parenthesized when multiple.
+        let number = self.0 & Kind::NUMBER.0 == Kind::NUMBER.0;
+        let rest = if number {
+            Kind(self.0 & !Kind::NUMBER.0)
+        } else {
+            self
+        };
         let mut parts = Vec::new();
-        let mut rest = self;
-        if self.0 & Kind::NUMBER.0 == Kind::NUMBER.0 {
-            parts.push("number");
-            rest = Kind(rest.0 & !Kind::NUMBER.0);
-        }
         for (k, n) in [
             (Kind::NULL, "null"),
             (Kind::BOOL, "bool"),
@@ -92,7 +96,14 @@ impl Kind {
                 parts.push(n);
             }
         }
-        parts.join("|")
+        if number {
+            parts.push("number");
+        }
+        if parts.len() > 1 {
+            format!("({})", parts.join("|"))
+        } else {
+            parts.concat()
+        }
     }
 }
 
@@ -150,7 +161,7 @@ mod tests {
     fn names() {
         assert_eq!(Kind::INT.name(), "int");
         assert_eq!(Kind::NUMBER.name(), "number");
-        assert_eq!((Kind::INT | Kind::STRING).name(), "int|string");
+        assert_eq!((Kind::INT | Kind::STRING).name(), "(int|string)");
         assert_eq!(Kind::TOP.name(), "_");
     }
 

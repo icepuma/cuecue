@@ -111,6 +111,11 @@ pub(crate) struct Allowed {
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
+    /// Vertices whose conjuncts were unified into this one through references (for
+    /// structural cycle detection).
+    pub followed: Vec<VertexId>,
+    /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
+    pub temp_of: Option<ExprId>,
     pub patterns: Vec<Pattern>,
     pub allowed: Vec<Allowed>,
     /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
@@ -130,7 +135,10 @@ pub(crate) struct Extra {
 /// its terms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum DisjKey {
-    Expr(ExprId, EnvId),
+    /// The `n`-th disjunction of an expression met while evaluating a vertex. Environments
+    /// are not part of the key: those of the vertex itself (and comprehension bindings) are
+    /// recreated in each disjunct, while conjuncts are processed in the same order.
+    Expr(ExprId, u32),
     Value(VertexId),
 }
 

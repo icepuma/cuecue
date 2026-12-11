@@ -5,11 +5,64 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use cuecue_conformance::{Runner, corpus_dir, load_corpus, run_corpus};
+use cuecue_conformance::{Case, Runner, corpus_dir, load_corpus, run_corpus};
 
-/// The implementation under test. None until the evaluator can export.
-fn runner() -> Option<Box<dyn Runner>> {
-    None
+/// cuecue through its embedding API.
+struct Cuecue;
+
+impl Runner for Cuecue {
+    fn export(&self, case: &Case) -> Result<Vec<serde_json::Value>, String> {
+        // Deeply nested evaluation recurses; give it a stack like Go's growable one.
+        let case = case.clone();
+        std::thread::Builder::new()
+            .stack_size(512 << 20)
+            .spawn(move || export(&case))
+            .map_err(|e| e.to_string())?
+            .join()
+            .map_err(|_| "evaluator panicked".to_owned())?
+    }
+}
+
+fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
+    {
+        if std::env::var_os("CUECUE_TRACE").is_some() {
+            eprintln!("case {}", case.id);
+        }
+        let mut positional = Vec::new();
+        let mut exprs = Vec::new();
+        let mut args = case.args.iter();
+        while let Some(a) = args.next() {
+            if a == "-e" || a == "--expression" {
+                exprs.push(args.next().cloned().unwrap_or_default());
+            } else if a.starts_with('-') {
+                return Err(format!("unsupported flag {a}"));
+            } else {
+                positional.push(a.clone());
+            }
+        }
+        let fs: cuecue::MemFs = case.files.iter().cloned().collect();
+        let mut ctx = cuecue::Context::new();
+        let insts = ctx.load(&fs, "", &positional).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for v in insts {
+            let vals = if exprs.is_empty() {
+                vec![v]
+            } else {
+                exprs
+                    .iter()
+                    .map(|e| {
+                        ctx.lookup(v, e)
+                            .ok_or_else(|| format!("reference \"{e}\" not found"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for v in vals {
+                let json = ctx.export_json(v).map_err(|e| e.to_string())?;
+                out.push(serde_json::from_str(&json).map_err(|e| format!("bad json {json}: {e}"))?);
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[test]
@@ -18,7 +71,8 @@ fn corpus() -> Result<(), String> {
     let cases = load_corpus(&dir)?;
     assert!(!cases.is_empty(), "no cases under {}", dir.display());
 
-    let runner = runner();
+    // The implementation under test (`None` skips every case).
+    let runner: Option<Box<dyn Runner>> = Some(Box::new(Cuecue));
     let report = run_corpus(runner.as_deref(), &cases);
     println!("{}", report.table());
 
@@ -44,7 +98,15 @@ fn corpus() -> Result<(), String> {
         }
         return fs::write(&baseline_path, text).map_err(|e| format!("bless: {e}"));
     }
-    let regressed: Vec<_> = baseline.difference(&report.passing).collect();
+    // Baseline ids whose case file is absent (e.g. cuenv fixtures not fetched) are not
+    // regressions.
+    let present: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+    let (regressed, absent): (Vec<_>, Vec<_>) = baseline
+        .difference(&report.passing)
+        .partition(|id| present.contains(id.as_str()));
+    for id in &absent {
+        println!("not fetched: {id}");
+    }
     for id in &regressed {
         let why = report
             .failures

@@ -42,8 +42,47 @@ use crate::value::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FuncId(pub u32);
 
-/// The implementation of a builtin.
+/// The implementation of a builtin (the stdlib's fast path: a plain function pointer).
 pub type BuiltinFn = fn(&mut Call<'_>) -> Result<Val, CallError>;
+
+/// A builtin with state, for host-registered packages.
+pub type DynFn = Arc<dyn Fn(&mut Call<'_>) -> Result<Val, CallError> + Send + Sync>;
+
+/// A builtin implementation: static or stateful.
+#[derive(Clone)]
+pub enum Imp {
+    Static(BuiltinFn),
+    Dyn(DynFn),
+}
+
+impl fmt::Debug for Imp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Imp::Static(_) => "Imp::Static",
+            Imp::Dyn(_) => "Imp::Dyn",
+        })
+    }
+}
+
+impl Imp {
+    pub(crate) fn call(&self, c: &mut Call<'_>) -> Result<Val, CallError> {
+        match self {
+            Imp::Static(f) => f(c),
+            Imp::Dyn(f) => f(c),
+        }
+    }
+}
+
+/// How a builtin takes its arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Concrete arguments of the declared kinds ([`Package::func`]).
+    Concrete,
+    /// Unchecked, possibly non-concrete arguments ([`Package::raw_func`]).
+    Raw,
+    /// A `bool` function usable as a validator ([`Package::validator`]).
+    Validator,
+}
 
 /// A builtin function.
 #[derive(Clone)]
@@ -56,7 +95,7 @@ pub struct Func {
     pub validator: bool,
     /// Arguments are passed as evaluated but possibly non-concrete values.
     pub raw: bool,
-    pub imp: BuiltinFn,
+    pub imp: Imp,
 }
 
 impl fmt::Debug for Func {
@@ -118,50 +157,55 @@ impl Package {
         }
     }
 
-    fn push(mut self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
+    /// Adds a function with any implementation and argument mode. The other `func` methods
+    /// are shorthands for this one.
+    #[must_use]
+    pub fn func_with(
+        mut self,
+        name: &str,
+        params: &[Kind],
+        result: Kind,
+        mode: Mode,
+        imp: Imp,
+    ) -> Self {
         let f = Func {
             name: self.qualified(name),
             params: params.to_vec(),
-            result,
-            validator: false,
-            raw: false,
+            result: if mode == Mode::Validator {
+                Kind::BOOL
+            } else {
+                result
+            },
+            validator: mode == Mode::Validator,
+            raw: mode == Mode::Raw,
             imp,
         };
         self.members.push((name.to_owned(), Member::Func(f)));
         self
     }
 
-    fn last_func(&mut self) -> Option<&mut Func> {
-        match self.members.last_mut() {
-            Some((_, Member::Func(f))) => Some(f),
-            _ => None,
-        }
-    }
-
     /// A function with concrete arguments of the given kinds.
     #[must_use]
     pub fn func(self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
-        self.push(name, params, result, imp)
+        self.func_with(name, params, result, Mode::Concrete, Imp::Static(imp))
     }
 
     /// A function whose arguments are passed unchecked (possibly non-concrete).
     #[must_use]
-    pub fn raw_func(mut self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
-        self = self.push(name, params, result, imp);
-        if let Some(f) = self.last_func() {
-            f.raw = true;
-        }
-        self
+    pub fn raw_func(self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
+        self.func_with(name, params, result, Mode::Raw, Imp::Static(imp))
     }
 
     /// A validator: a `bool` function whose first parameter is the validated value.
     #[must_use]
-    pub fn validator(mut self, name: &str, params: &[Kind], imp: BuiltinFn) -> Self {
-        self = self.push(name, params, Kind::BOOL, imp);
-        if let Some(f) = self.last_func() {
-            f.validator = true;
-        }
-        self
+    pub fn validator(self, name: &str, params: &[Kind], imp: BuiltinFn) -> Self {
+        self.func_with(name, params, Kind::BOOL, Mode::Validator, Imp::Static(imp))
+    }
+
+    /// A stateful function (host packages), e.g. a closure over host data.
+    #[must_use]
+    pub fn dyn_func(self, name: &str, params: &[Kind], result: Kind, mode: Mode, f: DynFn) -> Self {
+        self.func_with(name, params, result, mode, Imp::Dyn(f))
     }
 
     #[must_use]
@@ -407,6 +451,17 @@ impl Call<'_> {
         }
     }
 
+    /// An integer of any size.
+    pub fn as_big_int(&mut self, v: &Val) -> Result<cuecue_num::Int, CallError> {
+        match self.eng.concrete(&v.0) {
+            Value::Num(n) if n.is_int() => n
+                .to_int()
+                .ok_or_else(|| CallError::new(format!("cannot use {n} as int"))),
+            other => Err(self.mismatch(&other, Kind::INT)),
+        }
+    }
+
+    /// An integer that fits `i64`; larger ones are an error (use [`Call::as_big_int`]).
     pub fn as_int(&mut self, v: &Val) -> Result<i64, CallError> {
         match self.eng.concrete(&v.0) {
             Value::Num(n) if n.is_int() => crate::num::to_i64(&n)
@@ -450,6 +505,11 @@ impl Call<'_> {
     pub fn bool(&mut self, i: usize) -> Result<bool, CallError> {
         let v = self.arg(i);
         self.as_bool(&v)
+    }
+
+    pub fn big_int(&mut self, i: usize) -> Result<cuecue_num::Int, CallError> {
+        let v = self.arg(i);
+        self.as_big_int(&v)
     }
 
     pub fn int(&mut self, i: usize) -> Result<i64, CallError> {

@@ -88,7 +88,7 @@ impl Engine {
             args,
             name,
         };
-        match (func.imp)(&mut call) {
+        match func.imp.call(&mut call) {
             Ok(v) => v.0,
             Err(e) => {
                 let mut b = Engine::call_error(&func, e);

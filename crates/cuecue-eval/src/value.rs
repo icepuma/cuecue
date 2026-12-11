@@ -94,7 +94,12 @@ pub(crate) fn bound_kind(op: BoundOp, v: &Value) -> Kind {
             _ => Kind::NUMBER | Kind::STRING | Kind::BYTES,
         },
         BoundOp::Match | BoundOp::NotMatch => Kind::STRING,
-        BoundOp::Ne | BoundOp::Eq => Kind::TOP,
+        // Like Go: `!=null` admits everything but null; otherwise the value's kind.
+        BoundOp::Ne | BoundOp::Eq => match v {
+            Value::Null if op == BoundOp::Ne => Kind::NOT_NULL,
+            Value::Num(..) => Kind::NUMBER,
+            other => other.scalar_kind(),
+        },
     }
 }
 

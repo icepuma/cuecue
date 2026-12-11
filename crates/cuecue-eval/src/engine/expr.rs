@@ -45,10 +45,7 @@ impl Engine {
             | Ir::List { .. }
             | Ir::Unify(..)
             | Ir::Disjunction { .. }
-            | Ir::Open(_) => {
-                let t = self.temp_vertex(ConjExpr::Expr(e), env);
-                self.value_of(t)
-            }
+            | Ir::Open(_) => self.eval_inline(e, env, pos),
             Ir::FieldRef { .. }
             | Ir::Selector { .. }
             | Ir::Index { .. }
@@ -100,6 +97,28 @@ impl Engine {
     }
 
     /// The value of a vertex after expansion.
+    /// Evaluates a composite expression in a fresh vertex below the scope's vertex. The same
+    /// expression recurring among its ancestors is an inline structural cycle (`f: out: (f &
+    /// {}).out`), which would otherwise recurse forever.
+    fn eval_inline(&mut self, e: ExprId, env: EnvId, pos: crate::ir::Pos) -> Value {
+        let parent = self.store.env(env).vertex;
+        let mut cur = Some(parent);
+        while let Some(c) = cur {
+            let x = self.store.v(c);
+            if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e)) {
+                let b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
+                return Value::bottom(b.at(pos));
+            }
+            cur = x.parent;
+        }
+        let t = self.temp_vertex(ConjExpr::Expr(e), env);
+        let tx = self.store.vm(t);
+        tx.parent = Some(parent);
+        tx.is_disjunct = true; // not part of paths
+        tx.extra().temp_of = Some(e);
+        self.value_of(t)
+    }
+
     pub(crate) fn value_of(&mut self, w: VertexId) -> Value {
         self.expand(w);
         let w = self.store.deref(w);

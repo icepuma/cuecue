@@ -41,10 +41,19 @@ pub(crate) struct NodeCtx {
     pub(crate) pending: Vec<(Pending, Arc<Bottom>)>,
     pub(crate) comps: Vec<Pending>,
     pub(crate) disjunctions: Vec<Disj>,
-    seen: Vec<(VertexId, CloseCtx)>,
+    /// Vertices already unified in. Keyed by vertex only: re-adding one under another
+    /// closedness context loops forever on recursive definitions (`#X: #A | #B`, `#A: {#X}`).
+    // ponytail: drops the second closedness context; track (vertex, def group) if a case needs it.
+    seen: Vec<VertexId>,
     pub(crate) progress: u64,
     /// The expression whose value is being added, to key value disjunctions stably.
-    origin: Option<DisjKey>,
+    origin: Option<ExprId>,
+    /// How often each disjunction expression was met (for [`DisjKey::Expr`]).
+    occurrences: Vec<(ExprId, u32)>,
+    /// A reference was followed to a vertex an ancestor also followed.
+    cyclic: bool,
+    /// Some conjunct did not come through such a cyclic reference.
+    noncyclic: bool,
 }
 
 impl Engine {
@@ -69,12 +78,20 @@ impl Engine {
             seen: Vec::new(),
             progress: 0,
             origin: None,
+            occurrences: Vec::new(),
+            cyclic: false,
+            noncyclic: false,
         };
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
             self.add_conjunct(&mut ctx, c);
         }
         self.settle(&mut ctx);
+        if ctx.cyclic && !ctx.noncyclic {
+            let pos = self.conjunct_positions(v);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
+            self.add_err(v, b.arc());
+        }
         self.apply_patterns(v);
         self.apply_list_rest(v);
         self.check_closedness(v);
@@ -155,6 +172,19 @@ impl Engine {
 
     pub(crate) fn add_expr(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let pos = self.prog.pos(e);
+        if !matches!(
+            self.prog.ir(e),
+            Ir::FieldRef { .. }
+                | Ir::LetRef { .. }
+                | Ir::Selector { .. }
+                | Ir::Index { .. }
+                | Ir::Import(_)
+                | Ir::Unify(..)
+                | Ir::Disjunction { .. }
+                | Ir::Call { .. }
+        ) {
+            ctx.noncyclic = true;
+        }
         match self.prog.ir(e) {
             Ir::Top => ctx.progress += 1,
             Ir::Struct(sid) => {
@@ -171,7 +201,7 @@ impl Engine {
                 elems,
                 has_defaults,
             } => {
-                let key = DisjKey::Expr(e, env);
+                let key = Self::disj_key(ctx, e);
                 if let Some(i) = self.choice(ctx.v, key) {
                     if let Some(&(x, _)) = elems.get(i) {
                         self.add_expr(ctx, x, env, close);
@@ -253,9 +283,20 @@ impl Engine {
             self.defer(ctx, p, b);
             return;
         }
-        ctx.origin = Some(DisjKey::Expr(e, env));
+        ctx.origin = Some(e);
         self.add_value(ctx, val, close, pos);
         ctx.origin = None;
+    }
+
+    fn disj_key(ctx: &mut NodeCtx, e: ExprId) -> DisjKey {
+        let n = if let Some(o) = ctx.occurrences.iter_mut().find(|(x, _)| *x == e) {
+            o.1 += 1;
+            o.1
+        } else {
+            ctx.occurrences.push((e, 0));
+            0
+        };
+        DisjKey::Expr(e, n)
     }
 
     /// The disjunct chosen for `key` in `v` or one of its disjunct ancestors.
@@ -265,6 +306,29 @@ impl Engine {
             .as_ref()
             .and_then(|e| e.choices.iter().find(|(k, _)| *k == key))
             .map(|&(_, i)| i as usize)
+    }
+
+    /// Whether an ancestor of `v` (not counting the vertex `v` is a disjunct of) already
+    /// unified `w` through a reference.
+    // ponytail: walks the ancestor chain per reference, O(depth); keep a persistent set per
+    // vertex if deep trees make this hot.
+    fn followed_above(&self, v: VertexId, w: VertexId) -> bool {
+        let mut a = v;
+        while self.store.v(a).is_disjunct {
+            match self.store.v(a).parent {
+                Some(p) => a = p,
+                None => return false,
+            }
+        }
+        let mut cur = self.store.v(a).parent;
+        while let Some(c) = cur {
+            let x = self.store.v(c);
+            if x.extra.as_ref().is_some_and(|e| e.followed.contains(&w)) {
+                return true;
+            }
+            cur = x.parent;
+        }
+        false
     }
 
     /// Whether `a` is `v` or one of its ancestors.
@@ -286,7 +350,7 @@ impl Engine {
 
     /// Unifies the conjuncts of `w` into the vertex being expanded.
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
-        if w == ctx.v || ctx.seen.contains(&(w, close)) {
+        if w == ctx.v || ctx.seen.contains(&w) {
             ctx.progress += 1;
             return;
         }
@@ -295,8 +359,14 @@ impl Engine {
             self.add_err(ctx.v, b.arc());
             return;
         }
-        ctx.seen.push((w, close));
+        ctx.seen.push(w);
         ctx.progress += 1;
+        if self.followed_above(ctx.v, w) {
+            ctx.cyclic = true;
+        } else {
+            ctx.noncyclic = true;
+        }
+        self.store.vm(ctx.v).extra().followed.push(w);
         let conjuncts = self.store.v(w).conjuncts.clone();
         if conjuncts.is_empty() {
             self.add_computed(ctx, w, close);
@@ -347,7 +417,7 @@ impl Engine {
                         })
                         .collect();
                     let has_defaults = terms.iter().any(|t| t.1);
-                    let key = origin.unwrap_or(DisjKey::Value(w));
+                    let key = origin.map_or(DisjKey::Value(w), |e| Self::disj_key(ctx, e));
                     if let Some(i) = self.choice(ctx.v, key) {
                         if let Some((c, _)) = terms.into_iter().nth(i) {
                             self.add_conjunct(ctx, c);

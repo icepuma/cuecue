@@ -1,0 +1,14 @@
+[package]
+name = "cuecue-load"
+description = "Loading CUE files, packages and modules behind a filesystem trait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cuecue-syntax = { path = "../cuecue-syntax" }
+
+[lints]
+workspace = true

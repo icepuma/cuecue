@@ -32,6 +32,7 @@ mod store;
 mod value;
 
 pub use compile::{CompileError, SourceFile};
+pub use cuecue_num::Int;
 pub use engine::{Engine, Limits};
 pub use error::{Bottom, ErrCode};
 pub use export::ExportError;

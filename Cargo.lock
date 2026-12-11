@@ -160,6 +160,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuecue"
+version = "0.1.0"
+dependencies = [
+ "cuecue-eval",
+ "cuecue-load",
+ "cuecue-syntax",
+]
+
+[[package]]
 name = "cuecue-bench"
 version = "0.1.0"
 dependencies = [
@@ -173,6 +182,7 @@ dependencies = [
 name = "cuecue-conformance"
 version = "0.1.0"
 dependencies = [
+ "cuecue",
  "serde_json",
 ]
 
@@ -204,6 +214,13 @@ dependencies = [
 [[package]]
 name = "cuecue-kernels"
 version = "0.1.0"
+
+[[package]]
+name = "cuecue-load"
+version = "0.1.0"
+dependencies = [
+ "cuecue-syntax",
+]
 
 [[package]]
 name = "cuecue-num"

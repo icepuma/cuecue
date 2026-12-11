@@ -58,13 +58,16 @@ pub struct Limits {
     pub max_steps: u64,
     /// Maximum nesting of vertex evaluation.
     pub max_depth: u32,
+    /// Maximum number of vertices (bounds memory).
+    pub max_vertices: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            max_steps: 50_000_000,
+            max_steps: 5_000_000,
             max_depth: 2_000,
+            max_vertices: 4_000_000,
         }
     }
 }
@@ -137,7 +140,9 @@ impl Engine {
     /// Counts a step; returns an error once the budget is exhausted.
     pub(crate) fn step(&mut self) -> Result<(), Arc<Bottom>> {
         self.steps += 1;
-        if self.steps > self.limits.max_steps {
+        if self.steps > self.limits.max_steps
+            || self.store.vertices.len() > self.limits.max_vertices
+        {
             self.exhausted = true;
         }
         if self.exhausted {
