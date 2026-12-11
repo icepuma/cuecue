@@ -137,7 +137,9 @@ impl Engine {
                 ka.name(),
                 kb.name()
             );
+            // The kind may have been restricted by a bound or validator, which is named.
             let mut ps = self.store.v(v).pos.clone();
+            ps.extend(self.store.v(v).constraints().iter().map(|(_, p)| *p));
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             return false;
