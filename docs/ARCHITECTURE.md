@@ -33,6 +33,7 @@ anneal result is a bug. Within that constraint, every design choice is judged on
 | `cuecue-kernels` | dependency-free scalar kernels (kind lattice, bound/default algebra). Verified with anneal. |
 | `cuecue-eval` | value model, compiler AST→IR, evaluator (unification, disjunction, defaults, closedness, comprehensions, cycles), builtin stdlib. Pure: no I/O. |
 | `cuecue-load` | file/module/package loading (`cue.mod`, imports, build tags) behind a filesystem trait. |
+| `cuecue-registry` | OCI module registry client implementing `ModuleResolver` (network I/O lives only here). |
 | `cuecue` | public embedding API: load, lookup, decode, export JSON/YAML, errors with positions. |
 | `cuecue-cli` | `cuecue eval/export/vet` binary, used for differential testing against `cue`. |
 
@@ -51,7 +52,7 @@ cuenv today calls a Go fork of CUE (`rawkode/cue`, ≈v0.18) through cgo. To rep
 - **Loading:** a module root (`cue.mod/module.cue`) plus a target dir and package name. Same-package files in
   ancestor dirs are unified in. In-module imports, `./...` recursion with CUE's skip rules (`.`/`_` dirs,
   `testdata`, nested `cue.mod`), and all packages in a directory. Dependencies come from `cue.mod/pkg`,
-  `cue.mod/gen`, and registry modules already in the CUE cache. Network fetching is a host concern.
+  `cue.mod/gen`, and registry modules (fetched by `cuecue-registry`, see FEATURES.md).
 - **Evaluation output:** strict export (concrete, final) and lenient export (non-concrete → `null`,
   only real errors fail), exact numbers, regular fields only.
 - **Introspection:** field iteration with kinds (regular/optional/required/definition/hidden), source positions

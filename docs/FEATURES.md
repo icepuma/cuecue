@@ -48,6 +48,16 @@ No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best
   Go has no equivalent (#2855). Correctness gate: for every corpus case and a random edit sequence, incremental
   results must equal a from-scratch evaluation.
 
+- **Registry fetching** in a separate `cuecue-registry` crate, behind the `registry` feature of `cuecue`. It implements
+  `ModuleResolver`:
+  - `CUE_REGISTRY` config, with `registry.cue.works` as the default.
+  - OCI distribution API and auth: docker config and `cue login` credentials.
+  - Minimal version selection and checksum verification.
+  - Writes into the shared CUE cache layout, so the cache stays interoperable with Go `cue`.
+  - `mod tidy`/`mod get` equivalents in the CLI.
+
+  The evaluator stays pure; only this crate does network I/O.
+
 ## Later
 
-LSP, registry fetching, `cue get go`, protobuf, a C ABI and Python bindings. Async resolver traits are a deliberate non-goal: hosts prefetch.
+LSP, `cue get go`, protobuf, a C ABI and Python bindings. Async resolver traits are a deliberate non-goal: hosts prefetch.
