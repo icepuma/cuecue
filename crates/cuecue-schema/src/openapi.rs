@@ -1,6 +1,10 @@
-//! `OpenAPI` 3 to CUE (Go's `encoding/openapi.Extract`): the schemas in
-//! `components.schemas` become definitions, `info` is kept with defaults for `title` and
-//! `version`.
+//! `OpenAPI` 3 to CUE (Go's `encoding/openapi.Extract`): the schemas in `components.schemas`
+//! become definitions, `info` is kept with defaults for `title` and `version`. [`generate`]
+//! goes the other way.
+
+mod build;
+
+pub use build::{GenConfig, generate};
 
 use cuecue_encoding::{Data, FileId};
 use cuecue_format::{Constraint, Node, NodeId, RelPos};

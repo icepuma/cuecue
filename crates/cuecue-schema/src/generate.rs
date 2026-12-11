@@ -125,6 +125,31 @@ pub trait SchemaValue: Clone {
     fn is_fully_concrete(&self) -> bool;
     /// The doc comments of the value, trimmed.
     fn doc(&self) -> Vec<String>;
+    /// The default of a disjunction (Go's `Value.Default`).
+    fn default(&self) -> Option<Self> {
+        None
+    }
+    /// The value as data if it is concrete, structs and lists included.
+    fn concrete(&self) -> Option<Literal> {
+        self.literal()
+    }
+    /// The body of field attribute `@name(...)`.
+    fn attribute(&self, _name: &str) -> Option<String> {
+        None
+    }
+    /// The definitions declared in a struct, in order (the name includes `#`).
+    fn definitions(&self) -> Vec<(String, Self)> {
+        Vec::new()
+    }
+    /// The name of the predeclared type the value is (`int32`, `float64`, `bytes`,
+    /// `time.Time`, `time.Format ("2006-01-02")`), as Go prints it.
+    fn type_name(&self) -> Option<String> {
+        None
+    }
+    /// Whether every instance of `other` is an instance of `self` (Go's `Subsume`).
+    fn subsumes(&self, _other: &Self) -> bool {
+        false
+    }
 }
 
 /// Names the definition for a reference path.
@@ -191,6 +216,8 @@ enum Item {
     Description(String, I),
     Type(Vec<&'static str>),
     Bytes,
+    Format(String),
+    SizedNumber(&'static str, &'static str),
     Pattern(String),
     Bounds(Op, String, bool),
     MultipleOf(String),
@@ -218,6 +245,7 @@ struct Dialect {
     pattern_properties: bool,
     ref_siblings: bool,
     bytes_content_encoding: bool,
+    numeric_formats: bool,
 }
 
 #[derive(PartialEq)]
@@ -240,6 +268,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             pattern_properties: true,
             ref_siblings: true,
             bytes_content_encoding: true,
+            numeric_formats: false,
         },
         Version::Draft7 => Dialect {
             schema_keyword: true,
@@ -252,6 +281,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             pattern_properties: true,
             ref_siblings: false,
             bytes_content_encoding: true,
+            numeric_formats: false,
         },
         Version::OpenApi => Dialect {
             schema_keyword: false,
@@ -264,6 +294,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             pattern_properties: false,
             ref_siblings: false,
             bytes_content_encoding: false,
+            numeric_formats: true,
         },
         v => {
             return Err(format!(
@@ -283,6 +314,8 @@ struct Gen<'c, V> {
     defs: Vec<(CuePath, Option<I>)>,
     errs: Vec<String>,
     depth: usize,
+    /// The names of `defs`, once assigned.
+    names: Vec<String>,
     _v: std::marker::PhantomData<V>,
 }
 
@@ -301,6 +334,7 @@ pub fn generate<V: SchemaValue>(v: &V, cfg: &GenerateConfig) -> Result<String, S
         defs: Vec::new(),
         errs: Vec::new(),
         depth: 0,
+        names: Vec::new(),
         _v: std::marker::PhantomData,
     };
     let mode = if v.is_closed_recursively() {
@@ -421,6 +455,12 @@ impl<V: SchemaValue> Gen<'_, V> {
                 }
             }
             Op::And => {
+                if self.d.numeric_formats
+                    && matches!(v.incomplete_kind(), Kind::INT | Kind::FLOAT | Kind::NUMBER)
+                    && let Some((t, f)) = v.type_name().and_then(|n| sized_number(&n))
+                {
+                    return Item::SizedNumber(t, f);
+                }
                 if v.kind() == Kind::STRUCT {
                     let st = self.make_struct_item(&v, mode);
                     return self.all_of(vec![st, Item::Type(vec!["object"])]);
@@ -568,6 +608,26 @@ impl<V: SchemaValue> Gen<'_, V> {
                 self.all_of(vec![
                     Item::Type(vec!["string"]),
                     Item::LengthBounds(bound(&name), n),
+                ])
+            }
+            "time.Format" => {
+                let Some(Literal::String(layout)) = args.get(1).and_then(SchemaValue::literal)
+                else {
+                    self.errs
+                        .push("time.Format expects a string argument".into());
+                    return Some(Item::False);
+                };
+                let format = match layout.as_str() {
+                    "2006-01-02T15:04:05Z07:00" | "2006-01-02T15:04:05.999999999Z07:00" => {
+                        "date-time"
+                    }
+                    "2006-01-02" => "date",
+                    "15:04:05" => "time",
+                    _ => return Some(Item::Type(vec!["string"])),
+                };
+                self.all_of(vec![
+                    Item::Type(vec!["string"]),
+                    Item::Format(format.into()),
                 ])
             }
             "math.MultipleOf" => {
@@ -747,12 +807,14 @@ impl<V: SchemaValue> Gen<'_, V> {
     }
 
     fn assign_names(&mut self) -> Result<Vec<(String, I)>, String> {
+        let paths: Vec<CuePath> = self.defs.iter().map(|(p, _)| p.clone()).collect();
+        self.names = match &self.cfg.name_func {
+            Some(f) => paths.iter().map(&**f).collect(),
+            None => default_names(&paths),
+        };
         let mut out: Vec<(String, I)> = Vec::new();
-        for (path, item) in &self.defs {
-            let name = match &self.cfg.name_func {
-                Some(f) => f(path),
-                None => default_name(path),
-            };
+        for (name, (_, item)) in self.names.iter().zip(&self.defs) {
+            let name = name.clone();
             if name.is_empty() {
                 return Err("NamesFunc did not set Name field in all *CUERef values".into());
             }
@@ -766,11 +828,7 @@ impl<V: SchemaValue> Gen<'_, V> {
     }
 
     fn ref_name(&self, i: usize) -> String {
-        let path = &self.defs[i].0;
-        match &self.cfg.name_func {
-            Some(f) => f(path),
-            None => default_name(path),
-        }
+        self.names.get(i).cloned().unwrap_or_default()
     }
 
     // --- optimization ---
@@ -934,6 +992,15 @@ impl<V: SchemaValue> Gen<'_, V> {
                 R::False => R::False,
             },
             Item::Type(kinds) => self.render_type(o, &kinds),
+            Item::Format(f) => {
+                let s = o.string(&f);
+                one("format", s)
+            }
+            Item::SizedNumber(t, f) => {
+                let t = o.string(t);
+                let f = o.string(f);
+                R::Struct(vec![("type".into(), t), ("format".into(), f)])
+            }
             Item::Bytes => {
                 let t = o.string("string");
                 let mut f = vec![("type".to_owned(), t)];
@@ -1198,6 +1265,17 @@ fn lit_of(o: &mut Out, r: R) -> NodeId {
     }
 }
 
+/// Go's `sizedNumberFormats`: the `OpenAPI` type and format of a sized number type.
+fn sized_number(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "int32" => ("integer", "int32"),
+        "int64" => ("integer", "int64"),
+        "float32" => ("number", "float"),
+        "float64" => ("number", "double"),
+        _ => return None,
+    })
+}
+
 fn interacts(a: &str, b: &str) -> bool {
     const GROUPS: [&[&str]; 4] = [
         &["properties", "patternProperties", "additionalProperties"],
@@ -1308,15 +1386,82 @@ fn is_definition(p: &CuePath) -> bool {
     matches!(p.0.last(), Some(Selector::Def(_) | Selector::HiddenDef(_)))
 }
 
-/// Go's `DefaultNameFunc` for unambiguous names: the last selector, without `#`.
-fn default_name(p: &CuePath) -> String {
-    match p.0.last() {
-        Some(Selector::Def(n) | Selector::HiddenDef(n)) => {
-            n.trim_start_matches('_').trim_start_matches('#').to_owned()
+/// Go's `defName`: the last `depth` selectors, definitions without `#` unless `raw`.
+fn def_name(sels: &[Selector], depth: usize, raw: bool) -> String {
+    let start = sels.len().saturating_sub(depth);
+    let mut parts = Vec::new();
+    for sel in &sels[start..] {
+        let full = sel.to_string();
+        let s = if !raw && matches!(sel, Selector::Def(_) | Selector::HiddenDef(_)) {
+            full.trim_start_matches('_')
+                .trim_start_matches('#')
+                .to_owned()
+        } else {
+            full
+        };
+        if !s.is_empty() {
+            parts.push(s);
         }
-        Some(Selector::Str(n) | Selector::Hidden(n)) => n.clone(),
-        Some(Selector::Index(i)) => i.to_string(),
-        None => String::new(),
+    }
+    parts.join(".")
+}
+
+/// Go's `DefaultNamesFunc`: the shortest selector suffix that tells the references apart,
+/// then `#` kept on definitions if that helps.
+// ponytail: Go's last resort, qualifying with the package name or import path, needs package
+// information the references don't carry here.
+fn default_names(paths: &[CuePath]) -> Vec<String> {
+    let mut st: Vec<(usize, bool)> = vec![(1, false); paths.len()];
+    let name = |i: usize, (d, r): (usize, bool)| def_name(&paths[i].0, d, r);
+    let mut names: Vec<String> = (0..paths.len()).map(|i| name(i, st[i])).collect();
+    loop {
+        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, n) in names.iter().enumerate() {
+            groups.entry(n.clone()).or_default().push(i);
+        }
+        let mut changed = false;
+        for (n, group) in groups {
+            if !n.is_empty() && group.len() <= 1 {
+                continue;
+            }
+            let mut deepened = false;
+            for &i in &group {
+                if st[i].0 < paths[i].0.len() {
+                    st[i].0 += 1;
+                    names[i] = name(i, st[i]);
+                    deepened = true;
+                }
+            }
+            if deepened {
+                changed = true;
+                continue;
+            }
+            if group.iter().all(|&i| st[i].1) {
+                continue;
+            }
+            let stats = |raw: bool| {
+                let ns: Vec<String> = group.iter().map(|&i| name(i, (st[i].0, raw))).collect();
+                let empty = ns.iter().filter(|n| n.is_empty()).count();
+                let distinct = ns
+                    .iter()
+                    .filter(|n| !n.is_empty())
+                    .collect::<BTreeSet<_>>()
+                    .len();
+                (distinct, empty)
+            };
+            let (d0, e0) = stats(false);
+            let (d1, e1) = stats(true);
+            if d1 > d0 || (d1 == d0 && e1 < e0) {
+                for &i in &group {
+                    st[i].1 = true;
+                    names[i] = name(i, st[i]);
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            return names;
+        }
     }
 }
 

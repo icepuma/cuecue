@@ -377,4 +377,112 @@ impl SchemaValue for CueValue<'_> {
             .doc(v)
             .map_or_else(Vec::new, |d| vec![d.trim().to_owned()])
     }
+
+    fn default(&self) -> Option<Self> {
+        let v = self.value()?;
+        let d = self.ctx.borrow_mut().default(v)?;
+        Some(self.with(N::Value(d)))
+    }
+
+    fn concrete(&self) -> Option<Literal> {
+        if let N::Lit(l) = &self.node {
+            return Some(l.clone());
+        }
+        let v = self.value()?;
+        let mut ctx = self.ctx.borrow_mut();
+        ctx.validate(v, true).ok()?;
+        ctx.export(v).ok().map(exported)
+    }
+
+    fn attribute(&self, name: &str) -> Option<String> {
+        let N::Value(v) = self.node else { return None };
+        self.ctx.borrow().attribute(v, name)
+    }
+
+    fn definitions(&self) -> Vec<(String, Self)> {
+        let Some(v) = self.value() else {
+            return Vec::new();
+        };
+        let fs = self.ctx.borrow_mut().fields(v);
+        fs.into_iter()
+            .filter(|f| f.is_definition() && !f.is_hidden())
+            .map(|f| (f.selector, self.with(N::Value(f.value))))
+            .collect()
+    }
+
+    fn type_name(&self) -> Option<String> {
+        let v = self.value()?;
+        let mut ctx = self.ctx.borrow_mut();
+        let kind = ctx.incomplete_kind(v).bits();
+        let cs = ctx.constraints(v);
+        if cs.is_empty() {
+            return (kind == Kind::BYTES.0).then(|| "bytes".to_owned());
+        }
+        if let [Constraint::Validator { name, args }] = cs.as_slice() {
+            return Some(match args.as_slice() {
+                [] => name.clone(),
+                [cuecue::Literal::String(a)] => format!("{name} ({a:?})"),
+                _ => return None,
+            });
+        }
+        let mut lo = None;
+        let mut hi = None;
+        for c in &cs {
+            match c {
+                Constraint::Bound {
+                    op: ">=",
+                    value: cuecue::Literal::Num(n),
+                } => lo = Some(n.to_cue()),
+                Constraint::Bound {
+                    op: "<=",
+                    value: cuecue::Literal::Num(n),
+                } => hi = Some(n.to_cue()),
+                _ => return None,
+            }
+        }
+        let (lo, hi) = (lo?, hi?);
+        SIZED
+            .iter()
+            .find(|(_, k, l, h)| *k == kind && *l == lo && *h == hi)
+            .map(|(n, ..)| (*n).to_owned())
+    }
+}
+
+/// Predeclared sized number types: name, kind bits, bounds as the evaluator prints them.
+const SIZED: &[(&str, u16, &str, &str)] = &[
+    ("int8", 4, "-128", "127"),
+    ("int16", 4, "-32768", "32767"),
+    ("int32", 4, "-2147483648", "2147483647"),
+    ("int64", 4, "-9223372036854775808", "9223372036854775807"),
+    ("uint8", 4, "0", "255"),
+    ("uint16", 4, "0", "65535"),
+    ("uint32", 4, "0", "4294967295"),
+    ("uint64", 4, "0", "18446744073709551615"),
+    (
+        "float32",
+        12,
+        "-340282346638528859811704183484516925440.0",
+        "340282346638528859811704183484516925440.0",
+    ),
+    (
+        "float64",
+        12,
+        "-1.797693134862315708145274237317043567981e+308",
+        "1.797693134862315708145274237317043567981e+308",
+    ),
+];
+
+fn exported(e: cuecue::Exported) -> Literal {
+    match e {
+        cuecue::Exported::Null => Literal::Null,
+        cuecue::Exported::Bool(b) => Literal::Bool(b),
+        cuecue::Exported::Num(n) if n.is_int() => Literal::Int(n.to_cue()),
+        cuecue::Exported::Num(n) => Literal::Float(n.to_cue()),
+        cuecue::Exported::String(s) => Literal::String(s),
+        cuecue::Exported::Bytes(b) => Literal::String(String::from_utf8_lossy(&b).into_owned()),
+        cuecue::Exported::List(xs) => Literal::List(xs.into_iter().map(exported).collect()),
+        cuecue::Exported::Struct(fs) => {
+            Literal::Struct(fs.into_iter().map(|(k, v)| (k, exported(v))).collect())
+        }
+    }
 }
