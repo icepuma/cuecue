@@ -152,6 +152,12 @@ pub trait SchemaValue: Clone {
     fn package(&self) -> String {
         String::new()
     }
+    /// `self` evaluated (Go's `Value.Eval`): [`SchemaValue::expr`] of an unresolved
+    /// disjunction then gives its alternatives, even if `self` was written as a selector.
+    #[must_use]
+    fn eval(&self) -> Self {
+        self.clone()
+    }
     /// Whether every instance of `other` is an instance of `self`, ignoring closedness and
     /// optionality (Go's `Subsume(other, cue.Schema())`).
     fn subsumes(&self, _other: &Self) -> bool {

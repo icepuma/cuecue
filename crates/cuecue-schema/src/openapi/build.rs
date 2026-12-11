@@ -403,6 +403,17 @@ impl<V: SchemaValue> Ctx<'_, V> {
             }
             is_ref = !has_no_ref && refs.len() == 1;
         }
+        // Go's `values.Eval()` for what is neither a struct nor a lone reference.
+        let values: Vec<V> = values
+            .into_iter()
+            .map(|x| {
+                if is_ref || x.incomplete_kind().0 & Kind::STRUCT.0 == Kind::STRUCT.0 {
+                    x
+                } else {
+                    x.eval()
+                }
+            })
+            .collect();
         for c in values.iter().flat_map(|x| split(Op::And, x)) {
             if is_scalar_concrete(&c) {
                 self.dispatch(b, &c);
@@ -545,8 +556,15 @@ impl<V: SchemaValue> Ctx<'_, V> {
         if !required.is_empty() {
             self.set_filter(b, "required", J::List(required));
         }
-        let has_props = b.single.as_ref().is_some_and(|s| exists(s, "properties"));
-        let mut properties = Vec::new();
+        // Go adds to the `properties` of an earlier conjunct in place.
+        let mut properties = match b.single.as_mut().and_then(|s| {
+            s.iter_mut()
+                .find(|(k, _)| k == "properties")
+                .map(|(_, v)| std::mem::replace(v, J::Null))
+        }) {
+            Some(J::Obj(o)) => o,
+            _ => Vec::new(),
+        };
         for f in &fields {
             let schema = self.schema(None, Selector::Str(f.name.clone()), &f.value);
             if b.core.is_none() || !schema.is_empty() {
@@ -566,7 +584,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
                 set(&mut self.schemas, &r, J::Obj(schema));
             }
         }
-        if !has_props && !properties.is_empty() {
+        if !properties.is_empty() {
             set_single(b, "properties", J::Obj(properties));
         }
         if let Some(t) = v.any_field() {

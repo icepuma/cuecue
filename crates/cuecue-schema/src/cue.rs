@@ -19,6 +19,8 @@ pub struct CueValue<'c> {
     /// The import path of the package `root` is, if it was reached through a reference.
     pkg: Option<Rc<str>>,
     resolve: Option<&'c Resolver<'c>>,
+    /// [`SchemaValue::eval`]: `expr` gives the alternatives of an unresolved disjunction.
+    evaluated: bool,
 }
 
 /// Gives the root value of an imported package by import path.
@@ -51,6 +53,7 @@ impl<'c> CueValue<'c> {
             node: N::Value(v),
             pkg: None,
             resolve: None,
+            evaluated: false,
         }
     }
 
@@ -69,6 +72,7 @@ impl<'c> CueValue<'c> {
             node,
             pkg: self.pkg.clone(),
             resolve: self.resolve,
+            evaluated: false,
         }
     }
 
@@ -155,6 +159,32 @@ impl SchemaValue for CueValue<'_> {
     fn expr(&self) -> (Op, Vec<Self>) {
         match &self.node {
             N::Value(v) => {
+                let d = if self.evaluated {
+                    self.ctx.borrow_mut().disjunction(*v)
+                } else {
+                    None
+                };
+                if let Some(d) = d {
+                    // Go's `Value.Expr` of a disjunction: a default another alternative
+                    // subsumes is dropped, and a sole survivor is reported as itself.
+                    let mut ctx = self.ctx.borrow_mut();
+                    let a: Vec<Value> = (d.values.iter().enumerate())
+                        .filter(|&(i, &x)| {
+                            d.default != Some(i)
+                                || !(d.values.iter().enumerate())
+                                    .any(|(j, &n)| j != i && ctx.subsumes(n, x))
+                        })
+                        .map(|(_, &x)| x)
+                        .collect();
+                    drop(ctx);
+                    if let [x] = a[..] {
+                        return self.with(N::Value(x)).expr();
+                    }
+                    return (
+                        Op::Or,
+                        a.into_iter().map(|x| self.with(N::Value(x))).collect(),
+                    );
+                }
                 let (op, a) = self.ctx.borrow_mut().expr(*v);
                 let op = match op {
                     cuecue::Op::None => Op::None,
@@ -333,6 +363,12 @@ impl SchemaValue for CueValue<'_> {
     fn is_closed_recursively(&self) -> bool {
         self.value()
             .is_some_and(|v| self.ctx.borrow_mut().is_closed_recursively(v))
+    }
+
+    fn eval(&self) -> Self {
+        let mut v = self.clone();
+        v.evaluated = true;
+        v
     }
 
     fn package(&self) -> String {
