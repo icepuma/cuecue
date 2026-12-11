@@ -316,6 +316,9 @@ impl Compiler<'_> {
             return Some(self.add(Ir::Builtin(f), pos));
         }
         let (lo, hi, k) = range(n)?;
+        // Go's range conjunction is synthesized: it has no source position.
+        let _ = pos;
+        let pos = Pos::NONE;
         let mut e = self.add(Ir::Basic(k), pos);
         for (op, text) in [(BoundOp::Ge, lo), (BoundOp::Le, hi)] {
             let Some(text) = text else { continue };

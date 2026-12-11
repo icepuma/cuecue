@@ -149,10 +149,9 @@ impl Exporter<'_> {
         let mut b = Bottom::incomplete(format!("incomplete value {s}"));
         if let Some(w) = w {
             let w = self.eng.store.deref(w);
-            b = b.at_all(&self.eng.store.v(w).pos.clone());
-            if b.pos.is_empty() {
-                b = b.at_all(&self.eng.conjunct_positions(w));
-            }
+            b = b
+                .at_all(&self.eng.value_pos(w))
+                .at_all(&self.eng.conjunct_positions(w));
         }
         self.err(path, b.arc());
     }

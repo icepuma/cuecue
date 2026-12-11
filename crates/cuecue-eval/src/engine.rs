@@ -351,6 +351,22 @@ impl Engine {
             .join(".")
     }
 
+    /// The position of the value of `v` as Go's `Pos(v.Value())`: that of its single basic
+    /// type or constraint, none for a conjunction of several.
+    pub(crate) fn value_pos(&self, v: VertexId) -> Vec<Pos> {
+        let x = self.store.v(v);
+        let cs = x.constraints();
+        let implied = (cs.iter()).fold(crate::kind::Kind::TOP, |k, (c, _)| {
+            k & self.constraint_kind(c)
+        });
+        let basic = cs.is_empty() || x.kind != implied;
+        match (cs, basic) {
+            ([(_, p)], false) => vec![*p],
+            ([], true) => x.pos.first().copied().into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Positions of the conjuncts of `v`.
     pub(crate) fn conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
         self.store
