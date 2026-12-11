@@ -202,7 +202,7 @@ fn unique_items(c: &mut Call<'_>) -> R {
                     return Ok(Val::bool(false));
                 }
                 let k = c.kind_of(&l[i]);
-                let msg = if k == Kind::LIST || k == Kind::STRUCT {
+                let msg = if k == Kind::LIST || k == Kind::STRUCT || !c.is_concrete(&l[i]) {
                     format!("equal values at position {i} and {j}")
                 } else {
                     format!("equal value ({}) at position {i} and {j}", c.format(&l[i]))

@@ -94,15 +94,7 @@ pub fn package() -> Package {
             let v = unmarshal(c, &src)?;
             let u = c.unify(vec![v, schema]);
             // Go's `Validate(Final)`: errors and missing required fields, not concreteness.
-            // ponytail: told apart by message; a non-concrete `check_final` mode would be exact.
-            match c.check_final(&u) {
-                Err(e) if e.incomplete && !requires(&e) => Ok(Val::bool(true)),
-                r => r.map(|()| Val::bool(true)),
-            }
+            c.check_final_partial(&u)?;
+            Ok(Val::bool(true))
         })
-}
-
-/// Whether an error reports a missing required field.
-fn requires(e: &CallError) -> bool {
-    e.msg == "field is required but not present" || e.children.iter().any(requires)
 }

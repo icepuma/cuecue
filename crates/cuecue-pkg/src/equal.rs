@@ -4,7 +4,7 @@ use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, Val};
 
 /// Whether two values are equal. Numbers compare by value (`1 == 1.0`); structs compare their
-/// regular fields regardless of order. Non-concrete or erroneous values are never equal.
+/// regular fields regardless of order. Erroneous values are never equal.
 pub(crate) fn equal(c: &mut Call<'_>, a: &Val, b: &Val) -> bool {
     let (ka, kb) = (c.kind_of(a), c.kind_of(b));
     if ka.is_bottom() || kb.is_bottom() {
@@ -30,8 +30,11 @@ pub(crate) fn equal(c: &mut Call<'_>, a: &Val, b: &Val) -> bool {
                     .is_some_and(|(_, q)| equal(c, p, q))
             });
     }
-    if !ka.is_single() || !c.is_concrete(a) || !c.is_concrete(b) {
-        return false;
+    let (ca, cb) = (c.is_concrete(a), c.is_concrete(b));
+    if !ka.is_single() || !ca || !cb {
+        // ponytail: non-concrete values (`int`, `>1`, `_`) compare by their printed form, as Go
+        // compares them structurally; exact for kinds and bounds.
+        return !ca && !cb && c.format(a) == c.format(b);
     }
     if ka.leq(Kind::NUMBER) {
         return match (c.as_num(a), c.as_num(b)) {
