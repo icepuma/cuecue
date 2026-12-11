@@ -603,7 +603,11 @@ impl Context {
             incomplete: b.is_incomplete(),
         });
         for c in &b.children {
-            self.push_bottom(out, path, c);
+            // A listed error keeps the path of the field it occurred in.
+            match &c.path {
+                Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),
+                None => self.push_bottom(out, path, c),
+            }
         }
     }
 

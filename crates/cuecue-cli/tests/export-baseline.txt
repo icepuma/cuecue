@@ -614,6 +614,7 @@ cue/benchmarks/decimal yaml
 cue/benchmarks/deduparc
 cue/benchmarks/deduparc yaml
 cue/benchmarks/dedupelem
+cue/benchmarks/dedupelem msg
 cue/benchmarks/disjunctelim
 cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
@@ -729,6 +730,7 @@ cue/comprehensions/issue287 yaml
 cue/comprehensions/issue293
 cue/comprehensions/issue293 msg
 cue/comprehensions/issue3007
+cue/comprehensions/issue3007 msg
 cue/comprehensions/issue3762
 cue/comprehensions/issue3762 yaml
 cue/comprehensions/issue3763
@@ -1011,6 +1013,7 @@ cue/eval/basictypes
 cue/eval/bounds
 cue/eval/bulk
 cue/eval/closed_disjunction
+cue/eval/closed_disjunction msg
 cue/eval/closedness
 cue/eval/closedness_old
 cue/eval/comprehensions
@@ -1104,6 +1107,8 @@ cue/eval/resolve_env
 cue/eval/selectors
 cue/eval/sharing
 cue/eval/shortcircuit
+cue/eval/shortcircuit_noexp
+cue/eval/shortcircuit_noexp msg
 cue/eval/structs
 cue/eval/structs yaml
 cue/eval/unify
@@ -1356,6 +1361,7 @@ cue/resolve/025_definitions
 cue/resolve/027_new-style_definitions
 cue/resolve/027_new-style_definitions yaml
 cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template
+cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template msg
 cue/resolve/030_definitions_with_disjunctions
 cue/resolve/031_definitions_with_disjunctions_recurisive
 cue/resolve/031_definitions_with_disjunctions_recurisive yaml

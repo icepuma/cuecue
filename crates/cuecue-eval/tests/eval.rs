@@ -24,7 +24,10 @@ fn export(src: &str) -> Result<String, String> {
     let root = rt.root(id);
     rt.export_json(root).map_err(|es| {
         es.iter()
-            .map(|e| format!("{}: {}", rt.path_string(&e.path), e.err.msg))
+            .map(|e| {
+                let path = e.err.path.as_deref().unwrap_or(&e.path);
+                format!("{}: {}", rt.path_string(path), e.err.msg)
+            })
             .collect::<Vec<_>>()
             .join("\n")
     })
@@ -547,5 +550,16 @@ fn embedded_own_field_embeds_what_the_embedding_adds() {
     ok(
         "t: {\n\tc.d\n\te: f: 1\n\tc: d: c: d: e: g: 1\n}",
         r#"{"t":{"e":{"g":1,"f":1},"c":{"d":{"e":{"g":1},"c":{"d":{"e":{"g":1}}}}}}}"#,
+    );
+}
+
+/// Go's `selectErrors`: disjuncts failing alike are reported once, as the error of the field
+/// that failed rather than as "N errors in empty disjunction".
+#[test]
+fn disjuncts_failing_alike_report_one_error() {
+    let e = export("x: {t: \"a\"} | {t: \"a\", u: 1} | {t: \"a\", v: 1}\nx: t: \"b\"").unwrap_err();
+    assert!(
+        !e.contains('\n') && e.starts_with("x.t: conflicting values"),
+        "{e}"
     );
 }
