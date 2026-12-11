@@ -11,10 +11,48 @@ use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{Validator, Value};
 
 impl Engine {
-    /// Evaluates the call `func(args)` at `src`.
-    pub(crate) fn call(&mut self, func: ExprId, args: &[ExprId], env: EnvId, src: Pos) -> Value {
+    /// Evaluates the call `call`, `func(args)`, at `src`.
+    pub(crate) fn call(
+        &mut self,
+        call: ExprId,
+        func: ExprId,
+        args: &[ExprId],
+        env: EnvId,
+        src: Pos,
+    ) -> Value {
         let fv = self.eval_expr(func, env);
+        // ponytail: labeled builtin arguments bind positionally until the builtins carry
+        // Go's `func(...)` signatures (step 4 of the functions port).
+        let partial = matches!(self.prog.ir(call), Ir::Call { partial: true, .. });
+        // Go's `unresolvedDisjunction`: it is not known which disjunct to call; further
+        // unification may still resolve it.
+        if let Value::Vertex(w) = fv {
+            let w = self.store.deref(w);
+            if self.store.v(w).is_disjunction && self.default_vertex(w).is_none() {
+                let s = self.fmt_expr(func);
+                let d = self.fmt_value(&Value::Vertex(w));
+                let k = self.kind_of(&Value::Vertex(w));
+                return Value::bottom(
+                    Bottom::incomplete(format!(
+                        "cannot call {s}: unresolved disjunction {d} (type {})",
+                        k.name()
+                    ))
+                    .at(self.prog.pos(func))
+                    .primary(),
+                );
+            }
+        }
         let f = match self.concrete(&fv) {
+            Value::Fn(fv) => return self.call_fn(&fv, call, env, src),
+            Value::Func(_) if partial => {
+                let s = self.fmt_expr(func);
+                return Value::bottom(
+                    Bottom::eval(format!(
+                        "partial application of builtin {s} is not supported"
+                    ))
+                    .primary(),
+                );
+            }
             Value::Func(f) => f,
             // A one-parameter validator (`net.IPv4`) can also be called directly.
             Value::Validator(vd) if vd.args.is_empty() => vd.func,
@@ -33,6 +71,7 @@ impl Engine {
                         k.name()
                     ))
                     .at(self.prog.pos(func))
+                    .primary()
                 } else {
                     Bottom::eval(format!("cannot call non-function {s} (type {})", k.name()))
                 };

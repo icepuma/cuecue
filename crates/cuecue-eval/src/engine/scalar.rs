@@ -45,6 +45,7 @@ impl Engine {
                 }
                 self.add_constraint(v, val, pos);
             }
+            Value::Fn(f) => self.meet_fn(v, &f, pos),
             concrete => {
                 let k = concrete.scalar_kind();
                 if !self.meet_kind(v, k, &concrete, pos) {
@@ -77,6 +78,50 @@ impl Engine {
                 if !pos.is_none() {
                     vx.pos.push(pos);
                 }
+            }
+        }
+    }
+
+    /// Go's `nodeContext.addValueConjunct` for a function value: merged with a function or
+    /// builtin already there (`mergeFuncValues`, `mergeBuiltinFunc`), else conflicting.
+    fn meet_fn(&mut self, v: VertexId, f: &Arc<crate::value::FuncValue>, pos: Pos) {
+        let val = Value::Fn(f.clone());
+        if !self.meet_kind(v, Kind::FUNC, &val, pos) {
+            return;
+        }
+        self.schedule_default_check(f.head, v);
+        let Some(s) = self.store.v(v).scalar.clone() else {
+            let vx = self.store.vm(v);
+            vx.scalar = Some(val);
+            vx.scalar_pos = pos;
+            if !pos.is_none() {
+                vx.pos.push(pos);
+            }
+            return;
+        };
+        let merged = match &s {
+            Value::Fn(y) => self.merge_func_values(y, f),
+            _ => Ok(None),
+        };
+        match merged {
+            Ok(Some(z)) => {
+                self.store.vm(v).scalar = Some(Value::Fn(Arc::new(z)));
+                self.note_pos(v, pos);
+            }
+            Ok(None) => {
+                let msg = format!(
+                    "conflicting values {} and {}",
+                    self.fmt_value(&val),
+                    self.fmt_value(&s)
+                );
+                let mut ps = self.store.v(v).pos.clone();
+                ps.push(pos);
+                self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
+            }
+            Err(b) => {
+                let mut ps = self.store.v(v).pos.clone();
+                ps.push(pos);
+                self.add_err(v, (*b).clone().at_all(&ps).arc());
             }
         }
     }

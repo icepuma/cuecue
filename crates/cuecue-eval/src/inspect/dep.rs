@@ -250,7 +250,7 @@ impl Runtime {
                     self.mark_expr(x, env, s);
                 }
             }
-            Ir::Call { func, args } => {
+            Ir::Call { func, args, .. } => {
                 self.mark_expr(func, env, s);
                 let saved = std::mem::replace(&mut s.all, true);
                 for a in args {

@@ -14,14 +14,19 @@
 //! Lookups only expand, so evaluation is lazy: a reference evaluates exactly the vertices on its
 //! path.
 
+mod admission;
 mod arith;
 mod call;
 mod closedness;
 mod comprehension;
+mod debug;
 mod disjunction;
+mod entitlement;
 mod expr;
 mod fields;
 mod finalize;
+mod func;
+mod funcsig;
 mod list;
 mod order;
 mod print;
@@ -29,6 +34,7 @@ mod resolve;
 mod scalar;
 mod share;
 mod unify;
+mod witness;
 
 use std::sync::Arc;
 
@@ -122,6 +128,19 @@ pub struct Engine {
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
+    /// The id of the last call started.
+    pub(crate) next_call: u32,
+    /// The calls each environment created for a call belongs to, innermost last (see
+    /// `func.rs`). It grows for the whole evaluation, a few entries per call.
+    pub(crate) env_chains: FxMap<EnvId, std::sync::Arc<[func::CallFrame]>>,
+    /// Function literals whose defaults are checked once the vertex has completed its
+    /// arcs, with the vertex holding the function (Go's `funcDefaultChecks`).
+    pub(crate) default_checks: FxMap<VertexId, Vec<(crate::value::FuncType, VertexId)>>,
+    /// The state of the outermost coverage comparison of function signatures (see
+    /// `admission.rs`).
+    pub(crate) admission: Option<Box<admission::Admission>>,
+    /// Literals and closures whose defaults were checked (Go's `funcDefaultsChecked`).
+    pub(crate) defaults_checked: crate::hash::FxSet<crate::value::FuncType>,
 }
 
 impl Engine {
@@ -147,6 +166,11 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
+            next_call: 0,
+            env_chains: FxMap::default(),
+            default_checks: FxMap::default(),
+            defaults_checked: crate::hash::FxSet::default(),
+            admission: None,
         }
     }
 
@@ -364,6 +388,35 @@ impl Engine {
         }
         out.reverse();
         out
+    }
+
+    /// For `v` at or under a part of a function call: the path of an error there relative
+    /// to the call site (see [`crate::store::CallPart`]).
+    pub(crate) fn call_rel_path(&self, v: VertexId) -> Option<Vec<Label>> {
+        if self.next_call == 0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            match vx.extra.as_ref().and_then(|e| e.call_part) {
+                Some(crate::store::CallPart::Result) => {
+                    out.reverse();
+                    return Some(out);
+                }
+                Some(crate::store::CallPart::Args) => return Some(Vec::new()),
+                None => {}
+            }
+            if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                return None;
+            }
+            if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+        }
+        None
     }
 
     /// Formats a path like `a.b.0."c-d"`.

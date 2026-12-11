@@ -39,6 +39,10 @@ pub struct Bottom {
     /// The children are reported sorted by position, path and message (Go's
     /// `errors.Sanitize`, which needs file names to order positions).
     pub sorted_children: bool,
+    /// For an error that arose in the result of a function call, without a path yet: its
+    /// path within the result, which follows the path of the field holding the call (Go's
+    /// `atCallSite`).
+    pub call_rel: Option<Box<[Label]>>,
 }
 
 impl Bottom {
@@ -51,6 +55,7 @@ impl Bottom {
             children: Vec::new(),
             primary: false,
             sorted_children: false,
+            call_rel: None,
         }
     }
 

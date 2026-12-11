@@ -81,6 +81,9 @@ struct Exporter<'a> {
     clean: crate::hash::FxSet<VertexId>,
     /// The references of the shared vertices on the path (Go's `validator.sharedPositions`).
     shared: Vec<crate::ir::Pos>,
+    /// The first value without a data form (a function): Go's marshaling stops there,
+    /// after validation found no error.
+    unconvertible: Option<ExportError>,
 }
 
 impl Engine {
@@ -98,8 +101,12 @@ impl Engine {
             errs: Vec::new(),
             clean: crate::hash::FxSet::default(),
             shared: Vec::new(),
+            unconvertible: None,
         };
         let out = x.vertex(v, &path);
+        if let (true, Some(e)) = (x.errs.is_empty(), x.unconvertible.take()) {
+            return Err(vec![e]);
+        }
         if x.errs.is_empty() {
             Ok(out)
         } else {
@@ -109,6 +116,15 @@ impl Engine {
 }
 
 impl Exporter<'_> {
+    fn unconvertible(&mut self, path: &[Label], err: Bottom) {
+        if self.unconvertible.is_none() {
+            self.unconvertible = Some(ExportError {
+                path: path.to_vec(),
+                err: err.arc(),
+            });
+        }
+    }
+
     fn err(&mut self, path: &[Label], err: Arc<Bottom>) {
         let path = err.path.as_deref().filter(|p| p.is_empty()).unwrap_or(path);
         if self.errs.iter().any(|e| {
@@ -307,6 +323,26 @@ impl Exporter<'_> {
             Value::Vertex(w) => self.vertex(*w, path),
             Value::Bottom(b) => {
                 self.err(path, b.clone());
+                Exported::Null
+            }
+            // Go's `Value.appendJSON`: a function has no JSON form.
+            Value::Fn(f) => {
+                let s = self.eng.debug_value(v);
+                let pos = self.eng.prog.pos(f.head.lit);
+                let msg = format!(
+                    "cannot convert value {} of type *adt.FuncValue to JSON",
+                    crate::label::quote(&s)
+                );
+                self.unconvertible(path, Bottom::eval(msg).at(pos));
+                Exported::Null
+            }
+            Value::Func(_) => {
+                let s = self.eng.fmt_value(v);
+                let msg = format!(
+                    "cannot convert value {} of type *adt.Builtin to JSON",
+                    crate::label::quote(&s)
+                );
+                self.unconvertible(path, Bottom::eval(msg));
                 Exported::Null
             }
             other => {

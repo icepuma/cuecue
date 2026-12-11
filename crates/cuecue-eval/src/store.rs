@@ -132,6 +132,13 @@ pub(crate) struct Allowed {
     pub open: bool,
 }
 
+/// See [`Extra::call_part`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallPart {
+    Result,
+    Args,
+}
+
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
@@ -140,6 +147,10 @@ pub(crate) struct Extra {
     pub followed: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
+    /// the result take the path of the call site followed by their path within the
+    /// result; errors at or under the arguments take the path of the call site.
+    pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
     pub patterns: Vec<Pattern>,

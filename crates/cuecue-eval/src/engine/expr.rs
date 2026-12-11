@@ -123,10 +123,11 @@ impl Engine {
                 let (op, x, y) = (*op, *x, *y);
                 self.binary(op, x, y, env, pos)
             }
-            Ir::Call { func, args } => {
+            Ir::Call { func, args, .. } => {
                 let (func, args) = (*func, args.clone());
-                self.call(func, &args, env, pos)
+                self.call(e, func, &args, env, pos)
             }
+            Ir::Func(_) => self.func_value(e, env),
             Ir::Slice { x, lo, hi } => {
                 let (x, lo, hi) = (*x, *lo, *hi);
                 self.slice(x, lo, hi, env, pos)

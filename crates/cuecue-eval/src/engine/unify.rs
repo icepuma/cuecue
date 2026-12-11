@@ -327,7 +327,14 @@ impl Engine {
         // reference carries it to another field.
         let b = if b.path.is_none() && b.code != ErrCode::Cycle {
             let mut e = (*b).clone();
-            e.path = Some(self.err_path(v));
+            match self.call_rel_path(v) {
+                Some(rel) => e.call_rel = Some(rel.into()),
+                None => {
+                    let mut p = self.err_path(v);
+                    p.extend(e.call_rel.take().unwrap_or_default().iter().copied());
+                    e.path = Some(p);
+                }
+            }
             e.arc()
         } else {
             b

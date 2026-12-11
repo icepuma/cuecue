@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use crate::builtin::FuncId;
 use crate::error::Bottom;
-use crate::ir::{BoundOp, Pos};
+use crate::ir::{BoundOp, ExprId, Pos};
 use crate::kind::Kind;
 use crate::num::Num;
-use crate::store::VertexId;
+use crate::store::{EnvId, VertexId};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
@@ -28,8 +28,38 @@ pub(crate) enum Value {
     Validator(Arc<Validator>),
     /// A builtin function value.
     Func(FuncId),
+    /// A function value or type (experiment `functions`).
+    Fn(Arc<FuncValue>),
     Vertex(VertexId),
     Bottom(Arc<Bottom>),
+}
+
+/// A function literal closed over the environment it was evaluated in (Go's `FuncType`, and
+/// the head of a `FuncValue`). Two are the same when both are: Go compares the pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FuncType {
+    /// The [`Ir::Func`](crate::ir::Ir::Func) expression.
+    pub lit: ExprId,
+    pub env: EnvId,
+}
+
+/// A function value or type (Go's `adt.FuncValue`): its literal, the function types it was
+/// unified with, and the arguments bound by partial application, by parameter.
+#[derive(Clone, Debug)]
+pub(crate) struct FuncValue {
+    pub head: FuncType,
+    pub types: Vec<FuncType>,
+    pub args: Vec<Option<(ExprId, EnvId)>>,
+    /// The calls in progress when the closure was created (Go's `born`), by call id: calling
+    /// it at the call site of one of them is recursion.
+    pub born: Vec<u32>,
+}
+
+impl FuncValue {
+    /// Go's `FuncValue.IsPartial`: arguments are bound.
+    pub(crate) fn is_partial(&self) -> bool {
+        self.args.iter().any(Option::is_some)
+    }
 }
 
 /// A partially applied builtin acting as a constraint.
@@ -81,7 +111,7 @@ impl Value {
             Value::Basic(k) => *k,
             Value::Bound(op, v) => bound_kind(*op, v),
             Value::Validator(_) => Kind::TOP,
-            Value::Func(_) => Kind::FUNC,
+            Value::Func(_) | Value::Fn(_) => Kind::FUNC,
             Value::Vertex(_) => Kind::TOP,
             Value::Bottom(_) => Kind::BOTTOM,
         }
@@ -97,6 +127,7 @@ impl Value {
                 | Value::Str(_)
                 | Value::Bytes(_)
                 | Value::Func(_)
+                | Value::Fn(_)
         )
     }
 }
@@ -129,6 +160,18 @@ pub(crate) fn scalar_eq(a: &Value, b: &Value) -> bool {
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Bytes(x), Value::Bytes(y)) => x == y,
         (Value::Func(x), Value::Func(y)) => x == y,
+        (Value::Fn(x), Value::Fn(y)) => {
+            x.head == y.head
+                && x.types.len() == y.types.len()
+                && x.types.iter().all(|t| y.types.contains(t))
+                && equal_args(&x.args, &y.args)
+        }
         _ => false,
     }
+}
+
+/// Go's `equalFuncArgs`: the same arguments bound to the same parameters, compared by
+/// expression and environment; a missing entry is an unbound parameter.
+pub(crate) fn equal_args(a: &[Option<(ExprId, EnvId)>], b: &[Option<(ExprId, EnvId)>]) -> bool {
+    (0..a.len().max(b.len())).all(|i| a.get(i).copied().flatten() == b.get(i).copied().flatten())
 }

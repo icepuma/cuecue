@@ -995,6 +995,9 @@ impl Printer<'_> {
                 self.expr(x, depth, 8);
                 self.out.push_str("...");
             }
+            // The source of a function literal; the final formatting pass gives it its
+            // canonical form, as Go re-parses and formats it.
+            Expr::Func(src) => self.out.push_str(src),
             // `Expr::Top` and kinds of expressions added later.
             _ => self.out.push('_'),
         }

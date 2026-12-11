@@ -71,6 +71,9 @@ pub enum Expr {
     Or(Vec<(Expr, bool)>),
     /// `x...`
     Open(Box<Expr>),
+    /// A function literal or type, as its source text (Go exports a function literal by
+    /// re-parsing its formatted source).
+    Func(String),
 }
 
 /// A declaration of a struct literal.
@@ -1510,7 +1513,7 @@ impl Syn<'_> {
             Ir::Slice { x, lo, hi } => {
                 Expr::Slice(b(self, x), lo.map(|y| b(self, y)), hi.map(|y| b(self, y)))
             }
-            Ir::Call { func, args } => Expr::Call(
+            Ir::Call { func, args, .. } => Expr::Call(
                 b(self, func),
                 args.into_iter().map(|x| self.inner(x, env, d)).collect(),
             ),
@@ -1549,6 +1552,7 @@ impl Syn<'_> {
                     .collect(),
             ),
             Ir::Open(x) => Expr::Open(b(self, x)),
+            Ir::Func(_) => Expr::Func(self.rt.eng.prog.func_src(e).to_owned()),
         }
     }
 }

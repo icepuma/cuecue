@@ -12,6 +12,7 @@
 
 mod decl;
 mod expr;
+mod func;
 pub(crate) use expr::builtin_range_name;
 
 use std::sync::Arc;
@@ -82,6 +83,9 @@ enum Binding {
     Dynamic(AstExpr),
     /// The label of such a field (`(k)~(K,V)`'s `K`).
     DynamicLabel,
+    /// A function parameter, seen from a parameter constraint, default or result, where
+    /// referring to it is reserved.
+    ReservedParam,
 }
 
 #[derive(Debug, Default)]
@@ -105,6 +109,8 @@ pub(crate) struct Compiler<'a> {
     pub(crate) errors: Vec<CompileError>,
     /// Compile for a language version before v0.18 (see `StructLit::legacy_embed`).
     pub(crate) legacy_embed: bool,
+    /// The file being compiled has `@experiment(functions)`.
+    pub(crate) functions: bool,
     /// The module's language version, if set: builtins added later are not available.
     pub(crate) language_version: Option<&'a str>,
     /// Files without a package clause declare their fields across files too (the synthetic
@@ -150,6 +156,7 @@ impl<'a> Compiler<'a> {
             imports,
             errors: Vec::new(),
             legacy_embed: false,
+            functions: false,
             language_version: None,
             anon_file_scope: false,
             frames: Vec::new(),
@@ -228,6 +235,7 @@ impl<'a> Compiler<'a> {
                         && a.body(self.src).split(',').any(|e| e.trim() == name)
                 })
             };
+            self.functions = experiment("functions");
             if experiment("shortcircuit") {
                 self.prog.short_circuit.push(f.file);
             }
@@ -499,6 +507,7 @@ impl<'a> Compiler<'a> {
                 self.used_imports.insert(name.into());
                 return bottom;
             }
+            Some(Binding::ReservedParam) => return self.reserved_param(name, pos),
             None if self.file_scope.contains(name) => Ir::FieldRef {
                 up,
                 label: Label::ident(self.int, name, self.pkg),
