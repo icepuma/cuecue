@@ -575,9 +575,10 @@ impl Engine {
                     let s = self.fmt_value(&other);
                     let pos = self.prog.pos(x);
                     let k = self.kind_of(&other);
-                    if self.is_concrete_deep(&other) {
-                        // Go's ToString: `cannot use %s (type %s) as type %s`.
-                        let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+                    let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+                    // Go's toStringValue: a value of another kind is a type error
+                    // (`cannot use %s (type %s) as type %s`), concrete or not.
+                    if k.meet(want).is_bottom() {
                         Bottom::eval(format!(
                             "cannot use {s} (type {}) as type {}",
                             k.name(),
