@@ -37,7 +37,7 @@ impl Format {
     }
 
     /// The format implied by a file name's extension.
-    fn from_ext(name: &str) -> Option<Format> {
+    pub(crate) fn from_ext(name: &str) -> Option<Format> {
         Some(match name.rsplit_once('.')?.1 {
             "json" => Format::Json,
             "yaml" | "yml" => Format::Yaml,

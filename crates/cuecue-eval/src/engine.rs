@@ -538,12 +538,39 @@ impl Engine {
                 }
             }
         }
+        // Go adds the declarations that are required fields (`x?: int` next to `x!: 5` is
+        // not one).
+        let structs = (ax.parent.and_then(|p| self.store.v(p).extra.as_ref()))
+            .map_or(&[][..], |e| &e.structs);
         for c in &ax.conjuncts {
-            if let ConjExpr::Expr(e) = c.expr {
+            if let ConjExpr::Expr(e) = c.expr
+                && structs
+                    .iter()
+                    .any(|s| self.declares_required(s.sid, label, e))
+            {
                 b = b.at(self.prog.label_pos(e));
             }
         }
         b
+    }
+
+    /// Whether the struct literal `sid` declares `label` as a required field of value `e`.
+    fn declares_required(&self, sid: crate::ir::StructId, label: Label, e: ExprId) -> bool {
+        use crate::ir::{Decl, Ir};
+        let nested = |x: ExprId| match self.prog.ir(x) {
+            Ir::Struct(s) => self.declares_required(*s, label, e),
+            _ => false,
+        };
+        self.prog.strukt(sid).decls.iter().any(|d| match d {
+            Decl::Field {
+                label: l,
+                arc,
+                value,
+            } => *l == label && *value == e && *arc == crate::ir::ArcType::Required,
+            Decl::Embed(x) => nested(*x),
+            Decl::Comprehension(c) => nested(c.body),
+            _ => false,
+        })
     }
 
     /// Whether the struct literal `sid` declares `label`, also in embedded struct literals
@@ -571,9 +598,13 @@ impl Engine {
     }
 
     /// The position of the value of `v` as Go's `Pos(v.Value())`: that of its single basic
-    /// type or constraint, none for a conjunction of several.
+    /// type or constraint, none for a conjunction of several or a disjunction (Go's
+    /// evaluated `Disjunction` has no `Src`).
     pub(crate) fn value_pos(&self, v: VertexId) -> Vec<Pos> {
         let x = self.store.v(v);
+        if x.is_disjunction {
+            return Vec::new();
+        }
         let cs = x.constraints();
         let implied = (cs.iter()).fold(crate::kind::Kind::TOP, |k, (c, _)| {
             k & self.constraint_kind(c)

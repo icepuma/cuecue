@@ -133,6 +133,7 @@ impl Context {
             let mut opts = opts.clone();
             if let Some(p) = package {
                 opts.data.schema.get_or_insert(p);
+                opts.data.after_files = true;
             }
             let opts = &opts;
             let vs = match package {

@@ -16,6 +16,17 @@ struct Group {
     /// Printed with a blank line after it (its source had one; generated comments have no
     /// position and none).
     gap: bool,
+    /// Where the group goes around the package clause.
+    place: Place,
+}
+
+/// Go's `Position` and `Line` of a comment group of the package clause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// Before the clause (`Position` 0).
+    Before,
+    /// After it, on its line if `Line`.
+    After { line: bool },
 }
 
 /// The comments of a file as Go's `internal.FileComments` splits them, with its package name.
@@ -93,6 +104,7 @@ impl Context {
                 .collect(),
             doc: c.doc,
             gap,
+            place: Place::Before,
         };
         let mut out = FileComments {
             package: f.package.clone().filter(|p| p != "_"),
@@ -110,7 +122,14 @@ impl Context {
                 Span::new(u32::try_from(kw).unwrap_or(0), p.span.end),
             );
             out.docs
-                .extend(ast.node_comments(key).iter().map(|c| group(c, true)));
+                .extend(ast.node_comments(key).iter().map(|c| Group {
+                    place: if c.position > 0 {
+                        Place::After { line: c.line }
+                    } else {
+                        Place::Before
+                    },
+                    ..group(c, true)
+                }));
         }
         for c in ast.node_comments(NodeKey::new(NodeKind::File, Span::default())) {
             if c.doc {
@@ -149,12 +168,14 @@ fn converted_comments(i: Interpretation, src: &str, package: bool) -> FileCommen
             lines,
             doc: true,
             gap: false,
+            place: Place::Before,
         }),
         Interpretation::OpenApi => {}
         _ => out.rest.push(Group {
             lines,
             doc: false,
             gap: false,
+            place: Place::Before,
         }),
     }
     out
@@ -244,7 +265,7 @@ fn render(
     if !out.is_empty() && !out.ends_with("\n\n") {
         out.push('\n');
     }
-    for g in docs {
+    for g in docs.iter().filter(|g| g.place == Place::Before) {
         for l in &g.lines {
             out.push_str(l);
             out.push('\n');
@@ -252,6 +273,16 @@ fn render(
     }
     out.push_str("package ");
     out.push_str(name);
+    // The comments after the clause: a line comment on its line, the others each in a
+    // new section (`setLeadingRelPos(c, token.NewSection)`).
+    for (i, g) in docs.iter().filter(|g| g.place != Place::Before).enumerate() {
+        if i == 0 && g.place == (Place::After { line: true }) {
+            out.push(' ');
+        } else {
+            out.push_str("\n\n");
+        }
+        out.push_str(&g.lines.join("\n"));
+    }
     out.push('\n');
     if !rest.trim().is_empty() {
         out.push('\n');

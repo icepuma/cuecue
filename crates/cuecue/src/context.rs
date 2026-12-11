@@ -55,9 +55,10 @@ pub struct DataOptions {
     /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
     /// defaults it to the instance's CUE value.
     pub instance: Option<Value>,
-    /// The data files follow the CUE files, whatever their names: `cue cmd` adds them to
-    /// the package after its files (Go's `mergeToolData`), where other commands unify the
-    /// files sorted by name.
+    /// The data files follow the CUE files: `cue cmd` adds them to the package after its
+    /// files (Go's `mergeToolData`), as other commands add them to CUE files named next to
+    /// a package (`buildInstances`). Otherwise the data is unified with the CUE files, in
+    /// that order (`instanceIterator.value`).
     pub after_files: bool,
 }
 
@@ -251,10 +252,6 @@ impl Context {
         // The data files are files of the instance (Go's `placeOrphans` adds them to it):
         // hidden labels placed by `-l` are the package's.
         let scope = self.rt.package_scope(root.0);
-        // Go unifies the files sorted by name (`normalizeFiles`, as the loader sorts them):
-        // the CUE files go where the first of them sorts among the data files (conflicts name
-        // the later value first).
-        let key = |p: &str| (p.matches('/').count(), p.to_owned());
         let mut vs = if inst
             .data
             .iter()
@@ -268,14 +265,7 @@ impl Context {
         } else {
             self.data_in(inst, opts, Some(&scope))?
         };
-        let at = match inst.files.first() {
-            _ if opts.after_files => 0,
-            Some(f) if vs.len() == inst.data.len() => {
-                let k = key(&f.path);
-                inst.data.iter().filter(|d| key(&d.path) < k).count()
-            }
-            _ => 0,
-        };
+        let at = if opts.after_files { 0 } else { vs.len() };
         vs.insert(at, root);
         Ok(self.unify(&vs))
     }

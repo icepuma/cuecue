@@ -5,7 +5,7 @@ use crate::inspect::{Attr, Constraint, Literal};
 use std::collections::{HashMap, HashSet};
 
 use crate::ir::{
-    ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, LetId, ListElem, UnOp,
+    ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, LetId, ListElem, Pos, UnOp,
 };
 use crate::kind::Kind;
 use crate::label::Label;
@@ -112,10 +112,13 @@ pub enum Decl {
         required: bool,
         value: Expr,
     },
-    /// `[filter]: value`
+    /// `[filter]: value`, with the alias `alias` of the label (`[X=filter]`) and the
+    /// postfix field alias `field_alias` (`[filter]~(K,V)`).
     Pattern {
         filter: Expr,
         value: Expr,
+        alias: Option<String>,
+        field_alias: Option<String>,
     },
     /// `...`
     Ellipsis,
@@ -220,7 +223,10 @@ impl Decl {
             Decl::Field { value, .. } | Decl::Embed(value) | Decl::Let { value, .. } => {
                 value.walk(f);
             }
-            Decl::Dynamic { key, value, .. } | Decl::Pattern { filter: key, value } => {
+            Decl::Dynamic { key, value, .. }
+            | Decl::Pattern {
+                filter: key, value, ..
+            } => {
                 key.walk(f);
                 value.walk(f);
             }
@@ -358,6 +364,58 @@ struct Merge {
     /// The declarations of files too complex to merge, spliced in rather than embedded, as
     /// files share the package scope (Go's `conjuncts.decls`).
     decls: Vec<Decl>,
+    /// The field labels of each merged literal, in declaration order (Go's
+    /// `extractFeatures(e.structs)`), which order the merged fields.
+    fronts: Vec<Vec<Label>>,
+}
+
+/// Go's `export.sortArcs`: a topological sort of the labels of `fronts` (a variant of Kahn's
+/// algorithm). Labels with a higher number sort first.
+fn sort_arcs(fronts: &[Vec<Label>]) -> HashMap<Label, i64> {
+    let mut counts: HashMap<Label, i64> = HashMap::new();
+    for a in fronts {
+        if a.len() > 1 {
+            for &f in &a[1..] {
+                *counts.entry(f).or_default() += 1;
+            }
+        }
+    }
+    // The heads of the lists (Go reslices them).
+    let mut heads = vec![0; fronts.len()];
+    let mut index = -1;
+    'outer: loop {
+        for (a, h) in fronts.iter().zip(&mut heads) {
+            if let Some(&f) = a.get(*h) {
+                let n = counts.get(&f).copied().unwrap_or(0);
+                if n > 0 {
+                    continue;
+                }
+                // Advance the list and decrease the dependency.
+                *h += 1;
+                if a.len() - *h > 1
+                    && let Some(c) = counts.get_mut(&a[*h])
+                    && *c > 0
+                {
+                    *c -= 1;
+                }
+                if n == 0 {
+                    // May be the head of other lists as well.
+                    counts.insert(f, index);
+                    index -= 1;
+                }
+                continue 'outer;
+            }
+        }
+        // A cycle: fire at will to make progress.
+        for (a, &h) in fronts.iter().zip(&heads) {
+            if let Some(&f) = a.get(h) {
+                counts.insert(f, 0);
+                continue 'outer;
+            }
+        }
+        break;
+    }
+    counts
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -897,7 +955,16 @@ impl Syn<'_> {
             }
             // Go's `markUsedFeatures` also counts the names references are written with.
             let prog = &self.rt.eng.prog;
-            used.extend(prog.ref_names.values().map(ToString::to_string));
+            // A label reference has no feature (Go's `walk` skips `LabelReference`), nor
+            // does a pattern's field alias (a `DynamicReference` in Go).
+            used.extend(
+                prog.ref_names
+                    .iter()
+                    .filter(|(e, _)| {
+                        !matches!(prog.ir(**e), Ir::LabelRef { .. } | Ir::ValueRef { .. })
+                    })
+                    .map(|(_, n)| n.to_string()),
+            );
             used.extend(prog.let_names.iter().map(ToString::to_string));
             self.used = Some(used);
         }
@@ -1290,6 +1357,10 @@ impl Syn<'_> {
             self.rt.eng.expand(s);
         }
         let src = src.map(|s| self.rt.eng.store.deref(s));
+        // Go's `sortArcs(extractFeatures(e.structs))`: fields of no literal go last.
+        let order = sort_arcs(&m.fronts);
+        m.fields
+            .sort_by_key(|f| std::cmp::Reverse(order.get(&f.0).copied().unwrap_or(i64::MIN)));
         for (label, arc, exprs) in m.fields {
             let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
             // Go's `mergeValues`: a field of the exported vertex takes the evaluated arc's
@@ -1302,8 +1373,10 @@ impl Syn<'_> {
                     if let Some(d) = &meta.doc {
                         section |= doc.is_none() && meta.section;
                         match &mut doc {
+                            // Go's format joins a field's doc comment groups with an empty
+                            // `//` line (`mergeDocComments`).
                             Some(s) => {
-                                s.push('\n');
+                                s.push_str("\n\n");
                                 s.push_str(d);
                             }
                             None => doc = Some(d.to_string()),
@@ -1444,6 +1517,15 @@ impl Syn<'_> {
                         m.lets.push((id, f));
                     }
                 }
+                let labels: Vec<Label> = (lit.decls.iter())
+                    .filter_map(|d| match d {
+                        IrDecl::Field { label, .. } => Some(*label),
+                        _ => None,
+                    })
+                    .collect();
+                if !labels.is_empty() {
+                    m.fronts.push(labels);
+                }
                 for d in lit.decls {
                     match d {
                         IrDecl::Field { label, arc, value } => {
@@ -1479,6 +1561,26 @@ impl Syn<'_> {
                 }
             }
         }
+    }
+
+    /// Go's `cmpLeafNodes` key of operand `x` of conjunction `e`: its `typeOrder` and position.
+    fn leaf_order(&self, e: ExprId, x: ExprId) -> (u16, Pos) {
+        let prog = &self.rt.eng.prog;
+        // A predeclared range is an `adt.Conjunction` and an injected value a vertex: no
+        // position of their own.
+        if self.injected(e, x) || self.predeclared(x).is_some() {
+            return (25, Pos::NONE);
+        }
+        let t = match prog.ir(x) {
+            Ir::Top => 0,
+            Ir::Basic(_) => 1,
+            Ir::FieldRef { .. } => 2,
+            Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => 10,
+            Ir::Bound { .. } => 20,
+            Ir::Struct(_) | Ir::List { .. } => 500,
+            _ => 25,
+        };
+        (t, prog.pos(x))
     }
 
     /// Whether `x`, beside `e`, is a value the host injected (`@embed`): it comes from
@@ -1866,13 +1968,57 @@ impl Syn<'_> {
                                 .value_aliases
                                 .get(&value)
                                 .map(ToString::to_string);
+                            let filter = self.inner(filter, f, d);
+                            // Go's `setLabelAlias(f, uniqueAlias(x.Label))`.
+                            let label = self
+                                .rt
+                                .eng
+                                .prog
+                                .label_aliases
+                                .get(&value)
+                                .map(ToString::to_string)
+                                .map(|a| {
+                                    let out = self.unique_alias(&a);
+                                    (a, out)
+                                });
+                            if let Some(a) = &label {
+                                self.aliases.push(a.clone());
+                            }
                             let mut x = self.ir_syntax(value, f, d);
+                            // Go's `getFieldAlias`: the field alias is named, uniquely, once
+                            // a reference to it is exported.
+                            let mut field_alias = None;
+                            if let Some(a) = self
+                                .rt
+                                .eng
+                                .prog
+                                .pattern_aliases
+                                .get(&value)
+                                .map(ToString::to_string)
+                            {
+                                let mut used = false;
+                                x.walk(&mut |e| used |= matches!(e, Expr::Ident(n) if *n == a));
+                                if used {
+                                    let out = self.unique_alias(&a);
+                                    if out != a {
+                                        self.aliases.push((a, out.clone()));
+                                        x = self.ir_syntax(value, f, d);
+                                        self.aliases.pop();
+                                    }
+                                    field_alias = Some(out);
+                                }
+                            }
+                            if label.is_some() {
+                                self.aliases.pop();
+                            }
                             if let Some(a) = valias {
                                 x = self.bind_value_alias(a, x);
                             }
                             Decl::Pattern {
-                                filter: self.inner(filter, f, d),
+                                filter,
                                 value: x,
+                                alias: label.map(|(_, out)| out),
+                                field_alias,
                             }
                         }
                         IrDecl::Ellipsis => Decl::Ellipsis,
@@ -1977,20 +2123,49 @@ impl Syn<'_> {
                 if let Some(n) = self.predeclared(e) {
                     return Expr::Type(n);
                 }
-                if matches!(self.rt.eng.prog.ir(x), Ir::Top) && self.injected(x, y) {
-                    return self.ir_syntax(y, env, d);
-                }
-                let mut out = Vec::new();
-                for z in [x, y] {
-                    let mut e = self.inner(z, env, d);
-                    match &mut e {
-                        Expr::And(xs) if matches!(self.rt.eng.prog.ir(z), Ir::Unify(..)) => {
-                            out.append(xs);
+                // Go's `sortBinaryTree`: the operands flattened, ordered by kind and then by
+                // position, without `_`.
+                let mut leaves = Vec::new();
+                let mut stack = vec![y, x];
+                while let Some(z) = stack.pop() {
+                    match self.rt.eng.prog.ir(z) {
+                        Ir::Unify(a, b) if self.predeclared(z).is_none() => {
+                            stack.push(*b);
+                            stack.push(*a);
                         }
-                        _ => out.push(e),
+                        _ => leaves.push(z),
                     }
                 }
-                Expr::And(out)
+                let keys: Vec<(u16, Pos)> = leaves.iter().map(|&z| self.leaf_order(e, z)).collect();
+                let mut order: Vec<usize> = (0..leaves.len()).collect();
+                order.sort_by(|&i, &j| {
+                    let ((ta, pa), (tb, pb)) = (keys[i], keys[j]);
+                    ta.cmp(&tb).then_with(|| cmp_pos(pa, pb))
+                });
+                let mut out = Vec::new();
+                for i in order {
+                    let z = leaves[i];
+                    match self.rt.eng.prog.ir(z) {
+                        Ir::Top => {}
+                        Ir::Basic(k) if *k == Kind::TOP => {}
+                        // An injected value is a vertex, exported by merging its conjuncts.
+                        _ if self.injected(e, z) => out.push(self.merge(
+                            vec![Conjunct {
+                                expr: ConjExpr::Expr(z),
+                                env,
+                                close: CloseCtx::default(),
+                            }],
+                            None,
+                            d,
+                        )),
+                        _ => out.push(self.inner(z, env, d)),
+                    }
+                }
+                match out.len() {
+                    0 => Expr::Top,
+                    1 => out.remove(0),
+                    _ => Expr::And(out),
+                }
             }
             Ir::Disjunction { elems, .. } => Expr::Or(
                 elems
@@ -2001,5 +2176,17 @@ impl Syn<'_> {
             Ir::Open(x) => Expr::Open(b(self, x)),
             Ir::Func(_) => Expr::Func(self.rt.eng.prog.func_src(e).to_owned()),
         }
+    }
+}
+
+/// Go's `token.Pos.Compare`: unknown positions last. Files compare by their order in the
+/// program, which follows the order Go sorts their names in.
+fn cmp_pos(a: Pos, b: Pos) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a == Pos::NONE, b == Pos::NONE) {
+        _ if a == b => Ordering::Equal,
+        (true, _) => Ordering::Greater,
+        (_, true) => Ordering::Less,
+        _ => (a.file, a.offset).cmp(&(b.file, b.offset)),
     }
 }

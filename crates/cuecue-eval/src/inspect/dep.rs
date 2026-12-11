@@ -285,7 +285,7 @@ impl Runtime {
                 for d in self.eng.prog.strukt(sid).decls.clone() {
                     match d {
                         Decl::Field { value, .. } => self.mark_sub_expr(value, env, s),
-                        Decl::Pattern { filter, value } => {
+                        Decl::Pattern { filter, value, .. } => {
                             self.mark_expr(filter, env, s);
                             self.mark_sub_expr(value, env, s);
                         }
