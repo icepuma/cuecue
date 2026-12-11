@@ -847,7 +847,9 @@ fn implied_qualifier(path: &str) -> &str {
         && !q.starts_with('#')
         && q != "_"
         && (q.starts_with('_') || !rest.chars().next().is_some_and(digit))
-        && rest.chars().all(|c| letter(c) || digit(c) || c == '_' || c == '$');
+        && rest
+            .chars()
+            .all(|c| letter(c) || digit(c) || c == '_' || c == '$');
     if valid { q } else { "" }
 }
 
