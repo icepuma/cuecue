@@ -215,6 +215,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuecue-pkg"
+version = "0.1.0"
+dependencies = [
+ "cuecue-conformance",
+ "cuecue-eval",
+ "cuecue-num",
+ "cuecue-stdlib",
+ "cuecue-syntax",
+ "dashu-int",
+ "serde_json",
+]
+
+[[package]]
 name = "cuecue-registry"
 version = "0.1.0"
 dependencies = [
