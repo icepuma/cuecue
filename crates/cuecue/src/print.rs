@@ -46,6 +46,9 @@ pub struct PrintOptions {
     /// The language version the output targets (`--language-version`, such as `v0.17.0`);
     /// the current one if unset. Before v0.18.0, aliases print as `X=`.
     pub language_version: Option<String>,
+    /// Go's `format.Simplify`: the encoder applies it to values it encodes (`cue def`,
+    /// `--out cue`), `cue eval` only with `-s`. Folds `[string]: _` into `...`, among others.
+    pub simplify: bool,
 }
 
 impl Default for PrintOptions {
@@ -63,6 +66,7 @@ impl Default for PrintOptions {
             inline_imports: false,
             compact: false,
             language_version: None,
+            simplify: false,
         }
     }
 }
@@ -148,6 +152,7 @@ impl Context {
         src.push_str(&p.out);
         let fo = cuecue_format::FormatOptions {
             indent: opts.indent.clone(),
+            simplify: opts.simplify,
             ..cuecue_format::FormatOptions::default()
         };
         if opts.compact {
@@ -1331,6 +1336,22 @@ mod tests {
             }
         });
         assert!(h.join().is_ok());
+    }
+
+    /// Go's encoder simplifies (`cue def`): `[string]: _` folds into `...`.
+    #[test]
+    fn simplify_folds_top_patterns() {
+        let mut ctx = crate::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "#A: {\n\tx: int\n\t[string]: _\n}\n")
+            .unwrap();
+        let def = crate::PrintOptions {
+            schema: true,
+            indent: "\t".into(),
+            simplify: true,
+            ..crate::PrintOptions::default()
+        };
+        assert_eq!(ctx.print(v, &def), "#A: {\n\tx: int\n\t...\n}\n");
     }
 
     #[test]

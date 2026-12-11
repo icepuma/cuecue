@@ -94,6 +94,7 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         popts.docs = true;
         popts.indent = "\t".into();
         popts.compact = sink.compact;
+        popts.simplify = true;
         let mut texts: Vec<String> = Vec::new();
         for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
             texts.push(place_text(
@@ -226,6 +227,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.definitions = !EvalArgs::on(a.concrete);
     popts.errors = ignore;
     popts.compact = sink.compact;
+    popts.simplify = EvalArgs::on(a.simplify);
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let n = a.expression.len();
@@ -292,6 +294,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.inline_imports = EvalArgs::on(a.inline_imports);
     popts.compact = sink.compact;
     popts.language_version.clone_from(&a.language_version);
+    popts.simplify = true;
     sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.
@@ -405,6 +408,7 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
         let mut popts = cuecue::PrintOptions::default();
         popts.definitions = false;
         popts.indent = "\t".into();
+        popts.simplify = true;
         return sink.write(&sink.cue(&[out.print(doc, &popts)]));
     }
     let exported = out.export(doc)?;
