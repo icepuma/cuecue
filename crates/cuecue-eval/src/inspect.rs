@@ -72,6 +72,9 @@ pub struct Disjunction {
     pub values: Vec<VertexId>,
     /// The index of the default, if exactly one alternative is marked.
     pub default: Option<usize>,
+    /// For each alternative, where it points if it was written as a reference
+    /// (`null | #B`).
+    pub references: Vec<Option<Reference>>,
 }
 
 /// Where a reference points: a path in a package.
@@ -174,14 +177,56 @@ impl Runtime {
         let marked: Vec<usize> = (0..ds.len())
             .filter(|&i| ds[i].mode == DefaultMode::Is)
             .collect();
+        let ds_len = ds.len();
         let values = ds
             .into_iter()
             .map(|d| self.eng.value_vertex(d.value))
             .collect();
+        let references = self.disjunct_references(v, ds_len);
         Some(Disjunction {
             values,
             default: (marked.len() == 1).then(|| marked[0]),
+            references,
         })
+    }
+
+    /// References of the alternatives of `v`'s single disjunction conjunct, if its terms line
+    /// up with the `n` evaluated alternatives.
+    // ponytail: alignment by count; terms eliminated during evaluation give all `None`.
+    fn disjunct_references(&mut self, v: VertexId, n: usize) -> Vec<Option<Reference>> {
+        let cs = self.eng.store.v(v).conjuncts.clone();
+        if let [c] = cs.as_slice()
+            && let ConjExpr::Expr(e) = c.expr
+            && let Ir::Disjunction { elems, .. } = self.eng.prog.ir(e)
+            && elems.len() == n
+        {
+            let elems = elems.clone();
+            return elems
+                .into_iter()
+                .map(|(x, _)| self.expr_reference(x, c.env))
+                .collect();
+        }
+        vec![None; n]
+    }
+
+    /// The pattern constraints `[filter]: value` of struct `v`, as (filter, value) pairs.
+    pub fn patterns(&mut self, v: VertexId) -> Vec<(VertexId, VertexId)> {
+        let w = self.resolved(v);
+        let ps = self.eng.store.v(w).patterns().to_vec();
+        let mut out = Vec::with_capacity(ps.len());
+        for p in ps {
+            let f = self.eng.eval_expr(p.filter, p.env);
+            let f = self.eng.value_vertex(f);
+            let conj = vec![Conjunct {
+                expr: ConjExpr::Expr(p.value),
+                env: p.env,
+                close: p.close,
+            }];
+            if let Some(val) = self.child_of(w, conj) {
+                out.push((f, val));
+            }
+        }
+        out
     }
 
     /// The default of a disjunction `v`, if it has exactly one.
@@ -319,13 +364,21 @@ impl Runtime {
         let ConjExpr::Expr(e) = c.expr else {
             return None;
         };
+        self.expr_reference(e, c.env)
+    }
+
+    fn expr_reference(
+        &mut self,
+        e: crate::ir::ExprId,
+        env: crate::store::EnvId,
+    ) -> Option<Reference> {
         if !matches!(
             self.eng.prog.ir(e),
             Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Import(_)
         ) {
             return None;
         }
-        let target = self.eng.resolve(e, c.env).ok()??;
+        let target = self.eng.resolve(e, env).ok()??;
         let mut root = target;
         while let Some(p) = self.eng.store.v(root).parent {
             root = p;

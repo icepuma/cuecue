@@ -41,6 +41,8 @@ pub struct Disjunction {
     pub values: Vec<Value>,
     /// Index of the default, if exactly one alternative is marked `*`.
     pub default: Option<usize>,
+    /// Where each alternative points if it was written as a reference (`null | #B`).
+    pub references: Vec<Option<Reference>>,
 }
 
 impl Context {
@@ -82,6 +84,7 @@ impl Context {
         self.rt.disjunction(v.0).map(|d| Disjunction {
             values: d.values.into_iter().map(Value).collect(),
             default: d.default,
+            references: d.references,
         })
     }
 
@@ -103,6 +106,15 @@ impl Context {
     /// The value any regular field of struct `v` must unify with (`[string]: T`).
     pub fn any_field(&mut self, v: Value) -> Option<Value> {
         self.rt.any_field(v.0).map(Value)
+    }
+
+    /// The pattern constraints `[filter]: value` of struct `v`.
+    pub fn patterns(&mut self, v: Value) -> Vec<(Value, Value)> {
+        self.rt
+            .patterns(v.0)
+            .into_iter()
+            .map(|(f, x)| (Value(f), Value(x)))
+            .collect()
     }
 
     /// The value elements past the fixed ones of list `v` must unify with (`[...T]`).
@@ -157,6 +169,8 @@ import "strings"
 	tags: [...string]
 	labels: [string]: int
 	b: #B
+	o?: null | #B
+	m: {k: int, [!~"^k$"]: string}
 }
 #B: {x: 1}
 bad: #C
@@ -167,7 +181,21 @@ bad: #C
         assert!(ctx.is_closed(a));
         let fs = ctx.fields(a);
         let names: Vec<_> = fs.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["name", "port", "mode", "tags", "labels", "b"]);
+        assert_eq!(
+            names,
+            ["name", "port", "mode", "tags", "labels", "b", "o", "m"]
+        );
+        let opt = ctx.disjunction(fs[6].value).unwrap();
+        assert_eq!(opt.references[0], None);
+        assert_eq!(opt.references[1].as_ref().unwrap().path, ["#B"]);
+        let ps = ctx.patterns(fs[7].value);
+        assert_eq!(ps.len(), 1);
+        assert!(ctx.any_field(fs[7].value).is_none());
+        assert_eq!(ctx.incomplete_kind(ps[0].1), Kind::STRING);
+        assert!(matches!(
+            ctx.constraints(ps[0].0).as_slice(),
+            [Constraint::Bound { op: "!~", .. }]
+        ));
         let name = &fs[0];
         assert!(name.required);
         assert_eq!(name.doc.as_deref(), Some("The name."));
