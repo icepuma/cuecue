@@ -879,6 +879,8 @@ cuenv/examples/ci-gh-models
 cuenv/examples/ci-github-generator
 cuenv/examples/ci-hestia
 cuenv/examples/ci-infisical
+cuenv/examples/ci-infisical-action
+cuenv/examples/ci-infisical-oidc
 cuenv/examples/ci-inline-task
 cuenv/examples/ci-namespace-cache
 cuenv/examples/ci-onepassword
@@ -900,6 +902,7 @@ cuenv/examples/imported-task-dirs
 cuenv/examples/imported-task-dirs/shared
 cuenv/examples/infrastructure-random
 cuenv/examples/reusable-task-refs
+cuenv/examples/services-readiness
 cuenv/examples/task-basic
 cuenv/examples/task-captures
 cuenv/examples/task-output-ref
@@ -912,6 +915,7 @@ cuenv/modules-reject/embedded-base/root
 cuenv/modules/file-references/app
 cuenv/modules/file-references/content
 cuenv/modules/file-references/root
+cuenv/modules/file-references/services
 cuenv/modules/task-references/app
 cuenv/modules/task-references/content
 cuenv/modules/task-references/root

@@ -54,13 +54,6 @@ impl Graph {
 }
 
 impl Engine {
-    /// The arcs of the value of `v` (following forwarding) in export order: a shared vertex
-    /// keeps its target's order.
-    pub(crate) fn export_order(&mut self, v: VertexId) -> Vec<VertexId> {
-        let c = self.store.deref(v);
-        self.field_order(c)
-    }
-
     /// The arcs of `v` in export order.
     pub(crate) fn field_order(&mut self, v: VertexId) -> Vec<VertexId> {
         let arcs = self.store.v(v).arcs.clone();

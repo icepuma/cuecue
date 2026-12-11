@@ -33,9 +33,10 @@ impl Engine {
         {
             return false;
         }
-        // The vertex would take its closedness from `w` (Go: an open value is not shared into
-        // a closed node; an opened reference re-opens it).
-        if !close.group.is_none() || close.open {
+        // The vertex would take its closedness from `w`: an open value is not shared into a
+        // closed node (Go: `ClosedRecursive && !arc.ClosedRecursive`), a closed one is; an
+        // opened reference re-opens it.
+        if close.open || (!close.group.is_none() && !self.keeps_closedness(w)) {
             return false;
         }
         let t = self.store.deref(w);

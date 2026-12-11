@@ -68,7 +68,10 @@ pub(crate) struct NodeCtx {
     pub(crate) no_share: bool,
     /// Resolved references not yet unified in, in order (Go's resolver tasks, which run after
     /// the conjuncts scheduled before them, struct literals at once).
-    pub(crate) queue: std::collections::VecDeque<(VertexId, CloseCtx, Pos)>,
+    /// With each, the vertices being copied when it was met (`Engine::copying`): like Go's
+    /// `CycleInfo.Refs`, the chain travels with the conjunct, so a cycle through copies is
+    /// still seen when the reference is unified in later.
+    pub(crate) queue: std::collections::VecDeque<(VertexId, CloseCtx, Pos, Vec<VertexId>)>,
     /// The terms of disjunctions this disjunct chose, added once the other conjuncts are in
     /// (Go evaluates the disjuncts after the rest of the node).
     /// With each, the disjunction it came from.
@@ -179,8 +182,10 @@ impl Engine {
     /// Unifies in the queued references, first come first served.
     pub(crate) fn drain(&mut self, ctx: &mut NodeCtx) {
         loop {
-            if let Some((w, close, pos)) = ctx.queue.pop_front() {
+            if let Some((w, close, pos, chain)) = ctx.queue.pop_front() {
+                let outer = std::mem::replace(&mut self.copying, chain);
                 self.add_vertex(ctx, w, close, pos);
+                self.copying = outer;
             } else if let Some((x, env, close, d)) = ctx.terms.pop_front() {
                 // Go's disjunct starts from the state where the disjunction was met, once the
                 // references before it were in: it keeps sharing as there (below).
@@ -381,7 +386,7 @@ impl Engine {
                             ex.followed.push(w);
                         }
                     }
-                    ctx.queue.push_back((w, close, pos));
+                    ctx.queue.push_back((w, close, pos, self.copying.clone()));
                 }
                 Ok(None) => {
                     let val = self.eval_expr(e, env);
