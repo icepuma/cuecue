@@ -8,7 +8,8 @@
 #![allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+
+use crate::fxhash::FxHashMap;
 
 /// A position. `index` and `column` count characters, like go-yaml; `byte` is the offset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,7 +118,7 @@ pub(crate) struct Scanner<'a> {
     indents: Vec<isize>,
     simple_key_allowed: bool,
     simple_keys: Vec<SimpleKey>,
-    simple_keys_by_tok: HashMap<usize, usize>,
+    simple_keys_by_tok: FxHashMap<usize, usize>,
     flow_level: usize,
     /// Start of the 512-byte read chunk holding the first character go-yaml's reader rejects.
     bad_chunk: Option<usize>,
@@ -164,7 +165,7 @@ impl<'a> Scanner<'a> {
             indents: Vec::new(),
             simple_key_allowed: false,
             simple_keys: Vec::new(),
-            simple_keys_by_tok: HashMap::new(),
+            simple_keys_by_tok: FxHashMap::default(),
             flow_level: 0,
             bad_chunk: src
                 .char_indices()

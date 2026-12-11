@@ -1,0 +1,11 @@
+exit 0
+a = "it's"
+b = "tab\there"
+c = "del\u007F"
+d = "nul\u0000"
+e = 'quote"'
+f = 'back\slash'
+g = ''
+h = "multi\nline\n"
+i = "\b\f\r"
+j = "'"

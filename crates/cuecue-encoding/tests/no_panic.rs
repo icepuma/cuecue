@@ -75,7 +75,9 @@ fn run(exts: &[&str], decode: impl Fn(&str)) {
 #[test]
 fn json_never_panics() {
     run(&["json", "jsonl"], |s| {
-        let _ = json::decode(s, FileId(0));
+        if let Ok(d) = json::decode(s, FileId(0)) {
+            let _ = toml::encode(d.root().unwrap());
+        }
         let _ = json::decode_stream(s, FileId(0));
     });
 }
@@ -90,7 +92,9 @@ fn yaml_never_panics() {
 #[test]
 fn toml_never_panics() {
     run(&["toml"], |s| {
-        let _ = toml::decode(s, FileId(0));
+        if let Ok(d) = toml::decode(s, FileId(0)) {
+            let _ = toml::encode(d.root().unwrap());
+        }
     });
 }
 

@@ -118,6 +118,10 @@ pub struct NodeRef<'d, 'a> {
 }
 
 impl<'d, 'a> NodeRef<'d, 'a> {
+    pub(crate) fn file(self) -> FileId {
+        self.data.file()
+    }
+
     pub fn id(self) -> NodeId {
         self.id
     }
@@ -155,7 +159,9 @@ impl<'d, 'a> NodeRef<'d, 'a> {
     }
 
     /// List elements; empty for non-lists.
-    pub fn items(self) -> impl ExactSizeIterator<Item = NodeRef<'d, 'a>> + 'd {
+    pub fn items(
+        self,
+    ) -> impl DoubleEndedIterator<Item = NodeRef<'d, 'a>> + ExactSizeIterator + 'd {
         let ids = if matches!(self.kind(), Kind::List(_)) {
             self.child_ids()
         } else {
@@ -166,7 +172,10 @@ impl<'d, 'a> NodeRef<'d, 'a> {
     }
 
     /// Map entries as `(key, value)`; empty for non-maps.
-    pub fn entries(self) -> impl ExactSizeIterator<Item = (NodeRef<'d, 'a>, NodeRef<'d, 'a>)> + 'd {
+    pub fn entries(
+        self,
+    ) -> impl DoubleEndedIterator<Item = (NodeRef<'d, 'a>, NodeRef<'d, 'a>)> + ExactSizeIterator + 'd
+    {
         let ids = if matches!(self.kind(), Kind::Map(_)) {
             self.child_ids()
         } else {

@@ -13,12 +13,12 @@ mod resolve;
 mod scanner;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use cuecue_syntax::{FileId, Span};
 
 use crate::data::{Builder, Data, Kind, NodeId};
 use crate::error::{Error, Location};
+use crate::fxhash::FxHashMap;
 use crate::json::scanner::go_quote;
 use parser::{Ev, Event, Parser};
 use resolve::{BOOL, FLOAT, INT, MERGE, NULL, STR};
@@ -60,7 +60,7 @@ pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
     let mut c = Composer {
         p: Parser::new(src),
         nodes: Vec::new(),
-        anchors: HashMap::new(),
+        anchors: FxHashMap::default(),
         file,
         started: false,
     };
@@ -154,7 +154,7 @@ fn yaml_error(file: FileId, e: &YamlError) -> Error {
 struct Composer<'a> {
     p: Parser<'a>,
     nodes: Vec<YNode<'a>>,
-    anchors: HashMap<Cow<'a, str>, usize>,
+    anchors: FxHashMap<Cow<'a, str>, usize>,
     file: FileId,
     started: bool,
 }

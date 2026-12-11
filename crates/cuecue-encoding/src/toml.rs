@@ -4,19 +4,29 @@
 //! keys and table headers become nested maps (repeated prefixes are separate entries, which
 //! CUE unifies), arrays of tables become lists, datetimes become [`Kind::DateTime`] (CUE checks
 //! them with `time.Format`), and numbers stay text for CUE to judge, `inf` and `nan` included.
-//! Redeclarations are rejected with CUE's messages.
+//! Redeclarations are rejected with CUE's messages. Encoding follows go-toml's encoder.
 
+mod encode;
 mod parser;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use cuecue_syntax::{FileId, Span};
 
 use crate::data::{Builder, Data, Kind, NodeId};
 use crate::error::Error;
+use crate::fxhash::FxHashMap;
 use crate::json::scanner::go_quote;
 use parser::{Expr, Key, PVal, Parser};
+
+/// Encodes a map exactly as `cue export --out toml` (and CUE's `toml.Marshal`) does.
+///
+/// # Errors
+///
+/// go-toml's: a root that is not a map, or a null inside a list.
+pub fn encode(node: crate::NodeRef<'_, '_>) -> Result<String, Error> {
+    encode::encode(node)
+}
 
 /// Decodes a TOML document into a single map document.
 ///
@@ -31,7 +41,7 @@ pub fn decode(src: &str, file: FileId) -> Result<Data<'_>, Error> {
             kind: TKind::Map(Vec::new()),
             span: Span::new(0, u32::try_from(src.len()).unwrap_or(u32::MAX)),
         }],
-        seen: HashMap::new(),
+        seen: FxHashMap::default(),
         arrays: Vec::new(),
         current_key: String::new(),
         current_table: None,
@@ -39,10 +49,7 @@ pub fn decode(src: &str, file: FileId) -> Result<Data<'_>, Error> {
     let mut p = Parser::new(src);
     loop {
         match p.next_expression() {
-            Ok(Some(e)) => {
-                let mut vals: Vec<Option<PVal<'_>>> = p.vals.drain(..).map(Some).collect();
-                d.expression(e, &mut vals)?;
-            }
+            Ok(Some(e)) => d.expression(e, &mut p.vals)?,
             Ok(None) => break,
             Err((at, msg)) => return Err(Error::at(file, at, msg)),
         }
@@ -96,7 +103,7 @@ struct Decoder<'a> {
     file: FileId,
     /// Node 0 is the top-level map.
     nodes: Vec<TNode<'a>>,
-    seen: HashMap<String, KeyKind>,
+    seen: FxHashMap<String, KeyKind>,
     arrays: Vec<OpenArray>,
     current_key: String,
     current_table: Option<usize>,
@@ -361,15 +368,20 @@ impl<'a> Decoder<'a> {
         let mut stack = vec![(0usize, false)];
         let mut ids = Vec::new();
         while let Some((i, expanded)) = stack.pop() {
-            let children: Vec<usize> = match nodes[i].as_ref().map(|n| &n.kind) {
-                Some(TKind::Map(m)) => m.iter().map(|f| f.2).collect(),
-                Some(TKind::List(l)) => l.clone(),
-                _ => Vec::new(),
-            };
-            if !expanded && !children.is_empty() {
-                stack.push((i, true));
-                stack.extend(children.iter().map(|&c| (c, false)));
-                continue;
+            if !expanded {
+                match nodes[i].as_ref().map(|n| &n.kind) {
+                    Some(TKind::Map(m)) if !m.is_empty() => {
+                        stack.push((i, true));
+                        stack.extend(m.iter().map(|f| (f.2, false)));
+                        continue;
+                    }
+                    Some(TKind::List(l)) if !l.is_empty() => {
+                        stack.push((i, true));
+                        stack.extend(l.iter().map(|&c| (c, false)));
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             let Some(n) = nodes[i].take() else { continue };
             let child = |c: usize| built[c].unwrap_or(NodeId(0));

@@ -131,6 +131,7 @@ fn ours_encode(src: &str, fmt: &str) -> Result<String, String> {
     let out = match fmt {
         "json" => json::encode(root, "    ", false),
         "yaml" => yaml::encode(root, true),
+        "toml" => toml::encode(root).map_err(|e| e.message)?,
         _ => return Err(format!("no encoder for {fmt}")),
     };
     Ok(format!("exit 0\n{}\n", out.trim_end_matches('\n')))
@@ -156,7 +157,7 @@ fn encode_against_oracle() {
         .collect();
     entries.sort();
     let mut bad = Vec::new();
-    for fmt in ["json", "yaml"] {
+    for fmt in ["json", "yaml", "toml"] {
         let (mut ok, mut n) = (0, 0);
         for path in &entries {
             let name = path.file_name().unwrap().to_str().unwrap();

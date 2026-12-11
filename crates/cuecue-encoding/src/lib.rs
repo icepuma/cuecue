@@ -9,6 +9,25 @@
 //! [`NodeRef::items`] and [`NodeRef::entries`]. Numbers stay literal text, so nothing is lost
 //! to floating point.
 //!
+//! # Why ports instead of libraries
+//!
+//! `cue` accepts and rejects inputs according to its Go libraries, with their messages and
+//! positions, so each codec ports the library `cue` v0.18.0 uses instead of wrapping a Rust crate:
+//!
+//! - **JSON:** Go's `encoding/json` scanner and encoder rules, plus how CUE reads the result
+//!   (duplicate keys kept for unification, numbers as literal text). `serde_json` loses
+//!   number text and source spans.
+//! - **YAML:** `go.yaml.in/yaml/v3` (scanner, parser, resolver, emitter) and CUE's
+//!   `internal/encoding/yaml`. `saphyr` and `yaml-rust2` are YAML 1.2 core-schema readers:
+//!   they resolve `yes`, `0777` and `<<` differently, report different errors, and have no
+//!   go-yaml emitter, whose quoting decides `cue export --out yaml` output.
+//! - **TOML:** go-toml v2.4.3's `unstable` parser and encoder plus CUE's `encoding/toml`.
+//!   `toml_edit` keeps spans but parses datetimes and numbers strictly and words errors
+//!   differently. go-toml leaves datetimes to CUE's `time.Format`.
+//!
+//! The crate has no dependencies beyond `cuecue-syntax` (for [`FileId`] and [`Span`]).
+//! Each module documents what it ports and its known gaps.
+//!
 //! ```
 //! use cuecue_encoding::{json, FileId, Kind};
 //!
@@ -25,6 +44,7 @@
 mod base64;
 mod data;
 mod error;
+mod fxhash;
 pub mod json;
 pub mod toml;
 pub mod yaml;

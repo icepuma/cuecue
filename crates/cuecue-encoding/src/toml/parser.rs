@@ -110,7 +110,7 @@ pub(crate) struct Parser<'a> {
     i: usize,
     done: bool,
     /// The values of the last expression.
-    pub(crate) vals: Vec<PVal<'a>>,
+    pub(crate) vals: Vec<Option<PVal<'a>>>,
 }
 
 impl<'a> Parser<'a> {
@@ -299,7 +299,7 @@ impl<'a> Parser<'a> {
     }
 
     fn push(&mut self, v: PVal<'a>) -> usize {
-        self.vals.push(v);
+        self.vals.push(Some(v));
         self.vals.len() - 1
     }
 
@@ -352,9 +352,9 @@ impl<'a> Parser<'a> {
                     top.after_value = true;
                     let keys = std::mem::take(&mut top.keys);
                     match &mut self.vals[top.id] {
-                        PVal::Array(items, _) => items.push(v),
-                        PVal::Inline(kvs, _) => kvs.push((keys, v)),
-                        PVal::Scalar(..) => {}
+                        Some(PVal::Array(items, _)) => items.push(v),
+                        Some(PVal::Inline(kvs, _)) => kvs.push((keys, v)),
+                        _ => {}
                     }
                 }
                 let Some(top) = stack.last_mut() else {
@@ -417,9 +417,8 @@ impl<'a> Parser<'a> {
                 // The container closes.
                 i += 1;
                 if let Some(f) = stack.pop() {
-                    match &mut self.vals[f.id] {
-                        PVal::Array(_, s) | PVal::Inline(_, s) => *s = span(f.start, i),
-                        PVal::Scalar(..) => {}
+                    if let Some(PVal::Array(_, s) | PVal::Inline(_, s)) = &mut self.vals[f.id] {
+                        *s = span(f.start, i);
                     }
                     done = Some(f.id);
                 }
