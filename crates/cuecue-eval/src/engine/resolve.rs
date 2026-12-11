@@ -448,6 +448,20 @@ impl Engine {
             .arc()
     }
 
+    /// The arc a field reference or selector `e` names, before following structure sharing
+    /// (Go's `LookupRaw`).
+    pub(crate) fn raw_arc(&mut self, e: ExprId, env: EnvId) -> Option<VertexId> {
+        let (p, label) = match self.prog.ir(e).clone() {
+            Ir::FieldRef { up, label } => {
+                let env = self.env_up(env, up);
+                (self.store.env(env).vertex, label)
+            }
+            Ir::Selector { x, label } => (self.resolve(x, env).ok()??, label),
+            _ => return None,
+        };
+        self.store.arc(self.store.deref(p), label)
+    }
+
     /// Whether `p` is closed and does not accept `label` (Go's `!v.IsOpenStruct() &&
     /// !v.Accept(f)`).
     fn rejects(&mut self, p: VertexId, label: Label) -> bool {
