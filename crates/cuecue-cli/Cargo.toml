@@ -1,0 +1,29 @@
+[package]
+name = "cuecue-cli"
+description = "The cuecue command: a cue-compatible CLI (eval, export, vet, fmt, import, mod)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "cuecue"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+cuecue = { path = "../cuecue" }
+cuecue-encoding = { path = "../cuecue-encoding" }
+cuecue-format = { path = "../cuecue-format" }
+cuecue-load = { path = "../cuecue-load" }
+cuecue-registry = { path = "../cuecue-registry" }
+cuecue-syntax = { path = "../cuecue-syntax" }
+
+[dev-dependencies]
+cuecue-conformance = { path = "../cuecue-conformance" }
+regex = { workspace = true }
+
+[lints]
+workspace = true

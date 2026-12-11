@@ -1,0 +1,317 @@
+//! Data trees (`cuecue-encoding`) as CUE source text: for `--out cue`, `cue import`, and for
+//! feeding data files to the evaluator as CUE files.
+
+use std::fmt::Write as _;
+
+use cuecue_encoding::{Kind, NodeRef};
+
+/// A generator of CUE text. With `map` on, it records `(generated offset, source offset)` for
+/// every node, so positions in the generated file can be mapped back to the data file.
+#[derive(Debug, Default)]
+pub(crate) struct Gen<'s> {
+    pub out: String,
+    pub map: Option<Vec<(u32, u32)>>,
+    /// The data's source, for `cue import`: list elements on separate source lines stay on
+    /// separate lines.
+    pub src: Option<&'s str>,
+}
+
+impl Gen<'_> {
+    pub(crate) fn mapped() -> Self {
+        Gen {
+            map: Some(Vec::new()),
+            ..Gen::default()
+        }
+    }
+
+    fn line(&self, n: NodeRef<'_, '_>) -> Option<usize> {
+        let src = self.src?;
+        let at = (n.span().start as usize).min(src.len());
+        Some(src.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count())
+    }
+
+    fn mark(&mut self, n: NodeRef<'_, '_>) {
+        if let Some(m) = &mut self.map {
+            m.push((
+                u32::try_from(self.out.len()).unwrap_or(u32::MAX),
+                n.span().start,
+            ));
+        }
+    }
+
+    /// The fields of a top-level map, one per line (`cue import` and `--out cue` layout).
+    pub(crate) fn fields(&mut self, n: NodeRef<'_, '_>, depth: usize) {
+        for (i, (k, v)) in n.entries().enumerate() {
+            if i > 0 {
+                self.out.push('\n');
+                indent(&mut self.out, depth);
+            }
+            self.mark(k);
+            self.out.push_str(&label(k.as_str().unwrap_or_default()));
+            self.out.push_str(": ");
+            self.field_value(v, depth);
+        }
+    }
+
+    /// A field's value: single-field structs fold into `a: b: c`.
+    fn field_value(&mut self, v: NodeRef<'_, '_>, depth: usize) {
+        if v.entries().len() == 1 {
+            self.fields(v, depth);
+        } else {
+            self.value(v, depth);
+        }
+    }
+
+    pub(crate) fn value(&mut self, n: NodeRef<'_, '_>, depth: usize) {
+        self.mark(n);
+        match n.kind() {
+            Kind::Null => self.out.push_str("null"),
+            Kind::Empty => self.out.push_str("*null | _"),
+            Kind::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
+            Kind::Int(s) => self.out.push_str(s),
+            Kind::Float(s) => {
+                // A float written like an integer (YAML `!!float 1`) keeps its type.
+                if !s.contains(['.', 'e', 'E']) && !s.starts_with(['+', '-', 'N', 'I']) {
+                    self.out.push_str("number & ");
+                }
+                self.out.push_str(&float(s));
+            }
+            Kind::String(s) | Kind::DateTime(s, _) => self.out.push_str(&string(s, depth)),
+            Kind::Bytes(b) => self.out.push_str(&bytes(b)),
+            Kind::List(_) => {
+                self.out.push('[');
+                // Elements spread over several source lines get one line each.
+                let lines: Vec<Option<usize>> = n.items().map(|it| self.line(it)).collect();
+                let broke =
+                    lines.first().is_some_and(Option::is_some) && lines.first() != lines.last();
+                for (i, it) in n.items().enumerate() {
+                    if broke {
+                        self.out.push('\n');
+                        indent(&mut self.out, depth + 1);
+                    } else if i > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.value(it, depth + usize::from(broke));
+                    if broke {
+                        self.out.push(',');
+                    }
+                }
+                if broke {
+                    self.out.push('\n');
+                    indent(&mut self.out, depth);
+                }
+                self.out.push(']');
+            }
+            Kind::Map(_) => {
+                let len = n.entries().len();
+                if len == 0 {
+                    self.out.push_str("{}");
+                    return;
+                }
+                // A single field stays on one line when its value does.
+                if len == 1 {
+                    let mark = self.out.len();
+                    let map_len = self.map.as_ref().map(Vec::len);
+                    self.out.push('{');
+                    self.fields(n, depth + 1);
+                    self.out.push('}');
+                    if !self.out[mark..].contains('\n') {
+                        return;
+                    }
+                    self.out.truncate(mark);
+                    if let (Some(m), Some(l)) = (&mut self.map, map_len) {
+                        m.truncate(l);
+                    }
+                }
+                self.out.push_str("{\n");
+                indent(&mut self.out, depth + 1);
+                self.fields(n, depth + 1);
+                self.out.push('\n');
+                indent(&mut self.out, depth);
+                self.out.push('}');
+            }
+            _ => self.out.push('_'),
+        }
+    }
+}
+
+fn indent(out: &mut String, depth: usize) {
+    for _ in 0..depth {
+        out.push('\t');
+    }
+}
+
+/// JSON number text as CUE prints it (`1E+10` → `1e+10`).
+fn float(s: &str) -> String {
+    s.replace('E', "e")
+}
+
+/// A label: an identifier when it is one, else a quoted string.
+pub(crate) fn label(s: &str) -> String {
+    let mut cs = s.chars();
+    let ident = cs
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '$')
+        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if ident { s.to_owned() } else { quote(s) }
+}
+
+/// A double-quoted CUE string (Go's `strconv.Quote` rules, printable Unicode kept).
+pub(crate) fn quote(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    escape(&mut o, s, false);
+    o.push('"');
+    o
+}
+
+fn escape(o: &mut String, s: &str, multiline: bool) {
+    for c in s.chars() {
+        match c {
+            '"' if !multiline => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\t' if !multiline => o.push_str("\\t"),
+            '\t' => o.push('\t'),
+            '\r' => o.push_str("\\r"),
+            '\u{7}' => o.push_str("\\a"),
+            '\u{8}' => o.push_str("\\b"),
+            '\u{c}' => o.push_str("\\f"),
+            '\u{b}' => o.push_str("\\v"),
+            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
+                let n = c as u32;
+                if n < 0x10000 {
+                    let _ = write!(o, "\\u{n:04x}");
+                } else {
+                    let _ = write!(o, "\\U{n:08x}");
+                }
+            }
+            c => o.push(c),
+        }
+    }
+}
+
+/// The `#` count that lets `s` be written raw: no `"#…` or `\#…` (or `"""#…` in a block)
+/// inside it.
+fn hashes(s: &str, multiline: bool) -> String {
+    let mut h = String::new();
+    loop {
+        let q = if multiline {
+            format!("\"\"\"{h}")
+        } else {
+            format!("\"{h}")
+        };
+        let b = format!("\\{h}");
+        if !s.contains(&q) && !s.contains(&b) {
+            return h;
+        }
+        h.push('#');
+    }
+}
+
+/// A string value as `cue` writes it: `"…"`, `#"…"#` when that avoids escaping quotes or
+/// backslashes, and `"""` blocks (indented to `depth`) for multi-line text.
+fn string(s: &str, depth: usize) -> String {
+    let multiline = s.contains('\n');
+    let ctrl = s
+        .chars()
+        .any(|c| (c.is_control() && c != '\n') || c == '\u{2028}' || c == '\u{2029}');
+    if !multiline {
+        if ctrl || !s.contains(['"', '\\']) {
+            return quote(s);
+        }
+        let h = hashes(s, false);
+        return format!("{h}\"{s}\"{h}");
+    }
+    if ctrl && s.contains("\"\"\"") {
+        return quote(s);
+    }
+    let h = if ctrl { String::new() } else { hashes(s, true) };
+    let mut o = format!("{h}\"\"\"\n");
+    for line in s.split('\n') {
+        if !line.is_empty() {
+            indent(&mut o, depth + 1);
+            if h.is_empty() {
+                escape(&mut o, line, true);
+            } else {
+                o.push_str(line);
+            }
+        }
+        o.push('\n');
+    }
+    // `split` yields a trailing empty line for a trailing newline; the closing quotes follow.
+    if s.ends_with('\n') {
+        o.pop();
+        o.push('\n');
+    }
+    indent(&mut o, depth + 1);
+    o.push_str("\"\"\"");
+    o.push_str(&h);
+    o
+}
+
+fn bytes(b: &[u8]) -> String {
+    let mut o = String::from("'");
+    for &c in b {
+        match c {
+            b'\'' => o.push_str("\\'"),
+            b'\\' => o.push_str("\\\\"),
+            b'\n' => o.push_str("\\n"),
+            0x20..=0x7e => o.push(char::from(c)),
+            _ => {
+                let _ = write!(o, "\\x{c:02x}");
+            }
+        }
+    }
+    o.push('\'');
+    o
+}
+
+/// Formats generated CUE text like `cue` prints values.
+pub(crate) fn format(src: &str) -> String {
+    cuecue_format::format_source(src, &cuecue_format::FormatOptions::default())
+        .unwrap_or_else(|_| src.to_owned())
+}
+
+/// A data document as a CUE file body (fields for a map, else the bare value). With `src`,
+/// list layout follows the source lines (`cue import`).
+pub(crate) fn document(n: NodeRef<'_, '_>, src: Option<&str>) -> String {
+    let mut g = Gen {
+        src,
+        ..Gen::default()
+    };
+    if matches!(n.kind(), Kind::Map(_)) {
+        g.fields(n, 0);
+    } else {
+        g.value(n, 0);
+    }
+    g.out.push('\n');
+    format(&g.out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cuecue_encoding::{FileId, json};
+
+    fn cue(j: &str) -> String {
+        let d = json::decode(j, FileId(0)).expect("json");
+        document(d.root().expect("root"), None)
+    }
+
+    #[test]
+    fn layout_matches_cue() {
+        assert_eq!(cue(r#"{"a":{"b":{"c":1}}}"#), "a: b: c: 1\n");
+        assert_eq!(cue(r#"{"l":[1,{"x":2},[]]}"#), "l: [1, {x: 2}, []]\n");
+        assert_eq!(cue(r#"{"a":{"b":1,"c":2}}"#), "a: {\n\tb: 1\n\tc: 2\n}\n");
+        assert_eq!(
+            cue(r#"{"x-y":{},"e":1E+10}"#),
+            "\"x-y\": {}\ne:     1e+10\n"
+        );
+        assert_eq!(cue(r#"{"s":"a\nb"}"#), "s: \"\"\"\n\ta\n\tb\n\t\"\"\"\n");
+        assert_eq!(
+            cue(r##"{"w":"C:\\x","h":"x \"# y"}"##),
+            "w: #\"C:\\x\"#\nh: ##\"x \"# y\"##\n"
+        );
+    }
+}

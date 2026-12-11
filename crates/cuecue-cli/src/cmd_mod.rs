@@ -1,0 +1,246 @@
+//! `cue mod init|tidy|get|edit` on top of `cuecue-registry`.
+
+use std::path::{Path, PathBuf};
+
+use clap::Subcommand;
+use cuecue_registry::{Dep, LANGUAGE_VERSION, ModFile, ModuleCache, check_path};
+
+use crate::{Fail, Result};
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum ModCmd {
+    /// initialize new module in current directory
+    Init {
+        module: Option<String>,
+        #[arg(short = 'f', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        force: Option<bool>,
+        #[arg(long = "language-version", default_value = "current")]
+        language_version: String,
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// download and tidy module dependencies
+    Tidy {
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        check: Option<bool>,
+        #[arg(long = "local-only", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        local_only: Option<bool>,
+    },
+    /// add and upgrade module dependencies
+    Get { versions: Vec<String> },
+    /// edit cue.mod/module.cue
+    Edit {
+        #[arg(long = "drop-require")]
+        drop_require: Vec<String>,
+        #[arg(long)]
+        require: Vec<String>,
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long = "drop-source", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        drop_source: Option<bool>,
+        #[arg(long = "language-version")]
+        language_version: Option<String>,
+        #[arg(long)]
+        module: Option<String>,
+        #[arg(long)]
+        replace: Vec<String>,
+        #[arg(long = "drop-replace")]
+        drop_replace: Vec<String>,
+    },
+}
+
+fn err(e: impl std::fmt::Display) -> Fail {
+    Fail::new(e.to_string())
+}
+
+/// The directory holding `cue.mod`, searching up from the working directory.
+fn module_root() -> Result<PathBuf> {
+    let cwd = std::env::current_dir().map_err(err)?;
+    cwd.ancestors()
+        .find(|d| d.join("cue.mod").is_dir())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| Fail::new("no CUE module found; to create one, run 'cue mod init'"))
+}
+
+fn module_file(root: &Path) -> PathBuf {
+    root.join("cue.mod").join("module.cue")
+}
+
+fn read(root: &Path) -> Result<ModFile> {
+    let p = module_file(root);
+    let data = std::fs::read(&p).map_err(err)?;
+    ModFile::parse_non_strict(&data, "cue.mod/module.cue").map_err(err)
+}
+
+fn write(root: &Path, mf: &ModFile) -> Result<()> {
+    std::fs::write(module_file(root), mf.format()).map_err(err)
+}
+
+/// Resolves and checks a `--language-version` value.
+fn language(v: &str) -> Result<String> {
+    use cuecue_registry::semver;
+    use std::cmp::Ordering;
+    if v == "current" {
+        return Ok(LANGUAGE_VERSION.to_owned());
+    }
+    if !semver::is_valid(v) {
+        return Err(Fail::new(format!(
+            "language version {v:?} is not a valid semantic version"
+        )));
+    }
+    if semver::compare(v, "v0.8.0-alpha.0") == Ordering::Less {
+        return Err(Fail::new(format!(
+            "language version {v:?} is too early for module.cue schema (earliest allowed is v0.8.0-alpha.0)"
+        )));
+    }
+    if semver::compare(v, LANGUAGE_VERSION) == Ordering::Greater {
+        return Err(Fail::new(format!(
+            "language version {v:?} may not be after current language version {LANGUAGE_VERSION}"
+        )));
+    }
+    Ok(v.to_owned())
+}
+
+/// Checks a module path, which may carry only a major version (`@v1`).
+fn module_path(m: &str) -> Result<()> {
+    let (p, v) = m.split_once('@').unwrap_or((m, ""));
+    check_path(p).map_err(err)?;
+    let major = v
+        .strip_prefix('v')
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+    if !v.is_empty() && !major {
+        return Err(Fail::new(format!(
+            "malformed module path {m:?}: path can contain major version only"
+        )));
+    }
+    Ok(())
+}
+
+/// Validates a module file the way it will be read back.
+fn validate(mf: &ModFile) -> Result<()> {
+    ModFile::parse_non_strict(mf.format().as_bytes(), "module.cue")
+        .map(|_| ())
+        .map_err(|e| match e {
+            cuecue_registry::Error::ModFile { reason, .. } => Fail::new(format!(
+                "invalid module file: {}",
+                reason
+                    .strip_prefix("invalid module file value: ")
+                    .unwrap_or(&reason)
+            )),
+            e => err(e),
+        })
+}
+
+fn source_kind(s: &str) -> Result<String> {
+    match s {
+        "self" | "git" => Ok(s.to_owned()),
+        _ => Err(Fail::new(format!(
+            "unrecognized source kind {s:?}; must be one of \"self\" or \"git\""
+        ))),
+    }
+}
+
+pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
+    match cmd {
+        ModCmd::Init {
+            module,
+            force,
+            language_version,
+            source,
+        } => {
+            let _ = force;
+            let m = module.clone().unwrap_or_else(|| "cue.example".to_owned());
+            module_path(&m)?;
+            let dir = Path::new("cue.mod");
+            if dir.exists() {
+                return Err(Fail::new("cue.mod already exists"));
+            }
+            let mf = ModFile {
+                module: m,
+                language: Some(language(language_version)?),
+                source: source.as_deref().map(source_kind).transpose()?,
+                ..ModFile::default()
+            };
+            validate(&mf)?;
+            std::fs::create_dir_all(dir).map_err(err)?;
+            std::fs::write(dir.join("module.cue"), mf.format()).map_err(err)
+        }
+        ModCmd::Tidy { check, local_only } => {
+            if local_only.unwrap_or(false) {
+                return Err(Fail::unsupported("mod tidy --local-only"));
+            }
+            let root = module_root()?;
+            let cache = ModuleCache::from_env().map_err(err)?;
+            if check.unwrap_or(false) {
+                return cuecue_registry::check_tidy(&cache, &root).map_err(err);
+            }
+            let mf = cuecue_registry::tidy(&cache, &root).map_err(err)?;
+            write(&root, &mf)
+        }
+        ModCmd::Get { versions } => {
+            let root = module_root()?;
+            let cache = ModuleCache::from_env().map_err(err)?;
+            let vs: Vec<&str> = versions.iter().map(String::as_str).collect();
+            let mf = cuecue_registry::get(&cache, &root, &vs).map_err(err)?;
+            write(&root, &mf)
+        }
+        ModCmd::Edit {
+            drop_require,
+            require,
+            source,
+            drop_source,
+            language_version,
+            module,
+            replace,
+            drop_replace,
+        } => {
+            if !replace.is_empty() || !drop_replace.is_empty() {
+                return Err(Fail::unsupported("mod edit --replace/--drop-replace"));
+            }
+            let root = module_root()?;
+            let mut mf = read(&root)?;
+            if let Some(m) = module {
+                module_path(m)?;
+                mf.module.clone_from(m);
+            }
+            if let Some(v) = language_version {
+                mf.language = Some(language(v).map_err(|e| {
+                    Fail::new(format!(
+                        "invalid argument {v:?} for \"--language-version\" flag: {}",
+                        e.msg
+                    ))
+                })?);
+            }
+            if let Some(s) = source {
+                mf.source = Some(source_kind(s)?);
+            }
+            if drop_source.unwrap_or(false) {
+                mf.source = None;
+            }
+            for r in require {
+                let v = cuecue_registry::Version::parse(r).map_err(|_| {
+                    Fail::new(format!(
+                        "invalid argument {r:?} for \"--require\" flag: invalid module path@version {r:?}"
+                    ))
+                })?;
+                mf.deps.insert(
+                    v.path().to_owned(),
+                    Dep {
+                        version: v.version().to_owned(),
+                        ..Dep::default()
+                    },
+                );
+            }
+            for r in drop_require {
+                let key = if r.contains('@') {
+                    r.clone()
+                } else {
+                    format!("{r}@v0")
+                };
+                mf.deps.remove(&key);
+            }
+            validate(&mf)?;
+            write(&root, &mf)
+        }
+    }
+}
