@@ -78,6 +78,15 @@ impl Validator<'_> {
 
     /// Records `b` at the current path.
     fn add(&mut self, b: Arc<Bottom>) {
+        self.push(b, false);
+    }
+
+    /// Records `b`, made by the check itself, at the current path.
+    fn add_made(&mut self, b: Arc<Bottom>) {
+        self.push(b, true);
+    }
+
+    fn push(&mut self, b: Arc<Bottom>, made: bool) {
         if self.seen.iter().any(|s| Arc::ptr_eq(s, &b)) {
             return;
         }
@@ -85,6 +94,7 @@ impl Validator<'_> {
         self.errs.push(ExportError {
             path: self.path.clone(),
             err: b,
+            made,
         });
     }
 
@@ -137,7 +147,7 @@ impl Validator<'_> {
                 Ok(Some(d)) => x = d,
                 Ok(None) => return,
                 Err(b) => {
-                    self.add(b.arc());
+                    self.add_made(b.arc());
                     return;
                 }
             }
@@ -148,7 +158,7 @@ impl Validator<'_> {
             self.path.push(label);
             if arc_type == ArcType::Required && self.cfg.final_ && self.in_definition == 0 {
                 let b = self.eng.required_not_present(a).at_all(&self.shared);
-                self.add(b.arc());
+                self.add_made(b.arc());
             } else if arc_type == ArcType::Member {
                 // Go's `IsRegular`: regular fields and list elements.
                 let def = u32::from(!label.is_data());

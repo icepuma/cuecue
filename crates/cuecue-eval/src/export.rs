@@ -17,6 +17,9 @@ use crate::value::Value;
 pub struct ExportError {
     pub path: Vec<Label>,
     pub err: Arc<Bottom>,
+    /// Made by the check itself (Go's `Validate` with `ctx.Newf`: a missing required field,
+    /// an incomplete value) rather than an error the value already had.
+    pub made: bool,
 }
 
 /// An exported value: plain data, field order as `cue export` writes it.
@@ -149,12 +152,22 @@ impl Exporter<'_> {
             self.unconvertible = Some(ExportError {
                 path: self.path.clone(),
                 err: err.arc(),
+                made: true,
             });
         }
     }
 
     /// Records `err` at the current path.
     fn err(&mut self, err: Arc<Bottom>) {
+        self.push_err(err, false);
+    }
+
+    /// Records `err`, made by the export itself, at the current path.
+    fn made_err(&mut self, err: Arc<Bottom>) {
+        self.push_err(err, true);
+    }
+
+    fn push_err(&mut self, err: Arc<Bottom>, made: bool) {
         let path = err
             .path
             .as_deref()
@@ -166,7 +179,7 @@ impl Exporter<'_> {
             return;
         }
         let path = path.to_vec();
-        self.errs.push(ExportError { path, err });
+        self.errs.push(ExportError { path, err, made });
     }
 
     /// Runs `f` with `l` pushed on the path.
@@ -191,7 +204,7 @@ impl Exporter<'_> {
                 .at_all(&self.eng.conjunct_positions(w))
                 .at_all(&self.shared);
         }
-        self.err(b.arc());
+        self.made_err(b.arc());
     }
 
     fn vertex(&mut self, v: VertexId) -> Exported {
@@ -233,7 +246,7 @@ impl Exporter<'_> {
                     .at_all(&self.eng.value_pos(w))
                     .at_all(&self.eng.default_conjunct_positions(w))
                     .at_all(&self.shared);
-                self.err(b.arc());
+                self.made_err(b.arc());
                 return Exported::Null;
             }
             self.incomplete(&Value::Vertex(w), Some(w));
@@ -266,7 +279,7 @@ impl Exporter<'_> {
                     ArcType::Member => {}
                     ArcType::Required => {
                         let b = self.eng.required_not_present(a).at_all(&self.shared);
-                        self.at(label, |x| x.err(b.arc()));
+                        self.at(label, |x| x.made_err(b.arc()));
                         continue;
                     }
                     _ => continue,

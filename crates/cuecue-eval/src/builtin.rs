@@ -405,6 +405,9 @@ pub struct CallError {
     /// For an error listed on its own (Go's `AddBottom` of a `Validate` error): its path
     /// within the value checked, which follows the path of the field holding the call.
     pub path: Option<Vec<Label>>,
+    /// Made by [`Call::final_errors`]'s check itself rather than an error the value already
+    /// had (Go's `Validate` makes it with `ctx.Newf`, at the call).
+    pub at_call: bool,
 }
 
 impl CallError {
@@ -416,6 +419,7 @@ impl CallError {
             children: Vec::new(),
             pos: Vec::new(),
             path: None,
+            at_call: false,
         }
     }
 
@@ -427,6 +431,7 @@ impl CallError {
             children: Vec::new(),
             pos: Vec::new(),
             path: None,
+            at_call: false,
         }
     }
 
@@ -439,6 +444,7 @@ impl CallError {
             children: Vec::new(),
             pos: Vec::new(),
             path: None,
+            at_call: false,
         }
     }
 
@@ -468,6 +474,7 @@ impl CallError {
             raw: false,
             pos: b.pos.clone(),
             path: None,
+            at_call: false,
             children: b
                 .children
                 .iter()
@@ -876,6 +883,7 @@ impl Call<'_> {
             .map(|e| CallError {
                 raw: false,
                 path: Some(e.path.get(root..).unwrap_or_default().to_vec()),
+                at_call: e.made,
                 ..CallError::from_bottom(&e.err)
             })
             .collect()
@@ -1038,7 +1046,13 @@ impl Engine {
     /// at `src` is wrapped as `error in call to F: ...`, reported at the call first and then
     /// at the error's own positions; a validator's error is not (the validator explains it),
     /// nor is a raw one.
-    pub(crate) fn call_error(f: &Func, e: CallError, src: Pos, validating: bool) -> Bottom {
+    pub(crate) fn call_error(
+        f: &Func,
+        e: CallError,
+        src: Pos,
+        validating: bool,
+        validator_src: Pos,
+    ) -> Bottom {
         let code = if e.incomplete {
             ErrCode::Incomplete
         } else {
@@ -1060,9 +1074,17 @@ impl Engine {
             .into_iter()
             .map(|mut c| {
                 let rel = c.path.take();
+                let at_call = c.at_call;
                 let c = CallError { raw: e.raw, ..c };
-                let mut b = Engine::call_error(f, c, src, validating);
+                let mut b = Engine::call_error(f, c, src, validating, validator_src);
                 b.call_rel = rel.map(Into::into);
+                // One `Validate` made while the validator ran (`ctx.Newf`) is at the call; one
+                // the value already had keeps its own position.
+                if at_call && !validator_src.is_none() {
+                    b.pos.retain(|p| *p != validator_src);
+                    b.pos.insert(0, validator_src);
+                    b.primary = true;
+                }
                 Arc::new(b)
             })
             .collect();
