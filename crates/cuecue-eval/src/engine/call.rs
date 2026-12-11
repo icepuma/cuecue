@@ -209,7 +209,9 @@ impl Engine {
                 .at(at),
             ));
         }
-        if !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
+        // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
+        // which reports a value that is not a list yet.
+        if pk != Kind::LIST && !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
             // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
             let what = if pk == Kind::TOP {
                 format!("argument {i}")

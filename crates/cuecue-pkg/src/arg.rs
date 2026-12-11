@@ -72,10 +72,64 @@ pub(crate) fn float(f: f64) -> Val {
     Val::num(Num::new(NumKind::Float, Decimal::from_f64(f)))
 }
 
-/// Argument `i` as a list of numbers.
+/// Argument `i` as a list, as Go's `CallCtxt.getList` reads the list of a typed list
+/// argument (`NumList`, `StringList`): a value that is not a list yet is incomplete.
+fn list_arg(c: &mut Call<'_>, i: usize) -> Result<Vec<Val>, CallError> {
+    let v = c.arg(i);
+    match c.as_list(&v) {
+        Ok(l) => Ok(l),
+        Err(e) => {
+            let k = c.kind_of(&v);
+            if !k.is_bottom() && k.overlaps(Kind::LIST) {
+                Err(CallError::incomplete(format!(
+                    "non-concrete list for argument {i}"
+                )))
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Checks element `n` of list argument `i` against kind `want` (`what`: `number`,
+/// `string`), with Go's `NumList`/`StringList` messages: an element of another kind is an
+/// error, reported at the element, a non-concrete one is incomplete.
+fn check_elem(
+    c: &mut Call<'_>,
+    v: &Val,
+    n: usize,
+    i: usize,
+    want: Kind,
+    what: &str,
+) -> Result<(), CallError> {
+    let k = c.kind_of(v);
+    if k.is_bottom() || (k.leq(want) && c.is_concrete(v)) {
+        return Ok(());
+    }
+    if !k.overlaps(want) {
+        let text = scalar_text(c, v, k).unwrap_or_else(|| c.format(v));
+        let mut e = CallError::new(format!(
+            "invalid list element {n} in argument {i} to call: cannot use value {text} ({}) as {what}",
+            k.name()
+        ));
+        e.at_all(&c.positions(v));
+        return Err(e);
+    }
+    let text = c.format(v);
+    Err(CallError::incomplete(format!(
+        "non-concrete value {text} for element {n} of {what} list argument {i}"
+    )))
+}
+
+/// Argument `i` as a list of numbers (Go's `CallCtxt.NumList`).
 pub(crate) fn nums(c: &mut Call<'_>, i: usize) -> Result<Vec<Num>, CallError> {
-    let l = c.list(i)?;
-    l.iter().map(|v| c.as_num(v)).collect()
+    let l = list_arg(c, i)?;
+    let mut out = Vec::with_capacity(l.len());
+    for (n, v) in l.iter().enumerate() {
+        check_elem(c, v, n, i, Kind::NUMBER, "number")?;
+        out.push(c.as_num(v)?);
+    }
+    Ok(out)
 }
 
 /// A list of strings.
@@ -86,19 +140,10 @@ pub(crate) fn string_list<S: AsRef<str>>(c: &mut Call<'_>, items: &[S]) -> Val {
 
 /// Argument `i` as a list of strings, with Go's `CallCtxt.StringList` error message.
 pub(crate) fn string_args(c: &mut Call<'_>, i: usize) -> Result<Vec<String>, CallError> {
-    let l = c.list(i)?;
+    let l = list_arg(c, i)?;
     let mut out = Vec::with_capacity(l.len());
     for (n, v) in l.iter().enumerate() {
-        let k = c.kind_of(v);
-        if k != Kind::STRING && k.is_single() {
-            let text = scalar_text(c, v, k).unwrap_or_default();
-            let mut e = CallError::new(format!(
-                "invalid list element {n} in argument {i} to call: cannot use value {text} ({}) as string",
-                k.name()
-            ));
-            e.at_all(&c.positions(v));
-            return Err(e);
-        }
+        check_elem(c, v, n, i, Kind::STRING, "string")?;
         out.push(c.as_string(v)?);
     }
     Ok(out)
