@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 
-use cuecue_encoding::{FileId, Kind, NodeRef, json, toml, yaml};
+use cuecue_encoding::{Builder, FileId, Kind, NodeId, NodeRef, Span, json, toml, yaml};
 
 use crate::{Fail, Result, cuetext};
 
@@ -129,18 +129,24 @@ impl Sink {
         })
     }
 
-    /// Encodes exported documents (compact JSON from the evaluator), with `cue`'s separators.
-    pub(crate) fn encode(&self, docs: &[(String, String)]) -> Result<String> {
+    /// Encodes exported documents, with `cue`'s separators (not `--out cue`: see
+    /// [`Sink::cue`]).
+    pub(crate) fn encode(&self, docs: &[(String, cuecue::Exported)]) -> Result<String> {
         let mut out = String::new();
-        for (i, (path, j)) in docs.iter().enumerate() {
-            let data = json::decode(j, FileId(0)).map_err(|e| Fail::new(e.to_string()))?;
+        for (i, (path, e)) in docs.iter().enumerate() {
+            let j;
+            let data = if self.format == Format::Json {
+                j = e.to_json();
+                json::decode(&j, FileId(0)).map_err(|e| Fail::new(e.to_string()))?
+            } else {
+                let mut b = Builder::new(FileId(0));
+                let root = build(&mut b, e);
+                b.document(root);
+                b.finish()
+            };
             let Some(root) = data.root() else { continue };
-            if i > 0 {
-                match self.format {
-                    Format::Yaml => out.push_str("---\n"),
-                    Format::Cue => out.push_str("// ---\n"),
-                    _ => {}
-                }
+            if i > 0 && self.format == Format::Yaml {
+                out.push_str("---\n");
             }
             match self.format {
                 Format::Json => {
@@ -155,16 +161,7 @@ impl Sink {
                 Format::Toml => {
                     out.push_str(&toml::encode(root).map_err(|e| Fail::new(format!("toml: {e}")))?);
                 }
-                Format::Cue => {
-                    if i == 0
-                        && let Some(p) = &self.package
-                    {
-                        out.push_str("package ");
-                        out.push_str(p);
-                        out.push_str("\n\n");
-                    }
-                    out.push_str(&cuetext::document(root, None));
-                }
+                Format::Cue => return Err(Fail::new("internal: --out cue goes through Sink::cue")),
                 Format::Text => match root.kind() {
                     Kind::String(s) => {
                         out.push_str(s);
@@ -186,6 +183,19 @@ impl Sink {
             }
         }
         Ok(out)
+    }
+
+    /// Joins values printed as CUE (`--out cue`): a `package` clause from `-p`, `// ---`
+    /// between documents.
+    pub(crate) fn cue(&self, docs: &[String]) -> String {
+        let mut out = String::new();
+        if let Some(p) = &self.package {
+            out.push_str("package ");
+            out.push_str(p);
+            out.push_str("\n\n");
+        }
+        out.push_str(&docs.join("// ---\n"));
+        out
     }
 
     /// Writes the output to stdout or the outfile.
@@ -245,5 +255,36 @@ fn compact(n: NodeRef<'_, '_>) -> String {
                 .join(",")
         ),
         _ => json::encode(n, "", false),
+    }
+}
+
+/// An exported value as an encoder tree.
+fn build<'a>(b: &mut Builder<'a>, e: &'a cuecue::Exported) -> NodeId {
+    use cuecue::Exported as E;
+    let sp = Span::new(0, 0);
+    match e {
+        E::Null => b.scalar(Kind::Null, sp),
+        E::Bool(x) => b.scalar(Kind::Bool(*x), sp),
+        E::Num(n) => {
+            let t = n.to_json();
+            match n.kind() {
+                cuecue::NumKind::Int => b.scalar(Kind::Int(t.into()), sp),
+                cuecue::NumKind::Float => b.scalar(Kind::Float(t.into()), sp),
+            }
+        }
+        E::String(s) => b.string(s.as_str(), sp),
+        E::Bytes(x) => b.scalar(Kind::Bytes(x.as_slice().into()), sp),
+        E::List(xs) => {
+            let ids: Vec<NodeId> = xs.iter().map(|x| build(b, x)).collect();
+            b.list(&ids, sp)
+        }
+        E::Struct(fs) => {
+            let mut ids = Vec::with_capacity(fs.len() * 2);
+            for (k, v) in fs {
+                ids.push(b.string(k.as_str(), sp));
+                ids.push(build(b, v));
+            }
+            b.map(&ids, sp)
+        }
     }
 }

@@ -16,6 +16,8 @@ cmd/cmd_filetypes.7 yaml
 cmd/cmd_filetypes.8
 cmd/cmd_filetypes.8 yaml
 cmd/cmd_jsonpb.3
+cmd/cmd_many.1
+cmd/cmd_many.1 yaml
 cmd/cmd_textproto.3
 cmd/cmd_textproto_required_optional.2
 cmd/dotfile.1
@@ -86,6 +88,7 @@ cmd/eval_e.1 msg
 cmd/eval_e.2
 cmd/eval_e.2 yaml
 cmd/eval_e.3
+cmd/eval_e.3 msg
 cmd/eval_e.4
 cmd/eval_e.5
 cmd/eval_e_hidden.1
@@ -218,6 +221,9 @@ cmd/inside_cuemod.1 msg
 cmd/inside_cuemod.2
 cmd/inside_cuemod.2 yaml
 cmd/issue-2945-with-modules.1
+cmd/issue-2945-with-modules.1 msg
+cmd/issue-2945-with-modules.2
+cmd/issue-2945-with-modules.2 yaml
 cmd/issue-2945-with-modules.3
 cmd/issue-2945-with-modules.3 yaml
 cmd/issue-2945-with-modules.4
@@ -227,6 +233,9 @@ cmd/issue-2945-with-modules.5 yaml
 cmd/issue-2945-with-modules.6
 cmd/issue-2945-with-modules.6 yaml
 cmd/issue-2945.1
+cmd/issue-2945.1 msg
+cmd/issue-2945.2
+cmd/issue-2945.2 yaml
 cmd/issue-2945.3
 cmd/issue-2945.3 yaml
 cmd/issue-2945.4
@@ -242,6 +251,10 @@ cmd/issue2207.2
 cmd/issue2207.2 yaml
 cmd/issue2207.3
 cmd/issue2207.3 yaml
+cmd/issue2648.1
+cmd/issue2648.1 yaml
+cmd/issue269.1
+cmd/issue269.1 yaml
 cmd/issue2707.1
 cmd/issue2707.1 yaml
 cmd/issue2707.2
@@ -252,6 +265,8 @@ cmd/issue2966.1
 cmd/issue2966.1 yaml
 cmd/issue2966.2
 cmd/issue2966.2 yaml
+cmd/issue2966.3
+cmd/issue2966.3 yaml
 cmd/issue3144.1
 cmd/issue3144.1 yaml
 cmd/issue3147.1
@@ -328,7 +343,10 @@ cmd/modupgrade_unparseable.1
 cmd/modupgrade_unparseable.1 yaml
 cmd/no_read_stdin.1
 cmd/no_read_stdin.1 msg
+cmd/pkg_resolution_multiple_packages_build_attr.1
+cmd/pkg_resolution_multiple_packages_build_attr.1 yaml
 cmd/pkg_resolution_multiple_packages_build_attr.2
+cmd/pkg_resolution_multiple_packages_build_attr.2 msg
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.1
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.1 msg
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.2
@@ -419,6 +437,14 @@ cmd/vet_issue2273.1
 cmd/vet_issue2273.1 yaml
 cmd/vet_issue2273.2
 cmd/vet_issue2273.2 yaml
+cmd/vet_issue2273.3
+cmd/vet_issue2273.3 yaml
+cmd/vet_issue2273.4
+cmd/vet_issue2273.4 yaml
+cmd/vet_issue2273.5
+cmd/vet_issue2273.5 yaml
+cmd/vet_issue2273.6
+cmd/vet_issue2273.6 yaml
 cmd/vet_issue2273.7
 cmd/vet_issue2273.7 yaml
 cmd/vet_issue2273.8
@@ -437,11 +463,15 @@ cmd/vet_issue4200.3
 cmd/vet_issue4200.3 yaml
 cmd/vet_listmax.1
 cmd/vet_listmax.1 msg
+cmd/vet_matchn.1
+cmd/vet_matchn.1 yaml
 cmd/vet_opt.1
 cmd/vet_opt.1 yaml
 cmd/vet_req.1
 cmd/vet_req.2
 cmd/vet_req.3
+cmd/vet_req.4
+cmd/vet_req.4 yaml
 cmd/vet_req.5
 cmd/vet_trailing.1
 cmd/vet_trailing.1 msg
@@ -489,11 +519,14 @@ cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
 cue/benchmarks/functions
 cue/benchmarks/inlinedisjunction
+cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
 cue/benchmarks/issue2176
 cue/benchmarks/issue3307
 cue/benchmarks/issue3334
 cue/benchmarks/issue3334 yaml
+cue/benchmarks/issue3514
+cue/benchmarks/issue3514 yaml
 cue/benchmarks/issue3517
 cue/benchmarks/issue3633
 cue/benchmarks/issue3633 yaml
@@ -509,6 +542,8 @@ cue/benchmarks/share yaml
 cue/benchmarks/sharefg
 cue/benchmarks/sort
 cue/benchmarks/sort yaml
+cue/benchmarks/typocheck
+cue/benchmarks/typocheck yaml
 cue/builtins/056_issue314
 cue/builtins/056_issue314 yaml
 cue/builtins/all
@@ -575,6 +610,16 @@ cue/comprehensions/issue2171 yaml
 cue/comprehensions/issue2481
 cue/comprehensions/issue293
 cue/comprehensions/issue3007
+cue/comprehensions/issue3762
+cue/comprehensions/issue3762 yaml
+cue/comprehensions/issue3763
+cue/comprehensions/issue3763 yaml
+cue/comprehensions/issue3996
+cue/comprehensions/issue3996 yaml
+cue/comprehensions/issue4091
+cue/comprehensions/issue4091 yaml
+cue/comprehensions/issue4094
+cue/comprehensions/issue4094 yaml
 cue/comprehensions/issue4174
 cue/comprehensions/issue4174 yaml
 cue/comprehensions/issue436
@@ -583,8 +628,12 @@ cue/comprehensions/issue4423
 cue/comprehensions/issue4423 yaml
 cue/comprehensions/issue4448
 cue/comprehensions/issue4448 yaml
+cue/comprehensions/issue4474
+cue/comprehensions/issue4474 yaml
 cue/comprehensions/issue4487
 cue/comprehensions/issue4487 yaml
+cue/comprehensions/issue4520
+cue/comprehensions/issue4520 yaml
 cue/comprehensions/issue4521
 cue/comprehensions/issue4521 yaml
 cue/comprehensions/issue507
@@ -596,6 +645,8 @@ cue/comprehensions/nested
 cue/comprehensions/nested2
 cue/comprehensions/nestembed
 cue/comprehensions/nestembed yaml
+cue/comprehensions/open_iter_writeback
+cue/comprehensions/open_iter_writeback yaml
 cue/comprehensions/optional_ref_yield
 cue/comprehensions/pushdown
 cue/comprehensions/try
@@ -642,6 +693,8 @@ cue/cycle/issue4228
 cue/cycle/issue4231
 cue/cycle/issue429
 cue/cycle/issue4357
+cue/cycle/issue4366
+cue/cycle/issue4366 yaml
 cue/cycle/issue4367b
 cue/cycle/issue4367c
 cue/cycle/issue4373
@@ -688,8 +741,12 @@ cue/definitions/issue359
 cue/definitions/issue359 yaml
 cue/definitions/issue367
 cue/definitions/issue367 yaml
+cue/definitions/issue370
+cue/definitions/issue370 yaml
 cue/definitions/issue3851
 cue/definitions/issue3851 yaml
+cue/definitions/issue4000
+cue/definitions/issue4000 yaml
 cue/definitions/issue419
 cue/definitions/issue419 yaml
 cue/definitions/issue471
@@ -710,10 +767,14 @@ cue/definitions/issue539 yaml
 cue/definitions/list
 cue/definitions/root1
 cue/definitions/root1 yaml
+cue/definitions/root11
+cue/definitions/root11 yaml
 cue/definitions/root2
 cue/definitions/root2 yaml
 cue/definitions/root3
 cue/definitions/root4
+cue/definitions/root5
+cue/definitions/root5 yaml
 cue/definitions/root6
 cue/definitions/selectclosed
 cue/definitions/typocheck
@@ -734,12 +795,15 @@ cue/disjunctions/incomplete
 cue/disjunctions/issue2912
 cue/disjunctions/issue3850
 cue/disjunctions/issue3850 yaml
+cue/disjunctions/issue3857
+cue/disjunctions/issue3857 yaml
 cue/disjunctions/issue4339
 cue/disjunctions/issue4339 yaml
 cue/disjunctions/issue4419
 cue/disjunctions/issue4419 yaml
 cue/disjunctions/issue4447
 cue/disjunctions/issue4453
+cue/disjunctions/issue4453 msg
 cue/disjunctions/nested
 cue/disjunctions/operands
 cue/disjunctions/propagate_err
@@ -770,9 +834,13 @@ cue/eval/expressions yaml
 cue/eval/fields
 cue/eval/incomplete
 cue/eval/incompleteperm
+cue/eval/issue1640
+cue/eval/issue1640 yaml
 cue/eval/issue1886
 cue/eval/issue2146
 cue/eval/issue2146 yaml
+cue/eval/issue2235
+cue/eval/issue2235 yaml
 cue/eval/issue2337
 cue/eval/issue2337 msg
 cue/eval/issue2550
@@ -833,7 +901,9 @@ cue/eval/v0.7errorprop
 cue/export/000
 cue/export/000 yaml
 cue/export/001
+cue/export/001 yaml
 cue/export/002
+cue/export/002 yaml
 cue/export/003
 cue/export/003 yaml
 cue/export/004
@@ -860,6 +930,8 @@ cue/export/019
 cue/export/020
 cue/export/020 yaml
 cue/export/021
+cue/export/022
+cue/export/022 yaml
 cue/export/023
 cue/export/023 yaml
 cue/export/024
@@ -882,6 +954,10 @@ cue/export/issue2244 yaml
 cue/fulleval/000_detect_conflicting_value
 cue/fulleval/000_detect_conflicting_value msg
 cue/fulleval/001_conflicts_in_optional_fields_are_okay_
+cue/fulleval/002_resolve_all_disjunctions
+cue/fulleval/002_resolve_all_disjunctions yaml
+cue/fulleval/003_field_templates
+cue/fulleval/003_field_templates yaml
 cue/fulleval/004_field_comprehension
 cue/fulleval/004_field_comprehension yaml
 cue/fulleval/005_conditional_field
@@ -889,15 +965,25 @@ cue/fulleval/006_referencing_field_in_field_comprehension
 cue/fulleval/006_referencing_field_in_field_comprehension yaml
 cue/fulleval/007_different_labels_for_templates
 cue/fulleval/007_different_labels_for_templates yaml
+cue/fulleval/008_nested_templates_in_one_field
+cue/fulleval/008_nested_templates_in_one_field yaml
+cue/fulleval/009_template_unification_within_one_struct
+cue/fulleval/009_template_unification_within_one_struct yaml
 cue/fulleval/010_field_comprehensions_with_multiple_keys
 cue/fulleval/010_field_comprehensions_with_multiple_keys yaml
+cue/fulleval/011_field_comprehensions_with_templates
+cue/fulleval/011_field_comprehensions_with_templates yaml
 cue/fulleval/012_disjunctions_of_lists
 cue/fulleval/013_normalization
+cue/fulleval/016_struct_comprehension_with_template
+cue/fulleval/016_struct_comprehension_with_template yaml
 cue/fulleval/017_resolutions_in_struct_comprehension_keys
 cue/fulleval/017_resolutions_in_struct_comprehension_keys yaml
 cue/fulleval/018_recursive_evaluation_within_list
 cue/fulleval/020_complex_interaction_of_groundness
 cue/fulleval/021_complex_groundness_2
+cue/fulleval/022_references_from_template_to_concrete
+cue/fulleval/022_references_from_template_to_concrete yaml
 cue/fulleval/024_Issue_#23
 cue/fulleval/026_dont_convert_incomplete_errors_to_non-incomplete
 cue/fulleval/027_len_of_incomplete_types
@@ -913,6 +999,8 @@ cue/fulleval/040 yaml
 cue/fulleval/041
 cue/fulleval/042_cross-dependent_comprehension
 cue/fulleval/042_cross-dependent_comprehension yaml
+cue/fulleval/043_optional_expanded_before_lookup
+cue/fulleval/043_optional_expanded_before_lookup yaml
 cue/fulleval/044_Issue_#178
 cue/fulleval/046_non-structural_direct_cycles
 cue/fulleval/047_dont_bind_to_string_labels
@@ -1021,6 +1109,7 @@ cue/resolve/014_null_coalescing
 cue/resolve/014_null_coalescing yaml
 cue/resolve/016_index
 cue/resolve/017_disjunctions_of_lists
+cue/resolve/017_disjunctions_of_lists msg
 cue/resolve/018_slice
 cue/resolve/022_list_unification
 cue/resolve/023_correct_error_messages
@@ -1039,6 +1128,10 @@ cue/resolve/034_closing_structs
 cue/resolve/035_excluded_embedding_from_closing
 cue/resolve/038_incomplete_comprehensions
 cue/resolve/039_reference_to_root
+cue/resolve/040_references_from_template_to_concrete
+cue/resolve/040_references_from_template_to_concrete yaml
+cue/resolve/043_diamond-shaped_constraints
+cue/resolve/043_diamond-shaped_constraints yaml
 cue/resolve/044_field_templates
 cue/resolve/044_field_templates yaml
 cue/resolve/045_range_unification
@@ -1060,6 +1153,7 @@ pkg/crypto/md5/gen yaml
 pkg/crypto/sha1/gen
 pkg/crypto/sha1/gen yaml
 pkg/crypto/sha256/gen
+pkg/crypto/sha256/gen yaml
 pkg/crypto/sha512/gen
 pkg/crypto/sha512/gen yaml
 pkg/encoding/base64/gen
@@ -1115,6 +1209,8 @@ pkg/path/issues
 pkg/path/issues yaml
 pkg/path/join
 pkg/path/join yaml
+pkg/path/os
+pkg/path/os yaml
 pkg/regexp/gen
 pkg/strconv/gen
 pkg/strconv/gen msg

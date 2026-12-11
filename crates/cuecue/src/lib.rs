@@ -10,6 +10,7 @@ mod context;
 mod data;
 mod error;
 mod inspect;
+mod print;
 
 pub use context::{Context, DataOptions, Value};
 pub use cuecue_eval::builtin::Registry;
@@ -20,3 +21,4 @@ pub use cuecue_load::{
 };
 pub use error::{Diagnostic, Error};
 pub use inspect::{Disjunction, Field};
+pub use print::PrintOptions;

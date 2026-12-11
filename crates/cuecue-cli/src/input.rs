@@ -223,10 +223,8 @@ fn stat(args: &[String]) -> Result<()> {
     for a in args {
         let name = a.rsplit_once(": ").map_or(a.as_str(), |(_, n)| n).trim();
         let file = name.rsplit('/').next().unwrap_or(name);
-        if name == "-" || name.is_empty() || name.ends_with(':') || !file.contains('.') {
-            continue;
-        }
-        if file.starts_with('.') && !file[1..].contains('.') {
+        let known = a.contains(": ") || cuecue_load::FileKind::of_path(file).is_some();
+        if name == "-" || name.ends_with(':') || !known {
             continue;
         }
         let p = std::path::Path::new(name);

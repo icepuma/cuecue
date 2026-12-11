@@ -48,15 +48,25 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let mut docs = Vec::new();
     for (label, v) in l.values.clone() {
-        docs.push((label, l.ctx.export_json(v)?));
+        docs.push((label, l.ctx.export(v)?));
+    }
+    if sink.format == Format::Cue {
+        let mut popts = cuecue::PrintOptions::default();
+        popts.definitions = false;
+        popts.docs = true;
+        popts.indent = "\t".into();
+        let mut texts: Vec<String> = Vec::new();
+        for (_, v) in l.values.clone() {
+            texts.push(l.ctx.print(v, &popts));
+        }
+        if EvalArgs::on(a.list) && !has_data(&a.args) {
+            return Err(Fail::unsupported("export --list --out cue"));
+        }
+        return sink.write(&sink.cue(&texts));
     }
     if EvalArgs::on(a.list) && !has_data(&a.args) {
-        let joined = docs
-            .iter()
-            .map(|(_, j)| j.as_str())
-            .collect::<Vec<_>>()
-            .join(",");
-        docs = vec![(String::new(), format!("[{joined}]"))];
+        let all = docs.into_iter().map(|(_, e)| e).collect();
+        docs = vec![(String::new(), cuecue::Exported::List(all))];
     }
     sink.write(&sink.encode(&docs)?)
 }
@@ -121,24 +131,61 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
 
 pub(crate) fn eval(a: &EvalArgs) -> Result<()> {
     reject_unsupported(a)?;
+    if a.out.as_deref().is_some_and(|o| !o.starts_with("cue")) {
+        // `eval --out json|yaml|...` writes data like `export`.
+        return export(a);
+    }
     let sink = Sink::new(
-        a.out.as_deref(),
+        Some("cue"),
         a.outfile.as_deref(),
         EvalArgs::on(a.force),
         false,
     )?;
-    if sink.format != Format::Json && sink.format != Format::Cue || a.out.is_some() {
-        // `eval --out json|yaml` is `export` without the concreteness requirement.
-        return Err(Fail::unsupported("eval --out"));
+    let all = EvalArgs::on(a.all);
+    let mut popts = cuecue::PrintOptions::default();
+    popts.hidden = all || EvalArgs::on(a.show_hidden);
+    popts.optional = all || EvalArgs::on(a.show_optional);
+    popts.attributes = EvalArgs::on(a.show_attributes);
+    popts.definitions = !EvalArgs::on(a.concrete);
+    let env = Env::new()?;
+    let mut l = input::load(&env, &a.args, &opts(a))?;
+    let n = a.expression.len();
+    let mut out = String::new();
+    for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
+        if n > 1 {
+            out.push_str("// ");
+            out.push_str(&a.expression[i % n]);
+            out.push('\n');
+        } else if i > 0 && (n == 0 || i % n == 0) {
+            out.push_str("// ---\n");
+        }
+        l.ctx.validate(v, EvalArgs::on(a.concrete))?;
+        out.push_str(&l.ctx.print(v, &popts));
     }
-    Err(Fail::unsupported(
-        "eval (printing values as CUE needs a Value printer in the cuecue API)",
-    ))
+    sink.write(&out)
 }
 
 pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     reject_unsupported(a)?;
-    Err(Fail::unsupported(
-        "def (printing definitions needs a Value printer in the cuecue API)",
-    ))
+    let sink = Sink::new(
+        Some("cue"),
+        a.outfile.as_deref(),
+        EvalArgs::on(a.force),
+        false,
+    )?;
+    let mut popts = cuecue::PrintOptions::default();
+    popts.hidden = true;
+    popts.optional = true;
+    popts.attributes = true;
+    popts.docs = true;
+    popts.schema = true;
+    popts.indent = "\t".into();
+    let env = Env::new()?;
+    let mut l = input::load(&env, &a.args, &opts(a))?;
+    let mut texts = Vec::new();
+    for (_, v) in l.values.clone() {
+        l.ctx.validate(v, false)?;
+        texts.push(l.ctx.print(v, &popts));
+    }
+    sink.write(&sink.cue(&texts))
 }
