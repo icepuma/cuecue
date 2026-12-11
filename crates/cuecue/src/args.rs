@@ -34,9 +34,14 @@ pub struct Selected {
     pub value: Value,
     /// The index of its instance in [`Built::instances`].
     pub instance: usize,
+    /// The instance value it was selected from, where an `-e` value's references resolve.
+    pub root: Value,
     /// The labels `-l` places the value under when no data files were placed (Go's
     /// `placeValue`); empty otherwise.
     pub placement: Vec<String>,
+    /// Per placement label: written as an identifier (`-l '#A:'` places a definition) rather
+    /// than computed as a string.
+    pub placement_ident: Vec<bool>,
 }
 
 /// Instances with orphaned data files placed, and the values selected from them.
@@ -88,17 +93,22 @@ impl Context {
         for (n, inst) in insts.iter().enumerate() {
             for v in self.instance_values(inst, opts)? {
                 for (label, value) in self.expressions(v, &opts.exprs)? {
-                    let mut placement = Vec::new();
+                    let (mut placement, mut placement_ident) = (Vec::new(), Vec::new());
                     if place {
                         for l in &opts.data.path {
-                            placement.extend(self.label(value, l)?);
+                            for l in self.label(value, l)? {
+                                placement.push(l.name);
+                                placement_ident.push(l.ident);
+                            }
                         }
                     }
                     values.push(Selected {
                         label,
                         value,
                         instance: n,
+                        root: v,
                         placement,
+                        placement_ident,
                     });
                 }
             }

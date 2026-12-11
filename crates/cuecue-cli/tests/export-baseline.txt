@@ -157,6 +157,7 @@ cmd/eval_flags.1 msg
 cmd/eval_flags.2
 cmd/eval_flags.2 msg
 cmd/eval_flags.3
+cmd/eval_flags.3 msg
 cmd/eval_hidden.1
 cmd/eval_hidden.1 yaml
 cmd/eval_hidden.2
@@ -238,6 +239,7 @@ cmd/export_issue2354.2 yaml
 cmd/export_issue2391.1
 cmd/export_issue2391.2
 cmd/export_issue2391.3
+cmd/export_issue2391.3 msg
 cmd/export_issue3341.1
 cmd/export_issue3341.1 yaml
 cmd/export_issue3341.2
@@ -264,6 +266,8 @@ cmd/export_issue3371.3
 cmd/export_issue3371.3 yaml
 cmd/export_issue3371.4
 cmd/export_issue3371.4 msg
+cmd/export_issue3511.1
+cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
 cmd/export_issue3986.1
 cmd/export_issue3999.1
@@ -395,6 +399,7 @@ cmd/issue3250.2 yaml
 cmd/issue3281.1
 cmd/issue3281.1 msg
 cmd/issue3282.1
+cmd/issue3282.1 msg
 cmd/issue3640.1
 cmd/issue3640.1 yaml
 cmd/issue3640.2
@@ -410,6 +415,7 @@ cmd/issue4201.1 yaml
 cmd/issue425.1
 cmd/issue425.1 yaml
 cmd/issue4477.1
+cmd/issue4477.1 msg
 cmd/issue473.1
 cmd/issue473.1 yaml
 cmd/issue749.1
@@ -454,6 +460,8 @@ cmd/modupgrade_unparseable.1
 cmd/modupgrade_unparseable.1 yaml
 cmd/no_read_stdin.1
 cmd/no_read_stdin.1 msg
+cmd/openlists_export.1
+cmd/openlists_export.1 yaml
 cmd/path_flag.1
 cmd/path_flag.1 yaml
 cmd/pkg_resolution_multiple_packages_build_attr.1
@@ -513,6 +521,7 @@ cmd/sortfields.1 yaml
 cmd/stdin_read_once.1
 cmd/stdin_read_once.1 yaml
 cmd/unknown_filetype_attrval.1
+cmd/unknown_filetype_attrval.1 msg
 cmd/vet.1
 cmd/vet.1 msg
 cmd/vet_altdata.1
@@ -530,7 +539,9 @@ cmd/vet_disjunction.1 yaml
 cmd/vet_disjunction.2
 cmd/vet_disjunction.2 yaml
 cmd/vet_disjunction.3
+cmd/vet_disjunction.3 msg
 cmd/vet_disjunction.4
+cmd/vet_disjunction.4 msg
 cmd/vet_disjunction.5
 cmd/vet_disjunction.5 yaml
 cmd/vet_disjunction.6
@@ -699,10 +710,12 @@ cue/builtins/and
 cue/builtins/args
 cue/builtins/args yaml
 cue/builtins/closeall
+cue/builtins/closeall msg
 cue/builtins/closed
 cue/builtins/default
 cue/builtins/error
 cue/builtins/explicitopen_gate
+cue/builtins/explicitopen_gate msg
 cue/builtins/export
 cue/builtins/export yaml
 cue/builtins/incomplete
@@ -846,6 +859,7 @@ cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
 cue/cycle/049_self-reference_cycles_conflicts_with_strings
 cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
 cue/cycle/050_resolved_self-reference_cycles_with_disjunctions
+cue/cycle/050_resolved_self-reference_cycles_with_disjunctions msg
 cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
@@ -1076,6 +1090,7 @@ cue/disjunctions/propagate_err
 cue/disjunctions/propagate_err msg
 cue/disjunctions/resolve
 cue/disjunctions/specdeviation
+cue/disjunctions/specdeviation msg
 cue/eval/basictypes
 cue/eval/basictypes msg
 cue/eval/bounds
@@ -1160,6 +1175,8 @@ cue/eval/issue494 yaml
 cue/eval/issue500
 cue/eval/issue500 yaml
 cue/eval/issue545
+cue/eval/issue599
+cue/eval/issue599 yaml
 cue/eval/issue962
 cue/eval/let
 cue/eval/letjoin
@@ -1260,6 +1277,7 @@ cue/export/issue854
 cue/fulleval/000_detect_conflicting_value
 cue/fulleval/000_detect_conflicting_value msg
 cue/fulleval/001_conflicts_in_optional_fields_are_okay_
+cue/fulleval/001_conflicts_in_optional_fields_are_okay_ msg
 cue/fulleval/002_resolve_all_disjunctions
 cue/fulleval/002_resolve_all_disjunctions yaml
 cue/fulleval/003_field_templates
@@ -1382,13 +1400,17 @@ cue/lists/020_list_compilefail msg
 cue/lists/021_list_equality
 cue/lists/021_list_equality msg
 cue/lists/bottomellipsis
+cue/lists/bottomellipsis msg
 cue/lists/closelist
+cue/lists/closelist msg
 cue/lists/closeslice
 cue/lists/closeslice msg
 cue/lists/openlists
 cue/lists/openlists_gate
 cue/lists/openlists_noexp
+cue/lists/openlists_noexp msg
 cue/packages/builtin
+cue/packages/builtin msg
 cue/packages/embed
 cue/packages/embed yaml
 cue/packages/issue398

@@ -101,6 +101,32 @@ impl Pos {
         }
     }
 
+    /// Go's `Pos.Add`: the position `n` bytes further, keeping the layout bits; a position
+    /// without an offset is returned as it is.
+    #[must_use]
+    pub fn offset_by(self, n: u32) -> Pos {
+        if !self.has_abs() {
+            return self;
+        }
+        Pos {
+            off: self.off + n,
+            bits: self.bits,
+        }
+    }
+
+    /// Go's `Pos.WithComma`.
+    #[must_use]
+    pub fn with_comma(self, comma: bool) -> Pos {
+        Pos {
+            off: self.off,
+            bits: if comma {
+                self.bits | COMMA
+            } else {
+                self.bits & !COMMA
+            },
+        }
+    }
+
     /// Whether the position holds any information (Go's `IsValid`).
     pub fn is_valid(self) -> bool {
         self != Pos::NONE
@@ -366,6 +392,91 @@ pub enum Node {
     },
 }
 
+impl Pos {
+    /// The position a tree built without positions has: none, but a section break
+    /// (`token.NewSection`, which Go's export sets) is kept.
+    fn unpositioned(self) -> Pos {
+        if self.rel() == RelPos::NewSection {
+            Pos::rel_only(RelPos::NewSection)
+        } else {
+            Pos::NONE
+        }
+    }
+}
+
+impl Node {
+    /// Drops the node's positions as for a tree built without them ([`Pos::unpositioned`]).
+    /// Comments and comprehension clauses keep theirs.
+    pub(crate) fn unposition(&mut self) {
+        let ps: Vec<&mut Pos> = match self {
+            Node::BadExpr { from: p } | Node::BadDecl { from: p } => vec![p],
+            Node::Bottom { pos }
+            | Node::Ident { pos, .. }
+            | Node::BasicLit { pos, .. }
+            | Node::Ellipsis { pos, .. }
+            | Node::Unary { pos, .. }
+            | Node::Binary { pos, .. }
+            | Node::Postfix { pos, .. }
+            | Node::Attribute { pos, .. }
+            | Node::Package { pos, .. } => vec![pos],
+            Node::Func {
+                func,
+                lparen,
+                ellipsis,
+                rparen,
+                ..
+            } => vec![func, lparen, ellipsis, rparen],
+            Node::FuncParam(f) | Node::Field(f) => vec![&mut f.token_pos, &mut f.equal],
+            Node::Struct {
+                hash,
+                lbrace,
+                rbrace,
+                ..
+            } => vec![hash, lbrace, rbrace],
+            Node::List {
+                hash,
+                lbrack,
+                rbrack,
+                ..
+            } => vec![hash, lbrack, rbrack],
+            Node::Paren { lparen, rparen, .. } => vec![lparen, rparen],
+            Node::Index { lbrack, rbrack, .. } | Node::Slice { lbrack, rbrack, .. } => {
+                vec![lbrack, rbrack]
+            }
+            Node::Call {
+                lparen,
+                ellipsis,
+                rparen,
+                ..
+            } => vec![lparen, ellipsis, rparen],
+            Node::PostfixAlias { tilde, .. } => vec![tilde],
+            Node::ImportDecl {
+                import,
+                lparen,
+                rparen,
+                ..
+            } => vec![import, lparen, rparen],
+            // Comprehension clauses keep their source positions (Go's export `copyMeta`).
+            Node::For { .. }
+            | Node::If { .. }
+            | Node::Let { .. }
+            | Node::Try { .. }
+            | Node::Fallback { .. }
+            | Node::Interpolation { .. }
+            | Node::Selector { .. }
+            | Node::Alias { .. }
+            | Node::Comprehension { .. }
+            | Node::CommentGroup { .. }
+            | Node::ImportSpec { .. }
+            | Node::Embed { .. }
+            | Node::File { .. } => Vec::new(),
+        };
+        for p in ps {
+            *p = p.unpositioned();
+        }
+    }
+}
+
 /// An arena of [`Node`]s plus their comments; see the module docs.
 #[derive(Clone, Debug)]
 pub struct Tree<'a> {
@@ -494,7 +605,7 @@ impl<'a> Tree<'a> {
         matches!(self.node(cg), Node::CommentGroup { line: true, .. })
     }
 
-    pub(crate) fn cg_list(&self, cg: NodeId) -> &[Comment] {
+    pub fn cg_list(&self, cg: NodeId) -> &[Comment] {
         match self.node(cg) {
             Node::CommentGroup { list, .. } => list,
             _ => &[],
@@ -511,6 +622,13 @@ impl<'a> Tree<'a> {
     pub fn set_rel(&mut self, id: NodeId, rel: RelPos) {
         if let Some((n, f)) = self.pos_ref(id) {
             let p = self.read_pos(n, f).with_rel(rel);
+            self.write_pos(n, f, p);
+        }
+    }
+
+    /// Go's `ast.SetPos`: sets the position of the node's first token.
+    pub fn set_pos(&mut self, id: NodeId, p: Pos) {
+        if let Some((n, f)) = self.pos_ref(id) {
             self.write_pos(n, f, p);
         }
     }
@@ -636,7 +754,7 @@ impl<'a> Tree<'a> {
     }
 
     /// The children of a node in Go's `ast.Walk` order, excluding comments.
-    pub(crate) fn children(&self, id: NodeId, out: &mut Vec<NodeId>) {
+    pub fn children(&self, id: NodeId, out: &mut Vec<NodeId>) {
         let opt = |out: &mut Vec<NodeId>, x: Option<NodeId>| out.extend(x);
         match self.node(id) {
             Node::Field(f) | Node::FuncParam(f) => {
@@ -714,9 +832,111 @@ impl<'a> Tree<'a> {
         }
     }
 
+    /// Replaces the child `old` of `id` (one of [`Tree::children`]) by `new`.
+    pub fn replace_child(&mut self, id: NodeId, old: NodeId, new: NodeId) {
+        let set = |x: &mut NodeId| {
+            if *x == old {
+                *x = new;
+            }
+        };
+        let opt = |x: &mut Option<NodeId>| {
+            if *x == Some(old) {
+                *x = Some(new);
+            }
+        };
+        match self.node_mut(id) {
+            Node::Field(f) | Node::FuncParam(f) => {
+                opt(&mut f.label);
+                opt(&mut f.alias);
+                opt(&mut f.value);
+                opt(&mut f.default);
+                f.attrs.iter_mut().for_each(set);
+            }
+            Node::Func {
+                params, ret, body, ..
+            } => {
+                params.iter_mut().for_each(set);
+                opt(ret);
+                opt(body);
+            }
+            Node::Struct { elts, .. }
+            | Node::List { elts, .. }
+            | Node::Interpolation { elts }
+            | Node::File { decls: elts }
+            | Node::ImportDecl { specs: elts, .. } => elts.iter_mut().for_each(set),
+            Node::Ellipsis { ty, .. } => opt(ty),
+            Node::Paren { x, .. }
+            | Node::Unary { x, .. }
+            | Node::Postfix { x, .. }
+            | Node::Embed { expr: x }
+            | Node::If { cond: x, .. }
+            | Node::Fallback { body: x, .. }
+            | Node::Package { name: x, .. } => set(x),
+            Node::Selector { x, sel: y }
+            | Node::Index { x, index: y, .. }
+            | Node::Binary { x, y, .. }
+            | Node::Let {
+                ident: x, expr: y, ..
+            }
+            | Node::Alias { ident: x, expr: y } => {
+                set(x);
+                set(y);
+            }
+            Node::Slice { x, low, high, .. } => {
+                set(x);
+                opt(low);
+                opt(high);
+            }
+            Node::Call {
+                fun, args, labels, ..
+            } => {
+                set(fun);
+                labels.iter_mut().for_each(opt);
+                args.iter_mut().for_each(set);
+            }
+            Node::ImportSpec { name, path } => {
+                opt(name);
+                set(path);
+            }
+            Node::Try { ident, expr, .. } => {
+                opt(ident);
+                opt(expr);
+            }
+            Node::PostfixAlias { label, field, .. } => {
+                opt(label);
+                set(field);
+            }
+            Node::Comprehension {
+                clauses,
+                value,
+                fallback,
+            } => {
+                clauses.iter_mut().for_each(set);
+                set(value);
+                opt(fallback);
+            }
+            Node::For {
+                key, value, source, ..
+            } => {
+                opt(key);
+                set(value);
+                set(source);
+            }
+            _ => {}
+        }
+        let cs = self.comments(id).to_vec();
+        if cs.contains(&old) {
+            let cs = cs
+                .into_iter()
+                .map(|c| if c == old { new } else { c })
+                .collect();
+            self.set_comments(id, cs);
+        }
+    }
+
     /// Go's `ast.Walk` (pre-order with comment groups first), with an explicit stack.
     /// `before` returns whether to descend; `after` runs once a node's subtree is done.
-    pub(crate) fn walk(
+    pub fn walk(
         &self,
         root: NodeId,
         before: &mut dyn FnMut(&Self, NodeId) -> bool,

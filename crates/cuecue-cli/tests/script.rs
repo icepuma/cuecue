@@ -55,7 +55,6 @@ const MOD_OUT_OF_SCOPE: &[&str] = &["fix", "mirror", "publish", "registry", "ren
 const OUT_OF_SCOPE: &[&str] = &[
     "cmd",
     "trim",
-    "fix",
     "login",
     "lsp",
     "exp",

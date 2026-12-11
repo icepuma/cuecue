@@ -29,6 +29,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_import_spec(&mut self) {
+        traced!(self, "ImportSpec", self.parse_import_spec_inner());
+    }
+
+    fn parse_import_spec_inner(&mut self) {
         let c = self.c_open();
         let start = self.pos();
         let mut name = None;
@@ -93,6 +97,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_imports(&mut self) {
+        traced!(self, "Imports", self.parse_imports_inner());
+    }
+
+    fn parse_imports_inner(&mut self) {
         let c = self.c_open();
         let start = self.pos();
         #[allow(clippy::cast_possible_truncation)]
@@ -126,8 +134,12 @@ impl Parser<'_> {
         self.c_close(c, Some(NodeKey::new(NodeKind::ImportDecl, span)));
     }
 
-    #[allow(clippy::too_many_lines)] // mirrors Go's parseFile
     pub(super) fn parse_file(&mut self) {
+        traced!(self, "File", self.parse_file_inner());
+    }
+
+    #[allow(clippy::too_many_lines)] // mirrors Go's parseFile
+    fn parse_file_inner(&mut self) {
         if !self.diags.is_empty() {
             return; // likely not a CUE file at all
         }
@@ -195,7 +207,12 @@ impl Parser<'_> {
             .clone()
             .unwrap_or_else(|| self.cfg_version.clone());
         match Experiments::new(&self.version, &self.exp_list) {
-            Ok(e) => self.exp = e,
+            Ok(e) => {
+                self.exp = e;
+                self.ast.experiments =
+                    version::FileExperiments::new(&self.version, &self.exp_list).ok();
+                self.ast.alias_v2 = e.alias_v2;
+            }
             Err(e) => {
                 let v = self.version.clone();
                 self.diags.push(Diagnostic {

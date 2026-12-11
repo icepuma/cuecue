@@ -11,9 +11,13 @@ pub(crate) const NOPOS: u32 = u32::MAX;
 /// CUE text and `(text offset, source offset)` pairs, sorted by text offset. A source offset
 /// of [`NOPOS`] means the text from there has no position.
 #[derive(Debug, Default)]
+#[allow(clippy::struct_field_names)] // `text` is the CUE text, used throughout
 pub(crate) struct Text {
     pub text: String,
     pub map: Vec<(u32, u32)>,
+    /// Import specs the text needs (a converted schema placed as an expression), declared at
+    /// the top of the file it is compiled in: Go's `astutil.Sanitize` adds them.
+    pub imports: Vec<String>,
 }
 
 impl Text {
@@ -33,6 +37,11 @@ impl Text {
         let o = self.off();
         self.map.extend(t.map.iter().map(|&(g, s)| (g + o, s)));
         self.text.push_str(&t.text);
+        for i in &t.imports {
+            if !self.imports.contains(i) {
+                self.imports.push(i.clone());
+            }
+        }
     }
 
     /// Appends a document node: JSON as written, other formats generated.
@@ -42,9 +51,35 @@ impl Text {
             let s = src
                 .get(sp.start as usize..sp.end as usize)
                 .unwrap_or("null");
+            let o = self.off();
             self.source(s, sp.start);
+            self.json_labels(n, o, sp.start);
         } else {
             self.value(n);
+        }
+    }
+
+    /// Go's `json.PatchExpr` turns labels that need no quotes into identifiers starting one
+    /// past the opening quote, so they are reported there.
+    fn json_labels(&mut self, n: NodeRef<'_, '_>, text: u32, src: u32) {
+        match n.kind() {
+            Kind::List(_) => {
+                for it in n.items() {
+                    self.json_labels(it, text, src);
+                }
+            }
+            Kind::Map(_) => {
+                for (k, v) in n.entries() {
+                    if !label_needs_quoting(k.as_str().unwrap_or_default()) {
+                        let at = k.span().start;
+                        let t = text + (at - src);
+                        self.map.push((t, at + 1));
+                        self.map.push((t + 1, at + 1));
+                    }
+                    self.json_labels(v, text, src);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -136,14 +171,34 @@ pub(crate) fn quote(t: &mut String, s: &str, q: char) {
     t.push(q);
 }
 
+/// A placement label (`-l`): its name, and whether it was written as an identifier (Go's
+/// `ast.Ident`: `#A:` places a definition) rather than computed as a string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Label {
+    pub name: String,
+    pub ident: bool,
+}
+
 /// Appends `labels: … : value` (just `value` without labels), each placement on its own line.
-pub(crate) fn place(out: &mut Text, labels: &[String], value: &Text) {
+pub(crate) fn place(out: &mut Text, labels: &[Label], value: &Text) {
     for l in labels {
-        quote(&mut out.text, l, '"');
+        if l.ident {
+            out.text.push_str(&l.name);
+        } else {
+            quote(&mut out.text, &l.name, '"');
+        }
         out.text.push_str(": ");
     }
     out.append(value);
     out.text.push('\n');
+}
+
+/// Go's `ast.StringLabelNeedsQuoting`.
+fn label_needs_quoting(s: &str) -> bool {
+    let mut cs = s.chars();
+    s.starts_with(['#', '_'])
+        || !cs.next().is_some_and(|c| c.is_alphabetic() || c == '$')
+        || !cs.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
 /// Whether `s` is a CUE identifier (a label written without quotes).

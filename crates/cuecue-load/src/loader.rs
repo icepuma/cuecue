@@ -172,6 +172,42 @@ impl<'a> Loader<'a> {
     /// means `.`. Imports are loaded too ([`Instance::imports`]), tags injected and `@embed`s
     /// resolved.
     pub fn load(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
+        let mut out = self.unfinished(args)?;
+        for inst in &mut out {
+            self.finish(inst)?;
+        }
+        Ok(out)
+    }
+
+    /// Like [`Loader::load`], but each instance comes with the errors of its own loading
+    /// (Go's `build.Instance.Err`) rather than failing the others: a file that does not parse
+    /// is left out of [`Instance::files`] and reported, and so is an import nobody provides.
+    /// An argument that names no instance still fails the whole load.
+    pub fn load_each(
+        &self,
+        args: &[String],
+    ) -> Result<Vec<(Instance, Option<LoadError>)>, LoadError> {
+        let loc = self.main_loc();
+        let mut out = Vec::new();
+        for mut inst in self.unfinished(args)? {
+            let mut errs = Vec::new();
+            inst.files.retain(|f| match f.parsed.diagnostics.first() {
+                Some(d) => {
+                    errs.push(self.syntax_error(&loc, f, d));
+                    false
+                }
+                None => true,
+            });
+            if let Err(e) = self.finish(&mut inst) {
+                errs.push(e);
+            }
+            out.push((inst, LoadError::join(errs)));
+        }
+        Ok(out)
+    }
+
+    /// The instances `args` name, with tags injected but imports and embeds not resolved.
+    fn unfinished(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
         if let Some(e) = &self.module_err {
             return Err(e.clone());
         }
@@ -210,9 +246,6 @@ impl<'a> Loader<'a> {
             out.push(self.load_files(&files)?);
         }
         self.inject_tags(&mut out)?;
-        for inst in &mut out {
-            self.finish(inst)?;
-        }
         Ok(out)
     }
 
@@ -362,7 +395,12 @@ impl<'a> Loader<'a> {
         if let Some(f) = self.cache.get(&path, &src, version.as_deref()) {
             return f;
         }
-        let f = Arc::new(File::parse(path, src, version));
+        let f = Arc::new(File::parse_traced(
+            path,
+            src,
+            version,
+            self.cfg.parser_trace,
+        ));
         self.cache.insert(&f);
         f
     }
@@ -643,6 +681,45 @@ impl<'a> Loader<'a> {
                     .replace("\nimport failed", &format!("\n{p}: import failed"));
             }
             e
+        })?;
+        self.import_build_errors(&loc, inst)
+    }
+
+    /// Go's `build.Instance.complete`, once packages resolved: the first imported instance
+    /// (by import path) with an error fails as `errors.Wrapf(imp.Err, pos, "import failed")`,
+    /// listing the import's position first, then the error's own. An imported instance's
+    /// error is its first syntax error, else that of its own imports.
+    fn import_build_errors(&self, loc: &Loc<'_>, inst: &Instance) -> Result<(), LoadError> {
+        for (p, imp) in &inst.imports {
+            let own = imp.files.iter().find_map(|f| {
+                let d = f.parsed.diagnostics.first()?;
+                Some(self.syntax_error(loc, f, d))
+            });
+            let Some(e) = own.map_or_else(|| self.import_build_errors(loc, imp).err(), Some) else {
+                continue;
+            };
+            let mut ps: Vec<ErrorPos> = self.import_pos(loc, inst, p).into_iter().collect();
+            for x in e.1 {
+                if !ps.contains(&x) {
+                    ps.push(x);
+                }
+            }
+            return Err(LoadError(format!("import failed: {}", e.0), ps));
+        }
+        Ok(())
+    }
+
+    /// The position of the first import spec of `path` in `inst`.
+    fn import_pos(&self, loc: &Loc<'_>, inst: &Instance, path: &str) -> Option<ErrorPos> {
+        inst.files.iter().find_map(|f| {
+            let ast = &f.parsed.ast;
+            let spec = ast[ast.file.imports].iter().find(|s| {
+                unquote(s.path.text(&f.src))
+                    .ok()
+                    .and_then(|u| u.into_string().ok())
+                    .is_some_and(|u| u == path)
+            })?;
+            self.pos(loc, f, spec.span.start)
         })
     }
 

@@ -16,6 +16,13 @@ use crate::error::{Diagnostic, Error};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Value(pub(crate) VertexId);
 
+impl Value {
+    /// The value as a builtin result (see [`Context::in_call`]).
+    pub fn to_builtin(self) -> crate::builtin::Val {
+        crate::builtin::Val::vertex(self.0)
+    }
+}
+
 struct SrcFile {
     display: String,
     /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
@@ -65,6 +72,11 @@ pub struct Context {
     /// Generated CUE files by (path, text): the source they were converted from and the
     /// map of their offsets into it.
     remaps: HashMap<(String, String), crate::interpret::Converted>,
+    /// The interpretation of converted files, by path and CUE source (for their comments).
+    pub(crate) interpreted: HashMap<(String, String), cuecue_load::Interpretation>,
+    /// Schema files read as values (no other data): the interpretation and converted CUE of
+    /// their first document, by path, for the comments `cue def` prints.
+    pub(crate) orphan_heads: HashMap<String, (cuecue_load::Interpretation, String)>,
 }
 
 impl std::fmt::Debug for Context {
@@ -81,12 +93,41 @@ impl Default for Context {
     }
 }
 
+/// The predeclared builtins and the standard library: what [`Context::new`] registers, to
+/// which hosts add their own packages for [`Context::with_registry`].
+pub fn registry() -> Registry {
+    let mut reg = Registry::with_core();
+    cuecue_pkg::register_all(&mut reg);
+    reg
+}
+
 impl Context {
     /// A context with the predeclared builtins and the standard library.
     pub fn new() -> Context {
-        let mut reg = Registry::with_core();
-        cuecue_pkg::register_all(&mut reg);
-        Context::with_registry(reg)
+        Context::with_registry(registry())
+    }
+
+    /// Runs `f` on the arguments of builtin call `call` with a context over the evaluator
+    /// running it: how a host builtin package (registered with [`Context::with_registry`])
+    /// inspects its arguments with this API, as Go's builtins work on `cue.Value`s. The values
+    /// are only valid during `f`; positions are not shown relative to any directory.
+    pub fn in_call<R>(
+        call: &mut cuecue_eval::builtin::Call<'_>,
+        f: impl FnOnce(&mut Context, &[Value]) -> R,
+    ) -> R {
+        call.with_runtime(|rt, args| {
+            let mut ctx = Context::with_registry(Registry::default());
+            std::mem::swap(&mut ctx.rt, rt);
+            let args: Vec<Value> = args.iter().map(|&v| Value(v)).collect();
+            let r = f(&mut ctx, &args);
+            std::mem::swap(&mut ctx.rt, rt);
+            r
+        })
+    }
+
+    /// The package or file value `v` is part of, which references within it are relative to.
+    pub fn root_of(&self, v: Value) -> Value {
+        Value(self.rt.root_of(v.0))
     }
 
     /// A context with the given builtin packages (stdlib, host packages).
@@ -101,6 +142,8 @@ impl Context {
             os_root: None,
             interpreter: None,
             remaps: HashMap::new(),
+            interpreted: HashMap::new(),
+            orphan_heads: HashMap::new(),
         }
     }
 
@@ -126,7 +169,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    pub(crate) fn display(&self, path: &str) -> String {
+    pub fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -215,7 +258,7 @@ impl Context {
             .collect();
         if opts.list {
             // One list per placement path, in order of first appearance.
-            let mut groups: Vec<(Vec<String>, crate::data::Text)> = Vec::new();
+            let mut groups: Vec<(Vec<crate::data::Label>, crate::data::Text)> = Vec::new();
             let mut file = 0;
             for (ls, fi, t) in docs {
                 file = fi;
@@ -260,7 +303,7 @@ impl Context {
         Ok(self
             .documents(inst, opts)?
             .into_iter()
-            .map(|(ls, ..)| ls)
+            .map(|(ls, ..)| ls.map(|ls| ls.into_iter().map(|l| l.name).collect()))
             .collect())
     }
 
@@ -270,12 +313,11 @@ impl Context {
         &mut self,
         inst: &Instance,
         opts: &DataOptions,
-    ) -> Result<Vec<(Option<Vec<String>>, usize, crate::data::Text)>, Error> {
-        let mut docs: Vec<(Option<Vec<String>>, usize, crate::data::Text)> = Vec::new();
+    ) -> Result<Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)>, Error> {
+        let mut docs: Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)> = Vec::new();
         for df in &inst.data {
             let src = df.text().unwrap_or_default();
-            let fi = self.add_file(self.display(&df.path), src, Vec::new());
-            df.path.clone_into(&mut self.files[fi].key);
+            let fi = self.add_loaded_file(&df.path, src);
             let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
             if let Some((labels, t)) = self.whole_document(df.kind, opts, fi, src)? {
                 docs.push((labels, fi, t));
@@ -309,9 +351,12 @@ impl Context {
                     None
                 };
                 let mut t = crate::data::Text::default();
-                match &pb {
-                    Some(node) => node.render(&mut t),
-                    None => t.append(&orig),
+                if let Some(node) = &pb {
+                    node.render(&mut t);
+                } else if let Some(s) = self.interpret_document(df, &data, doc, src, inst, opts)? {
+                    t = s;
+                } else {
+                    t.append(&orig);
                 }
                 let labels = if opts.path.is_empty() {
                     Some(Vec::new())
@@ -387,7 +432,7 @@ impl Context {
         opts: &DataOptions,
         fi: usize,
         src: &str,
-    ) -> Result<Option<(Option<Vec<String>>, crate::data::Text)>, Error> {
+    ) -> Result<Option<(Option<Vec<crate::data::Label>>, crate::data::Text)>, Error> {
         if kind == cuecue_load::FileKind::Text {
             let mut t = crate::data::Text::default();
             t.map.push((0, 0));
@@ -410,6 +455,7 @@ impl Context {
         let t = crate::data::Text {
             text,
             map: vec![(0, crate::data::NOPOS)],
+            imports: Vec::new(),
         };
         if opts.path.is_empty() {
             return Ok(Some((Some(Vec::new()), t)));
@@ -477,14 +523,14 @@ impl Context {
     fn pb_placed(
         &mut self,
         instance: Value,
-        labels: &[String],
+        labels: &[crate::data::Label],
         list: bool,
         node: &mut crate::jsonpb::Node<'_, '_>,
         fi: usize,
     ) -> Result<(), Error> {
         let mut v = instance;
         for l in labels {
-            let Some(x) = crate::jsonpb::regular_field(self, v, l) else {
+            let Some(x) = crate::jsonpb::regular_field(self, v, &l.name) else {
                 return Ok(());
             };
             v = x;
@@ -502,13 +548,20 @@ impl Context {
 
     /// Evaluates `-l` label expression `l` in `scope` to labels: one for an expression, one
     /// per element of a full path (`a: "\(b)":`, identifiers taken literally).
-    pub(crate) fn label(&mut self, scope: Value, l: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn label(
+        &mut self,
+        scope: Value,
+        l: &str,
+    ) -> Result<Vec<crate::data::Label>, Error> {
         if l.trim_end().ends_with(':') {
             let mut out = Vec::new();
             for part in split_path(l) {
                 let part = part.trim();
                 if crate::data::is_ident(part) {
-                    out.push(part.to_owned());
+                    out.push(crate::data::Label {
+                        name: part.to_owned(),
+                        ident: true,
+                    });
                 } else {
                     out.extend(self.label(scope, part)?);
                 }
@@ -541,7 +594,10 @@ impl Context {
                 "expression is not a valid label: {}",
                 l.trim()
             ))),
-            Ok(cuecue_eval::Exported::String(s)) => Ok(vec![s]),
+            Ok(cuecue_eval::Exported::String(s)) => Ok(vec![crate::data::Label {
+                name: s,
+                ident: false,
+            }]),
             Ok(x) => Err(fail(x.to_json())),
             Err(e) => Err(fail(
                 e.diagnostics
@@ -564,6 +620,13 @@ impl Context {
             .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
     }
 
+    /// Registers a file the loader read from `path`; returns its index.
+    fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
+        let fi = self.add_file(self.display(path), src, Vec::new());
+        path.clone_into(&mut self.files[fi].key);
+        fi
+    }
+
     /// Registers a source file for positions; returns its index.
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
         self.files.push(SrcFile {
@@ -578,6 +641,22 @@ impl Context {
     /// Compiles generated CUE text whose positions map back to file `real`, as its own
     /// package.
     fn compile_text(&mut self, real: usize, t: &crate::data::Text) -> Result<Value, Error> {
+        if !t.imports.is_empty() {
+            let mut all = crate::data::Text::default();
+            all.text.push_str("import (\n");
+            for i in &t.imports {
+                all.text.push_str(i);
+                all.text.push('\n');
+            }
+            all.text.push_str(")\n");
+            all.map.push((0, crate::data::NOPOS));
+            all.append(&crate::data::Text {
+                text: t.text.clone(),
+                map: t.map.clone(),
+                imports: Vec::new(),
+            });
+            return self.compile_text(real, &all);
+        }
         let fi = self.files.len();
         let f = &self.files[real];
         self.files.push(SrcFile {
@@ -935,7 +1014,21 @@ impl Context {
             incomplete: b.is_incomplete(),
             primary: b.primary,
         });
-        for c in &b.children {
+        let mut children: Vec<&Bottom> = b.children.iter().map(|c| &**c).collect();
+        if b.sorted_children {
+            // Go's `errors.Sanitize`: by position (none first; file name, then offset), then
+            // path, then message.
+            let key = |c: &Bottom| {
+                let pos = c.pos.first().filter(|_| c.primary).and_then(|p| {
+                    let f = self.files.get(p.file as usize)?;
+                    Some((f.display.clone(), p.offset))
+                });
+                let path = c.path.as_deref().map(|p| self.rt.path_string(p));
+                (pos, path, c.msg.clone())
+            };
+            children.sort_by_cached_key(|c| key(c));
+        }
+        for c in children {
             // A listed error keeps the path of the field it occurred in.
             match &c.path {
                 Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),
@@ -1125,8 +1218,7 @@ impl Context {
         let (labels, file) = match &inj.value {
             Injected::Data { labels, file } => (labels, file),
             Injected::Cue(s) => {
-                let fi = self.add_file(self.display(&f.path), s, Vec::new());
-                f.path.clone_into(&mut self.files[fi].key);
+                let fi = self.add_loaded_file(&f.path, s);
                 return Ok((fi, s.clone()));
             }
             _ => return Err(Error::msg("unsupported injected value")),

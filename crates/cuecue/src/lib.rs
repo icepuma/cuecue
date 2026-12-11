@@ -10,6 +10,7 @@ mod args;
 mod context;
 mod data;
 mod error;
+mod head;
 mod inspect;
 mod interpret;
 mod jsonpb;
@@ -17,7 +18,9 @@ mod print;
 mod textproto;
 
 pub use args::{ArgOptions, Built, Selected};
-pub use context::{Context, DataOptions, Value};
+pub use context::{Context, DataOptions, Value, registry};
+/// The builtin interface, for host packages (see [`Context::in_call`]).
+pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
     Attr, Clause, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Literal, Num,

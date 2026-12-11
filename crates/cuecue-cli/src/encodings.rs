@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 
 use cuecue_encoding::ini;
 
-use crate::input::DataFmt;
 use crate::output::Format;
 use crate::{Fail, Result};
 
@@ -32,24 +31,6 @@ fn flavor<'t>(tags: impl Iterator<Item = &'t str>) -> Result<Option<&'static str
         found = Some(f);
     }
     Ok(found)
-}
-
-/// The input format a qualifier (`xml+koala`, `ini+flavor=git`, `flavor=git`) or extension
-/// selects, if it is one of these.
-pub(crate) fn input_format(qual: Option<&str>, ext: Option<&str>) -> Result<Option<DataFmt>> {
-    let tags: Vec<&str> = qual.map_or_else(Vec::new, |q| q.split('+').collect());
-    let has = |t: &str| tags.contains(&t);
-    if has("koala") {
-        return Ok(Some(DataFmt::Koala));
-    }
-    if has("xml") || (qual.is_none() && ext == Some("xml")) {
-        return Err(Fail::new("xml requires a variant, such as: xml+koala"));
-    }
-    let fl = flavor(tags.iter().copied())?;
-    if has("ini") || (ext == Some("ini") && (qual.is_none() || fl.is_some())) {
-        return Ok(Some(DataFmt::Ini(fl.unwrap_or_default())));
-    }
-    Ok(None)
 }
 
 /// The output format of `--out` or an `-o` qualifier, if it is one of these.

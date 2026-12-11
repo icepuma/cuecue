@@ -394,6 +394,85 @@ fn unquote_char<'s>(s: &'s str, q: &Quote<'_>) -> Result<(Ch, &'s str), LiteralE
     Ok((v, s))
 }
 
+/// Go's `ast.IsValidIdent`: whether `ident` can be written as an identifier.
+pub fn is_valid_ident(ident: &str) -> bool {
+    // Go's `isLetter`/`isDigit` of the scanner.
+    let letter = |c: char| c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic());
+    let digit = |c: char| c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric());
+    if ident.is_empty() {
+        return false;
+    }
+    let (mut rest, mut consumed) = match ident.strip_prefix('_') {
+        Some(r) => (r, true),
+        None => (ident, false),
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    if let Some(r) = rest.strip_prefix('#') {
+        rest = r;
+        consumed = false;
+    }
+    if !consumed && rest.chars().next().is_some_and(digit) {
+        return false;
+    }
+    rest.chars()
+        .all(|c| letter(c) || digit(c) || c == '_' || c == '$')
+}
+
+/// Go's `strconv.IsPrint`, approximated as in the rest of cuecue: Unicode letters, marks,
+/// numbers, punctuation and symbols plus ASCII space.
+fn is_print(c: char) -> bool {
+    if c == ' ' {
+        return true;
+    }
+    if c.is_control() || c.is_whitespace() {
+        return false;
+    }
+    !matches!(c as u32,
+        0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x180e
+        | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064 | 0x2066..=0x206f
+        | 0xd800..=0xdfff | 0xe000..=0xf8ff | 0xfeff | 0xfff9..=0xfffb
+        | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a
+        | 0xe0001 | 0xe0020..=0xe007f | 0xf0000..=0x0010_ffff)
+}
+
+/// Go's `literal.String.Quote`: `s` as a single-line, double-quoted CUE string.
+pub fn quote(s: &str) -> String {
+    use fmt::Write as _;
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        if c == '"' || c == '\\' {
+            out.push('\\');
+            out.push(c);
+            continue;
+        }
+        if is_print(c) {
+            out.push(c);
+            continue;
+        }
+        out.push('\\');
+        match c {
+            '\x07' => out.push('a'),
+            '\x08' => out.push('b'),
+            '\x0c' => out.push('f'),
+            '\n' => out.push('n'),
+            '\r' => out.push('r'),
+            '\t' => out.push('t'),
+            '\x0b' => out.push('v'),
+            c if (c as u32) < 0x10000 => {
+                let _ = write!(out, "u{:04x}", c as u32);
+            }
+            c => {
+                let _ = write!(out, "U{:08x}", c as u32);
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
 #[cfg(test)]
 #[allow(clippy::needless_raw_string_hashes)]
 mod tests {

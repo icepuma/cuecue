@@ -37,7 +37,7 @@ impl Engine {
             }
         };
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
-        self.call_func(f, vals)
+        self.call_func_as(f, vals, false, args, env)
     }
 
     /// The function of a vertex holding just a one-parameter validator (a package member).
@@ -50,12 +50,14 @@ impl Engine {
         }
     }
 
-    /// Calls builtin `f` (or makes a validator of it when one argument is missing).
-    pub(crate) fn call_func(&mut self, f: FuncId, vals: Vec<Value>) -> Value {
-        self.call_func_as(f, vals, false)
-    }
-
-    fn call_func_as(&mut self, f: FuncId, mut vals: Vec<Value>, validating: bool) -> Value {
+    fn call_func_as(
+        &mut self,
+        f: FuncId,
+        mut vals: Vec<Value>,
+        validating: bool,
+        exprs: &[ExprId],
+        env: EnvId,
+    ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
         };
@@ -111,6 +113,8 @@ impl Engine {
             args,
             name,
             validating,
+            exprs: exprs.to_vec(),
+            env,
         };
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
@@ -206,7 +210,7 @@ impl Engine {
             Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, true) {
+        match self.call_func_as(vd.func, args, true, &[], EnvId(0)) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",

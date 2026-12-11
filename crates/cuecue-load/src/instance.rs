@@ -37,7 +37,19 @@ impl File {
     /// Parses CUE source `src` of the file at `path` with the given language version (`None`:
     /// the latest). Syntax errors stay in [`File::parsed`].
     pub fn parse(path: String, src: String, language_version: Option<String>) -> File {
+        File::parse_traced(path, src, language_version, false)
+    }
+
+    /// [`File::parse`], printing a parser trace to stdout if `trace` is set (see
+    /// [`ParseOptions::trace`]).
+    pub fn parse_traced(
+        path: String,
+        src: String,
+        language_version: Option<String>,
+        trace: bool,
+    ) -> File {
         let mut opts = ParseOptions::default();
+        opts.trace = trace;
         if let Some(v) = &language_version {
             opts = opts.with_version(v.clone());
         }
