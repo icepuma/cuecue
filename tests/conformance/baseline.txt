@@ -362,6 +362,7 @@ cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
 cue/cycle/chain
+cue/cycle/compbottom
 cue/cycle/compbottom2
 cue/cycle/compbottomnofinal
 cue/cycle/comprehension

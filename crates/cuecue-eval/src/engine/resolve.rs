@@ -205,9 +205,11 @@ impl Engine {
         }
     }
 
+    /// A field of a vertex still being evaluated: a reference cycle, which a concrete value
+    /// from another conjunct or a later retry may resolve.
     fn not_yet(&self, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
         let n = label.selector(&self.int);
-        Bottom::incomplete(format!("undefined field: {n}"))
+        Bottom::new(ErrCode::Cycle, format!("undefined field: {n}"))
             .at(pos)
             .arc()
     }
