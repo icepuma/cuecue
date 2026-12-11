@@ -368,8 +368,6 @@ pub(crate) struct Program {
     /// argument of `yaml.Validate`): Go's `token.File`s without a path. File
     /// [`VFILE_BASE`]` + i` is entry `i`.
     pub(crate) vfiles: Vec<(Arc<str>, Arc<str>)>,
-    /// Values of fields declared required (`a!: x`).
-    pub(crate) required: crate::hash::FxSet<ExprId>,
     /// Positions of selectors (`x.sel`), by the selected expression `x` (Go reports errors
     /// there). Kept apart from `label_pos`: an inline struct selected from is not a field.
     pub(crate) sel_pos: crate::hash::FxMap<ExprId, Pos>,
@@ -384,6 +382,9 @@ pub(crate) struct Program {
     pub(crate) explicit_open: Vec<u32>,
     /// Closed list literals (`#[...]`, `@experiment(openlists)`): they limit the length.
     pub(crate) closed_lists: crate::hash::FxSet<ExprId>,
+    /// Predeclared ranges (`int8`), by the conjunction they compile to: Go's `Conjunction`
+    /// value, which messages name as one value.
+    pub(crate) ranges: crate::hash::FxMap<ExprId, &'static str>,
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,

@@ -1122,6 +1122,9 @@ impl Syn<'_> {
         let src = src.map(|s| self.rt.eng.store.deref(s));
         for (label, arc, exprs) in m.fields {
             let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
+            // Go's `mergeValues`: a field of the exported vertex takes the evaluated arc's
+            // type (`x.arcType = a.ArcType`), so `#A & {f?: x}` shows `f!` if `#A` has `f!`.
+            let arc = arc_v.map_or(arc, |a| self.rt.eng.store.v(a).arc_type);
             let (mut doc, mut attrs) = (None::<String>, Vec::new());
             let mut section = false;
             for (e, _) in &exprs {

@@ -13,7 +13,7 @@ use cuecue_syntax::SourceMap;
 use crate::error::{Diagnostic, Error};
 
 /// A value in a [`Context`] (a cheap handle).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Value(pub(crate) VertexId);
 
 impl Value {
@@ -28,6 +28,8 @@ struct SrcFile {
     /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
     /// loaded file, else `display`.
     key: String,
+    /// A file the loader read, whose `key` is a path.
+    loaded: bool,
     map: SourceMap,
     /// For generated text: `(text offset, source offset)` pairs mapping it back to `map`'s
     /// source.
@@ -53,6 +55,10 @@ pub struct DataOptions {
     /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
     /// defaults it to the instance's CUE value.
     pub instance: Option<Value>,
+    /// The data files follow the CUE files, whatever their names: `cue cmd` adds them to
+    /// the package after its files (Go's `mergeToolData`), where other commands unify the
+    /// files sorted by name.
+    pub after_files: bool,
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -237,6 +243,7 @@ impl Context {
             self.data(inst, opts)?
         };
         let at = match inst.files.first() {
+            _ if opts.after_files => 0,
             Some(f) if vs.len() == inst.data.len() => {
                 let k = key(&f.path);
                 inst.data.iter().filter(|d| key(&d.path) < k).count()
@@ -636,6 +643,7 @@ impl Context {
     fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         let fi = self.add_file(self.display(path), src, Vec::new());
         path.clone_into(&mut self.files[fi].key);
+        self.files[fi].loaded = true;
         fi
     }
 
@@ -643,6 +651,7 @@ impl Context {
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
         self.files.push(SrcFile {
             key: display.clone(),
+            loaded: false,
             display,
             map: SourceMap::new(src),
             remap,
@@ -674,6 +683,7 @@ impl Context {
         self.files.push(SrcFile {
             display: f.display.clone(),
             key: f.key.clone(),
+            loaded: f.loaded,
             map: f.map.clone(),
             remap: t.map.clone(),
         });
@@ -742,9 +752,11 @@ impl Context {
                 map.insert(path.to_owned(), p);
             }
         }
+        self.rt.set_data_mode(true);
         let errs = self
             .rt
             .compile_package(id, &key, &srcs, &|p| map.get(p).copied());
+        self.rt.set_data_mode(false);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }
@@ -1128,10 +1140,14 @@ impl Context {
                 }
                 let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
-                // Go's token.Pos.Compare: by file name, then offset.
+                // Go's token.Pos.Compare: by file name, then offset in the source.
                 Some((
-                    f.key.clone(),
-                    p.offset,
+                    if f.loaded {
+                        abs_key(&f.key)
+                    } else {
+                        f.key.clone()
+                    },
+                    off,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
             })
@@ -1239,6 +1255,7 @@ impl Context {
             self.files.push(SrcFile {
                 display: self.display(&f.path),
                 key: f.path.clone(),
+                loaded: true,
                 map: SourceMap::new(src),
                 remap,
             });
@@ -1477,6 +1494,17 @@ fn exported_cue(out: &mut String, e: &Exported) {
     }
 }
 
+/// The name Go gives a file when sorting positions: the absolute path of a loaded file
+/// (the loader's paths are relative to the filesystem root, `var/x.cue`); standard input
+/// stays `-`.
+fn abs_key(path: &str) -> String {
+    if path.starts_with('/') || path == "-" {
+        path.to_owned()
+    } else {
+        format!("/{path}")
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -1496,6 +1524,32 @@ mod tests {
             .into_iter()
             .map(|d| (d.msg, d.positions))
             .collect()
+    }
+
+    #[test]
+    fn a_disjunction_down_to_one_value_has_no_default() {
+        // Go's crossProduct: the default of `(*1 | 2) & 1` does not carry into `| 3`.
+        let e = export_err("g: (*1 | 2) & 1\nh: g | 3\n");
+        assert!(e[0].0.starts_with("incomplete value 1 | 3"), "{e:?}");
+    }
+
+    #[test]
+    fn kind_conflicts_name_what_set_the_kind() {
+        // Go's `kindExpr`: the value that last changed the kind, a predeclared range as one.
+        let e = export_err("a: int & 1 & \"a\"\nb: int8 & \"a\"\n");
+        let msgs: Vec<&str> = e.iter().map(|(m, _)| m.as_str()).collect();
+        assert!(
+            msgs.iter()
+                .any(|m| m.starts_with("conflicting values int and \"a\"")),
+            "{msgs:?}"
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.starts_with("conflicting values int8 and \"a\"")),
+            "{msgs:?}"
+        );
+        let (_, pos) = e.iter().find(|(m, _)| m.contains("int and")).unwrap();
+        assert_eq!(pos.len(), 2, "{pos:?}");
     }
 
     #[test]

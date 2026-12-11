@@ -20,12 +20,14 @@ mod cmd_get;
 mod cmd_import;
 mod cmd_login;
 mod cmd_mod;
+mod cmd_trim;
 mod cuetext;
 mod deps;
 mod encodings;
 mod help;
 mod input;
 mod output;
+mod signal;
 mod tool;
 
 use std::io::Write as _;
@@ -119,6 +121,8 @@ enum Cmd {
     },
     /// rewrite packages to latest standards
     Fix(cmd_fix::FixArgs),
+    /// remove superfluous fields
+    Trim(cmd_trim::TrimArgs),
     /// formats CUE configuration files
     Fmt(cmd_fmt::FmtArgs),
     /// convert other formats to CUE files
@@ -297,6 +301,7 @@ fn main() -> ExitCode {
         Some(Cmd::Exp { cmd }) => cmd_exp::run(&cmd),
         Some(Cmd::Fix(a)) => cmd_fix::fix(&a),
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
+        Some(Cmd::Trim(a)) => cmd_trim::trim(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
         Some(Cmd::Login(a)) => cmd_login::login(&a),

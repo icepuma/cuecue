@@ -12,9 +12,16 @@ pub fn package() -> Package {
             if n >= min {
                 return Ok(Val::bool(true));
             }
-            fail(c, || {
-                format!("len(fields) < MinFields({min}) ({n} < {min})")
-            })
+            // Go: incomplete while the struct may still gain the fields it lacks.
+            let (open, optional) = c.struct_growth(&c.arg(0));
+            let growable = open || n + i64::try_from(optional).unwrap_or(i64::MAX) >= min;
+            let msg = format!("len(fields) < MinFields({min}) ({n} < {min})");
+            if growable && c.in_validator() {
+                let mut e = CallError::raw(msg);
+                e.incomplete = true;
+                return Err(e);
+            }
+            fail(c, || msg)
         })
         .validator("MaxFields", &[Kind::STRUCT, Kind::INT], |c| {
             let (n, max) = count(c)?;

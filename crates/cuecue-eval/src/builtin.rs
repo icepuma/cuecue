@@ -81,10 +81,9 @@ pub enum Mode {
     Concrete,
     /// Unchecked, possibly non-concrete arguments ([`Package::raw_func`]).
     Raw,
-    /// Arguments of the declared kinds with their defaults resolved, but possibly
-    /// non-concrete: Go's evaluation of the arguments of a builtin that reads them itself
-    /// (`len`, `and`). An unresolved disjunction is incomplete.
-    Resolved,
+    /// Arguments as Go's `OpContext.value` gives them to a core builtin (`len`): defaults
+    /// resolved and kinds checked, but scalars possibly non-concrete.
+    Value,
     /// A `bool` function usable as a validator ([`Package::validator`]).
     Validator,
     /// A validator whose arguments are passed unchecked, possibly non-concrete
@@ -103,13 +102,13 @@ pub struct Func {
     pub validator: bool,
     /// Arguments are passed as evaluated but possibly non-concrete values.
     pub raw: bool,
-    /// Arguments are kind-checked and resolved but may be non-concrete ([`Mode::Resolved`]).
-    pub resolved: bool,
+    /// Arguments may be non-concrete scalars ([`Mode::Value`]).
+    pub value_args: bool,
     /// Defaults for trailing parameters (`path.Base(p)` means `path.Base(p, "unix")`).
     pub defaults: Vec<Const>,
     /// The strings the last parameter accepts, if restricted (`path`'s `os`).
     pub choices: Vec<&'static str>,
-    /// The language version that added the builtin (`v0.14.0`), if it is checked.
+    /// The language version that added it, if later than the first (Go's `Builtin.Added`).
     pub added: Option<&'static str>,
     pub imp: Imp,
 }
@@ -194,7 +193,7 @@ impl Package {
             result: if validator { Kind::BOOL } else { result },
             validator,
             raw: matches!(mode, Mode::Raw | Mode::RawValidator),
-            resolved: mode == Mode::Resolved,
+            value_args: mode == Mode::Value,
             defaults: Vec::new(),
             choices: Vec::new(),
             added: None,
@@ -249,12 +248,12 @@ impl Package {
         self
     }
 
-    /// Marks the function added last as available from language version `version` on
-    /// (`v0.14.0`); a file of an older module version cannot refer to it.
+    /// Marks the function added last as added in language version `v`: files at an earlier
+    /// version cannot refer to it.
     #[must_use]
-    pub fn added(mut self, version: &'static str) -> Self {
+    pub fn added(mut self, v: &'static str) -> Self {
         if let Some((_, Member::Func(f))) = self.members.last_mut() {
-            f.added = Some(version);
+            f.added = Some(v);
         }
         self
     }
@@ -397,8 +396,8 @@ pub struct CallError {
     /// Further errors reported with this one (each failed disjunct, every error found by
     /// [`Call::check_final`]); prefixed like it.
     pub children: Vec<CallError>,
-    /// Source positions of the error (of an error value read from an argument).
-    pub pos: Vec<Pos>,
+    /// Where the error arose, for an error taken from a value ([`Call::check_final`]).
+    pub pos: Vec<crate::ir::Pos>,
 }
 
 impl CallError {
@@ -617,6 +616,26 @@ impl Call<'_> {
             .eng
             .temp_vertex(crate::store::ConjExpr::ValueAt(v.0, pos), env);
         Val(Value::Vertex(w))
+    }
+
+    /// Whether a struct may still gain fields as Go's `pkg.Struct` sees it: it is open
+    /// (`IsOpen`, which counts pattern constraints), or the number of its optional and
+    /// required fields (`NumConstraintFields`).
+    pub fn struct_growth(&mut self, v: &Val) -> (bool, usize) {
+        let open = self.is_open(v);
+        let Value::Vertex(w) = self.eng.concrete(&v.0) else {
+            return (open, 0);
+        };
+        let w = self.eng.store.deref(w);
+        let x = self.eng.store.v(w);
+        let patterns = !x.patterns().is_empty();
+        let n = (x.arcs.iter())
+            .filter(|&&a| {
+                let ax = self.eng.store.v(a);
+                ax.label.is_regular() && ax.arc_type != crate::ir::ArcType::Member
+            })
+            .count();
+        (open || patterns, n)
     }
 
     /// Argument `i` as is.

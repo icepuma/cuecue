@@ -111,8 +111,6 @@ pub(crate) struct Compiler<'a> {
     pub(crate) legacy_embed: bool,
     /// The file being compiled has `@experiment(functions)`.
     pub(crate) functions: bool,
-    /// The module's language version, if set: builtins added later are not available.
-    pub(crate) language_version: Option<&'a str>,
     /// Files without a package clause declare their fields across files too (the synthetic
     /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
     pub(crate) anon_file_scope: bool,
@@ -161,7 +159,6 @@ impl<'a> Compiler<'a> {
             errors: Vec::new(),
             legacy_embed: false,
             functions: false,
-            language_version: None,
             anon_file_scope: false,
             outer: FxSet::default(),
             frames: Vec::new(),

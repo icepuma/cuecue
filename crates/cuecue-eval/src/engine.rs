@@ -32,6 +32,7 @@ mod order;
 mod print;
 mod resolve;
 mod scalar;
+mod sched;
 mod share;
 mod unify;
 mod witness;
@@ -106,7 +107,11 @@ pub struct Engine {
     pub(crate) pkgs: Vec<PkgEntry>,
     pub(crate) store: Store,
     pub(crate) groups: Groups,
+    /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
+    pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
+    /// The vertices of `let` declarations (Go's let labels, `Feature.IsLet`).
+    pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
     steps: u64,
@@ -120,10 +125,18 @@ pub struct Engine {
     pub(crate) next_comp: u32,
     /// Reads of a comprehension evaluated on trial (see `run_comps`).
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
+    /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
+    /// waiting may yield into it.
+    pub(crate) comp_cycle: Option<(
+        crate::store::VertexId,
+        Vec<crate::engine::comprehension::Yields>,
+    )>,
     /// Vertices whose conjuncts are being unified into another (`add_vertex`), innermost
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The predeclared range whose parts are being added (see [`Program::ranges`]).
+    pub(crate) cur_range: Option<crate::ir::ExprId>,
     /// Validators running on a composite value, by function and position (see
     /// `check_composite_validators`).
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
@@ -157,15 +170,19 @@ impl Engine {
             pkgs: Vec::new(),
             store: Store::default(),
             groups: Groups::default(),
+            defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            comp_cycle: None,
             probe: None,
             copying: Vec::new(),
+            cur_range: None,
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),
             printing: Vec::new(),
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
+            let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
             steps: 0,
@@ -319,16 +336,18 @@ impl Engine {
         }
         let parent = self.store.env(env).vertex;
         let v = self.store.new_vertex(Label::index(0), Some(parent));
+        let label = Label::ident(&mut self.int, self.prog.let_name(id), "");
+        self.store.vm(v).extra().let_label = Some(label);
         let vx = self.store.vm(v);
         vx.arc_type = crate::ir::ArcType::Member;
         vx.is_disjunct = true;
-        vx.is_let = true;
         vx.conjuncts.push(Conjunct {
             expr: ConjExpr::Expr(self.prog.let_expr(id)),
             env,
             close: crate::store::CloseCtx::default(),
         });
         self.let_memo.insert((env, id), v);
+        self.let_vertices.insert(v);
         v
     }
 
@@ -401,7 +420,9 @@ impl Engine {
             if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
                 break;
             }
-            if vx.parent.is_some() && !vx.is_disjunct {
+            if let Some(l) = vx.extra.as_ref().and_then(|e| e.let_label) {
+                out.push(l);
+            } else if vx.parent.is_some() && !vx.is_disjunct {
                 out.push(vx.label);
             }
             cur = vx.parent;
@@ -437,6 +458,53 @@ impl Engine {
             cur = vx.parent;
         }
         None
+    }
+
+    /// Go's `NewRequiredNotPresentError` for the required field `a`: at its declarations, and
+    /// at the structs of its parent that do not declare it, unless they belong to a schema.
+    pub(crate) fn required_not_present(&self, a: VertexId) -> Bottom {
+        let mut b = Bottom::incomplete("field is required but not present");
+        let ax = self.store.v(a);
+        let label = ax.label;
+        if let Some(p) = ax.parent {
+            let mut in_def = false;
+            let mut cur = Some(p);
+            while let Some(c) = cur {
+                let cx = self.store.v(c);
+                in_def |= cx.label.is_def();
+                cur = cx.parent;
+            }
+            if !in_def {
+                let structs = (self.store.v(p).extra.as_ref()).map_or(&[][..], |e| &e.structs);
+                for s in structs {
+                    if !s.from_def && !self.declares_field(s.sid, label) {
+                        b = b.at(self.prog.pos(s.lit));
+                    }
+                }
+            }
+        }
+        for c in &ax.conjuncts {
+            if let ConjExpr::Expr(e) = c.expr {
+                b = b.at(self.prog.label_pos(e));
+            }
+        }
+        b
+    }
+
+    /// Whether the struct literal `sid` declares `label`, also in embedded struct literals
+    /// and comprehension bodies (Go's `declaresField`).
+    fn declares_field(&self, sid: crate::ir::StructId, label: Label) -> bool {
+        use crate::ir::{Decl, Ir};
+        let nested = |e: ExprId| match self.prog.ir(e) {
+            Ir::Struct(s) => self.declares_field(*s, label),
+            _ => false,
+        };
+        self.prog.strukt(sid).decls.iter().any(|d| match d {
+            Decl::Field { label: l, .. } => *l == label,
+            Decl::Embed(e) => nested(*e),
+            Decl::Comprehension(c) => nested(c.body),
+            _ => false,
+        })
     }
 
     /// Formats a path like `a.b.0."c-d"`.
@@ -496,6 +564,30 @@ impl Engine {
                 ConjExpr::Value(_) => {}
             }
         }
+    }
+
+    /// Positions of the conjuncts of the default of `v` (Go's `Vertex.Default`, which keeps
+    /// each conjunct with its non-default terms stripped: `stripNonDefaults`).
+    pub(crate) fn default_conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
+        let strip = |e: crate::ir::ExprId| match self.prog.ir(e) {
+            crate::ir::Ir::Disjunction {
+                elems,
+                has_defaults: true,
+            } => match elems.iter().filter(|(_, d)| *d).collect::<Vec<_>>()[..] {
+                [(t, _)] => *t,
+                _ => e,
+            },
+            _ => e,
+        };
+        self.store
+            .v(v)
+            .conjuncts
+            .iter()
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) => Some(self.prog.pos(strip(e))),
+                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
+            })
+            .collect()
     }
 
     /// Positions of the conjuncts of `v`.

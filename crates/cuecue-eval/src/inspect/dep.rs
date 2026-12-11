@@ -343,10 +343,10 @@ impl Runtime {
             }
             return;
         }
-        // Go's `hasLetParent`: a value within a let is no dependency of its own.
+        // Go's `hasLetParent`: a value within a `let` is not reported.
         let mut p = Some(arc);
         while let Some(x) = p {
-            if self.eng.store.v(x).is_let {
+            if self.eng.let_vertices.contains(&x) {
                 return;
             }
             p = self.eng.store.v(x).parent;

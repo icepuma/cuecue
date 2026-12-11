@@ -239,9 +239,14 @@ impl Context {
             .map(Position)
     }
 
-    /// The position of the value `v` evaluated to (Go's `adt.Pos` of the evaluated value).
+    /// The position of the value `v` evaluated to (Go's `adt.Pos` of the evaluated value):
+    /// a value without a type or scalar of its own is its bound or validator (`!=""`).
     fn value_pos(&mut self, v: Value) -> Option<Pos> {
-        self.rt.value_positions(v.0).first().copied()
+        self.rt
+            .value_positions(v.0)
+            .first()
+            .copied()
+            .or_else(|| self.rt.constraint_positions(v.0).first().copied())
     }
 
     /// Go's `Value.Err`: the error `v` evaluated to, if any.

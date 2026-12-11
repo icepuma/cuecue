@@ -365,19 +365,25 @@ impl Compiler<'_> {
             return Some(self.add(Ir::SelfRef, pos));
         }
         if let Some(f) = self.registry.lookup("", n) {
-            // Go's verifyVersion: a builtin added after the file's language version.
+            // Go's `verifyVersion`: a file at an earlier language version than the one that
+            // added the builtin cannot use it; one without a version has the latest.
             let added = self.registry.func(f).and_then(|x| x.added);
-            if let (Some(added), Some(v)) = (added, self.language_version)
-                && semver_cmp(added, v).is_gt()
+            let exp = self.ast.experiments();
+            let v = exp.language_version();
+            if let Some(added) = added
+                && !v.is_empty()
+                && cuecue_syntax::version::compare(added, v).is_gt()
             {
-                let msg = format!(
-                    "builtin {n:?} is not available in version {v}; it was added in version {added:?}"
-                );
-                return Some(self.err(pos, msg));
+                return Some(self.err(
+                    pos,
+                    format!(
+                        "builtin {n:?} is not available in version {v}; it was added in version {added:?}"
+                    ),
+                ));
             }
             return Some(self.add(Ir::Builtin(f), pos));
         }
-        let (lo, hi, k) = range(n)?;
+        let (name, (lo, hi, k)) = range(n)?;
         // Go's range conjunction is synthesized: it has no source position.
         let _ = pos;
         let pos = Pos::NONE;
@@ -389,6 +395,7 @@ impl Compiler<'_> {
             let b = self.add(Ir::Bound { op, x: v }, pos);
             e = self.add(Ir::Unify(e, b), pos);
         }
+        self.prog.ranges.insert(e, name);
         Some(e)
     }
 }
@@ -439,9 +446,12 @@ const RANGES: &[(&str, &str, Option<&str>, bool)] = &[
     ),
 ];
 
-fn range(name: &str) -> Option<Range> {
-    let &(_, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
-    Some((Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }))
+fn range(name: &str) -> Option<(&'static str, Range)> {
+    let &(name, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
+    Some((
+        name,
+        (Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }),
+    ))
 }
 
 /// Go's `compile.MatchBuiltinRange`: the predeclared range that the bounds `cs`, with an
@@ -472,50 +482,4 @@ pub(crate) fn builtin_range_name(cs: &[&Value], has_int: bool) -> Option<&'stati
         };
         (int == has_int && same_hi && eq(lo, rlo)).then_some(name)
     })
-}
-
-/// Orders semantic versions (`v0.8.0` < `v0.14.0`) as Go's `semver.Compare`: by major, minor
-/// and patch number, a prerelease (`-alpha.1`) before its release. An invalid version sorts
-/// before every valid one.
-fn semver_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    fn key(v: &str) -> Option<([u64; 3], Option<&str>)> {
-        let v = v.strip_prefix('v')?;
-        let v = v.split_once('+').map_or(v, |(x, _)| x);
-        let (core, pre) = match v.split_once('-') {
-            Some((c, p)) => (c, Some(p)),
-            None => (v, None),
-        };
-        let mut n = [0u64; 3];
-        let mut parts = core.split('.');
-        for x in &mut n {
-            match parts.next() {
-                Some(p) => *x = p.parse().ok()?,
-                None => break,
-            }
-        }
-        Some((n, pre))
-    }
-    match (key(a), key(b)) {
-        (None, None) => std::cmp::Ordering::Equal,
-        (None, Some(_)) => std::cmp::Ordering::Less,
-        (Some(_), None) => std::cmp::Ordering::Greater,
-        (Some((x, xp)), Some((y, yp))) => x.cmp(&y).then_with(|| match (xp, yp) {
-            (None, None) => std::cmp::Ordering::Equal,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (Some(p), Some(q)) => p.cmp(q),
-        }),
-    }
-}
-
-#[cfg(test)]
-mod semver_tests {
-    use std::cmp::Ordering::{Greater, Less};
-
-    #[test]
-    fn orders_by_number_then_prerelease() {
-        assert_eq!(super::semver_cmp("v0.14.0", "v0.8.0"), Greater);
-        assert_eq!(super::semver_cmp("v0.14.0-alpha.1", "v0.14.0"), Less);
-        assert_eq!(super::semver_cmp("v0.13.2", "v0.14"), Less);
-    }
 }

@@ -12,7 +12,7 @@ use super::go_quote;
 mod mux;
 mod serve;
 
-pub(crate) use serve::{Serve, Shared, running, serve, services};
+pub(crate) use serve::{Serve, Shared, events, serve, services};
 
 /// `http.Do`: an HTTP request and its response.
 pub(super) struct Do;

@@ -16,7 +16,6 @@ doc = false
 
 [dependencies]
 clap = { workspace = true }
-ctrlc = { workspace = true }
 cuecue = { path = "../cuecue" }
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-format = { path = "../cuecue-format" }
@@ -27,6 +26,7 @@ cuecue-syntax = { path = "../cuecue-syntax" }
 cuecue-tools = { path = "../cuecue-tools" }
 regex = { workspace = true }
 rustls = { workspace = true }
+signal-hook = { workspace = true }
 ureq = { workspace = true }
 
 [dev-dependencies]

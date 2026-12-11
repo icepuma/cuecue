@@ -175,6 +175,11 @@ pub trait SchemaValue: Clone {
     fn eval(&self) -> Self {
         self.clone()
     }
+    /// `self` unified with `other` at the place of `self` (Go's `Value.UnifyAccept(other,
+    /// accept)` where `accept` holds both). `None` if the implementation cannot unify.
+    fn unify(&self, _other: &Self) -> Option<Self> {
+        None
+    }
     /// Whether the value accepts every string once unified with `string` (Go's
     /// `acceptsAllString`): `_` and `string` do, `=~"x"` does not.
     fn accepts_all_strings(&self) -> bool {

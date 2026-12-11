@@ -179,7 +179,7 @@ impl Engine {
                 continue;
             }
             let at = arg_pos.get(i).copied().unwrap_or(Pos::NONE);
-            match self.check_arg(&func, i, &v, (at, src), !func.resolved) {
+            match self.check_arg(&func, i, &v, (at, src), !func.value_args) {
                 Ok(c) => args.push(c),
                 Err(b) => return b,
             }
@@ -336,15 +336,14 @@ impl Engine {
                 "invalid value {} (does not satisfy {shown})",
                 self.fmt_value(val),
             ))),
+            // Go's validateWithBuiltin wraps the builtin's error whatever its code.
             Value::Bottom(b) => {
                 let mut b = (*b).clone();
-                if !b.is_incomplete() {
-                    b.msg = format!(
-                        "invalid value {} (does not satisfy {shown}): {}",
-                        self.fmt_value(val),
-                        b.msg
-                    );
-                }
+                b.msg = format!(
+                    "invalid value {} (does not satisfy {shown}): {}",
+                    self.fmt_value(val),
+                    b.msg
+                );
                 Err(b)
             }
             _ => Ok(()),

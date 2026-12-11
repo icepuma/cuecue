@@ -189,7 +189,12 @@ impl Exporter<'_> {
                     .iter()
                     .map(|d| self.eng.fmt_value(&d.value))
                     .collect();
-                self.incomplete_msg(path, &s.join(" | "), Some(w));
+                let mut b = Bottom::incomplete(format!("incomplete value {}", s.join(" | ")));
+                b = b
+                    .at_all(&self.eng.value_pos(w))
+                    .at_all(&self.eng.default_conjunct_positions(w))
+                    .at_all(&self.shared);
+                self.err(path, b.arc());
                 return Exported::Null;
             }
             self.incomplete(path, &Value::Vertex(w), Some(w));
@@ -223,25 +228,7 @@ impl Exporter<'_> {
                 match at {
                     ArcType::Member => {}
                     ArcType::Required => {
-                        // Go's NewRequiredNotPresentError: the conjuncts declaring the
-                        // field required, at their label.
-                        let pos: Vec<_> = self
-                            .eng
-                            .store
-                            .v(a)
-                            .conjuncts
-                            .iter()
-                            .filter_map(|c| match c.expr {
-                                crate::store::ConjExpr::Expr(e)
-                                    if self.eng.prog.required.contains(&e) =>
-                                {
-                                    Some(self.eng.prog.label_pos(e))
-                                }
-                                _ => None,
-                            })
-                            .collect();
-                        let b =
-                            Bottom::incomplete("field is required but not present").at_all(&pos);
+                        let b = self.eng.required_not_present(a);
                         self.err(&p, b.arc());
                         continue;
                     }

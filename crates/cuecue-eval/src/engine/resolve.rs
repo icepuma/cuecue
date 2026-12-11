@@ -282,7 +282,7 @@ impl Engine {
                 let at = self.store.v(a).arc_type;
                 match at {
                     ArcType::Member => Ok(self.store.deref(a)),
-                    ArcType::NotPresent if expanding => Err(self.not_yet(label, pos)),
+                    ArcType::NotPresent if expanding => Err(self.not_yet(p, label, pos)),
                     _ => {
                         let n = label.selector(&self.int);
                         let msg = if at == ArcType::Required {
@@ -295,7 +295,15 @@ impl Engine {
                     }
                 }
             }
-            None if expanding => Err(self.not_yet(label, pos)),
+            None if expanding && self.pending_comp_arc(p, label) => {
+                let n = label.selector(&self.int);
+                Err(
+                    Bottom::new(ErrCode::Cycle, format!("cyclic reference to field {n}"))
+                        .at(pos)
+                        .arc(),
+                )
+            }
+            None if expanding => Err(self.not_yet(p, label, pos)),
             None => {
                 if let Some(s) = scalar {
                     let s = self.fmt_value(&s);
@@ -323,16 +331,10 @@ impl Engine {
                 }
                 // Go's addVertexPositions: where the selected value was declared, by field
                 // or by expression.
-                let decls: Vec<Pos> = if disjunct {
+                let decls = if disjunct {
                     Vec::new()
                 } else {
-                    (self.store.v(p).conjuncts.iter())
-                        .filter_map(|c| match c.expr {
-                            crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
-                            crate::store::ConjExpr::Value(_)
-                            | crate::store::ConjExpr::ValueAt(..) => None,
-                        })
-                        .collect()
+                    self.decl_positions(p)
                 };
                 if let (true, Some(i)) = (is_list, label.as_index()) {
                     // Go counts the elements (`Vertex.Elems`), not definitions beside them.
@@ -365,11 +367,24 @@ impl Engine {
 
     /// A field of a vertex still being evaluated: a reference cycle, which a concrete value
     /// from another conjunct or a later retry may resolve.
-    fn not_yet(&self, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
+    /// (Go's `ArcPending` arc, reported by `reportFieldIndexError` with the cycle's code.)
+    fn not_yet(&self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
         let n = label.selector(&self.int);
         Bottom::new(ErrCode::Cycle, format!("undefined field: {n}"))
             .at(pos)
+            .at_all(&self.decl_positions(p))
+            .primary()
             .arc()
+    }
+
+    /// Go's `addVertexPositions`: where `p` was declared, by field or by expression.
+    fn decl_positions(&self, p: VertexId) -> Vec<Pos> {
+        (self.store.v(p).conjuncts.iter())
+            .filter_map(|c| match c.expr {
+                crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
+                crate::store::ConjExpr::Value(_) | crate::store::ConjExpr::ValueAt(..) => None,
+            })
+            .collect()
     }
 
     /// The single default (or only) disjunct of an evaluated disjunction.
