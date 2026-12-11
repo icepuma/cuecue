@@ -3,7 +3,9 @@
 
 use crate::context::{Context, Value};
 use crate::error::Error;
-use cuecue_eval::{Attr, Constraint, Decl, Expr, Hoisted, Kind, Literal, Op, Reference};
+use cuecue_eval::{
+    Attr, Conjunct, Constraint, Decl, Expr, Hoisted, Kind, Literal, Op, Reference, SrcKind,
+};
 
 /// A field of a struct or an element of a list.
 #[derive(Clone, Debug)]
@@ -70,6 +72,11 @@ impl Context {
     /// The doc comment of field `v`.
     pub fn doc(&self, v: Value) -> Option<String> {
         self.rt.doc(v.0)
+    }
+
+    /// The doc comment of the first declaration of field `v` that has one.
+    pub fn first_doc(&self, v: Value) -> Option<String> {
+        self.rt.first_doc(v.0)
     }
 
     /// The body of field attribute `@name(...)` of `v`.
@@ -221,6 +228,23 @@ impl Context {
         self.rt.def_file(v.0, inline_imports)
     }
 
+    /// [`Context::def_file`] for a target language version: aliases print in the postfix
+    /// form from v0.18.0 on (`postfix_aliases`), else as `X=`.
+    pub fn def_file_for(
+        &mut self,
+        v: Value,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>) {
+        self.rt.def_file_for(v.0, inline_imports, postfix_aliases)
+    }
+
+    /// [`Context::def_syntax`] for a target language version (see
+    /// [`Context::def_file_for`]).
+    pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
+        self.rt.def_syntax_for(v.0, postfix_aliases)
+    }
+
     /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
     pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
         self.rt.subsumes(a.0, b.0)
@@ -266,6 +290,141 @@ impl Context {
         } else {
             Err(self.error(errs))
         }
+    }
+}
+
+/// Where a conjunct or expression was written (see [`Context::leaf_conjuncts`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Src {
+    /// The loader's path of the file (`cuecue_load::File::path`); for source compiled
+    /// directly, the name given to it.
+    pub file: String,
+    /// The byte offset where the node starts.
+    pub offset: u32,
+    pub kind: SrcKind,
+}
+
+/// A leaf conjunct of a value with its sources (Go's `adt.Conjunct`, as `cue trim` reads it).
+#[derive(Clone, Debug)]
+pub struct ConjunctInfo {
+    pub conjunct: Conjunct,
+    /// The declaration holding it (Go's `c.Field().Source()`): a field, or the expression
+    /// itself when embedded.
+    pub field: Option<Src>,
+    /// Its expression (Go's `c.Expr().Source()`).
+    pub expr: Option<Src>,
+    /// The number of `*` branches when the expression is a disjunction with defaults.
+    pub default_branches: usize,
+}
+
+/// Conjunct-level queries, for `cue trim` (Go's `tools/trim` reads of `adt`).
+impl Context {
+    fn src(&self, s: cuecue_eval::Src) -> Src {
+        Src {
+            file: self.file_path(s.file),
+            offset: s.offset,
+            kind: s.kind,
+        }
+    }
+
+    /// The conjuncts of `v` as declared, in order (Go's `Vertex.LeafConjuncts`).
+    pub fn leaf_conjuncts(&mut self, v: Value) -> Vec<ConjunctInfo> {
+        self.rt
+            .leaf_conjuncts(v.0)
+            .into_iter()
+            .map(|c| ConjunctInfo {
+                field: c.field.map(|s| self.src(s)),
+                expr: c.expr.map(|s| self.src(s)),
+                default_branches: c.default_branches,
+                conjunct: c.conjunct,
+            })
+            .collect()
+    }
+
+    /// The struct literals unified into `v` (Go's `Vertex.Structs`).
+    pub fn struct_sources(&mut self, v: Value) -> Vec<Src> {
+        let ss = self.rt.struct_sources(v.0);
+        ss.into_iter().map(|s| self.src(s)).collect()
+    }
+
+    /// The arcs of `v` in insertion order (Go's `Vertex.Arcs`), definitions, hidden and
+    /// optional fields included.
+    pub fn arcs(&mut self, v: Value) -> Vec<Value> {
+        self.rt.evaluated_arcs(v.0).into_iter().map(Value).collect()
+    }
+
+    /// The value `v` is a field or element of.
+    pub fn parent(&self, v: Value) -> Option<Value> {
+        self.rt.parent(v.0).map(Value)
+    }
+
+    /// The value `v` takes from another (Go's `BaseValue.(*Vertex)`): the one it shares or
+    /// the single disjunct it resolved to.
+    pub fn base_vertex(&mut self, v: Value) -> Option<Value> {
+        self.rt.base_vertex(v.0).map(Value)
+    }
+
+    /// The pattern constraints of `v`, one value per distinct pattern.
+    pub fn pattern_constraints(&mut self, v: Value) -> Vec<Value> {
+        self.rt
+            .pattern_constraints(v.0)
+            .into_iter()
+            .map(Value)
+            .collect()
+    }
+
+    /// The branches of the disjunctions of `v` (Go's trim `findDisjunctions`): its
+    /// disjuncts, then each term of each disjunction conjunct, evaluated in place of `v`.
+    pub fn disjunction_branches(&mut self, v: Value) -> Vec<Value> {
+        self.rt
+            .disjunction_branches(v.0)
+            .into_iter()
+            .map(Value)
+            .collect()
+    }
+
+    /// The `*` branches of a disjunction conjunct, as conjuncts.
+    pub fn default_branches(&self, c: &Conjunct) -> Vec<Conjunct> {
+        self.rt.default_branches(c)
+    }
+
+    /// The references in a conjunct, with the values they resolve to (Go's trim
+    /// `resolveElemAll`).
+    pub fn resolved_references(&mut self, c: &Conjunct) -> Vec<(Src, Value)> {
+        let rs = self.rt.resolved_references(c);
+        rs.into_iter()
+            .map(|(s, v)| (self.src(s), Value(v)))
+            .collect()
+    }
+
+    /// The comprehensions of a struct literal conjunct, each with the values its clauses
+    /// read (Go's trim `linkStructComprehension`). A comprehension's source is its body.
+    pub fn comprehensions(&mut self, c: &Conjunct) -> Vec<(Src, Vec<Value>)> {
+        let cs = self.rt.comprehensions(c);
+        cs.into_iter()
+            .map(|(s, vs)| (self.src(s), vs.into_iter().map(Value).collect()))
+            .collect()
+    }
+
+    /// Whether the conjuncts `cs` together are as specific as `v` (Go's trim
+    /// `equallySpecific`): references stand for their target's conjuncts, a list `v` closes
+    /// must stay closed, and defaults are taken on both sides.
+    pub fn equally_specific(&mut self, v: Value, cs: &[Conjunct]) -> bool {
+        self.rt.equally_specific(v.0, cs)
+    }
+
+    /// The struct literal conjunct of `v` at `src`, evaluated on its own in place of `v`
+    /// (Go's trim `findConjunctForStruct`), for the struct literals of a disjunction.
+    pub fn struct_conjunct_vertex(&mut self, v: Value, src: &Src) -> Option<Value> {
+        let file = (0..u32::MAX)
+            .take_while(|&i| (i as usize) < self.file_count())
+            .find(|&i| self.file_path(i) == src.file)?;
+        let s = cuecue_eval::Src {
+            file,
+            offset: src.offset,
+            kind: src.kind,
+        };
+        self.rt.struct_conjunct_vertex(v.0, s).map(Value)
     }
 }
 
@@ -699,6 +858,68 @@ mod syntax_tests {
         );
         let z = ctx.lookup(root, "z").unwrap();
         assert_eq!(ctx.print(z, &o), "uint & <10\n");
+    }
+
+    #[test]
+    fn trim_conjuncts() {
+        let mut ctx = Context::new();
+        let src = "#D: {a: int}\nx: #D & {a: 1}\ny: *1 | 2\nm: {p: 1}\nc: {for k, v in m {(k): v}}\nl: [1, 2]\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let at = |s: &str| u32::try_from(src.find(s).unwrap()).unwrap();
+        let [d, x, y, m, c, l] =
+            ["#D", "x", "y", "m", "c", "l"].map(|n| ctx.lookup(root, n).unwrap());
+        assert_eq!(ctx.arcs(root), [d, x, y, m, c, l]);
+        assert_eq!(ctx.parent(x), Some(root));
+
+        let [xc] = ctx.leaf_conjuncts(x).try_into().unwrap();
+        let field = xc.field.clone().unwrap();
+        assert_eq!(
+            (field.file.as_str(), field.offset, field.kind),
+            ("in.cue", at("x:"), SrcKind::Field)
+        );
+        assert_eq!(xc.expr.as_ref().map(|s| s.kind), Some(SrcKind::Binary));
+        let refs = ctx.resolved_references(&xc.conjunct);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(
+            (refs[0].0.offset, refs[0].0.kind, refs[0].1),
+            (at("#D &"), SrcKind::Ident, d)
+        );
+
+        // `x.a` holds `a: int` (from #D) and `a: 1`: only the latter is as specific.
+        let xa = ctx.lookup(x, "a").unwrap();
+        let cs = ctx.leaf_conjuncts(xa);
+        assert_eq!(cs.len(), 2);
+        let int = cs
+            .iter()
+            .find(|c| c.field.as_ref().unwrap().offset == at("a: int"))
+            .unwrap();
+        let one = cs
+            .iter()
+            .find(|c| c.field.as_ref().unwrap().offset == at("a: 1"))
+            .unwrap();
+        assert!(ctx.equally_specific(xa, std::slice::from_ref(&one.conjunct)));
+        assert!(!ctx.equally_specific(xa, std::slice::from_ref(&int.conjunct)));
+
+        // A default stands for the disjunction.
+        let [yc] = ctx.leaf_conjuncts(y).try_into().unwrap();
+        assert_eq!(yc.default_branches, 1);
+        let defs = ctx.default_branches(&yc.conjunct);
+        assert!(ctx.equally_specific(y, &defs));
+        // The disjuncts of its value, then the terms of its conjunct.
+        assert_eq!(ctx.disjunction_branches(y).len(), 4);
+
+        // The comprehension's clauses read `m`.
+        let [cc] = ctx.leaf_conjuncts(c).try_into().unwrap();
+        let comps = ctx.comprehensions(&cc.conjunct);
+        assert_eq!(comps.len(), 1);
+        assert_eq!(comps[0].0.kind, SrcKind::Comprehension);
+        assert_eq!(comps[0].1, [m]);
+        // The literal and the body it yields for `p`.
+        let ss = ctx.struct_sources(c);
+        assert_eq!(
+            ss.iter().map(|s| s.offset).collect::<Vec<_>>(),
+            [at("{for"), at("{(k)")]
+        );
     }
 
     #[test]

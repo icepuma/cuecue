@@ -42,6 +42,7 @@ impl Compiler<'_> {
         let mut lets = Vec::new();
         let mut attrs = Vec::new();
         let mut attr_pos = Vec::new();
+        let mut attr_docs = Vec::new();
         let mut sections = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
             let section = !out.is_empty() && self.new_section(id, ad);
@@ -49,6 +50,7 @@ impl Compiler<'_> {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
                 attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
                 attr_pos.push(self.pos(a.span));
+                attr_docs.push(self.ast.doc_comment(id).map(|g| self.comment_text(g)));
                 if !self.injections.is_empty() {
                     for x in self.injected(a.span.start, true) {
                         out.push(Decl::Embed(x));
@@ -95,6 +97,9 @@ impl Compiler<'_> {
         if !attrs.is_empty() {
             self.prog.struct_attrs.insert(id, attrs);
             self.prog.struct_attr_pos.insert(id, attr_pos);
+            if attr_docs.iter().any(Option::is_some) {
+                self.prog.struct_attr_docs.insert(id, attr_docs);
+            }
         }
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
@@ -272,7 +277,7 @@ impl Compiler<'_> {
                     if let Some(k) = f.postfix_alias.and_then(|pa| pa.label) {
                         let n = self.ast.name(k.name).to_owned();
                         if n != "_" {
-                            self.bind(&n, Binding::DynamicLabel(key));
+                            self.bind(&n, Binding::DynamicLabel);
                         }
                     }
                 }
@@ -366,6 +371,15 @@ impl Compiler<'_> {
                     let value = self.field_value(f);
                     self.path.pop();
                     self.prog.label_pos.insert(value, pos);
+                    let alias = f
+                        .alias
+                        .map(|a| a.name)
+                        .or_else(|| f.postfix_alias.map(|pa| pa.field.name))
+                        .map(|n| self.ast.name(n))
+                        .filter(|n| *n != "_");
+                    if let Some(n) = alias {
+                        self.prog.field_aliases.insert(value, Arc::from(n));
+                    }
                     return Some(Decl::Field { label, arc, value });
                 }
                 // Interpolated string label.
@@ -487,13 +501,19 @@ impl Compiler<'_> {
     /// before language version v0.18.0) names the field's value within `v`, like Go's
     /// `ValueReference`.
     fn field_value(&mut self, f: &Field) -> ExprId {
-        let mut v = self.field_value_ast(f);
+        let v0 = self.field_value_ast(f);
+        let mut v = v0;
         if !self.injections.is_empty() {
             let span = self.ast[f.value].span;
             for x in self.injected(span.start, false) {
                 let pos = self.pos(span);
                 v = self.add(Ir::Unify(v, x), pos);
             }
+        }
+        if v != v0
+            && let Some(n) = self.prog.value_aliases.remove(&v0)
+        {
+            self.prog.value_aliases.insert(v, n);
         }
         v
     }
@@ -513,6 +533,9 @@ impl Compiler<'_> {
         }
         let v = self.expr(expr);
         self.frames.pop();
+        if n != "_" {
+            self.prog.value_aliases.insert(v, Arc::from(n.as_str()));
+        }
         v
     }
 

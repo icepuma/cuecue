@@ -30,6 +30,9 @@ pub enum Expr {
     NumText(Num, String),
     String(String),
     Bytes(Vec<u8>),
+    /// A string or bytes literal as written when not a plain `"…"` (`"a\n"`, `#"x"#`,
+    /// `'b'`), as Go's export keeps it.
+    LitText(String),
     /// A basic type: `int`, `string`, `int | string`.
     Kind(Kind),
     /// A predeclared sized type as written: `int32`, `uint8`, `float64`.
@@ -71,6 +74,9 @@ pub enum Expr {
     Or(Vec<(Expr, bool)>),
     /// `x...`
     Open(Box<Expr>),
+    /// `X=value`: an old-style value alias, for targets before language version v0.18.0
+    /// (see [`Runtime::def_file_for`]).
+    Alias(String, Box<Expr>),
 }
 
 /// A declaration of a struct literal.
@@ -80,6 +86,8 @@ pub enum Decl {
     Field {
         /// The label as a selector (`a`, `#A`, `"a b"`).
         label: String,
+        /// The field's alias (`a~(X)`, or `X=a` before language version v0.18.0).
+        alias: Option<String>,
         optional: bool,
         required: bool,
         value: Expr,
@@ -110,8 +118,11 @@ pub enum Decl {
         name: String,
         value: Expr,
     },
-    /// A declaration attribute: `@name(body)`.
-    Attr(Attr),
+    /// A declaration attribute `@name(body)`, with the doc comment written before it.
+    Attr {
+        attr: Attr,
+        doc: Option<String>,
+    },
     /// A blank line before the next declaration, kept from the source like Go does: before
     /// a commented field or a comprehension written after one.
     Blank,
@@ -164,7 +175,11 @@ impl Expr {
                     r.walk(f);
                 }
             }
-            Expr::Selector(x, _) | Expr::Unary(_, x) | Expr::Bound(_, x) | Expr::Open(x) => {
+            Expr::Selector(x, _)
+            | Expr::Unary(_, x)
+            | Expr::Bound(_, x)
+            | Expr::Open(x)
+            | Expr::Alias(_, x) => {
                 x.walk(f);
             }
             Expr::Index(x, y) | Expr::Binary(_, x, y) => {
@@ -204,7 +219,7 @@ impl Decl {
                 }
                 body.walk(f);
             }
-            Decl::Ellipsis | Decl::Attr(_) | Decl::Blank => {}
+            Decl::Ellipsis | Decl::Attr { .. } | Decl::Blank => {}
         }
     }
 }
@@ -327,8 +342,8 @@ struct Merge {
     structs: usize,
     /// `let` declarations of the merged literals, in order.
     lets: Vec<(LetId, EnvId)>,
-    /// Declaration attributes of the merged literals, in order.
-    attrs: Vec<Attr>,
+    /// Declaration attributes of the merged literals with their doc comments, in order.
+    attrs: Vec<(Attr, Option<String>)>,
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -388,6 +403,16 @@ struct Syn<'r> {
     /// Vertices being merged into the output, to report a structural cycle rather than
     /// expand it.
     merging: HashSet<VertexId>,
+    /// Aliases print in the postfix form (`a~(X)`, `let X = self`), as from language
+    /// version v0.18.0, rather than as `X=`.
+    postfix: bool,
+    /// The value aliases being exported: the name in the source and in the output.
+    aliases: Vec<(String, String)>,
+    /// Names the output already uses, which value alias names avoid (Go's
+    /// `usedFeature`); computed when first needed.
+    used: Option<HashSet<String>>,
+    /// The value being exported.
+    root: Option<VertexId>,
 }
 
 impl Runtime {
@@ -400,6 +425,10 @@ impl Runtime {
             rt: self,
             piv: None,
             merging: HashSet::new(),
+            postfix: true,
+            aliases: Vec::new(),
+            used: None,
+            root: Some(v),
         };
         cs.into_iter()
             .map(|c| match c.expr {
@@ -425,11 +454,21 @@ impl Runtime {
     /// everything else (references, calls, disjunctions, comprehensions) kept as written:
     /// `x: #Def & {5}`, `w: widget.#Widget & {model: "r"}`.
     pub fn def_syntax(&mut self, v: VertexId) -> Expr {
+        self.def_syntax_for(v, true)
+    }
+
+    /// [`Runtime::def_syntax`] for a target language version: `postfix_aliases` from
+    /// v0.18.0 on, else aliases print as `X=` (Go's `Profile.TargetLanguageVersion`).
+    pub fn def_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
         let cs = self.eng.store.v(v).conjuncts.clone();
         Syn {
             rt: self,
             piv: None,
             merging: HashSet::new(),
+            postfix: postfix_aliases,
+            aliases: Vec::new(),
+            used: None,
+            root: Some(v),
         }
         .merge(cs, Some(v), 0)
     }
@@ -441,6 +480,17 @@ impl Runtime {
     /// otherwise hoisted into the returned `let`s. A value given as a single reference
     /// (`-e x`) is the referenced value. A closed struct is wrapped as `_#def; _#def: {...}`.
     pub fn def_file(&mut self, v: VertexId, inline_imports: bool) -> (Vec<Decl>, Vec<Hoisted>) {
+        self.def_file_for(v, inline_imports, true)
+    }
+
+    /// [`Runtime::def_file`] for a target language version: `postfix_aliases` from v0.18.0
+    /// on, else aliases print as `X=` (Go's `Profile.TargetLanguageVersion`).
+    pub fn def_file_for(
+        &mut self,
+        v: VertexId,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>) {
         let root = self.export_root(v);
         let pivot = self.eng.store.v(root).parent.is_some();
         let closed = self.rec_closed(root);
@@ -467,6 +517,10 @@ impl Runtime {
                     dummy,
                 }),
                 merging: HashSet::new(),
+                postfix: postfix_aliases,
+                aliases: Vec::new(),
+                used: None,
+                root: Some(root),
             };
             s.merge(cs.clone(), Some(root), 0);
             if let Some(p) = &mut s.piv {
@@ -516,7 +570,7 @@ impl Runtime {
             }
             body
         } else {
-            self.def_syntax(root)
+            self.def_syntax_for(root, postfix_aliases)
         };
         // Go wraps a closed struct unless it embeds a definition (`#D & {...}` still is).
         let embeds_def = matches!(&body, Expr::Struct(ds) if ds.iter().any(|d| matches!(
@@ -608,6 +662,7 @@ fn shown(name: &str) -> bool {
 fn field(label: String, value: Expr) -> Decl {
     Decl::Field {
         label,
+        alias: None,
         optional: false,
         required: false,
         value,
@@ -638,6 +693,71 @@ impl Syn<'_> {
             p.in_expr -= 1;
         }
         r
+    }
+
+    /// The name the source alias `name` is printed as: that of the innermost value alias
+    /// being exported, else the name itself (Go keeps it then, failing to resolve rather
+    /// than binding to another field).
+    fn alias_name(&self, name: &str) -> String {
+        self.aliases
+            .iter()
+            .rev()
+            .find(|(s, _)| s == name)
+            .map_or_else(|| name.to_owned(), |(_, o)| o.clone())
+    }
+
+    /// A name from `base` the output does not use yet (Go's `uniqueAlias`): `base`, else
+    /// `base_1`, `base_2`, ... It is used from then on.
+    fn unique_alias(&mut self, base: &str) -> String {
+        if self.used.is_none() {
+            let mut used = HashSet::new();
+            if let Some(r) = self.root {
+                self.labels_into(r, &mut used);
+            }
+            // Go's `markUsedFeatures` also counts the names references are written with.
+            let prog = &self.rt.eng.prog;
+            used.extend(prog.ref_names.values().map(ToString::to_string));
+            used.extend(prog.let_names.iter().map(ToString::to_string));
+            self.used = Some(used);
+        }
+        let used = self.used.get_or_insert_default();
+        let mut name = base.to_owned();
+        let mut i = 0;
+        while used.contains(&name) {
+            i += 1;
+            name = format!("{base}_{i}");
+        }
+        used.insert(name.clone());
+        name
+    }
+
+    /// `value` with the value alias `name` bound to it (Go's `bindValueAlias`): `name=value`
+    /// before v0.18.0, else a `let name = self` in the struct (wrapping a non-struct value),
+    /// left out when nothing refers to it (Go's `filterUnusedLets`).
+    fn bind_value_alias(&self, name: String, value: Expr) -> Expr {
+        if !self.postfix {
+            return Expr::Alias(name, Box::new(value));
+        }
+        let mut used = false;
+        value.walk(&mut |e| {
+            if matches!(e, Expr::Ident(n) if *n == name) {
+                used = true;
+            }
+        });
+        if !used {
+            return value;
+        }
+        let let_self = Decl::Let {
+            name,
+            value: Expr::Ident("self".into()),
+        };
+        match value {
+            Expr::Struct(mut ds) => {
+                ds.insert(0, let_self);
+                Expr::Struct(ds)
+            }
+            v => Expr::Struct(vec![let_self, Decl::Embed(v)]),
+        }
     }
 
     fn with_def<T>(&mut self, def: bool, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -922,7 +1042,7 @@ impl Syn<'_> {
                             .rt
                             .eng
                             .prog
-                            .num_text(e)
+                            .lit_text(e)
                             .map(|t| (n.clone(), t.to_owned())),
                         _ => None,
                     },
@@ -962,7 +1082,7 @@ impl Syn<'_> {
         }
         let mut decls: Vec<Decl> = std::mem::take(&mut m.attrs)
             .into_iter()
-            .map(Decl::Attr)
+            .map(|(attr, doc)| Decl::Attr { attr, doc })
             .collect();
         for (id, env) in std::mem::take(&mut m.lets) {
             decls.push(self.let_decl(id, env, depth));
@@ -999,6 +1119,24 @@ impl Syn<'_> {
                     );
                 }
             }
+            let prog = &self.rt.eng.prog;
+            let alias = exprs
+                .iter()
+                .find_map(|(e, _)| prog.field_aliases.get(e))
+                .map(ToString::to_string);
+            // Go's `mergeValues`: the value alias of the field's declarations, all bound to
+            // one unique name.
+            let valias = exprs
+                .iter()
+                .find_map(|(e, _)| prog.value_aliases.get(e))
+                .map(ToString::to_string)
+                .map(|a| {
+                    let out = self.unique_alias(&a);
+                    (a, out)
+                });
+            if let Some(a) = &valias {
+                self.aliases.push(a.clone());
+            }
             let cs = exprs
                 .into_iter()
                 .map(|(e, env)| Conjunct {
@@ -1007,12 +1145,17 @@ impl Syn<'_> {
                     close: CloseCtx::default(),
                 })
                 .collect();
-            let value = self.with_def(label.is_def(), |s| s.merge(cs, arc_v, depth + 1));
+            let mut value = self.with_def(label.is_def(), |s| s.merge(cs, arc_v, depth + 1));
+            if let Some((_, out)) = valias {
+                self.aliases.pop();
+                value = self.bind_value_alias(out, value);
+            }
             if section && !decls.is_empty() {
                 decls.push(Decl::Blank);
             }
             decls.push(Decl::Field {
                 label: label.selector(&self.rt.eng.int),
+                alias,
                 optional: arc == ArcType::Optional,
                 required: arc == ArcType::Required,
                 value,
@@ -1023,11 +1166,21 @@ impl Syn<'_> {
         if m.ellipsis {
             decls.push(Decl::Ellipsis);
         }
-        let s = Expr::Struct(decls);
+        let elts = !decls.is_empty();
+        let mut s = Expr::Struct(decls);
+        // Go's `wrapCloseIfNecessary`: a struct closed by `close()` (`ClosedNonRecursive`)
+        // and without `...` prints wrapped in `close()`.
+        if !m.ellipsis
+            && let Some(v) = src
+            && (self.rt.eng.store.v(v).allowed().iter())
+                .any(|a| self.rt.eng.groups.closes_once(a.group))
+        {
+            s = Expr::Call(Box::new(Expr::Builtin("close".into())), vec![s]);
+        }
         if m.conjuncts.is_empty() {
             return s;
         }
-        if m.structs > 0 || matches!(&s, Expr::Struct(d) if !d.is_empty()) {
+        if m.structs > 0 || elts {
             m.conjuncts.push(s);
         }
         if m.conjuncts.len() == 1 {
@@ -1060,12 +1213,20 @@ impl Syn<'_> {
                     return;
                 }
                 m.structs += 1;
-                for (_, n, b) in self.rt.eng.prog.struct_attrs(sid) {
-                    if shown(n) && !m.attrs.iter().any(|a| *a.name == **n && *a.body == **b) {
-                        m.attrs.push(Attr {
+                let prog = &self.rt.eng.prog;
+                for (i, (_, n, b)) in prog.struct_attrs(sid).iter().enumerate() {
+                    if shown(n)
+                        && !m
+                            .attrs
+                            .iter()
+                            .any(|(a, _)| *a.name == **n && *a.body == **b)
+                    {
+                        let attr = Attr {
                             name: n.to_string(),
                             body: b.to_string(),
-                        });
+                        };
+                        let doc = prog.struct_attr_doc(sid, i).map(ToString::to_string);
+                        m.attrs.push((attr, doc));
                     }
                 }
                 let f = self.frame(env, src);
@@ -1141,6 +1302,19 @@ impl Syn<'_> {
     fn value_syntax(&mut self, v: VertexId) -> Expr {
         let rt = &mut *self.rt;
         if let Some(l) = rt.literal(v) {
+            // Go's `extractBasic`: the first literal conjunct as written.
+            if let Literal::String(_) | Literal::Bytes(_) = l {
+                let cs = &rt.eng.store.v(v).conjuncts;
+                let text = cs.iter().find_map(|c| match c.expr {
+                    ConjExpr::Expr(e) if matches!(rt.eng.prog.ir(e), Ir::Str(_) | Ir::Bytes(_)) => {
+                        Some(rt.eng.prog.lit_text(e))
+                    }
+                    _ => None,
+                });
+                if let Some(Some(t)) = text {
+                    return Expr::LitText(t.to_owned());
+                }
+            }
             return lit_expr(l);
         }
         let k = rt.incomplete_kind(v);
@@ -1324,7 +1498,7 @@ impl Syn<'_> {
             )),
             Ir::Null => Expr::Null,
             Ir::Bool(x) => Expr::Bool(x),
-            Ir::Num(n) => match self.rt.eng.prog.num_text(e) {
+            Ir::Num(n) => match self.rt.eng.prog.lit_text(e) {
                 Some(t) => Expr::NumText(n, t.to_owned()),
                 None => Expr::Num(n),
             },
@@ -1343,15 +1517,20 @@ impl Syn<'_> {
             Ir::Struct(sid) => {
                 let lit = self.rt.eng.prog.strukt(sid).clone();
                 let lets = self.rt.eng.prog.struct_lets(sid).to_vec();
-                let mut attrs = self.rt.eng.prog.struct_attrs(sid).to_vec();
-                attrs.retain(|a| shown(&a.1));
-                let f = self.frame(env, None);
-                let attr = |(_, n, b): &crate::ir::DeclAttr| {
-                    Decl::Attr(Attr {
-                        name: n.to_string(),
-                        body: b.to_string(),
+                let prog = &self.rt.eng.prog;
+                let attrs: Vec<(u32, Decl)> = (prog.struct_attrs(sid).iter().enumerate())
+                    .filter(|(_, a)| shown(&a.1))
+                    .map(|(i, (at, n, b))| {
+                        let attr = Attr {
+                            name: n.to_string(),
+                            body: b.to_string(),
+                        };
+                        let doc = prog.struct_attr_doc(sid, i).map(ToString::to_string);
+                        (*at, Decl::Attr { attr, doc })
                     })
-                };
+                    .collect();
+                let f = self.frame(env, None);
+                let attr = |(_, d): &(u32, Decl)| d.clone();
                 let sections = self.rt.eng.prog.struct_sections(sid).to_vec();
                 let mut out = Vec::with_capacity(lit.decls.len() + lets.len());
                 let mut tail = Vec::new();
@@ -1380,12 +1559,22 @@ impl Syn<'_> {
                     }
                     out.push(match decl {
                         IrDecl::Field { label, arc, value } => {
-                            let meta = self.rt.eng.prog.meta.get(&value).cloned();
+                            let prog = &self.rt.eng.prog;
+                            let meta = prog.meta.get(&value).cloned();
+                            let alias = prog.field_aliases.get(&value).map(ToString::to_string);
+                            // Go's export of a struct literal binds a value alias by its own
+                            // name.
+                            let valias = prog.value_aliases.get(&value).map(ToString::to_string);
+                            let mut x = self.with_def(label.is_def(), |s| s.ir_syntax(value, f, d));
+                            if let Some(a) = valias {
+                                x = self.bind_value_alias(a, x);
+                            }
                             Decl::Field {
                                 label: label.selector(&self.rt.eng.int),
+                                alias,
                                 optional: arc == ArcType::Optional,
                                 required: arc == ArcType::Required,
-                                value: self.with_def(label.is_def(), |s| s.ir_syntax(value, f, d)),
+                                value: x,
                                 doc: meta
                                     .as_ref()
                                     .and_then(|m| m.doc.as_ref().map(ToString::to_string)),
@@ -1409,10 +1598,23 @@ impl Syn<'_> {
                             required: arc == ArcType::Required,
                             value: self.ir_syntax(value, f, d),
                         },
-                        IrDecl::Pattern { filter, value } => Decl::Pattern {
-                            filter: self.inner(filter, f, d),
-                            value: self.ir_syntax(value, f, d),
-                        },
+                        IrDecl::Pattern { filter, value } => {
+                            let valias = self
+                                .rt
+                                .eng
+                                .prog
+                                .value_aliases
+                                .get(&value)
+                                .map(ToString::to_string);
+                            let mut x = self.ir_syntax(value, f, d);
+                            if let Some(a) = valias {
+                                x = self.bind_value_alias(a, x);
+                            }
+                            Decl::Pattern {
+                                filter: self.inner(filter, f, d),
+                                value: x,
+                            }
+                        }
                         IrDecl::Ellipsis => Decl::Ellipsis,
                         IrDecl::Embed(x) if self.injected(e, x) => match self.ir_syntax(x, f, d) {
                             // Its fields follow the literal's own declarations, as in Go.
@@ -1451,11 +1653,14 @@ impl Syn<'_> {
                     rest: rest.map(|r| r.map(|x| Box::new(self.ir_syntax(x, f, d)))),
                 }
             }
-            Ir::FieldRef { label, .. } => self
-                .pivot_ref(e, env, depth)
-                .unwrap_or_else(|| Expr::Ident(label.selector(&self.rt.eng.int))),
+            Ir::FieldRef { label, .. } => self.pivot_ref(e, env, depth).unwrap_or_else(|| {
+                Expr::Ident(match self.rt.eng.prog.ref_name(e) {
+                    Some(n) => self.alias_name(n),
+                    None => label.selector(&self.rt.eng.int),
+                })
+            }),
             Ir::LabelRef { .. } | Ir::ValueRef { .. } => match self.rt.eng.prog.ref_name(e) {
-                Some(n) => Expr::Ident(n.to_owned()),
+                Some(n) => Expr::Ident(self.alias_name(n)),
                 None => Expr::Top,
             },
             Ir::SelfRef => Expr::Ident("self".into()),

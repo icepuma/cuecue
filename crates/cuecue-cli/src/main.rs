@@ -11,12 +11,14 @@
     clippy::naive_bytecount
 )]
 
+mod cmd_cmd;
 mod cmd_eval;
 mod cmd_exp;
 mod cmd_fix;
 mod cmd_fmt;
 mod cmd_get;
 mod cmd_import;
+mod cmd_login;
 mod cmd_mod;
 mod cuetext;
 mod deps;
@@ -24,6 +26,7 @@ mod encodings;
 mod help;
 mod input;
 mod output;
+mod tool;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -53,7 +56,7 @@ impl Fail {
 impl From<cuecue::Error> for Fail {
     /// Errors print sorted and deduplicated, as Go's `errors.Print` does.
     fn from(mut e: cuecue::Error) -> Fail {
-        if let Ok(cwd) = std::env::current_dir() {
+        if let Ok(cwd) = crate::input::getwd() {
             e.sanitize(&cwd);
         }
         Fail::new(e.to_string())
@@ -98,6 +101,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
+    /// run a user-defined workflow command
+    #[command(name = "cmd")]
+    Custom(cmd_cmd::CmdArgs),
     /// evaluate and print a configuration
     Eval(EvalArgs),
     /// output data in a standard format
@@ -127,6 +133,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: cmd_mod::ModCmd,
     },
+    /// log into a CUE registry
+    Login(cmd_login::LoginArgs),
     /// print the CUE version and build information
     Version,
     /// show help text for a command or topic
@@ -207,21 +215,59 @@ const VERSION: &str = "cuecue version v0.18.0
 CUE language version v0.18.0
 ";
 
+/// Cobra's command lookup (`Command.Find` with `stripFlags`): the first argument that is
+/// not a root flag or a flag's value names the subcommand, wherever it stands; the flags
+/// before it are the subcommand's (`cue -t prod cmd tag`). It is moved to the front.
+fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
+    // Root flags without a value (Go's `NoOptDefVal`): `-E`, `-i`, `-h`.
+    let no_value = |name: &str| matches!(name, "E" | "all-errors" | "i" | "ignore" | "h" | "help");
+    let mut i = 1;
+    while i < argv.len() {
+        let s = argv[i].as_str();
+        let rest = argv.len() - i - 1;
+        if s == "--" {
+            return argv;
+        }
+        let takes_value = if let Some(l) = s.strip_prefix("--") {
+            !l.contains('=') && !no_value(l)
+        } else {
+            s.len() == 2 && s.starts_with('-') && !no_value(&s[1..])
+        };
+        if takes_value {
+            if rest <= 1 {
+                return argv;
+            }
+            i += 2;
+            continue;
+        }
+        if !s.is_empty() && !s.starts_with('-') {
+            if i > 1 {
+                let c = argv.remove(i);
+                argv.insert(1, c);
+            }
+            return argv;
+        }
+        i += 1;
+    }
+    argv
+}
+
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().collect();
+    let orig: Vec<String> = std::env::args().collect();
+    // `-C dir` is only allowed as the very first argument.
+    let first = orig.get(1).map_or("", String::as_str);
+    let first_is_chdir = first == "-C"
+        || first == "--chdir"
+        || first.starts_with("-C=")
+        || first.starts_with("--chdir=");
+    let argv = cobra_order(orig.clone());
     if let Some(path) = help::requested(&argv[1..]) {
-        return finish(help::print(&path));
+        return finish(help::print_flag(&path));
     }
     let cli = match Cli::try_parse_from(&argv) {
         Ok(c) => c,
         Err(e) => return clap_error(&e),
     };
-    // `-C dir` is only allowed as the very first argument.
-    let first = argv.get(1).map_or("", String::as_str);
-    let first_is_chdir = first == "-C"
-        || first == "--chdir"
-        || first.starts_with("-C=")
-        || first.starts_with("--chdir=");
     for (i, dir) in cli.chdir.iter().enumerate() {
         if i > 0 || !first_is_chdir {
             return report(&Fail::new(format!(
@@ -234,6 +280,7 @@ fn main() -> ExitCode {
     }
     let res = match cli.cmd {
         None => help::print(&[]),
+        Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
         Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Export(a)) => cmd_eval::export(&a),
         Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
@@ -244,6 +291,7 @@ fn main() -> ExitCode {
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
+        Some(Cmd::Login(a)) => cmd_login::login(&a),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
     };
@@ -327,6 +375,8 @@ fn clap_error(e: &clap::Error) -> ExitCode {
                 Cli::command()
                     .get_subcommands()
                     .map(|s| s.get_name().to_owned())
+                    // Cobra's help command is not an available command, so never suggested.
+                    .filter(|n| n != "help")
                     .filter(|n| levenshtein(n, &c) <= 2 || n.starts_with(c.as_str()))
                     .collect()
             };

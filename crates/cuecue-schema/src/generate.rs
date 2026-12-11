@@ -211,6 +211,30 @@ pub trait SchemaValue: Clone {
 
 /// Names the definition for a reference path.
 pub type NameFn = dyn Fn(&CuePath) -> String;
+/// Names all the references at once, setting each [`CueRef::name`] (Go's `NamesFunc`).
+pub type NamesFn = dyn Fn(&mut [CueRef]);
+
+/// A reference to a definition, to be named (Go's `CUERef`).
+#[derive(Debug, Clone, Default)]
+pub struct CueRef {
+    /// The import path of the instance holding the definition; empty for the value being
+    /// generated.
+    pub inst: String,
+    /// The path of the definition within that instance.
+    pub path: CuePath,
+    /// The name, set by the names function.
+    pub name: String,
+}
+
+/// Go's `DefaultNamesFunc`: the shortest selector suffix that tells the references apart,
+/// qualified by package where needed.
+pub fn default_names_func(refs: &mut [CueRef]) {
+    let paths: Vec<CuePath> = refs.iter().map(|r| r.path.clone()).collect();
+    let pkgs: Vec<String> = refs.iter().map(|r| r.inst.clone()).collect();
+    for (r, n) in refs.iter_mut().zip(default_names(&paths, &pkgs)) {
+        r.name = n;
+    }
+}
 /// The description of a value from its doc comments.
 pub type DescriptionFn = dyn Fn(&[String]) -> String;
 
@@ -225,6 +249,8 @@ pub struct GenerateConfig {
     /// Names the definition of a reference; Go's `DefaultNameFunc` (selectors joined by `.`,
     /// without `#`) if unset.
     pub name_func: Option<Box<NameFn>>,
+    /// Names all references at once; takes precedence over `name_func`.
+    pub names_func: Option<Box<NamesFn>>,
     /// The description of a value; its doc comments joined by blank lines if unset.
     pub description_func: Option<Box<DescriptionFn>>,
 }
@@ -1198,10 +1224,28 @@ impl<V: SchemaValue> Gen<'_, V> {
     }
 
     fn assign_names(&mut self) -> Result<Vec<(String, I)>, String> {
+        if self.defs.is_empty() {
+            // Go's GenerateMany calls no names function without references.
+            self.names.clear();
+            return Ok(Vec::new());
+        }
         let paths: Vec<CuePath> = self.defs.iter().map(|(p, _)| p.clone()).collect();
-        self.names = match &self.cfg.name_func {
-            Some(f) => paths.iter().map(&**f).collect(),
-            None => default_names(&paths, &self.def_pkgs),
+        self.names = if let Some(f) = &self.cfg.names_func {
+            let mut refs: Vec<CueRef> = paths
+                .iter()
+                .enumerate()
+                .map(|(i, p)| CueRef {
+                    inst: self.def_pkgs.get(i).cloned().unwrap_or_default(),
+                    path: p.clone(),
+                    name: String::new(),
+                })
+                .collect();
+            f(&mut refs);
+            refs.into_iter().map(|r| r.name).collect()
+        } else if let Some(f) = &self.cfg.name_func {
+            paths.iter().map(&**f).collect()
+        } else {
+            default_names(&paths, &self.def_pkgs)
         };
         let mut out: Vec<(String, I)> = Vec::new();
         for (name, (_, item)) in self.names.iter().zip(&self.defs) {

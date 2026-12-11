@@ -292,6 +292,12 @@ impl MainModule {
         })
     }
 
+    /// A module as its published `module.cue` describes it, without
+    /// `cue.mod/local-module.cue` (a module loaded from the registry as the main module).
+    pub fn published(root: &Path, file: ModFile) -> Result<Self> {
+        Self::with_file(root, file.clone(), file)
+    }
+
     /// The module root directory.
     pub fn root(&self) -> &Path {
         &self.root
