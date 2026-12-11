@@ -118,10 +118,15 @@ impl Engine {
         };
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
-            Err(e) => {
+            Err(mut e) => {
                 // Go wraps the builtin's error at the call (`finishCall`'s
                 // `NewPosf(Pos(callCtx.call), "error in call to %s")`): that is its position.
-                let mut b = Engine::call_error(&func, e).primary();
+                // A validator's error is wrapped by `validateWithBuiltin` instead.
+                e.raw |= validating;
+                let mut b = Engine::call_error(&func, e);
+                if !validating {
+                    b = b.primary();
+                }
                 if func.name == "error" {
                     b.code = ErrCode::User;
                 }
@@ -216,15 +221,14 @@ impl Engine {
                 "invalid value {} (does not satisfy {shown})",
                 self.fmt_value(val),
             ))),
+            // Go's validateWithBuiltin wraps the builtin's error whatever its code.
             Value::Bottom(b) => {
                 let mut b = (*b).clone();
-                if !b.is_incomplete() {
-                    b.msg = format!(
-                        "invalid value {} (does not satisfy {shown}): {}",
-                        self.fmt_value(val),
-                        b.msg
-                    );
-                }
+                b.msg = format!(
+                    "invalid value {} (does not satisfy {shown}): {}",
+                    self.fmt_value(val),
+                    b.msg
+                );
                 Err(b)
             }
             _ => Ok(()),

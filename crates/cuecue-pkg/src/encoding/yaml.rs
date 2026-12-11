@@ -29,11 +29,9 @@ fn validate(c: &mut Call<'_>, file: &str, concrete: bool) -> Result<Val, CallErr
     Ok(Val::bool(true))
 }
 
-/// `e` and the errors folded into it as Go's `b.Bottom().Err`: none incomplete, and
-/// reported as is.
+/// `e` and the errors folded into it as Go's `b.Bottom().Err`: none incomplete.
 fn terminal(mut e: CallError) -> CallError {
     e.incomplete = false;
-    e.raw = true;
     e.children = e.children.into_iter().map(terminal).collect();
     e
 }
