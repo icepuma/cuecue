@@ -14,7 +14,7 @@ use crate::embed;
 use crate::error::{ErrorPos, LoadError};
 use crate::filetype::FileKind;
 use crate::fs::{FileSystem, Overlay};
-use crate::instance::{Embed, File, Instance};
+use crate::instance::{DataFile, Embed, EmbedValue, File, Injected, Injection, Instance};
 use crate::modfile::{Module, parse_module};
 use crate::package::{Built, Loc, Mode, Request};
 use crate::path::{ImportPath, base, join, parent, rel, resolve, within};
@@ -295,7 +295,7 @@ impl<'a> Loader<'a> {
         let src = self
             .read_text(loc.fs, path)
             .map_err(|e| LoadError::new(format!("open {}: {e}", self.display(loc, path))))?;
-        let f = self.parse_src(key.clone(), src, loc.version.clone(), Vec::new());
+        let f = self.parse_src(key.clone(), src, loc.version.clone());
         self.files.borrow_mut().insert(key, Arc::clone(&f));
         Ok(f)
     }
@@ -313,7 +313,6 @@ impl<'a> Loader<'a> {
         path: String,
         src: String,
         version: Option<String>,
-        injected: Vec<cuecue_syntax::Span>,
     ) -> Arc<File> {
         if let Some(f) = self.cache.get(&path, &src, version.as_deref()) {
             return f;
@@ -335,7 +334,7 @@ impl<'a> Loader<'a> {
             parsed: Arc::new(parsed),
             package,
             imports,
-            injected,
+            injections: Vec::new(),
             language_version: version,
         });
         self.cache.insert(&f);
@@ -608,28 +607,34 @@ impl<'a> Loader<'a> {
                     // An error of the instance in `cue`, not of the field.
                     return Err(LoadError::new("cannot embed files when not in a module"));
                 }
-                let value = spec.clone().and_then(|s| {
+                let value = spec.clone().map_err(LoadError::new).and_then(|s| {
                     if let (None, Some(root)) = (loc.display_root, &self.root)
                         && !within(fs_path, root)
                     {
-                        return Err(
-                            "cannot embed files from a file outside of the current module".into(),
-                        );
+                        return Err(LoadError::new(
+                            "cannot embed files from a file outside of the current module",
+                        ));
                     }
-                    embed::resolve(loc.fs, dir, &s)
+                    embed::resolve(loc.fs, dir, &s, self.cfg.embed_decoder.as_ref())
+                });
+                // The attribute's position, then those of the error (a decoder's).
+                let value = value.map_err(|e| {
+                    let mut ps: Vec<ErrorPos> = self.pos(loc, f, attr.start).into_iter().collect();
+                    ps.extend(e.1);
+                    LoadError(e.0, ps)
                 });
                 embeds.push((
                     Embed {
                         file: i,
                         attr,
                         pattern: spec.ok().map(|s| s.pattern),
-                        value: value.map_err(|m| LoadError::at(m, self.pos(loc, f, attr.start))),
+                        value,
                     },
                     target,
                 ));
             }
         }
-        self.inject_embeds(loc, inst, &embeds)?;
+        Self::inject_embeds(inst, &embeds)?;
         inst.embeds = embeds.into_iter().map(|(e, _)| e).collect();
         // Imports.
         let mut imports: BTreeMap<String, Arc<Instance>> = BTreeMap::new();
@@ -679,45 +684,45 @@ impl<'a> Loader<'a> {
 }
 
 impl Loader<'_> {
-    /// Unifies each embedded value into its field (or, for a declaration attribute, embeds it
-    /// in the enclosing struct) by rewriting the file like `@tag` injection does. Failed embeds
+    /// Records each embedded value as an [`Injection`] of its file: unified with the field
+    /// value, or, for a declaration attribute, embedded in the enclosing struct. Failed embeds
     /// are reported together, like `cue` reports them.
     fn inject_embeds(
-        &self,
-        loc: &Loc<'_>,
         inst: &mut Instance,
         embeds: &[(Embed, Option<cuecue_syntax::Span>)],
     ) -> Result<(), LoadError> {
         let mut errs = Vec::new();
-        let mut by_file: BTreeMap<usize, Vec<(cuecue_syntax::Span, String)>> = BTreeMap::new();
         for (e, target) in embeds {
-            let text = match &e.value {
-                Ok(v) => embed::to_cue(v).map_err(|m| {
-                    LoadError::at(
-                        format!("@embed: {m}"),
-                        self.pos(loc, &inst.files[e.file], e.attr.start),
-                    )
-                }),
-                Err(err) => Err(LoadError(format!("@embed: {}", err.0), err.1.clone())),
+            let (at, decl) = target.map_or((e.attr.start, true), |t| (t.start, false));
+            let files: Vec<(Vec<String>, DataFile)> = match &e.value {
+                Err(err) => {
+                    errs.push(LoadError(format!("@embed: {}", err.0), err.1.clone()));
+                    continue;
+                }
+                Ok(EmbedValue::File(d)) => vec![(Vec::new(), d.clone())],
+                // An empty glob (`allowEmptyGlob`) is an empty struct.
+                Ok(EmbedValue::Glob(ms)) if ms.is_empty() => {
+                    inst.files[e.file].injections.push(Injection {
+                        at,
+                        decl,
+                        value: Injected::Cue("{}".into()),
+                    });
+                    continue;
+                }
+                Ok(EmbedValue::Glob(ms)) => ms
+                    .iter()
+                    .map(|(m, d)| (vec![m.clone()], d.clone()))
+                    .collect(),
             };
-            match text {
-                Ok(t) => by_file.entry(e.file).or_default().push((
-                    target.unwrap_or(cuecue_syntax::Span::new(e.attr.start, e.attr.start)),
-                    t,
-                )),
-                Err(e) => errs.push(e),
+            for (labels, file) in files {
+                inst.files[e.file].injections.push(Injection {
+                    at,
+                    decl,
+                    value: Injected::Data { labels, file },
+                });
             }
         }
-        if let Some(e) = LoadError::join(errs) {
-            return Err(e);
-        }
-        for (i, list) in by_file {
-            let f = &inst.files[i];
-            let (src, spans) = crate::tags::rewrite(&f.src, &list);
-            let nf = self.parse_src(f.path.clone(), src, f.language_version.clone(), spans);
-            inst.files[i] = (*nf).clone();
-        }
-        Ok(())
+        LoadError::join(errs).map_or(Ok(()), Err)
     }
 }
 

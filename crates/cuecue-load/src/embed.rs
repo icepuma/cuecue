@@ -4,6 +4,8 @@
 use cuecue_syntax::{Ast, Attribute, Field, Span};
 
 use crate::attr::{parse_body, preamble_attrs};
+use crate::config::EmbedDecoder;
+use crate::error::LoadError;
 use crate::filetype::{FileKind, extension};
 use crate::fs::FileSystem;
 use crate::instance::{Content, DataFile, EmbedPattern, EmbedValue};
@@ -197,7 +199,12 @@ fn rel_dirs(p: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Resolves a spec relative to `dir` (the embedding file's directory in `fs`).
-pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<EmbedValue, String> {
+pub(crate) fn resolve(
+    fs: &dyn FileSystem,
+    dir: &str,
+    spec: &Spec,
+    decoder: Option<&EmbedDecoder>,
+) -> Result<EmbedValue, LoadError> {
     let in_other_module = |rel: &str| {
         rel_dirs(rel).any(|d| {
             let m = join(&join(dir, d), "cue.mod");
@@ -207,14 +214,18 @@ pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<Emb
     match &spec.pattern {
         EmbedPattern::File(file) => {
             if in_other_module(file) {
-                return Err(format!("cannot embed file {file:?}: in different module"));
+                return Err(LoadError::new(format!(
+                    "cannot embed file {file:?}: in different module"
+                )));
             }
-            read(fs, dir, file, spec.typ.as_deref()).map(EmbedValue::File)
+            read(fs, dir, file, spec.typ.as_deref(), decoder).map(EmbedValue::File)
         }
         EmbedPattern::Glob(glob) => {
-            let matches = glob_fs(fs, dir, glob)?;
+            let matches = glob_fs(fs, dir, glob).map_err(LoadError::new)?;
             if matches.is_empty() && !spec.allow_empty {
-                return Err(format!("no matches for glob pattern {glob:?}"));
+                return Err(LoadError::new(format!(
+                    "no matches for glob pattern {glob:?}"
+                )));
             }
             let mut out = Vec::new();
             for m in matches {
@@ -222,9 +233,11 @@ pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<Emb
                     continue;
                 }
                 if in_other_module(&m) {
-                    return Err(format!("cannot embed file {m:?}: in different module"));
+                    return Err(LoadError::new(format!(
+                        "cannot embed file {m:?}: in different module"
+                    )));
                 }
-                let d = read(fs, dir, &m, spec.typ.as_deref())?;
+                let d = read(fs, dir, &m, spec.typ.as_deref(), decoder)?;
                 out.push((m, d));
             }
             Ok(EmbedValue::Glob(out))
@@ -233,7 +246,38 @@ pub(crate) fn resolve(fs: &dyn FileSystem, dir: &str, spec: &Spec) -> Result<Emb
 }
 
 /// Go's `decodeFile`: reads and checks one embedded file.
-fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result<DataFile, String> {
+fn read(
+    fs: &dyn FileSystem,
+    dir: &str,
+    file: &str,
+    typ: Option<&str>,
+    decoder: Option<&EmbedDecoder>,
+) -> Result<DataFile, LoadError> {
+    let path = join(dir, file);
+    if let (Some(t), Some(dec)) = (typ, decoder)
+        && FileKind::from_qualifier(t).is_none()
+    {
+        if fs.is_dir(&path) {
+            return Err(LoadError::new("cannot embed directories"));
+        }
+        let bytes = fs
+            .read_bytes(&path)
+            .map_err(|_| LoadError::new(format!("open {file}: no such file or directory")))?;
+        return Ok(DataFile {
+            path,
+            kind: FileKind::Cue,
+            content: Content::Text((dec.0)(t, &bytes, file)?),
+        });
+    }
+    read_known(fs, &path, file, typ).map_err(LoadError::new)
+}
+
+fn read_known(
+    fs: &dyn FileSystem,
+    path: &str,
+    file: &str,
+    typ: Option<&str>,
+) -> Result<DataFile, String> {
     let kind = if let Some(t) = typ {
         FileKind::from_qualifier(t).ok_or_else(|| format!("unknown file type {t:?}"))?
     } else {
@@ -246,12 +290,11 @@ fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result
             }
         })?
     };
-    let path = join(dir, file);
-    if fs.is_dir(&path) {
+    if fs.is_dir(path) {
         return Err("cannot embed directories".into());
     }
     let bytes = fs
-        .read_bytes(&path)
+        .read_bytes(path)
         .map_err(|_| format!("open {file}: no such file or directory"))?;
     let content = match kind {
         FileKind::Binary => Content::Bytes(bytes),
@@ -260,7 +303,7 @@ fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result
         ),
     };
     let d = DataFile {
-        path,
+        path: path.to_owned(),
         kind,
         content,
     };
@@ -288,113 +331,6 @@ fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result
         FileKind::Text | FileKind::Binary => {}
     }
     Ok(d)
-}
-
-/// The embedded value as CUE source on one line (so that the rewritten file keeps its line
-/// numbers): a glob gives a struct keyed by the matched paths.
-pub(crate) fn to_cue(v: &EmbedValue) -> Result<String, String> {
-    let mut out = String::new();
-    match v {
-        EmbedValue::File(d) => file_cue(&mut out, d)?,
-        EmbedValue::Glob(ms) => {
-            out.push('{');
-            for (i, (m, d)) in ms.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&crate::tags::quote(m));
-                out.push_str(": ");
-                file_cue(&mut out, d)?;
-            }
-            out.push('}');
-        }
-    }
-    Ok(out)
-}
-
-fn file_cue(out: &mut String, d: &DataFile) -> Result<(), String> {
-    match &d.content {
-        Content::Bytes(b) => bytes_cue(out, b),
-        Content::Text(t) if d.kind == FileKind::Text => out.push_str(&crate::tags::quote(t)),
-        Content::Text(_) => {
-            let data = d
-                .decode(cuecue_encoding::FileId(0))
-                .map_err(|e| e.cue_message(&d.path))?;
-            match data.documents().next() {
-                Some(n) => node_cue(out, n, 0)?,
-                // An empty YAML file.
-                None => out.push_str("*null | _"),
-            }
-        }
-    }
-    Ok(())
-}
-
-fn bytes_cue(out: &mut String, b: &[u8]) {
-    out.push('\'');
-    for &c in b {
-        match c {
-            b'\'' | b'\\' => {
-                out.push('\\');
-                out.push(char::from(c));
-            }
-            0x20..=0x7e => out.push(char::from(c)),
-            _ => {
-                let _ = std::fmt::Write::write_fmt(out, format_args!("\\x{c:02x}"));
-            }
-        }
-    }
-    out.push('\'');
-}
-
-fn node_cue(
-    out: &mut String,
-    n: cuecue_encoding::NodeRef<'_, '_>,
-    depth: u32,
-) -> Result<(), String> {
-    use cuecue_encoding::Kind;
-    if depth > 1000 {
-        return Err("embedded value nested too deeply".into());
-    }
-    match n.kind() {
-        Kind::Null => out.push_str("null"),
-        Kind::Empty => out.push_str("*null | _"),
-        Kind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Kind::Int(s) => out.push_str(s),
-        Kind::Float(s) => {
-            // A float written like an integer (YAML `!!float 1`) keeps its type.
-            if !s.contains(['.', 'e', 'E']) && !s.starts_with(['+', '-', 'N', 'I']) {
-                out.push_str("number & ");
-            }
-            out.push_str(s);
-        }
-        Kind::String(s) | Kind::DateTime(s, _) => out.push_str(&crate::tags::quote(s)),
-        Kind::Bytes(b) => bytes_cue(out, b),
-        Kind::List(_) => {
-            out.push('[');
-            for (i, it) in n.items().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                node_cue(out, it, depth + 1)?;
-            }
-            out.push(']');
-        }
-        Kind::Map(_) => {
-            out.push('{');
-            for (i, (k, v)) in n.entries().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&crate::tags::quote(k.as_str().unwrap_or_default()));
-                out.push_str(": ");
-                node_cue(out, v, depth + 1)?;
-            }
-            out.push('}');
-        }
-        _ => out.push('_'),
-    }
-    Ok(())
 }
 
 /// Go's `fs.Glob` relative to `dir`, then the hidden-file filter of `filterFsGlobResults`.
@@ -601,25 +537,33 @@ mod tests {
         .map(|(a, b)| (a.to_owned(), b.to_owned()))
         .collect();
         let spec = |p| validate(p).unwrap();
-        let EmbedValue::Glob(g) = resolve(&fs, "d", &spec("glob=\"*.json\"")).unwrap() else {
+        let EmbedValue::Glob(g) = resolve(&fs, "d", &spec("glob=\"*.json\""), None).unwrap() else {
             panic!()
         };
         let keys: Vec<_> = g.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["a.json", "b.json"]);
         assert_eq!(
-            resolve(&fs, "d", &spec("glob=\"*/*.json\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("glob=\"*/*.json\""), None)
+                .unwrap_err()
+                .0,
             "cannot embed file \"m/x.json\": in different module"
         );
         assert_eq!(
-            resolve(&fs, "d", &spec("file=\"y.yaml\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("file=\"y.yaml\""), None)
+                .unwrap_err()
+                .0,
             "streaming not implemented: found more than one value in file"
         );
         assert_eq!(
-            resolve(&fs, "d", &spec("file=\"z.json\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("file=\"z.json\""), None)
+                .unwrap_err()
+                .0,
             "open z.json: no such file or directory"
         );
         assert_eq!(
-            resolve(&fs, "d", &spec("glob=\"q*.json\"")).unwrap_err(),
+            resolve(&fs, "d", &spec("glob=\"q*.json\""), None)
+                .unwrap_err()
+                .0,
             "no matches for glob pattern \"q*.json\""
         );
     }

@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use cuecue_eval::builtin::Registry;
-use cuecue_eval::{Bottom, ExportError, Exported, PkgId, Pos, Runtime, SourceFile, VertexId};
+use cuecue_eval::{
+    Bottom, ExportError, Exported, Injection, PkgId, Pos, Runtime, SourceFile, VertexId,
+};
 use cuecue_load::{FileSystem, Instance, Loader};
 use cuecue_syntax::SourceMap;
 
@@ -718,6 +720,8 @@ impl Context {
                 src: &f.src,
             })
             .collect();
+        let parsed = self.parse_injections(inst, base)?;
+        let injections = injections(&parsed);
         let scope = if inst.import_path.is_empty() {
             key.as_str()
         } else {
@@ -725,14 +729,145 @@ impl Context {
         };
         self.rt
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
-        let errs = self
-            .rt
-            .compile_package(id, scope, &srcs, &|p| map.get(p).copied());
+        let errs =
+            self.rt
+                .compile_package_with(id, scope, &srcs, &|p| map.get(p).copied(), &injections);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }
         Ok(id)
     }
+
+    /// Values injected by `-t` tags and `@embed`s, each parsed as its own file so that
+    /// positions point into the embedded file: (target file, offset, decl, file, parse, text).
+    #[allow(clippy::type_complexity)]
+    fn parse_injections(
+        &mut self,
+        inst: &Instance,
+        base: u32,
+    ) -> Result<Vec<(u32, u32, bool, u32, cuecue_syntax::ParseResult, String)>, Error> {
+        let mut parsed = Vec::new();
+        for (i, f) in inst.files.iter().enumerate() {
+            for inj in &f.injections {
+                let (fi, text) = self.injected_text(f, inj)?;
+                let fi = u32::try_from(fi).unwrap_or(u32::MAX);
+                let p = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(fi));
+                if let Some(d) = p.diagnostics.first() {
+                    return Err(Error::msg(format!("injected value: {}", d.message)));
+                }
+                let file = base + u32::try_from(i).unwrap_or(0);
+                parsed.push((file, inj.at, inj.decl, fi, p, text));
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// The CUE text of an injected value, registered as a file for positions (an embedded
+    /// file's positions map back into it).
+    fn injected_text(
+        &mut self,
+        f: &cuecue_load::File,
+        inj: &cuecue_load::Injection,
+    ) -> Result<(usize, String), Error> {
+        use cuecue_load::{Content, FileKind, Injected};
+        let (labels, file) = match &inj.value {
+            Injected::Data { labels, file } => (labels, file),
+            Injected::Cue(s) => {
+                let fi = self.add_file(self.display(&f.path), s, Vec::new());
+                return Ok((fi, s.clone()));
+            }
+            _ => return Err(Error::msg("unsupported injected value")),
+        };
+        let mut t = crate::data::Text::default();
+        for l in labels {
+            t.text.push('{');
+            crate::data::quote(&mut t.text, l, '"');
+            t.text.push_str(": ");
+        }
+        let src = match &file.content {
+            Content::Text(s) => s.as_str(),
+            Content::Bytes(_) => "",
+        };
+        match (&file.content, file.kind) {
+            (Content::Bytes(b), _) => {
+                t.map
+                    .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
+                t.text.push('\'');
+                for &c in b {
+                    match c {
+                        b'\'' | b'\\' => {
+                            t.text.push('\\');
+                            t.text.push(char::from(c));
+                        }
+                        0x20..=0x7e => t.text.push(char::from(c)),
+                        _ => {
+                            let _ = write!(t.text, "\\x{c:02x}");
+                        }
+                    }
+                }
+                t.text.push('\'');
+            }
+            // CUE source from the host's embed decoder.
+            (_, FileKind::Cue) => t.text.push_str(src),
+            (_, FileKind::Text) => {
+                t.map
+                    .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
+                crate::data::quote(&mut t.text, src, '"');
+            }
+            _ => {
+                let data = file
+                    .decode(cuecue_encoding::FileId(0))
+                    .map_err(|e| Error::msg(e.cue_message(&file.path)))?;
+                match data.documents().next() {
+                    Some(doc) => t.node(
+                        doc,
+                        src,
+                        matches!(file.kind, FileKind::Json | FileKind::Jsonl),
+                    ),
+                    // An empty YAML file.
+                    None => t.text.push_str("*null | _"),
+                }
+            }
+        }
+        for _ in labels {
+            t.text.push('}');
+        }
+        let shown = if file.kind == FileKind::Cue {
+            &t.text
+        } else {
+            src
+        };
+        // `cue` shows embedded files without `./`.
+        let display = self.display(&file.path);
+        let display = display.strip_prefix("./").unwrap_or(&display).to_owned();
+        let fi = self.add_file(display, shown, t.map);
+        Ok((fi, t.text))
+    }
+}
+
+/// The compiler's view of [`Context::parse_injections`].
+#[allow(clippy::type_complexity)]
+fn injections(
+    parsed: &[(u32, u32, bool, u32, cuecue_syntax::ParseResult, String)],
+) -> Vec<Injection<'_>> {
+    parsed
+        .iter()
+        .filter_map(|(file, at, decl, fi, p, text)| {
+            let expr = match p.ast[p.ast.file.decls].first() {
+                Some(cuecue_syntax::Decl::Embed(e)) => *e,
+                _ => return None,
+            };
+            Some(Injection {
+                file: *file,
+                at: *at,
+                decl: *decl,
+                ast_file: *fi,
+                ast: &p.ast,
+                src: text,
+                expr,
+            })
+        })
+        .collect()
 }
 
 /// The elements of a full label path `a: "b\(c)":`, split at top-level colons.

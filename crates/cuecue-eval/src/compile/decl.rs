@@ -45,6 +45,11 @@ impl Compiler<'_> {
             if let AstDecl::Attribute(a) = ad {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
                 attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
+                if !self.injections.is_empty() {
+                    for x in self.injected(a.span.start, true) {
+                        out.push(Decl::Embed(x));
+                    }
+                }
             }
             if let AstDecl::Let { ident, .. } = ad
                 && let Some(super::Binding::Let(l)) = self
@@ -379,6 +384,18 @@ impl Compiler<'_> {
     /// before language version v0.18.0) names the field's value within `v`, like Go's
     /// `ValueReference`.
     fn field_value(&mut self, f: &Field) -> ExprId {
+        let mut v = self.field_value_ast(f);
+        if !self.injections.is_empty() {
+            let span = self.ast[f.value].span;
+            for x in self.injected(span.start, false) {
+                let pos = self.pos(span);
+                v = self.add(Ir::Unify(v, x), pos);
+            }
+        }
+        v
+    }
+
+    fn field_value_ast(&mut self, f: &Field) -> ExprId {
         let ExprKind::Alias { ident, expr } = self.ast[f.value].kind else {
             return self.expr(f.value);
         };

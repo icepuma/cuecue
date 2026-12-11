@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cuecue_syntax::{Ast, FileId, parse_file};
 
 use crate::builtin::Registry;
-use crate::compile::{CompileError, Compiler, SourceFile};
+use crate::compile::{CompileError, Compiler, Injection, SourceFile};
 use crate::engine::{Engine, PkgEntry};
 use crate::export::ExportError;
 use crate::ir::{PkgId, Pos};
@@ -85,6 +85,19 @@ impl Runtime {
         files: &[SourceFile<'_>],
         imports: &dyn Fn(&str) -> Option<PkgId>,
     ) -> Vec<CompileError> {
+        self.compile_package_with(id, scope, files, imports, &[])
+    }
+
+    /// [`Runtime::compile_package`] with host values injected as extra conjuncts
+    /// ([`Injection`]: `@embed` and `@tag` values, positioned in their own files).
+    pub fn compile_package_with(
+        &mut self,
+        id: PkgId,
+        scope: &str,
+        files: &[SourceFile<'_>],
+        imports: &dyn Fn(&str) -> Option<PkgId>,
+        injections: &[Injection<'_>],
+    ) -> Vec<CompileError> {
         let registry = self.eng.registry.clone();
         let empty = Ast::default();
         let (exprs, errors) = {
@@ -97,6 +110,7 @@ impl Runtime {
                 &empty,
             );
             c.legacy_embed = self.legacy_embed;
+            c.injections = injections;
             let exprs = c.compile_files(files);
             (exprs, c.errors)
         };

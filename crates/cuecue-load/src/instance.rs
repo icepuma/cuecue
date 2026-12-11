@@ -18,18 +18,43 @@ pub struct File {
     /// Path in the filesystem; for files of registry modules, the module root joined with the
     /// path in the module.
     pub path: String,
-    /// The source. `@tag` injection rewrites it (see [`File::injected`]).
+    /// The source, as read.
     pub src: String,
     pub parsed: Arc<ParseResult>,
     /// The package clause, if any.
     pub package: Option<String>,
     /// Import paths, as written.
     pub imports: Vec<String>,
-    /// Byte ranges of `src` added by `@tag` injection. `cue` gives injected values no
-    /// position, so hosts should drop positions inside these ranges.
-    pub injected: Vec<Span>,
+    /// Values injected by `-t` tags and `@embed` attributes, which the host compiles as
+    /// extra conjuncts (Go replaces a field value `v` by `v & injected` in the syntax tree).
+    pub injections: Vec<Injection>,
     /// The language version the file was parsed with (`None`: the latest).
     pub language_version: Option<String>,
+}
+
+/// A value to inject into a [`File`] as an extra conjunct.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Injection {
+    /// Offset in [`File::src`]: where the field value starts, or, with `decl`, where the
+    /// declaration attribute (`@embed(...)` on its own) starts.
+    pub at: u32,
+    /// Embed the value in the struct around the attribute instead of unifying it with a
+    /// field value.
+    pub decl: bool,
+    pub value: Injected,
+}
+
+/// What an [`Injection`] holds.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Injected {
+    /// CUE source of one expression (a `-t` value). `cue` gives it no position.
+    Cue(String),
+    /// An embedded file, placed under `labels` (a glob match is keyed by its path). Positions
+    /// in its value point into the file. A file of kind [`FileKind::Cue`] holds CUE source
+    /// produced by [`LoadConfig::embed_decoder`](crate::LoadConfig::embed_decoder).
+    Data { labels: Vec<String>, file: DataFile },
 }
 
 /// File contents: text or raw bytes.
@@ -179,6 +204,7 @@ impl Instance {
         for f in &self.files {
             f.path.hash(&mut h);
             f.src.hash(&mut h);
+            f.injections.hash(&mut h);
         }
         for e in &self.embeds {
             e.attr.start.hash(&mut h);

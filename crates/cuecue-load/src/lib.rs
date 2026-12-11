@@ -21,7 +21,9 @@
 //! let insts = Loader::with_config(&fs, cfg).load(&[]).unwrap();
 //! let paths: Vec<_> = insts[0].files.iter().map(|f| f.path.as_str()).collect();
 //! assert_eq!(paths, ["root.cue", "x/x.cue"]); // ancestor files first
-//! assert!(insts[0].files[0].src.contains("& \"web\""));
+//! // `-t name=web` is an extra conjunct of `name` for the host to compile.
+//! let inj = &insts[0].files[0].injections[0];
+//! assert_eq!(inj.value, cuecue_load::Injected::Cue("\"web\"".into()));
 //! assert_eq!(insts[0].language_version.as_deref(), Some("v0.18.0"));
 //! ```
 //!
@@ -57,12 +59,13 @@ mod tags;
 mod walk;
 
 pub use cache::ParseCache;
-pub use config::{LoadConfig, TagVar};
+pub use config::{EmbedDecoder, LoadConfig, TagVar};
 pub use error::{ErrorPos, LoadError};
 pub use filetype::FileKind;
 pub use fs::{DirEntry, FileSystem, MemFs, OsFs};
 pub use instance::{
-    Content, DataFile, Dependencies, Embed, EmbedPattern, EmbedValue, File, Instance,
+    Content, DataFile, Dependencies, Embed, EmbedPattern, EmbedValue, File, Injected, Injection,
+    Instance,
 };
 pub use loader::{Loader, SkipReason, SkippedDir, is_builtin};
 pub use modfile::{LATEST_LANGUAGE_VERSION, Module};

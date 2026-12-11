@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use cuecue_load::{
-    EmbedValue, LoadConfig, Loader, MemFs, ModuleResolver, ParseCache, ResolvedPackage, SkipReason,
-    TagVar,
+    EmbedDecoder, EmbedValue, Injected, LoadConfig, LoadError, Loader, MemFs, ModuleResolver,
+    ParseCache, ResolvedPackage, SkipReason, TagVar,
 };
 
 const MODULE: &str = "module: \"mod.com\"\nlanguage: version: \"v0.15.0\"\n";
@@ -108,12 +108,10 @@ fn overlay_tag_vars_and_packages() {
     assert_eq!(pkgs, ["_", "a", "b"]);
     assert_eq!(paths(&insts[1]), ["a.cue", "d.cue"]);
     let f = &insts[1].files[0];
-    assert_eq!(
-        f.src,
-        "package a\nos:(string) & \"linux\" @tag(os, var=os)\n"
-    );
-    assert!(f.parsed.is_ok());
-    assert_eq!(f.injected.len(), 2);
+    assert_eq!(f.src, "package a\nos: string @tag(os, var=os)\n");
+    let j = &f.injections[0];
+    assert_eq!((j.at, j.decl), (14, false));
+    assert_eq!(j.value, Injected::Cue("\"linux\"".into()));
     assert_eq!(insts[1].key(), ":a");
 
     let missing = LoadConfig::new("")
@@ -305,12 +303,47 @@ fn embeds_are_injected() {
         ("t.yaml", "y: true\n"),
     ]);
     let i = &Loader::new(&m, "").load(&[]).unwrap()[0];
-    // One line per embed, so that later lines keep their numbers.
+    let f = &i.files[0];
+    assert!(f.src.starts_with("@extern(embed)\npackage x\n@embed"));
+    let got: Vec<_> = f
+        .injections
+        .iter()
+        .map(|j| match &j.value {
+            Injected::Data { labels, file } => (j.at, j.decl, labels.clone(), file.path.clone()),
+            v => panic!("{v:?}"),
+        })
+        .collect();
     assert_eq!(
-        i.files[0].src,
-        "@extern(embed)\npackage x\n{\"y\": true}, @embed(file=t.yaml)\na:(_) & {\"a.json\": {\"k\": [1, \"s\\n\"]}} @embed(glob=\"*.json\")\nb: 1\n"
+        got,
+        [
+            (25, true, vec![], "t.yaml".to_owned()),
+            (48, false, vec!["a.json".to_owned()], "a.json".to_owned()),
+        ]
     );
-    assert_eq!(i.files[0].parsed.diagnostics, []);
+
+    // A decoder for types the loader does not know.
+    let m2 = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        (
+            "x.cue",
+            "@extern(embed)\npackage x\na: _ @embed(file=s.json, type=jsonschema)\n",
+        ),
+        ("s.json", "{}"),
+    ]);
+    let dec = EmbedDecoder::new(|t, b, p| {
+        if b == b"{}" {
+            Ok(format!("{{t: {t:?}, p: {p:?}}}"))
+        } else {
+            Err(LoadError::new("bad"))
+        }
+    });
+    let mut cfg = LoadConfig::new("");
+    cfg.embed_decoder = Some(dec);
+    let i = &Loader::with_config(&m2, cfg).load(&[]).unwrap()[0];
+    let Injected::Data { file, .. } = &i.files[0].injections[0].value else {
+        panic!()
+    };
+    assert_eq!(file.text(), Some("{t: \"jsonschema\", p: \"s.json\"}"));
 
     // Failures are reported together; `@embed` needs `@extern(embed)`.
     let m = fs(&[
