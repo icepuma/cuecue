@@ -70,6 +70,16 @@ impl Bottom {
         self
     }
 
+    /// Puts `p` before the positions already there.
+    #[must_use]
+    pub fn first_at(mut self, p: Pos) -> Bottom {
+        if !p.is_none() {
+            self.pos.retain(|&q| q != p);
+            self.pos.insert(0, p);
+        }
+        self
+    }
+
     /// Marks the first position as the primary one.
     #[must_use]
     pub fn primary(mut self) -> Bottom {

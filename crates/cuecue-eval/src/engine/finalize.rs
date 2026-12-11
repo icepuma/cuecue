@@ -31,7 +31,7 @@ impl Engine {
             let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
             self.validating.pop();
             if let Err(b) = r {
-                self.add_err(v, b.at(p).arc());
+                self.add_err(v, b.first_at(p).primary().arc());
                 return;
             }
         }

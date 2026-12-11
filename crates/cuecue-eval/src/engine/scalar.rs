@@ -458,12 +458,11 @@ impl Engine {
     }
 }
 
-/// Go reports a failed bound at the bound first (its primary position), then the value.
+/// Go reports a failed bound or validator at the constraint first (its primary position,
+/// as `validateWithBuiltin`'s `NewPosf(src, …)`), then the positions it wraps and the value.
 fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
-    let b = b.at(cp).at_all(rest);
-    if matches!(c, Value::Bound(..)) {
-        b.primary()
-    } else {
-        b
+    match c {
+        Value::Bound(..) | Value::Validator(_) => b.first_at(cp).at_all(rest).primary(),
+        _ => b.at(cp).at_all(rest),
     }
 }

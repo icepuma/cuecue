@@ -383,6 +383,8 @@ pub struct CallError {
     /// Further errors reported with this one (each failed disjunct, every error found by
     /// [`Call::check_final`]); prefixed like it.
     pub children: Vec<CallError>,
+    /// Where the error arose, for an error taken from a value ([`Call::check_final`]).
+    pub pos: Vec<crate::ir::Pos>,
 }
 
 impl CallError {
@@ -392,6 +394,7 @@ impl CallError {
             incomplete: false,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -401,6 +404,7 @@ impl CallError {
             incomplete: true,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -411,6 +415,7 @@ impl CallError {
             incomplete: false,
             raw: true,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -425,6 +430,7 @@ impl CallError {
                 .iter()
                 .map(|c| CallError::from_bottom(c))
                 .collect(),
+            pos: b.pos.clone(),
         }
     }
 }
@@ -918,7 +924,7 @@ impl Engine {
         } else {
             format!("error in call to {}: {}", f.name, e.msg)
         };
-        let mut b = Bottom::new(code, msg);
+        let mut b = Bottom::new(code, msg).at_all(&e.pos);
         b.children = e
             .children
             .into_iter()
