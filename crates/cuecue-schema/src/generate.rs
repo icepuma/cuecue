@@ -212,6 +212,8 @@ enum Item {
     OneOf(Vec<I>),
     /// `if`, `then`, `else`; a missing branch is `true`.
     IfThenElse(I, Option<I>, Option<I>),
+    /// `contains` with `minContains` and `maxContains`.
+    Contains(I, Option<i64>, Option<i64>),
     Not(I),
     Const(Literal),
     Enum(Vec<Literal>),
@@ -247,6 +249,8 @@ struct Dialect {
     tuples: Tuples,
     pattern_properties: bool,
     if_then_else: bool,
+    /// 0: no `contains`, 1: `contains`, 2: also `minContains`/`maxContains`.
+    contains: u8,
     ref_siblings: bool,
     bytes_content_encoding: bool,
     numeric_formats: bool,
@@ -271,6 +275,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             tuples: Tuples::PrefixItems,
             pattern_properties: true,
             if_then_else: true,
+            contains: 2,
             ref_siblings: true,
             bytes_content_encoding: true,
             numeric_formats: false,
@@ -285,6 +290,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             tuples: Tuples::ItemsArray,
             pattern_properties: true,
             if_then_else: true,
+            contains: 1,
             ref_siblings: false,
             bytes_content_encoding: true,
             numeric_formats: false,
@@ -299,6 +305,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
             tuples: Tuples::Widen,
             pattern_properties: false,
             if_then_else: false,
+            contains: 0,
             ref_siblings: false,
             bytes_content_encoding: false,
             numeric_formats: true,
@@ -644,6 +651,39 @@ impl<V: SchemaValue> Gen<'_, V> {
                     },
                 }
             }
+            "list.MatchN" => {
+                let (Some(n), Some(elem)) = (args.get(1), args.get(2)) else {
+                    return Some(Item::True);
+                };
+                let int = |v: Option<&V>| match v.and_then(SchemaValue::literal) {
+                    Some(Literal::Int(n)) => n.parse::<i64>().ok(),
+                    _ => None,
+                };
+                let bound = |v: &V, want: Op| match v.expr() {
+                    (op, a) if op == want => int(a.first()),
+                    _ => None,
+                };
+                let (min, max) = match n.expr() {
+                    (Op::None, _) => (int(Some(n)), None),
+                    (Op::GreaterEqual, a) => (int(a.first()), None),
+                    (Op::And, a) if a.len() == 2 => {
+                        let (Some(lo), Some(hi)) =
+                            (bound(&a[0], Op::GreaterEqual), bound(&a[1], Op::LessEqual))
+                        else {
+                            return Some(Item::True);
+                        };
+                        (Some(lo), Some(hi))
+                    }
+                    _ => return Some(Item::True),
+                };
+                if min.is_none() {
+                    return Some(Item::True);
+                }
+                let e = self.make_item(elem, mode);
+                let c = self.intern(Item::Contains(e, min, max));
+                let t = self.intern(Item::Type(vec!["array"]));
+                Item::AllOf(vec![t, c])
+            }
             "matchIf" => {
                 let [_, c, t, e] = args else {
                     return Some(Item::True);
@@ -891,6 +931,7 @@ impl<V: SchemaValue> Gen<'_, V> {
             Item::AllOf(e) => Item::AllOf(e.into_iter().map(|x| f(self, x)).collect()),
             Item::AnyOf(e) => Item::AnyOf(e.into_iter().map(|x| f(self, x)).collect()),
             Item::OneOf(e) => Item::OneOf(e.into_iter().map(|x| f(self, x)).collect()),
+            Item::Contains(e, lo, hi) => Item::Contains(f(self, e), lo, hi),
             Item::IfThenElse(c, t, e) => {
                 Item::IfThenElse(f(self, c), t.map(|x| f(self, x)), e.map(|x| f(self, x)))
             }
@@ -1008,6 +1049,20 @@ impl<V: SchemaValue> Gen<'_, V> {
             Item::OneOf(elems) => {
                 let l = self.render_list(o, &elems);
                 one("oneOf", l)
+            }
+            Item::Contains(e, lo, hi) => {
+                if self.d.contains == 0 {
+                    return R::Struct(Vec::new());
+                }
+                let mut f = vec![("contains".to_owned(), self.render_value(o, e))];
+                if self.d.contains == 2 {
+                    for (k, n) in [("minContains", lo), ("maxContains", hi)] {
+                        if let Some(n) = n {
+                            f.push((k.to_owned(), o.int(n.to_string())));
+                        }
+                    }
+                }
+                R::Struct(f)
             }
             Item::IfThenElse(c, t, e) => {
                 if !self.d.if_then_else {

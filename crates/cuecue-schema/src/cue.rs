@@ -26,7 +26,7 @@ enum N {
     /// A disjunct written as a reference.
     Ref(Value, cuecue::Reference),
     Bound(&'static str, Literal),
-    Call(String, Vec<Literal>),
+    Call(String, Vec<Value>),
     Func(String),
     Lit(Literal),
     /// `_`, the elements of a list nothing is known about.
@@ -182,8 +182,8 @@ impl SchemaValue for CueValue<'_> {
                 }
                 // ponytail: the facade does not say whether the kind was written (`int & >0`)
                 // or implied by the constraints (`>0`); drop it only when it adds nothing.
-                let implied = cs.iter().fold(0, |k, c| {
-                    k | self
+                let implied = cs.iter().fold(Kind::TOP.0, |k, c| {
+                    k & self
                         .with(match c {
                             Constraint::Bound { op, value } => N::Bound(op, literal(value.clone())),
                             Constraint::Validator { name, .. } => N::Func(name.clone()),
@@ -191,24 +191,41 @@ impl SchemaValue for CueValue<'_> {
                         .incomplete_kind()
                         .0
                 });
+                let mut vals = ctx.validators(v).into_iter();
                 let mut a = Vec::new();
-                if ctx.incomplete_kind(v).bits() != implied {
+                let kind = ctx.incomplete_kind(v).bits();
+                // A list conjunct (`[bool, bool] & list.UniqueItems()`) is kept: its elements
+                // are not implied by the validators.
+                let list_body = kind == Kind::LIST.0
+                    && (ctx.list_info(v) == Some(false)
+                        || !ctx.fields(v).is_empty()
+                        || ctx.any_element(v).is_some());
+                if kind != implied || list_body {
                     a.push(self.with(N::Bare(v)));
                 }
                 for c in cs {
                     a.push(self.with(match c {
                         Constraint::Bound { op, value } => N::Bound(op, literal(value)),
-                        Constraint::Validator { name, args } => {
-                            N::Call(name, args.into_iter().map(literal).collect())
+                        Constraint::Validator { name, .. } => {
+                            N::Call(name, vals.next().map_or_else(Vec::new, |(_, a)| a))
                         }
                     }));
+                }
+                // A lone bound is the expression itself (Go: `>=1` is a unary expression).
+                if let [
+                    x @ CueValue {
+                        node: N::Bound(..), ..
+                    },
+                ] = a.as_slice()
+                {
+                    return x.expr();
                 }
                 (Op::And, a)
             }
             N::Bound(op, l) => (bound_op(op), vec![self.with(N::Lit(l.clone()))]),
             N::Call(name, args) => {
                 let mut a = vec![self.with(N::Func(name.clone()))];
-                a.extend(args.iter().map(|l| self.with(N::Lit(l.clone()))));
+                a.extend(args.iter().map(|&x| self.with(N::Value(x))));
                 (Op::Call, a)
             }
             _ => (Op::None, Vec::new()),
@@ -256,7 +273,10 @@ impl SchemaValue for CueValue<'_> {
             }
             N::Bound(op, l) => match (bound_op(op), l) {
                 (Op::RegexMatch | Op::NotRegexMatch, _) => Kind::STRING,
-                (Op::NotEqual, _) => Kind::TOP,
+                // Go's `BoundValue.Kind`.
+                (Op::NotEqual, Literal::Null) => Kind(Kind::TOP.0 & !Kind::NULL.0),
+                (Op::NotEqual, Literal::Int(_) | Literal::Float(_)) => Kind::NUMBER,
+                (Op::NotEqual, l) => lit_kind(l),
                 (_, Literal::Int(_) | Literal::Float(_)) => Kind::NUMBER,
                 (_, l) => lit_kind(l),
             },
