@@ -71,9 +71,11 @@ export_err
 export_escape
 export_force
 export_issue2354
+export_issue2391
 export_issue3341
 export_issue3368
 export_issue3371
+export_issue3511
 export_issue3999
 export_let_nested
 export_list
@@ -277,7 +279,9 @@ registry_publish
 registry_publish_auth
 registry_publish_idempotent
 registry_publish_json
+registry_publish_local_module
 registry_publish_non_root
+registry_publish_stale_local
 registry_publish_to_image
 registry_publish_with_git
 registry_ratelimit

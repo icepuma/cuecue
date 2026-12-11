@@ -27,7 +27,7 @@ pub(super) fn publish(version: &str, f: &Flags<'_>) -> Result<()> {
     let root = module_root()?;
     let cache = ModuleCache::from_env().map_err(err)?;
     // The published module.cue must be tidy.
-    cuecue_registry::check_tidy(&cache, &root).map_err(suggest)?;
+    cuecue_registry::check_tidy(&cache, &root, false).map_err(suggest)?;
     let mod_path = module_file(&root);
     let data = std::fs::read(&mod_path).map_err(err)?;
     let mut mf = ModFile::parse(&data, &mod_path.display().to_string()).map_err(err)?;

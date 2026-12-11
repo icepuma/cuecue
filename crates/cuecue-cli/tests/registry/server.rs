@@ -344,8 +344,16 @@ fn handle_conn(conn: TcpStream, handler: &dyn Fn(&Request) -> Response) -> std::
             .find(|(k, _)| k.eq_ignore_ascii_case("Content-Length"))
             .and_then(|(_, v)| v.parse::<usize>().ok())
             .unwrap_or(0);
-        let mut body = vec![0; len];
-        reader.read_exact(&mut body)?;
+        let chunked = headers.iter().any(|(k, v)| {
+            k.eq_ignore_ascii_case("Transfer-Encoding") && v.eq_ignore_ascii_case("chunked")
+        });
+        let body = if chunked {
+            read_chunked(&mut reader)?
+        } else {
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body)?;
+            body
+        };
         let (path, raw_query) = target.split_once('?').unwrap_or((&target, ""));
         let req = Request {
             method,
@@ -377,6 +385,33 @@ fn handle_conn(conn: TcpStream, handler: &dyn Fn(&Request) -> Response) -> std::
             writer.write_all(&resp.body)?;
         }
         writer.flush()?;
+    }
+}
+
+/// A `Transfer-Encoding: chunked` request body (the client sends a body-less POST that way).
+fn read_chunked(reader: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
+    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "bad chunk");
+    let mut body = Vec::new();
+    loop {
+        let mut size = String::new();
+        reader.read_line(&mut size)?;
+        let size = size.trim_end();
+        let hex = size.split_once(';').map_or(size, |(h, _)| h);
+        let n = usize::from_str_radix(hex, 16).map_err(|_| bad())?;
+        if n == 0 {
+            // Trailers, then the blank line.
+            loop {
+                let mut l = String::new();
+                if reader.read_line(&mut l)? == 0 || l.trim_end().is_empty() {
+                    return Ok(body);
+                }
+            }
+        }
+        let start = body.len();
+        body.resize(start + n, 0);
+        reader.read_exact(&mut body[start..])?;
+        let mut crlf = [0; 2];
+        reader.read_exact(&mut crlf)?;
     }
 }
 
