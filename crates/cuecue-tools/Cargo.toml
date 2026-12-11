@@ -1,0 +1,18 @@
+[package]
+name = "cuecue-tools"
+description = "Source rewrites of CUE files: ports of Go's cue/ast/astutil and tools/fix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+cuecue-eval = { path = "../cuecue-eval" }
+cuecue-format = { path = "../cuecue-format" }
+cuecue-pkg = { path = "../cuecue-pkg" }
+cuecue-syntax = { path = "../cuecue-syntax" }
+
+[lints]
+workspace = true

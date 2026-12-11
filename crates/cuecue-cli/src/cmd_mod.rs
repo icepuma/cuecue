@@ -61,7 +61,7 @@ fn err(e: impl std::fmt::Display) -> Fail {
 }
 
 /// Go's `suggestModCommand`: point at `cue mod fix` or `cue mod tidy` where they would help.
-fn suggest(e: cuecue_registry::Error) -> Fail {
+pub(crate) fn suggest(e: cuecue_registry::Error) -> Fail {
     use cuecue_registry::Error;
     match e {
         Error::ModFile { reason, .. } if reason == "no language version declared in module.cue" => {
