@@ -52,14 +52,16 @@ impl Engine {
         let want = func.params.len();
         // Trailing parameter defaults.
         let nd = func.defaults.len().min(want);
-        let partial = func.validator && vals.len() + 1 == want;
+        // A validator is applied partially only if the parameter after the last argument has
+        // no default (`path.Match("*c", "abc")` with `os` defaulted is a call).
+        let partial = func.validator && vals.len() + 1 == want && vals.len() < want - nd;
         if !partial && vals.len() < want && vals.len() + nd >= want {
             let skip = nd - (want - vals.len());
             for c in &func.defaults[skip..] {
                 vals.push(crate::builtin::const_value(c));
             }
         }
-        if func.validator && vals.len() + 1 == want {
+        if partial {
             for v in &vals {
                 if let Value::Bottom(_) = v {
                     return v.clone();
@@ -142,20 +144,23 @@ impl Engine {
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
+        // Validators over arbitrary values (`matchN`, `list.MatchN`) print by name only.
+        let shown = match self.registry.func(vd.func) {
+            Some(f) if f.raw => f.name.clone(),
+            _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
+        };
         match self.call_func_as(vd.func, args, true) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
-                "invalid value {} (does not satisfy {})",
+                "invalid value {} (does not satisfy {shown})",
                 self.fmt_value(val),
-                self.fmt_value(&Value::Validator(Arc::new(vd.clone())))
             ))),
             Value::Bottom(b) => {
                 let mut b = (*b).clone();
                 if !b.is_incomplete() {
                     b.msg = format!(
-                        "invalid value {} (does not satisfy {}): {}",
+                        "invalid value {} (does not satisfy {shown}): {}",
                         self.fmt_value(val),
-                        self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
                         b.msg
                     );
                 }

@@ -143,6 +143,20 @@ fn builtins() {
     );
     ok("a: and([int, 1])\nb: or([1]) ", r#"{"a":1,"b":1}"#);
     fails("a: error(\"boom\")", "boom");
+    ok(
+        "a: {a: 1} & matchN(1, [{a!: int}, {b!: int}])\nb: 3 & matchIf(>2, <5, <0)",
+        r#"{"a":{"a":1},"b":3}"#,
+    );
+    fails(
+        "a: {a: 1, b: 2} & matchN(1, [{a!: int}, {b!: int}])",
+        "invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1",
+    );
+    fails(
+        "b: 3 & matchIf(>2, >5, <0)",
+        "invalid value 3 (does not satisfy matchIf)",
+    );
+    ok("x: {a: 1, b: self.a + 1}", r#"{"x":{"a":1,"b":2}}"#);
+    ok("x: {\"a\\u0000b\": 1}", r#"{"x":{"a\u0000b":1}}"#);
 }
 
 #[test]

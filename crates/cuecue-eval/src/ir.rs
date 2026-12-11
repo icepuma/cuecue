@@ -187,6 +187,8 @@ pub(crate) enum Ir {
     ValueRef {
         up: u32,
     },
+    /// `self`: the struct the expression is evaluated in.
+    SelfRef,
     /// A `let` binding in the `up`-th enclosing scope.
     LetRef {
         up: u32,

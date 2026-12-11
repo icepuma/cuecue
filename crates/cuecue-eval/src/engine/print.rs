@@ -96,7 +96,7 @@ impl Engine {
                     continue;
                 }
                 if !first {
-                    s.push_str(", ");
+                    s.push(',');
                 }
                 first = false;
                 let v = self.value_of(a);
@@ -104,7 +104,7 @@ impl Engine {
             }
             if x.list_open {
                 if !first {
-                    s.push_str(", ");
+                    s.push(',');
                 }
                 s.push_str("...");
             }
@@ -120,7 +120,7 @@ impl Engine {
                     continue;
                 }
                 if !first {
-                    s.push_str(", ");
+                    s.push(',');
                 }
                 first = false;
                 s.push_str(&ax.label.selector(&self.int));
@@ -129,7 +129,7 @@ impl Engine {
                     ArcType::Required => s.push('!'),
                     _ => {}
                 }
-                s.push_str(": ");
+                s.push(':');
                 let v = self.value_of(a);
                 self.write_value(s, &v, depth + 1);
             }

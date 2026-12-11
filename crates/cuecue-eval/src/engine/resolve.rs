@@ -32,6 +32,7 @@ impl Engine {
                 }
             }
             Ir::Import(p) => Ok(Some(self.pkg_root(p))),
+            Ir::SelfRef => Ok(Some(self.store.env(env).vertex)),
             Ir::Selector { x, label } => {
                 let w = self.resolve_vertex(x, env)?;
                 self.lookup(w, label, pos, false).map(Some)

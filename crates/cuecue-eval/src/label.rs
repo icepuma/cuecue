@@ -154,9 +154,12 @@ impl Label {
     pub fn name(self, int: &Interner) -> String {
         if self.kind() == LabelKind::Int {
             (self.0 >> KIND_BITS).to_string()
-        } else {
+        } else if self.is_hidden() {
+            // Hidden labels are interned as `name\0package`.
             let s = int.str(self.sym());
             s.split('\0').next().unwrap_or(s).to_owned()
+        } else {
+            int.str(self.sym()).to_owned()
         }
     }
 

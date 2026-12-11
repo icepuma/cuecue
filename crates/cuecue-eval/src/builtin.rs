@@ -612,6 +612,54 @@ impl Call<'_> {
             .make_struct(fields.into_iter().map(|(k, v)| (k, v.0)).collect()))
     }
 
+    /// `v` as plain data: concrete, without validators or definitions (Go `ToDataAll`).
+    /// Errors as for [`Call::check_final`].
+    pub fn data(&mut self, v: &Val) -> Result<Val, CallError> {
+        self.check_final(v)?;
+        let w = self.eng.value_vertex(v.0.clone());
+        match self.eng.export(w) {
+            Ok(x) => Ok(Val(self.eng.value_of_data(&x))),
+            Err(_) => Err(CallError::incomplete("incomplete value")),
+        }
+    }
+
+    /// Whether `v` is a complete, valid value (Go `Validate` with `Final`): no errors,
+    /// every regular field concrete and every required field (`a!`) present. The error is
+    /// incomplete if `v` could still become valid.
+    pub fn check_final(&mut self, v: &Val) -> Result<(), CallError> {
+        let w = self.eng.value_vertex(v.0.clone());
+        match self.eng.export(w) {
+            Ok(_) => Ok(()),
+            Err(errs) => {
+                let hard = errs.iter().find(|e| !e.err.is_incomplete());
+                let e = hard
+                    .or(errs.first())
+                    .map_or_else(String::new, |e| e.err.msg.clone());
+                if hard.is_some() {
+                    Err(CallError::new(e))
+                } else {
+                    Err(CallError::incomplete(e))
+                }
+            }
+        }
+    }
+
+    /// A bound `op v` (`op` one of `<`, `<=`, `>`, `>=`, `!=`, `=~`, `!~`); `_` for others.
+    pub fn bound(&mut self, op: &str, v: &Val) -> Val {
+        use crate::ir::BoundOp as B;
+        let op = match op {
+            "<" => B::Lt,
+            "<=" => B::Le,
+            ">" => B::Gt,
+            ">=" => B::Ge,
+            "!=" => B::Ne,
+            "=~" => B::Match,
+            "!~" => B::NotMatch,
+            _ => return Val::top(),
+        };
+        Val(Value::Bound(op, Arc::new(v.0.clone())))
+    }
+
     /// The unification of values (`and`).
     pub fn unify(&mut self, vals: Vec<Val>) -> Val {
         let v = self

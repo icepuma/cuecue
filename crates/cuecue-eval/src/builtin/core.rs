@@ -21,6 +21,79 @@ pub(super) fn package() -> Package {
         .func("quo", &int2, Kind::INT, quo)
         .func("rem", &int2, Kind::INT, rem)
         .raw_func("error", &[Kind::STRING], Kind::BOTTOM, error)
+        .raw_validator("matchN", &[Kind::TOP, Kind::TOP, Kind::LIST], match_n)
+        .raw_validator(
+            "matchIf",
+            &[Kind::TOP, Kind::TOP, Kind::TOP, Kind::TOP],
+            match_if,
+        )
+}
+
+/// The validated value as data. A value that is not data yet is checked as is (scalars
+/// cannot refer back to the validator).
+fn data_or_self(c: &mut Call<'_>, v: Val) -> Result<Val, CallError> {
+    let k = c.kind_of(&v);
+    if !k.overlaps(Kind::STRUCT | Kind::LIST) {
+        return Ok(v);
+    }
+    match c.data(&v) {
+        Ok(d) => Ok(d),
+        Err(e) if e.incomplete => Err(e),
+        Err(_) => Ok(v),
+    }
+}
+
+/// `matchN(n, [schemas])`: the value satisfies `n` of the schemas.
+fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
+    let v = c.arg(0);
+    let v = data_or_self(c, v)?;
+    let n = c.arg(1);
+    let schemas = c.list(2)?;
+    let (mut count, mut possible) = (0i64, 0i64);
+    for s in schemas {
+        let u = c.unify(vec![v.clone(), s]);
+        match c.check_final(&u) {
+            Ok(()) => count += 1,
+            Err(e) if e.incomplete => possible += 1,
+            Err(_) => {}
+        }
+    }
+    let u = c.unify(vec![n.clone(), Val::int(count)]);
+    if !c.kind_of(&u).is_bottom() {
+        return Ok(Val::bool(true));
+    }
+    let msg = format!("{count} matched, expected {}", c.format(&n));
+    // More schemas may match once the value is complete.
+    let lo = Val::int(count);
+    let hi = Val::int(count + possible);
+    let could = possible > 0 && {
+        let ge = c.bound(">=", &lo);
+        let le = c.bound("<=", &hi);
+        let u = c.unify(vec![n, ge, le]);
+        !c.kind_of(&u).is_bottom()
+    };
+    if could {
+        Err(CallError::incomplete(msg))
+    } else {
+        Err(CallError::raw(msg))
+    }
+}
+
+/// `matchIf(if, then, else)`: the value satisfies `then` if it satisfies `if`, else `else`.
+fn match_if(c: &mut Call<'_>) -> Result<Val, CallError> {
+    let v = c.arg(0);
+    let v = data_or_self(c, v)?;
+    let cond = c.unify(vec![v.clone(), c.arg(1)]);
+    let branch = if c.check_final(&cond).is_ok() {
+        c.arg(2)
+    } else {
+        c.arg(3)
+    };
+    let u = c.unify(vec![v, branch]);
+    match c.check_final(&u) {
+        Ok(()) => Ok(Val::bool(true)),
+        Err(e) => Err(CallError { raw: true, ..e }),
+    }
 }
 
 fn len(c: &mut Call<'_>) -> Result<Val, CallError> {

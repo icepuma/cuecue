@@ -251,6 +251,7 @@ impl Engine {
             | Ir::Index { .. }
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
+            | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
                 Ok(Some(w)) => {
                     let close = CloseCtx {

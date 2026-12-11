@@ -248,6 +248,10 @@ impl Compiler<'_> {
         if let Some(k) = kind {
             return Some(self.add(Ir::Basic(k), pos));
         }
+        if n == "self" {
+            // The innermost enclosing struct (aliasv2, stable in v0.18).
+            return Some(self.add(Ir::SelfRef, pos));
+        }
         if let Some(f) = self.registry.lookup("", n) {
             return Some(self.add(Ir::Builtin(f), pos));
         }

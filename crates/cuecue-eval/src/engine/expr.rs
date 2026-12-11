@@ -51,6 +51,7 @@ impl Engine {
             | Ir::Index { .. }
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
+            | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
                 Ok(Some(w)) => self.value_of(w),
                 Ok(None) => Value::Top,
