@@ -30,9 +30,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub struct ModuleCache {
     /// `<cache dir>/mod`.
     dir: PathBuf,
-    /// Why there is no cache directory, for a lazily configured cache: reported when the
-    /// cache is first needed, as Go's `getLazyRegistry` does.
-    dir_err: Option<String>,
     registry: Option<Registry>,
     /// Why there is no registry, for a lazily configured cache whose configuration is invalid.
     config_err: Option<String>,
@@ -66,29 +63,23 @@ impl ModuleCache {
         })
     }
 
-    /// Like [`Self::from_env`], but an unknown cache directory or an invalid registry
-    /// configuration is only reported when the cache or the registry is needed (Go's
-    /// `getLazyRegistry`).
+    /// Like [`Self::from_env`], but an invalid registry configuration is only reported when the
+    /// registry is needed (Go's `getLazyRegistry`).
     pub fn lazy_from_env() -> Result<Self> {
         let env = Env::process();
-        let (dir, dir_err) = match env.cache_dir() {
-            Ok(d) => (d, None),
-            Err(e) => (PathBuf::new(), Some(e.to_string())),
-        };
-        let cache = match Registry::with_env(env) {
+        let dir = env.cache_dir()?;
+        Ok(match Registry::with_env(env) {
             Ok(r) => Self::new(dir, r),
             Err(e) => ModuleCache {
                 config_err: Some(e.to_string()),
                 ..Self::offline(dir)
             },
-        };
-        Ok(ModuleCache { dir_err, ..cache })
+        })
     }
 
     fn build(cache_dir: &Path, registry: Option<Registry>) -> Self {
         ModuleCache {
             dir: cache_dir.join("mod"),
-            dir_err: None,
             registry,
             config_err: None,
             mod_files: Mutex::default(),
@@ -116,14 +107,6 @@ impl ModuleCache {
             })
     }
 
-    /// The `mod` directory, or why it is unknown.
-    fn mod_dir(&self) -> Result<&Path> {
-        match &self.dir_err {
-            Some(e) => Err(Error::Config(e.clone())),
-            None => Ok(&self.dir),
-        }
-    }
-
     fn cache_path(&self, mv: &Version, suffix: &str) -> Result<PathBuf> {
         if mv.version().is_empty() {
             return Err(Error::InvalidVersion {
@@ -134,7 +117,7 @@ impl ModuleCache {
         let esc = module::escape_path(mv.base_path())?;
         let ver = module::escape_version(mv.version())?;
         Ok(self
-            .mod_dir()?
+            .dir
             .join("download")
             .join(esc)
             .join("@v")
@@ -144,7 +127,7 @@ impl ModuleCache {
     fn extract_dir(&self, mv: &Version) -> Result<PathBuf> {
         let esc = module::escape_path(mv.base_path())?;
         let ver = module::escape_version(mv.version())?;
-        Ok(self.mod_dir()?.join("extract").join(format!("{esc}@{ver}")))
+        Ok(self.dir.join("extract").join(format!("{esc}@{ver}")))
     }
 
     /// Whether the extracted directory is complete.
@@ -282,8 +265,7 @@ impl ModuleCache {
         let Ok(esc) = module::escape_path(base) else {
             return Ok(Vec::new());
         };
-        let Ok(entries) = fs::read_dir(self.mod_dir()?.join("download").join(esc).join("@v"))
-        else {
+        let Ok(entries) = fs::read_dir(self.dir.join("download").join(esc).join("@v")) else {
             return Ok(Vec::new());
         };
         let mut out: Vec<String> = entries

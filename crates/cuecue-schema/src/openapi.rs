@@ -3,7 +3,6 @@
 //! goes the other way.
 
 mod build;
-pub mod v2;
 
 mod builtin;
 
@@ -175,7 +174,7 @@ pub fn extract_str(name: &str, src: &str, cfg: &Config) -> Result<String, Error>
 }
 
 /// Go's `Value.Syntax` of plain data.
-pub(crate) fn syntax(doc: &Doc<'_, '_>, o: &mut Out, v: V) -> NodeId {
+fn syntax(doc: &Doc<'_, '_>, o: &mut Out, v: V) -> NodeId {
     match doc.kind(v) {
         doc::STRUCT => {
             let mut elts = Vec::new();

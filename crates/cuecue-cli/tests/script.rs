@@ -54,7 +54,14 @@ struct Background {
 const MOD_OUT_OF_SCOPE: &[&str] = &["registry", "upgrade"];
 
 /// `cue` commands cuecue does not implement.
-const OUT_OF_SCOPE: &[&str] = &["trim", "lsp", "exp", "completion", "add", "refactor"];
+const OUT_OF_SCOPE: &[&str] = &[
+    "trim",
+    "lsp",
+    "exp",
+    "completion",
+    "add",
+    "refactor",
+];
 
 const SUPPORTED: &[&str] = &[
     "exec",
@@ -282,23 +289,8 @@ impl Script {
         }
     }
 
-    /// `p` against the script's directory, cleaned as Go's `filepath.Join` does (so that `cd ..`
-    /// leaves a `$PWD` without `..`).
     fn path(&self, p: &str) -> PathBuf {
-        use std::path::Component;
-        let mut out = PathBuf::new();
-        for c in self.cwd.join(p).components() {
-            match c {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    if !out.pop() {
-                        out.push(c);
-                    }
-                }
-                c => out.push(c),
-            }
-        }
-        out
+        self.cwd.join(p)
     }
 
     fn read_bytes(&self, name: &str) -> Result<Vec<u8>, String> {

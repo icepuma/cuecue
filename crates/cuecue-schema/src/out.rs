@@ -15,7 +15,7 @@ use crate::lit;
 pub(crate) const NOPOS: u32 = u32::MAX;
 
 /// Called for each identifier with the label scopes around it.
-type RefVisitor<'a> = dyn FnMut(&Out, NodeId, &[HashMap<String, NodeId>]) + 'a;
+type RefVisitor<'a> = dyn FnMut(&Out, NodeId, &[HashSet<String>]) + 'a;
 
 /// A syntax tree under construction.
 #[derive(Debug)]
@@ -24,9 +24,6 @@ pub(crate) struct Out {
     /// Identifiers that refer to an imported package, with its import path (Go's
     /// `ast.Ident.Node` pointing at an `ast.ImportSpec`).
     imports: HashMap<NodeId, String>,
-    /// Identifiers that refer to a field, with that field (Go's `ast.Ident.Node` pointing at
-    /// the field's value), for [`Out::sanitize`] to unshadow.
-    links: HashMap<NodeId, NodeId>,
     /// Nodes decoded from an input value, with the value's offset in the input.
     marks: Vec<(NodeId, u32)>,
 }
@@ -40,7 +37,6 @@ impl Default for Out {
         Out {
             t: Tree::new(""),
             imports: HashMap::new(),
-            links: HashMap::new(),
             marks: Vec::new(),
         }
     }
@@ -324,11 +320,6 @@ impl Out {
         matches!(self.t.node(n), Node::Ident { name, .. } if self.t.text(*name) == "_")
     }
 
-    /// Records that the identifier `ident` refers to `field`.
-    pub(crate) fn link(&mut self, ident: NodeId, field: NodeId) {
-        self.links.insert(ident, field);
-    }
-
     pub(crate) fn ident_name(&self, n: NodeId) -> Option<&str> {
         match self.t.node(n) {
             Node::Ident { name, .. } => Some(self.t.text(*name)),
@@ -377,27 +368,8 @@ impl Out {
         let mut taken: HashMap<String, String> = HashMap::new();
         let mut order: Vec<(String, Option<String>)> = Vec::new();
         let mut renames: Vec<(NodeId, String)> = Vec::new();
-        // Fields given an alias for a reference shadowed where it is used (Go's `altMap`).
-        let mut aliased: Vec<(NodeId, String)> = Vec::new();
-        let mut scopes: Vec<HashMap<String, NodeId>> = Vec::new();
+        let mut scopes: Vec<HashSet<String>> = Vec::new();
         self.visit_refs(file, &mut scopes, &mut |o, id, scopes| {
-            if let Some(&field) = o.links.get(&id) {
-                let qual = o.ident_name(id).unwrap_or_default();
-                let found = scopes.iter().rev().find_map(|s| s.get(qual));
-                if found.is_none_or(|&d| d == field) {
-                    return;
-                }
-                let name = if let Some((_, n)) = aliased.iter().find(|(f, _)| *f == field) {
-                    n.clone()
-                } else {
-                    let n = unique_name(qual, &names, &taken);
-                    names.insert(n.clone());
-                    aliased.push((field, n.clone()));
-                    n
-                };
-                renames.push((id, name));
-                return;
-            }
             let Some(path) = o.imports.get(&id) else {
                 return;
             };
@@ -408,9 +380,16 @@ impl Out {
                 }
                 return;
             }
-            let shadowed = scopes.iter().any(|s| s.contains_key(&qual));
+            let shadowed = scopes.iter().any(|s| s.contains(&qual));
             let name = if shadowed || taken.contains_key(&qual) {
-                unique_name(&qual, &names, &taken)
+                let mut i = 1;
+                loop {
+                    let n = format!("{qual}_{i}");
+                    if !names.contains(&n) && !taken.contains_key(&n) {
+                        break n;
+                    }
+                    i += 1;
+                }
             } else {
                 qual.clone()
             };
@@ -427,19 +406,6 @@ impl Out {
             let s = self.t.intern(&name);
             if let Node::Ident { name, .. } = self.t.node_mut(id) {
                 *name = s;
-            }
-        }
-        // Go's `bindField`, in the postfix form: the file states no language version, so
-        // the current one, with aliasv2, applies.
-        for (field, name) in aliased {
-            let ident = self.ident(&name);
-            let alias = self.push(Node::PostfixAlias {
-                tilde: Pos::NONE,
-                label: None,
-                field: ident,
-            });
-            if let Node::Field(f) = self.t.node_mut(field) {
-                f.alias = Some(alias);
             }
         }
         if order.is_empty() {
@@ -500,24 +466,17 @@ impl Out {
 
     /// Walks `n` in source order, calling `f` for every identifier with the labels of the
     /// enclosing structs in scope.
-    fn visit_refs(
-        &self,
-        n: NodeId,
-        scopes: &mut Vec<HashMap<String, NodeId>>,
-        f: &mut RefVisitor<'_>,
-    ) {
+    fn visit_refs(&self, n: NodeId, scopes: &mut Vec<HashSet<String>>, f: &mut RefVisitor<'_>) {
         match self.t.node(n) {
             Node::Ident { .. } => f(self, n, scopes),
             Node::Struct { elts, .. } | Node::File { decls: elts } => {
                 let scope = elts
                     .iter()
                     .filter_map(|&d| match self.t.node(d) {
-                        Node::Field(fd) => fd
-                            .label
-                            .and_then(|l| self.ident_name(l))
-                            .map(|l| (l.to_owned(), d)),
+                        Node::Field(fd) => fd.label.and_then(|l| self.ident_name(l)),
                         _ => None,
                     })
+                    .map(str::to_owned)
                     .collect();
                 scopes.push(scope);
                 for &e in elts {
@@ -781,17 +740,5 @@ impl Out {
             ..FormatOptions::default()
         };
         cuecue_format::print(&mut self.t, root, &opts)
-    }
-}
-
-/// Go's `sanitizer.uniqueName`: `base_1`, `base_2`, ... whichever is first free.
-fn unique_name(base: &str, names: &HashSet<String>, taken: &HashMap<String, String>) -> String {
-    let mut i = 1;
-    loop {
-        let n = format!("{base}_{i}");
-        if !names.contains(&n) && !taken.contains_key(&n) {
-            return n;
-        }
-        i += 1;
     }
 }

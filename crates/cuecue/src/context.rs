@@ -25,9 +25,6 @@ impl Value {
 
 struct SrcFile {
     display: String,
-    /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
-    /// loaded file, else `display`.
-    key: String,
     map: SourceMap,
     /// For generated text: `(text offset, source offset)` pairs mapping it back to `map`'s
     /// source.
@@ -176,17 +173,16 @@ impl Context {
         }
         let mut d = self.dir.as_str();
         let mut up = String::new();
-        // Go's `errors` `relPath`: `./` only before a path that does not start with a dot.
         loop {
             if d.is_empty() {
-                return if up.is_empty() && !path.starts_with('.') {
+                return if up.is_empty() {
                     format!("./{path}")
                 } else {
                     format!("{up}{path}")
                 };
             }
             if let Some(r) = path.strip_prefix(d).and_then(|r| r.strip_prefix('/')) {
-                return if up.is_empty() && !r.starts_with('.') {
+                return if up.is_empty() {
                     format!("./{r}")
                 } else {
                     format!("{up}{r}")
@@ -317,7 +313,7 @@ impl Context {
         let mut docs: Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)> = Vec::new();
         for df in &inst.data {
             let src = df.text().unwrap_or_default();
-            let fi = self.add_loaded_file(&df.path, src);
+            let fi = self.add_file(self.display(&df.path), src, Vec::new());
             let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
             if let Some((labels, t)) = self.whole_document(df.kind, opts, fi, src)? {
                 docs.push((labels, fi, t));
@@ -620,17 +616,9 @@ impl Context {
             .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
     }
 
-    /// Registers a file the loader read from `path`; returns its index.
-    fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
-        let fi = self.add_file(self.display(path), src, Vec::new());
-        path.clone_into(&mut self.files[fi].key);
-        fi
-    }
-
     /// Registers a source file for positions; returns its index.
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
         self.files.push(SrcFile {
-            key: display.clone(),
             display,
             map: SourceMap::new(src),
             remap,
@@ -661,7 +649,6 @@ impl Context {
         let f = &self.files[real];
         self.files.push(SrcFile {
             display: f.display.clone(),
-            key: f.key.clone(),
             map: f.map.clone(),
             remap: t.map.clone(),
         });
@@ -1107,7 +1094,7 @@ impl Context {
                 let lc = f.map.line_col(off);
                 // Go's token.Pos.Compare: by file name, then offset.
                 Some((
-                    f.key.clone(),
+                    f.display.clone(),
                     p.offset,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
@@ -1194,7 +1181,6 @@ impl Context {
             };
             self.files.push(SrcFile {
                 display: self.display(&f.path),
-                key: f.path.clone(),
                 map: SourceMap::new(src),
                 remap,
             });
@@ -1262,7 +1248,7 @@ impl Context {
         let (labels, file) = match &inj.value {
             Injected::Data { labels, file } => (labels, file),
             Injected::Cue(s) => {
-                let fi = self.add_loaded_file(&f.path, s);
+                let fi = self.add_file(self.display(&f.path), s, Vec::new());
                 return Ok((fi, s.clone()));
             }
             _ => return Err(Error::msg("unsupported injected value")),

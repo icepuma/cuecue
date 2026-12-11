@@ -74,5 +74,5 @@ pub use oci::status_text;
 pub use publish::{Metadata, PublishTarget, Published};
 pub use registry::{Registry, latest_version};
 pub use replace::{MainModule, check_replacement};
-pub use tidy::{Tidied, check_tidy, get, resolve_absolute_package, tidy};
+pub use tidy::{Tidied, check_tidy, get, tidy};
 pub use zip::{MAX_CUE_MOD, MAX_LICENSE, MAX_ZIP_FILE, ZipFile, create_zip, create_zip_from_dir};

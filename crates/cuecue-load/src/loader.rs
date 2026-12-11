@@ -230,25 +230,6 @@ impl<'a> Loader<'a> {
             })
             .collect();
         let (pkgs, files) = crate::args::split_args(&args);
-        if let Some(abs) = self.absolute_package(&pkgs)? {
-            let args: Vec<String> = args
-                .iter()
-                .map(|a| {
-                    if pkgs.first().is_some_and(|p| std::ptr::eq(*p, a.as_str())) {
-                        abs.import_path.clone()
-                    } else {
-                        a.clone()
-                    }
-                })
-                .collect();
-            let mut cfg = self.cfg.clone();
-            cfg.module_root = Some(abs.module_root.clone());
-            cfg.overlay.clone_from(&self.fs.files);
-            return Loader::with_config(self.fs.base, cfg)
-                .with_resolver(&*abs.resolver)
-                .with_cache(Arc::clone(&self.cache))
-                .load(&args);
-        }
         let mut out = Vec::new();
         for a in pkgs {
             out.extend(self.load_pkg_arg(a)?);
@@ -495,9 +476,6 @@ impl<'a> Loader<'a> {
             )));
         }
         let (Some(root), Some(module)) = (&self.root, &self.module) else {
-            // Go validates the path before reporting that there is no module.
-            #[cfg(feature = "registry")]
-            cuecue_registry::check_import_path(path).map_err(|e| LoadError::new(e.to_string()))?;
             return Err(LoadError::new(
                 "imports are unavailable because there is no cue.mod/module.cue file",
             ));
