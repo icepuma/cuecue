@@ -195,6 +195,8 @@ impl Engine {
                 k.name()
             ))
             .at(self.prog.pos(x))
+            // Go's `addErrf(IncompleteError, Pos(x), …)`.
+            .primary()
             .arc());
         }
         Ok(())

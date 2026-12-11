@@ -1336,6 +1336,7 @@ cue/export/029 yaml
 cue/export/030
 cue/export/030 yaml
 cue/export/031
+cue/export/031 msg
 cue/export/032
 cue/export/032 yaml
 cue/export/issue2119
@@ -1511,6 +1512,7 @@ cue/references/embed_self yaml
 cue/references/errors
 cue/references/errors msg
 cue/references/incomplete
+cue/references/incomplete msg
 cue/references/index
 cue/references/index msg
 cue/references/issue4312
@@ -1592,6 +1594,7 @@ cue/resolve/043_diamond-shaped_constraints yaml
 cue/resolve/044_field_templates
 cue/resolve/044_field_templates yaml
 cue/resolve/045_range_unification
+cue/resolve/045_range_unification msg
 cue/resolve/046_predefined_ranges
 cue/resolve/046_predefined_ranges msg
 cue/resolve/046_predefined_ranges_error

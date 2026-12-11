@@ -538,9 +538,13 @@ impl Engine {
     }
 
     /// The position of the value of `v` as Go's `Pos(v.Value())`: that of its single basic
-    /// type or constraint, none for a conjunction of several.
+    /// type or constraint, none for a conjunction of several or a disjunction (Go's
+    /// evaluated `Disjunction` has no `Src`).
     pub(crate) fn value_pos(&self, v: VertexId) -> Vec<Pos> {
         let x = self.store.v(v);
+        if x.is_disjunction {
+            return Vec::new();
+        }
         let cs = x.constraints();
         let implied = (cs.iter()).fold(crate::kind::Kind::TOP, |k, (c, _)| {
             k & self.constraint_kind(c)
