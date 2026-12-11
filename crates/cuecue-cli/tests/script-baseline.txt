@@ -13,6 +13,7 @@ cmd_errcode
 cmd_execenv
 cmd_execerr
 cmd_execserialize
+cmd_filetypes
 cmd_func
 cmd_hidden
 cmd_import
@@ -34,6 +35,7 @@ cmd_ref
 cmd_run
 cmd_run_list
 cmd_short
+cmd_tags
 cmd_tags_vars
 cmd_task_failed_path
 cmd_textproto
