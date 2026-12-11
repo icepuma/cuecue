@@ -144,6 +144,7 @@ cmd/eval_e.3 msg
 cmd/eval_e.4
 cmd/eval_e.4 msg
 cmd/eval_e.5
+cmd/eval_e.5 msg
 cmd/eval_e_hidden.1
 cmd/eval_e_hidden.1 yaml
 cmd/eval_e_hidden.2
@@ -640,7 +641,9 @@ cue/basicrewrite/000_errors
 cue/basicrewrite/001_regexp
 cue/basicrewrite/001_regexp msg
 cue/basicrewrite/002_arithmetic
+cue/basicrewrite/002_arithmetic msg
 cue/basicrewrite/003_integer-specific_arithmetic
+cue/basicrewrite/003_integer-specific_arithmetic msg
 cue/basicrewrite/004_booleans
 cue/basicrewrite/004_booleans msg
 cue/basicrewrite/005_boolean_arithmetic
@@ -740,6 +743,7 @@ cue/builtins/export
 cue/builtins/export yaml
 cue/builtins/incomplete
 cue/builtins/intdiv
+cue/builtins/intdiv msg
 cue/builtins/issue2571
 cue/builtins/issue2571 yaml
 cue/builtins/issue299
@@ -895,6 +899,7 @@ cue/cycle/constraints
 cue/cycle/cycle_with_bounds
 cue/cycle/cycle_with_bounds yaml
 cue/cycle/disjunction
+cue/cycle/disjunction msg
 cue/cycle/evaluate
 cue/cycle/expression
 cue/cycle/expression yaml
@@ -1129,8 +1134,10 @@ cue/eval/closed_disjunction msg
 cue/eval/closedness
 cue/eval/closedness_old
 cue/eval/comprehensions
+cue/eval/comprehensions msg
 cue/eval/conflicts
 cue/eval/conjuncts
+cue/eval/conjuncts msg
 cue/eval/counters
 cue/eval/cycles_ref
 cue/eval/cycles_ref yaml
@@ -1174,6 +1181,7 @@ cue/eval/issue295 yaml
 cue/eval/issue3301
 cue/eval/issue3301 yaml
 cue/eval/issue3330
+cue/eval/issue3330 msg
 cue/eval/issue349
 cue/eval/issue349 yaml
 cue/eval/issue353
@@ -1210,6 +1218,7 @@ cue/eval/issue599 yaml
 cue/eval/issue962
 cue/eval/issue962 msg
 cue/eval/let
+cue/eval/let msg
 cue/eval/letjoin
 cue/eval/letjoin msg
 cue/eval/lists
@@ -1236,6 +1245,7 @@ cue/eval/structs yaml
 cue/eval/unify
 cue/eval/unify yaml
 cue/eval/v0.7
+cue/eval/v0.7 msg
 cue/eval/v0.7errorprop
 cue/eval/v0.7errorprop msg
 cue/export/000
@@ -1377,6 +1387,7 @@ cue/fulleval/042_cross-dependent_comprehension yaml
 cue/fulleval/043_optional_expanded_before_lookup
 cue/fulleval/043_optional_expanded_before_lookup yaml
 cue/fulleval/044_Issue_#178
+cue/fulleval/044_Issue_#178 msg
 cue/fulleval/046_non-structural_direct_cycles
 cue/fulleval/046_non-structural_direct_cycles msg
 cue/fulleval/047_dont_bind_to_string_labels
@@ -1621,6 +1632,7 @@ pkg/net/parsecidr msg
 pkg/net/toip4
 pkg/net/toip4 msg
 pkg/path/error
+pkg/path/error msg
 pkg/path/issues
 pkg/path/issues yaml
 pkg/path/join

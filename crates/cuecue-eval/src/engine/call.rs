@@ -37,7 +37,8 @@ impl Engine {
             }
         };
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
-        self.call_func_as(f, vals, false, args, env)
+        let at = self.prog.pos(func);
+        self.call_func_as(f, vals, false, args, env, Some(at))
     }
 
     /// The function of a vertex holding just a one-parameter validator (a package member).
@@ -57,6 +58,7 @@ impl Engine {
         validating: bool,
         exprs: &[ExprId],
         env: EnvId,
+        call_pos: Option<Pos>,
     ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
@@ -97,15 +99,25 @@ impl Engine {
             )));
         }
         let mut args = Vec::with_capacity(vals.len());
+        // A non-concrete argument is found by the builtin reading it, where each failed read
+        // replaces the error (Go's `CallCtxt.invalidArgType`): the last one is reported.
+        let mut non_concrete = None;
         for (i, v) in vals.into_iter().enumerate() {
             if func.raw {
                 args.push(v);
                 continue;
             }
-            match self.check_arg(&func, i, &v, exprs.get(i).map(|&e| (e, env))) {
+            match self.check_arg(&func, i, &v, exprs.get(i).map(|&e| (e, env)), call_pos) {
                 Ok(c) => args.push(c),
-                Err(b) => return b,
+                Err((b, true)) => {
+                    non_concrete = Some(b);
+                    args.push(v);
+                }
+                Err((b, false)) => return b,
             }
+        }
+        if let Some(b) = non_concrete {
+            return b;
         }
         let name = func.name.clone();
         let mut call = Call {
@@ -144,20 +156,24 @@ impl Engine {
         i: usize,
         v: &Value,
         arg: Option<(ExprId, EnvId)>,
-    ) -> Result<Value, Value> {
+        call_pos: Option<Pos>,
+    ) -> Result<Value, (Value, bool)> {
         let c = self.concrete(v);
         if let Value::Bottom(_) = c {
-            return Err(c);
+            return Err((c, false));
         }
         let k = self.kind_of(&c);
         if let Value::Vertex(w) = c
             && self.store.v(self.store.deref(w)).is_disjunction
         {
             let s = self.fmt_value(&c);
-            return Err(Value::bottom(Bottom::incomplete(format!(
-                "unresolved disjunction {s} (type {})",
-                k.name()
-            ))));
+            return Err((
+                Value::bottom(Bottom::incomplete(format!(
+                    "unresolved disjunction {s} (type {})",
+                    k.name()
+                ))),
+                false,
+            ));
         }
         // A string is accepted where bytes are (Go declares those `bytes | string`).
         let pk = match func.params[i] {
@@ -167,16 +183,19 @@ impl Engine {
         if !k.overlaps(pk) {
             let s = self.fmt_value(&c);
             let at = self.arg_pos(&c, arg);
-            return Err(Value::bottom(
-                Bottom::eval(format!(
-                    "cannot use {s} (type {}) as {} in argument {} to {}",
-                    k.name(),
-                    func.params[i].name(),
-                    i + 1,
-                    func.name
-                ))
-                .at_all(&at)
-                .primary(),
+            return Err((
+                Value::bottom(
+                    Bottom::eval(format!(
+                        "cannot use {s} (type {}) as {} in argument {} to {}",
+                        k.name(),
+                        func.params[i].name(),
+                        i + 1,
+                        func.name
+                    ))
+                    .at_all(&at)
+                    .primary(),
+                ),
+                false,
             ));
         }
         if !func.value_args && !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
@@ -186,13 +205,23 @@ impl Engine {
             } else {
                 format!("value {}", (k & pk).name())
             };
-            return Err(Value::bottom(
-                Bottom::incomplete(format!(
-                    "error in call to {}: non-concrete {what}",
-                    func.name
-                ))
-                .primary(),
+            // Go's `Value.checkKind` error (a typed parameter) is at the argument value
+            // (`mkErr`), wrapped by `finishCall` at the call. An argument to a parameter of
+            // choices was unified with them in a new vertex first (`applyParamTypes`), which
+            // has no position.
+            let choices = i + 1 == func.params.len() && !func.choices.is_empty();
+            let mut b = Bottom::incomplete(format!(
+                "error in call to {}: non-concrete {what}",
+                func.name
             ));
+            if let Some(p) = call_pos.filter(|_| pk != Kind::TOP) {
+                b = b.at(p);
+                if !choices {
+                    let at = self.arg_pos(&c, arg);
+                    b = b.at_all(&at);
+                }
+            }
+            return Err((Value::bottom(b.primary()), true));
         }
         if i + 1 == func.params.len()
             && !func.choices.is_empty()
@@ -207,15 +236,18 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join(" | ");
             let at = self.arg_pos(&c, arg);
-            return Err(Value::bottom(
-                Bottom::eval(format!(
-                    "cannot use {} as {default}{alts} in argument {} to {}",
-                    self.fmt_value(&c),
-                    i + 1,
-                    func.name
-                ))
-                .at_all(&at)
-                .primary(),
+            return Err((
+                Value::bottom(
+                    Bottom::eval(format!(
+                        "cannot use {} as {default}{alts} in argument {} to {}",
+                        self.fmt_value(&c),
+                        i + 1,
+                        func.name
+                    ))
+                    .at_all(&at)
+                    .primary(),
+                ),
+                false,
             ));
         }
         Ok(c)
@@ -250,7 +282,7 @@ impl Engine {
             Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, true, &[], EnvId(0)) {
+        match self.call_func_as(vd.func, args, true, &[], EnvId(0), None) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",
