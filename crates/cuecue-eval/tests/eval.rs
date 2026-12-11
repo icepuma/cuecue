@@ -172,6 +172,14 @@ fn ellipsis_opens_enclosing_definition() {
 }
 
 #[test]
+fn let_bound_to_self() {
+    ok(
+        "#t: {let S = self\nfoo: 1, k: foo: S.foo}\ny: #t",
+        r#"{"y":{"foo":1,"k":{"foo":1}}}"#,
+    );
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");

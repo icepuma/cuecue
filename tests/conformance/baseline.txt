@@ -312,6 +312,7 @@ cue/comprehensions/fields
 cue/comprehensions/for
 cue/comprehensions/iferror
 cue/comprehensions/incomplete
+cue/comprehensions/issue1732
 cue/comprehensions/issue2171
 cue/comprehensions/issue2481
 cue/comprehensions/issue287
@@ -375,17 +376,20 @@ cue/cycle/issue3393
 cue/cycle/issue3527
 cue/cycle/issue3570
 cue/cycle/issue3571
+cue/cycle/issue4161
 cue/cycle/issue4203
 cue/cycle/issue4210
 cue/cycle/issue4228
 cue/cycle/issue4231
 cue/cycle/issue4244
+cue/cycle/issue4253
 cue/cycle/issue429
 cue/cycle/issue4357
 cue/cycle/issue4366
 cue/cycle/issue4367b
 cue/cycle/issue4367c
 cue/cycle/issue4373
+cue/cycle/issue4377
 cue/cycle/issue4430
 cue/cycle/issue4475
 cue/cycle/issue4495
@@ -415,6 +419,7 @@ cue/definitions/exclude
 cue/definitions/explicitopen
 cue/definitions/explicitopen_cycle
 cue/definitions/fields
+cue/definitions/files
 cue/definitions/hidden
 cue/definitions/issue271
 cue/definitions/issue317
@@ -569,6 +574,7 @@ cue/export/029
 cue/export/030
 cue/export/031
 cue/export/032
+cue/export/issue2119
 cue/export/issue2244
 cue/fulleval/000_detect_conflicting_value
 cue/fulleval/001_conflicts_in_optional_fields_are_okay_

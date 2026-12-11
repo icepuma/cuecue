@@ -40,6 +40,8 @@ pub(crate) struct NodeCtx {
     pub(crate) pending: Vec<(Pending, Arc<Bottom>)>,
     pub(crate) comps: Vec<Pending>,
     pub(crate) disjunctions: Vec<Disj>,
+    /// Pre-v0.18 struct literals embedding a definition: (literal, first group index, env).
+    pub(crate) legacy: Vec<(crate::ir::StructId, usize, EnvId)>,
     /// Vertices already unified in, with the closedness context. The same vertex spread
     /// (`#Base...`) under a new context is unified again so its declarations land in that
     /// group too, but only a few times: recursive definitions nest new groups forever.
@@ -97,6 +99,7 @@ impl Engine {
             disjunctions: Vec::new(),
             seen: Vec::new(),
             aliases: Vec::new(),
+            legacy: Vec::new(),
             comp: 0,
             progress: 0,
             origin: None,
@@ -113,6 +116,9 @@ impl Engine {
             let pos = self.conjunct_positions(v);
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
             self.add_err(v, b.arc());
+        }
+        for (sid, from, env) in std::mem::take(&mut ctx.legacy) {
+            self.allow_own_fields(v, sid, from, env);
         }
         self.apply_patterns(v);
         self.apply_list_rest(v);

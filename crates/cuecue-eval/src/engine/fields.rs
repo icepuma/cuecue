@@ -3,7 +3,7 @@
 use crate::engine::Engine;
 use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::Bottom;
-use crate::ir::{ArcType, Decl, Pos, StructId};
+use crate::ir::{ArcType, Decl, Ir, Pos, StructId};
 use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, Pattern, Status, VertexId};
 use crate::value::Value;
@@ -161,15 +161,14 @@ impl Engine {
             }
         }
         if legacy {
-            self.allow_own_fields(v, sid, groups_before, env2);
+            // After the other conjuncts settled: embeddings may be deferred.
+            ctx.legacy.push((sid, groups_before, env2));
         }
     }
 
     /// Before v0.18, a struct embedding a definition stays open to its own fields: declare
     /// them in every group the embeddings brought in.
-    // ponytail: misses groups from embeddings deferred past this point; track per struct site
-    // if a case needs it.
-    fn allow_own_fields(&mut self, v: VertexId, sid: StructId, from: usize, env: EnvId) {
+    pub(crate) fn allow_own_fields(&mut self, v: VertexId, sid: StructId, from: usize, env: EnvId) {
         let groups: Vec<_> = self.store.v(v).allowed()[from..]
             .iter()
             .map(|a| a.group)
@@ -182,7 +181,24 @@ impl Engine {
                 }
             }
         }
-        let decls = self.prog.strukt(sid).decls.clone();
+        let mut decls = self.prog.strukt(sid).decls.clone();
+        // The files of a package form one struct: an embedding in one file allows the
+        // fields of the others.
+        if self.store.v(v).parent.is_none() {
+            let files: Vec<_> = (self.store.v(v).conjuncts.iter())
+                .filter_map(|c| match c.expr {
+                    ConjExpr::Expr(e) => Some(e),
+                    ConjExpr::Value(_) => None,
+                })
+                .collect();
+            for e in files {
+                if let Ir::Struct(s) = self.prog.ir(e)
+                    && *s != sid
+                {
+                    decls.extend(self.prog.strukt(*s).decls.iter().cloned());
+                }
+            }
+        }
         for g in groups {
             for d in &decls {
                 match d {

@@ -21,6 +21,15 @@ impl Engine {
             }
             Ir::LetRef { up, id, .. } => {
                 let env = self.env_up(env, up);
+                // A let bound to a reference denotes the referenced vertex itself
+                // (`let S = self`), not a copy that would contain the let again.
+                let x = self.prog.let_expr(id);
+                if matches!(
+                    self.prog.ir(x),
+                    Ir::SelfRef | Ir::FieldRef { .. } | Ir::ValueRef { .. } | Ir::Import(_)
+                ) {
+                    return self.resolve(x, env);
+                }
                 Ok(Some(self.let_vertex(env, id)))
             }
             Ir::ValueRef { up } => {
