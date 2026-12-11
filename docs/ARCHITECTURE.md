@@ -12,6 +12,7 @@ embeddable as a library so hosts like cuenv need no Go toolchain or FFI.
 | `cuecue-eval` | value model, compiler AST→IR, evaluator (unification, disjunction, defaults, closedness, comprehensions, cycles), builtin stdlib. Pure: no I/O. |
 | `cuecue-load` | file/module/package loading (`cue.mod`, imports, build tags) behind a filesystem trait. |
 | `cuecue` | public embedding API: load, lookup, decode, export JSON/YAML, errors with positions. |
+| `cuecue-cuengine` | drop-in replacement for cuenv's `cuengine` crate (same API, no Go). |
 | `cuecue-cli` | `cuecue eval/export/vet` binary, used for differential testing against `cue`. |
 
 ## Correctness strategy
@@ -43,4 +44,7 @@ cuenv today calls a Go fork of CUE (`rawkode/cue`, ≈v0.18) through cgo. To rep
   chains across packages must evaluate in about 1 s; stock v0.18 blows up. The evaluator shares
   structure by design, not as an afterthought.
 
-cuenv-specific behaviour (`_name` injection, `projects`, meta maps) stays in cuenv as a thin adapter.
+cuenv-specific behaviour (`_name` injection, `projects`, meta/reference maps, presence/export paths,
+instance sources, module dependency version, cross-dir `unify`, error envelope) lives in
+`crates/cuecue-cuengine`: a drop-in for cuenv's `cuengine` crate with the same public Rust API,
+built on `cuecue`. cuenv's bridge tests are its acceptance suite. The unused frozen-snapshot API is out of scope.
