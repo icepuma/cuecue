@@ -103,11 +103,13 @@ impl Runtime {
     }
 
     fn subsumes_pair(&mut self, a: VertexId, b: VertexId, s: &mut Sub) -> bool {
-        if let Some(d) = self.disjunction(b) {
-            return d.values.into_iter().all(|x| self.subsumes_at(a, x, s));
+        // The evaluated disjunctions, not the written ones: a disjunct of `a | *b` still
+        // carries that expression, but its value is one alternative.
+        if let Some(d) = self.disjuncts(b) {
+            return d.into_iter().all(|x| self.subsumes_at(a, x, s));
         }
-        if let Some(d) = self.disjunction(a) {
-            return d.values.into_iter().any(|x| self.subsumes_at(x, b, s));
+        if let Some(d) = self.disjuncts(a) {
+            return d.into_iter().any(|x| self.subsumes_at(x, b, s));
         }
         let (ka, kb) = (self.incomplete_kind(a), self.incomplete_kind(b));
         if kb == Kind::BOTTOM {
@@ -150,6 +152,17 @@ impl Runtime {
                 .all(|(x, y)| self.subsumes_at(x.value, y.value, s));
         }
         true
+    }
+
+    /// The alternatives of `v` if it evaluated to an unresolved disjunction.
+    fn disjuncts(&mut self, v: VertexId) -> Option<Vec<VertexId>> {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        if !x.is_disjunction {
+            return None;
+        }
+        let ds: Vec<_> = x.disjuncts().iter().map(|d| d.value.clone()).collect();
+        Some(ds.into_iter().map(|d| self.eng.value_vertex(d)).collect())
     }
 
     /// The value pattern constraints of `v` give a field `label` it does not declare (Go's

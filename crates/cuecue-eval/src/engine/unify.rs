@@ -125,8 +125,7 @@ impl Engine {
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         if ctx.cyclic && !ctx.noncyclic {
-            let pos = self.conjunct_positions(v);
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
         for (sid, from, env) in std::mem::take(&mut ctx.legacy) {
@@ -512,7 +511,7 @@ impl Engine {
             return;
         }
         if self.is_ancestor(w, ctx.v) && !self.inline_between(w, ctx.v) {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(ctx.v, b.arc());
             return;
         }
@@ -523,7 +522,7 @@ impl Engine {
         // else (no data below `tail: #list | *null`), only unrolls further.
         if cyclic && close.cyclic && (self.store.v(ctx.v).conjuncts.iter()).all(|c| c.close.cyclic)
         {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(ctx.v, b.arc());
             return;
         }

@@ -234,7 +234,15 @@ impl Engine {
         let d = depth + 1;
         match self.prog.ir(e) {
             Ir::Top => s.push('_'),
-            Ir::Bottom(_) => s.push_str("_|_"),
+            // Go's compact printer adds the error of the `adt.Bottom` the literal compiles to.
+            Ir::Bottom(msg) => {
+                s.push_str("_|_(");
+                s.push_str(
+                    msg.as_deref()
+                        .unwrap_or("explicit error (_|_ literal) in source"),
+                );
+                s.push(')');
+            }
             Ir::Null => s.push_str("null"),
             Ir::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
             Ir::Num(n) => s.push_str(&n.to_cue()),

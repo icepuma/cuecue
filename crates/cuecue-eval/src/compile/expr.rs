@@ -264,6 +264,7 @@ impl Compiler<'_> {
         let pos = self.pos(span);
         self.errors.push(CompileError {
             path: self.path.join("."),
+            prev: None,
             msg: format!(
                 "invalid operand {text} ('{}' requires concrete value)",
                 op.token()

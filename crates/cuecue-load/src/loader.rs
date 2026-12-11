@@ -6,7 +6,7 @@ use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use cuecue_syntax::literal::unquote;
-use cuecue_syntax::{Diagnostic, FileId, ParseOptions, SourceMap, parse_file_with};
+use cuecue_syntax::{Diagnostic, SourceMap};
 
 use crate::cache::ParseCache;
 use crate::config::LoadConfig;
@@ -18,6 +18,10 @@ use crate::modfile::{Module, parse_module};
 use crate::package::{Built, Loc, Mode, Request};
 use crate::path::{ImportPath, base, join, parent, rel, resolve, within};
 use crate::resolver::{ModuleResolver, ResolvedPackage};
+
+/// A package directory to load: its base (module root or `cue.mod/{gen,usr,pkg}`), then the
+/// directory itself.
+type PkgDir = (String, String);
 
 /// Why a directory was not visited by a `./...` pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -338,26 +342,7 @@ impl<'a> Loader<'a> {
         if let Some(f) = self.cache.get(&path, &src, version.as_deref()) {
             return f;
         }
-        let mut opts = ParseOptions::default();
-        if let Some(v) = &version {
-            opts = opts.with_version(v.clone());
-        }
-        let parsed = parse_file_with(&src, FileId(0), &opts);
-        let ast = &parsed.ast;
-        let package = ast.file.package.map(|id| ast.name(id.name).to_owned());
-        let imports = ast[ast.file.imports]
-            .iter()
-            .filter_map(|s| unquote(s.path.text(&src)).ok()?.into_string().ok())
-            .collect();
-        let f = Arc::new(File {
-            path,
-            src,
-            parsed: Arc::new(parsed),
-            package,
-            imports,
-            injections: Vec::new(),
-            language_version: version,
-        });
+        let f = Arc::new(File::parse(path, src, version));
         self.cache.insert(&f);
         f
     }
@@ -394,6 +379,7 @@ impl<'a> Loader<'a> {
             imports: Vec::new(),
             embeds: Vec::new(),
             data: Vec::new(),
+            id: String::new(),
             fingerprint: 0,
         }
     }
@@ -445,12 +431,24 @@ impl<'a> Loader<'a> {
             ));
         };
         let not_found = |why: String| LoadError::new(format!("cannot find package {unq:?}: {why}"));
+        // `importFromModules` validates the path before any lookup.
+        #[cfg(feature = "registry")]
+        cuecue_registry::check_import_path(path).map_err(|e| not_found(e.to_string()))?;
         let has_cue = |fs: &dyn FileSystem, d: &str| {
             fs.read_dir(d)
                 .is_ok_and(|es| es.iter().any(|e| !e.is_dir && e.name.ends_with(".cue")))
         };
         // Candidate locations: cue.mod/{gen,usr,pkg}, the main module, dependencies.
-        let mut found: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        // Each candidate: the module as Go's `AmbiguousImportError` names it, the package
+        // directory relative to the module root, and the directories to load.
+        let mut found: Vec<(String, String, Vec<PkgDir>)> = Vec::new();
+        let shown = |root: &str, dir: &str| -> String {
+            match dir.strip_prefix(root).map(|d| d.trim_start_matches('/')) {
+                Some("") => ".".into(),
+                Some(d) => d.into(),
+                None => dir.into(),
+            }
+        };
         let local: Vec<String> = ["gen", "usr", "pkg"]
             .iter()
             .map(|s| join(&join(&join(root, "cue.mod"), s), &ip.path))
@@ -464,7 +462,7 @@ impl<'a> Loader<'a> {
                     (b.clone(), join(&b, &ip.path))
                 })
                 .collect();
-            found.push(("local".into(), dirs));
+            found.push(("local".into(), shown(root, &local[0]), dirs));
         }
         let mpath = module.path_unversioned();
         let major = module.path.split_once('@').map(|(_, v)| v);
@@ -486,25 +484,33 @@ impl<'a> Loader<'a> {
                 nested
             };
             if !nested && has_cue(&self.fs, &dir) {
-                found.push((module.path.clone(), vec![(root.clone(), dir)]));
+                found.push((
+                    module.path.clone(),
+                    shown(root, &dir),
+                    vec![(root.clone(), dir)],
+                ));
             }
         }
         let mut external: Option<ResolvedPackage> = None;
         if let Some(r) = self.resolver
             && let Some(p) = r.resolve(path).map_err(&not_found)?
         {
-            found.push((p.module.clone(), Vec::new()));
+            // `path@vX.Y.Z` reads as `path@vX vX.Y.Z`.
+            let named = match p.module.rsplit_once('@') {
+                Some((base, v)) => format!("{base}@{} {v}", v.split('.').next().unwrap_or(v)),
+                None => p.module.clone(),
+            };
+            found.push((named, shown(&p.module_root, &p.dir), Vec::new()));
             external = Some(p);
         }
         if found.len() > 1 {
             let mut s = format!("ambiguous import: found package {unq} in multiple locations:");
-            for (m, dirs) in found.iter().rev() {
-                let d = dirs.first().map_or(String::new(), |d| d.1.clone());
+            for (m, d, _) in found.iter().rev() {
                 let _ = write!(s, "\n\t{m} ({d})");
             }
             return Err(not_found(s));
         }
-        let Some((_, dirs)) = found.pop() else {
+        let Some((_, _, dirs)) = found.pop() else {
             return Err(not_found(format!(
                 "cannot find module providing package {unq}"
             )));
@@ -575,6 +581,7 @@ impl<'a> Loader<'a> {
 
     pub(crate) fn finish(&self, inst: &mut Instance) -> Result<(), LoadError> {
         let loc = self.main_loc();
+        inst.id = self.id(inst);
         let r = self.finish_with(&loc, inst);
         // `cue` prefixes errors of directory instances with their import path.
         r.map_err(|mut e| {
@@ -587,6 +594,31 @@ impl<'a> Loader<'a> {
             }
             e
         })
+    }
+
+    /// Go's `build.Instance.ID()`: the canonical import path, else the import path, else
+    /// `_` without a package, else `module:package`.
+    fn id(&self, inst: &Instance) -> String {
+        if !inst.import_path.is_empty() {
+            let Some(mut s) = self.canonical(inst) else {
+                return inst.import_path.clone();
+            };
+            // The package found, written when it differs from the qualifier the path implies
+            // (`ImportPath.Canonical`).
+            if !inst.import_path.contains(':') && inst.package != "_" {
+                let path = s.rsplit_once('@').map_or(s.as_str(), |(p, _)| p);
+                if implied_qualifier(path) != inst.package {
+                    s.push(':');
+                    s.push_str(&inst.package);
+                }
+            }
+            return s;
+        }
+        if inst.package == "_" {
+            return "_".into();
+        }
+        let m = inst.module.as_ref().map_or("", |m| m.path.as_str());
+        format!("{m}:{}", inst.package)
     }
 
     /// `mod.com/x@v0` for an instance in directory `x` of module `mod.com`.
@@ -802,6 +834,23 @@ fn find_root(fs: &dyn FileSystem, dir: &str) -> Option<String> {
         d = up;
     }
     None
+}
+
+/// Go's `ast.impliedQualifier`: the last element of `path` if it is a valid identifier other
+/// than `_` and not a definition name, else `""`.
+fn implied_qualifier(path: &str) -> &str {
+    let q = path.rsplit('/').next().unwrap_or(path);
+    let letter = |c: char| c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic());
+    let digit = |c: char| c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric());
+    let rest = q.strip_prefix('_').unwrap_or(q);
+    let valid = !q.is_empty()
+        && !q.starts_with('#')
+        && q != "_"
+        && (q.starts_with('_') || !rest.chars().next().is_some_and(digit))
+        && rest
+            .chars()
+            .all(|c| letter(c) || digit(c) || c == '_' || c == '$');
+    if valid { q } else { "" }
 }
 
 #[cfg(test)]

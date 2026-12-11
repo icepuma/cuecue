@@ -10,6 +10,10 @@ use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, Disjunct, EnvId, Status, VertexId};
 use crate::value::Value;
 
+/// The error of a vertex read while it is evaluated and has no value yet; a reference
+/// reports it as a cycle with the field it names.
+const IN_PROGRESS: &str = "cycle in evaluation";
+
 impl Engine {
     /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
     /// vertices; errors as [`Value::Bottom`].
@@ -69,7 +73,19 @@ impl Engine {
             | Ir::ValueRef { .. }
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
-                Ok(Some(w)) => self.value_of(w),
+                Ok(Some(w)) => match self.value_of(w) {
+                    // Go's `lookup`: a field still being evaluated, without a value yet,
+                    // is a cycle with the field referred to.
+                    Value::Bottom(b)
+                        if b.code == crate::error::ErrCode::Cycle && b.msg == IN_PROGRESS =>
+                    {
+                        Value::bottom(Bottom::new(
+                            crate::error::ErrCode::Cycle,
+                            format!("cycle with field: {}", self.fmt_expr(e)),
+                        ))
+                    }
+                    v => v,
+                },
                 Ok(None) => Value::Top,
                 Err(b) => Value::Bottom(b),
             },
@@ -206,10 +222,7 @@ impl Engine {
             {
                 return Value::Vertex(w);
             }
-            return Value::bottom(Bottom::new(
-                crate::error::ErrCode::Cycle,
-                "cycle in evaluation",
-            ));
+            return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
         }
         if let Some(e) = &x.err {
             return Value::Bottom(e.clone());

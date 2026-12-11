@@ -57,6 +57,11 @@ pub struct Context {
     dir: String,
     /// The filesystem root on disk, for decode errors that name a file without a position.
     os_root: Option<String>,
+    /// Converts data files read as schemas ([`Context::set_interpreter`]).
+    pub(crate) interpreter: Option<crate::interpret::Interpreter>,
+    /// Generated CUE files by (path, text): the source they were converted from and the
+    /// map of their offsets into it.
+    remaps: HashMap<(String, String), crate::interpret::Converted>,
 }
 
 impl std::fmt::Debug for Context {
@@ -91,6 +96,8 @@ impl Context {
             anon: 0,
             dir: String::new(),
             os_root: None,
+            interpreter: None,
+            remaps: HashMap::new(),
         }
     }
 
@@ -116,7 +123,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    fn display(&self, path: &str) -> String {
+    pub(crate) fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -496,6 +503,13 @@ impl Context {
         self.disjunction(v).is_none()
     }
 
+    /// Records that CUE `text` of the instance file at `path` was generated from `src`, with
+    /// `map` pairing its offsets with `src`'s, so positions in it point into `src`.
+    pub(crate) fn remap_file(&mut self, path: &str, text: &str, src: &str, map: Vec<(u32, u32)>) {
+        self.remaps
+            .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
+    }
+
     /// Registers a source file for positions; returns its index.
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
         self.files.push(SrcFile {
@@ -654,7 +668,14 @@ impl Context {
                 .iter()
                 .map(|e| Diagnostic {
                     path: e.path.clone(),
-                    msg: e.msg.clone(),
+                    msg: match e.prev {
+                        Some(p) => format!(
+                            "{}\n\tprevious declaration at {}",
+                            e.msg,
+                            self.positions(&[p]).concat()
+                        ),
+                        None => e.msg.clone(),
+                    },
                     positions: self.positions(&[e.pos]),
                     incomplete: false,
                     primary: true,
@@ -848,7 +869,11 @@ impl Context {
             primary: b.primary,
         });
         for c in &b.children {
-            self.push_bottom(out, path, c);
+            // A listed error keeps the path of the field it occurred in.
+            match &c.path {
+                Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),
+                None => self.push_bottom(out, path, c),
+            }
         }
     }
 
@@ -942,6 +967,9 @@ impl Context {
                         Some(&p) => p,
                         None => self.compile_instance(dep, Some(&k))?,
                     }
+                } else if !imp.contains('.') {
+                    // An undefined builtin package, which compiling reports.
+                    continue;
                 } else {
                     return Err(Error::msg(format!("cannot find package \"{imp}\"")));
                 };
@@ -950,10 +978,15 @@ impl Context {
         }
         let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
         for f in &inst.files {
+            // Positions in converted schemas point into their source.
+            let (src, remap) = match self.remaps.get(&(f.path.clone(), f.src.clone())) {
+                Some((src, map)) => (src.as_str(), map.clone()),
+                None => (f.src.as_str(), Vec::new()),
+            };
             self.files.push(SrcFile {
                 display: self.display(&f.path),
-                map: SourceMap::new(&f.src),
-                remap: Vec::new(),
+                map: SourceMap::new(src),
+                remap,
             });
         }
         let srcs: Vec<SourceFile<'_>> = inst
@@ -1210,13 +1243,13 @@ mod tests {
 
     #[test]
     fn error_positions() {
-        // Sorted by file and offset, unless the error has a primary position.
+        // The primary position first (here the interpolation), then the others sorted.
         let e = export_err("a: int\nb: \"x\\(a)\"\n");
         let (msg, pos) = &e[1];
         assert!(msg.contains("invalid interpolation"), "{msg}");
         assert_eq!(pos.len(), 2);
         assert!(
-            pos[0].ends_with("1:4") && pos[1].ends_with("2:4"),
+            pos[0].ends_with("2:4") && pos[1].ends_with("1:4"),
             "{pos:?}"
         );
         // A selector error: the selector first, then the selected struct.

@@ -2,6 +2,7 @@
 cmd/cmd_embed.1
 cmd/cmd_embed.1 yaml
 cmd/cmd_filetypes.1
+cmd/cmd_filetypes.1 msg
 cmd/cmd_filetypes.2
 cmd/cmd_filetypes.2 msg
 cmd/cmd_filetypes.3
@@ -159,7 +160,9 @@ cmd/eval_hiddenfail.1 msg
 cmd/eval_import.1
 cmd/eval_import.1 yaml
 cmd/eval_import_bad.1
+cmd/eval_import_bad.1 msg
 cmd/eval_import_bad.2
+cmd/eval_import_bad.2 msg
 cmd/eval_import_unused.1
 cmd/eval_import_unused.1 msg
 cmd/eval_import_unused.2
@@ -642,6 +645,7 @@ cue/benchmarks/decimal yaml
 cue/benchmarks/deduparc
 cue/benchmarks/deduparc yaml
 cue/benchmarks/dedupelem
+cue/benchmarks/dedupelem msg
 cue/benchmarks/disjunctelim
 cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
@@ -651,6 +655,7 @@ cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
 cue/benchmarks/issue2176
 cue/benchmarks/issue3307
+cue/benchmarks/issue3307 msg
 cue/benchmarks/issue3334
 cue/benchmarks/issue3334 yaml
 cue/benchmarks/issue3514
@@ -677,6 +682,7 @@ cue/benchmarks/typocheck yaml
 cue/builtins/056_issue314
 cue/builtins/056_issue314 yaml
 cue/builtins/all
+cue/builtins/all msg
 cue/builtins/and
 cue/builtins/args
 cue/builtins/args yaml
@@ -734,6 +740,7 @@ cue/compile/postfixexpr
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
 cue/compile/scope
+cue/compile/scope msg
 cue/comprehensions/015_list_comprehension
 cue/comprehensions/015_list_comprehension yaml
 cue/comprehensions/045_comprehension_and_skipped_field
@@ -746,11 +753,14 @@ cue/comprehensions/else
 cue/comprehensions/else_compile_errors
 cue/comprehensions/else_compile_errors msg
 cue/comprehensions/else_on_error
+cue/comprehensions/else_on_error msg
 cue/comprehensions/errors
 cue/comprehensions/fields
 cue/comprehensions/for
+cue/comprehensions/for msg
 cue/comprehensions/iferror
 cue/comprehensions/incomplete
+cue/comprehensions/incomplete msg
 cue/comprehensions/issue1732
 cue/comprehensions/issue1732 yaml
 cue/comprehensions/issue2171
@@ -845,6 +855,7 @@ cue/cycle/inline_non_recursive
 cue/cycle/issue1446
 cue/cycle/issue1446 msg
 cue/cycle/issue1960
+cue/cycle/issue1960 msg
 cue/cycle/issue241
 cue/cycle/issue242
 cue/cycle/issue242 yaml
@@ -852,6 +863,7 @@ cue/cycle/issue2526
 cue/cycle/issue2627
 cue/cycle/issue2766
 cue/cycle/issue306
+cue/cycle/issue306 msg
 cue/cycle/issue3118
 cue/cycle/issue3364
 cue/cycle/issue3393
@@ -1046,7 +1058,9 @@ cue/disjunctions/issue4453
 cue/disjunctions/issue4453 msg
 cue/disjunctions/nested
 cue/disjunctions/operands
+cue/disjunctions/operands msg
 cue/disjunctions/propagate_err
+cue/disjunctions/propagate_err msg
 cue/disjunctions/resolve
 cue/disjunctions/specdeviation
 cue/eval/basictypes
@@ -1055,6 +1069,7 @@ cue/eval/bounds
 cue/eval/bulk
 cue/eval/bulk msg
 cue/eval/closed_disjunction
+cue/eval/closed_disjunction msg
 cue/eval/closedness
 cue/eval/closedness_old
 cue/eval/comprehensions
@@ -1350,6 +1365,7 @@ cue/lists/019_list_types
 cue/lists/020_list_compilefail
 cue/lists/020_list_compilefail msg
 cue/lists/021_list_equality
+cue/lists/021_list_equality msg
 cue/lists/bottomellipsis
 cue/lists/closelist
 cue/lists/closeslice
@@ -1423,7 +1439,9 @@ cue/resolve/025_definitions msg
 cue/resolve/027_new-style_definitions
 cue/resolve/027_new-style_definitions yaml
 cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template
+cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template msg
 cue/resolve/030_definitions_with_disjunctions
+cue/resolve/030_definitions_with_disjunctions msg
 cue/resolve/031_definitions_with_disjunctions_recurisive
 cue/resolve/031_definitions_with_disjunctions_recurisive yaml
 cue/resolve/033_top-level_definition_with_struct_and_disjunction
@@ -1432,6 +1450,7 @@ cue/resolve/034_closing_structs
 cue/resolve/035_excluded_embedding_from_closing
 cue/resolve/035_excluded_embedding_from_closing msg
 cue/resolve/038_incomplete_comprehensions
+cue/resolve/038_incomplete_comprehensions msg
 cue/resolve/039_reference_to_root
 cue/resolve/039_reference_to_root msg
 cue/resolve/040_references_from_template_to_concrete

@@ -269,6 +269,9 @@ pub(crate) struct Loaded {
     pub heads: Vec<String>,
     /// Per value: the `-l` labels it is placed under ([`cuecue::Selected::placement`]).
     pub places: Vec<Vec<String>>,
+    /// Per value: its instance's ID (Go's `build.Instance.ID()`) when there are several
+    /// instances, else empty; `cue eval` heads its errors with it.
+    pub ids: Vec<String>,
 }
 
 /// The comments before the package clauses of `inst`'s files and the clause itself, as
@@ -489,9 +492,11 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
-    let loader = Loader::with_config(&fs, cfg);
+    let deps = crate::deps::Deps::new(env.root.join(&env.cwd));
+    let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     let mut ctx = cuecue::Context::new();
+    ctx.set_interpreter(cuecue_schema::interpreter());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let built = ctx.build_instances(insts, &opts.build)?;
     let mut l = Loaded {
@@ -499,9 +504,16 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         values: Vec::new(),
         heads: Vec::new(),
         places: Vec::new(),
+        ids: Vec::new(),
     };
+    let several = built.instances.len() > 1;
     for s in built.values {
         l.places.push(s.placement);
+        l.ids.push(if several {
+            built.instances[s.instance].id.clone()
+        } else {
+            String::new()
+        });
         // `-e` values have no package head.
         l.heads.push(if opts.build.exprs.is_empty() {
             head(&built.instances[s.instance])

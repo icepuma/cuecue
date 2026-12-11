@@ -8,7 +8,7 @@ use crate::error::Bottom;
 use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
 use crate::kind::Kind;
 use crate::label::Label;
-use crate::store::EnvId;
+use crate::store::{EnvId, VertexId};
 use crate::value::Value;
 
 impl Engine {
@@ -73,20 +73,33 @@ impl Engine {
         if let Value::Bottom(_) = b {
             return b;
         }
-        if matches!(op, BinOp::Eq | BinOp::Ne) {
-            // Equality is defined on all concrete values.
-            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
-                if !self.is_concrete_deep(v) && !matches!(v, Value::Null) {
-                    return self.incomplete_operand(op, v, e, at.1, at.2);
-                }
-            }
-            let eq = self.values_equal(&a, &b);
-            return Value::Bool(eq == (op == BinOp::Eq));
-        }
+        // Go's `OpContext.concrete`: an operand that is not concrete (a struct or list is).
         for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
-            if !v.is_concrete_scalar() && !self.is_concrete_deep(v) {
+            if !v.is_concrete_scalar() && self.composite(v).is_none() {
                 return self.incomplete_operand(op, v, e, at.1, at.2);
             }
+        }
+        // Go's `BinOp`: a struct or list operand must be concrete throughout.
+        for (v, side) in [(&a, "left"), (&b, "right")] {
+            if let Some(w) = self.composite(v)
+                && let Some(err) = self.validate_operand(w)
+            {
+                let k = self.kind_of(v).name();
+                let mut b = (*err).clone();
+                b.msg = format!(
+                    "invalid {side}-hand value to '{}' (type {k}): {}",
+                    op.token(),
+                    b.msg
+                );
+                b.pos = Vec::new();
+                b.path = None;
+                b.children = Vec::new();
+                return Value::bottom(b.at(at.2).primary());
+            }
+        }
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let eq = self.values_equal(&a, &b);
+            return Value::Bool(eq == (op == BinOp::Eq));
         }
         let r = match (op, &a, &b) {
             (BinOp::Add, Value::Num(x), Value::Num(y)) => return num(x.add(y)),
@@ -166,28 +179,61 @@ impl Engine {
         if let Some(v) = r {
             v
         } else {
+            // Go's `NewErrf("invalid operands %s and %s to '%s' (type %s and %s)")`: at the
+            // operation, then where the operands come from.
             let (sa, sb) = (self.fmt_value(&a), self.fmt_value(&b));
             let (ka, kb) = (self.kind_of(&a), self.kind_of(&b));
-            let msg = if ka == kb
-                || matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
-                    && ka.overlaps(crate::kind::Kind::NUMBER)
-                    && kb.overlaps(crate::kind::Kind::NUMBER)
-            {
-                format!(
-                    "invalid operation {sa} {} {sb} (operator '{}' not defined on {})",
-                    op.token(),
-                    op.token(),
-                    ka.name()
-                )
-            } else {
-                format!(
-                    "invalid operation {sa} {} {sb} (mismatched types {} and {})",
-                    op.token(),
-                    ka.name(),
-                    kb.name()
-                )
-            };
-            Value::bottom(Bottom::eval(msg))
+            let msg = format!(
+                "invalid operands {sa} and {sb} to '{}' (type {} and {})",
+                op.token(),
+                ka.name(),
+                kb.name()
+            );
+            let mut err = Bottom::eval(msg).at(at.2).primary();
+            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
+                let ps = self.operand_positions(v, e, at.1);
+                err = err.at_all(&ps);
+            }
+            Value::bottom(err)
+        }
+    }
+
+    /// A struct or list operand (Go's concrete composite values).
+    fn composite(&self, v: &Value) -> Option<VertexId> {
+        let Value::Vertex(w) = v else { return None };
+        let w = self.store.deref(*w);
+        let x = self.store.v(w);
+        (x.is_struct || x.is_list).then_some(w)
+    }
+
+    /// Go's `validateValue(v, checkConcrete)` of a struct or list operand: the first error
+    /// or non-concrete field, as `path: message` relative to the operand.
+    fn validate_operand(&mut self, w: VertexId) -> Option<Arc<Bottom>> {
+        let errs = self.export(w).err()?;
+        let e = errs.into_iter().next()?;
+        let base = self.path_of(w);
+        let path = e.err.path.clone().unwrap_or(e.path);
+        let rel = path.strip_prefix(base.as_slice()).unwrap_or(&path);
+        let mut b = (*e.err).clone();
+        if !rel.is_empty() {
+            b.msg = format!("{}: {}", self.path_string(rel), b.msg);
+        }
+        Some(b.arc())
+    }
+
+    /// Go's `appendNodePositions` of an operand: those of the conjuncts of the vertex it is
+    /// or refers to, otherwise the operand expression's.
+    fn operand_positions(&mut self, v: &Value, e: ExprId, env: EnvId) -> Vec<Pos> {
+        let w = match v {
+            Value::Vertex(w) => Some(*w),
+            _ => self.resolve(e, env).ok().flatten(),
+        };
+        match w {
+            Some(w) => {
+                let w = self.store.deref(w);
+                self.conjunct_positions(w)
+            }
+            None => vec![self.prog.pos(e)],
         }
     }
 

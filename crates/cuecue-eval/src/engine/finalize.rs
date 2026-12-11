@@ -43,6 +43,19 @@ impl Engine {
         crate::engine::grow_stack(|| self.finalize_inner(v));
     }
 
+    /// Whether `v` is a disjunct or lies within one (Go's `nodeContext.isDisjunct`).
+    fn in_disjunct(&self, v: VertexId) -> bool {
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let x = self.store.v(c);
+            if x.is_disjunct {
+                return true;
+            }
+            cur = x.parent;
+        }
+        false
+    }
+
     fn finalize_inner(&mut self, v: VertexId) {
         self.expand(v);
         let v = self.store.deref(v);
@@ -64,6 +77,13 @@ impl Engine {
         for a in arcs {
             if self.store.v(a).arc_type == ArcType::Member {
                 self.finalize(a);
+                // Go's `failsDisjunct`: in a disjunct, a field that fails fails the disjunct,
+                // so the remaining fields need no evaluation.
+                let failed = (self.store.v(self.store.deref(a)).err.as_ref())
+                    .is_some_and(|e| !e.is_incomplete());
+                if failed && self.in_disjunct(v) {
+                    break;
+                }
             }
         }
         self.check_composite_validators(v);
