@@ -17,9 +17,16 @@ fn reject_unsupported(a: &EvalArgs) -> Result<()> {
             "unknown shorthand flag: 'n' in -n".to_owned()
         }));
     }
-    if EvalArgs::on(a.with_context) && a.path.is_empty() && !EvalArgs::on(a.list) {
+    // Go's `parsePlacementFlags`.
+    if a.path.is_empty() && !EvalArgs::on(a.list) && !EvalArgs::on(a.files) {
+        if EvalArgs::on(a.with_context) {
+            return Err(Fail::new(
+                "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
+            ));
+        }
+    } else if !a.schema.is_empty() {
         return Err(Fail::new(
-            "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
+            "cannot combine --schema flag with flag \"path\", \"list\", or \"files\"",
         ));
     }
     Ok(())
@@ -86,6 +93,14 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         }
         return sink.write(&sink.cue(&texts));
     }
+    if sink.format == Format::Textproto {
+        // Go's `textproto.Encoder` writes each value (already unified with any -d schema).
+        let mut out = String::new();
+        for (_, v) in l.values.clone() {
+            out.push_str(&l.ctx.textproto(v)?);
+        }
+        return sink.write(&out);
+    }
     if EvalArgs::on(a.list) && !has_data(&a.args) {
         let all = docs.into_iter().map(|(_, e)| e).collect();
         docs = vec![(String::new(), cuecue::Exported::List(all))];
@@ -108,7 +123,15 @@ fn has_data(args: &[String]) -> bool {
     args.iter().any(|a| {
         a.ends_with(':')
             || [
-                ".json", ".jsonl", ".ldjson", ".ndjson", ".yaml", ".yml", ".toml",
+                ".json",
+                ".jsonl",
+                ".ldjson",
+                ".ndjson",
+                ".yaml",
+                ".yml",
+                ".toml",
+                ".textproto",
+                ".textpb",
             ]
             .iter()
             .any(|e| a.ends_with(e))
