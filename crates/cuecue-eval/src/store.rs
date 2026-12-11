@@ -295,6 +295,10 @@ pub(crate) struct Vertex {
     pub forward: Option<VertexId>,
     /// `forward` is structure sharing (see `share.rs`).
     pub shared: bool,
+    /// Shared only through opened references (Go's `OpenedShared`).
+    pub opened_shared: bool,
+    /// Shared through a reference naming a definition (Go's `ClosedShared`).
+    pub closed_shared: bool,
     /// The vertex is an evaluated disjunction with several remaining disjuncts.
     pub is_disjunction: bool,
     /// List: the vertex had a list literal; `closed_len` is the length when no `...` was seen.
@@ -332,6 +336,8 @@ impl Vertex {
             err: None,
             forward: None,
             shared: false,
+            opened_shared: false,
+            closed_shared: false,
             is_disjunction: false,
             is_list: false,
             list_open: false,

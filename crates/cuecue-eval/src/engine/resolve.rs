@@ -302,6 +302,9 @@ impl Engine {
             Some(a) => {
                 let at = self.store.v(a).arc_type;
                 match at {
+                    // Go's `handleResolver`: a field sharing through an opened reference opens
+                    // what refers to it, so it stands for itself, not the vertex it shares.
+                    ArcType::Member if self.shares_opened(a) => Ok(a),
                     ArcType::Member => Ok(self.store.deref(a)),
                     ArcType::NotPresent if expanding => Err(self.not_yet(p, label, pos)),
                     _ => {
