@@ -57,6 +57,12 @@ const MAX_ALIAS_NODES: usize = 50_000;
 /// Syntax errors and values CUE cannot represent, located by line like `cue` reports them
 /// ([`Location::FileLine`], or [`Location::FileName`] where go-yaml gives no line).
 pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
+    decode_docs(src, file, false)
+}
+
+/// Decodes the documents of `src`; with `single`, a second document is an error, as in
+/// CUE's `yaml.Unmarshal`, which decodes the next one to find out.
+fn decode_docs(src: &str, file: FileId, single: bool) -> Result<Data<'_>, Error> {
     let src = crate::strip_bom(src);
     let mut c = Composer {
         p: Parser::new(src),
@@ -76,7 +82,30 @@ pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
         last_line: None,
     };
     let mut any = false;
-    while let Some(root) = c.document()? {
+    loop {
+        let root = match c.document() {
+            Ok(Some(root)) => root,
+            Ok(None) => break,
+            Err(mut e) if single && any => {
+                e.context = Some("expected a single YAML document");
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
+        if single && any {
+            // Go: `fmt.Errorf("%s: expected a single YAML document", n2.Pos())`, once the
+            // next document decoded.
+            let id = x.extract(&c.nodes, root).map_err(|mut e| {
+                e.context = Some("expected a single YAML document");
+                e
+            })?;
+            let sp = x.b.get(id).span;
+            let lc = crate::line_col(src, sp);
+            let mut e = Error::at(file, sp.start as usize, "expected a single YAML document");
+            e.span = Some(sp);
+            e.location = Location::LineCol(lc.line, lc.col);
+            return Err(e);
+        }
         any = true;
         x.add_head(&c.doc.head, c.nodes[root].line);
         let id = x.extract(&c.nodes, root)?;
@@ -97,17 +126,7 @@ pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
 ///
 /// As [`decode_stream`], and `expected a single YAML document` for streams.
 pub fn decode(src: &str, file: FileId) -> Result<Data<'_>, Error> {
-    let data = decode_stream(src, file)?;
-    if let Some(second) = data.documents().nth(1) {
-        let mut e = Error::at(
-            file,
-            second.span().start as usize,
-            "expected a single YAML document",
-        );
-        e.span = Some(second.span());
-        return Err(e);
-    }
-    Ok(data)
+    decode_docs(src, file, true)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +176,7 @@ fn line_error(file: FileId, line: usize, sp: Span, message: String) -> Error {
             Ok(l) if l > 0 => Location::FileLine(l),
             _ => Location::FileName,
         },
+        context: None,
     }
 }
 
@@ -749,5 +769,23 @@ impl<'a> Extractor<'a> {
             _ => return Err(self.err(n, format!("cannot unmarshal tag {}", go_quote(tag)))),
         };
         Ok((kind, false))
+    }
+}
+
+#[cfg(test)]
+mod single_document_tests {
+    use super::decode;
+    use cuecue_syntax::FileId;
+
+    /// Go's `yaml.Unmarshal`: the next document's position, or the error decoding it.
+    #[test]
+    fn trailing_input() {
+        let e = decode("1\n---\n2", FileId(0)).unwrap_err();
+        assert_eq!(e.cue_message(""), "3:1: expected a single YAML document");
+        let e = decode("1\n---\n}invalid yaml", FileId(0)).unwrap_err();
+        assert_eq!(
+            e.cue_message(""),
+            "expected a single YAML document: :2: did not find expected node content"
+        );
     }
 }

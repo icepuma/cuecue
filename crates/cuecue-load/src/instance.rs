@@ -217,6 +217,7 @@ fn decode_error(file: FileId, msg: &str) -> cuecue_encoding::Error {
         span: None,
         message: msg.to_owned(),
         location: cuecue_encoding::Location::Span,
+        context: None,
     }
 }
 
