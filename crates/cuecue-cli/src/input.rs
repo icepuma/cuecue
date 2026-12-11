@@ -429,7 +429,7 @@ pub(crate) fn instances(
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
+    let deps = crate::deps::Deps::new(&env.root, &env.root.join(&env.cwd)).map_err(Fail::new)?;
     let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     Ok((insts, context(env)))
