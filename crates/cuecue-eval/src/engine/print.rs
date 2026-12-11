@@ -478,6 +478,16 @@ impl Engine {
     }
 }
 
+/// A number as Go's compact printer writes it in messages (`numString`): apd's form
+/// (`1E+3`), with `.0` added to a float that has neither exponent nor point.
+fn num_string(n: &crate::num::Num) -> String {
+    let mut s = n.to_json();
+    if !n.is_int() && !s.contains(['e', 'E', '.']) {
+        s.push_str(".0");
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -533,14 +543,4 @@ mod tests {
             ]
         );
     }
-}
-
-/// A number as Go's compact printer writes it in messages (`numString`): apd's form
-/// (`1E+3`), with `.0` added to a float that has neither exponent nor point.
-fn num_string(n: &crate::num::Num) -> String {
-    let mut s = n.to_json();
-    if !n.is_int() && !s.contains(['e', 'E', '.']) {
-        s.push_str(".0");
-    }
-    s
 }
