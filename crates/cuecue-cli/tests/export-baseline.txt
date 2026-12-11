@@ -46,6 +46,7 @@ cmd/embed_allowEmptyGlob.1 yaml
 cmd/embed_allowEmptyGlob_err.1
 cmd/embed_allowEmptyGlob_err.1 msg
 cmd/embed_err.1
+cmd/embed_err.1 msg
 cmd/embed_err.2
 cmd/embed_err.2 msg
 cmd/embed_file_err.1
@@ -899,6 +900,7 @@ cue/cycle/issue306
 cue/cycle/issue306 msg
 cue/cycle/issue3118
 cue/cycle/issue3364
+cue/cycle/issue3364 msg
 cue/cycle/issue3393
 cue/cycle/issue3393 yaml
 cue/cycle/issue3527

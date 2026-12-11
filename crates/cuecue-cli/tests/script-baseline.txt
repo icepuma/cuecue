@@ -34,6 +34,7 @@ cmd_ref
 cmd_run
 cmd_run_list
 cmd_short
+cmd_tags_vars
 cmd_task_failed_path
 cmd_textproto
 cmd_textproto_required_optional
@@ -59,6 +60,7 @@ def_spread_roundtrip
 dotfile
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
+embed_err
 embed_file_err
 embed_missing_extern
 embed_mod
@@ -238,6 +240,7 @@ load_with_unnamed_pkg
 login_token
 login_unsupported
 merge_interaction
+mod_absolute_package
 modedit_initial
 modedit_nomajorversion
 modedit_nonstrict
@@ -334,6 +337,7 @@ registry_local_module_ignored
 registry_module_not_found
 registry_mux
 registry_mux_auth
+registry_nocache
 registry_nofallback
 registry_prefix
 registry_publish
