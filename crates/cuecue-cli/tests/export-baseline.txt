@@ -1487,6 +1487,7 @@ cue/interpolation/042_multiline_interpolation yaml
 cue/interpolation/incomplete
 cue/interpolation/incomplete msg
 cue/interpolation/issue2201
+cue/interpolation/issue2201 msg
 cue/interpolation/issue487
 cue/interpolation/issue487 yaml
 cue/interpolation/scalars
