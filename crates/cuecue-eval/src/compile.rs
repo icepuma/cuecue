@@ -116,6 +116,9 @@ pub(crate) struct Compiler<'a> {
     dyn_keys: FxMap<(u32, AstExpr), ExprId>,
     /// Host values to inject ([`Injection`]).
     pub(crate) injections: &'a [Injection<'a>],
+    /// Doc comments of the field-chain heads above the field being compiled (`// d` of
+    /// `// d\na: b: x`), which document the chain's leaf (Go's `ast.ResolveComments`).
+    chain_docs: Vec<Arc<str>>,
     file: u32,
     ast: &'a Ast,
     src: &'a str,
@@ -145,6 +148,7 @@ impl<'a> Compiler<'a> {
             used_imports: FxSet::default(),
             keys: Vec::new(),
             dyn_keys: FxMap::default(),
+            chain_docs: Vec::new(),
             injections: &[],
             file: 0,
             ast: empty,
@@ -571,7 +575,8 @@ mod tests {
         // `d`'s struct: `e` is first, the pattern follows a blank line; the file: `b`.
         assert!(secs.contains(&&[1][..]), "{secs:?}");
         assert_eq!(secs.iter().filter(|s| !s.is_empty()).count(), 2);
-        assert_eq!(prog.meta.values().filter(|m| m.section).count(), 1);
+        // `b` and the pattern constraint, which records its meta like a field.
+        assert_eq!(prog.meta.values().filter(|m| m.section).count(), 2);
 
         let src = "import _s \"strings\"\nimport \"list\"\na: _s.ToUpper(\"x\")\nb: list.Sum\n";
         let p = parse_file(src, FileId(0));

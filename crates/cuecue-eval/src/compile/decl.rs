@@ -63,13 +63,19 @@ impl Compiler<'_> {
             {
                 lets.push((u32::try_from(out.len()).unwrap_or(u32::MAX), *l));
             }
+            let docs = match ad {
+                AstDecl::Field(f) => self.field_docs(id, f),
+                _ => None,
+            };
             if let Some(d) = self.decl(ad) {
                 if let (
                     AstDecl::Field(f),
-                    Decl::Field { value, .. } | Decl::Dynamic { value, .. },
+                    Decl::Field { value, .. }
+                    | Decl::Dynamic { value, .. }
+                    | Decl::Pattern { value, .. },
                 ) = (ad, &d)
                 {
-                    self.record_meta(id, f, *value, section);
+                    self.record_meta(f, *value, docs, section);
                 }
                 if section {
                     sections.push(u32::try_from(out.len()).unwrap_or(u32::MAX));
@@ -92,10 +98,6 @@ impl Compiler<'_> {
         }
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
-        }
-        // The parser's shorthand `a: b: x` spans from the inner label, not a `{`.
-        if !is_file && self.src.as_bytes().get(span.start as usize) != Some(&b'{') {
-            self.prog.braceless.insert(id);
         }
         self.add(Ir::Struct(id), pos)
     }
@@ -149,9 +151,42 @@ impl Compiler<'_> {
         (!docs.is_empty()).then(|| Arc::from(docs.join("\n")))
     }
 
-    /// Records the doc comment and attributes of field `f` (declaration `id`).
-    fn record_meta(&mut self, id: DeclId, f: &Field, value: ExprId, section: bool) {
-        let doc = self.ast.doc_comment(id).map(|g| self.comment_text(g));
+    /// The doc comment of field `f` (declaration `id`), with those of the field-chain heads
+    /// above it if it ends a chain (Go's `ast.DocComments`); `None` for a chain head, whose
+    /// comment goes to the leaf.
+    fn field_docs(&mut self, id: DeclId, f: &Field) -> Option<Arc<str>> {
+        let own = self.ast.doc_comment(id).map(|g| self.comment_text(g));
+        if !self.is_chain_leaf(f) {
+            self.chain_docs.extend(own);
+            return None;
+        }
+        let mut docs = std::mem::take(&mut self.chain_docs);
+        docs.extend(own);
+        (!docs.is_empty()).then(|| Arc::from(docs.join("\n")))
+    }
+
+    /// Go's `isFieldChainLeaf`: `f` does not continue a chain `a: b: x`, whose value is a
+    /// struct literal without braces holding one field with a name label.
+    fn is_chain_leaf(&self, f: &Field) -> bool {
+        let e = &self.ast[f.value];
+        let ExprKind::Struct { decls, .. } = e.kind else {
+            return true;
+        };
+        if self.src.as_bytes().get(e.span.start as usize) == Some(&b'{') {
+            return true;
+        }
+        match self.ast[decls] {
+            [AstDecl::Field(child)] => match child.label {
+                AstLabel::Ident(_) => false,
+                AstLabel::String(s) => !matches!(self.ast[s].kind, ExprKind::String),
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    /// Records the doc comment and attributes of field `f`.
+    fn record_meta(&mut self, f: &Field, value: ExprId, doc: Option<Arc<str>>, section: bool) {
         let attrs: Vec<_> = self.ast[f.attrs]
             .iter()
             .map(|a| (Arc::from(a.name(self.src)), Arc::from(a.body(self.src))))
