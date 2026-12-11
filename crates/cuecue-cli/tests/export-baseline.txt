@@ -141,11 +141,13 @@ cmd/eval_e_hidden.3
 cmd/eval_e_hidden.3 yaml
 cmd/eval_errs.1
 cmd/eval_expr.1
+cmd/eval_expr.1 msg
 cmd/eval_flags.1
 cmd/eval_flags.1 msg
 cmd/eval_flags.2
 cmd/eval_flags.2 msg
 cmd/eval_flags.3
+cmd/eval_flags.3 msg
 cmd/eval_hidden.1
 cmd/eval_hidden.1 yaml
 cmd/eval_hidden.2
@@ -171,6 +173,7 @@ cmd/eval_incomplete.2
 cmd/eval_incomplete.3
 cmd/eval_incomplete.4
 cmd/eval_issue2944.1
+cmd/eval_issue2944.1 msg
 cmd/eval_issue4176.1
 cmd/eval_issue4176.1 yaml
 cmd/eval_issue4176.2
@@ -212,6 +215,7 @@ cmd/export_compact.1 yaml
 cmd/export_defaulterr.1
 cmd/export_defaulterr.1 msg
 cmd/export_err.1
+cmd/export_err.1 msg
 cmd/export_escape.1
 cmd/export_escape.1 yaml
 cmd/export_incomplete.1
@@ -357,6 +361,7 @@ cmd/issue3144.1 yaml
 cmd/issue3147.1
 cmd/issue3147.1 yaml
 cmd/issue315.1
+cmd/issue315.1 msg
 cmd/issue322.1
 cmd/issue322.1 msg
 cmd/issue3228.1
@@ -379,6 +384,7 @@ cmd/issue3250.2 yaml
 cmd/issue3281.1
 cmd/issue3281.1 msg
 cmd/issue3282.1
+cmd/issue3282.1 msg
 cmd/issue3640.1
 cmd/issue3640.1 yaml
 cmd/issue3640.2
@@ -394,6 +400,7 @@ cmd/issue4201.1 yaml
 cmd/issue425.1
 cmd/issue425.1 yaml
 cmd/issue4477.1
+cmd/issue4477.1 msg
 cmd/issue473.1
 cmd/issue473.1 yaml
 cmd/issue749.1
@@ -497,6 +504,7 @@ cmd/sortfields.1 yaml
 cmd/stdin_read_once.1
 cmd/stdin_read_once.1 yaml
 cmd/unknown_filetype_attrval.1
+cmd/unknown_filetype_attrval.1 msg
 cmd/vet.1
 cmd/vet_altdata.1
 cmd/vet_altdata.1 yaml
@@ -512,7 +520,9 @@ cmd/vet_disjunction.1 yaml
 cmd/vet_disjunction.2
 cmd/vet_disjunction.2 yaml
 cmd/vet_disjunction.3
+cmd/vet_disjunction.3 msg
 cmd/vet_disjunction.4
+cmd/vet_disjunction.4 msg
 cmd/vet_disjunction.5
 cmd/vet_disjunction.5 yaml
 cmd/vet_disjunction.6
@@ -1185,6 +1195,7 @@ cue/export/023
 cue/export/023 yaml
 cue/export/024
 cue/export/025
+cue/export/025 msg
 cue/export/026
 cue/export/026 yaml
 cue/export/027
@@ -1307,9 +1318,11 @@ cue/inlinetest/struct_eq yaml
 cue/inlinetest/structural
 cue/inlinetest/validators
 cue/interpolation/041_interpolation
+cue/interpolation/041_interpolation msg
 cue/interpolation/042_multiline_interpolation
 cue/interpolation/042_multiline_interpolation yaml
 cue/interpolation/incomplete
+cue/interpolation/incomplete msg
 cue/interpolation/issue2201
 cue/interpolation/issue487
 cue/interpolation/issue487 yaml
