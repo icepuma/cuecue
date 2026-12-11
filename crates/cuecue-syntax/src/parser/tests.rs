@@ -526,3 +526,18 @@ fn nesting_depth_limit_like_go() {
     });
     assert!(h.join().is_ok());
 }
+
+#[test]
+fn imports_only() {
+    let opts = ParseOptions::default().with_imports_only();
+    // The body is not parsed: syntax the version rejects there is no error.
+    let src = "package foo\n\nimport \"strings\"\n\nfoo: X={\n\ti: X.a\n}\n";
+    let r = parse_file_with(src, FileId(0), &opts);
+    assert_eq!(r.diagnostics, []);
+    assert_eq!(r.ast.file.package.map(|p| r.ast.name(p.name)), Some("foo"));
+    assert_eq!(r.ast.file.imports.len, 1);
+    assert!(r.ast.file.decls.is_empty());
+    assert!(!parse_file(src, FileId(0)).is_ok());
+    // An error in the header still is one.
+    assert!(!parse_file_with("package 1\n", FileId(0), &opts).is_ok());
+}
