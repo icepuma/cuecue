@@ -26,6 +26,7 @@ embed_file_err
 embed_missing_extern
 embed_mod
 embed_mod_lang_version
+embed_mod_replace_dir
 embed_nomatch
 embed_nonfield
 embed_windows
@@ -168,6 +169,7 @@ modedit_nonstrict
 modget_bad_modulepath
 modget_initial
 modget_major_version
+modimport_main_vs_dep
 modinit_badmodule
 modinit_badmoduleversion
 modinit_badpath
@@ -177,7 +179,16 @@ modinit_nomajorversion
 modinit_with_explicit_version
 modinit_without_version
 modinit_withsource
+modload_dep_ancestor_files
 modload_parent_dir_imports
+modload_unreadable_file
+modreplace_bare
+modreplace_dir
+modreplace_dir_mismatch
+modreplace_in_module_error
+modreplace_langversion
+modreplace_majorversion
+modreplace_remote
 modtidy_ambiguous_import
 modtidy_badpath
 modtidy_check
@@ -192,8 +203,10 @@ modtidy_with_build_attrs
 modtidy_with_existing_version
 modtidy_with_generated_code
 modtidy_with_version
+module-major-version-defaults
 no_read_stdin
 path_flag
+pkg_patterns
 pkg_resolution_focus
 pkg_resolution_multiple_packages_build_attr
 pkg_resolution_multiple_packages_no_matching_path_element
@@ -202,11 +215,14 @@ pkg_resolution_path_element_invalid_ident
 pkg_resolution_single_package_matching_path_element
 pkg_resolution_single_package_not_matching_path_element
 registry_auth
+registry_auth_logins
 registry_auth_mixed_sources
+registry_corrupt_cache
 registry_gzip
 registry_import_with_no_modfile
 registry_importpath_bad_version
 registry_invalid_env
+registry_issue4446
 registry_lazy_config
 registry_local_import_not_found
 registry_module_not_found
@@ -223,6 +239,7 @@ registry_with_empty_module_path
 registry_with_no_modfile
 registry_with_pkg
 registry_with_pkg_conflict
+registry_with_remote_gen
 registry_wrong_prefix
 stdin_read_once
 test_files
