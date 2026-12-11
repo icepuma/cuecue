@@ -2,7 +2,7 @@
 
 use super::{Parser, is_def};
 use crate::Span;
-use crate::ast::{Constraint, ExprId, ExprKind, Func, Param, Slice};
+use crate::ast::{Constraint, ExprId, ExprKind, Func, NodeKey, NodeKind, Param, Slice};
 use crate::lexer::{Scanner, TokenKind as T};
 
 impl Parser<'_> {
@@ -104,6 +104,7 @@ impl Parser<'_> {
         let mut ellipsis = None;
         let mut seen_named = false;
         let mut seen_name_only = false;
+        self.c_open_list();
         while self.tok.kind != T::RParen && self.tok.kind != T::Eof {
             if self.tok.kind == T::Ellipsis {
                 let pos = self.pos();
@@ -150,10 +151,20 @@ impl Parser<'_> {
             self.scratch_params.push(param);
             self.expect_comma();
         }
+        self.c_close_list();
         (commit!(self, scratch_params, params, base), ellipsis)
     }
 
     pub(super) fn parse_func_param(&mut self) -> Param {
+        let c = self.c_open();
+        let start = self.pos();
+        let p = self.parse_func_param_inner();
+        let key = NodeKey::new(NodeKind::Param, Span::new(start, self.prev_end.max(start)));
+        self.c_close(c, Some(key));
+        p
+    }
+
+    fn parse_func_param_inner(&mut self) -> Param {
         let mut param = Param {
             label: None,
             alias: None,

@@ -3,7 +3,9 @@
 //! The corpus is ~1.2 MB: all `.cue` sections of `tests/data/upstream.txtar` that `cue`
 //! accepts, each wrapped as `_cN: {...}` so they form one valid file.
 
-use cuecue_syntax::{FileId, lexer::Scanner, lexer::TokenKind, parse_file};
+use cuecue_syntax::{
+    FileId, ParseOptions, lexer::Scanner, lexer::TokenKind, parse_file, parse_file_with,
+};
 use divan::{Bencher, black_box, counter::BytesCount};
 use std::fmt::Write;
 
@@ -61,4 +63,13 @@ fn parse(b: Bencher) {
     let src = corpus();
     b.counter(BytesCount::of_str(&src))
         .bench(|| parse_file(black_box(&src), FileId(0)));
+}
+
+/// Parsing with Go-style comment attachment to every node, as the formatter does.
+#[divan::bench]
+fn parse_node_comments(b: Bencher) {
+    let src = corpus();
+    let opts = ParseOptions::default().with_node_comments();
+    b.counter(BytesCount::of_str(&src))
+        .bench(|| parse_file_with(black_box(&src), FileId(0), &opts));
 }

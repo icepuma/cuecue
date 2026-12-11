@@ -1,7 +1,13 @@
-//! Comments, grouped like Go's `ast.CommentGroup` and attached to declarations in a side table.
+//! Comments, in two side tables:
+//!
+//! - [`CommentGroup`]s ([`Ast::comments`]): every comment, grouped and classified relative to
+//!   declarations (doc, line, free). Cheap, always built.
+//! - [`NodeComment`]s ([`Ast::node_comments`]): exactly what Go's parser attaches to each node
+//!   (`ast.Node.Comments()`), with Go's `Position`, `Doc` and `Line`. Built only with
+//!   [`crate::ParseOptions::node_comments`]; the formatter needs it to match `cue fmt`.
 
-use super::{Ast, Decl, DeclId, Slice};
-use crate::Span;
+use super::{Ast, Decl, DeclId, ImportSpec, Slice};
+use crate::{RelPos, Span};
 
 /// How a comment group relates to the code around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +32,98 @@ pub struct CommentGroup {
     pub decl: Option<DeclId>,
 }
 
+/// Which kind of node a [`NodeKey`] names. Together with the span this identifies a node of
+/// Go's `cue/ast` (some, like an embedding and its expression, share a span).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum NodeKind {
+    /// Any expression, including identifiers (labels, selectors, clause variables), literals,
+    /// string interpolation fragments, comprehensions and `...`.
+    Expr,
+    /// A [`crate::Field`], spanning its whole chain `a: b: c` and attributes.
+    Field,
+    /// An embedded expression ([`Decl::Embed`]); the span of the expression.
+    Embed,
+    /// A comprehension clause, a `let` declaration, or an `else`/`otherwise` clause (from its
+    /// keyword to the end of its struct).
+    Clause,
+    /// A function parameter, from its first token to its last.
+    Param,
+    /// An [`crate::Attribute`].
+    Attribute,
+    /// An [`ImportSpec`].
+    ImportSpec,
+    /// An [`ImportDecl`].
+    ImportDecl,
+    /// The package clause, from `package` to the end of the name.
+    Package,
+    /// The file itself; its span is empty.
+    File,
+    /// Unparsable input.
+    Bad,
+}
+
+/// Identifies a node for [`Ast::node_comments`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeKey {
+    pub kind: NodeKind,
+    pub span: Span,
+}
+
+impl NodeKey {
+    pub const fn new(kind: NodeKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+}
+
+/// A comment group as Go's parser attaches it to a node (`ast.CommentGroup`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeComment {
+    /// The `//` comments.
+    pub comments: Slice<Span>,
+    /// Go's `Doc`: the group ends on the line before the node.
+    pub doc: bool,
+    /// Go's `Line`: the group follows code on the same line.
+    pub line: bool,
+    /// Go's `Position`: the number of the node's tokens (and child nodes) before the group.
+    pub position: i8,
+    /// Go's relative position of the first comment, from the line distance to the previous
+    /// token (`Blank`, `Newline` or `NewSection`).
+    pub rel: RelPos,
+}
+
+/// An `import` declaration: `import "a"` or `import ( ... )`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportDecl {
+    /// From `import` to the end of the declaration.
+    pub span: Span,
+    /// Offsets of `(` and `)` for the parenthesised form.
+    pub lparen: Option<u32>,
+    pub rparen: Option<u32>,
+    pub specs: Slice<ImportSpec>,
+}
+
 impl Ast {
+    /// The comment groups Go's parser attaches to the node `key`, in Go's order. Empty unless
+    /// parsed with [`crate::ParseOptions::node_comments`].
+    pub fn node_comments(&self, key: NodeKey) -> &[NodeComment] {
+        match self
+            .node_comment_index
+            .binary_search_by(|&(k, _, _)| k.cmp(&key))
+        {
+            Ok(i) => {
+                let (_, start, len) = self.node_comment_index[i];
+                &self.node_comment_list[start as usize..(start + len) as usize]
+            }
+            Err(_) => &[],
+        }
+    }
+
+    /// The `import` declarations, grouping [`crate::File::imports`] as written.
+    pub fn import_decls(&self) -> &[ImportDecl] {
+        &self.import_decls
+    }
+
     /// All comment groups, in source order.
     pub fn comments(&self) -> &[CommentGroup] {
         &self.comment_groups

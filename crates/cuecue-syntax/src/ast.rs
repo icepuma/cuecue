@@ -7,7 +7,7 @@
 
 mod comment;
 
-pub use comment::{CommentGroup, CommentKind};
+pub use comment::{CommentGroup, CommentKind, ImportDecl, NodeComment, NodeKey, NodeKind};
 
 use crate::Span;
 use std::marker::PhantomData;
@@ -432,6 +432,10 @@ pub struct Ast {
     pub(crate) comment_groups: Vec<CommentGroup>,
     /// (decl, index into `comment_groups`), sorted.
     pub(crate) comment_index: Vec<(DeclId, u32)>,
+    /// Sorted (node, start, len) into `node_comment_list`.
+    pub(crate) node_comment_index: Vec<(NodeKey, u32, u32)>,
+    pub(crate) node_comment_list: Vec<NodeComment>,
+    pub(crate) import_decls: Vec<ImportDecl>,
 }
 
 impl Ast {

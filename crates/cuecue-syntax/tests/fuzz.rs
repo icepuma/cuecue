@@ -3,7 +3,7 @@
 
 use cuecue_syntax::lexer::tokenize;
 use cuecue_syntax::literal::{unquote, unquote_interpolation};
-use cuecue_syntax::{ExprKind, FileId, RelPos, parse_file};
+use cuecue_syntax::{ExprKind, FileId, ParseOptions, RelPos, parse_file, parse_file_with};
 
 /// xorshift64*: deterministic, dependency free.
 struct Rng(u64);
@@ -142,6 +142,10 @@ fn check(src: &str) {
     for g in ast.comments() {
         assert!(g.span.end <= len);
     }
+    // Go-style node comments: same diagnostics, never a panic.
+    let opts = ParseOptions::default().with_node_comments();
+    let r2 = parse_file_with(src, FileId(1), &opts);
+    assert_eq!(r.diagnostics, r2.diagnostics, "{src:?}");
 }
 
 fn iters(default: usize) -> usize {

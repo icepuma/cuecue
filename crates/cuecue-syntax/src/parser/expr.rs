@@ -3,7 +3,8 @@
 use super::{MAX_NEST, Parser, is_def};
 use crate::Span;
 use crate::ast::{
-    Arg, BinaryOp, Comprehension, ExprId, ExprKind, Ident, PostfixAlias, Slice, UnaryOp,
+    Arg, BinaryOp, Comprehension, ExprId, ExprKind, Ident, NodeKey, NodeKind, PostfixAlias, Slice,
+    UnaryOp,
 };
 use crate::lexer::TokenKind as T;
 
@@ -51,18 +52,26 @@ impl Parser<'_> {
                     T::Float => ExprKind::Float,
                     _ => ExprKind::String,
                 };
+                let c = self.c_open();
                 let span = self.tok.span;
                 self.next();
-                return self.alloc(kind, span);
+                let x = self.alloc(kind, span);
+                self.c_close_expr(c, x);
+                return x;
             }
             T::Interpolation => return self.parse_interpolation(),
             T::LParen => {
+                let c = self.c_open();
                 self.next();
                 self.closers.push(T::RParen);
+                self.c_open_list();
                 let x = self.parse_rhs();
+                self.c_close_list();
                 self.expect(T::RParen);
                 self.closers.pop();
-                return self.node(ExprKind::Paren(x), start);
+                let x = self.node(ExprKind::Paren(x), start);
+                self.c_close_expr(c, x);
+                return x;
             }
             k if k.is_keyword() => {
                 let id = self.parse_key_ident();
@@ -76,6 +85,14 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_index_or_slice(&mut self, x: ExprId) -> ExprId {
+        let c = self.c_open();
+        self.c_set_pos(c, 1);
+        let r = self.parse_index_or_slice_inner(x);
+        self.c_close_expr(c, r);
+        r
+    }
+
+    fn parse_index_or_slice_inner(&mut self, x: ExprId) -> ExprId {
         let start = self.span_of(x).start;
         self.expect(T::LBrack);
         self.closers.push(T::RBrack);
@@ -128,6 +145,8 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_call(&mut self, fun: ExprId) -> ExprId {
+        let c = self.c_open();
+        self.c_open_list();
         let start = self.span_of(fun).start;
         self.expect(T::LParen);
         self.closers.push(T::RParen);
@@ -165,14 +184,17 @@ impl Parser<'_> {
         self.expect_closing(T::RParen, "argument list");
         self.closers.pop();
         let args = commit!(self, scratch_args, args, base);
-        self.node(
+        let x = self.node(
             ExprKind::Call {
                 func: fun,
                 args,
                 partial,
             },
             start,
-        )
+        );
+        self.c_close_list();
+        self.c_close_expr(c, x);
+        x
     }
 
     pub(super) fn parse_call_arg_label(&mut self) -> Option<Ident> {
@@ -271,13 +293,17 @@ impl Parser<'_> {
         self.expect(T::LBrack);
         self.closers.push(T::RBrack);
         let base = self.scratch_ids.len();
+        self.c_open_list();
         while !matches!(self.tok.kind, T::RBrack | T::Ellipsis | T::Eof) {
+            let c = self.c_open();
             let (e, ok) = self.parse_list_element();
+            self.c_close_expr(c, e);
             self.scratch_ids.push(e);
             if !ok {
                 break;
             }
         }
+        self.c_close_list();
         if self.tok.kind == T::Ellipsis {
             let estart = self.pos();
             self.next();
@@ -307,7 +333,9 @@ impl Parser<'_> {
                 let tok = self.tok.kind;
                 let start = self.pos();
                 if let Some(clauses) = self.parse_comprehension_clauses() {
+                    let vc = self.c_open();
                     let value = self.parse_struct();
+                    self.c_close_expr(vc, value);
                     let fallback = self.parse_opt_fallback(clauses);
                     let id = self.node(
                         ExprKind::Comprehension(Comprehension {
@@ -463,10 +491,13 @@ impl Parser<'_> {
         x
     }
 
+    #[allow(clippy::too_many_lines)] // mirrors Go's parsePrimaryExpr
     pub(super) fn parse_primary_expr_tail(&mut self, mut x: ExprId) -> ExprId {
         loop {
             match self.tok.kind {
                 T::Period => {
+                    let c = self.c_open();
+                    self.c_set_pos(c, 1);
                     self.next();
                     let start = self.span_of(x).start;
                     match self.tok.kind {
@@ -536,6 +567,7 @@ impl Parser<'_> {
                             );
                         }
                     }
+                    self.c_close_expr(c, x);
                 }
                 T::LBrack => {
                     let xx = self.check_expr(x);
@@ -547,6 +579,7 @@ impl Parser<'_> {
                 }
                 T::Ellipsis => {
                     let pos = self.pos();
+                    let c = self.c_open();
                     self.next();
                     if self.exp.explicit_open {
                         let xx = self.check_expr(x);
@@ -559,6 +592,7 @@ impl Parser<'_> {
                         );
                         x = self.node(ExprKind::Bad, pos);
                     }
+                    self.c_close_expr(c, x);
                 }
                 _ => return x,
             }
@@ -614,15 +648,21 @@ impl Parser<'_> {
             }
         };
         let start = self.pos();
+        let c = self.c_open();
         self.next();
         let x = self.parse_unary_expr();
         let x = self.check_expr(x);
-        self.node(ExprKind::Unary { op, x }, start)
+        let x = self.node(ExprKind::Unary { op, x }, start);
+        self.c_close_expr(c, x);
+        x
     }
 
     pub(super) fn parse_binary_expr(&mut self, prec1: u8) -> ExprId {
+        self.c_open_list();
         let x = self.parse_unary_expr();
-        self.parse_binary_expr_tail(prec1, x)
+        let x = self.parse_binary_expr_tail(prec1, x);
+        self.c_close_list();
+        x
     }
 
     pub(super) fn parse_binary_expr_tail(&mut self, prec1: u8, mut x: ExprId) -> ExprId {
@@ -632,6 +672,8 @@ impl Parser<'_> {
             if prec < prec1 {
                 return x;
             }
+            let c = self.c_open();
+            self.c_set_pos(c, 1);
             self.next();
             let xx = self.check_expr(x);
             let y = self.parse_binary_expr(prec + 1);
@@ -639,21 +681,29 @@ impl Parser<'_> {
             let op = binary_op(tok);
             let start = self.span_of(xx).start;
             x = self.node(ExprKind::Binary { op, x: xx, y }, start);
+            self.c_close_expr(c, x);
         }
     }
 
     pub(super) fn parse_interpolation(&mut self) -> ExprId {
+        let c = self.c_open();
+        self.c_open_list();
+        let mut cc = self.c_open();
         let start = self.pos();
         let sbase = self.scratch_spans.len();
         let ebase = self.scratch_ids.len();
-        self.scratch_spans.push(self.tok.span);
+        let mut last = self.tok.span;
+        self.scratch_spans.push(last);
         let mut more = self.tok.kind == T::Interpolation;
         self.next();
         self.closers.push(T::RParen);
         while more {
+            self.c_set_pos(c, 1);
             self.expect(T::LParen);
+            self.c_close(cc, Some(NodeKey::new(NodeKind::Expr, last)));
             let e = self.parse_rhs();
             self.scratch_ids.push(e);
+            cc = self.c_open();
             if self.tok.is_inserted_comma() {
                 self.next();
             }
@@ -675,18 +725,26 @@ impl Parser<'_> {
                 seg
             };
             more = seg.kind == T::Interpolation;
+            last = seg.span;
             self.scratch_spans.push(seg.span);
             self.tok = seg;
             self.next();
         }
         self.closers.pop();
+        self.c_close(cc, Some(NodeKey::new(NodeKind::Expr, last)));
         let segments = commit!(self, scratch_spans, spans, sbase);
         let exprs = commit!(self, scratch_ids, ids, ebase);
-        self.node(ExprKind::Interpolation { segments, exprs }, start)
+        let x = self.node(ExprKind::Interpolation { segments, exprs }, start);
+        self.c_close_list();
+        self.c_close_expr(c, x);
+        x
     }
 
     pub(super) fn parse_expr(&mut self) -> ExprId {
-        self.parse_binary_expr(1)
+        let c = self.c_open();
+        let x = self.parse_binary_expr(1);
+        self.c_close_expr(c, x);
+        x
     }
 
     pub(super) fn parse_rhs(&mut self) -> ExprId {

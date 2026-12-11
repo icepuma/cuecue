@@ -29,7 +29,10 @@
 //! language-version (`@version`) and `@experiment` handling, so that acceptance matches `cue`
 //! exactly. It never panics; malformed input yields [`Diagnostic`]s and a best-effort AST.
 //! Comments are grouped and attached to declarations (doc and trailing line comments) in a side
-//! table; see [`Ast::comments`]. [`RelPos`] recovers line breaks and blank lines before a node.
+//! table; see [`Ast::comments`]. With [`ParseOptions::node_comments`] the parser also records Go's
+//! own attachment of comments to every node ([`Ast::node_comments`]), which is what `cue fmt`
+//! needs; it is opt-in because it slows parsing of commented files by about half.
+//! [`RelPos`] recovers line breaks and blank lines before a node.
 //!
 //! `cue` always attaches the language version to the parse; [`ParseOptions::version`] plays the role
 //! of the module's `language.version`. A file's own `@version(...)` attribute wins.

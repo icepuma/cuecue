@@ -4,7 +4,9 @@
 //! comments are attached afterwards (see `comments`); expression nesting is limited to [`MAX_NEST`] (Go:
 //! 10 000) to bound native stack use; like Go, parsing stops after 11 errors.
 
-use crate::ast::{Arg, Ast, Clause, Decl, Expr, ExprId, ExprKind, Ident, Param, Symbol};
+use crate::ast::{
+    Arg, Ast, Clause, Decl, Expr, ExprId, ExprKind, Ident, NodeKey, NodeKind, Param, Symbol,
+};
 use crate::lexer::{Scanner, Token, TokenKind as T};
 use crate::version::{self, Experiments};
 use crate::{Diagnostic, FileId, SourceMap, Span};
@@ -41,12 +43,22 @@ pub struct ParseOptions {
     /// The language version (e.g. `"v0.17.0"`) applying to files without a `@version`
     /// attribute; `None` means the latest, v0.18.0.
     pub version: Option<String>,
+    /// Also record Go's comment attachment to every node, for [`crate::Ast::node_comments`]
+    /// (what a formatter needs). Off by default: it costs time on files with comments.
+    pub node_comments: bool,
 }
 
 impl ParseOptions {
     #[must_use]
     pub fn with_version(mut self, v: impl Into<String>) -> Self {
         self.version = Some(v.into());
+        self
+    }
+
+    /// Sets [`ParseOptions::node_comments`].
+    #[must_use]
+    pub fn with_node_comments(mut self) -> Self {
+        self.node_comments = true;
         self
     }
 }
@@ -70,6 +82,9 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
     }
     let mut p = Parser::new(src, file, opts);
     p.parse_file();
+    if let Some(t) = p.cmt.take() {
+        t.finish(&mut p.ast);
+    }
     comments::attach(&mut p.ast, src, &p.comments);
     ParseResult {
         ast: p.ast,
@@ -117,6 +132,8 @@ struct Parser<'a> {
     interner: FxMap<&'a str, Symbol>,
     diags: Vec<Diagnostic>,
     comments: Vec<Span>,
+    /// Go-style comment attachment, if requested and the file may have comments.
+    cmt: Option<Box<comments::Tracker>>,
     line_map: Option<SourceMap>,
     last_err_line: Option<u32>,
     err_calls: u32,
@@ -179,6 +196,8 @@ impl<'a> Parser<'a> {
             interner: FxMap::default(),
             diags: Vec::new(),
             comments: Vec::new(),
+            cmt: (opts.node_comments && src.contains("//"))
+                .then(|| Box::new(comments::Tracker::new(src))),
             line_map: None,
             last_err_line: None,
             err_calls: 0,
@@ -299,6 +318,10 @@ impl<'a> Parser<'a> {
     fn next(&mut self) {
         if self.tok.kind != T::Comma || !self.tok.span.is_empty() {
             self.prev_end = self.tok.span.end;
+        }
+        if let Some(t) = self.cmt.take() {
+            self.next_tracked(t);
+            return;
         }
         self.next0();
         while self.tok.kind == T::Comment {
@@ -437,9 +460,10 @@ impl<'a> Parser<'a> {
     // Identifiers
 
     fn parse_ident(&mut self) -> Ident {
+        let c = self.c_open();
         let span = self.tok.span;
         let lit = self.lit();
-        if self.expect(T::Ident).is_some() {
+        let id = if self.expect(T::Ident).is_some() {
             Ident {
                 name: self.intern(lit),
                 span,
@@ -449,7 +473,9 @@ impl<'a> Parser<'a> {
                 name: self.intern("_"),
                 span: Span::new(span.start, span.start),
             }
-        }
+        };
+        self.c_close(c, Some(NodeKey::new(NodeKind::Expr, id.span)));
+        id
     }
 
     fn check_decl_ident(&mut self, id: Ident) {
@@ -465,9 +491,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_key_ident(&mut self) -> Ident {
+        let c = self.c_open();
         let span = self.tok.span;
         let name = self.intern(self.tok.kind.as_str());
         self.next();
+        self.c_close(c, Some(NodeKey::new(NodeKind::Expr, span)));
         Ident { name, span }
     }
 

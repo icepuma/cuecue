@@ -1,7 +1,7 @@
 //! The file level: attributes, package clause, imports, `@version` and `@experiment`.
 
 use super::{Parser, is_def};
-use crate::ast::{Attribute, Decl, ImportSpec, Slice};
+use crate::ast::{Attribute, Decl, ImportDecl, ImportSpec, NodeKey, NodeKind, Slice};
 use crate::lexer::TokenKind as T;
 use crate::version::{self, Experiments};
 use crate::{Diagnostic, Span};
@@ -29,6 +29,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_import_spec(&mut self) {
+        let c = self.c_open();
         let start = self.pos();
         let mut name = None;
         if self.tok.kind == T::Ident {
@@ -65,6 +66,7 @@ impl Parser<'_> {
         let span = Span::new(start, self.prev_end.max(start));
         self.expect_comma();
         self.ast.imports.push(ImportSpec { name, path, span });
+        self.c_close(c, Some(NodeKey::new(NodeKind::ImportSpec, span)));
     }
 
     pub(super) fn skip_import_spec(&mut self) {
@@ -91,19 +93,37 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_imports(&mut self) {
+        let c = self.c_open();
+        let start = self.pos();
+        #[allow(clippy::cast_possible_truncation)]
+        let first = self.ast.imports.len() as u32;
         self.parse_ident();
+        let (mut lparen, mut rparen) = (None, None);
         if self.tok.kind == T::LParen {
+            lparen = Some(self.pos());
             self.next();
             self.closers.push(T::RParen);
+            self.c_open_list();
             while self.tok.kind != T::RParen && self.tok.kind != T::Eof {
                 self.parse_import_spec();
             }
-            self.expect(T::RParen);
+            self.c_close_list();
+            rparen = self.expect(T::RParen);
             self.expect_comma();
             self.closers.pop();
         } else {
             self.parse_import_spec();
         }
+        let span = Span::new(start, self.prev_end.max(start));
+        #[allow(clippy::cast_possible_truncation)]
+        let specs = Slice::new(first, self.ast.imports.len() as u32 - first);
+        self.ast.import_decls.push(ImportDecl {
+            span,
+            lparen,
+            rparen,
+            specs,
+        });
+        self.c_close(c, Some(NodeKey::new(NodeKind::ImportDecl, span)));
     }
 
     #[allow(clippy::too_many_lines)] // mirrors Go's parseFile
@@ -114,6 +134,7 @@ impl Parser<'_> {
         // (attribute, leading) for every top-level attribute, for check_version_attrs.
         let mut top: Vec<(Attribute, bool)> = Vec::new();
         let attr_start = self.ast.attrs.len();
+        self.c_open_list();
         while self.tok.kind == T::Attribute {
             let a = self.parse_attribute(true);
             self.ast.attrs.push(a);
@@ -122,6 +143,8 @@ impl Parser<'_> {
         }
         let mut leading = true;
         if self.tok.kind == T::Ident && self.lit() == "package" {
+            let c = self.c_open();
+            let kw = self.pos();
             self.next();
             let name = self.parse_ident();
             if is_def(self.name(name.name)) {
@@ -131,6 +154,8 @@ impl Parser<'_> {
             self.ast.file.package = Some(name);
             leading = false;
             self.expect_comma();
+            let key = NodeKey::new(NodeKind::Package, Span::new(kw, name.span.end));
+            self.c_close(c, Some(key));
         }
         let mut post: Vec<Attribute> = Vec::new();
         while self.tok.kind == T::Attribute {
@@ -197,6 +222,8 @@ impl Parser<'_> {
 
         let decls = self.parse_field_list();
         self.expect(T::Eof);
+        self.c_close_list();
+        self.c_close(0, Some(NodeKey::new(NodeKind::File, Span::default())));
 
         // Merge attribute-only post-package decls in front of the field list.
         self.ast.file.decls = if post_decls.is_empty() {

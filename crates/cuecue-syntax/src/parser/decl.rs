@@ -4,7 +4,7 @@ use super::{Parser, expr::is_label_kind};
 use crate::Span;
 use crate::ast::{
     Attribute, Clause, Comprehension, Constraint, Decl, ExprId, ExprKind, Field, Ident, Label,
-    PostfixAlias, Slice,
+    NodeKey, NodeKind, PostfixAlias, Slice,
 };
 use crate::lexer::TokenKind as T;
 
@@ -16,6 +16,7 @@ struct LabelRes {
 }
 
 /// A field in a chain `a: b: c: value`, before its value is known.
+#[derive(Clone, Copy)]
 struct PendingField {
     label: Label,
     alias: Option<Ident>,
@@ -32,6 +33,7 @@ impl Parser<'_> {
 
     pub(super) fn parse_field_list(&mut self) -> Slice<Decl> {
         let base = self.scratch_decls.len();
+        self.c_open_list();
         while self.tok.kind != T::RBrace && self.tok.kind != T::Eof {
             let d = match self.tok.kind {
                 T::Attribute => {
@@ -39,24 +41,57 @@ impl Parser<'_> {
                     self.consume_decl_comma();
                     Decl::Attribute(a)
                 }
-                T::Ellipsis => {
-                    let span = self.tok.span;
-                    self.next();
-                    self.consume_decl_comma();
-                    Decl::Ellipsis(span)
+                T::Ellipsis => self.parse_ellipsis_decl(),
+                _ => {
+                    let c = self.c_open();
+                    let d = self.parse_field();
+                    self.c_close_decl(c, &d);
+                    d
                 }
-                _ => self.parse_field(),
             };
             self.scratch_decls.push(d);
         }
+        self.c_close_list();
         commit!(self, scratch_decls, decls, base)
+    }
+
+    fn parse_ellipsis_decl(&mut self) -> Decl {
+        let c = self.c_open();
+        let span = self.tok.span;
+        self.next();
+        self.c_close(c, Some(NodeKey::new(NodeKind::Expr, span)));
+        self.consume_decl_comma();
+        Decl::Ellipsis(span)
+    }
+
+    fn c_close_decl(&mut self, c: usize, d: &Decl) {
+        if self.cmt.is_some() {
+            let key = self.decl_key(d);
+            self.c_close(c, Some(key));
+        }
+    }
+
+    /// The [`NodeKey`] of a declaration.
+    pub(super) fn decl_key(&self, d: &Decl) -> NodeKey {
+        let (kind, span) = match *d {
+            Decl::Field(f) => (NodeKind::Field, f.span),
+            Decl::Embed(e) => (NodeKind::Embed, self.span_of(e)),
+            Decl::Let { span, .. } => (NodeKind::Clause, span),
+            Decl::Comprehension(e) => (NodeKind::Expr, self.span_of(e)),
+            Decl::Ellipsis(span) => (NodeKind::Expr, span),
+            Decl::Attribute(a) => (NodeKind::Attribute, a.span),
+            Decl::Bad(span) => (NodeKind::Bad, span),
+        };
+        NodeKey::new(kind, span)
     }
 
     /// `Err` carries the `let` keyword as an identifier when it is used as a label.
     pub(super) fn parse_let_decl(&mut self) -> Result<Decl, ExprId> {
+        let c = self.c_open();
         let start = self.pos();
         self.expect(T::Let);
         if self.tok.kind != T::Ident {
+            self.c_close(c, None);
             return Err(self.keyword_ident(T::Let, start));
         }
         let ident = self.parse_ident_decl();
@@ -64,16 +99,21 @@ impl Parser<'_> {
         let expr = self.parse_rhs();
         let span = Span::new(start, self.prev_end);
         self.consume_decl_comma();
+        self.c_close(c, Some(NodeKey::new(NodeKind::Clause, span)));
         Ok(Decl::Let { ident, expr, span })
     }
 
     pub(super) fn parse_comprehension(&mut self) -> Result<Decl, ExprId> {
+        let c = self.c_open();
         let tok = self.tok.kind;
         let start = self.pos();
         let Some(clauses) = self.parse_comprehension_clauses() else {
+            self.c_close(c, None);
             return Err(self.keyword_ident(tok, start));
         };
+        let vc = self.c_open();
         let value = self.parse_struct();
+        self.c_close_expr(vc, value);
         let fallback = self.parse_opt_fallback(clauses);
         let id = self.node(
             ExprKind::Comprehension(Comprehension {
@@ -86,6 +126,7 @@ impl Parser<'_> {
         if self.at_comma("struct literal", &[T::RBrace]) {
             self.next();
         }
+        self.c_close_expr(c, id);
         Ok(Decl::Comprehension(id))
     }
 
@@ -242,6 +283,17 @@ impl Parser<'_> {
             chain.push(f);
         };
 
+        self.finish_field(first, chain, value)
+    }
+
+    /// Builds the (possibly chained) field once its value is parsed. Kept out of `parse_field`
+    /// to keep that recursive frame small.
+    fn finish_field(
+        &mut self,
+        first: PendingField,
+        chain: Vec<PendingField>,
+        value: ExprId,
+    ) -> Decl {
         let attrs = self.parse_attributes();
         let end = self.prev_end;
         let mut value = value;
@@ -295,15 +347,18 @@ impl Parser<'_> {
     pub(super) fn parse_attributes(&mut self) -> Slice<Attribute> {
         #[allow(clippy::cast_possible_truncation)]
         let start = self.ast.attrs.len() as u32;
+        self.c_open_list();
         while self.tok.kind == T::Attribute {
             let a = self.parse_attribute(false);
             self.ast.attrs.push(a);
         }
+        self.c_close_list();
         #[allow(clippy::cast_possible_truncation)]
         Slice::new(start, self.ast.attrs.len() as u32 - start)
     }
 
     pub(super) fn parse_attribute(&mut self, in_preamble: bool) -> Attribute {
+        let c = self.c_open();
         let a = Attribute {
             span: self.tok.span,
         };
@@ -311,6 +366,7 @@ impl Parser<'_> {
             self.add_file_attribute(a, true);
         }
         self.next();
+        self.c_close(c, Some(NodeKey::new(NodeKind::Attribute, a.span)));
         a
     }
 
@@ -394,12 +450,19 @@ impl Parser<'_> {
     }
 
     /// Returns `None` if the first keyword turned out to be a label (`for: x`).
+    #[allow(clippy::too_many_lines)] // mirrors Go's parseComprehensionClauses
     pub(super) fn parse_comprehension_clauses(&mut self) -> Option<Slice<Clause>> {
         let base = self.scratch_clauses.len();
         let mut first = true;
         loop {
             let start = self.pos();
-            let clause = match self.tok.kind {
+            let kw = self.tok.kind;
+            let c = if matches!(kw, T::For | T::If | T::Let | T::Try) {
+                self.c_open()
+            } else {
+                0
+            };
+            let clause = match kw {
                 T::For => {
                     self.expect(T::For);
                     if first
@@ -409,6 +472,7 @@ impl Parser<'_> {
                         )
                     {
                         self.scratch_clauses.truncate(base);
+                        self.close_keyword_label(c, kw, start);
                         return None;
                     }
                     let mut value = self.parse_ident_decl();
@@ -418,6 +482,7 @@ impl Parser<'_> {
                         key = Some(value);
                         value = self.parse_ident_decl();
                     }
+                    self.c_set_pos(c, 4);
                     self.expect(T::In);
                     let source = self.parse_rhs();
                     Clause::For {
@@ -437,6 +502,7 @@ impl Parser<'_> {
                         };
                         if bail {
                             self.scratch_clauses.truncate(base);
+                            self.close_keyword_label(c, kw, start);
                             return None;
                         }
                     }
@@ -466,6 +532,7 @@ impl Parser<'_> {
                         )
                     {
                         self.scratch_clauses.truncate(base);
+                        self.close_keyword_label(c, kw, start);
                         return None;
                     }
                     let mut binding = None;
@@ -481,6 +548,15 @@ impl Parser<'_> {
                 }
                 _ => return Some(commit!(self, scratch_clauses, clauses, base)),
             };
+            if self.cmt.is_some() {
+                let span = match clause {
+                    Clause::For { span, .. }
+                    | Clause::If { span, .. }
+                    | Clause::Let { span, .. }
+                    | Clause::Try { span, .. } => span,
+                };
+                self.c_close(c, Some(NodeKey::new(NodeKind::Clause, span)));
+            }
             self.scratch_clauses.push(clause);
             if self.tok.kind == T::Comma {
                 self.next();
@@ -490,6 +566,15 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_fallback_clause(&mut self, clauses: Slice<Clause>) -> ExprId {
+        let c = self.c_open();
+        let start = self.pos();
+        let body = self.parse_fallback_clause_inner(clauses);
+        let key = NodeKey::new(NodeKind::Clause, Span::new(start, self.span_of(body).end));
+        self.c_close(c, Some(key));
+        body
+    }
+
+    fn parse_fallback_clause_inner(&mut self, clauses: Slice<Clause>) -> ExprId {
         if !self.exp.try_ {
             let msg = format!("{} requires @experiment(try)", self.tok.kind);
             self.errf(self.pos(), msg);
@@ -513,5 +598,14 @@ impl Parser<'_> {
             self.next();
         }
         self.parse_struct()
+    }
+}
+
+impl Parser<'_> {
+    /// Closes the comment state of a clause keyword that turned out to be a label (`for: x`).
+    fn close_keyword_label(&mut self, c: usize, kw: T, start: u32) {
+        #[allow(clippy::cast_possible_truncation)]
+        let span = Span::new(start, start + kw.as_str().len() as u32);
+        self.c_close(c, Some(NodeKey::new(NodeKind::Expr, span)));
     }
 }
