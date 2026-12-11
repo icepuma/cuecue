@@ -3,10 +3,6 @@
 
 use cuecue_format::{FormatOptions, format, format_source};
 
-/// `--simplify` cases currently formatted differently from `cue fmt --simplify`.
-/// Ratchet: lower it, never raise it.
-const KNOWN_SIMPLIFY_MISMATCHES: usize = 55;
-
 struct Case<'a> {
     name: &'a str,
     input: &'a str,
@@ -112,11 +108,7 @@ fn cue_fmt_simplify_agreement() {
     if let Ok(path) = std::env::var("CUECUE_FMT_SIMPLIFY_MISMATCHES") {
         let _ = std::fs::write(path, mismatches.join("\n"));
     }
-    assert!(
-        mismatches.len() <= KNOWN_SIMPLIFY_MISMATCHES,
-        "{} --simplify mismatches (ratchet {KNOWN_SIMPLIFY_MISMATCHES})",
-        mismatches.len()
-    );
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
 /// Debug aid: `CUECUE_FMT_CASE=<name substring> cargo test -p cuecue-format show_case -- --nocapture`.

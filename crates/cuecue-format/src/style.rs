@@ -17,16 +17,20 @@ pub(crate) struct Style {
 }
 
 pub(crate) fn apply(tree: &mut Tree<'_>, root: NodeId, style: Style) {
-    if style.simplify {
+    let docs = if style.simplify {
+        let d = crate::simplify::resolve_comments(tree, root);
         crate::simplify::labels(tree, root);
-    }
+        d
+    } else {
+        crate::simplify::DocInfo::default()
+    };
     if !style.rel_pos && !style.simplify {
         return;
     }
     let mut stack = vec![root];
     let mut kids = Vec::new();
     while let Some(n) = stack.pop() {
-        visit(tree, n, style);
+        visit(tree, n, style, &docs);
         kids.clear();
         kids.extend_from_slice(tree.comments(n));
         if !matches!(tree.node(n), Node::CommentGroup { .. }) {
@@ -36,7 +40,7 @@ pub(crate) fn apply(tree: &mut Tree<'_>, root: NodeId, style: Style) {
     }
 }
 
-fn visit(t: &mut Tree<'_>, n: NodeId, style: Style) {
+fn visit(t: &mut Tree<'_>, n: NodeId, style: Style, docs: &crate::simplify::DocInfo) {
     merge_doc_comments(t, n);
     section_separate_doc_comments(t, n);
     match t.node(n) {
@@ -83,7 +87,7 @@ fn visit(t: &mut Tree<'_>, n: NodeId, style: Style) {
         }
         Node::Field(_) => {
             if style.simplify {
-                crate::simplify::inline_struct_value(t, n);
+                crate::simplify::inline_struct_value(t, n, docs);
             }
         }
         Node::ImportDecl { .. } => {

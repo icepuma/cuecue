@@ -5,8 +5,8 @@ use crate::style::POS_DOC;
 use crate::tree::{Node, NodeId, Pos, RelPos, Tree};
 
 /// Go's `inlineStructValue`: `a: { b: c }` becomes `a: b: c`.
-pub(crate) fn inline_struct_value(t: &mut Tree<'_>, mut f: NodeId) {
-    while let Some(sl) = can_inline_field_value(t, f) {
+pub(crate) fn inline_struct_value(t: &mut Tree<'_>, mut f: NodeId, docs: &DocInfo) {
+    while let Some(sl) = can_inline_field_value(t, f, docs) {
         if let Node::Struct {
             lbrace,
             rbrace,
@@ -31,7 +31,7 @@ pub(crate) fn inline_struct_value(t: &mut Tree<'_>, mut f: NodeId) {
     }
 }
 
-fn can_inline_field_value(t: &Tree<'_>, f: NodeId) -> Option<NodeId> {
+fn can_inline_field_value(t: &Tree<'_>, f: NodeId, docs: &DocInfo) -> Option<NodeId> {
     let Node::Field(fd) = t.node(f) else {
         return None;
     };
@@ -51,11 +51,92 @@ fn can_inline_field_value(t: &Tree<'_>, f: NodeId) -> Option<NodeId> {
     if !inner.attrs.is_empty() || !t.comments(elts[0]).is_empty() {
         return None;
     }
-    // ponytail: Go's ast.DocComments also counts inherited doc comments of field chains.
-    if t.comments(f).iter().any(|&cg| t.cg_position(cg) == POS_DOC) {
+    if docs.has_doc_comments(t, f) {
         return None;
     }
     Some(sl)
+}
+
+/// What Go's `ast.ResolveComments` records at parse time: for each field, whether it ends a
+/// field chain and whether it inherits doc comments from the chain above it.
+#[derive(Debug, Default)]
+pub(crate) struct DocInfo {
+    leaf: std::collections::HashSet<NodeId>,
+    inherits: std::collections::HashSet<NodeId>,
+}
+
+impl DocInfo {
+    /// Go's `len(ast.DocComments(f)) > 0`.
+    fn has_doc_comments(&self, t: &Tree<'_>, f: NodeId) -> bool {
+        self.inherits.contains(&f)
+            || (self.leaf.contains(&f)
+                && t.comments(f)
+                    .iter()
+                    .any(|&cg| t.cg_doc(cg) && t.cg_position(cg) == POS_DOC))
+    }
+}
+
+pub(crate) fn resolve_comments(t: &Tree<'_>, root: NodeId) -> DocInfo {
+    let mut info = DocInfo::default();
+    let mut inherited = false;
+    t.walk(
+        root,
+        &mut |t, n| {
+            if !matches!(t.node(n), Node::Field(_)) {
+                return true;
+            }
+            if is_field_chain_leaf(t, n) {
+                info.leaf.insert(n);
+                if inherited {
+                    info.inherits.insert(n);
+                }
+                inherited = false;
+            } else if t
+                .comments(n)
+                .iter()
+                .any(|&cg| t.cg_doc(cg) && t.cg_position(cg) == POS_DOC)
+            {
+                inherited = true;
+            }
+            true
+        },
+        &mut |_, _| {},
+    );
+    info
+}
+
+fn is_field_chain_leaf(t: &Tree<'_>, f: NodeId) -> bool {
+    let Node::Field(fd) = t.node(f) else {
+        return true;
+    };
+    let Some(v) = fd.value else { return true };
+    let Node::Struct {
+        elts,
+        lbrace,
+        rbrace,
+        ..
+    } = t.node(v)
+    else {
+        return true;
+    };
+    if elts.len() != 1 || lbrace.is_valid() || rbrace.is_valid() {
+        return true;
+    }
+    let Node::Field(child) = t.node(elts[0]) else {
+        return true;
+    };
+    // Go's `ast.LabelName` fails for patterns and dynamic labels.
+    match child.label.map(|l| t.node(l)) {
+        Some(Node::Alias { expr, .. }) => {
+            !matches!(t.node(*expr), Node::Ident { .. } | Node::BasicLit { .. })
+        }
+        Some(Node::Ident { .. }) => false,
+        Some(Node::BasicLit { kind, value, .. }) => {
+            *kind == cuecue_syntax::lexer::TokenKind::String
+                && cuecue_syntax::literal::unquote(t.text(*value)).is_err()
+        }
+        _ => true,
+    }
 }
 
 /// Go's `mergeEllipsisDecls`: `[_]: _` and `[string]: _` become a trailing `...`.
@@ -184,6 +265,225 @@ fn import_ident(lit: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
 }
 
-/// Go's `simplifyLabels`.
-// ponytail: not ported yet; `--simplify` leaves quoted labels as written.
-pub(crate) fn labels(_t: &mut Tree<'_>, _root: NodeId) {}
+/// Go's `simplifyLabels`: unquotes string labels nothing can reference by name, and turns
+/// `["x"]: v` patterns into `"x"?: v`.
+pub(crate) fn labels(t: &mut Tree<'_>, root: NodeId) {
+    let mut ls = Labels {
+        scopes: vec![Scope::default()],
+        patterns: Vec::new(),
+        renames: Vec::new(),
+    };
+    ls.mark(t, root, 0, Mark::References);
+    for (field, lit) in ls.patterns {
+        let lbrack = match t.node(field) {
+            Node::Field(f) => f.label.map_or(Pos::NONE, |l| t.pos(l)),
+            _ => Pos::NONE,
+        };
+        if let Node::BasicLit { pos, .. } = t.node_mut(lit) {
+            *pos = lbrack;
+        }
+        if let Node::Field(f) = t.node_mut(field) {
+            f.label = Some(lit);
+            f.constraint = crate::tree::Constraint::Optional;
+        }
+    }
+    for (field, lit, name) in ls.renames {
+        let pos = t.pos(lit);
+        let name = t.intern(&name);
+        let id = t.push(Node::Ident { pos, name });
+        if let Node::Field(f) = t.node_mut(field) {
+            f.label = Some(id);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Scope {
+    parent: Option<usize>,
+    /// Unquotable string labels; `false` once something references the name.
+    scope: std::collections::HashMap<String, bool>,
+    bound: std::collections::HashSet<String>,
+}
+
+struct Labels {
+    scopes: Vec<Scope>,
+    /// Deferred `simplifyPatternLabel` rewrites: (field, string literal).
+    patterns: Vec<(NodeId, NodeId)>,
+    /// Deferred label unquotings: (field, string literal, name).
+    renames: Vec<(NodeId, NodeId, String)>,
+}
+
+#[derive(Clone, Copy)]
+enum Mark {
+    References,
+    LabelReferences,
+    Strings,
+}
+
+/// Go's `strconv.Unquote` for the double-quoted labels the simplifier considers.
+fn unquote_simple(v: &str) -> Option<String> {
+    if !v.starts_with('"') || v.starts_with("\"\"\"") || v.contains("\\(") {
+        return None;
+    }
+    cuecue_syntax::literal::unquote(v).ok()?.into_string().ok()
+}
+
+fn needs_quoting(s: &str) -> bool {
+    s.starts_with('#') || s.starts_with('_') || !crate::convert::is_valid_ident(s)
+}
+
+impl Labels {
+    /// Walks `root` with one of Go's `mark*` callbacks as the `ast.Walk` before-function.
+    fn mark(&mut self, t: &Tree<'_>, root: NodeId, sc: usize, how: Mark) {
+        let mut stack = vec![root];
+        let mut kids = Vec::new();
+        while let Some(n) = stack.pop() {
+            if !self.visit(t, n, sc, how) {
+                continue;
+            }
+            kids.clear();
+            if !matches!(t.node(n), Node::CommentGroup { .. }) {
+                t.children(n, &mut kids);
+            }
+            stack.extend(kids.iter().rev());
+        }
+    }
+
+    fn visit(&mut self, t: &Tree<'_>, n: NodeId, sc: usize, how: Mark) -> bool {
+        match (how, t.node(n)) {
+            (Mark::References, Node::File { decls }) => {
+                self.process_decls(t, decls, sc, true);
+                false
+            }
+            (Mark::References, Node::Struct { elts, .. }) => {
+                self.process_decls(t, elts, sc, false);
+                false
+            }
+            (Mark::References | Mark::LabelReferences, Node::Selector { x, .. }) => {
+                self.mark(t, *x, sc, how);
+                false
+            }
+            (Mark::References | Mark::LabelReferences, Node::Ident { name, .. }) => {
+                self.mark_reference(sc, t.text(*name));
+                true
+            }
+            (Mark::Strings, Node::BasicLit { value, .. }) => match unquote_simple(t.text(*value)) {
+                Some(s) if !needs_quoting(&s) => {
+                    self.scopes[sc].scope.insert(s, true);
+                    true
+                }
+                _ => false,
+            },
+            (Mark::Strings, Node::Ident { name, .. }) => {
+                self.scopes[sc].bound.insert(t.text(*name).to_owned());
+                true
+            }
+            (
+                Mark::Strings,
+                Node::List { .. } | Node::Interpolation { .. } | Node::Paren { .. },
+            ) => false,
+            _ => true,
+        }
+    }
+
+    fn mark_reference(&mut self, sc: usize, name: &str) {
+        let mut c = Some(sc);
+        while let Some(i) = c {
+            let s = &mut self.scopes[i];
+            if let Some(v) = s.scope.get_mut(name) {
+                *v = false;
+            }
+            if s.bound.contains(name) {
+                break;
+            }
+            c = s.parent;
+        }
+    }
+
+    /// The label a field has after any deferred pattern rewrite.
+    fn label(&self, t: &Tree<'_>, f: NodeId) -> Option<NodeId> {
+        if let Some(&(_, lit)) = self.patterns.iter().rev().find(|(fl, _)| *fl == f) {
+            return Some(lit);
+        }
+        match t.node(f) {
+            Node::Field(fd) => fd.label,
+            _ => None,
+        }
+    }
+
+    fn process_decls(&mut self, t: &Tree<'_>, decls: &[NodeId], parent: usize, file: bool) {
+        let sc = self.scopes.len();
+        self.scopes.push(Scope {
+            parent: Some(parent),
+            ..Scope::default()
+        });
+        for &d in decls {
+            if let Node::Field(_) = t.node(d) {
+                self.simplify_pattern_label(t, d);
+                if let Some(l) = self.label(t, d) {
+                    self.mark(t, l, sc, Mark::Strings);
+                }
+            }
+        }
+        for &d in decls {
+            match t.node(d) {
+                Node::Field(fd) => {
+                    let mut label = self.label(t, d);
+                    if let Some(Node::Alias { expr, .. }) = label.map(|l| t.node(l)) {
+                        label = Some(*expr);
+                    }
+                    if let Some(l) = label {
+                        if !matches!(t.node(l), Node::Ident { .. }) {
+                            self.mark(t, l, sc, Mark::LabelReferences);
+                        }
+                    }
+                    if let Some(v) = fd.value {
+                        self.mark(t, v, sc, Mark::References);
+                    }
+                }
+                _ => self.mark(t, d, sc, Mark::References),
+            }
+        }
+        for &d in decls {
+            let Some(l) = self.label(t, d) else { continue };
+            if !matches!(t.node(d), Node::Field(_)) {
+                continue;
+            }
+            let Node::BasicLit { value, .. } = t.node(l) else {
+                continue;
+            };
+            let Some(s) = unquote_simple(t.text(*value)) else {
+                continue;
+            };
+            if self.scopes[sc].scope.get(&s) != Some(&true) {
+                continue;
+            }
+            if file && (s == "import" || s == "package") {
+                continue;
+            }
+            self.renames.push((d, l, s));
+        }
+    }
+
+    fn simplify_pattern_label(&mut self, t: &Tree<'_>, f: NodeId) {
+        let Node::Field(fd) = t.node(f) else { return };
+        let Some(l) = fd.label else { return };
+        let Node::List { elts, .. } = t.node(l) else {
+            return;
+        };
+        if elts.len() != 1 || fd.alias.is_some() || fd.constraint != crate::tree::Constraint::None {
+            return;
+        }
+        let lit = elts[0];
+        let Node::BasicLit { value, .. } = t.node(lit) else {
+            return;
+        };
+        if !t.comments(l).is_empty() || !t.comments(lit).is_empty() {
+            return;
+        }
+        if unquote_simple(t.text(*value)).is_none() {
+            return;
+        }
+        self.patterns.push((f, lit));
+    }
+}
