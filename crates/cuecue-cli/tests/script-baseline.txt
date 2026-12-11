@@ -46,6 +46,7 @@ eval_stdin
 eval_tags
 eval_tool
 export
+export_compact
 export_cue
 export_defaulterr
 export_escape
