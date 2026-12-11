@@ -513,6 +513,18 @@ impl Call<'_> {
         self.validating
     }
 
+    /// Where `v` is written (Go's `appendNodePositions` of a value given to `NewPosf`): the
+    /// positions of the conjuncts of a struct or list, none for a scalar.
+    pub fn node_positions(&mut self, v: &Val) -> Vec<crate::ir::Pos> {
+        match v.0 {
+            Value::Vertex(w) => {
+                let w = self.eng.store.deref(w);
+                self.eng.conjunct_positions(w)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Runs `f` with the evaluator as a [`Runtime`](crate::Runtime) and the arguments as
     /// vertices of it, so that a host builtin can inspect them with the embedding API (Go's
     /// builtins get `cue.Value`s). The runtime is the call's own engine, lent for the
@@ -855,6 +867,7 @@ impl Call<'_> {
         Ok(Val(Value::Validator(Arc::new(crate::value::Validator {
             func: f,
             args: args.into_iter().map(|v| v.0).collect(),
+            pos: Vec::new(),
         }))))
     }
 

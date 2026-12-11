@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::builtin::{Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ExprId;
+use crate::ir::{ExprId, Pos};
 use crate::kind::Kind;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{Validator, Value};
@@ -79,9 +79,13 @@ impl Engine {
                     return v.clone();
                 }
             }
+            let pos = (exprs.iter().zip(&vals))
+                .filter_map(|(&e, v)| self.arg_pos(e, v, env))
+                .collect();
             return Value::Validator(Arc::new(Validator {
                 func: f,
                 args: vals,
+                pos,
             }));
         }
         if vals.len() != want {
@@ -205,8 +209,46 @@ impl Engine {
         Ok(c)
     }
 
-    /// Checks a concrete value against a validator.
+    /// Go's `Pos(arg)` of a call argument `v`: where its value is written, that of the
+    /// (first) conjunct of what a reference refers to, otherwise the expression's. A struct
+    /// has none (Go's `StructMarker` has no source).
+    fn arg_pos(&mut self, e: ExprId, v: &Value, env: EnvId) -> Option<Pos> {
+        if let Value::Vertex(w) = v
+            && self.store.v(self.store.deref(*w)).is_struct
+        {
+            return None;
+        }
+        let p = match self.resolve(e, env).ok().flatten() {
+            Some(w) => {
+                let w = self.store.deref(w);
+                self.conjunct_positions(w).first().copied()
+            }
+            None => None,
+        };
+        Some(p.unwrap_or_else(|| self.prog.pos(e)))
+    }
+
+    /// Checks a concrete value against a validator. A failure is positioned as Go's
+    /// `validateWithBuiltin`: the positions of the validated value (`NewPosf` of `arg0`, a
+    /// vertex's conjuncts) and of the arguments (`call.AddPositions`); the caller puts the
+    /// validator's own position first.
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
+        self.run_validator0(vd, val).map_err(|mut b| {
+            let mut ps = match val {
+                Value::Vertex(w) => {
+                    let w = self.store.deref(*w);
+                    self.conjunct_positions(w)
+                }
+                _ => Vec::new(),
+            };
+            ps.extend(vd.pos.iter().copied());
+            // The builtin's own error is wrapped: its positions follow.
+            let child = std::mem::take(&mut b.pos);
+            b.at_all(&ps).at_all(&child)
+        })
+    }
+
+    fn run_validator0(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
         // Validators over arbitrary values (`matchN`, `list.MatchN`) and those without
@@ -256,6 +298,7 @@ impl Engine {
                     Value::Validator(Arc::new(Validator {
                         func: f,
                         args: Vec::new(),
+                        pos: Vec::new(),
                     }))
                 }
                 other => other,

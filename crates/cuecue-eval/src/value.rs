@@ -37,6 +37,9 @@ pub(crate) enum Value {
 pub(crate) struct Validator {
     pub func: FuncId,
     pub args: Vec<Value>,
+    /// Where each argument's value is written (Go's `Pos(arg)`), for errors; may be
+    /// shorter than `args`.
+    pub pos: Vec<crate::Pos>,
 }
 
 impl Value {

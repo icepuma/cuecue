@@ -744,6 +744,7 @@ cue/builtins/intdiv
 cue/builtins/issue2571
 cue/builtins/issue2571 yaml
 cue/builtins/issue299
+cue/builtins/issue299 msg
 cue/builtins/issue4208
 cue/builtins/issue4208 msg
 cue/builtins/issue490
@@ -1512,6 +1513,7 @@ cue/resolve/011_bounds
 cue/resolve/012_bound_conversions
 cue/resolve/012_bound_conversions msg
 cue/resolve/013_custom_validators
+cue/resolve/013_custom_validators msg
 cue/resolve/014_null_coalescing
 cue/resolve/014_null_coalescing yaml
 cue/resolve/016_index
@@ -1603,13 +1605,16 @@ pkg/list/list
 pkg/list/matchn
 pkg/list/matchn yaml
 pkg/list/matchn_err
+pkg/list/matchn_err msg
 pkg/list/openlists
+pkg/list/openlists msg
 pkg/list/range_wide
 pkg/list/range_wide msg
 pkg/list/repeat
 pkg/list/repeat msg
 pkg/list/sort
 pkg/list/unique
+pkg/list/unique msg
 pkg/math/bits/gen
 pkg/math/bits/gen yaml
 pkg/math/consts
@@ -1624,6 +1629,7 @@ pkg/net/compareip
 pkg/net/compareip msg
 pkg/net/gen
 pkg/net/incidr
+pkg/net/incidr msg
 pkg/net/parsecidr
 pkg/net/parsecidr msg
 pkg/net/toip4
@@ -1644,7 +1650,9 @@ pkg/strings/join yaml
 pkg/strings/repeat
 pkg/strings/repeat msg
 pkg/struct/gen
+pkg/struct/gen msg
 pkg/struct/struct
+pkg/struct/struct msg
 pkg/text/tabwriter/gen
 pkg/text/tabwriter/gen yaml
 pkg/text/template/gen

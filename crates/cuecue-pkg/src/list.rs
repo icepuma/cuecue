@@ -229,8 +229,11 @@ fn match_n(c: &mut Call<'_>) -> R {
     if !c.kind_of(&u).is_bottom() {
         return Ok(Val::bool(true));
     }
+    // Go's `NewPosf(.., matchVertex, ..)`: the error is where the matched value is written.
+    let pos = c.node_positions(&m);
     let (m, n) = (c.format(&m), c.format(&n));
     fail(c, || format!("{m} matches {count} list items, want {n}"))
+        .map_err(|e| CallError { pos, ..e })
 }
 
 fn sum(c: &mut Call<'_>) -> Result<Num, CallError> {
