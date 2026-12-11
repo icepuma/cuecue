@@ -757,7 +757,7 @@ fn writefs() -> Result<()> {
                         popts.schema = true;
                         popts.indent = "\t".into();
                         popts.simplify = true;
-                        let text = crate::cmd_eval::def_text(&mut ctx, v, &popts)?;
+                        let text = crate::cmd_eval::def_text(&mut ctx, v, &popts, |_, _| {})?;
                         buf.push_str(&text);
                         if !text.ends_with('\n') {
                             buf.push('\n');
