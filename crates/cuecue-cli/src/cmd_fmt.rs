@@ -115,6 +115,7 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
             })
         });
     }
+    let cwd_loader = cuecue::Loader::new(&fs, &env.cwd);
     let mut out = String::new();
     let mut unformatted = false;
     for p in paths {
@@ -146,6 +147,32 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
         let Ok(formatted) = format_source(&src, &opts) else {
             return Err(syntax_error(&name, &src, opts.language_version.as_deref()));
         };
+        // Files read without the loader follow its rule for `@version` too (Go's
+        // `checkVersionAttr`).
+        if let Some(p) = &p {
+            let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+            let path = abs
+                .strip_prefix(&env.root)
+                .map_or_else(|_| abs.to_string_lossy(), |r| r.to_string_lossy())
+                .into_owned();
+            let mut popts = cuecue_syntax::ParseOptions::default();
+            if let Some(v) = &opts.language_version {
+                popts = popts.with_version(v);
+            }
+            let r = cuecue_syntax::parse_file_with(&src, cuecue_syntax::FileId(0), &popts);
+            if let Some((at, msg)) = cwd_loader.version_attr_error(&path, &src, &r.ast) {
+                let lc = cuecue_syntax::SourceMap::new(&src).line_col(at);
+                let shown = if files_mode {
+                    name.clone()
+                } else {
+                    format!("./{name}")
+                };
+                return Err(Fail::new(format!(
+                    "{msg}:\n    {shown}:{}:{}",
+                    lc.line, lc.col
+                )));
+            }
+        }
         let changed = formatted != src;
         if on(a.diff) {
             if changed {
