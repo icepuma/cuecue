@@ -91,7 +91,8 @@ impl Engine {
                 let pos = ex.list_len_computed.unwrap_or(pos);
                 let (a, b) = (m.max(n), m.min(n));
                 let b = Bottom::eval(format!("incompatible list lengths ({b} and {a})"));
-                self.add_err(v, b.at(pos).arc());
+                // Go's `invalidListLength`: `ctx.Newf` at the current position.
+                self.add_err(v, b.at(pos).primary().arc());
             }
             _ => ex.list_len = Some(n),
         }

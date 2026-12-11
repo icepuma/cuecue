@@ -73,6 +73,9 @@ pub struct DataFile {
     pub path: String,
     pub kind: FileKind,
     pub content: Content,
+    /// Read with the protobuf JSON interpretation (`pb:`, `json+pb:`, `yaml+pb:`): hosts
+    /// rewrite strings the schema types as numbers or bytes (Go's `jsonpb`).
+    pub protobuf: bool,
 }
 
 impl DataFile {

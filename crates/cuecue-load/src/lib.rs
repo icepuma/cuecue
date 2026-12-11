@@ -42,6 +42,7 @@
 
 mod args;
 mod attr;
+pub use attr::{AttrField, ParsedAttr, parse_attr};
 mod cache;
 mod config;
 mod embed;
