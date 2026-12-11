@@ -22,7 +22,15 @@ impl Compiler<'_> {
             ExprKind::Int | ExprKind::Float => {
                 let text = node.span.text(self.src);
                 match parse_literal(text) {
-                    Ok(n) => Ir::Num(n),
+                    Ok(n) => {
+                        let id = self.add(Ir::Num(n), pos);
+                        let plain = text == "0"
+                            || (!text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()));
+                        if !plain {
+                            self.prog.num_texts.insert(id, Arc::from(text));
+                        }
+                        return id;
+                    }
                     Err(e) => return self.err(pos, e.to_string()),
                 }
             }
@@ -166,7 +174,12 @@ impl Compiler<'_> {
         let xe = self.expr(x);
         if let (UnOp::Neg, Ir::Num(n)) = (op, self.prog.ir(xe)) {
             let n = n.neg();
-            return self.add(Ir::Num(n), pos);
+            let id = self.add(Ir::Num(n), pos);
+            if let Some(t) = self.prog.num_texts.get(&xe) {
+                let t = Arc::from(format!("-{t}"));
+                self.prog.num_texts.insert(id, t);
+            }
+            return id;
         }
         self.add(Ir::Unary { op, x: xe }, pos)
     }

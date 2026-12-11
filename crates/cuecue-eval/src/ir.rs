@@ -329,7 +329,15 @@ pub(crate) struct Program {
     pub(crate) struct_lets: crate::hash::FxMap<StructId, Vec<(u32, LetId)>>,
     /// Alias names of [`Ir::LabelRef`] and [`Ir::ValueRef`] expressions.
     pub(crate) ref_names: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Declaration attributes of struct literals: (index in `decls` they precede, name, body).
+    pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
+    /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
+    /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
+    pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
 }
+
+/// A declaration attribute of a struct literal: (index in `decls` it precedes, name, body).
+pub(crate) type DeclAttr = (u32, Arc<str>, Arc<str>);
 
 /// Doc comment and attributes of a field declaration.
 #[derive(Clone, Debug, Default)]
@@ -367,6 +375,19 @@ impl Program {
     /// The `let` declarations of a struct literal: (index in `decls` they precede, let).
     pub(crate) fn struct_lets(&self, id: StructId) -> &[(u32, LetId)] {
         self.struct_lets.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The declaration attributes of a struct literal: (index in `decls` they precede, name,
+    /// body).
+    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
+    pub(crate) fn struct_attrs(&self, id: StructId) -> &[DeclAttr] {
+        self.struct_attrs.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The source text of a number literal, if not a plain decimal integer.
+    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
+    pub(crate) fn num_text(&self, id: ExprId) -> Option<&str> {
+        self.num_texts.get(&id).map(|n| &**n)
     }
 
     /// The alias name a [`Ir::LabelRef`] or [`Ir::ValueRef`] was written as.

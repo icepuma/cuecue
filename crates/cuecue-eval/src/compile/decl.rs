@@ -40,7 +40,12 @@ impl Compiler<'_> {
         }
         let mut out = Vec::with_capacity(decls.len());
         let mut lets = Vec::new();
+        let mut attrs = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
+            if let AstDecl::Attribute(a) = ad {
+                let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
+                attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
+            }
             if let AstDecl::Let { ident, .. } = ad
                 && let Some(super::Binding::Let(l)) = self
                     .frames
@@ -69,6 +74,9 @@ impl Compiler<'_> {
         if !lets.is_empty() {
             self.prog.struct_lets.insert(id, lets);
         }
+        if !attrs.is_empty() {
+            self.prog.struct_attrs.insert(id, attrs);
+        }
         self.add(Ir::Struct(id), pos)
     }
 
@@ -85,16 +93,32 @@ impl Compiler<'_> {
         Arc::from(lines.join("\n"))
     }
 
-    /// The doc comment of the current file (Go: the comments before the package clause, or
-    /// a comment group opening a file without one that documents no declaration).
+    /// The doc comment of the current file (Go: the comments before the package clause and
+    /// the file's floating comments, or a comment group opening a file without a package
+    /// clause that documents no declaration).
     pub(super) fn file_doc(&self) -> Option<Arc<str>> {
         let groups = self.ast.comments();
         let docs: Vec<Arc<str>> = match self.ast.file.package {
-            Some(p) => groups
-                .iter()
-                .filter(|g| g.span.end <= p.span.start)
-                .map(|g| self.comment_text(g))
-                .collect(),
+            // Go's root `Doc()`: the comments before `package`, then the file's floating
+            // comments (attached to no declaration, outside every top-level declaration).
+            Some(p) => {
+                let ast = self.ast;
+                let tops: Vec<_> = ast[ast.file.decls]
+                    .iter()
+                    .map(|d| ast.decl_span(d))
+                    .collect();
+                groups
+                    .iter()
+                    .filter(|g| {
+                        g.span.end <= p.span.start
+                            || (g.decl.is_none()
+                                && !tops
+                                    .iter()
+                                    .any(|s| s.start <= g.span.start && g.span.end <= s.end))
+                    })
+                    .map(|g| self.comment_text(g))
+                    .collect()
+            }
             None => groups
                 .first()
                 .filter(|g| g.decl.is_none() && self.src[..g.span.start as usize].trim().is_empty())

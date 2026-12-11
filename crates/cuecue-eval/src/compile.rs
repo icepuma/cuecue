@@ -398,6 +398,27 @@ mod tests {
     }
 
     #[test]
+    fn attrs_docs_and_number_texts() {
+        let src = "// Before.\npackage p\n\n// Floating.\n\n@jsonschema(id=\"x\")\na: {\n\t@b(c)\n\t// inner\n\n\td: 0x0F\n\te: -1_000\n\tf: 12\n}\n";
+        let (prog, errs) = compile(src);
+        assert!(errs.is_empty(), "{errs:?}");
+        let attrs: Vec<_> = (0..prog.structs.len())
+            .flat_map(|i| prog.struct_attrs(crate::ir::StructId(u32::try_from(i).unwrap())))
+            .map(|(i, n, b)| format!("{i} {n} {b}"))
+            .collect();
+        assert_eq!(attrs, ["0 b c", "0 jsonschema id=\"x\""]);
+        let mut texts: Vec<_> = prog.num_texts.values().map(|t| &**t).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["-1_000", "0x0F", "1_000"]);
+        let docs: Vec<_> = prog
+            .meta
+            .values()
+            .filter_map(|m| m.doc.as_deref())
+            .collect();
+        assert_eq!(docs, ["Before.\nFloating."]);
+    }
+
+    #[test]
     fn dynamic_aliases() {
         // Self-referential and forward references in label expressions (issues 2527, 2094).
         let (_, errs) = compile("a: {(x)~x: 3}");
