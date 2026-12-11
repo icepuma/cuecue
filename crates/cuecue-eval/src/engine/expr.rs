@@ -340,6 +340,39 @@ impl Engine {
         )
     }
 
+    /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,
+    /// recursively, and no closedness; other values are kept as they are.
+    pub(crate) fn data_all(&mut self, v: VertexId) -> Value {
+        self.expand(v);
+        let w = self.store.deref(v);
+        let (is_struct, is_list, err) = {
+            let x = self.store.v(w);
+            (x.is_struct, x.is_list, x.err.is_some())
+        };
+        if err || !(is_struct || is_list) {
+            return Value::Vertex(v);
+        }
+        let arcs = self.data_arcs(w);
+        let elems: Vec<(Label, Value)> = arcs
+            .into_iter()
+            .map(|(l, a)| (l, self.data_all(a)))
+            .collect();
+        let x = self.store.new_vertex(Label::index(0), None);
+        {
+            let xm = self.store.vm(x);
+            xm.is_struct = is_struct;
+            xm.is_list = is_list;
+            xm.kind = if is_list { Kind::LIST } else { Kind::STRUCT };
+            xm.arc_type = ArcType::Member;
+        }
+        for (l, e) in elems {
+            let a = self.store.push_arc(x, l);
+            self.fill_value(a, e);
+        }
+        self.store.vm(x).status = Status::Expanded;
+        Value::Vertex(x)
+    }
+
     /// Builds a finished list value.
     pub(crate) fn make_list(&mut self, elems: Vec<Value>) -> Value {
         let v = self.store.new_vertex(Label::index(0), None);
