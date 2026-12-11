@@ -13,15 +13,15 @@ goroutine stack must not overflow ours.
 |---|---|---|
 | parser `maxNestLevel` | 10,000 | 10,000 |
 | parser `maxChainLevel` | 100,000 | 100,000 |
-| `adt.MaxRepeatCount` (list/string repeat) | 1,000,000 | check |
-| `adt.maxFuncTypeDepth`, `maxWitnesses` | 8, 48 | check |
-| `convert.maxNestingDepth` | 10,000 | check |
+| `adt.MaxRepeatCount` (list/string repeat) | 1,000,000 | 1,000,000 |
+| `adt.maxFuncTypeDepth`, `maxWitnesses` | 8, 48 | 8, 48 |
+| `convert.maxNestingDepth` | 10,000 | 10,000 (flow task data) |
 | YAML `MaxAliasNodes` | 50,000 | 50,000 |
 | go-yaml flow level / indents | 10,000 | 10,000 |
 | JSON nesting (Go `encoding/json`) | 10,000 | 10,000 |
 | go-toml `maxValueNesting` | 10,000 | 10,000 |
-| evaluation steps | none | 5,000,000 default: make opt-in |
-| evaluation depth | none (1 GB goroutine stack) | 2,000 default: make opt-in, grow the stack |
+| evaluation steps | none | none (opt-in `Limits::max_steps`) |
+| evaluation depth | none (1 GB goroutine stack) | none (opt-in `Limits::max_depth`); the stack grows |
 
 Every entry below is a known shortcut. Delete the entry when it is fixed.
 
