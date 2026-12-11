@@ -106,18 +106,7 @@ impl Engine {
             }
             Ir::Bound { op, x } => {
                 let (op, x) = (*op, *x);
-                let xv = self.eval_expr(x, env);
-                match self.concrete(&xv) {
-                    b @ Value::Bottom(_) => b,
-                    c if c.is_concrete_scalar() => Value::Bound(op, Arc::new(c)),
-                    other => {
-                        let s = self.fmt_value(&other);
-                        Value::bottom(Bottom::incomplete(format!(
-                            "non-concrete value {s} for bound {}",
-                            op.token()
-                        )))
-                    }
-                }
+                self.bound_expr(op, x, env)
             }
             Ir::Binary { op, x, y } => {
                 let (op, x, y) = (*op, *x, *y);
@@ -571,6 +560,74 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// A bound `op x` (Go's `BoundExpr.evaluate`): ordered bounds take numbers, strings and
+    /// bytes; `==` and `!=` also null, bools, lists and structs.
+    fn bound_expr(&mut self, op: crate::ir::BoundOp, x: ExprId, env: EnvId) -> Value {
+        use crate::ir::BoundOp;
+        let xv = self.eval_expr(x, env);
+        let c = self.concrete(&xv);
+        if let Value::Bottom(_) = c {
+            return c;
+        }
+        let at = self.prog.pos(x);
+        let k = self.kind_of(&c);
+        let eq = matches!(op, BoundOp::Eq | BoundOp::Ne);
+        let ordered = [
+            Kind::INT,
+            Kind::FLOAT,
+            Kind::NUMBER,
+            Kind::STRING,
+            Kind::BYTES,
+        ];
+        let unordered = [Kind::NULL, Kind::STRUCT, Kind::LIST, Kind::BOOL];
+        let non_concrete = |this: &Self| {
+            let s = this.fmt_expr(x);
+            Value::bottom(
+                Bottom::incomplete(format!("non-concrete value {s} for bound {}", op.token()))
+                    .at(at),
+            )
+        };
+        if unordered.contains(&k) {
+            if !eq {
+                let msg = format!("cannot use {} for bound {}", k.name(), op.token());
+                return Value::bottom(Bottom::eval(msg).at(at));
+            }
+        } else if !ordered.contains(&k) {
+            let mut mask = Kind::NUMBER | Kind::STRING | Kind::BYTES;
+            if eq {
+                mask = mask | Kind::NULL | Kind::STRUCT | Kind::LIST | Kind::BOOL;
+            }
+            if k.overlaps(mask) {
+                return non_concrete(self);
+            }
+            let msg = format!(
+                "invalid value {} (type {}) for bound {}",
+                self.fmt_value(&c),
+                k.name(),
+                op.token()
+            );
+            return Value::bottom(Bottom::eval(msg).at(at));
+        }
+        // A struct or list is concrete as a bound value; a scalar must be.
+        let concrete = k.leq(Kind::STRUCT | Kind::LIST) || c.is_concrete_scalar();
+        if !concrete {
+            if matches!(
+                self.prog.ir(x),
+                Ir::Top
+                    | Ir::Basic(_)
+                    | Ir::Null
+                    | Ir::Bool(_)
+                    | Ir::Num(_)
+                    | Ir::Str(_)
+                    | Ir::Bytes(_)
+            ) {
+                return Value::bottom(Bottom::eval("bound has fixed non-concrete value"));
+            }
+            return non_concrete(self);
+        }
+        Value::Bound(op, Arc::new(c))
     }
 
     fn interpolate(&mut self, e: ExprId, env: EnvId) -> Value {

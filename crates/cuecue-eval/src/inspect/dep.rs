@@ -343,6 +343,14 @@ impl Runtime {
             }
             return;
         }
+        // Go's `hasLetParent`: a value within a `let` is not reported.
+        let mut p = Some(arc);
+        while let Some(x) = p {
+            if self.eng.let_vertices.contains(&x) {
+                return;
+            }
+            p = self.eng.store.v(x).parent;
+        }
         self.eng.expand(w);
         let Some(cb) = s.cb.take() else {
             s.out.push(w);
@@ -410,10 +418,20 @@ impl Runtime {
         if let Some((p, label)) = parent
             && let Some(a) = self.eng.store.arc(self.eng.store.deref(p), label)
             && self.eng.store.deref(a) == w
+            && self.rooted(a)
         {
             return a;
         }
         self.field_of(w)
+    }
+
+    /// Whether `v` is a field of a package value: not of a scope of its own, such as the
+    /// value a comprehension binds (`for v in x`), which stands for the field it shares.
+    fn rooted(&self, mut v: VertexId) -> bool {
+        while let Some(p) = self.eng.store.v(v).parent {
+            v = p;
+        }
+        self.eng.pkgs.iter().any(|p| p.root == Some(v))
     }
 
     /// The field whose value `w` is: lookups return the value a field shares, such as

@@ -11,7 +11,9 @@ cmd_dir
 cmd_echo
 cmd_embed
 cmd_env
+cmd_err
 cmd_errcode
+cmd_errpos
 cmd_execenv
 cmd_execerr
 cmd_execserialize
@@ -24,7 +26,6 @@ cmd_inferred
 cmd_issue1405
 cmd_issue1595
 cmd_issue2060
-cmd_issue3108
 cmd_issue4194
 cmd_issue4195
 cmd_issue4275
@@ -202,6 +203,7 @@ issue1270
 issue174
 issue1834
 issue2207
+issue236
 issue2575
 issue269
 issue2707
@@ -209,6 +211,8 @@ issue289
 issue2955
 issue2964
 issue2966
+issue302
+issue303
 issue304
 issue312
 issue3144
@@ -386,6 +390,7 @@ registry_publish_to_image
 registry_publish_with_git
 registry_ratelimit
 registry_resolve
+registry_simple
 registry_submodule
 registry_submodule_file
 registry_token_auth
@@ -400,6 +405,9 @@ registry_wrong_prefix
 stdin_read_once
 test_files
 toolonly
+trim_force
+trim_package
+trim_stdin
 unknown_args
 unknown_filetype_attrval
 vet
@@ -419,4 +427,7 @@ vet_issue4200
 vet_listmax
 vet_matchn
 vet_opt
+vet_req
 vet_trailing
+vet_yaml
+cmd_issue3108
