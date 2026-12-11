@@ -436,7 +436,7 @@ impl Context {
         if kind == cuecue_load::FileKind::Text {
             let mut t = crate::data::Text::default();
             t.map.push((0, 0));
-            crate::data::quote(&mut t.text, src, '"');
+            crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
         }
         if kind != cuecue_load::FileKind::Textproto {
@@ -1337,7 +1337,7 @@ impl Context {
             (_, FileKind::Text) => {
                 t.map
                     .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
-                crate::data::quote(&mut t.text, src, '"');
+                crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             }
             _ => {
                 let data = file
