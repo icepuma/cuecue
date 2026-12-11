@@ -219,6 +219,7 @@ name = "cuecue-pkg"
 version = "0.1.0"
 dependencies = [
  "cuecue-conformance",
+ "cuecue-encoding",
  "cuecue-eval",
  "cuecue-num",
  "cuecue-stdlib",

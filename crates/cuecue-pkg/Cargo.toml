@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-eval = { path = "../cuecue-eval" }
 cuecue-num = { path = "../cuecue-num" }
 cuecue-stdlib = { path = "../cuecue-stdlib" }
