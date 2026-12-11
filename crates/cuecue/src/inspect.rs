@@ -230,3 +230,45 @@ bad: #C
         assert!(e.contains("conflicting values"), "{e}");
     }
 }
+
+#[cfg(test)]
+mod recursion_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn recursive_optional_and_list_disjunction() {
+        let mut ctx = Context::new();
+        let src = "#T: {v: int32, n?: null | #T, tags?: *[] | [...string]}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let t = ctx.lookup(root, "#T").unwrap();
+        let fs = ctx.fields(t);
+        let n = ctx.disjunction(fs[1].value).expect("n is a disjunction");
+        assert_eq!(n.values.len(), 2);
+        assert_eq!(n.references[0], None);
+        assert_eq!(n.references[1].as_ref().unwrap().path, ["#T"]);
+        let tags = ctx.disjunction(fs[2].value).expect("tags is a disjunction");
+        assert_eq!((tags.values.len(), tags.default), (2, Some(0)));
+        assert_eq!(ctx.list_info(tags.values[0]), Some(false));
+        assert_eq!(ctx.list_info(tags.values[1]), Some(true));
+        assert_eq!(ctx.incomplete_kind(fs[1].value), Kind::NULL | Kind::STRUCT);
+    }
+
+    #[test]
+    fn disjunction_terms_keep_references() {
+        let mut ctx = Context::new();
+        let src = "#S: {a: int}\n#C: \"r\" | *\"g\"\n#E: #S | #C | null\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let e = ctx.lookup(root, "#E").unwrap();
+        let d = ctx.disjunction(e).unwrap();
+        let paths: Vec<_> = d
+            .references
+            .iter()
+            .map(|r| r.as_ref().map(|r| r.path.join(".")))
+            .collect();
+        assert_eq!(paths, [Some("#S".into()), Some("#C".into()), None]);
+        let c = ctx.disjunction(d.values[1]).unwrap();
+        assert_eq!((c.values.len(), c.default), (2, Some(1)));
+    }
+}

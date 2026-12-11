@@ -163,11 +163,21 @@ impl Runtime {
 
     /// The kinds `v` can still take (Go `IncompleteKind`).
     pub fn incomplete_kind(&mut self, v: VertexId) -> Kind {
+        if let Some(d) = self.expr_disjunction(v) {
+            return d.values.iter().fold(Kind::BOTTOM, |k, &x| {
+                k | self.eng.kind_of(&Value::Vertex(x))
+            });
+        }
         self.eng.kind_of(&Value::Vertex(v))
     }
 
-    /// The alternatives of `v` if it is an unresolved disjunction.
+    /// The alternatives of `v` if it is an unresolved disjunction. A value declared by one
+    /// disjunction expression is split like Go's `Expr()`: one alternative per term, references
+    /// kept and not evaluated (so `n?: null | #T` inside `#T` keeps `#T`).
     pub fn disjunction(&mut self, v: VertexId) -> Option<Disjunction> {
+        if let Some(d) = self.expr_disjunction(v) {
+            return Some(d);
+        }
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
         if !x.is_disjunction {
@@ -177,12 +187,11 @@ impl Runtime {
         let marked: Vec<usize> = (0..ds.len())
             .filter(|&i| ds[i].mode == DefaultMode::Is)
             .collect();
-        let ds_len = ds.len();
+        let references = vec![None; ds.len()];
         let values = ds
             .into_iter()
             .map(|d| self.eng.value_vertex(d.value))
             .collect();
-        let references = self.disjunct_references(v, ds_len);
         Some(Disjunction {
             values,
             default: (marked.len() == 1).then(|| marked[0]),
@@ -190,23 +199,37 @@ impl Runtime {
         })
     }
 
-    /// References of the alternatives of `v`'s single disjunction conjunct, if its terms line
-    /// up with the `n` evaluated alternatives.
-    // ponytail: alignment by count; terms eliminated during evaluation give all `None`.
-    fn disjunct_references(&mut self, v: VertexId, n: usize) -> Vec<Option<Reference>> {
+    fn expr_disjunction(&mut self, v: VertexId) -> Option<Disjunction> {
         let cs = self.eng.store.v(v).conjuncts.clone();
-        if let [c] = cs.as_slice()
-            && let ConjExpr::Expr(e) = c.expr
-            && let Ir::Disjunction { elems, .. } = self.eng.prog.ir(e)
-            && elems.len() == n
-        {
-            let elems = elems.clone();
-            return elems
-                .into_iter()
-                .map(|(x, _)| self.expr_reference(x, c.env))
-                .collect();
+        let [c] = cs.as_slice() else { return None };
+        let ConjExpr::Expr(e) = c.expr else {
+            return None;
+        };
+        let Ir::Disjunction { elems, .. } = self.eng.prog.ir(e) else {
+            return None;
+        };
+        let elems = elems.clone();
+        let marked: Vec<usize> = (0..elems.len()).filter(|&i| elems[i].1).collect();
+        let mut values = Vec::with_capacity(elems.len());
+        let mut references = Vec::with_capacity(elems.len());
+        for (x, _) in elems {
+            references.push(self.expr_reference(x, c.env));
+            // Detached: a reference to an enclosing definition is not a structural cycle here.
+            let t = self.eng.store.new_vertex(Label::index(0), None);
+            let tx = self.eng.store.vm(t);
+            tx.arc_type = ArcType::Member;
+            tx.conjuncts.push(Conjunct {
+                expr: ConjExpr::Expr(x),
+                env: c.env,
+                close: c.close,
+            });
+            values.push(t);
         }
-        vec![None; n]
+        Some(Disjunction {
+            values,
+            default: (marked.len() == 1).then(|| marked[0]),
+            references,
+        })
     }
 
     /// The pattern constraints `[filter]: value` of struct `v`, as (filter, value) pairs.
