@@ -226,9 +226,11 @@ impl Engine {
         }
     }
 
+    /// `...` in group `g` opens `g` and the groups it is nested in (`#A: {#B, a: 1}` with
+    /// `#B: {...}` is open), like a label declared in `g`.
     pub(crate) fn declare_open(&mut self, v: VertexId, g: GroupId) {
-        if let Some(&first) = self.groups.chain(g).first() {
-            self.allowed_entry(v, first).open = true;
+        for g in self.groups.chain(g) {
+            self.allowed_entry(v, g).open = true;
         }
     }
 

@@ -11,6 +11,7 @@ cmd/cmd_jsonpb.3
 cmd/cmd_many.1
 cmd/cmd_textproto.3
 cmd/cmd_textproto_required_optional.2
+cmd/dotfile.1
 cmd/embed_allowEmptyGlob_err.1
 cmd/embed_err.1
 cmd/embed_err.2
@@ -330,6 +331,7 @@ cue/comprehensions/issue4487
 cue/comprehensions/issue4520
 cue/comprehensions/issue4521
 cue/comprehensions/issue507
+cue/comprehensions/issue843
 cue/comprehensions/lists
 cue/comprehensions/multi
 cue/comprehensions/nested
@@ -705,6 +707,9 @@ cue/scalars/emptystruct
 cue/scalars/yield
 cuenv/accept/env-identifiers
 cuenv/accept/file-references
+cuenv/accept/infrastructure-data
+cuenv/accept/infrastructure-ephemeral
+cuenv/accept/infrastructure-expressions
 cuenv/accept/passthrough-not-secret
 cuenv/accept/remote-cache
 cuenv/accept/remote-cache-credential-helper
@@ -732,6 +737,7 @@ cuenv/examples/hook
 cuenv/examples/hook-delayed
 cuenv/examples/imported-task-dirs
 cuenv/examples/imported-task-dirs/shared
+cuenv/examples/infrastructure-random
 cuenv/examples/reusable-task-refs
 cuenv/examples/task-basic
 cuenv/examples/task-captures

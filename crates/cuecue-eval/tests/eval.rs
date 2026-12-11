@@ -160,6 +160,18 @@ fn builtins() {
 }
 
 #[test]
+fn ellipsis_opens_enclosing_definition() {
+    ok(
+        "#B: {...}\n#A: {c: #B}\nx: #A & {c: b: 1}",
+        r#"{"x":{"c":{"b":1}}}"#,
+    );
+    fails(
+        "#B: {a: 1}\n#A: {c: #B & {...}}\nx: #A & {c: b: 1}",
+        "field not allowed",
+    );
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");
