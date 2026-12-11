@@ -30,6 +30,7 @@ pub mod strings;
 pub mod r#struct;
 pub mod text;
 pub mod time;
+pub mod tool;
 pub mod uuid;
 
 use cuecue_eval::builtin::{Package, Registry};
@@ -61,6 +62,11 @@ pub fn packages() -> Vec<Package> {
         text::tabwriter::package(),
         text::template::package(),
         time::package(),
+        tool::cli(),
+        tool::exec(),
+        tool::file(),
+        tool::http(),
+        tool::os(),
         uuid::package(),
     ]
 }
