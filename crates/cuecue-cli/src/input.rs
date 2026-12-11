@@ -249,18 +249,13 @@ impl DataFile {
 /// Options that shape how inputs are combined.
 #[derive(Debug, Default)]
 pub(crate) struct LoadOpts<'a> {
-    pub exprs: &'a [String],
-    /// `-d`: the schemas each data document is unified with.
-    pub schema: &'a [String],
-    pub data: DataOptions,
+    pub build: cuecue::ArgOptions,
     /// `-t`
     pub tags: &'a [String],
     /// `-T`
     pub tag_vars: bool,
-    /// Each data document is its own value (`vet`).
-    pub split: bool,
-    /// `-p` without `--force`: data merged into a package of another name is an error.
-    pub package: Option<&'a str>,
+    /// `-I` and `-p`, for `.proto` files read as CUE.
+    pub proto: (&'a [String], Option<&'a str>),
 }
 
 /// A loaded set of instances with the selected values.
@@ -272,6 +267,8 @@ pub(crate) struct Loaded {
     /// Per value: the file comments and `package` clause of its instance (`cue def`), or
     /// empty for `-e` values and files without a package.
     pub heads: Vec<String>,
+    /// Per value: the `-l` labels it is placed under ([`cuecue::Selected::placement`]).
+    pub places: Vec<Vec<String>>,
 }
 
 /// The comments before the package clauses of `inst`'s files and the clause itself, as
@@ -483,6 +480,8 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     let mut cfg = LoadConfig::new(env.cwd.clone());
     cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
     cfg.tags = opts.tags.to_vec();
+    cfg.proto_paths = opts.proto.0.to_vec();
+    cfg.proto_package = opts.proto.1.map(str::to_owned);
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }
@@ -491,114 +490,27 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     }
     let fs = OsFs::new(&env.root);
     let loader = Loader::with_config(&fs, cfg);
-    let mut insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
-    // Data files named next to packages join every package (Go's orphaned files).
-    if insts.len() > 1
-        && let Some(i) = insts
-            .iter()
-            .position(|i| i.files.is_empty() && !i.data.is_empty())
-    {
-        let orphan = insts.remove(i);
-        for inst in &mut insts {
-            inst.data.extend(orphan.data.iter().cloned());
-        }
-    }
+    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     let mut ctx = cuecue::Context::new();
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    let built = ctx.build_instances(insts, &opts.build)?;
     let mut l = Loaded {
         ctx,
         values: Vec::new(),
         heads: Vec::new(),
+        places: Vec::new(),
     };
-    for inst in &insts {
-        if let Some(p) = opts.package
-            && !inst.data.is_empty()
-            && !inst.files.is_empty()
-            && inst.package != "_"
-            && inst.package != p
-        {
-            return Err(Fail::new(format!(
-                "\"package\" flag clashes with existing package name ({p} vs {})",
-                inst.package
-            )));
-        }
-        // Data alone that holds no documents (an empty JSON Lines file) is no value.
-        if inst.files.is_empty()
-            && !inst.data.is_empty()
-            && l.ctx.data(inst, &opts.data)?.is_empty()
-        {
-            continue;
-        }
-        let vs = if inst.data.is_empty() || (opts.schema.is_empty() && !opts.split) {
-            vec![l.ctx.build_with(inst, &opts.data)?]
+    for s in built.values {
+        l.places.push(s.placement);
+        // `-e` values have no package head.
+        l.heads.push(if opts.build.exprs.is_empty() {
+            head(&built.instances[s.instance])
         } else {
-            let mut cue_only = inst.clone();
-            cue_only.data.clear();
-            let root = l.ctx.build(&cue_only)?;
-            let schema = if opts.schema.is_empty() {
-                root
-            } else {
-                let mut ss = Vec::new();
-                if inst.files.is_empty() {
-                    return Err(Fail::new("-d/--schema flag specified without a schema"));
-                }
-                for d in opts.schema {
-                    ss.push(l.ctx.compile_expr_as(root, d, "--schema")?);
-                }
-                l.ctx.unify(&ss)
-            };
-            let mut inst = inst.clone();
-            if opts.split {
-                // `cue` takes the documents of separate files in path order.
-                inst.data.sort_by(|a, b| a.path.cmp(&b.path));
-            }
-            let docs = l.ctx.data(&inst, &opts.data)?;
-            // `cue` unifies the data with the schema (`v.Unify(schema)`), in that order, which
-            // decides the order of operands in conflict messages.
-            if opts.split {
-                docs.into_iter()
-                    .map(|d| l.ctx.unify(&[d, schema]))
-                    .collect()
-            } else {
-                let mut all = docs;
-                all.push(schema);
-                vec![l.ctx.unify(&all)]
-            }
-        };
-        for v in vs {
-            if opts.exprs.is_empty() {
-                l.values.push((String::new(), v));
-                l.heads.push(head(inst));
-            }
-            for e in opts.exprs {
-                if is_path(e)
-                    && let Some(x) = l.ctx.lookup(v, e)
-                {
-                    l.values.push((e.clone(), x));
-                    l.heads.push(String::new());
-                    continue;
-                }
-                let x = l.ctx.compile_expr(v, e)?;
-                l.values.push((String::new(), x));
-                l.heads.push(String::new());
-            }
-        }
+            String::new()
+        });
+        l.values.push((s.label, s.value));
     }
     Ok(l)
-}
-
-/// Whether `e` is a plain selector path (`a.b.#c`), looked up rather than compiled so errors
-/// keep its path.
-pub(crate) fn is_path(e: &str) -> bool {
-    !e.is_empty()
-        && e.split('.').all(|p| {
-            let p = p.trim_start_matches(['#', '_']);
-            let mut cs = p.chars();
-            cs.next()
-                .is_some_and(|c| c.is_ascii_alphabetic() || c == '$')
-                && cs.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-                && !matches!(p, "true" | "false" | "null")
-        })
 }
 
 /// The `-l` labels of every document of the data files named by `args` (for `import`).

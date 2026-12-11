@@ -115,7 +115,9 @@ impl Engine {
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
             Err(e) => {
-                let mut b = Engine::call_error(&func, e);
+                // Go wraps the builtin's error at the call (`finishCall`'s
+                // `NewPosf(Pos(callCtx.call), "error in call to %s")`): that is its position.
+                let mut b = Engine::call_error(&func, e).primary();
                 if func.name == "error" {
                     b.code = ErrCode::User;
                 }
@@ -164,10 +166,13 @@ impl Engine {
             } else {
                 format!("value {}", (k & pk).name())
             };
-            return Err(Value::bottom(Bottom::incomplete(format!(
-                "error in call to {}: non-concrete {what}",
-                func.name
-            ))));
+            return Err(Value::bottom(
+                Bottom::incomplete(format!(
+                    "error in call to {}: non-concrete {what}",
+                    func.name
+                ))
+                .primary(),
+            ));
         }
         if i + 1 == func.params.len()
             && !func.choices.is_empty()

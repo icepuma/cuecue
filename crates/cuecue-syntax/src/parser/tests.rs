@@ -481,11 +481,47 @@ fn deep_nesting_is_rejected_without_overflow() {
             let r = parse_file(&src, FileId(0));
             assert_ne!(r.diagnostics, []);
         }
-        let ok = format!("a: {}1{}", "[".repeat(200), "]".repeat(200));
-        assert_eq!(parse_file(&ok, FileId(0)).diagnostics, []);
-        // Long chains are not nesting: no limit, no recursive drop.
-        let chain = format!("a: 1{}", " | 1".repeat(200_000));
-        assert_eq!(parse_file(&chain, FileId(0)).diagnostics, []);
+    });
+    assert!(h.join().is_ok());
+}
+
+/// Go's `TestNestingDepthLimit` (`cue/parser/parser_test.go`).
+#[test]
+fn nesting_depth_limit_like_go() {
+    let h = std::thread::spawn(|| {
+        let (nest, chain) = (10_000, 100_000);
+        for (open, close, depth, err) in [
+            ("[", "]", nest + 1, true),
+            ("{a:", "}", nest + 1, true),
+            ("(", ")", nest + 1, true),
+            ("!", "", nest + 1, true),
+            ("len(", ")", nest + 1, true),
+            ("len(", ")", nest - 100, false),
+            ("(", ")", nest - 100, false),
+            ("func(", ")", nest - 100, false),
+            ("a: ", "", nest + 1, false),
+            ("1+", "", nest + 1, false),
+            ("", "[0]", nest + 1, false),
+            ("a: ", "", chain + 1, true),
+            ("1+", "", chain + 1, true),
+            ("", "[0]", chain + 1, true),
+        ] {
+            let src = format!("{}1{}", open.repeat(depth), close.repeat(depth));
+            let d = parse_file(&src, FileId(0)).diagnostics;
+            assert_eq!(!d.is_empty(), err, "{open:?} x {depth}: {d:?}");
+            if err {
+                let limit = if depth > chain { chain } else { nest };
+                let want = format!("nesting depth of {limit}");
+                assert!(d[0].message.contains(&want), "{open:?}: {d:?}");
+            }
+        }
+        // Comprehensions are not counted, like Go; they only need stack.
+        let src = format!(
+            "y: [1]\nx: {{{}a: 1{}}}\n",
+            "for x in y {".repeat(30_000),
+            "}".repeat(30_000)
+        );
+        assert_eq!(parse_file(&src, FileId(0)).diagnostics, []);
     });
     assert!(h.join().is_ok());
 }

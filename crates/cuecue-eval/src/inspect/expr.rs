@@ -1,7 +1,7 @@
 //! A value's top-level expression and its operands as values (Go's `cue.Value.Expr`).
 
 use crate::ir::{ArcType, BinOp, BoundOp, Decl, ExprId, Ir, StructLit, UnOp};
-use crate::kind::Kind;
+use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::runtime::Runtime;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
@@ -129,12 +129,108 @@ impl Runtime {
     /// where `v`'s did, so [`Runtime::reference`] works on them.
     pub fn expr(&mut self, v: VertexId) -> (Op, Vec<VertexId>) {
         let cs = self.eng.store.v(v).conjuncts.clone();
-        match cs.as_slice() {
-            [] => (Op::None, vec![v]),
+        let start = self.eng.store.vertices.len();
+        let (op, xs) = match cs.as_slice() {
+            [] => return (Op::None, vec![v]),
             [c] => self.conjunct_expr(v, c),
             _ => (
                 Op::And,
                 cs.into_iter().map(|c| self.remake_conj(c)).collect(),
+            ),
+        };
+        // Like Go's `remakeValue`, a value remade here takes the place of `v`: its label
+        // and parent, so that paths and references through it are `v`'s. Only values made
+        // by this call: an operand may be an existing vertex, such as a reference's frame,
+        // and re-parenting that could make a cycle.
+        let (label, parent) = (self.eng.store.v(v).label, self.eng.store.v(v).parent);
+        for &x in &xs {
+            let y = self.eng.store.v(x);
+            if x.0 as usize >= start && y.parent.is_none() && y.label == Label::index(0) {
+                let t = self.eng.store.vm(x);
+                (t.label, t.parent) = (label, parent);
+            }
+        }
+        (op, xs)
+    }
+
+    /// The top-level operation of `v`'s evaluated value and its operands (Go's
+    /// `v.Eval().Expr()`): an unresolved disjunction is `Or` of its alternatives (a default
+    /// that another alternative subsumes left out), a value with bounds or validators is
+    /// `And` of those, simplified as evaluated, then the kind if they admit more
+    /// (`int32 & >10` is `(And, [>10, int])`), a single bound is that bound, a single
+    /// validator its call (`(Call, [list.UniqueItems])`); anything else is `(None, [v])`.
+    pub fn eval_expr(&mut self, v: VertexId) -> (Op, Vec<VertexId>) {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        if x.is_disjunction {
+            let ds = x.disjuncts().to_vec();
+            let values: Vec<VertexId> = ds
+                .iter()
+                .map(|d| self.eng.value_vertex(d.value.clone()))
+                .collect();
+            let mut a = Vec::new();
+            for (i, d) in ds.iter().enumerate() {
+                // Go: a default that a regular alternative subsumes adds nothing.
+                if d.mode == DefaultMode::Is
+                    && (0..ds.len())
+                        .filter(|&j| ds[j].mode != DefaultMode::Is)
+                        .any(|j| self.subsumes(values[j], values[i]))
+                {
+                    continue;
+                }
+                a.push(values[i]);
+            }
+            return match a.as_slice() {
+                [x] => self.eval_expr(*x),
+                _ => (Op::Or, a),
+            };
+        }
+        let cs: Vec<Value> = x.constraints().iter().map(|c| c.0.clone()).collect();
+        // Go: a struct or list keeps its validators beside its value (`[...int] &
+        // list.MinItems(1)` is the list itself).
+        if cs.is_empty() || x.is_struct || x.is_list {
+            return match self.eng.value_of(w) {
+                Value::Bound(op, b) => {
+                    let b = self.eng.value_vertex((*b).clone());
+                    (bound_op(op), vec![b])
+                }
+                _ => (Op::None, vec![v]),
+            };
+        }
+        // Go's `getValidators`: the bounds and validators, then the kind if they admit more
+        // than it (`int32 & >10` is `>10 & int`; `list.UniqueItems()` is the validator).
+        let nk = self.incomplete_kind(w);
+        let kind = cs.iter().fold(Kind::TOP, |k, c| {
+            k & match c {
+                Value::Bound(op, b) => crate::value::bound_kind(*op, b),
+                Value::Validator(vd) => self
+                    .eng
+                    .registry
+                    .func(vd.func)
+                    .and_then(|f| f.params.first().copied())
+                    .unwrap_or(Kind::TOP),
+                other => other.scalar_kind(),
+            }
+        });
+        let mut a = cs;
+        if !kind.leq(nk) {
+            a.push(Value::Basic(nk));
+        }
+        match a.as_slice() {
+            [Value::Bound(op, b)] => {
+                let b = self.eng.value_vertex((**b).clone());
+                (bound_op(*op), vec![b])
+            }
+            // Go: a lone validator is its call.
+            [Value::Validator(vd)] => {
+                let vd = vd.clone();
+                let mut xs = vec![self.eng.value_vertex(Value::Func(vd.func))];
+                xs.extend(vd.args.iter().map(|x| self.eng.value_vertex(x.clone())));
+                (Op::Call, xs)
+            }
+            _ => (
+                Op::And,
+                a.into_iter().map(|x| self.eng.value_vertex(x)).collect(),
             ),
         }
     }
@@ -274,30 +370,30 @@ impl Runtime {
         close: CloseCtx,
     ) -> (Op, Vec<VertexId>) {
         let lit = self.eng.prog.strukt(sid).clone();
+        // As in Go, an embedded value (`int`, `1`, `_`: an `adt.Value`) is a declaration
+        // like the fields; only embedded expressions split the literal. The kind added to
+        // the fields below is such a value, so the remade literal does not split again.
+        let embedding =
+            |rt: &Self, d: &Decl| matches!(d, Decl::Embed(x) if !is_value(rt.eng.prog.ir(*x)));
         let embeds: Vec<ExprId> = lit
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::Embed(x) => Some(*x),
+                Decl::Embed(x) if embedding(self, d) => Some(*x),
                 _ => None,
             })
             .collect();
         if embeds.is_empty() {
             return (Op::None, vec![v]);
         }
-        let inner = self.eng.new_env(Some(env), v);
-        let mut a: Vec<VertexId> = embeds
-            .into_iter()
-            .map(|x| self.remake(x, inner, close))
-            .collect();
         let fields: Vec<Decl> = lit
             .decls
             .into_iter()
-            .filter(|d| !matches!(d, Decl::Embed(_)))
+            .filter(|d| !embedding(self, d))
             .collect();
-        if !fields.is_empty() {
-            // ponytail: a fresh struct literal per call; memoize per `e` if hosts call this in
-            // a loop.
+        let rest = if fields.is_empty() {
+            None
+        } else {
             let k = self.incomplete_kind(v);
             let mut decls = Vec::new();
             if k != Kind::STRUCT && k != Kind::BOTTOM {
@@ -312,8 +408,16 @@ impl Runtime {
             });
             let pos = self.eng.prog.pos(e);
             let s = self.eng.prog.add(Ir::Struct(sid), pos);
-            a.push(self.remake(s, env, close));
-        }
+            Some(self.remake(s, env, close))
+        };
+        // Go: the embeddings see the fields through the struct of the fields alone, not
+        // through `v`, which may be a disjunction they make (`#D: {{} | {c: #H}, #H: ...}`).
+        let inner = self.eng.new_env(Some(env), rest.unwrap_or(v));
+        let mut a: Vec<VertexId> = embeds
+            .into_iter()
+            .map(|x| self.remake(x, inner, close))
+            .collect();
+        a.extend(rest);
         if let [x] = a.as_slice() {
             return self.expr(*x);
         }
@@ -354,4 +458,19 @@ impl Runtime {
             _ => None,
         }
     }
+}
+
+/// Whether `x` is a value (Go's `adt.Value`) rather than an expression to evaluate.
+fn is_value(x: &Ir) -> bool {
+    matches!(
+        x,
+        Ir::Basic(_)
+            | Ir::Top
+            | Ir::Null
+            | Ir::Bool(_)
+            | Ir::Num(_)
+            | Ir::Str(_)
+            | Ir::Bytes(_)
+            | Ir::Bottom(_)
+    )
 }

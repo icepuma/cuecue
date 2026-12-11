@@ -110,10 +110,27 @@ impl Engine {
             | (BinOp::Mul, Value::Num(n), Value::Str(s))
                 if n.is_int() =>
             {
-                let k = crate::num::to_i64(n).filter(|&k| k >= 0).unwrap_or(0);
-                Some(Value::Str(Arc::from(
-                    s.repeat(usize::try_from(k).unwrap_or(0)).as_str(),
-                )))
+                return match repeat_count(n, "string multiplication") {
+                    Ok(k) => Value::Str(Arc::from(s.repeat(k).as_str())),
+                    Err(b) => Value::bottom(b),
+                };
+            }
+            (BinOp::Mul, Value::Bytes(s), Value::Num(n))
+            | (BinOp::Mul, Value::Num(n), Value::Bytes(s))
+                if n.is_int() =>
+            {
+                return match repeat_count(n, "bytes multiplication") {
+                    Ok(k) => Value::Bytes(Arc::from(s.repeat(k).as_slice())),
+                    Err(b) => Value::bottom(b),
+                };
+            }
+            (BinOp::Mul, Value::Num(n), Value::Vertex(w))
+            | (BinOp::Mul, Value::Vertex(w), Value::Num(n))
+                if n.is_int() && self.store.v(self.store.deref(*w)).is_list =>
+            {
+                return Value::bottom(Bottom::eval(
+                    "Multiplication of lists is superseded by list.Repeat; see https://cuelang.org/e/v0.11-list-arithmetic",
+                ));
             }
             (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, _, _) => {
                 let ord = match (&a, &b) {
@@ -375,4 +392,28 @@ fn num(r: Result<crate::num::Num, crate::num::NumError>) -> Value {
         Ok(n) => Value::Num(n),
         Err(e) => Value::bottom(Bottom::eval(format!("failed arithmetic: {e}"))),
     }
+}
+
+/// `adt.MaxRepeatCount`: the largest count of string and bytes multiplication.
+const MAX_REPEAT_COUNT: u64 = 1_000_000;
+
+/// Go's `OpContext.repeatCount`: the count `n` as a `uint64` no larger than
+/// [`MAX_REPEAT_COUNT`].
+fn repeat_count(n: &crate::num::Num, what: &str) -> Result<usize, Bottom> {
+    let i = n
+        .to_int()
+        .ok_or_else(|| Bottom::eval(format!("cannot convert number {n} to uint64")))?;
+    if i.is_negative() {
+        return Err(Bottom::eval("cannot convert negative number to uint64"));
+    }
+    let k: u64 = i
+        .to_string()
+        .parse()
+        .map_err(|_| Bottom::eval(format!("cannot convert number {n} to uint64")))?;
+    if k > MAX_REPEAT_COUNT {
+        return Err(Bottom::eval(format!(
+            "{what} count {k} exceeds limit of {MAX_REPEAT_COUNT}"
+        )));
+    }
+    usize::try_from(k).map_err(|_| Bottom::eval(format!("cannot convert number {n} to uint64")))
 }

@@ -12,7 +12,6 @@ use crate::cache::ParseCache;
 use crate::config::LoadConfig;
 use crate::embed;
 use crate::error::{ErrorPos, LoadError};
-use crate::filetype::FileKind;
 use crate::fs::{FileSystem, Overlay};
 use crate::instance::{DataFile, Embed, EmbedValue, File, Injected, Injection, Instance};
 use crate::modfile::{Module, parse_module};
@@ -194,19 +193,17 @@ impl<'a> Loader<'a> {
         Ok(out)
     }
 
-    /// Like [`Loader::load`], for hosts that handle CUE only: data file arguments are an
-    /// error. Unlike `load`, relative paths are relative to the filesystem root, not to the
-    /// loader's directory (which then only locates the module).
+    /// Like [`Loader::load`], but relative paths are relative to the filesystem root, not to
+    /// the loader's directory (which then only locates the module).
     pub fn load_args(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
-        for a in args {
-            if a.ends_with(':')
-                || FileKind::of_path(a).is_some_and(|k| k != FileKind::Cue)
-                || (a.contains(':') && !a.starts_with('.') && !a.contains('/'))
-            {
-                return Err(LoadError::new(format!("unsupported data argument {a}")));
-            }
-        }
-        let args: Vec<String> = args.iter().map(|a| from_root(&self.dir, a)).collect();
+        let (_, files) = crate::args::split_args(args);
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| {
+                let file = files.iter().any(|f| std::ptr::eq(*f, a.as_str()));
+                from_root(&self.dir, a, file)
+            })
+            .collect();
         self.load(&args)
     }
 
@@ -298,6 +295,30 @@ impl<'a> Loader<'a> {
         let f = self.parse_src(key.clone(), src, loc.version.clone());
         self.files.borrow_mut().insert(key, Arc::clone(&f));
         Ok(f)
+    }
+
+    /// A `.proto` file read as CUE (Go's `protobuf.Extract`), with the imports it names found
+    /// through [`LoadConfig::proto_paths`]; `arg` is the path as given, for messages.
+    pub(crate) fn parse_proto(
+        &self,
+        loc: &Loc<'_>,
+        path: &str,
+        arg: &str,
+    ) -> Result<Arc<File>, LoadError> {
+        use cuecue_encoding::proto;
+        let cfg = proto::Config {
+            paths: self.cfg.proto_paths.clone(),
+            pkg_name: self.cfg.proto_package.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let mut read = |p: &str| {
+            let p = resolve(&self.dir, p)?;
+            self.read_text(loc.fs, &p).ok()
+        };
+        let src = proto::Extractor::new(cfg, &mut read)
+            .extract(arg)
+            .map_err(LoadError::new)?;
+        Ok(self.parse_src(path.to_owned(), src, loc.version.clone()))
     }
 
     /// Reads a file; `-` is the configured stdin, if any.
@@ -737,8 +758,10 @@ fn inside_cue_mod(dir: &str) -> bool {
 }
 
 /// Rewrites a root-relative path argument (`./x`, `./x:pkg`, `x/y.cue`) relative to `dir`.
-fn from_root(dir: &str, arg: &str) -> String {
-    let file = arg.ends_with(".cue") && !arg.starts_with('/');
+/// `file` says it is a file argument (Go's `filetypes.SplitArgs`); `qualifier:` scopes and
+/// stdin (`-`) are kept.
+fn from_root(dir: &str, arg: &str, file: bool) -> String {
+    let file = file && !arg.starts_with('/') && arg != "-" && !arg.ends_with(':');
     if dir.is_empty() || !(file || crate::path::is_local(arg)) {
         return arg.to_owned();
     }
@@ -787,13 +810,16 @@ mod tests {
 
     #[test]
     fn root_relative_args() {
-        assert_eq!(from_root("foo", "./foo"), ".");
-        assert_eq!(from_root("foo", "./foo/x.cue"), "./x.cue");
-        assert_eq!(from_root("foo", "_gen.cue"), "../_gen.cue");
-        assert_eq!(from_root("a/b", "./a/c:p"), "../c:p");
-        assert_eq!(from_root("foo", "./foo/..."), "./...");
-        assert_eq!(from_root("foo", "mod.com/x"), "mod.com/x");
-        assert_eq!(from_root("", "./x"), "./x");
+        assert_eq!(from_root("foo", "./foo", false), ".");
+        assert_eq!(from_root("foo", "./foo/x.cue", true), "./x.cue");
+        assert_eq!(from_root("foo", "_gen.cue", true), "../_gen.cue");
+        assert_eq!(from_root("a/b", "./a/c:p", false), "../c:p");
+        assert_eq!(from_root("foo", "./foo/...", false), "./...");
+        assert_eq!(from_root("foo", "mod.com/x", false), "mod.com/x");
+        assert_eq!(from_root("", "./x", false), "./x");
+        assert_eq!(from_root("foo", "foo/d.json", true), "./d.json");
+        assert_eq!(from_root("foo", "json:", true), "json:");
+        assert_eq!(from_root("foo", "-", true), "-");
     }
 
     #[test]

@@ -9,6 +9,7 @@ def_issue2251
 def_issue2252
 def_issue3484
 def_issue3646
+def_issue4350
 def_jsonschema_from_cue
 def_openapi
 def_openapi_nodoc
@@ -24,6 +25,7 @@ embed_nonfield
 embed_windows
 empty_yaml
 encoding_empty
+encoding_ini
 encoding_toml
 encoding_xml_koala
 eval_concrete
@@ -42,9 +44,12 @@ eval_loaderr
 eval_mixedfiletypes
 eval_newline
 eval_notexistfatal
+eval_notexistincomplete
+eval_resolve
 eval_stdin
 eval_tags
 eval_tool
+eval_toplevel_layout
 export
 export_compact
 export_cue
@@ -59,10 +64,12 @@ export_let_nested
 export_list
 export_out
 export_select
+export_yaml
 export_yaml_indentseq
 file_forms
 filetypes_matrix
 filetypes_out_forms
+filetypes_pb
 fmt
 fmt_check
 fmt_diff
