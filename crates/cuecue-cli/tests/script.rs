@@ -51,7 +51,7 @@ struct Background {
 }
 
 /// `cue mod` commands cuecue does not implement.
-const MOD_OUT_OF_SCOPE: &[&str] = &["registry", "upgrade"];
+const MOD_OUT_OF_SCOPE: &[&str] = &["registry"];
 
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &["cmd", "trim", "lsp", "exp", "completion", "add", "refactor"];

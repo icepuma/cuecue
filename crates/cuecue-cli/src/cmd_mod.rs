@@ -10,6 +10,7 @@ use crate::{Fail, Result};
 mod mirror;
 mod publish;
 mod rename;
+mod upgrade;
 mod vcs;
 
 #[derive(Subcommand, Debug)]
@@ -42,6 +43,13 @@ pub(crate) enum ModCmd {
     },
     /// fix a legacy cue.mod/module.cue file
     Fix,
+    /// upgrade the module to a new language version
+    Upgrade {
+        version: String,
+        /// write the files that converted and bump the version even when some file could not be converted
+        #[arg(short = 'f', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        force: Option<bool>,
+    },
     /// mirror module content between registries
     Mirror {
         modules: Vec<String>,
@@ -315,6 +323,7 @@ fn fix() -> Result<()> {
 pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
     match cmd {
         ModCmd::Fix => fix(),
+        ModCmd::Upgrade { version, force } => upgrade::upgrade(version, force.unwrap_or(false)),
         ModCmd::Mirror {
             modules,
             dry_run,
