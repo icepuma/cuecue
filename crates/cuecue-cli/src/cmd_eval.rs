@@ -434,7 +434,7 @@ const SCHEMA: &str = "\0schema";
 /// [`input::load`].
 fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> {
     let (schemas, rest) = crate::cmd_import::split_schemas(a)?;
-    if schemas.is_empty() || !rest.is_empty() {
+    if schemas.is_empty() || rest {
         // With other inputs, the library reads the schema files into their instance.
         return input::load(env, &a.args, lopts);
     }

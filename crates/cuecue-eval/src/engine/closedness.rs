@@ -292,7 +292,9 @@ impl Engine {
         let arcs = self.store.v(v).arcs.clone();
         for a in arcs {
             let label = self.store.v(a).label;
-            if !label.is_regular() {
+            // Integer labels are checked too (Go's `allowedInClosed`): only lists closed like
+            // structs (`@experiment(openlists)`) declare them.
+            if !label.is_regular() && label.as_index().is_none() {
                 continue;
             }
             if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent {

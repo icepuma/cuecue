@@ -193,6 +193,7 @@ modtidy_with_existing_version
 modtidy_with_generated_code
 modtidy_with_version
 no_read_stdin
+openlists_export
 path_flag
 pkg_resolution_focus
 pkg_resolution_multiple_packages_build_attr

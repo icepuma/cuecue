@@ -49,7 +49,21 @@ impl Engine {
         ctx.progress += 1;
         self.mark_list(v, pos, Some(e));
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        // Go's `processListLit` under the OpenLists experiment: a list literal limits the
+        // length only if it ends in `..._|_`; otherwise it is open, and a list in a definition
+        // or `close` is closed by the check that closes structs, on its integer labels.
+        let open_lists = self.prog.open_lists.contains(&pos.file);
+        if open_lists && !close.group.is_none() {
+            self.ensure_groups(v, close.group);
+            if rest.is_some() {
+                self.declare_open(v, close.group);
+            }
+            for i in 0..n {
+                self.declare_label(v, close.group, Label::index(i));
+            }
+        }
         match rest {
+            None if open_lists => self.store.vm(v).list_open = true,
             None => self.set_list_len(v, n, pos, false),
             Some(t) => {
                 self.store.vm(v).list_open = true;

@@ -123,7 +123,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    pub(crate) fn display(&self, path: &str) -> String {
+    pub fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -304,9 +304,12 @@ impl Context {
                     None
                 };
                 let mut t = crate::data::Text::default();
-                match &pb {
-                    Some(node) => node.render(&mut t),
-                    None => t.append(&orig),
+                if let Some(node) = &pb {
+                    node.render(&mut t);
+                } else if let Some(s) = self.interpret_document(df, &data, doc, src, inst, opts)? {
+                    t = s;
+                } else {
+                    t.append(&orig);
                 }
                 let labels = if opts.path.is_empty() {
                     Some(Vec::new())
