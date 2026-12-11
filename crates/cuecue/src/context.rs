@@ -57,6 +57,11 @@ pub struct Context {
     dir: String,
     /// The filesystem root on disk, for decode errors that name a file without a position.
     os_root: Option<String>,
+    /// Converts data files read as schemas ([`Context::set_interpreter`]).
+    pub(crate) interpreter: Option<crate::interpret::Interpreter>,
+    /// Generated CUE files by (path, text): the source they were converted from and the
+    /// map of their offsets into it.
+    remaps: HashMap<(String, String), crate::interpret::Converted>,
 }
 
 impl std::fmt::Debug for Context {
@@ -91,6 +96,8 @@ impl Context {
             anon: 0,
             dir: String::new(),
             os_root: None,
+            interpreter: None,
+            remaps: HashMap::new(),
         }
     }
 
@@ -116,7 +123,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    fn display(&self, path: &str) -> String {
+    pub(crate) fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -494,6 +501,13 @@ impl Context {
     /// one that is a disjunction even with a default (`*x | "foo"`).
     pub fn is_label(&mut self, v: Value) -> bool {
         self.disjunction(v).is_none()
+    }
+
+    /// Records that CUE `text` of the instance file at `path` was generated from `src`, with
+    /// `map` pairing its offsets with `src`'s, so positions in it point into `src`.
+    pub(crate) fn remap_file(&mut self, path: &str, text: &str, src: &str, map: Vec<(u32, u32)>) {
+        self.remaps
+            .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
     }
 
     /// Registers a source file for positions; returns its index.
@@ -950,10 +964,15 @@ impl Context {
         }
         let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
         for f in &inst.files {
+            // Positions in converted schemas point into their source.
+            let (src, remap) = match self.remaps.get(&(f.path.clone(), f.src.clone())) {
+                Some((src, map)) => (src.as_str(), map.clone()),
+                None => (f.src.as_str(), Vec::new()),
+            };
             self.files.push(SrcFile {
                 display: self.display(&f.path),
-                map: SourceMap::new(&f.src),
-                remap: Vec::new(),
+                map: SourceMap::new(src),
+                remap,
             });
         }
         let srcs: Vec<SourceFile<'_>> = inst

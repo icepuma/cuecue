@@ -123,7 +123,10 @@ cmd/export_issue2391.1
 cmd/export_issue2391.2
 cmd/export_issue2391.3
 cmd/export_issue3341.1
+cmd/export_issue3341.2
+cmd/export_issue3341.3
 cmd/export_issue3341.4
+cmd/export_issue3341.5
 cmd/export_issue3341.6
 cmd/export_issue3368.1
 cmd/export_issue3368.2

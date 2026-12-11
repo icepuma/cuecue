@@ -492,6 +492,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     let loader = Loader::with_config(&fs, cfg);
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     let mut ctx = cuecue::Context::new();
+    ctx.set_interpreter(cuecue_schema::interpreter());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let built = ctx.build_instances(insts, &opts.build)?;
     let mut l = Loaded {

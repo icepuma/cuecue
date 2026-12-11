@@ -8,7 +8,7 @@ use crate::config::EmbedDecoder;
 use crate::error::LoadError;
 use crate::filetype::{FileKind, extension};
 use crate::fs::FileSystem;
-use crate::instance::{Content, DataFile, EmbedPattern, EmbedValue};
+use crate::instance::{Content, DataFile, EmbedPattern, EmbedValue, SchemaTags};
 use crate::walk::{self, Ctx, Visitor};
 
 /// A validated `@embed` attribute.
@@ -268,6 +268,8 @@ fn read(
             kind: FileKind::Cue,
             content: Content::Text((dec.0)(t, &bytes, file)?),
             protobuf: false,
+            interpretation: None,
+            tags: SchemaTags::default(),
         });
     }
     read_known(fs, &path, file, typ).map_err(LoadError::new)
@@ -308,6 +310,8 @@ fn read_known(
         kind,
         content,
         protobuf: false,
+        interpretation: None,
+        tags: SchemaTags::default(),
     };
     match kind {
         FileKind::Cue => return Err("encoding \"cue\" not (yet) supported".into()),

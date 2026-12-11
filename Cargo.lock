@@ -239,6 +239,7 @@ name = "cuecue-conformance"
 version = "0.1.0"
 dependencies = [
  "cuecue",
+ "cuecue-schema",
  "serde_json",
 ]
 
