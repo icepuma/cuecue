@@ -829,7 +829,12 @@ impl<'a> Loader<'a> {
         inst.embeds = embeds.into_iter().map(|(e, _)| e).collect();
         // Imports.
         let mut imports: BTreeMap<String, Arc<Instance>> = BTreeMap::new();
-        for f in &inst.files {
+        let files: &[crate::File] = if self.cfg.skip_imports {
+            &[]
+        } else {
+            &inst.files
+        };
+        for f in files {
             let ast = &f.parsed.ast;
             for spec in &ast[ast.file.imports] {
                 let Some(p) = unquote(spec.path.text(&f.src))

@@ -52,7 +52,7 @@ struct Background {
 }
 
 /// `cue` commands cuecue does not implement.
-const OUT_OF_SCOPE: &[&str] = &["trim", "lsp", "exp", "completion", "add", "refactor"];
+const OUT_OF_SCOPE: &[&str] = &["trim", "lsp", "completion", "add", "refactor"];
 
 const SUPPORTED: &[&str] = &[
     "exec",
@@ -783,6 +783,9 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             let sub = ws.next().unwrap_or_default();
             if OUT_OF_SCOPE.contains(&sub) {
                 return Outcome::Unsupported(format!("cue {sub}"));
+            }
+            if sub == "exp" && ws.clone().next() != Some("ast") {
+                return Outcome::Unsupported(format!("cue exp {}", ws.next().unwrap_or_default()));
             }
             if sub == "get" && ws.next() == Some("go") {
                 return Outcome::Unsupported("cue get go".to_owned());
