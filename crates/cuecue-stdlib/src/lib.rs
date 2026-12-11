@@ -14,6 +14,8 @@ pub mod encoding;
 mod error;
 pub mod math;
 pub mod net;
+pub mod tabwriter;
+pub mod template;
 pub mod text;
 pub mod uuid;
 
