@@ -26,6 +26,7 @@ pub mod regexp;
 pub mod strconv;
 pub mod strings;
 pub mod r#struct;
+pub mod uuid;
 
 use cuecue_eval::builtin::{Package, Registry};
 
@@ -48,6 +49,7 @@ pub fn packages() -> Vec<Package> {
         strconv::package(),
         strings::package(),
         r#struct::package(),
+        uuid::package(),
     ]
 }
 
