@@ -104,15 +104,13 @@ pub(crate) struct Running {
     start: Instant,
 }
 
-/// Starts `cmd` (stdout and stderr captured), writing `stdin` to it if given.
+/// Starts `cmd` (stdout and stderr captured), writing `stdin` to it if given; otherwise the
+/// process reads the stdin set on `cmd`.
 pub(crate) fn spawn(cmd: &mut Command, stdin: Option<&str>) -> Result<Running, String> {
-    cmd.stdin(if stdin.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    })
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    if stdin.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd, 0);
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
@@ -203,6 +201,9 @@ fn kill_group(child: &Child) {
 }
 
 #[cfg(all(test, unix))]
+// `script` runs without libtest's harness, which drops `#[test]` functions; `export_corpus`
+// runs this test.
+#[allow(unused_imports)]
 mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};

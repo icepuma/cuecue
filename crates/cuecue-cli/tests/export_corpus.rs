@@ -51,6 +51,7 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
                 .args(["export", "--out", fmt])
                 .args(&case.args)
                 .current_dir(&work)
+                .stdin(std::process::Stdio::null())
                 .env("CUE_REGISTRY", "none")
                 .env("CUE_CACHE_DIR", work.join(".cache")),
             None,

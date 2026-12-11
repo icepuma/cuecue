@@ -110,6 +110,8 @@ impl Engine {
                     };
                     if let Some(e) = err {
                         errs.push(e);
+                        // Go's `freeDisjunct` of a failed disjunct.
+                        self.stat_free_tree(created);
                         continue;
                     }
                     if p.mode == DefaultMode::Is || p.orig == DefaultMode::Is {
@@ -178,6 +180,14 @@ impl Engine {
                 self.empty_disjunction(v, &errs);
                 return;
             }
+            // Go frees the partial results of the steps before the last.
+            if k > 0 {
+                for p in &cross {
+                    if let Value::Vertex(w) = p.value {
+                        self.stat_free_tree(w);
+                    }
+                }
+            }
             cross = dst;
         }
         let mut results: Vec<Disjunct> = cross
@@ -234,6 +244,7 @@ impl Engine {
         ex.deferred = deferred.to_vec();
         ex.left_mode = left;
         ex.attempt_only = attempt_only;
+        self.stat_disjunct(v, dv);
         dv
     }
 
@@ -276,6 +287,11 @@ impl Engine {
             if same {
                 if x.mode == DefaultMode::Is {
                     d.mode = DefaultMode::Is;
+                }
+                // Go's `mergeCloseInfo` into the disjunct kept, and `freeDisjunct`.
+                if let (Value::Vertex(a), Value::Vertex(b)) = (&d.value, &x.value) {
+                    self.stat_merge_infos(*a, *b);
+                    self.stat_free_tree(*b);
                 }
                 return;
             }

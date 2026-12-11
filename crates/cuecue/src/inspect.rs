@@ -281,6 +281,12 @@ impl Context {
         self.rt.def_syntax_for(v.0, postfix_aliases)
     }
 
+    /// An incomplete value as `cue eval` prints it: its leaf conjuncts, ordered as Go's
+    /// fallback to expression mode orders them, joined by `&` (`#s & {}`).
+    pub fn leaf_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
+        self.rt.leaf_syntax_for(v.0, postfix_aliases)
+    }
+
     /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
     pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
         self.rt.subsumes(a.0, b.0)
@@ -607,14 +613,41 @@ mod recursion_tests {
     }
 
     #[test]
-    fn nonconcrete_bound_keeps_kind() {
+    fn incomplete_values_have_no_kind() {
+        // Go's `IncompleteKind` is `Vertex.Kind`: `_|_` for an incomplete value, such as a
+        // reference to an optional field or a bound on a non-concrete one (probed on v0.18).
         let mut ctx = Context::new();
-        let src = "requests: cpu?: number\nlimits: cpu?: number & >=requests.cpu\n";
+        let src = "requests: cpu?: number\nlimits: cpu?: number & >=requests.cpu\n\
+                   a?: int\nb?: a\n#D: {x: number, y: number & >=x, z?: string, w?: z, u: x + 1}\n";
         let root = ctx.compile_str("in.cue", src).unwrap();
-        let l = ctx.lookup(root, "limits").unwrap();
-        let f = ctx.fields(l);
-        let c = f[0].value;
-        assert_eq!(ctx.incomplete_kind(c), Kind::NUMBER);
+        let mut got = Vec::new();
+        let mut walk = vec![(String::new(), root)];
+        while let Some((pre, v)) = walk.pop() {
+            for f in ctx.fields(v) {
+                let path = format!("{pre}{}", f.selector);
+                got.push((path.clone(), ctx.incomplete_kind(f.value)));
+                if ctx.incomplete_kind(f.value) == Kind::STRUCT {
+                    walk.push((format!("{path}."), f.value));
+                }
+            }
+        }
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        let want = [
+            ("#D", Kind::STRUCT),
+            ("#D.u", Kind::BOTTOM),
+            ("#D.w", Kind::BOTTOM),
+            ("#D.x", Kind::NUMBER),
+            ("#D.y", Kind::BOTTOM),
+            ("#D.z", Kind::STRING),
+            ("a", Kind::INT),
+            ("b", Kind::BOTTOM),
+            ("limits", Kind::STRUCT),
+            ("limits.cpu", Kind::BOTTOM),
+            ("requests", Kind::STRUCT),
+            ("requests.cpu", Kind::NUMBER),
+        ];
+        let want: Vec<(String, Kind)> = want.iter().map(|(p, k)| ((*p).to_owned(), *k)).collect();
+        assert_eq!(got, want);
     }
 
     #[test]

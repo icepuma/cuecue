@@ -235,7 +235,7 @@ impl Engine {
 
     /// The positions of the scalar of `v` (Go's `n.scalar`): those noted from when it was
     /// set; a type noted before it has no place in its conflicts.
-    fn scalar_positions(&self, v: VertexId) -> Vec<Pos> {
+    pub(crate) fn scalar_positions(&self, v: VertexId) -> Vec<Pos> {
         let vx = self.store.v(v);
         let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
         vx.pos.get(from..).unwrap_or_default().to_vec()
@@ -454,7 +454,11 @@ impl Engine {
                 };
                 if let Some(t) = tighter {
                     if t {
-                        self.store.vm(v).extra().constraints[i] = (c, pos);
+                        // Go's addValueConjunct drops the looser bound and inserts the
+                        // tighter one anew: it is the newest bound.
+                        let cs = &mut self.store.vm(v).extra().constraints;
+                        cs.remove(i);
+                        cs.push((c, pos));
                     }
                     return;
                 }

@@ -40,6 +40,7 @@ mod render;
 mod simplify;
 mod style;
 pub mod tree;
+mod v1;
 
 pub use simplify::doc_comments;
 pub use tree::{Comment, Constraint, FieldData, Node, NodeId, Pos, RelPos, Str, Tree};
@@ -60,6 +61,12 @@ pub struct FormatOptions {
     /// The language version [`format_source`] parses at, for files without a `@version`
     /// attribute (Go's `parser.Version` in `cue fmt`); `None` is the latest.
     pub language_version: Option<String>,
+    /// Go's pre-v2 formatter, which `cue` uses with `CUE_EXPERIMENT=formatv2=0` (the
+    /// default reads it). It indents with tabs and aligns with a tab writer of width 8, or,
+    /// for an `indent` of spaces, as many spaces as there are (Go's `IndentWidth` with
+    /// `TabIndent(false)`, as `cue eval` passes); `indent_width` and `line_width` are the v2
+    /// formatter's.
+    pub legacy: bool,
 }
 
 impl Default for FormatOptions {
@@ -70,8 +77,19 @@ impl Default for FormatOptions {
             indent_width: 4,
             line_width: 120,
             language_version: None,
+            legacy: legacy(),
         }
     }
+}
+
+/// Whether the `formatv2` experiment is off (Go's `cueexperiment.Flags.FormatV2`, read once
+/// from `CUE_EXPERIMENT`). A value `cue` rejects leaves it on.
+fn legacy() -> bool {
+    static LEGACY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LEGACY.get_or_init(|| {
+        let env = std::env::var("CUE_EXPERIMENT").unwrap_or_default();
+        cuecue_syntax::version::global_experiments(&env).is_ok_and(|e| !e.contains(&"formatv2"))
+    })
 }
 
 /// The input could not be formatted.
@@ -139,6 +157,18 @@ pub fn format_source(src: &str, opts: &FormatOptions) -> Result<String, FormatEr
 /// expression) as CUE. Nodes without positions get the default layout; set [`RelPos`]
 /// hints (e.g. [`RelPos::Newline`] on a field) to force breaks.
 pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String {
+    if opts.legacy {
+        // An identifier that is not valid (only in trees not from the parser) prints as
+        // `*bad identifier*`.
+        let spaces = !opts.indent.is_empty() && opts.indent.bytes().all(|b| b == b' ');
+        let width = if spaces { opts.indent.len() } else { 8 };
+        let out = v1::fprint(tree, root, opts.simplify, width).unwrap_or_else(|(out, _)| out);
+        return if spaces {
+            out.replace('\t', &opts.indent)
+        } else {
+            out
+        };
+    }
     style::apply(
         tree,
         root,

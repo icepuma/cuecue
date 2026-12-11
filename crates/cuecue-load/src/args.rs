@@ -421,11 +421,10 @@ impl Loader<'_> {
                     })
                 })?,
             };
+            // XML without a variant (`xml+koala:`) fails when it is decoded, as Go's decoder
+            // does (`internal/encoding`).
             let kind = match kind {
                 FileKind::Ini(f) => FileKind::Ini(scope.flavor.or(f)),
-                FileKind::Unsupported("xml") => {
-                    return Err(LoadError::new("xml requires a variant, such as: xml+koala"));
-                }
                 k => k,
             };
             // `-` is the configured stdin, else a file named `-` (e.g. an overlay entry).
@@ -482,7 +481,12 @@ impl Loader<'_> {
             }
             let display = self.display(&loc, &path);
             let mut set = |t: &str| self.tag_is_set(t);
-            match crate::attr::should_build(&file.parsed.ast, &file.src, &mut set) {
+            let build = if self.cfg.all_cue_files {
+                Ok(())
+            } else {
+                crate::attr::should_build(&file.parsed.ast, &file.src, &mut set)
+            };
+            match build {
                 Ok(()) => {}
                 Err(crate::attr::Exclude::Excluded(why, _)) => {
                     b.ignored.push((display, why, true));

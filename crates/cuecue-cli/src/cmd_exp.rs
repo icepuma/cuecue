@@ -24,6 +24,8 @@ pub(crate) enum ExpCmd {
     },
     /// generate Go types from CUE definitions
     Gengotypes(GengotypesArgs),
+    /// remove and create files in bulk
+    Writefs,
 }
 
 #[derive(Args, Debug)]
@@ -82,6 +84,7 @@ pub(crate) fn run(cmd: &ExpCmd) -> Result<()> {
             cmd: AstCmd::Join(a),
         } => join(a),
         ExpCmd::Gengotypes(a) => gengotypes(a),
+        ExpCmd::Writefs => writefs(),
     }
 }
 
@@ -427,4 +430,385 @@ fn line_col(src: &str, off: u32) -> (u32, u32) {
         let lc = map.line_col(off);
         (lc.line, lc.col)
     }
+}
+
+/// One entry of `writefs`'s `create` (Go's `writefsFile`); `contents` is the raw JSON.
+#[derive(Default)]
+struct WritefsFile {
+    typ: String,
+    encoding: String,
+    contents: String,
+}
+
+/// Go's `writefsArgs`.
+#[derive(Default)]
+struct WritefsArgs {
+    tool: String,
+    remove: Vec<String>,
+    create: Vec<(String, WritefsFile)>,
+}
+
+/// The JSON type name Go's `UnmarshalTypeError` reports.
+fn json_kind(k: &cuecue_encoding::Kind<'_>) -> &'static str {
+    use cuecue_encoding::Kind;
+    match k {
+        Kind::Null => "null",
+        Kind::Bool(_) => "bool",
+        Kind::Int(_) | Kind::Float(_) => "number",
+        Kind::List(_) => "array",
+        Kind::Map(_) => "object",
+        _ => "string",
+    }
+}
+
+/// The value of the struct field `name` of `obj`, matched as Go's encoding/json does:
+/// exactly, else case-insensitively; the last of duplicate keys wins.
+fn json_field<'d, 'a>(
+    obj: cuecue_encoding::NodeRef<'d, 'a>,
+    name: &str,
+) -> Option<cuecue_encoding::NodeRef<'d, 'a>> {
+    obj.entries()
+        .rev()
+        .find(|(k, _)| k.as_str() == Some(name))
+        .or_else(|| {
+            obj.entries()
+                .rev()
+                .find(|(k, _)| k.as_str().is_some_and(|s| s.eq_ignore_ascii_case(name)))
+        })
+        .map(|(_, v)| v)
+}
+
+/// Go's `json.Unmarshal` into a string field (`null` leaves it empty).
+fn json_string(
+    v: cuecue_encoding::NodeRef<'_, '_>,
+    field: &str,
+) -> std::result::Result<String, String> {
+    use cuecue_encoding::Kind;
+    match v.kind() {
+        Kind::Null => Ok(String::new()),
+        Kind::String(s) => Ok(s.to_string()),
+        k => Err(format!(
+            "json: cannot unmarshal {} into Go struct field {field} of type string",
+            json_kind(k)
+        )),
+    }
+}
+
+/// Where the first JSON value of `src` ends: `json.Decoder` reads only that far, so what
+/// follows it is never looked at. A string or container ends at its closing byte, a
+/// literal or number at the next white space or structural byte (the white space
+/// included, for the scanner to check the literal against it).
+fn first_value_end(src: &str) -> usize {
+    let b = src.as_bytes();
+    let ws = |c: u8| matches!(c, b' ' | b'\t' | b'\r' | b'\n');
+    let mut i = 0;
+    while i < b.len() && ws(b[i]) {
+        i += 1;
+    }
+    let mut depth = 0usize;
+    let mut in_str = false;
+    while i < b.len() {
+        let c = b[i];
+        i += 1;
+        if in_str {
+            match c {
+                b'\\' => i += 1,
+                b'"' => {
+                    in_str = false;
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ if depth == 0 => {
+                let start = i - 1;
+                while i < b.len() && !ws(b[i]) && !b"{}[],:\"".contains(&b[i]) {
+                    i += 1;
+                }
+                // The scanner stops after a complete literal or number; within an
+                // incomplete one it rejects the next byte, which must be read too.
+                let tok = &b[start..i];
+                let complete = matches!(tok, b"true" | b"false" | b"null")
+                    || (!tok.is_empty() && tok[tok.len() - 1].is_ascii_digit());
+                return if i < b.len() && (ws(b[i]) || !complete) {
+                    i + 1
+                } else {
+                    i
+                };
+            }
+            _ => {}
+        }
+    }
+    b.len().min(i)
+}
+
+/// Go's `json.Decoder.Decode` of the first JSON value of `src` into `writefsArgs`.
+fn decode_writefs(src: &str) -> std::result::Result<WritefsArgs, String> {
+    use cuecue_encoding::{FileId, Kind, json};
+    let src = &src[..first_value_end(src)];
+    if src.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+        return Err("EOF".to_owned());
+    }
+    let data = json::decode(src, FileId(0)).map_err(|e| {
+        // Go's decoder reports the syntax error alone, and truncated input as
+        // `io.ErrUnexpectedEOF`.
+        match e.message.strip_prefix("invalid JSON: ") {
+            Some("unexpected end of JSON input") => "unexpected EOF".to_owned(),
+            Some(m) => m.to_owned(),
+            None => e.message.clone(),
+        }
+    })?;
+    let Some(root) = data.root() else {
+        return Err("EOF".to_owned());
+    };
+    let mut args = WritefsArgs::default();
+    match root.kind() {
+        Kind::Null => return Ok(args),
+        Kind::Map(_) => {}
+        k => {
+            return Err(format!(
+                "json: cannot unmarshal {} into Go value of type cmd.writefsArgs",
+                json_kind(k)
+            ));
+        }
+    }
+    if let Some(v) = json_field(root, "tool") {
+        args.tool = json_string(v, "writefsArgs.tool")?;
+    }
+    if let Some(v) = json_field(root, "remove") {
+        match v.kind() {
+            Kind::Null => {}
+            Kind::List(_) => {
+                for x in v.items() {
+                    args.remove.push(json_string(x, "writefsArgs.remove")?);
+                }
+            }
+            k => {
+                return Err(format!(
+                    "json: cannot unmarshal {} into Go struct field writefsArgs.remove of type []string",
+                    json_kind(k)
+                ));
+            }
+        }
+    }
+    if let Some(v) = json_field(root, "create") {
+        match v.kind() {
+            Kind::Null => {}
+            Kind::Map(_) => {
+                for (k, f) in v.entries() {
+                    let path = k.as_str().unwrap_or_default().to_owned();
+                    let mut file = WritefsFile::default();
+                    match f.kind() {
+                        Kind::Null => {}
+                        Kind::Map(_) => {
+                            if let Some(t) = json_field(f, "type") {
+                                file.typ = json_string(t, "writefsArgs.create.type")?;
+                            }
+                            if let Some(e) = json_field(f, "encoding") {
+                                file.encoding = json_string(e, "writefsArgs.create.encoding")?;
+                            }
+                            if let Some(c) = json_field(f, "contents") {
+                                let s = c.span();
+                                src[s.start as usize..s.end as usize]
+                                    .clone_into(&mut file.contents);
+                            }
+                        }
+                        k => {
+                            return Err(format!(
+                                "json: cannot unmarshal {} into Go struct field writefsArgs.create of type cmd.writefsFile",
+                                json_kind(k)
+                            ));
+                        }
+                    }
+                    args.create.retain(|(p, _)| *p != path);
+                    args.create.push((path, file));
+                }
+            }
+            k => {
+                return Err(format!(
+                    "json: cannot unmarshal {} into Go struct field writefsArgs.create of type map[string]cmd.writefsFile",
+                    json_kind(k)
+                ));
+            }
+        }
+    }
+    Ok(args)
+}
+
+/// Go's `*os.PathError` text.
+fn path_err(op: &str, path: &str, e: &std::io::Error) -> String {
+    format!("{op} {path}: {}", crate::os_err(e))
+}
+
+/// Go's `runExpWritefs`.
+fn writefs() -> Result<()> {
+    let mut stdin = String::new();
+    std::io::stdin()
+        .read_to_string(&mut stdin)
+        .map_err(|e| Fail::new(format!("failed to decode arguments from stdin: {e}")))?;
+    let todo = decode_writefs(&stdin)
+        .map_err(|e| Fail::new(format!("failed to decode arguments from stdin: {e}")))?;
+    for glob in &todo.remove {
+        if !crate::tool::valid_glob(glob) {
+            return Err(Fail::new(format!(
+                "failed to glob {glob:?}: syntax error in pattern"
+            )));
+        }
+        for f in crate::tool::glob(glob) {
+            std::fs::remove_file(&f).map_err(|e| {
+                Fail::new(format!(
+                    "failed to remove {f}: {}",
+                    path_err("remove", &f, &e)
+                ))
+            })?;
+        }
+    }
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
+    for (fp, f) in &todo.create {
+        let dir = Path::new(fp).parent().map_or(".".into(), |d| {
+            if d.as_os_str().is_empty() {
+                ".".to_owned()
+            } else {
+                d.to_string_lossy().into_owned()
+            }
+        });
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            Fail::new(format!(
+                "failed to mkdir {dir}: {}",
+                path_err("mkdir", &dir, &e)
+            ))
+        })?;
+        match f.typ.as_str() {
+            "symlink" => {
+                let Ok(cuecue_encoding::Kind::String(target)) =
+                    cuecue_encoding::json::decode(&f.contents, cuecue_encoding::FileId(0))
+                        .map(|d| d.root().map(|r| r.kind().clone()))
+                        .map(|k| k.unwrap_or(cuecue_encoding::Kind::Null))
+                else {
+                    return Err(Fail::new(format!(
+                        "{fp}: Type is symlink, but Contents not a string type"
+                    )));
+                };
+                let target = target.to_string();
+                if std::fs::read_link(fp).is_ok_and(|t| t.as_os_str() == target.as_str()) {
+                    continue;
+                }
+                if std::fs::symlink_metadata(fp).is_ok() {
+                    std::fs::remove_file(fp).map_err(|e| {
+                        Fail::new(format!(
+                            "failed to remove {fp}: {}",
+                            path_err("remove", fp, &e)
+                        ))
+                    })?;
+                }
+                symlink(&target, fp).map_err(|e| {
+                    Fail::new(format!(
+                        "failed to symlink {fp} -> {target}: symlink {target} {fp}: {}",
+                        crate::os_err(&e)
+                    ))
+                })?;
+            }
+            "file" | "" => {
+                let format = if f.encoding.is_empty() {
+                    match output::Format::from_ext(fp) {
+                        Some(fmt) => fmt,
+                        None if Path::new(fp).extension().is_none() => output::Format::Text,
+                        None => {
+                            let ext = fp.rsplit_once('.').map_or("", |(_, e)| e);
+                            return Err(Fail::new(format!(
+                                "failed to infer filetype: unknown file extension .{ext}"
+                            )));
+                        }
+                    }
+                } else {
+                    output::Format::parse(&f.encoding).map_err(|_| {
+                        Fail::new(format!(
+                            "failed to infer filetype: unknown filetype {}",
+                            f.encoding
+                        ))
+                    })?
+                };
+                let mut buf = String::new();
+                if matches!(format, output::Format::Yaml | output::Format::Toml) {
+                    buf = format!("# Code generated {}; DO NOT EDIT.\n\n", todo.tool);
+                }
+                let v = ctx
+                    .compile_str("-", &f.contents)
+                    .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?;
+                match format {
+                    // Go's CUE encoder: `Value.Syntax` of the compiled (not evaluated)
+                    // contents, which exports the expressions as written, as `cue def`
+                    // does (literals keep their text); simplified and formatted as a file.
+                    output::Format::Cue => {
+                        let mut popts = cuecue::PrintOptions::default();
+                        popts.docs = true;
+                        popts.schema = true;
+                        popts.indent = "\t".into();
+                        popts.simplify = true;
+                        let text = crate::cmd_eval::def_text(&mut ctx, v, &popts)?;
+                        buf.push_str(&text);
+                        if !text.ends_with('\n') {
+                            buf.push('\n');
+                        }
+                    }
+                    output::Format::Textproto => {
+                        buf.push_str(
+                            &ctx.textproto(v, &[])
+                                .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?,
+                        );
+                    }
+                    _ => {
+                        let exported = ctx
+                            .export(v)
+                            .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?;
+                        let mut sink = output::Sink::new(None, None, false, false)?;
+                        sink.format = format;
+                        buf.push_str(
+                            &sink.encode(&[(String::new(), exported)]).map_err(|e| {
+                                Fail::new(format!("failed to encode file: {}", e.msg))
+                            })?,
+                        );
+                    }
+                }
+                if std::fs::symlink_metadata(fp).is_ok_and(|m| m.file_type().is_symlink()) {
+                    std::fs::remove_file(fp).map_err(|e| {
+                        Fail::new(format!(
+                            "failed to remove {fp}: {}",
+                            path_err("remove", fp, &e)
+                        ))
+                    })?;
+                }
+                std::fs::write(fp, buf).map_err(|e| {
+                    Fail::new(format!(
+                        "failed to write file {fp}: {}",
+                        path_err("open", fp, &e)
+                    ))
+                })?;
+            }
+            t => return Err(Fail::new(format!("invalid type: {t:?}"))),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn symlink(target: &str, link: &str) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn symlink(_target: &str, _link: &str) -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }

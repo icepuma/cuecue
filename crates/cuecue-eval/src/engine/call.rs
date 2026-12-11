@@ -412,7 +412,7 @@ impl Engine {
         match func.imp.call(&mut call) {
             Ok(v) => self.apply_result_types(&func, types, v.0),
             Err(e) => {
-                let mut b = Engine::call_error(&func, e, pos, validating);
+                let mut b = Engine::call_error(&func, e, pos, validating, self.validator_src);
                 if func.name == "error" {
                     b.code = ErrCode::User;
                 }
@@ -456,21 +456,24 @@ impl Engine {
         };
         if !k.overlaps(pk) {
             let s = self.fmt_value(&c);
+            // Go's `addErrf(code, Pos(a), …, a, …)`: at the argument's value, if it has a
+            // position, then at where the argument is written (`appendNodePositions`).
             let at = self.arg_pos(&c, arg);
-            return Err((
-                Value::bottom(
-                    Bottom::eval(format!(
-                        "cannot use {s} (type {}) as {} in argument {} to {}",
-                        k.name(),
-                        func.params[i].name(),
-                        i + 1,
-                        func.name
-                    ))
-                    .at_all(&at)
-                    .primary(),
-                ),
-                false,
-            ));
+            let mut b = Bottom::eval(format!(
+                "cannot use {s} (type {}) as {} in argument {} to {}",
+                k.name(),
+                func.params[i].name(),
+                i + 1,
+                func.name
+            ))
+            .at_all(&at);
+            if !at.is_empty() {
+                b = b.primary();
+            }
+            if let Value::Vertex(w) = &c {
+                b = b.at_all(&self.node_positions(*w));
+            }
+            return Err((Value::bottom(b), false));
         }
         // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
         // which reports a value that is not a list yet.
@@ -545,9 +548,9 @@ impl Engine {
         match (w, arg) {
             (Some(w), _) => {
                 let w = self.store.deref(w);
-                // A struct or list value has none: Go's `StructMarker` has no source and a
-                // `ListMarker`'s is only that of an ellipsis.
-                // ponytail: the ellipsis position of an open list is not tracked.
+                // A struct or list value has none: Go's `StructMarker` has no source, nor has
+                // the `ListMarker` of a list argument (`[1, ...]` is reported at its literal,
+                // as `cue` v0.18 does, not at its `...`).
                 let x = self.store.v(w);
                 if x.is_struct || x.is_list {
                     return Vec::new();
@@ -561,7 +564,10 @@ impl Engine {
 
     /// Checks a concrete value against a validator.
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
-        self.run_validator_inner(vd, val).map_err(|b| {
+        let saved = std::mem::replace(&mut self.validator_src, vd.src);
+        let r = self.run_validator_inner(vd, val);
+        self.validator_src = saved;
+        r.map_err(|b| {
             let b = if vd.src.is_none() {
                 b
             } else {

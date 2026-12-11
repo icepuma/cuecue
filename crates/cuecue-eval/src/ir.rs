@@ -185,6 +185,9 @@ pub(crate) enum Ir {
     /// The value of the field a pattern constraint is applied to (`[string]~(K,V)`).
     ValueRef {
         up: u32,
+        /// A postfix field alias of a pattern or dynamic field (Go's `DynamicReference`),
+        /// not a value alias `f: X=v` (Go's `ValueReference`).
+        field_alias: bool,
     },
     /// `x` evaluated in the `up`-th enclosing scope: the label expression of a dynamic field,
     /// shared by the field and the references to its aliases (`(k)~(K,V)`).
@@ -392,6 +395,10 @@ pub(crate) struct Program {
     pub(crate) struct_lets: crate::hash::FxMap<StructId, Vec<(u32, LetId)>>,
     /// Value aliases (`a: X={...}`), by the field's value expression.
     pub(crate) value_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Label aliases of pattern constraints (`[X=string]: v`), by the value expression.
+    pub(crate) label_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Field aliases of pattern constraints (`[string]~(K,V): v`), by the value expression.
+    pub(crate) pattern_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
     /// The struct literals of whole files (Go's `StructLit` whose `Src` is an `ast.File`).
     pub(crate) file_lits: crate::hash::FxSet<ExprId>,
     /// Field aliases (`X=a: ...`, `a~X: ...`) of fields with a fixed label, by the field's

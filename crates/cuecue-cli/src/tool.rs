@@ -9,6 +9,8 @@ mod os;
 
 use cuecue::flow::{Runner, TaskError};
 
+pub(crate) use file::{glob_files as glob, valid_pattern as valid_glob};
+
 /// The runner for a task kind (`$id`), if there is one (Go's `task.Lookup`). `Serve` tasks
 /// add their servers to `services`.
 pub(crate) fn runner(kind: &str, services: &http::Shared) -> Option<Box<dyn Runner>> {

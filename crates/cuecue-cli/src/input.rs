@@ -66,6 +66,15 @@ pub(crate) fn getwd() -> std::io::Result<std::path::PathBuf> {
     Ok(cwd)
 }
 
+/// Go's `filepath.Abs`: relative paths are joined to [`getwd`], so they keep the symbolic
+/// links `$PWD` was reached through, as the loader's paths do.
+pub(crate) fn absolute(p: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    if p.is_absolute() {
+        return std::path::absolute(p);
+    }
+    std::path::absolute(getwd()?.join(p))
+}
+
 /// Reads the positional arguments with the loader: the data files, and whether there is CUE.
 pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
     let mut inp = Inputs::default();
@@ -386,9 +395,9 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         } else {
             String::new()
         });
-        // `-e` values have no package head.
+        // `-e` values and values unified with another instance have no package head.
         l.heads
-            .push(opts.build.exprs.is_empty().then_some(s.instance));
+            .push((opts.build.exprs.is_empty() && !s.unified).then_some(s.instance));
         l.values.push((s.label, s.value));
     }
     l.instances = built.instances;

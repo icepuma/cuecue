@@ -31,6 +31,15 @@ impl Engine {
                 continue;
             }
             self.validating.push(key);
+            // Go's `pkg.Struct` argument completes the vertex with typo checking
+            // (`CompleteArcsRecursive`) while the validator is the source.
+            if (self.registry.func(vd.func))
+                .is_some_and(|f| f.params.first() == Some(&crate::kind::Kind::STRUCT))
+            {
+                let saved = std::mem::replace(&mut self.validator_src, vd.src);
+                self.check_closedness(v);
+                self.validator_src = saved;
+            }
             let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
             self.validating.pop();
             if let Err(b) = r {
@@ -51,7 +60,7 @@ impl Engine {
     }
 
     /// Whether `v` is a disjunct or lies within one (Go's `nodeContext.isDisjunct`).
-    fn in_disjunct(&self, v: VertexId) -> bool {
+    pub(crate) fn in_disjunct(&self, v: VertexId) -> bool {
         let mut cur = Some(v);
         while let Some(c) = cur {
             let x = self.store.v(c);
@@ -94,15 +103,15 @@ impl Engine {
             // The vertex `v` shares is being finalized above it: `v` lies within its own value
             // (`D: a: T, T: b: D`), a structural cycle.
             self.unshare(v);
-            let pos = self.conjunct_positions(v);
             let b = crate::error::Bottom::new(
                 crate::error::ErrCode::StructuralCycle,
                 "structural cycle",
-            )
-            .at_all(&pos);
-            let vx = self.store.vm(v);
-            vx.err = Some(b.arc());
-            vx.status = Status::Final;
+            );
+            // Go's `reportCycleError` while finalizing: no position (`Newf` without a source),
+            // and the error is the vertex's own (`Node`), named by its path wherever a value
+            // sharing it is reached.
+            self.add_err(v, b.arc());
+            self.store.vm(v).status = Status::Final;
             return;
         }
         let v = t;
@@ -156,8 +165,27 @@ impl Engine {
             }
         }
         self.check_composite_validators(v);
+        // Go's `checkTypos` after `completeAllArcs` and `runChecks`; its errors join the
+        // vertex's (`AddChildError`). A disjunction is its disjuncts, checked as they are
+        // made (`unify` returns at `DerefDisjunct` before it).
+        if !disjunction {
+            self.check_closedness(v);
+        }
+        if self.store.v(v).err.is_none()
+            && let Some(f) =
+                (self.store.v(v).extra.as_ref()).and_then(|e| e.close_errs.first().cloned())
+            && self
+                .store
+                .v(v)
+                .extra
+                .as_ref()
+                .is_none_or(|e| e.child_err.is_none())
+        {
+            self.store.vm(v).extra().child_err = Some(f);
+        }
         self.run_default_checks(v);
         self.store.vm(v).status = Status::Final;
+        self.stat_reclaim(v);
         self.leave();
     }
 }

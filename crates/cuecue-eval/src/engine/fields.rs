@@ -20,7 +20,11 @@ impl Engine {
     ) -> VertexId {
         let a = match self.store.arc(v, label) {
             Some(a) => a,
-            None => self.store.push_arc(v, label),
+            None => {
+                let a = self.store.push_arc(v, label);
+                self.stat_alloc(a);
+                a
+            }
         };
         self.add_arc_conjunct(a, c);
         let ax = self.store.vm(a);
@@ -42,6 +46,12 @@ impl Engine {
 
     /// Forgets the evaluation of `v`, keeping its conjuncts.
     pub(crate) fn reset(&mut self, v: VertexId) {
+        // The reset vertex is no longer a temporary ([`crate::store::Extra::temp_of`]).
+        let in_temp = self
+            .store
+            .v(v)
+            .parent
+            .is_some_and(|p| self.store.v(p).in_temp);
         let x = self.store.vm(v);
         let conjuncts = std::mem::take(&mut x.conjuncts);
         let arcs = std::mem::take(&mut x.arcs);
@@ -51,6 +61,7 @@ impl Engine {
         let left = x.extra.as_ref().map(|e| e.left_mode);
         let attempt = x.extra.as_ref().is_some_and(|e| e.attempt_only);
         *x = crate::store::Vertex::new(label, parent);
+        x.in_temp = in_temp;
         x.conjuncts = conjuncts;
         x.arc_type = at;
         x.is_disjunct = dj;
@@ -181,7 +192,14 @@ impl Engine {
                         close.group,
                     );
                 }
-                Decl::Dynamic { .. } => self.add_dynamic(ctx, sid, idx, env2, close),
+                // Go's `scheduleStruct`: a dynamic field is a task (`handleDynamic`).
+                Decl::Dynamic { .. } => ctx.queue.push_back(crate::engine::sched::Task::Dynamic {
+                    sid,
+                    idx,
+                    env: env2,
+                    close,
+                    chain: self.copying.clone(),
+                }),
                 Decl::Pattern { filter, value } => {
                     let ex = self.store.vm(v).extra();
                     ex.patterns.push(Pattern {
@@ -355,7 +373,15 @@ impl Engine {
         else {
             return;
         };
-        let raw = self.eval_expr(key, env);
+        self.nil_lookup = None;
+        let raw = self.parked(ctx, |s| s.eval_expr(key, env));
+        // Go's `processDynamic`: a key that is no value yet, without an error (a lookup in
+        // `attemptOnly` mode of a field its vertex may still declare), drops the field.
+        if let (Value::Bottom(b), Some(n)) = (&raw, self.nil_lookup.take())
+            && std::sync::Arc::ptr_eq(b, &n)
+        {
+            return;
+        }
         let kv = self.concrete(&raw);
         // Go's dynamic field task (tasks.go): errors at the key.
         let kpos = self.prog.pos(key);

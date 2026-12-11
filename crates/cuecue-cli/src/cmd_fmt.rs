@@ -45,7 +45,7 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
             return None;
         }
         let dir = p.and_then(Path::parent).unwrap_or(Path::new("."));
-        let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+        let abs = crate::input::absolute(dir).unwrap_or_else(|_| dir.to_owned());
         let dir = abs
             .strip_prefix(&env.root)
             .map_or_else(|_| env.cwd.clone(), |d| d.to_string_lossy().into_owned());
@@ -129,7 +129,7 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
             Some(p) => {
                 let s = std::fs::read_to_string(p).map_err(|e| {
                     // Go's loader reports the absolute path.
-                    let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+                    let abs = crate::input::absolute(p).unwrap_or_else(|_| p.clone());
                     Fail::new(format!(
                         "add failed: open {}: {}",
                         abs.display(),
@@ -150,7 +150,7 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
         // Files read without the loader follow its rule for `@version` too (Go's
         // `checkVersionAttr`).
         if let Some(p) = &p {
-            let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+            let abs = crate::input::absolute(p).unwrap_or_else(|_| p.clone());
             let path = abs
                 .strip_prefix(&env.root)
                 .map_or_else(|_| abs.to_string_lossy(), |r| r.to_string_lossy())
@@ -189,7 +189,7 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
         } else if let Some(p) = &p {
             if changed {
                 std::fs::write(p, &formatted).map_err(|e| {
-                    let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+                    let abs = crate::input::absolute(p).unwrap_or_else(|_| p.clone());
                     Fail::new(format!("open {}: {}", abs.display(), crate::os_err(&e)))
                 })?;
             }

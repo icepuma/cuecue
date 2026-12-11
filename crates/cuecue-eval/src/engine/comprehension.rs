@@ -378,6 +378,7 @@ impl Engine {
 
     fn bind(&mut self, b: VertexId, label: Label, v: Value) {
         let a = self.store.push_arc(b, label);
+        self.stat_detached(a);
         let env = self.root_env();
         let ax = self.store.vm(a);
         ax.arc_type = ArcType::Member;

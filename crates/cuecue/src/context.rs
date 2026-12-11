@@ -55,9 +55,10 @@ pub struct DataOptions {
     /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
     /// defaults it to the instance's CUE value.
     pub instance: Option<Value>,
-    /// The data files follow the CUE files, whatever their names: `cue cmd` adds them to
-    /// the package after its files (Go's `mergeToolData`), where other commands unify the
-    /// files sorted by name.
+    /// The data files follow the CUE files: `cue cmd` adds them to the package after its
+    /// files (Go's `mergeToolData`), as other commands add them to CUE files named next to
+    /// a package (`buildInstances`). Otherwise the data is unified with the CUE files, in
+    /// that order (`instanceIterator.value`).
     pub after_files: bool,
 }
 
@@ -90,6 +91,24 @@ impl std::fmt::Debug for Context {
         f.debug_struct("Context")
             .field("files", &self.files.len())
             .finish_non_exhaustive()
+    }
+}
+
+/// Go's `adt.counts`: the evaluation statistics of every context dropped so far.
+static TOTAL_STATS: std::sync::Mutex<Option<cuecue_eval::Stats>> = std::sync::Mutex::new(None);
+
+/// The evaluation statistics of every [`Context`] dropped so far (Go's `adt.TotalStats`).
+pub fn total_stats() -> cuecue_eval::Stats {
+    TOTAL_STATS.lock().ok().and_then(|s| *s).unwrap_or_default()
+}
+
+/// A context adds its statistics to [`total_stats`] when it is done (Go's `adt.AddStats`).
+impl Drop for Context {
+    fn drop(&mut self) {
+        let s = self.stats();
+        if let Ok(mut t) = TOTAL_STATS.lock() {
+            t.get_or_insert_default().add(&s);
+        }
     }
 }
 
@@ -131,6 +150,11 @@ impl Context {
         })
     }
 
+    /// The evaluation statistics of this context so far.
+    pub fn stats(&self) -> cuecue_eval::Stats {
+        self.rt.stats()
+    }
+
     /// The package or file value `v` is part of, which references within it are relative to.
     pub fn root_of(&self, v: Value) -> Value {
         Value(self.rt.root_of(v.0))
@@ -138,8 +162,11 @@ impl Context {
 
     /// A context with the given builtin packages (stdlib, host packages).
     pub fn with_registry(registry: Registry) -> Context {
+        // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).
+        let mut rt = Runtime::new(registry);
+        rt.set_sort_fields(crate::DebugFlags::from_env().sort_fields);
         Context {
-            rt: Runtime::new(registry),
+            rt,
             files: Vec::new(),
             pkgs: HashMap::new(),
             import_paths: HashMap::new(),
@@ -228,10 +255,6 @@ impl Context {
         // The data files are files of the instance (Go's `placeOrphans` adds them to it):
         // hidden labels placed by `-l` are the package's.
         let scope = self.rt.package_scope(root.0);
-        // Go unifies the files sorted by name (`normalizeFiles`, as the loader sorts them):
-        // the CUE files go where the first of them sorts among the data files (conflicts name
-        // the later value first).
-        let key = |p: &str| (p.matches('/').count(), p.to_owned());
         let mut vs = if inst
             .data
             .iter()
@@ -245,14 +268,7 @@ impl Context {
         } else {
             self.data_in(inst, opts, Some(&scope))?
         };
-        let at = match inst.files.first() {
-            _ if opts.after_files => 0,
-            Some(f) if vs.len() == inst.data.len() => {
-                let k = key(&f.path);
-                inst.data.iter().filter(|d| key(&d.path) < k).count()
-            }
-            _ => 0,
-        };
+        let at = if opts.after_files { 0 } else { vs.len() };
         vs.insert(at, root);
         Ok(self.unify(&vs))
     }
@@ -775,29 +791,6 @@ impl Context {
             .rt
             .compile_package(id, scope.unwrap_or(&key), &srcs, &|p| map.get(p).copied());
         self.rt.set_data_mode(false);
-        if !errs.is_empty() {
-            return Err(self.compile_errors(&errs));
-        }
-        Ok(Value(self.rt.root(id)))
-    }
-
-    /// Compiles CUE `text` that holds no references (generated data, such as the results
-    /// of workflow tasks) without source positions, as Go's `convert.FromGoValue` values
-    /// have none. Hidden labels in it are scoped to package `scope`.
-    pub(crate) fn compile_data(&mut self, scope: &str, text: &str) -> Result<Value, Error> {
-        let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(u32::MAX));
-        if let Some(d) = parsed.diagnostics.first() {
-            return Err(Error::msg(d.message.clone()));
-        }
-        self.anon += 1;
-        let key = format!("data:{}", self.anon);
-        let id = self.rt.declare_package(&key);
-        let srcs = [SourceFile {
-            file: u32::MAX,
-            ast: &parsed.ast,
-            src: text,
-        }];
-        let errs = self.rt.compile_package(id, scope, &srcs, &|_| None);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }

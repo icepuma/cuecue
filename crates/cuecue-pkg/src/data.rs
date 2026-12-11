@@ -15,6 +15,10 @@ pub(crate) fn to_data(c: &mut Call<'_>, v: &Val) -> Result<Data<'static>, CallEr
 }
 
 fn node(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<NodeId, CallError> {
+    cuecue_eval::grow_stack(|| node_inner(c, v, b))
+}
+
+fn node_inner(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<NodeId, CallError> {
     let sp = Span::new(0, 0);
     let k = c.kind_of(v);
     if k == Kind::LIST {
@@ -106,7 +110,7 @@ fn lit(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Lit, CallError
             let mut fields = Vec::new();
             for (k, v) in n.entries() {
                 let key = k.as_str().unwrap_or_default().to_owned();
-                fields.push((key, lit(c, v, file)?));
+                fields.push((key, k.span().start, lit(c, v, file)?));
             }
             return Ok(c.lit_struct(&fields, file, at));
         }

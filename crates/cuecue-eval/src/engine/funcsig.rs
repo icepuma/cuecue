@@ -633,7 +633,7 @@ fn walk_escapes(
         Ir::FieldRef { up, .. }
         | Ir::LetRef { up, .. }
         | Ir::LabelRef { up }
-        | Ir::ValueRef { up } => r(*up),
+        | Ir::ValueRef { up, .. } => r(*up),
         Ir::Selector { x, .. } => walk(&[*x], out),
         Ir::Index { x, index } => walk(&[*x, *index], out),
         Ir::Slice { x, lo, hi } => {

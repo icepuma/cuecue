@@ -425,7 +425,7 @@ impl Printer<'_> {
             return false;
         }
         let postfix = self.postfix_aliases();
-        let e = self.ctx.def_syntax_for(v, postfix);
+        let e = self.ctx.leaf_syntax_for(v, postfix);
         self.expr(&e, depth, 0);
         true
     }
@@ -955,12 +955,7 @@ impl Printer<'_> {
                 self.out.push_str(": ");
                 self.expr(value, depth, 0);
             }
-            Decl::Pattern { filter, value } => {
-                self.out.push('[');
-                self.expr(filter, depth, 0);
-                self.out.push_str("]: ");
-                self.field_value(value, depth, false);
-            }
+            Decl::Pattern { .. } => self.pattern(d, depth),
             Decl::Ellipsis => self.out.push_str("..."),
             Decl::Embed(e) => self.expr(e, depth, 0),
             Decl::Attr { attr, doc } => {
@@ -983,6 +978,57 @@ impl Printer<'_> {
             }
             _ => self.out.push('_'),
         }
+    }
+
+    /// `[filter]: value` with its label alias and field alias, in the form of the target
+    /// language version.
+    fn pattern(&mut self, d: &Decl, depth: usize) {
+        let Decl::Pattern {
+            filter,
+            value,
+            alias,
+            field_alias,
+        } = d
+        else {
+            return;
+        };
+        let (alias, field_alias) = (alias.as_deref(), field_alias.as_deref());
+        let postfix = self.postfix_aliases();
+        if let Some(v) = field_alias
+            && !postfix
+        {
+            self.name(v);
+            self.out.push('=');
+        }
+        self.out.push('[');
+        if let Some(a) = alias
+            && !postfix
+        {
+            self.name(a);
+            self.out.push('=');
+        }
+        self.expr(filter, depth, 0);
+        self.out.push(']');
+        // Only the dual form binds a label (Go's `setLabelAlias`).
+        if postfix {
+            match (alias, field_alias) {
+                (Some(k), v) => {
+                    self.out.push_str("~(");
+                    self.name(k);
+                    self.out.push(',');
+                    self.name(v.unwrap_or("_"));
+                    self.out.push(')');
+                }
+                (None, Some(v)) => {
+                    self.out.push_str("~(");
+                    self.name(v);
+                    self.out.push(')');
+                }
+                (None, None) => {}
+            }
+        }
+        self.out.push_str(": ");
+        self.field_value(value, depth, false);
     }
 
     /// A field's value; `a: b: c` for a struct of one field (Go's `inlineField`): not when

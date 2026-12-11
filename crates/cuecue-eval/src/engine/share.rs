@@ -34,8 +34,9 @@ impl Engine {
             return false;
         }
         // The vertex would take its closedness from `w` (Go: an open value is not shared into
-        // a closed node; an opened reference re-opens it).
-        if !close.group.is_none() || close.open {
+        // a closed node). An opened reference shares (Go's `OpenExpr` schedules its operand),
+        // marking the vertex `opened_shared`.
+        if !close.group.is_none() {
             return false;
         }
         let t = self.store.deref(w);
@@ -56,22 +57,54 @@ impl Engine {
         let Some(s) = ctx.share else {
             return false;
         };
-        if close.open {
-            return false;
+        // The shared vertex again (Go's `deref(n.node) == deref(arc)`), opened or not.
+        if close.group.is_none() && self.store.deref(w) == self.store.deref(s) {
+            return true;
         }
-        // A definition closes nothing more than it already did (Go checks only that the
-        // reference is not opened).
-        (close.group.is_none() && self.store.deref(w) == self.store.deref(s))
-            || self.shared_closed_by(s, w)
+        // A definition closes nothing more than it already did; not so through an opened
+        // reference, which the definition re-closes.
+        let opened = close.open || ctx.shared.iter().all(|e| e.1.open);
+        !opened && self.shared_closed_by(s, w)
+    }
+
+    /// Whether `v`, or a vertex it shares, shares through an opened reference, stopping at
+    /// one sharing a definition (Go's `Vertex.sharesOpened`). A reference to it is opened:
+    /// it denotes `v` itself, not the vertex shared.
+    pub(crate) fn shares_opened(&self, mut v: VertexId) -> bool {
+        loop {
+            let x = self.store.v(v);
+            if x.closed_shared || !x.shared {
+                return false;
+            }
+            if x.opened_shared {
+                return true;
+            }
+            match x.forward {
+                Some(f) => v = f,
+                None => return false,
+            }
+        }
+    }
+
+    /// Whether `e` refers to a definition or into one (Go's `IsDef`).
+    pub(crate) fn names_definition(&self, e: ExprId) -> bool {
+        match self.prog.ir(e) {
+            Ir::FieldRef { label, .. } => label.is_def(),
+            Ir::Selector { x, label } => label.is_def() || self.names_definition(*x),
+            Ir::Index { x, .. } => self.names_definition(*x),
+            _ => false,
+        }
     }
 
     /// Ends sharing for the vertex being expanded: no later reference shares, and the held
     /// ones are unified in (Go's `unshare`).
     pub(crate) fn unshare_ctx(&mut self, ctx: &mut NodeCtx) {
         ctx.no_share = true;
-        if ctx.share.take().is_none() {
+        if ctx.share.is_none() {
             return;
         }
+        self.stat_shared(ctx);
+        ctx.share = None;
         for (w, close, pos, cyclic, noncyclic) in std::mem::take(&mut ctx.shared) {
             if self.unified_before(ctx, w, close) {
                 continue;
@@ -117,6 +150,7 @@ impl Engine {
             return false;
         };
         let v = ctx.v;
+        self.stat_shared(ctx);
         if !ctx.disjunctions.is_empty() {
             ctx.share = None;
             ctx.shared.clear();
@@ -127,19 +161,25 @@ impl Engine {
             ctx.share = None;
             return false;
         }
-        // A target already failed is unified in instead: its parent's checks (`field not
-        // allowed`) run here when it is looked up, where Go runs them only when the parent
-        // itself is finalized, and are not part of its value.
-        let failed = self.store.v(self.store.deref(w)).err.is_some();
-        if failed || !self.store.v(v).arcs.is_empty() {
+        if !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);
             return false;
         }
+        // Go's `share` and `addShared`: opened while every reference shared opened it; closed by
+        // one that is not opened and names a definition.
+        let opened = ctx.shared.iter().all(|e| e.1.open);
+        let closed = ctx.shared.iter().any(|e| {
+            !e.1.open
+                && (self.store.v(self.store.deref(e.0)).label.is_def()
+                    || e.1.via.is_some_and(|x| self.names_definition(x)))
+        });
         let vx = self.store.vm(v);
         vx.forward = Some(w);
         vx.shared = true;
+        vx.opened_shared = opened;
+        vx.closed_shared = closed;
         vx.status = Status::Expanded;
         self.expand(w);
         // `w` turned out to hold `v` (`x: y, y: a: x`).
@@ -148,8 +188,7 @@ impl Engine {
             self.unshare(v);
             let pos = self.conjunct_positions(v);
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
-            let vx = self.store.vm(v);
-            vx.err = Some(b.arc());
+            self.add_err(v, b.arc());
         }
         true
     }
@@ -206,6 +245,8 @@ impl Engine {
         if vx.shared {
             vx.shared = false;
             vx.forward = None;
+            vx.opened_shared = false;
+            vx.closed_shared = false;
         }
     }
 

@@ -4,8 +4,11 @@ cl-1204137
 cmd_after
 cmd_baddisplay
 cmd_concurrent
+cmd_cycle
+cmd_datafiles
 cmd_debug
 cmd_dep
+cmd_dep_cycle
 cmd_depissue
 cmd_deppkg
 cmd_dir
@@ -47,6 +50,7 @@ cmd_run
 cmd_run_list
 cmd_serve
 cmd_short
+cmd_stdin
 cmd_tags
 cmd_tags_vars
 cmd_task_failed_path
@@ -77,6 +81,7 @@ dotfile
 embed
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
+embed_def
 embed_err
 embed_file_err
 embed_missing_extern
@@ -106,6 +111,7 @@ eval_hiddenfail
 eval_import
 eval_import_bad
 eval_import_unused
+eval_incomplete
 eval_issue1745
 eval_issue3376
 eval_issue4176
@@ -145,6 +151,7 @@ export_issue3999
 export_let_nested
 export_list
 export_out
+export_required
 export_select
 export_yaml
 export_yaml_indentseq
@@ -170,6 +177,7 @@ fmt_diff
 fmt_err
 fmt_files
 fmt_filetypes
+fmt_formatv2
 fmt_import_no_module
 fmt_issue1553
 fmt_issue1791
@@ -264,6 +272,7 @@ issue749
 issue826
 issue986
 json_syntax_error
+language_version_attr
 language_version_eval
 language_version_fix
 language_version_generate
@@ -379,6 +388,12 @@ pkg_resolution_multiple_packages_one_matching_path_element
 pkg_resolution_path_element_invalid_ident
 pkg_resolution_single_package_matching_path_element
 pkg_resolution_single_package_not_matching_path_element
+refactorimports_changemajor
+refactorimports_ident
+refactorimports_initial
+refactorimports_modpkg
+refactorimports_multiplemajor
+refactorimports_updateident
 registry_auth
 registry_auth_logins
 registry_auth_mixed_sources
@@ -420,6 +435,8 @@ registry_with_pkg
 registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
+sortfields
+stats
 stdin_read_once
 symlink
 test_files

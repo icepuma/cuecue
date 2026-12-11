@@ -37,7 +37,7 @@ impl Format {
     }
 
     /// The format implied by a file name's extension.
-    fn from_ext(name: &str) -> Option<Format> {
+    pub(crate) fn from_ext(name: &str) -> Option<Format> {
         Some(match name.rsplit_once('.')?.1 {
             "json" => Format::Json,
             "yaml" | "yml" => Format::Yaml,
@@ -311,8 +311,19 @@ fn ext(name: &str) -> String {
         .map_or_else(String::new, |(_, e)| format!(".{e}"))
 }
 
+/// Set by `CUE_BENCH`: what commands print to stdout is dropped (Go's `cmd.SetOut(io.Discard)`).
+static DISCARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Drops all further output to stdout through [`stdout`].
+pub(crate) fn discard_stdout() {
+    DISCARD.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Writes to stdout, ignoring a closed pipe.
 pub(crate) fn stdout(text: &str) -> Result<()> {
+    if DISCARD.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
     let mut o = std::io::stdout().lock();
     match o.write_all(text.as_bytes()).and_then(|()| o.flush()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(Fail::new(e.to_string())),

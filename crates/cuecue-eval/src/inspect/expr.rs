@@ -146,8 +146,8 @@ impl Runtime {
         for &x in &xs {
             let y = self.eng.store.v(x);
             if x.0 as usize >= start && y.parent.is_none() && y.label == Label::index(0) {
-                let t = self.eng.store.vm(x);
-                (t.label, t.parent) = (label, parent);
+                self.eng.store.vm(x).label = label;
+                self.eng.store.set_parent(x, parent);
             }
         }
         (op, xs)
