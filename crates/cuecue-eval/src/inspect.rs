@@ -309,6 +309,31 @@ impl Runtime {
         out
     }
 
+    /// The validators of `v` with every argument as a value, including non-literal ones
+    /// (`matchN(>=1, [{a!: int}])`, `list.MatchN(1, #S)`), in the order of
+    /// [`Inspector::constraints`].
+    pub fn validators(&mut self, v: VertexId) -> Vec<(String, Vec<VertexId>)> {
+        let w = self.resolved(v);
+        let cs = self.eng.store.v(w).constraints().to_vec();
+        let mut out = Vec::new();
+        for (c, _) in cs {
+            if let Value::Validator(vd) = c {
+                let name = self
+                    .eng
+                    .registry
+                    .func(vd.func)
+                    .map_or_else(Default::default, |f| f.name.clone());
+                let args = vd
+                    .args
+                    .iter()
+                    .map(|a| self.eng.value_vertex(a.clone()))
+                    .collect();
+                out.push((name, args));
+            }
+        }
+        out
+    }
+
     /// The constraint for any regular field of struct `v` (Go `LookupPath(AnyString)`): the
     /// unified values of the patterns that match every string.
     pub fn any_field(&mut self, v: VertexId) -> Option<VertexId> {

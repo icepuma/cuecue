@@ -117,6 +117,16 @@ impl Context {
             .collect()
     }
 
+    /// The validators of `v` with every argument as a value, literal or not
+    /// (`matchN(>=1, [{a!: int}])` gives `("matchN", [>=1, [{a!: int}]])`).
+    pub fn validators(&mut self, v: Value) -> Vec<(String, Vec<Value>)> {
+        self.rt
+            .validators(v.0)
+            .into_iter()
+            .map(|(n, args)| (n, args.into_iter().map(Value).collect()))
+            .collect()
+    }
+
     /// The value elements past the fixed ones of list `v` must unify with (`[...T]`).
     pub fn any_element(&mut self, v: Value) -> Option<Value> {
         self.rt.any_element(v.0).map(Value)
@@ -270,5 +280,25 @@ mod recursion_tests {
         assert_eq!(paths, [Some("#S".into()), Some("#C".into()), None]);
         let c = ctx.disjunction(d.values[1]).unwrap();
         assert_eq!((c.values.len(), c.default), (2, Some(1)));
+    }
+
+    #[test]
+    fn validator_args_are_values() {
+        let mut ctx = Context::new();
+        let src = "x: matchN(>=1, [{a: 1}]) & {a: 1}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let x = ctx.lookup(root, "x").unwrap();
+        let vs = ctx.validators(x);
+        assert_eq!(vs.len(), 1);
+        assert_eq!((vs[0].0.as_str(), vs[0].1.len()), ("matchN", 2));
+        assert!(
+            ctx.constraints(vs[0].1[0])
+                .iter()
+                .any(|c| matches!(c, Constraint::Bound { op: ">=", .. }))
+        );
+        assert_eq!(
+            ctx.export_json(vs[0].1[1]).unwrap_or_default(),
+            r#"[{"a":1}]"#
+        );
     }
 }
