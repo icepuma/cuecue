@@ -33,6 +33,7 @@ cmd/embed_err.1
 cmd/embed_err.2
 cmd/embed_err.2 msg
 cmd/embed_file_err.1
+cmd/embed_file_err.1 msg
 cmd/embed_missing_extern.1
 cmd/embed_missing_extern.1 msg
 cmd/embed_missing_extern.2
