@@ -174,6 +174,26 @@ impl Runtime {
         self.eng.store.v(v).forward
     }
 
+    /// `v`, or the disjunct it resolved to (Go's `Vertex.DerefDisjunct`): forwarding is
+    /// followed while it leads to a disjunct, not through structure sharing.
+    pub fn deref_disjunct(&mut self, mut v: VertexId) -> VertexId {
+        self.resolved(v);
+        loop {
+            let x = self.eng.store.v(v);
+            match x.forward {
+                Some(f) if !x.shared && self.eng.store.v(f).is_disjunct => v = f,
+                _ => return v,
+            }
+        }
+    }
+
+    /// Whether `v` evaluated to a disjunction of several values (Go's
+    /// `v.BaseValue.(*adt.Disjunction)`).
+    pub fn is_disjunction(&mut self, v: VertexId) -> bool {
+        self.resolved(v);
+        self.eng.store.v(v).is_disjunction
+    }
+
     /// A vertex outside the tree with `parent` and `label`, holding `cs`, evaluated (Go's
     /// `&adt.Vertex{Parent, Label}` + `InsertConjunct` + `Finalize`).
     fn scratch(&mut self, parent: Option<VertexId>, label: Label, cs: Vec<Conj>) -> VertexId {
@@ -332,9 +352,10 @@ impl Runtime {
     }
 
     /// The comprehensions declared in a struct literal conjunct of `v`, each with the
-    /// vertices its clauses read (Go's `linkStructComprehension`). Within the clauses, the
-    /// names a `for` or `let` binds resolve to nothing.
-    pub fn comprehensions(&mut self, c: &Conjunct) -> Vec<(Src, Vec<VertexId>)> {
+    /// references its clauses read and the vertices they resolve to, in order (Go's
+    /// `linkStructComprehension`). Within the clauses, the names a `for` or `let` binds
+    /// resolve to nothing.
+    pub fn comprehensions(&mut self, c: &Conjunct) -> Vec<(Src, Vec<(Src, VertexId)>)> {
         let ConjExpr::Expr(e) = c.c.expr else {
             return Vec::new();
         };
@@ -365,13 +386,7 @@ impl Runtime {
                     env = self.eng.new_env(Some(env), empty);
                 }
             }
-            let mut vs: Vec<VertexId> = Vec::new();
-            for (_, v) in reads {
-                if !vs.contains(&v) {
-                    vs.push(v);
-                }
-            }
-            out.push((src, vs));
+            out.push((src, reads));
         }
         out
     }
