@@ -145,3 +145,41 @@ pub(crate) fn bounded(
         ))),
     }
 }
+
+/// A stdlib error from a validator. Go reports it after `invalid value X (does not satisfy
+/// V): `, without the `error in call to` prefix of a plain call; validators are mostly used as
+/// such, so they report it raw.
+#[allow(clippy::needless_pass_by_value)] // used as `map_err(vstd)`
+pub(crate) fn vstd(e: StdError) -> CallError {
+    CallError::raw(e.message().to_owned())
+}
+
+/// A concrete value in CUE syntax as Go's `%v` of a `cue.Value` prints it in messages
+/// (`[1, 2]`, `{a: 1}`); non-concrete parts print as their kind.
+pub(crate) fn cue_text(c: &mut Call<'_>, v: &Val) -> String {
+    let k = c.kind_of(v);
+    if k == Kind::LIST {
+        let l = c.as_list(v).unwrap_or_default();
+        let items: Vec<String> = l.iter().map(|e| cue_text(c, e)).collect();
+        return format!("[{}]", items.join(", "));
+    }
+    if k == Kind::STRUCT {
+        let f = c.as_fields(v).unwrap_or_default();
+        let items: Vec<String> = f
+            .iter()
+            .map(|(n, e)| format!("{n}: {}", cue_text(c, e)))
+            .collect();
+        return format!("{{{}}}", items.join(", "));
+    }
+    if c.is_concrete(v) {
+        scalar_text(c, v, k).unwrap_or_else(|| k.name())
+    } else {
+        k.name()
+    }
+}
+
+/// An argument Go declares as `int64`.
+pub(crate) fn int64(c: &mut Call<'_>, i: usize) -> Result<i64, CallError> {
+    let v = bounded(c, i, i64::MIN.into(), i64::MAX.into(), "int64")?;
+    Ok(i64::try_from(v).unwrap_or_default())
+}

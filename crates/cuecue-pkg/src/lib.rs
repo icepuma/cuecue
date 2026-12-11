@@ -15,6 +15,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]
 
 mod arg;
+pub mod crypto;
 mod equal;
 pub mod list;
 pub mod math;
@@ -26,6 +27,12 @@ use cuecue_eval::builtin::{Package, Registry};
 /// Every builtin package, in registration order.
 pub fn packages() -> Vec<Package> {
     vec![
+        crypto::ed25519(),
+        crypto::hmac(),
+        crypto::md5(),
+        crypto::sha1(),
+        crypto::sha256(),
+        crypto::sha512(),
         list::package(),
         math::package(),
         math::bits::package(),
