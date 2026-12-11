@@ -119,6 +119,7 @@ impl Engine {
                 sid,
                 comp: ctx.comp,
                 repeats: 0,
+                from_def: close.group != crate::store::GroupId::NONE,
             });
         }
         let env2 = self.new_env(Some(env), v);

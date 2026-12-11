@@ -62,6 +62,9 @@ pub(crate) struct StructRec {
     pub comp: u32,
     /// How many more times it was unified in.
     pub repeats: u32,
+    /// Added through a definition (Go's `StructInfo.fromDef`).
+    // ponytail: any closedness group counts, close() included; Go marks definitions only.
+    pub from_def: bool,
 }
 
 /// What a conjunct holds.
