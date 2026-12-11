@@ -175,6 +175,9 @@ pub(crate) struct Extra {
     pub literal: Option<ExprId>,
     /// `...T` element constraints with the index they start at.
     pub list_rest_start: Vec<u32>,
+    /// Where the positions of the scalar start in `Vertex::pos`: those before are of the
+    /// types noted earlier, which are no part of the scalar (Go's `n.scalar`).
+    pub scalar_from: u32,
 }
 
 /// Identifies a disjunction within a vertex's conjuncts, so disjunct vertices can pick one of

@@ -56,7 +56,10 @@ impl Engine {
                             self.fmt_value(&concrete),
                             self.fmt_value(&s)
                         );
-                        let mut ps = self.store.v(v).pos.clone();
+                        // Go's reportConflict(n.scalar, v): the positions of the two values.
+                        let vx = self.store.v(v);
+                        let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
+                        let mut ps = vx.pos.get(from..).unwrap_or_default().to_vec();
                         ps.push(pos);
                         self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
                     }
@@ -69,6 +72,10 @@ impl Engine {
                         self.add_err(v, b.arc());
                         return;
                     }
+                }
+                let noted = self.store.v(v).pos.len();
+                if noted > 0 {
+                    self.store.vm(v).extra().scalar_from = u32::try_from(noted).unwrap_or(u32::MAX);
                 }
                 let vx = self.store.vm(v);
                 vx.scalar = Some(concrete);
