@@ -46,12 +46,20 @@ impl Engine {
         let conjuncts = std::mem::take(&mut x.conjuncts);
         let (label, parent, at, dj) = (x.label, x.parent, x.arc_type, x.is_disjunct);
         let choices = x.extra.as_ref().map_or_default(|e| e.choices.clone());
+        let deferred = x.extra.as_ref().map_or_default(|e| e.deferred.clone());
+        let left = x.extra.as_ref().map(|e| e.left_mode);
         *x = crate::store::Vertex::new(label, parent);
         x.conjuncts = conjuncts;
         x.arc_type = at;
         x.is_disjunct = dj;
         if !choices.is_empty() {
             x.extra().choices = choices;
+        }
+        if !deferred.is_empty() {
+            x.extra().deferred = deferred;
+        }
+        if let Some(m) = left.filter(|&m| m != crate::kind::DefaultMode::Maybe) {
+            x.extra().left_mode = m;
         }
     }
 
@@ -416,8 +424,10 @@ impl Engine {
     /// Embeds again what embedding an own field added to it (`t: {c, c: c: g: 1}` gives `t.c`
     /// a `g`, which `t` embeds too), until nothing changes.
     pub(crate) fn reembed(&mut self, ctx: &mut NodeCtx) {
-        // ponytail: bounded rounds; each round only adds conjuncts that appeared since.
-        for _ in 0..16 {
+        // Each round adds only the conjuncts that appeared since the last one; a field that
+        // keeps growing through its own embedding is a structural cycle, which unification
+        // reports and stops (`Engine::copying`).
+        loop {
             let mut changed = false;
             for k in 0..ctx.embeds.len() {
                 let (path, n, close) = ctx.embeds[k].clone();

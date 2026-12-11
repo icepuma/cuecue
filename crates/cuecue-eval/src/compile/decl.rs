@@ -41,12 +41,14 @@ impl Compiler<'_> {
         let mut out = Vec::with_capacity(decls.len());
         let mut lets = Vec::new();
         let mut attrs = Vec::new();
+        let mut attr_pos = Vec::new();
         let mut sections = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
             let section = !out.is_empty() && self.new_section(id, ad);
             if let AstDecl::Attribute(a) = ad {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
                 attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
+                attr_pos.push(self.pos(a.span));
                 if !self.injections.is_empty() {
                     for x in self.injected(a.span.start, true) {
                         out.push(Decl::Embed(x));
@@ -86,9 +88,14 @@ impl Compiler<'_> {
         }
         if !attrs.is_empty() {
             self.prog.struct_attrs.insert(id, attrs);
+            self.prog.struct_attr_pos.insert(id, attr_pos);
         }
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
+        }
+        // The parser's shorthand `a: b: x` spans from the inner label, not a `{`.
+        if !is_file && self.src.as_bytes().get(span.start as usize) != Some(&b'{') {
+            self.prog.braceless.insert(id);
         }
         self.add(Ir::Struct(id), pos)
     }
@@ -149,12 +156,14 @@ impl Compiler<'_> {
             .iter()
             .map(|a| (Arc::from(a.name(self.src)), Arc::from(a.body(self.src))))
             .collect();
+        let attr_pos = self.ast[f.attrs].iter().map(|a| self.pos(a.span)).collect();
         if doc.is_some() || !attrs.is_empty() || section {
             self.prog.meta.insert(
                 value,
                 FieldMeta {
                     doc,
                     attrs,
+                    attr_pos,
                     section,
                 },
             );
@@ -376,9 +385,21 @@ impl Compiler<'_> {
     /// Compiles the label expression of a dynamic field.
     fn dynamic_label(&mut self, e: AstExpr) -> ExprId {
         let frame = self.frames.len().saturating_sub(1);
+        self.dynamic_key_in(e, frame)
+    }
+
+    /// The label expression `e` of a dynamic field declared in frame `frame`, compiled once
+    /// in that frame's scope (a reference to the field's alias may come first).
+    pub(super) fn dynamic_key_in(&mut self, e: AstExpr, frame: usize) -> ExprId {
+        if let Some(&k) = self.dyn_keys.get(&(self.file, e)) {
+            return k;
+        }
+        let inner = self.frames.split_off((frame + 1).min(self.frames.len()));
         self.keys.push((frame, self.ast[e].span.start));
         let key = self.expr(e);
         self.keys.pop();
+        self.frames.extend(inner);
+        self.dyn_keys.insert((self.file, e), key);
         key
     }
 

@@ -30,14 +30,17 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
     data.path.clone_from(&a.path);
     data.with_context = EvalArgs::on(a.with_context);
     data.list = EvalArgs::on(a.list);
+    let mut build = cuecue::ArgOptions::default();
+    build.data = data;
+    build.schema.clone_from(&a.schema);
+    build.exprs.clone_from(&a.expression);
+    build.split = a.merge == Some(false);
+    build.package = a.package.clone().filter(|_| !EvalArgs::on(a.force));
     LoadOpts {
-        exprs: &a.expression,
-        schema: &a.schema,
-        data,
+        build,
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
-        split: a.merge == Some(false),
-        package: a.package.as_deref().filter(|_| !EvalArgs::on(a.force)),
+        proto: (&a.proto_path, a.package.as_deref()),
     }
 }
 
@@ -57,15 +60,22 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     sink.package.clone_from(&a.package);
     let env = Env::new()?;
     let mut l = load(&env, a, &opts(a))?;
-    // `-l a: b:` without data files places the whole value.
-    let place = place_labels(a);
     let mut docs = Vec::new();
-    for (label, v) in l.values.clone() {
+    for (i, (label, v)) in l.values.clone().into_iter().enumerate() {
         let mut e = l.ctx.export(v)?;
-        for p in resolve(&mut l.ctx, v, &place)?.into_iter().rev() {
+        let mut tags = if sink.format == Format::Yaml {
+            l.ctx.yaml_tags(v, &e)?
+        } else {
+            Vec::new()
+        };
+        for p in l.places[i].clone().into_iter().rev() {
             e = cuecue::Exported::Struct(vec![(p, e)]);
+            for (path, _) in &mut tags {
+                path.insert(0, 0);
+            }
         }
         docs.push((label, e));
+        sink.yaml_tags.push(tags);
     }
     if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();
@@ -74,17 +84,26 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         popts.indent = "\t".into();
         popts.compact = sink.compact;
         let mut texts: Vec<String> = Vec::new();
-        for (_, v) in l.values.clone() {
-            let labels = resolve(&mut l.ctx, v, &place)?;
-            texts.push(place_text(l.ctx.print(v, &popts), &labels, "\t"));
+        for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
+            texts.push(place_text(l.ctx.print(v, &popts), &l.places[i], "\t"));
         }
         return sink.write(&sink.cue(&texts));
     }
     if EvalArgs::on(a.list) && !has_data(&a.args) {
         let all = docs.into_iter().map(|(_, e)| e).collect();
         docs = vec![(String::new(), cuecue::Exported::List(all))];
+        let tags = std::mem::take(&mut sink.yaml_tags).into_iter().enumerate();
+        let tags = tags.flat_map(|(i, ts)| {
+            ts.into_iter().map(move |(mut p, t)| {
+                p.insert(0, i);
+                (p, t)
+            })
+        });
+        sink.yaml_tags = vec![tags.collect()];
     }
-    sink.write(&sink.encode(&docs)?)
+    let values: Vec<_> = l.values.iter().map(|(_, v)| *v).collect();
+    let text = sink.encode_with(&docs, &mut |i, p| l.ctx.position(*values.get(i)?, p))?;
+    sink.write(&text)
 }
 
 /// Whether the arguments name data files (`--list` then lists their documents).
@@ -108,7 +127,7 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     let data = has_data(&a.args);
     let mut o = opts(a);
     // Every data document is validated on its own; errors of all of them are reported.
-    o.split |= data;
+    o.build.split |= data;
     let mut l = load(&env, a, &o)?;
     let concrete = if data {
         Some(a.concrete.unwrap_or(true))
@@ -176,41 +195,42 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.compact = sink.compact;
     let env = Env::new()?;
     let mut l = load(&env, a, &opts(a))?;
-    let place = place_labels(a);
     let n = a.expression.len();
     let mut out = String::new();
     // Converted schemas are their own package, named by -p.
     if let (Some(p), true) = (&a.package, l.heads.iter().any(|h| h == SCHEMA)) {
         let _ = write!(out, "package {p}\n\n");
     }
-    // Go reports the error of a value, headed by its expression, and goes on to the next.
-    let mut errs = String::new();
+    // Like Go's runEval, an invalid value is reported (under a `// expr` header when there
+    // are several expressions) and the others are still printed; the command then fails
+    // without writing an output file.
+    let mut failed = false;
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
+        let id = (n > 1).then(|| a.expression[i % n].as_str());
         if !ignore && let Err(e) = l.ctx.validate(v, EvalArgs::on(a.concrete)) {
-            if n > 1 {
-                let _ = writeln!(errs, "// {}", a.expression[i % n]);
+            let mut msg = String::new();
+            if let Some(id) = id {
+                let _ = writeln!(msg, "// {id}");
             }
-            let _ = writeln!(errs, "{e}");
+            let _ = writeln!(msg, "{}", Fail::from(e).msg);
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
+            failed = true;
             continue;
         }
-        if n > 1 {
-            out.push_str("// ");
-            out.push_str(&a.expression[i % n]);
-            out.push('\n');
+        if let Some(id) = id {
+            let _ = writeln!(out, "// {id}");
         } else if i > 0 && (n == 0 || i % n == 0) {
             out.push_str("// ---\n");
         }
-        let labels = resolve(&mut l.ctx, v, &place)?;
-        out.push_str(&place_text(l.ctx.print(v, &popts), &labels, "    "));
+        out.push_str(&place_text(l.ctx.print(v, &popts), &l.places[i], "    "));
     }
-    if errs.is_empty() {
-        return sink.write(&out);
+    if failed {
+        if sink.file.is_none() {
+            crate::output::stdout(&out)?;
+        }
+        return Err(Fail::new(""));
     }
-    // The values printed so far go to stdout; an output file is not written.
-    if a.outfile.is_none() {
-        sink.write(&out)?;
-    }
-    Err(Fail::new(errs))
+    sink.write(&out)
 }
 
 pub(crate) fn def(a: &EvalArgs) -> Result<()> {
@@ -244,7 +264,6 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     }
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
-    let place = place_labels(a);
     let mut texts = Vec::new();
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
@@ -252,11 +271,10 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         let head = match &a.package {
             Some(p) => format!("package {p}\n\n"),
             // A value placed with -l is no longer the package.
-            None if !place.is_empty() => String::new(),
+            None if !l.places[i].is_empty() => String::new(),
             None => l.heads[i].clone(),
         };
-        let labels = resolve(&mut l.ctx, v, &place)?;
-        texts.push(head + &place_text(l.ctx.print(v, &popts), &labels, "\t"));
+        texts.push(head + &place_text(l.ctx.print(v, &popts), &l.places[i], "\t"));
     }
     sink.write(&sink.cue(&texts))
 }
@@ -415,6 +433,8 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
             let mut all = vs.clone();
             all.push(loaded.values[i].1);
             loaded.values[i].1 = loaded.ctx.unify(&all);
+            // Go's `placeValue`: no placement with imported schema files.
+            loaded.places[i].clear();
         }
         return Ok(loaded);
     }
@@ -430,55 +450,13 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
         values: Vec::new(),
         heads: Vec::new(),
         roots: Vec::new(),
+        places: Vec::new(),
     };
-    if a.expression.is_empty() {
-        l.values.push((String::new(), v));
-    }
-    for e in &a.expression {
-        let x = match input::is_path(e).then(|| l.ctx.lookup(v, e)).flatten() {
-            Some(x) => (e.clone(), x),
-            None => (String::new(), l.ctx.compile_expr(v, e)?),
-        };
-        l.values.push(x);
-    }
+    l.values = l.ctx.expressions(v, &a.expression)?;
     l.heads = vec![SCHEMA.to_owned(); l.values.len()];
     l.roots = vec![v; l.values.len()];
+    l.places = vec![Vec::new(); l.values.len()];
     Ok(l)
-}
-
-/// The labels of `-l a: b:` without data files, which place the whole value.
-fn place_labels(a: &EvalArgs) -> Vec<String> {
-    if has_data(&a.args) {
-        return Vec::new();
-    }
-    a.path
-        .iter()
-        .flat_map(|p| p.trim_end().trim_end_matches(':').split(':'))
-        .map(|x| x.trim().trim_matches('"').to_owned())
-        .filter(|x| !x.is_empty())
-        .collect()
-}
-
-/// The `-l` labels for value `v`: an expression label is evaluated within `v`.
-fn resolve(ctx: &mut cuecue::Context, v: cuecue::Value, labels: &[String]) -> Result<Vec<String>> {
-    labels
-        .iter()
-        .map(|p| {
-            if p.chars()
-                .all(|c| c == '_' || c == '#' || c == '$' || c.is_alphanumeric())
-            {
-                return Ok(p.clone());
-            }
-            let x = ctx.compile_expr(v, p)?;
-            match ctx.export(x)? {
-                cuecue::Exported::String(_) if !ctx.is_label(x) => {
-                    Err(Fail::new(format!("expression is not a valid label: {p}")))
-                }
-                cuecue::Exported::String(s) => Ok(s),
-                _ => Ok(p.clone()),
-            }
-        })
-        .collect()
 }
 
 /// Printed CUE `text` placed under `labels`; a single field folds into the path

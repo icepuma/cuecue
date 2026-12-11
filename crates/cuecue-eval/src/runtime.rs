@@ -332,6 +332,190 @@ impl Runtime {
         x
     }
 
+    /// The declaration attributes (`{x, @name(...)}`) of the struct literals unified into
+    /// `v`, with where each is written, without repeats of the same text (Go's
+    /// `export.ExtractDeclAttrs` over `Vertex.Structs`).
+    pub fn decl_attributes(&mut self, v: VertexId) -> Vec<(crate::Attr, Pos)> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let structs: Vec<_> = self
+            .eng
+            .store
+            .v(w)
+            .extra
+            .as_ref()
+            .map_or_else(Vec::new, |x| x.structs.iter().map(|s| s.sid).collect());
+        let mut out: Vec<(crate::Attr, Pos)> = Vec::new();
+        for sid in structs {
+            let pos = self.eng.prog.struct_attr_pos.get(&sid);
+            for (i, (_, n, b)) in self.eng.prog.struct_attrs(sid).iter().enumerate() {
+                if out.iter().any(|(a, _)| *a.name == **n && *a.body == **b) {
+                    continue;
+                }
+                let p = pos.and_then(|p| p.get(i)).copied().unwrap_or(Pos::NONE);
+                out.push((
+                    crate::Attr {
+                        name: n.to_string(),
+                        body: b.to_string(),
+                    },
+                    p,
+                ));
+            }
+        }
+        out
+    }
+
+    /// The field attributes of field `v` from all its declarations, with where each is
+    /// written, without repeats of the same text (Go's `export.extractFieldAttrs`).
+    pub fn field_attributes(&self, v: VertexId) -> Vec<(crate::Attr, Pos)> {
+        let mut out: Vec<(crate::Attr, Pos)> = Vec::new();
+        for c in &self.eng.store.v(v).conjuncts {
+            let crate::store::ConjExpr::Expr(e) = c.expr else {
+                continue;
+            };
+            let Some(m) = self.eng.prog.meta.get(&e) else {
+                continue;
+            };
+            for (i, (n, b)) in m.attrs.iter().enumerate() {
+                if out.iter().any(|(a, _)| *a.name == **n && *a.body == **b) {
+                    continue;
+                }
+                out.push((
+                    crate::Attr {
+                        name: n.to_string(),
+                        body: b.to_string(),
+                    },
+                    m.attr_pos.get(i).copied().unwrap_or(Pos::NONE),
+                ));
+            }
+        }
+        out
+    }
+
+    /// Where field `v` is declared: the label of its first conjunct written as a field.
+    pub fn label_position(&self, v: VertexId) -> Option<Pos> {
+        self.eng
+            .store
+            .v(v)
+            .conjuncts
+            .iter()
+            .find_map(|c| match c.expr {
+                crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.label_pos(e)),
+                crate::store::ConjExpr::Value(_) => None,
+            })
+    }
+
+    /// Where `v` is written: the position of its first conjunct (Go's `Value.Pos`).
+    pub fn position(&self, v: VertexId) -> Option<Pos> {
+        self.eng
+            .store
+            .v(v)
+            .conjuncts
+            .iter()
+            .find_map(|c| match c.expr {
+                crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.pos(e)),
+                crate::store::ConjExpr::Value(_) => None,
+            })
+    }
+
+    /// The error `v` itself evaluated to, if any: its message and whether it is incomplete.
+    pub fn own_error(&mut self, v: VertexId) -> Option<(String, bool)> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let e = self.eng.store.v(w).err.clone()?;
+        Some((e.msg.clone(), e.is_incomplete()))
+    }
+
+    /// The positions of the conjuncts that determined `v`'s value, as Go reports them for
+    /// an error about the value (`non-concrete value string`).
+    pub fn value_positions(&mut self, v: VertexId) -> Vec<Pos> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        self.eng.store.v(w).pos.clone()
+    }
+
+    /// Go's `Value.Path().String()`: the labels from the package root to `v` (`a.#B[0]."c-d"`).
+    pub fn path_of(&self, v: VertexId) -> String {
+        let mut out = String::new();
+        for l in self.eng.path_of(v) {
+            if let Some(i) = l.as_index() {
+                let _ = write!(out, "[{i}]");
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('.');
+            }
+            out.push_str(&l.selector(&self.eng.int));
+        }
+        out
+    }
+
+    /// Go's `cue.Dereference`: the value `v` refers to when its single conjunct is a
+    /// reference, else `v`; `None` when the reference does not resolve.
+    pub fn dereference(&mut self, v: VertexId) -> Option<VertexId> {
+        let cs = self.eng.store.v(v).conjuncts.clone();
+        let [c] = cs.as_slice() else {
+            return Some(v);
+        };
+        let crate::store::ConjExpr::Expr(e) = c.expr else {
+            return Some(v);
+        };
+        match self.eng.resolve(e, c.env) {
+            Ok(Some(w)) => {
+                self.eng.expand(w);
+                Some(w)
+            }
+            Ok(None) => Some(v),
+            Err(_) => None,
+        }
+    }
+
+    /// Go's `Value.LookupPath(MakePath(Str(label).Optional()))` on struct `v`, as
+    /// `Value.Template` uses it: the field `label` of any arc type, else a value of the
+    /// pattern constraints of `v` that match `label`. `None` if `v` has no pattern
+    /// constraints or none of them match.
+    pub fn template_field(&mut self, v: VertexId, label: &str) -> Option<VertexId> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let n = self.eng.store.v(w).patterns().len();
+        if n == 0 {
+            return None;
+        }
+        let l = Label::string(&mut self.eng.int, label);
+        for a in self.eng.field_order(w) {
+            let x = self.eng.store.v(a);
+            if x.label == l && x.arc_type != crate::ir::ArcType::NotPresent {
+                return Some(a);
+            }
+        }
+        let mut conj = Vec::new();
+        for i in 0..n {
+            if self.eng.pattern_matches(w, i, l) {
+                let p = self.eng.store.v(w).patterns()[i].clone();
+                let env = self.eng.store.new_env(crate::store::Env {
+                    label: Some(l),
+                    ..*self.eng.store.env(p.env)
+                });
+                let close = self.eng.child_ctx(p.close, l, u32::MAX);
+                conj.push(crate::store::Conjunct {
+                    expr: crate::store::ConjExpr::Expr(p.value),
+                    env,
+                    close,
+                });
+            }
+        }
+        if conj.is_empty() {
+            return None;
+        }
+        let x = self.eng.store.new_vertex(l, Some(w));
+        let vx = self.eng.store.vm(x);
+        vx.arc_type = crate::ir::ArcType::Member;
+        // Not an arc of `w`: a value of its own, as Go's lookup makes it.
+        vx.is_disjunct = true;
+        vx.conjuncts = conj;
+        Some(x)
+    }
+
     /// The engine, for crates that build on the evaluator.
     pub fn engine(&mut self) -> &mut Engine {
         &mut self.eng

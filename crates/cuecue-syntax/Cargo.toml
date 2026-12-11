@@ -10,6 +10,9 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+stacker = { workspace = true }
+
 [dev-dependencies]
 divan = { workspace = true }
 

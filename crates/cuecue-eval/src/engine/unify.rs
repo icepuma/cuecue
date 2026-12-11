@@ -70,6 +70,10 @@ pub(crate) struct NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        crate::engine::grow_stack(|| self.expand_inner(v));
+    }
+
+    fn expand_inner(&mut self, v: VertexId) {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         // A vertex that failed only because a vertex it refers to was still being evaluated
@@ -154,7 +158,8 @@ impl Engine {
 
     /// Retries pending work and runs comprehensions until nothing changes.
     pub(crate) fn settle(&mut self, ctx: &mut NodeCtx) {
-        for _ in 0..10_000 {
+        // A fixpoint: each round either makes progress or ends the loop.
+        loop {
             let before = ctx.progress;
             let pending = std::mem::take(&mut ctx.pending);
             for (p, _) in pending {
@@ -268,6 +273,9 @@ impl Engine {
                     }
                     return;
                 }
+                if self.deferred(ctx.v, key) {
+                    return;
+                }
                 let terms = elems
                     .iter()
                     .map(|&(x, m)| {
@@ -364,6 +372,15 @@ impl Engine {
             0
         };
         DisjKey::Expr(e, n)
+    }
+
+    /// Whether the disjunction `key` is left to a later step of `v`'s cross product.
+    fn deferred(&self, v: VertexId, key: DisjKey) -> bool {
+        self.store
+            .v(v)
+            .extra
+            .as_ref()
+            .is_some_and(|e| e.deferred.contains(&key))
     }
 
     /// The disjunct chosen for `key` in `v` or one of its disjunct ancestors.
@@ -604,6 +621,9 @@ impl Engine {
                         if let Some((c, _)) = terms.into_iter().nth(i) {
                             self.add_conjunct(ctx, c);
                         }
+                        return;
+                    }
+                    if self.deferred(ctx.v, key) {
                         return;
                     }
                     ctx.disjunctions.push(Disj {

@@ -14,6 +14,10 @@ impl Engine {
     /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
     /// vertices; errors as [`Value::Bottom`].
     pub(crate) fn eval_expr(&mut self, e: ExprId, env: EnvId) -> Value {
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env))
+    }
+
+    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
         }
@@ -26,9 +30,11 @@ impl Engine {
                     msg.as_deref()
                         .unwrap_or("explicit error (_|_ literal) in source"),
                 );
-                // Go reports a `_|_` literal without a path.
+                // Go reports a `_|_` literal without a path, at the literal (compile's
+                // `errors.Newf(n.Pos(), …)`).
                 if msg.is_none() {
                     b.path = Some(Vec::new());
+                    b.primary = true;
                 }
                 Value::bottom(b)
             }
@@ -39,6 +45,11 @@ impl Engine {
             Ir::Bytes(b) => Value::Bytes(b.clone()),
             Ir::Basic(k) => Value::Basic(*k),
             Ir::Builtin(f) => Value::Func(*f),
+            Ir::Outer { up, x } => {
+                let (up, x) = (*up, *x);
+                let env = self.env_up(env, up);
+                self.eval_expr(x, env)
+            }
             Ir::LabelRef { up } => {
                 let env = self.env_up(env, *up);
                 match self.store.env(env).label {

@@ -10,6 +10,7 @@ mod decode;
 pub(crate) mod scanner;
 
 pub use decode::{decode, decode_stream};
+pub use scanner::go_quote;
 
 use crate::base64;
 use crate::data::{Kind, NodeRef};

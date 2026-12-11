@@ -70,11 +70,8 @@ enum Binding {
     LabelString(Label),
     /// An import; whether its name was written in the spec and differs from the default one.
     Import(PkgId, bool),
-    /// The value of a field with a dynamic or interpolated label (`(k)~X`), looked up by
-    /// recompiling the label expression where it is referenced.
-    // ponytail: the key is recompiled at the reference, so a name the key uses that is
-    // shadowed between the field and the reference resolves differently; a DynamicRef IR
-    // node in the engine would fix that.
+    /// The value of a field with a dynamic or interpolated label (`(k)~X`): the field's
+    /// label expression, evaluated in the field's scope ([`Ir::Outer`]).
     Dynamic(AstExpr),
     /// The label of such a field (`(k)~(K,V)`'s `K`).
     DynamicLabel(AstExpr),
@@ -114,6 +111,9 @@ pub(crate) struct Compiler<'a> {
     /// Dynamic label expressions being compiled: (frame index, label start). Like Go's label
     /// pass, a label expression may only use dynamic aliases of earlier fields.
     keys: Vec<(usize, u32)>,
+    /// Compiled label expressions of dynamic fields, by file and expression: compiled once,
+    /// in the field's scope, for the field and every reference to its aliases.
+    dyn_keys: FxMap<(u32, AstExpr), ExprId>,
     /// Host values to inject ([`Injection`]).
     pub(crate) injections: &'a [Injection<'a>],
     file: u32,
@@ -145,6 +145,7 @@ impl<'a> Compiler<'a> {
             used_lets: FxSet::default(),
             used_imports: FxSet::default(),
             keys: Vec::new(),
+            dyn_keys: FxMap::default(),
             injections: &[],
             file: 0,
             ast: empty,
@@ -210,6 +211,7 @@ impl<'a> Compiler<'a> {
             let decls = f.ast.file.decls;
             let span = Span::new(0, 0);
             let e = self.struct_lit(decls, false, span, true);
+            self.leading_attrs(f, e);
             if let Some(doc) = self.file_doc() {
                 let attrs = Vec::new();
                 self.prog.meta.insert(
@@ -217,6 +219,7 @@ impl<'a> Compiler<'a> {
                     crate::ir::FieldMeta {
                         doc: Some(doc),
                         attrs,
+                        attr_pos: Vec::new(),
                         section: false,
                     },
                 );
@@ -225,6 +228,41 @@ impl<'a> Compiler<'a> {
             out.push(e);
         }
         out
+    }
+
+    /// Attributes leading a file without a package clause or imports are declaration
+    /// attributes of the file's struct: Go's `File.Preamble` ends at the last package clause
+    /// or import declaration. The `@version` attribute declares the file's language version,
+    /// not something of its value (`internal.VersionAttr`, the first `@version`).
+    fn leading_attrs(&mut self, f: &SourceFile<'_>, e: ExprId) {
+        if f.ast.file.package.is_some() || !f.ast[f.ast.file.imports].is_empty() {
+            return;
+        }
+        let Ir::Struct(sid) = *self.prog.ir(e) else {
+            return;
+        };
+        let mut attrs = Vec::new();
+        let mut pos = Vec::new();
+        let mut version = false;
+        for a in &f.ast[f.ast.file.attrs] {
+            let name = a.name(self.src);
+            // Go's `internal.VersionAttr`: the first one.
+            if name == "version" && !version {
+                version = true;
+                continue;
+            }
+            attrs.push((0, Arc::from(name), Arc::from(a.body(self.src))));
+            pos.push(self.pos(a.span));
+        }
+        if attrs.is_empty() {
+            return;
+        }
+        let old = self.prog.struct_attrs.remove(&sid).unwrap_or_default();
+        let old_pos = self.prog.struct_attr_pos.remove(&sid).unwrap_or_default();
+        attrs.extend(old);
+        pos.extend(old_pos);
+        self.prog.struct_attrs.insert(sid, attrs);
+        self.prog.struct_attr_pos.insert(sid, pos);
     }
 
     fn add_import(&mut self, frame: &mut Frame, spec: &cuecue_syntax::ImportSpec) {
@@ -368,14 +406,14 @@ impl<'a> Compiler<'a> {
                 if self.keys.iter().any(|&(f, s)| f == frame && start >= s) {
                     return self.err(pos, "cyclic reference in field alias");
                 }
-                self.keys.push((frame, start));
-                let index = self.expr(key);
-                self.keys.pop();
+                let key = self.dynamic_key_in(key, frame);
+                let index = self.add(Ir::Outer { up, x: key }, pos);
                 if matches!(found, Some(Binding::DynamicLabel(_))) {
                     return index;
                 }
                 // `up` reaches the struct holding the field, whose environment has no label.
                 let x = self.add(Ir::ValueRef { up }, pos);
+                self.prog.ref_names.insert(x, Arc::from(name));
                 Ir::Index { x, index }
             }
             Some(Binding::Import(p, alias)) => {
