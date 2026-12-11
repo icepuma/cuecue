@@ -807,6 +807,7 @@ cue/compile/let msg
 cue/compile/numlit
 cue/compile/numlit msg
 cue/compile/postfixexpr
+cue/compile/postfixexpr msg
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
 cue/compile/scope

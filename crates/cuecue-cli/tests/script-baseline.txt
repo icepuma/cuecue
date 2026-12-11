@@ -8,6 +8,7 @@ cmd_cycle
 cmd_datafiles
 cmd_debug
 cmd_dep
+cmd_dep_cycle
 cmd_depissue
 cmd_deppkg
 cmd_dir
