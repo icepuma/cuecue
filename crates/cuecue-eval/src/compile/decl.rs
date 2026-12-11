@@ -6,6 +6,7 @@ use cuecue_syntax::{
 };
 
 use super::{Binding, Compiler, Frame};
+use cuecue_syntax::ExprId as AstExpr;
 use std::sync::Arc;
 
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, FieldMeta, Ir, StructLit};
@@ -133,6 +134,25 @@ impl Compiler<'_> {
                         }
                     }
                 }
+                if let Some(key) = self.dynamic_key(f) {
+                    let names = f
+                        .alias
+                        .map(|a| a.name)
+                        .into_iter()
+                        .chain(f.postfix_alias.map(|pa| pa.field.name));
+                    for n in names.collect::<Vec<_>>() {
+                        let n = self.ast.name(n).to_owned();
+                        if n != "_" {
+                            self.bind(&n, Binding::Dynamic(key));
+                        }
+                    }
+                    if let Some(k) = f.postfix_alias.and_then(|pa| pa.label) {
+                        let n = self.ast.name(k.name).to_owned();
+                        if n != "_" {
+                            self.bind(&n, Binding::DynamicLabel(key));
+                        }
+                    }
+                }
             }
             AstDecl::Let { ident, expr, span } => {
                 let name = self.ast.name(ident.name).to_owned();
@@ -212,9 +232,9 @@ impl Compiler<'_> {
                 let AstLabel::String(e) = f.label else {
                     return None;
                 };
-                let key = self.expr(e);
+                let key = self.dynamic_label(e);
                 self.path.push("?".into());
-                let value = self.field_value(f);
+                let value = self.dynamic_value(f);
                 self.path.pop();
                 Some(Decl::Dynamic {
                     key,
@@ -224,9 +244,9 @@ impl Compiler<'_> {
                 })
             }
             AstLabel::Dynamic(e) => {
-                let key = self.expr(e);
+                let key = self.dynamic_label(e);
                 self.path.push("?".into());
-                let value = self.field_value(f);
+                let value = self.dynamic_value(f);
                 self.path.pop();
                 Some(Decl::Dynamic {
                     key,
@@ -260,7 +280,7 @@ impl Compiler<'_> {
                     }
                 }
                 self.path.push("[]".into());
-                let value = self.expr(f.value);
+                let value = self.field_value(f);
                 self.path.pop();
                 self.pop_frame();
                 Some(Decl::Pattern { filter, value })
@@ -273,19 +293,70 @@ impl Compiler<'_> {
         }
     }
 
-    fn field_value(&mut self, f: &Field) -> ExprId {
-        match self.ast[f.value].kind {
-            ExprKind::Alias { ident, expr } => {
-                let n = self.ast.name(ident.name).to_owned();
-                let p = self.pos(ident.span);
-                let _ = expr;
-                self.err(
-                    p,
-                    format!("old-style alias {n} no longer supported: use let clause"),
-                )
-            }
-            _ => self.expr(f.value),
+    /// Compiles the label expression of a dynamic field.
+    fn dynamic_label(&mut self, e: AstExpr) -> ExprId {
+        let frame = self.frames.len().saturating_sub(1);
+        self.keys.push((frame, self.ast[e].span.start));
+        let key = self.expr(e);
+        self.keys.pop();
+        key
+    }
+
+    /// The label expression of a field with a dynamic or interpolated label.
+    fn dynamic_key(&mut self, f: &Field) -> Option<AstExpr> {
+        match f.label {
+            AstLabel::Dynamic(e) => Some(e),
+            AstLabel::String(e) if self.static_label(f.label).is_none() => Some(e),
+            _ => None,
         }
+    }
+
+    /// The value of a field with a dynamic label: within it, the field's aliases name the
+    /// field itself (its environment carries the label).
+    fn dynamic_value(&mut self, f: &Field) -> ExprId {
+        self.frames.push(Frame::default());
+        let names: Vec<_> = f
+            .alias
+            .map(|a| a.name)
+            .into_iter()
+            .chain(f.postfix_alias.map(|pa| pa.field.name))
+            .collect();
+        for n in names {
+            let n = self.ast.name(n).to_owned();
+            if n != "_" {
+                self.bind(&n, Binding::ValueAlias);
+            }
+        }
+        if let Some(k) = f.postfix_alias.and_then(|pa| pa.label) {
+            let n = self.ast.name(k.name).to_owned();
+            if n != "_" {
+                self.bind(&n, Binding::LabelAlias);
+            }
+        }
+        let v = self.field_value(f);
+        self.frames.pop();
+        v
+    }
+
+    /// The value of field `f`. An old-style value alias `f: X=v` (accepted by the parser
+    /// before language version v0.18.0) names the field's value within `v`, like Go's
+    /// `ValueReference`.
+    fn field_value(&mut self, f: &Field) -> ExprId {
+        let ExprKind::Alias { ident, expr } = self.ast[f.value].kind else {
+            return self.expr(f.value);
+        };
+        let n = self.ast.name(ident.name).to_owned();
+        let b = match self.static_label(f.label) {
+            Some(l) if !matches!(f.label, AstLabel::Pattern(_)) => Binding::Field(l),
+            _ => Binding::ValueAlias,
+        };
+        self.frames.push(Frame::default());
+        if n != "_" {
+            self.bind(&n, b);
+        }
+        let v = self.expr(expr);
+        self.frames.pop();
+        v
     }
 
     /// Compiles a comprehension; clause scopes stay open while compiling the body.
@@ -339,6 +410,11 @@ impl Compiler<'_> {
         let body = self.expr(c.value);
         for _ in 0..pushed {
             self.pop_frame();
+        }
+        // The fallback body cannot see clause variables. The IR has no fallback yet, so it is
+        // compiled only for its errors.
+        if let Some(fb) = c.fallback {
+            let _ = self.expr(fb);
         }
         Comprehension { clauses, body }
     }

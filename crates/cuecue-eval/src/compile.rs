@@ -54,6 +54,14 @@ enum Binding {
     /// The label of a regular field, as a string (`a~(K,V)`'s `K`).
     LabelString(Label),
     Import(PkgId),
+    /// The value of a field with a dynamic or interpolated label (`(k)~X`), looked up by
+    /// recompiling the label expression where it is referenced.
+    // ponytail: the key is recompiled at the reference, so a name the key uses that is
+    // shadowed between the field and the reference resolves differently; a DynamicRef IR
+    // node in the engine would fix that.
+    Dynamic(AstExpr),
+    /// The label of such a field (`(k)~(K,V)`'s `K`).
+    DynamicLabel(AstExpr),
 }
 
 #[derive(Debug, Default)]
@@ -84,6 +92,9 @@ pub(crate) struct Compiler<'a> {
     path: Vec<String>,
     used_lets: FxSet<LetId>,
     used_imports: FxSet<Box<str>>,
+    /// Dynamic label expressions being compiled: (frame index, label start). Like Go's label
+    /// pass, a label expression may only use dynamic aliases of earlier fields.
+    keys: Vec<(usize, u32)>,
     file: u32,
     ast: &'a Ast,
     src: &'a str,
@@ -111,6 +122,7 @@ impl<'a> Compiler<'a> {
             path: Vec::new(),
             used_lets: FxSet::default(),
             used_imports: FxSet::default(),
+            keys: Vec::new(),
             file: 0,
             ast: empty,
             src: "",
@@ -275,9 +287,11 @@ impl<'a> Compiler<'a> {
         }
         let mut up = 0u32;
         let mut found = None;
-        for f in self.frames.iter().rev() {
+        let mut frame = 0;
+        for (i, f) in self.frames.iter().enumerate().rev() {
             if let Some(b) = f.names.get(name) {
                 found = Some(*b);
+                frame = i;
                 break;
             }
             up += f.up;
@@ -291,6 +305,21 @@ impl<'a> Compiler<'a> {
             Some(Binding::LabelAlias) => Ir::LabelRef { up },
             Some(Binding::ValueAlias) => Ir::ValueRef { up },
             Some(Binding::LabelString(l)) => Ir::Str(Arc::from(l.name(self.int).as_str())),
+            Some(Binding::Dynamic(key) | Binding::DynamicLabel(key)) => {
+                let start = self.ast[key].span.start;
+                if self.keys.iter().any(|&(f, s)| f == frame && start >= s) {
+                    return self.err(pos, "cyclic reference in field alias");
+                }
+                self.keys.push((frame, start));
+                let index = self.expr(key);
+                self.keys.pop();
+                if matches!(found, Some(Binding::DynamicLabel(_))) {
+                    return index;
+                }
+                // `up` reaches the struct holding the field, whose environment has no label.
+                let x = self.add(Ir::ValueRef { up }, pos);
+                Ir::Index { x, index }
+            }
             Some(Binding::Import(p)) => {
                 self.used_imports.insert(name.into());
                 Ir::Import(p)
@@ -346,5 +375,17 @@ mod tests {
         assert_eq!(errs[0].msg, "unreferenced alias or let clause x");
         let (_, errs) = compile("\"a\": 1\nb: a");
         assert_eq!(errs.len(), 1);
+    }
+
+    #[test]
+    fn dynamic_aliases() {
+        // Self-referential and forward references in label expressions (issues 2527, 2094).
+        let (_, errs) = compile("a: {(x)~x: 3}");
+        assert_eq!(errs[0].msg, "cyclic reference in field alias");
+        assert_eq!(errs[0].path, "a");
+        let (_, errs) = compile("(X)~Y: string\n(\"foo\")~X: \"bar\"");
+        assert_eq!(errs[0].msg, "cyclic reference in field alias");
+        let (_, errs) = compile("k: \"n\"\n(k)~(K,V): 1\nx: V\ny: K\n(K+\"2\")~Z: Z");
+        assert!(errs.is_empty(), "{errs:?}");
     }
 }

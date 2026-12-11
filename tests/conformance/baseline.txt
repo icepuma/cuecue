@@ -288,6 +288,7 @@ cue/builtins/validators
 cue/builtins/versionchk
 cue/choosedefault/000_pick_first
 cue/choosedefault/002_associativity_of_defaults
+cue/compile/alias
 cue/compile/err_top
 cue/compile/erralias
 cue/compile/experiment
@@ -306,6 +307,7 @@ cue/comprehensions/checkdefined
 cue/comprehensions/closed
 cue/comprehensions/deferfieldsetknown
 cue/comprehensions/else
+cue/comprehensions/else_compile_errors
 cue/comprehensions/else_on_error
 cue/comprehensions/errors
 cue/comprehensions/fields
@@ -385,7 +387,9 @@ cue/cycle/issue4244
 cue/cycle/issue4253
 cue/cycle/issue429
 cue/cycle/issue4357
+cue/cycle/issue4365
 cue/cycle/issue4366
+cue/cycle/issue4367
 cue/cycle/issue4367b
 cue/cycle/issue4367c
 cue/cycle/issue4373
@@ -603,6 +607,7 @@ cue/fulleval/028_slice_rewrite_bug
 cue/fulleval/029_Issue_#94
 cue/fulleval/030_retain_references_with_interleaved_embedding
 cue/fulleval/031_comparison_against_bottom
+cue/fulleval/034_label_and_field_aliases
 cue/fulleval/035_optionals_with_label_filters
 cue/fulleval/040
 cue/fulleval/041
