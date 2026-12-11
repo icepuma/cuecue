@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::builtin::FuncId;
 use crate::error::Bottom;
-use crate::ir::BoundOp;
+use crate::ir::{BoundOp, Pos};
 use crate::kind::Kind;
 use crate::num::Num;
 use crate::store::VertexId;
@@ -37,6 +37,23 @@ pub(crate) enum Value {
 pub(crate) struct Validator {
     pub func: FuncId,
     pub args: Vec<Value>,
+    /// The call that made the validator (Go's `BuiltinValidator.Src`); none for a bare one.
+    pub src: Pos,
+    /// The source positions of `args` (Go's `Pos` of each argument value).
+    pub arg_pos: Vec<Pos>,
+}
+
+impl Validator {
+    /// A validator used without a call (`time.Duration`) or made by a builtin.
+    pub(crate) fn bare(func: FuncId, args: Vec<Value>) -> Validator {
+        let arg_pos = vec![Pos::NONE; args.len()];
+        Validator {
+            func,
+            args,
+            src: Pos::NONE,
+            arg_pos,
+        }
+    }
 }
 
 impl Value {

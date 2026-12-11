@@ -51,6 +51,7 @@ pub(crate) fn from_int(i: &Int) -> Val {
 /// Argument `i` as a `float64`, as Go's `CallCtxt.Float64` converts it.
 pub(crate) fn f64_arg(c: &mut Call<'_>, i: usize) -> Result<f64, CallError> {
     let n = c.num(i)?;
+    let at = c.arg_pos(i);
     n.value().to_f64().ok_or_else(|| {
         let up = if n.value().is_negative() {
             "down"
@@ -62,6 +63,7 @@ pub(crate) fn f64_arg(c: &mut Call<'_>, i: usize) -> Result<f64, CallError> {
             n.value(),
             if n.is_int() { "int" } else { "float" }
         ))
+        .at(at)
     })
 }
 
@@ -90,10 +92,12 @@ pub(crate) fn string_args(c: &mut Call<'_>, i: usize) -> Result<Vec<String>, Cal
         let k = c.kind_of(v);
         if k != Kind::STRING && k.is_single() {
             let text = scalar_text(c, v, k).unwrap_or_default();
-            return Err(CallError::new(format!(
+            let mut e = CallError::new(format!(
                 "invalid list element {n} in argument {i} to call: cannot use value {text} ({}) as string",
                 k.name()
-            )));
+            ));
+            e.at_all(&c.positions(v));
+            return Err(e);
         }
         out.push(c.as_string(v)?);
     }

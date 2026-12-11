@@ -393,6 +393,22 @@ impl CallError {
         }
     }
 
+    /// The error, reported at `p` too.
+    #[must_use]
+    pub fn at(mut self, p: Pos) -> CallError {
+        self.at_all(&[p]);
+        self
+    }
+
+    /// Adds positions to report the error at.
+    pub fn at_all(&mut self, ps: &[Pos]) {
+        for &p in ps {
+            if !p.is_none() && !self.pos.contains(&p) {
+                self.pos.push(p);
+            }
+        }
+    }
+
     /// An error value as a builtin error, with its positions and the errors folded into it.
     /// Like any error of a builtin, it is reported in a call as `error in call to F: ...`
     /// (Go wraps every error a builtin returns).
@@ -449,6 +465,8 @@ impl Val {
 pub struct Call<'a> {
     pub(crate) eng: &'a mut Engine,
     pub(crate) args: Vec<Value>,
+    /// Source positions of the arguments given (defaults have none).
+    pub(crate) arg_pos: Vec<Pos>,
     pub(crate) name: String,
     pub(crate) validating: bool,
 }
@@ -498,6 +516,23 @@ impl Call<'_> {
             x.list_open
         } else {
             x.is_struct && x.allowed().is_empty()
+        }
+    }
+
+    /// Where argument `i` came from (Go's `Pos` of the argument value), for errors about it.
+    pub fn arg_pos(&self, i: usize) -> Pos {
+        self.arg_pos.get(i).copied().unwrap_or(Pos::NONE)
+    }
+
+    /// The positions Go reports for a value named in an error (a list element, a field):
+    /// those of a list or struct's conjuncts and of its scalar.
+    pub fn positions(&mut self, v: &Val) -> Vec<Pos> {
+        match v.0 {
+            Value::Vertex(w) => {
+                let w = self.eng.store.deref(w);
+                self.eng.node_positions(w)
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -781,10 +816,9 @@ impl Call<'_> {
             .lookup(path, name)
             .filter(|&f| self.eng.registry.func(f).is_some_and(|x| x.validator))
             .ok_or_else(|| CallError::new(format!("no validator {path}.{name}")))?;
-        Ok(Val(Value::Validator(Arc::new(crate::value::Validator {
-            func: f,
-            args: args.into_iter().map(|v| v.0).collect(),
-        }))))
+        Ok(Val(Value::Validator(Arc::new(
+            crate::value::Validator::bare(f, args.into_iter().map(|v| v.0).collect()),
+        ))))
     }
 
     /// A disjunction whose terms may be marked as defaults (`*null | _` is

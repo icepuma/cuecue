@@ -31,7 +31,9 @@ impl Engine {
             let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
             self.validating.pop();
             if let Err(b) = r {
-                self.add_err(v, b.at(p).arc());
+                // Go names the validated vertex, so the error is at its positions.
+                let ps = self.node_positions(v);
+                self.add_err(v, b.at_all(&ps).arc());
                 return;
             }
         }

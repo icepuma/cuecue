@@ -182,6 +182,8 @@ pub(crate) struct Vertex {
     pub kind: Kind,
     /// The concrete scalar, if any.
     pub scalar: Option<Value>,
+    /// Where the scalar came from (Go's `Pos` of the scalar value).
+    pub scalar_pos: Pos,
     /// The error, if the vertex evaluated to bottom.
     pub err: Option<Arc<Bottom>>,
     /// Set when the vertex was replaced by another (structure sharing, single disjunct).
@@ -211,6 +213,7 @@ impl Vertex {
             arcs: Vec::new(),
             kind: Kind::TOP,
             scalar: None,
+            scalar_pos: Pos::NONE,
             err: None,
             forward: None,
             is_disjunction: false,

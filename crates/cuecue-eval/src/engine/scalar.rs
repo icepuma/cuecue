@@ -37,7 +37,8 @@ impl Engine {
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
                         let ps = self.store.v(v).pos.clone();
-                        self.add_err(v, bound_first(b, &val, pos, &ps).arc());
+                        let b = self.constraint_error(v, b, &val, pos, &ps);
+                        self.add_err(v, b.arc());
                     }
                     return;
                 }
@@ -64,17 +65,35 @@ impl Engine {
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
                     if let Err(b) = self.check_constraint(&concrete, c) {
-                        let b = bound_first(b, c, *cp, &[pos]);
+                        let b = self.constraint_error(v, b, c, *cp, &[pos]);
                         self.add_err(v, b.arc());
                         return;
                     }
                 }
                 let vx = self.store.vm(v);
                 vx.scalar = Some(concrete);
+                vx.scalar_pos = pos;
                 if !pos.is_none() {
                     vx.pos.push(pos);
                 }
             }
+        }
+    }
+
+    /// The error of constraint `c` at `cp` failing for the value of `v` at `vals`. A failed
+    /// validator names the vertex it validates (Go validates the node, not its scalar), so it is
+    /// reported at the vertex's positions instead of the validator's.
+    fn constraint_error(&self, v: VertexId, b: Bottom, c: &Value, cp: Pos, vals: &[Pos]) -> Bottom {
+        if let Value::Validator(_) = c {
+            // The scalar's own position: the one set, else the one being set.
+            let b = if self.store.v(v).scalar_pos.is_none() {
+                b.at_all(vals)
+            } else {
+                b
+            };
+            b.at_all(&self.node_positions(v))
+        } else {
+            bound_first(b, c, cp, vals)
         }
     }
 
