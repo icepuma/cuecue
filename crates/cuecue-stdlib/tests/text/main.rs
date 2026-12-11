@@ -2,4 +2,5 @@
 //! (`tests/data/text/generate.py`).
 
 mod harness;
+mod html;
 mod strings;

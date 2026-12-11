@@ -3,5 +3,6 @@
 //! CUE v0.18.0 has no `unicode/utf8` or `path/filepath` packages; `path` takes the OS
 //! (`unix`, `windows`, `plan9`) as an argument instead.
 
+pub mod html;
 pub mod strings;
 mod unicode;
