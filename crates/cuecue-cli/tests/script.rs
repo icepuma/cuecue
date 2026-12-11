@@ -947,10 +947,49 @@ fn main() {
     if std::env::var_os(programs::PROGRAM_ENV).is_some_and(|p| p == programs::CUECTX_EXPORT) {
         programs::cuectx_export();
     }
+    if !libtest_selects("scripts") {
+        return;
+    }
     if let Err(e) = scripts() {
         eprintln!("{e}");
         std::process::exit(1);
     }
+}
+
+/// The part of libtest's command line that cargo and cargo-nextest use, for this binary's one
+/// test `name`: `--list` lists it (none is ignored), and a filter (exact with `--exact`) or
+/// `--ignored` selects it or not. Whether to run it.
+fn libtest_selects(name: &str) -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let mut filters = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            // Options whose value is the next argument.
+            "--format" | "--skip" | "--test-threads" | "--color" | "--logfile" | "-Z" => {
+                it.next();
+            }
+            a if a.starts_with('-') => {}
+            a => filters.push(a),
+        }
+    }
+    let selected = !flag("--ignored")
+        && (filters.is_empty()
+            || filters.iter().any(|f| {
+                if flag("--exact") {
+                    *f == name
+                } else {
+                    name.contains(f)
+                }
+            }));
+    if flag("--list") {
+        if selected {
+            println!("{name}: test");
+        }
+        return false;
+    }
+    selected
 }
 
 fn scripts() -> Result<(), String> {
