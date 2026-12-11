@@ -328,7 +328,9 @@ impl Engine {
         if !self.store.v(w).is_struct {
             return None;
         }
-        let arcs = self.store.v(w).arcs.clone();
+        // Go's `cue.Value.Fields`, which builtins see: the fields in export order
+        // (`export.VertexFeatures`).
+        let arcs = self.field_order(w);
         Some(
             arcs.into_iter()
                 .filter_map(|a| {
