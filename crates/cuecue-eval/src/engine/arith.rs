@@ -180,6 +180,23 @@ impl Engine {
                     Err(e) => Value::bottom(e),
                 };
             }
+            // Go's `c.regexp(right)` and `c.stringValue(left, op)`: a type error for the
+            // operand that is not a pattern or a string.
+            (BinOp::Match | BinOp::NotMatch, _, _) => {
+                let (v, e, want, inop) = if matches!(b, Value::Str(_) | Value::Bytes(_)) {
+                    (&a, at.0[0], Kind::STRING, format!(" in {}", op.token()))
+                } else {
+                    (&b, at.0[1], Kind::STRING | Kind::BYTES, String::new())
+                };
+                let msg = format!(
+                    "cannot use {} (type {}) as type {}{inop}",
+                    self.fmt_value(v),
+                    self.kind_of(v).name(),
+                    want.name()
+                );
+                let ps = self.operand_positions(v, e, at.1);
+                return Value::bottom(Bottom::eval(msg).at(at.2).primary().at_all(&ps));
+            }
             _ => None,
         };
         if let Some(v) = r {
