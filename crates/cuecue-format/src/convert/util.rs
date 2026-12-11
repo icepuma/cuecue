@@ -7,7 +7,6 @@ use super::{
 use crate::doc::{
     BREAK_OR_SPACE, DocId, HARD, HASH_LBRACE, HASH_LBRACKET, LBRACE, LBRACKET, SPACE,
 };
-use crate::parse::precedence;
 use crate::style::{POS_DOC, first_comment_at, has_comment_at, leading_rel_pos};
 use crate::tree::{Node, NodeId, Pos, RelPos, Tree};
 use cuecue_syntax::lexer::TokenKind as T;
@@ -680,4 +679,9 @@ fn has_marked_disjunct(t: &Tree<'_>, e: NodeId) -> bool {
         } => has_marked_disjunct(t, *x) || has_marked_disjunct(t, *y),
         _ => false,
     }
+}
+
+/// Go's binary operator precedence; 0 for other tokens.
+pub(crate) fn precedence(t: T) -> i32 {
+    i32::from(t.precedence())
 }

@@ -23,6 +23,8 @@
 
 mod convert;
 mod doc;
+mod lower;
+#[cfg(test)]
 mod parse;
 mod render;
 mod simplify;
@@ -31,7 +33,7 @@ pub mod tree;
 
 pub use tree::{Comment, Constraint, FieldData, Node, NodeId, Pos, RelPos, Str, Tree};
 
-use cuecue_syntax::{Ast, ExprId, ExprKind};
+use cuecue_syntax::{Ast, ExprId, ExprKind, ParseOptions};
 
 /// Formatting options (the `cue fmt` flags that affect output).
 #[derive(Clone, Debug)]
@@ -72,31 +74,39 @@ impl std::fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
-/// Formats `src`, whose `cuecue-syntax` parse is `ast` (it must have no diagnostics; the
-/// formatter re-reads the source to recover the comment placement it needs).
+/// Formats `src`, whose `cuecue-syntax` parse is `ast`.
+///
+/// `ast` should come from [`cuecue_syntax::parse_file_with`] with
+/// [`ParseOptions::node_comments`] (as [`format_source`] does); otherwise, if the file has
+/// comments, it is parsed again with that option. The caller must have checked that the parse
+/// has no diagnostics: like `cue fmt`, the formatter only formats valid files.
 ///
 /// # Errors
-/// [`FormatError::Syntax`] if `src` is not valid CUE.
+/// [`FormatError::Syntax`] if `ast` contains unparsable nodes.
 pub fn format(ast: &Ast, src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
-    let mut p = parse::Parser::new(src, syntax_hints(ast, src));
-    let root = p.parse_file();
-    if p.failed {
+    if !ast.comments().is_empty() && !ast.has_node_comments() {
+        return format_source(src, opts);
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    if (0..ast.expr_count() as u32).any(|i| matches!(ast[ExprId(i)].kind, ExprKind::Bad)) {
         return Err(FormatError::Syntax);
     }
-    let mut tree = p.tree;
+    let (mut tree, root) = lower::lower(ast, src);
     Ok(print(&mut tree, root, opts))
 }
 
-/// Parses and formats `src`.
+/// Parses and formats `src`. `cue fmt` refuses files with syntax errors, and so does this.
 ///
 /// # Errors
 /// [`FormatError::Syntax`] if `src` is not valid CUE.
 pub fn format_source(src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
-    let r = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
+    let popts = ParseOptions::default().with_node_comments();
+    let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
     if !r.diagnostics.is_empty() {
         return Err(FormatError::Syntax);
     }
-    format(&r.ast, src, opts)
+    let (mut tree, root) = lower::lower(&r.ast, src);
+    Ok(print(&mut tree, root, opts))
 }
 
 /// Prints a hand-built tree rooted at `root` (a [`Node::File`], a declaration or an
@@ -124,7 +134,8 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
     out
 }
 
-fn syntax_hints(ast: &Ast, src: &str) -> parse::Syntax {
+#[cfg(test)]
+pub(crate) fn syntax_hints(ast: &Ast, src: &str) -> parse::Syntax {
     let mut s = parse::Syntax::default();
     #[allow(clippy::cast_possible_truncation)]
     for i in 0..ast.expr_count() as u32 {

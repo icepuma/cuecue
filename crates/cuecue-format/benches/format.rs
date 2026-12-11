@@ -1,7 +1,7 @@
 //! Formatting throughput over every input of `tests/data/fmt.txtar` that `cue fmt` accepts.
 
 use cuecue_format::{FormatOptions, format, format_source};
-use cuecue_syntax::{Ast, FileId, parse_file};
+use cuecue_syntax::{Ast, FileId, ParseOptions, parse_file_with};
 use divan::{Bencher, black_box, counter::BytesCount};
 
 fn inputs() -> Vec<&'static str> {
@@ -28,7 +28,11 @@ fn main() {
 #[divan::bench]
 fn format_corpus(b: Bencher) {
     let srcs = inputs();
-    let asts: Vec<Ast> = srcs.iter().map(|s| parse_file(s, FileId(0)).ast).collect();
+    let popts = ParseOptions::default().with_node_comments();
+    let asts: Vec<Ast> = srcs
+        .iter()
+        .map(|s| parse_file_with(s, FileId(0), &popts).ast)
+        .collect();
     let bytes: usize = srcs.iter().map(|s| s.len()).sum();
     let opts = FormatOptions::default();
     b.counter(BytesCount::new(bytes)).bench(|| {

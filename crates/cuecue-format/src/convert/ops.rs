@@ -5,7 +5,8 @@ use super::util::{
     HIGHEST_PREC, UNARY_PREC, binary_walk, classify_comments, elem_break, flattens_right,
     is_bracketed_injection_target, is_contiguous_opener, is_line_comment, list_omits_commas,
     list_opener, node_manages_interior_comments, non_trailing_prefix, operators_would_merge,
-    struct_opener, trailing_prefix_comments, unary_interior_comments, unary_op_merges_with_operand,
+    precedence, struct_opener, trailing_prefix_comments, unary_interior_comments,
+    unary_op_merges_with_operand,
 };
 use super::{
     COMPACT_OPERATORS, Conv, ENDS_WITH_LINE_COMMENT, INTERIOR_PREFIX, POS_INDEX_AFTER_LBRACK,
@@ -14,7 +15,6 @@ use super::{
 use crate::doc::{
     BARE, COLON, Doc, HARD, LBRACKET, LPAREN, PERIOD, RBRACE, RBRACKET, RPAREN, Row, SPACE,
 };
-use crate::parse::precedence;
 use crate::style::{POS_DOC, has_comment_at, leading_rel_pos};
 use crate::tree::{Node, NodeId, RelPos};
 use cuecue_syntax::lexer::TokenKind as T;

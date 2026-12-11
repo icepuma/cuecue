@@ -463,6 +463,7 @@ impl<'a> Tree<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn cg_set_position(&mut self, cg: NodeId, p: i8) {
         if let Node::CommentGroup { position, .. } = self.node_mut(cg) {
             *position = p;
