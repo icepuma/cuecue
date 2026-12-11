@@ -19,6 +19,7 @@ def_openapi
 def_openapi_nodoc
 def_openapi_strict
 def_package
+def_proto
 dotfile
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
