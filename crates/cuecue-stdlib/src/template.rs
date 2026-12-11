@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::StdError;
 
+pub(crate) use strconv::quote;
 pub(crate) use unicode::decode_rune;
 pub use value::Data;
 

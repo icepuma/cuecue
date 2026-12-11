@@ -17,6 +17,7 @@ pub mod net;
 pub mod tabwriter;
 pub mod template;
 pub mod text;
+pub mod time;
 pub mod uuid;
 
 pub use error::StdError;

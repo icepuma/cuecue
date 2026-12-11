@@ -29,5 +29,9 @@ name = "stdlib"
 harness = false
 
 [[bench]]
+name = "time_template"
+harness = false
+
+[[bench]]
 name = "text"
 harness = false
