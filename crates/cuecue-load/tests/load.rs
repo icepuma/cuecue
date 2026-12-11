@@ -522,3 +522,16 @@ fn proto_files_and_pb_qualifier() {
         "invalid tag combination"
     );
 }
+
+/// Structs as deep as Go's parser accepts load on a 2 MiB thread (the @tag/@embed walk).
+#[test]
+fn deep_structs_load() {
+    let h = std::thread::spawn(|| {
+        let n = 9_990;
+        let src = format!("package x\nx: {}1{}\n", "{a: ".repeat(n), "}".repeat(n));
+        let m = fs(&[("x/a.cue", &src)]);
+        let insts = Loader::with_config(&m, LoadConfig::new("x")).load(&[]).unwrap();
+        assert_eq!(insts.len(), 1);
+    });
+    assert!(h.join().is_ok());
+}
