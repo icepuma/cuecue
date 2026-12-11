@@ -106,7 +106,7 @@ fn lit(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Lit, CallError
             let mut fields = Vec::new();
             for (k, v) in n.entries() {
                 let key = k.as_str().unwrap_or_default().to_owned();
-                fields.push((key, lit(c, v, file)?));
+                fields.push((key, k.span().start, lit(c, v, file)?));
             }
             return Ok(c.lit_struct(&fields, file, at));
         }

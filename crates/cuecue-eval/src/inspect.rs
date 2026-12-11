@@ -10,7 +10,7 @@ pub(crate) mod trim;
 
 pub use dep::{Dependency, DependencyVisitor};
 pub use expr::Op;
-pub use syntax::{Clause, Decl, Elem, Expr, Hoisted};
+pub use syntax::{Clause, Decl, Elem, Expr, Hoisted, LinkTarget};
 
 use crate::export::ExportError;
 use crate::ir::{ArcType, Ir};
@@ -100,7 +100,7 @@ pub struct Reference {
 }
 
 impl Runtime {
-    fn resolved(&mut self, v: VertexId) -> VertexId {
+    pub(crate) fn resolved(&mut self, v: VertexId) -> VertexId {
         self.eng.expand(v);
         self.eng.store.deref(v)
     }

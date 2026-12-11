@@ -461,10 +461,8 @@ fn ini_and_xml_qualifiers() {
     );
     assert_eq!(kind(&["koala:", "a.xml"]), Ok(FileKind::XmlKoala));
     assert_eq!(kind(&["xml+koala:", "a.xml"]), Ok(FileKind::XmlKoala));
-    assert_eq!(
-        kind(&["a.xml"]),
-        Err("xml requires a variant, such as: xml+koala".into())
-    );
+    // Go's decoder reports the missing variant when the file is read.
+    assert_eq!(kind(&["a.xml"]), Ok(FileKind::Unsupported("xml")));
     assert_eq!(
         kind(&["ini+flavor=bogus:", "a.ini"]),
         Err("invalid value \"bogus\" for tag \"flavor\"; must be one of: git, python, systemd, windows".into())

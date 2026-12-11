@@ -215,6 +215,10 @@ impl DataFile {
                 &f.and_then(ini::Config::flavor).unwrap_or_default(),
             ),
             FileKind::XmlKoala => xml::decode_koala(src, file),
+            FileKind::Unsupported("xml") => Err(decode_error(
+                file,
+                "xml requires a variant, such as: xml+koala",
+            )),
             k => Err(decode_error(
                 file,
                 &format!("encoding {:?} not supported", k.encoding()),

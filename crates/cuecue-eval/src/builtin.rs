@@ -326,7 +326,7 @@ impl Registry {
                 Member::Func(f) => {
                     let id = FuncId(u32::try_from(self.funcs.len()).unwrap_or(u32::MAX));
                     self.funcs.push(f);
-                    Value::Func(id)
+                    Value::Func(id, None)
                 }
                 Member::Const(c) => const_value(&c),
             };
@@ -345,7 +345,7 @@ impl Registry {
     pub fn lookup(&self, path: &str, name: &str) -> Option<FuncId> {
         let (_, members, ..) = self.packages.iter().find(|(p, ..)| p == path)?;
         members.iter().find_map(|(n, v)| match v {
-            Value::Func(id) if n == name => Some(*id),
+            Value::Func(id, _) if n == name => Some(*id),
             _ => None,
         })
     }
@@ -645,6 +645,13 @@ impl Call<'_> {
     }
 
     /// Whether a value is concrete (recursively for structs and lists).
+    /// Whether `v` can no longer become more specific (Go's `adt.IsFinal`): a concrete
+    /// scalar, an error other than an incomplete one, or a closed struct or list whose regular
+    /// fields are all present and final.
+    pub fn is_final(&mut self, v: &Val) -> bool {
+        self.eng.is_final(&v.0)
+    }
+
     pub fn is_concrete(&mut self, v: &Val) -> bool {
         self.eng.is_concrete_deep(&v.0)
     }
