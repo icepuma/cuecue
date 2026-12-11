@@ -31,8 +31,15 @@ No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best
 - A package cache reused across loads, keyed by content hash and language version.
 - A perf corpus of real third-party CUE projects (Timoni modules, Holos, cue-unity), with memory as well as time ratcheted.
 
+## Also v1 (tooling)
+
+- **Formatter:** `cuecue fmt`, byte-identical to `cue fmt` v0.18 (formatv2), verified against the oracle over the corpus.
+- **Schemas:** JSON Schema and OpenAPI 3 export (`cue def --out jsonschema|openapi` parity) and import (`cue import`
+  of JSON Schema, OpenAPI and Kubernetes CRDs), checked against the oracle where `cue` supports it.
+- **Codegen:** Rust types generated from CUE definitions (build-script friendly), and `#[derive(CueSchema)]` producing
+  CUE schemas from Rust types (in a `cuecue-derive` proc-macro crate).
+
 ## Later
 
-`cuecue fmt` (formatv2), LSP, JSON Schema/OpenAPI export and import, CRD import, Rust codegen and `#[derive(CueSchema)]`,
-registry fetching, protobuf, a C ABI and Python bindings, and incremental (salsa) evaluation if the LSP needs it.
-Async resolver traits are a deliberate non-goal: hosts prefetch.
+LSP, registry fetching, `cue get go`, protobuf, a C ABI and Python bindings, and incremental (salsa) evaluation if the LSP
+needs it. Async resolver traits are a deliberate non-goal: hosts prefetch.
