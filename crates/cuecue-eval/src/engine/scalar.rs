@@ -25,7 +25,8 @@ impl Engine {
             }
             Value::Vertex(_) => {}
             Value::Basic(k) => {
-                if self.meet_kind(v, k, &val, pos) {
+                // A type adds nothing to the provenance of a concrete value already there.
+                if self.meet_kind(v, k, &val, pos) && self.store.v(v).scalar.is_none() {
                     self.note_pos(v, pos);
                 }
             }
@@ -107,7 +108,7 @@ impl Engine {
     }
 
     /// The kinds a constraint admits.
-    fn constraint_kind(&self, val: &Value) -> Kind {
+    pub(crate) fn constraint_kind(&self, val: &Value) -> Kind {
         match val {
             Value::Validator(f) => self
                 .registry
@@ -123,29 +124,36 @@ impl Engine {
         let old = self.store.v(v).kind;
         let new = old.meet(k);
         if new.is_bottom() {
-            let existing = self.describe(v);
-            let new_s = self.fmt_value(val);
-            // Go names a concrete value first, otherwise the existing constraint.
-            let concrete_new = val.is_concrete_scalar() && self.store.v(v).scalar.is_none();
-            let ((a, ka), (b, kb)) = if concrete_new {
-                ((new_s, k), (existing, old))
-            } else {
-                ((existing, old), (new_s, k))
-            };
+            // Go's updateNodeType: reportConflict(n.kindExpr, v, n.kind, k).
+            let a = self.describe(v);
+            let b = self.fmt_value(val);
             let msg = format!(
                 "conflicting values {a} and {b} (mismatched types {} and {})",
-                ka.name(),
-                kb.name()
+                old.name(),
+                k.name()
             );
             // The kind may have been restricted by a bound or validator, which is named.
             let mut ps = self.store.v(v).pos.clone();
             ps.extend(self.store.v(v).constraints().iter().map(|(_, p)| *p));
+            // The kind expression is the struct or list literal (Go's `Pos(n.kindExpr)`).
+            if let Some(e) = self.kind_literal(v) {
+                ps.push(self.prog.pos(e));
+            }
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             return false;
         }
         self.store.vm(v).kind = new;
         true
+    }
+
+    /// The struct or list literal that set the kind of `v`, when it describes `v`.
+    fn kind_literal(&self, v: VertexId) -> Option<ExprId> {
+        let vx = self.store.v(v);
+        if vx.scalar.is_some() || !vx.constraints().is_empty() || !(vx.is_list || vx.is_struct) {
+            return None;
+        }
+        vx.extra.as_ref().and_then(|e| e.literal)
     }
 
     /// Kind restriction from a struct or list literal.
@@ -226,6 +234,15 @@ impl Engine {
 
     fn same_constraint(a: &Value, b: &Value) -> bool {
         match (a, b) {
+            (Value::Validator(x), Value::Validator(y)) => {
+                x.func == y.func
+                    && x.args.len() == y.args.len()
+                    && x.args.iter().zip(&y.args).all(|(p, q)| {
+                        p.is_concrete_scalar()
+                            && scalar_eq(p, q)
+                            && p.scalar_kind() == q.scalar_kind()
+                    })
+            }
             (Value::Bound(o1, v1), Value::Bound(o2, v2)) => {
                 o1 == o2 && scalar_eq(v1, v2) && v1.scalar_kind() == v2.scalar_kind()
             }

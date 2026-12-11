@@ -5,7 +5,11 @@ use std::fmt::Write as _;
 
 use cuecue_encoding::{Kind, NodeRef};
 
-/// CUE text and `(text offset, source offset)` pairs, sorted by text offset.
+/// The source offset of text that has no position in its data file.
+pub(crate) const NOPOS: u32 = u32::MAX;
+
+/// CUE text and `(text offset, source offset)` pairs, sorted by text offset. A source offset
+/// of [`NOPOS`] means the text from there has no position.
 #[derive(Debug, Default)]
 pub(crate) struct Text {
     pub text: String,
@@ -13,7 +17,7 @@ pub(crate) struct Text {
 }
 
 impl Text {
-    fn off(&self) -> u32 {
+    pub(crate) fn off(&self) -> u32 {
         u32::try_from(self.text.len()).unwrap_or(u32::MAX)
     }
 
@@ -44,7 +48,8 @@ impl Text {
         }
     }
 
-    fn value(&mut self, n: NodeRef<'_, '_>) {
+    /// Appends a node as generated CUE (whatever its format).
+    pub(crate) fn value(&mut self, n: NodeRef<'_, '_>) {
         let o = self.off();
         self.map.push((o, n.span().start));
         let t = &mut self.text;
@@ -61,22 +66,7 @@ impl Text {
                 t.push_str(s);
             }
             Kind::String(s) | Kind::DateTime(s, _) => quote(t, s, '"'),
-            Kind::Bytes(b) => {
-                t.push('\'');
-                for &c in b.iter() {
-                    match c {
-                        b'\'' | b'\\' => {
-                            t.push('\\');
-                            t.push(char::from(c));
-                        }
-                        0x20..=0x7e => t.push(char::from(c)),
-                        _ => {
-                            let _ = write!(t, "\\x{c:02x}");
-                        }
-                    }
-                }
-                t.push('\'');
-            }
+            Kind::Bytes(b) => quote_bytes(t, b),
             Kind::List(_) => {
                 t.push('[');
                 for (i, it) in n.items().enumerate() {
@@ -104,6 +94,24 @@ impl Text {
             _ => t.push('_'),
         }
     }
+}
+
+/// A CUE bytes literal.
+pub(crate) fn quote_bytes(t: &mut String, b: &[u8]) {
+    t.push('\'');
+    for &c in b {
+        match c {
+            b'\'' | b'\\' => {
+                t.push('\\');
+                t.push(char::from(c));
+            }
+            0x20..=0x7e => t.push(char::from(c)),
+            _ => {
+                let _ = write!(t, "\\x{c:02x}");
+            }
+        }
+    }
+    t.push('\'');
 }
 
 /// A quoted CUE string or label.

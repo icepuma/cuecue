@@ -145,6 +145,12 @@ pub(crate) struct Extra {
     pub disjuncts: Vec<Disjunct>,
     /// For disjunct vertices: the term chosen for each disjunction.
     pub choices: Vec<(DisjKey, u32)>,
+    /// For disjunct vertices: disjunctions of the vertex not chosen yet, left out (later
+    /// steps of the cross product).
+    pub deferred: Vec<DisjKey>,
+    /// For disjunct vertices: the default mode of the cross product so far (Go's
+    /// `defaultMode` handed to a disjunct).
+    pub left_mode: crate::kind::DefaultMode,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
     /// The length of a closed list.

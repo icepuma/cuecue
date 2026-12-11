@@ -521,7 +521,7 @@ fn quote_rune(c: char) -> String {
 }
 
 /// Go's `strconv.Quote` (`%q`).
-pub(crate) fn go_quote(s: &str) -> String {
+pub fn go_quote(s: &str) -> String {
     quote_with(s, '"')
 }
 

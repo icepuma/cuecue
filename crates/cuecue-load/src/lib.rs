@@ -42,6 +42,7 @@
 
 mod args;
 mod attr;
+pub use attr::{AttrField, ParsedAttr, parse_attr};
 mod cache;
 mod config;
 mod embed;
@@ -65,7 +66,7 @@ pub use filetype::FileKind;
 pub use fs::{DirEntry, FileSystem, MemFs, OsFs};
 pub use instance::{
     Content, DataFile, Dependencies, Embed, EmbedPattern, EmbedValue, File, Injected, Injection,
-    Instance,
+    Instance, Interpretation, SchemaTags,
 };
 pub use loader::{Loader, SkipReason, SkippedDir, is_builtin};
 pub use modfile::{LATEST_LANGUAGE_VERSION, Module};

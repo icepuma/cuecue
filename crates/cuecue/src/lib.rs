@@ -6,12 +6,17 @@
 //! assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":1,"b":2}"#);
 //! ```
 
+mod args;
 mod context;
 mod data;
 mod error;
 mod inspect;
+mod interpret;
+mod jsonpb;
 mod print;
+mod textproto;
 
+pub use args::{ArgOptions, Built, Selected};
 pub use context::{Context, DataOptions, Value};
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
@@ -19,9 +24,10 @@ pub use cuecue_eval::{
     NumKind, Op, Reference,
 };
 pub use cuecue_load::{
-    Dependencies, EmbedDecoder, FileSystem, Instance, LoadConfig, LoadError, Loader, MemFs,
-    ModuleResolver, OsFs, ParseCache,
+    Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,
+    Loader, MemFs, ModuleResolver, OsFs, ParseCache, SchemaTags,
 };
 pub use error::{Diagnostic, Error};
 pub use inspect::{Disjunction, Field};
+pub use interpret::{Converted, Interpreter, Schema, detect};
 pub use print::PrintOptions;

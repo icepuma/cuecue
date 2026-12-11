@@ -271,7 +271,7 @@ pub fn check_path(mpath: &str) -> Result<()> {
 }
 
 /// `module.CheckPathWithoutVersion`; the error is the bare reason.
-pub(crate) fn check_path_without_version(base: &str) -> std::result::Result<(), String> {
+pub fn check_path_without_version(base: &str) -> std::result::Result<(), String> {
     if split_path_version(base).2 {
         return Err("module path inappropriately contains version".into());
     }

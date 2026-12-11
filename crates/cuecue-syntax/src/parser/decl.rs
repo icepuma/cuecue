@@ -261,6 +261,7 @@ impl Parser<'_> {
                     None => self.parse_rhs(),
                 };
             };
+            self.inc_chain();
             cur_label = lid;
             let (label, alias) = self.label_of(lid);
             let mut f = PendingField {
@@ -282,6 +283,10 @@ impl Parser<'_> {
             self.expect(T::Colon);
             chain.push(f);
         };
+        #[allow(clippy::cast_possible_truncation)] // at most MAX_CHAIN
+        {
+            self.chain -= chain.len() as u32;
+        }
 
         self.finish_field(first, chain, value)
     }

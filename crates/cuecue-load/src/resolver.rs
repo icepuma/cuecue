@@ -66,7 +66,7 @@ mod registry {
     use std::path::Path;
     use std::sync::Arc;
 
-    use cuecue_registry::{ModFile, ModuleCache, ResolvedModules};
+    use cuecue_registry::{Imports, ModFile, ModuleCache};
 
     use super::{ModuleResolver, ResolvedPackage};
     use crate::fs::OsFs;
@@ -75,33 +75,29 @@ mod registry {
     #[derive(Debug)]
     pub struct RegistryResolver {
         cache: ModuleCache,
-        resolved: ResolvedModules,
+        imports: Imports,
     }
 
     impl RegistryResolver {
-        pub fn new(cache: ModuleCache, resolved: ResolvedModules) -> RegistryResolver {
-            RegistryResolver { cache, resolved }
+        pub fn new(cache: ModuleCache, imports: Imports) -> RegistryResolver {
+            RegistryResolver { cache, imports }
         }
 
-        /// Runs minimal version selection for a main module file (the bytes of
-        /// `cue.mod/module.cue`), fetching module files as needed.
+        /// Resolves imports through the dependencies of a main module file (the bytes of
+        /// `cue.mod/module.cue`); modules are fetched as imports need them.
         pub fn for_module(
             cache: ModuleCache,
             module_cue: &[u8],
         ) -> Result<RegistryResolver, cuecue_registry::Error> {
             let mf = ModFile::parse_non_strict(module_cue, "cue.mod/module.cue")?;
-            let resolved = cache.resolve(&mf)?;
-            Ok(RegistryResolver { cache, resolved })
+            let imports = cache.imports(&mf)?;
+            Ok(RegistryResolver { cache, imports })
         }
     }
 
     impl ModuleResolver for RegistryResolver {
         fn resolve(&self, import_path: &str) -> Result<Option<ResolvedPackage>, String> {
-            let Some((m, dir)) = self
-                .resolved
-                .locate_package(&self.cache, import_path)
-                .map_err(|e| e.to_string())?
-            else {
+            let Some((m, dir)) = self.imports.locate_package(&self.cache, import_path)? else {
                 return Ok(None);
             };
             let root = self.cache.fetch(&m).map_err(|e| e.to_string())?;

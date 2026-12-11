@@ -25,45 +25,61 @@ impl Runner for Cuecue {
 }
 
 fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
-    {
-        if std::env::var_os("CUECUE_TRACE").is_some() {
-            eprintln!("case {}", case.id);
-        }
-        let mut positional = Vec::new();
-        let mut exprs = Vec::new();
-        let mut args = case.args.iter();
-        while let Some(a) = args.next() {
-            if a == "-e" || a == "--expression" {
-                exprs.push(args.next().cloned().unwrap_or_default());
-            } else if a.starts_with('-') {
-                return Err(format!("unsupported flag {a}"));
-            } else {
-                positional.push(a.clone());
-            }
-        }
-        let fs: cuecue::MemFs = case.files.iter().cloned().collect();
-        let mut ctx = cuecue::Context::new();
-        let insts = ctx.load(&fs, "", &positional).map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        for v in insts {
-            let vals = if exprs.is_empty() {
-                vec![v]
-            } else {
-                exprs
-                    .iter()
-                    .map(|e| {
-                        ctx.lookup(v, e)
-                            .ok_or_else(|| format!("reference \"{e}\" not found"))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-            };
-            for v in vals {
-                let json = ctx.export_json(v).map_err(|e| e.to_string())?;
-                out.push(serde_json::from_str(&json).map_err(|e| format!("bad json {json}: {e}"))?);
-            }
-        }
-        Ok(out)
+    if std::env::var_os("CUECUE_TRACE").is_some() {
+        eprintln!("case {}", case.id);
     }
+    let mut positional = Vec::new();
+    let mut tags = Vec::new();
+    let mut opts = cuecue::ArgOptions::default();
+    let mut args = case.args.iter();
+    while let Some(a) = args.next() {
+        if !a.starts_with('-') || a == "-" {
+            positional.push(a.clone());
+            continue;
+        }
+        let (flag, inline) = match a.split_once('=') {
+            Some((f, v)) => (f, Some(v.to_owned())),
+            None => (a.as_str(), None),
+        };
+        let mut value = || {
+            inline
+                .clone()
+                .or_else(|| args.next().cloned())
+                .unwrap_or_default()
+        };
+        let on = |v: &Option<String>| v.as_deref().is_none_or(|v| v == "true");
+        match flag {
+            "-e" | "--expression" => opts.exprs.push(value()),
+            "-t" | "--inject" => tags.push(value()),
+            "-d" | "--schema" => opts.schema.push(value()),
+            "-l" | "--path" => opts.data.path.push(value()),
+            "-p" | "--package" => {
+                opts.package = Some(value());
+                opts.schema_package.clone_from(&opts.package);
+            }
+            "--list" => opts.data.list = on(&inline),
+            "--with-context" => opts.data.with_context = on(&inline),
+            "--merge" => opts.split = !on(&inline),
+            _ => return Err(format!("unsupported flag {a}")),
+        }
+    }
+    let fs: cuecue::MemFs = case.files.iter().cloned().collect();
+    let loader = cuecue::Loader::with_config(&fs, cuecue::LoadConfig::new("").with_tags(tags));
+    let mut ctx = cuecue::Context::new();
+    ctx.set_interpreter(cuecue_schema::interpreter());
+    let built = ctx
+        .load_instances(&loader, &positional, &opts)
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for s in built.values {
+        let mut e = ctx.export(s.value).map_err(|e| e.to_string())?;
+        for l in s.placement.into_iter().rev() {
+            e = cuecue::Exported::Struct(vec![(l, e)]);
+        }
+        let json = e.to_json();
+        out.push(serde_json::from_str(&json).map_err(|e| format!("bad json {json}: {e}"))?);
+    }
+    Ok(out)
 }
 
 #[test]

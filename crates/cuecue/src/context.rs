@@ -35,6 +35,14 @@ pub struct DataOptions {
     pub with_context: bool,
     /// All documents form one list (per placement path).
     pub list: bool,
+    /// The schema data files read with the protobuf JSON interpretation (`pb:`) are
+    /// rewritten against (`cue`'s `-d` schema, else the instance); [`Context::build_with`]
+    /// defaults it to the instance's CUE value.
+    pub schema: Option<Value>,
+    /// The instance whose value at their placement (`-l`, `--list`, `--with-context`) such
+    /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
+    /// defaults it to the instance's CUE value.
+    pub instance: Option<Value>,
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -49,6 +57,11 @@ pub struct Context {
     dir: String,
     /// The filesystem root on disk, for decode errors that name a file without a position.
     os_root: Option<String>,
+    /// Converts data files read as schemas ([`Context::set_interpreter`]).
+    pub(crate) interpreter: Option<crate::interpret::Interpreter>,
+    /// Generated CUE files by (path, text): the source they were converted from and the
+    /// map of their offsets into it.
+    remaps: HashMap<(String, String), crate::interpret::Converted>,
 }
 
 impl std::fmt::Debug for Context {
@@ -83,6 +96,8 @@ impl Context {
             anon: 0,
             dir: String::new(),
             os_root: None,
+            interpreter: None,
+            remaps: HashMap::new(),
         }
     }
 
@@ -108,7 +123,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    fn display(&self, path: &str) -> String {
+    pub(crate) fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -138,10 +153,8 @@ impl Context {
     /// Loads instances with a configured loader (tags, package, overlay, resolver, cache:
     /// see [`LoadConfig`](cuecue_load::LoadConfig)).
     pub fn load_with(&mut self, loader: &Loader<'_>, args: &[String]) -> Result<Vec<Value>, Error> {
-        let insts = loader
-            .load_args(args)
-            .map_err(|e| Error::msg(e.to_string()))?;
-        insts.iter().map(|i| self.build(i)).collect()
+        let built = self.load_instances(loader, args, &crate::ArgOptions::default())?;
+        Ok(built.values.into_iter().map(|s| s.value).collect())
     }
 
     /// Builds an instance loaded by the host (who may keep it for
@@ -163,7 +176,19 @@ impl Context {
         // the CUE files go where the first of them sorts among the data files (conflicts name
         // the later value first).
         let key = |p: &str| (p.matches('/').count(), p.to_owned());
-        let mut vs = self.data(inst, opts)?;
+        let mut vs = if inst
+            .data
+            .iter()
+            .any(|d| d.protobuf || d.kind == cuecue_load::FileKind::Textproto)
+        {
+            // `cue`'s schema for the protobuf interpretations is the instance.
+            let mut o = opts.clone();
+            o.schema = o.schema.or(Some(root));
+            o.instance = o.instance.or(Some(root));
+            self.data(inst, &o)?
+        } else {
+            self.data(inst, opts)?
+        };
         let at = match inst.files.first() {
             Some(f) if vs.len() == inst.data.len() => {
                 let k = key(&f.path);
@@ -243,52 +268,49 @@ impl Context {
             let src = df.text().unwrap_or_default();
             let fi = self.add_file(self.display(&df.path), src, Vec::new());
             let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
-            // Text files (`.txt`, `text:`) are one string.
-            if df.kind == cuecue_load::FileKind::Text {
-                let mut t = crate::data::Text::default();
-                t.map.push((0, 0));
-                crate::data::quote(&mut t.text, src, '"');
-                docs.push((opts.path.is_empty().then(Vec::new), fi, t));
+            if let Some((labels, t)) = self.whole_document(df.kind, opts, fi, src)? {
+                docs.push((labels, fi, t));
                 continue;
             }
-            let data = df.decode(fid).map_err(|e| {
-                let name = match &self.os_root {
-                    Some(r) => format!("{r}/{}", df.path.trim_start_matches("./")),
-                    None => df.path.clone(),
-                };
-                let mut d = Diagnostic {
-                    path: String::new(),
-                    msg: e.cue_message(&name),
-                    positions: Vec::new(),
-                    incomplete: false,
-                };
-                if e.location == cuecue_encoding::Location::Span
-                    && let Some(sp) = e.span
-                {
-                    d.positions = self.positions(&[Pos {
-                        file: u32::try_from(fi).unwrap_or(u32::MAX),
-                        offset: sp.start,
-                    }]);
-                }
-                Error {
-                    diagnostics: vec![d],
-                }
-            })?;
+            let data = df
+                .decode(fid)
+                .map_err(|e| self.decode_error(&df.path, fi, &e))?;
             let json = matches!(
                 df.kind,
                 cuecue_load::FileKind::Json | cuecue_load::FileKind::Jsonl
             );
             let n = data.documents().len();
             for (index, doc) in data.documents().enumerate() {
+                // The document as decoded (what `--with-context` shows as `data`), and as
+                // interpreted.
+                let mut orig = crate::data::Text::default();
+                orig.node(doc, src, json);
+                let mut pb = if df.protobuf {
+                    // Go's `Decoder.RewriteFile` against the schema.
+                    let Some(schema) = opts.schema else {
+                        return Err(Error::msg(
+                            "no schema specified for protobuf interpretation.",
+                        ));
+                    };
+                    let mut node = crate::jsonpb::Node::new(doc);
+                    let path = self.rt.path_of(schema.0);
+                    self.pb_rewrite(schema, &path, &mut node, fi)?;
+                    Some(node)
+                } else {
+                    None
+                };
                 let mut t = crate::data::Text::default();
-                t.node(doc, src, json);
+                match &pb {
+                    Some(node) => node.render(&mut t),
+                    None => t.append(&orig),
+                }
                 let labels = if opts.path.is_empty() {
                     Some(Vec::new())
                 } else {
                     let scope = if opts.with_context {
                         let mut c = crate::data::Text::default();
                         c.text.push_str("data: ");
-                        c.append(&t);
+                        c.append(&orig);
                         c.text.push_str("\nfilename: ");
                         let name = match &self.os_root {
                             Some(r) if df.path != "-" && !df.path.ends_with("/-") => {
@@ -330,15 +352,148 @@ impl Context {
                         None => Some(ls),
                     }
                 };
+                // Go's `placeOrphans`: placed documents are rewritten again, against the
+                // instance at their placement.
+                if let Some(node) = &mut pb
+                    && let (Some(inst), Some(ls)) = (opts.instance, &labels)
+                    && (!opts.path.is_empty() || opts.list || opts.with_context)
+                {
+                    self.pb_placed(inst, ls, opts.list, node, fi)?;
+                    t = crate::data::Text::default();
+                    node.render(&mut t);
+                }
                 docs.push((labels, fi, t));
             }
         }
         Ok(docs)
     }
 
+    /// The one document of a text file (`.txt`, `text:`: one string) or a textproto file,
+    /// with its labels; `None` for other kinds. Textproto is decoded against the schema in
+    /// one step (Go's `cfg.Schema`), and the text carries no positions, as in Go.
+    #[allow(clippy::type_complexity)]
+    fn whole_document(
+        &mut self,
+        kind: cuecue_load::FileKind,
+        opts: &DataOptions,
+        fi: usize,
+        src: &str,
+    ) -> Result<Option<(Option<Vec<String>>, crate::data::Text)>, Error> {
+        if kind == cuecue_load::FileKind::Text {
+            let mut t = crate::data::Text::default();
+            t.map.push((0, 0));
+            crate::data::quote(&mut t.text, src, '"');
+            return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
+        }
+        if kind != cuecue_load::FileKind::Textproto {
+            return Ok(None);
+        }
+        let mut d = crate::textproto::Decoder {
+            ctx: self,
+            file: u32::try_from(fi).unwrap_or(u32::MAX),
+            errs: Vec::new(),
+        };
+        let Some(text) = d.parse(opts.schema, src) else {
+            return Err(Error {
+                diagnostics: d.errs,
+            });
+        };
+        let t = crate::data::Text {
+            text,
+            map: vec![(0, crate::data::NOPOS)],
+        };
+        if opts.path.is_empty() {
+            return Ok(Some((Some(Vec::new()), t)));
+        }
+        let v = self.compile_text(fi, &t)?;
+        let mut ls = Vec::new();
+        for l in &opts.path {
+            ls.extend(self.label(v, l)?);
+        }
+        Ok(Some((Some(ls), t)))
+    }
+
+    /// The error of decoding data file `path` (file `fi`).
+    fn decode_error(&self, path: &str, fi: usize, e: &cuecue_encoding::Error) -> Error {
+        let name = match &self.os_root {
+            Some(r) => format!("{r}/{}", path.trim_start_matches("./")),
+            None => path.to_owned(),
+        };
+        let mut d = Diagnostic {
+            path: String::new(),
+            msg: e.cue_message(&name),
+            positions: Vec::new(),
+            incomplete: false,
+            primary: true,
+        };
+        if e.location == cuecue_encoding::Location::Span
+            && let Some(sp) = e.span
+        {
+            d.positions = self.positions(&[Pos {
+                file: u32::try_from(fi).unwrap_or(u32::MAX),
+                offset: sp.start,
+            }]);
+        }
+        Error {
+            diagnostics: vec![d],
+        }
+    }
+
+    /// Rewrites a document read with the protobuf JSON interpretation against `schema` (Go's
+    /// `jsonpb.Decoder.RewriteFile`), whose path is `path`.
+    fn pb_rewrite(
+        &mut self,
+        schema: Value,
+        path: &str,
+        node: &mut crate::jsonpb::Node<'_, '_>,
+        fi: usize,
+    ) -> Result<(), Error> {
+        let mut r = crate::jsonpb::Rewriter {
+            ctx: self,
+            file: u32::try_from(fi).unwrap_or(u32::MAX),
+            errs: Vec::new(),
+        };
+        r.rewrite_file(schema, path, node);
+        if r.errs.is_empty() {
+            Ok(())
+        } else {
+            Err(Error {
+                diagnostics: r.errs,
+            })
+        }
+    }
+
+    /// Go's `placeOrphans` rewrite: `instance.LookupPath(labels)` (its elements with
+    /// `--list`), if it exists, is the schema.
+    fn pb_placed(
+        &mut self,
+        instance: Value,
+        labels: &[String],
+        list: bool,
+        node: &mut crate::jsonpb::Node<'_, '_>,
+        fi: usize,
+    ) -> Result<(), Error> {
+        let mut v = instance;
+        for l in labels {
+            let Some(x) = crate::jsonpb::regular_field(self, v, l) else {
+                return Ok(());
+            };
+            v = x;
+        }
+        let mut path = self.rt.path_of(v.0);
+        if list {
+            let Some(x) = self.any_element(v) else {
+                return Ok(());
+            };
+            v = x;
+            path = crate::jsonpb::join(&path, "[_]");
+        }
+        self.pb_rewrite(v, &path, node, fi)
+    }
+
     /// Evaluates `-l` label expression `l` in `scope` to labels: one for an expression, one
     /// per element of a full path (`a: "\(b)":`, identifiers taken literally).
-    fn label(&mut self, scope: Value, l: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn label(&mut self, scope: Value, l: &str) -> Result<Vec<String>, Error> {
         if l.trim_end().ends_with(':') {
             let mut out = Vec::new();
             for part in split_path(l) {
@@ -391,6 +546,13 @@ impl Context {
     /// one that is a disjunction even with a default (`*x | "foo"`).
     pub fn is_label(&mut self, v: Value) -> bool {
         self.disjunction(v).is_none()
+    }
+
+    /// Records that CUE `text` of the instance file at `path` was generated from `src`, with
+    /// `map` pairing its offsets with `src`'s, so positions in it point into `src`.
+    pub(crate) fn remap_file(&mut self, path: &str, text: &str, src: &str, map: Vec<(u32, u32)>) {
+        self.remaps
+            .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
     }
 
     /// Registers a source file for positions; returns its index.
@@ -456,6 +618,7 @@ impl Context {
                         offset: d.span.start,
                     }]),
                     incomplete: false,
+                    primary: true,
                 }],
             });
         }
@@ -511,6 +674,7 @@ impl Context {
                 msg,
                 positions: this.positions(&[Pos { file, offset }]),
                 incomplete: false,
+                primary: true,
             }],
         };
         if let Some(d) = p.diagnostics.first() {
@@ -549,9 +713,17 @@ impl Context {
                 .iter()
                 .map(|e| Diagnostic {
                     path: e.path.clone(),
-                    msg: e.msg.clone(),
+                    msg: match e.prev {
+                        Some(p) => format!(
+                            "{}\n\tprevious declaration at {}",
+                            e.msg,
+                            self.positions(&[p]).concat()
+                        ),
+                        None => e.msg.clone(),
+                    },
                     positions: self.positions(&[e.pos]),
                     incomplete: false,
+                    primary: true,
                 })
                 .collect(),
         }
@@ -572,12 +744,171 @@ impl Context {
         self.rt.lookup_path(v.0, &parts).map(Value)
     }
 
+    /// Where the field at dotted `path` (`a.b`, `a.b[0]`) below `v` is declared, as `cue`
+    /// prints positions (`./x.cue:2:9`); for encoders that report errors by path.
+    pub fn position(&mut self, v: Value, path: &str) -> Option<String> {
+        let path = path.replace('[', ".").replace(']', "");
+        let x = self.lookup(v, &path)?;
+        let p = self.rt.label_position(x.0)?;
+        self.positions(&[p]).into_iter().next()
+    }
+
     /// Exports a value as data (bytes stay bytes), for encoders other than JSON.
     pub fn export(&mut self, v: Value) -> Result<Exported, Error> {
         self.rt
             .engine()
             .export(v.0)
             .map_err(|errs| self.error(errs))
+    }
+
+    /// Whether `v` itself evaluated to an error that is not incomplete (Go's `Bottom` that
+    /// `IsConcrete` accepts).
+    pub(crate) fn is_error(&mut self, v: Value) -> bool {
+        self.rt
+            .own_error(v.0)
+            .is_some_and(|(_, incomplete)| !incomplete)
+    }
+
+    /// The message of the error `v` evaluated to.
+    pub(crate) fn error_message(&mut self, v: Value) -> String {
+        self.rt.own_error(v.0).map_or_else(String::new, |(m, _)| m)
+    }
+
+    /// `v.Syntax(cue.Final())`: `v` as a CUE expression, defaults taken and definitions,
+    /// optional and hidden fields left out.
+    pub(crate) fn final_syntax(&mut self, v: Value) -> String {
+        let o = crate::PrintOptions {
+            definitions: false,
+            optional: false,
+            hidden: false,
+            docs: false,
+            attributes: false,
+            ..Default::default()
+        };
+        if let Ok(e) = self.export(v) {
+            let mut out = String::new();
+            exported_cue(&mut out, &e);
+            return out;
+        }
+        let s = self.print(v, &o);
+        let s = s.trim_end();
+        if self.list_info(v).is_none() && self.incomplete_kind(v) == cuecue_eval::Kind::STRUCT {
+            format!("{{\n{s}\n}}")
+        } else {
+            s.to_owned()
+        }
+    }
+
+    /// The YAML tags (`@yaml(,tag="!T")`) of exported value `e` of `v`: per tagged node, its
+    /// path of child indices into `e` (struct entries, list elements) and the tag. A field
+    /// attribute beats declaration attributes of its value; two different tags on one node are
+    /// an error (Go's `extractYAMLTag`).
+    pub fn yaml_tags(
+        &mut self,
+        v: Value,
+        e: &Exported,
+    ) -> Result<Vec<(Vec<usize>, String)>, Error> {
+        let mut out = Vec::new();
+        let mut path = Vec::new();
+        if let Some(t) = self.yaml_tags_at(v, e, &mut path, &mut out)? {
+            out.push((Vec::new(), t));
+        }
+        Ok(out)
+    }
+
+    /// Go's YAML encoder: the tags below `v`, encoded first, then the tag of `v`'s
+    /// declaration attributes, which the caller replaces with a field tag.
+    fn yaml_tags_at(
+        &mut self,
+        v: Value,
+        e: &Exported,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, String)>,
+    ) -> Result<Option<String>, Error> {
+        let children: Vec<(&str, &Exported)> = match e {
+            Exported::Struct(fs) => fs.iter().map(|(k, x)| (k.as_str(), x)).collect(),
+            Exported::List(xs) => xs.iter().map(|x| ("", x)).collect(),
+            _ => Vec::new(),
+        };
+        if !children.is_empty() {
+            let fields = self.fields(v);
+            let list = matches!(e, Exported::List(_));
+            let mut regular = fields
+                .iter()
+                .filter(|f| !f.is_hidden() && !f.is_definition() && !f.optional);
+            for (i, (name, x)) in children.into_iter().enumerate() {
+                let f = if list {
+                    regular.next()
+                } else {
+                    fields.iter().find(|f| {
+                        f.name == name && !f.is_hidden() && !f.is_definition() && !f.optional
+                    })
+                };
+                let Some(f) = f else { continue };
+                path.push(i);
+                let decl = self.yaml_tags_at(f.value, x, path, out)?;
+                let attrs = if list {
+                    Vec::new()
+                } else {
+                    self.rt.field_attributes(f.value.0)
+                };
+                if let Some(t) = self.yaml_tag(&attrs)?.or(decl) {
+                    out.push((path.clone(), t));
+                }
+                path.pop();
+            }
+        }
+        let attrs = self.rt.decl_attributes(v.0);
+        self.yaml_tag(&attrs)
+    }
+
+    /// Go's `extractYAMLTag`: the tag of the `@yaml(,tag="...")` attributes among `attrs`.
+    fn yaml_tag(&self, attrs: &[(cuecue_eval::Attr, Pos)]) -> Result<Option<String>, Error> {
+        let mut tag: Option<String> = None;
+        for (a, pos) in attrs.iter().filter(|(a, _)| a.name == "yaml") {
+            let parsed = cuecue_load::parse_attr(&a.body);
+            let val = parsed.lookup(1, "tag").map_err(Error::msg)?;
+            let Some(val) = val.filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            match &tag {
+                Some(t) if t != val => {
+                    let q = cuecue_encoding::json::go_quote;
+                    return Err(Error {
+                        diagnostics: vec![Diagnostic {
+                            path: String::new(),
+                            msg: format!("yaml: conflicting tags {} and {}", q(t), q(val)),
+                            positions: self.positions(&[*pos]),
+                            incomplete: false,
+                            primary: true,
+                        }],
+                    });
+                }
+                _ => tag = Some(val.to_owned()),
+            }
+        }
+        Ok(tag)
+    }
+
+    /// `v` in protocol buffers text format (Go's `textproto.Encoder`): its regular concrete
+    /// fields, with `@protobuf` names, enum names and map entries.
+    ///
+    /// # Errors
+    ///
+    /// A value with no textproto form, such as `null`.
+    pub fn textproto(&mut self, v: Value) -> Result<String, Error> {
+        crate::textproto::encode(self, v).map_err(|msgs| Error {
+            diagnostics: msgs
+                .into_iter()
+                .map(|msg| Diagnostic {
+                    path: String::new(),
+                    msg,
+                    positions: Vec::new(),
+                    primary: false,
+                    incomplete: false,
+                })
+                .collect(),
+        })
     }
 
     /// Exports a value as compact JSON (`cue export --out json`).
@@ -601,13 +932,18 @@ impl Context {
             msg: b.msg.clone(),
             positions: self.positions_from(&b.pos, b.primary),
             incomplete: b.is_incomplete(),
+            primary: b.primary,
         });
         for c in &b.children {
-            self.push_bottom(out, path, c);
+            // A listed error keeps the path of the field it occurred in.
+            match &c.path {
+                Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),
+                None => self.push_bottom(out, path, c),
+            }
         }
     }
 
-    fn positions(&self, ps: &[Pos]) -> Vec<String> {
+    pub(crate) fn positions(&self, ps: &[Pos]) -> Vec<String> {
         self.positions_from(ps, false)
     }
 
@@ -618,13 +954,18 @@ impl Context {
             .iter()
             .filter_map(|p| {
                 let f = self.files.get(p.file as usize)?;
-                let off = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
-                    0 => f.remap.first().map_or(p.offset, |&(_, s)| s),
-                    i => {
-                        let (g, s) = f.remap[i - 1];
-                        s + (p.offset - g)
-                    }
+                let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
+                    0 => f
+                        .remap
+                        .first()
+                        .map_or((p.offset, p.offset), |&(_, s)| (p.offset, s)),
+                    i => f.remap[i - 1],
                 };
+                // Text decoded without positions (textproto) has none.
+                if s == crate::data::NOPOS {
+                    return None;
+                }
+                let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
                 // Go's token.Pos.Compare: by file name, then offset.
                 Some((
@@ -673,6 +1014,7 @@ impl Context {
                         SourceMap::new(&f.src).line_col(d.span.start).col
                     )],
                     incomplete: false,
+                    primary: true,
                 });
             }
         }
@@ -696,6 +1038,9 @@ impl Context {
                         Some(&p) => p,
                         None => self.compile_instance(dep, Some(&k))?,
                     }
+                } else if !imp.contains('.') {
+                    // An undefined builtin package, which compiling reports.
+                    continue;
                 } else {
                     return Err(Error::msg(format!("cannot find package \"{imp}\"")));
                 };
@@ -704,10 +1049,15 @@ impl Context {
         }
         let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
         for f in &inst.files {
+            // Positions in converted schemas point into their source.
+            let (src, remap) = match self.remaps.get(&(f.path.clone(), f.src.clone())) {
+                Some((src, map)) => (src.as_str(), map.clone()),
+                None => (f.src.as_str(), Vec::new()),
+            };
             self.files.push(SrcFile {
                 display: self.display(&f.path),
-                map: SourceMap::new(&f.src),
-                remap: Vec::new(),
+                map: SourceMap::new(src),
+                remap,
             });
         }
         let srcs: Vec<SourceFile<'_>> = inst
@@ -908,6 +1258,39 @@ fn split_path(l: &str) -> Vec<&str> {
     out
 }
 
+/// An exported value as CUE syntax.
+fn exported_cue(out: &mut String, e: &Exported) {
+    match e {
+        Exported::Null => out.push_str("null"),
+        Exported::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Exported::Num(n) => out.push_str(&n.to_cue()),
+        Exported::String(s) => crate::data::quote(out, s, '"'),
+        Exported::Bytes(b) => crate::data::quote_bytes(out, b),
+        Exported::List(xs) => {
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                exported_cue(out, x);
+            }
+            out.push(']');
+        }
+        Exported::Struct(fs) => {
+            out.push('{');
+            for (i, (k, x)) in fs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                crate::data::quote(out, k, '"');
+                out.push_str(": ");
+                exported_cue(out, x);
+            }
+            out.push('}');
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -931,13 +1314,13 @@ mod tests {
 
     #[test]
     fn error_positions() {
-        // Sorted by file and offset, unless the error has a primary position.
+        // The primary position first (here the interpolation), then the others sorted.
         let e = export_err("a: int\nb: \"x\\(a)\"\n");
         let (msg, pos) = &e[1];
         assert!(msg.contains("invalid interpolation"), "{msg}");
         assert_eq!(pos.len(), 2);
         assert!(
-            pos[0].ends_with("1:4") && pos[1].ends_with("2:4"),
+            pos[0].ends_with("2:4") && pos[1].ends_with("1:4"),
             "{pos:?}"
         );
         // A selector error: the selector first, then the selected struct.
@@ -982,5 +1365,37 @@ mod tests {
             ..crate::PrintOptions::default()
         };
         assert!(ctx.print(v, &opts).contains("foo?:"));
+    }
+    #[test]
+    fn yaml_tags_and_positions() {
+        let mut ctx = super::Context::new();
+        let src = "f: \"x\" @yaml(,tag=\"!F\")\nd: {\"y\", @yaml(,tag=\"!D\")}\n\
+                   e: {\"z\", @yaml(,tag=\"!D\")} @yaml(,tag=\"!E\")\nr: s: 1\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let e = ctx.export(v).unwrap();
+        let tags = ctx.yaml_tags(v, &e).unwrap();
+        assert_eq!(
+            tags,
+            [
+                (vec![0], "!F".to_owned()),
+                (vec![1], "!D".to_owned()),
+                (vec![2], "!E".to_owned()),
+            ]
+        );
+        let c = ctx
+            .compile_str("y.cue", "a: \"x\" @yaml(,tag=\"!A\") @yaml(,tag=\"!B\")\n")
+            .unwrap();
+        let e = ctx.export(c).unwrap();
+        assert_eq!(
+            ctx.yaml_tags(c, &e).unwrap_err().to_string(),
+            "yaml: conflicting tags \"!A\" and \"!B\":\n    ./y.cue:1:25"
+        );
+        // Leading attributes of a file without a package clause tag the file's value.
+        let f = ctx
+            .compile_str("z.cue", "@yaml(,tag=\"!Doc\")\na: 1\n")
+            .unwrap();
+        let e = ctx.export(f).unwrap();
+        assert_eq!(ctx.yaml_tags(f, &e).unwrap(), [(vec![], "!Doc".to_owned())]);
+        assert_eq!(ctx.position(v, "r.s").as_deref(), Some("./x.cue:4:4"));
     }
 }

@@ -278,23 +278,12 @@ pub(crate) fn language_version(env: &Env, flag: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// `cue`'s automatic interpretation of data: JSON Schema by a `json-schema.org` `$schema`,
-/// `OpenAPI` by an `openapi: "3.…"` field.
+/// `cue`'s automatic interpretation of data ([`cuecue::detect`]).
 fn detect(data: &cuecue_encoding::Data<'_>) -> Option<Interp> {
-    let root = data.root()?;
-    let field = |k: &str| {
-        root.entries()
-            .find(|(n, _)| n.as_str() == Some(k))
-            .and_then(|(_, v)| v.as_str())
-    };
-    if field("$schema").is_some_and(|s| {
-        s.starts_with("http://json-schema.org/") || s.starts_with("https://json-schema.org/")
-    }) {
-        Some(Interp::JsonSchema)
-    } else if field("openapi").is_some_and(|s| s.starts_with("3.")) {
-        Some(Interp::OpenApi)
-    } else {
-        None
+    match cuecue::detect(data.root()?)? {
+        cuecue::Interpretation::JsonSchema => Some(Interp::JsonSchema),
+        cuecue::Interpretation::OpenApi => Some(Interp::OpenApi),
+        _ => None,
     }
 }
 
@@ -309,49 +298,36 @@ fn schema(
     interp: Interp,
     lang: &str,
 ) -> Result<(String, Vec<(u32, u32)>)> {
-    use cuecue_schema::{jsonschema, openapi};
-    let format = match d.fmt {
-        input::DataFmt::Yaml => jsonschema::Format::Yaml,
-        _ => jsonschema::Format::Json,
-    };
     let pkg = if a.path.is_empty() {
         a.package.clone().unwrap_or_default()
     } else {
         String::new()
     };
-    let extracted = match interp {
-        Interp::JsonSchema => {
-            let mut cfg = jsonschema::Config::default();
-            cfg.pkg_name = pkg;
-            lang.clone_into(&mut cfg.target_language_version);
-            for (k, on) in &d.interp_opts {
-                match k.as_str() {
-                    "strict" => cfg.strict = *on,
-                    "strictFeatures" => cfg.strict_features = *on,
-                    "strictKeywords" => cfg.strict_keywords = *on,
-                    "openOnlyWhenExplicit" => cfg.open_only_when_explicit = *on,
-                    _ => {}
-                }
-            }
-            jsonschema::extract_with_map(data, &d.display, &d.src, format, &cfg)
-        }
-        Interp::OpenApi => {
-            let opt = |k: &str| d.interp_opts.iter().find(|(n, _)| n == k).map(|o| o.1);
-            let strict = opt("strict").unwrap_or(false);
-            let cfg = openapi::Config {
-                pkg_name: pkg,
-                strict_features: opt("strictFeatures").unwrap_or(strict),
-                strict_keywords: opt("strictKeywords").unwrap_or(strict),
-            };
-            openapi::extract_with_map(data, &d.display, &d.src, format, &cfg)
-        }
+    let root = data.root().ok_or_else(|| Fail::new("empty input"))?;
+    let interpretation = match interp {
+        Interp::JsonSchema => cuecue::Interpretation::JsonSchema,
+        Interp::OpenApi => cuecue::Interpretation::OpenApi,
     };
-    let (text, map) = extracted.map_err(|e| Fail::new(e.details().trim_end()))?;
+    let mut sch = cuecue::Schema::new(interpretation, data, root.id(), &d.src, &d.display);
+    let mut tags = cuecue::SchemaTags::default();
+    for (k, on) in &d.interp_opts {
+        tags.set(k, *on);
+    }
+    sch.tags = tags.resolved();
+    sch.yaml = d.fmt == input::DataFmt::Yaml;
+    sch.package = &pkg;
+    sch.language_version = lang;
+    let extracted = cuecue_schema::convert(&sch);
+    let (text, map) = extracted.map_err(Fail::new)?;
     if a.path.is_empty() {
         return Ok((text, map));
     }
+    let mut path = Vec::new();
+    for l in &a.path {
+        path.extend(parse_label_flag(l)?);
+    }
     // Labels are evaluated in the converted schema, or with --with-context in the source.
-    let labels = if opts.with_context {
+    let values = if opts.with_context {
         let arg = format!("{}:", fmt_name(d.fmt));
         input::data_labels(env, &[arg, d.display.clone()], opts)?
             .into_iter()
@@ -366,95 +342,160 @@ fn schema(
                 .first()
                 .map_or(String::new(), |diag| diag.msg.clone())
         };
-        let mut ls = Vec::new();
-        for label in &a.path {
-            // A full path (`#A: "b":`): identifiers are literal labels.
-            if let Some(path) = label.strip_suffix(':') {
-                // ponytail: splits on every ':', so quoted labels must not contain one.
-                for seg in path.split(':').map(str::trim) {
-                    if seg.starts_with('"') {
-                        let value = ctx.compile_expr(root, seg)?;
-                        if let Ok(cuecue::Exported::String(name)) = ctx.export(value) {
-                            ls.push(name);
-                        }
-                    } else {
-                        ls.push(seg.to_owned());
-                    }
-                }
+        let mut vs = Vec::new();
+        for l in &path {
+            let PathLabel::Expr(x) = l else {
+                vs.push(String::new());
                 continue;
-            }
-            let fail = |m: &str| Fail::new(format!("error evaluating label {label}: {m}"));
-            let value = ctx
-                .compile_expr(root, label)
-                .map_err(|e| fail(&first(&e)))?;
+            };
+            let fail = |m: &str| Fail::new(format!("error evaluating label {x}: {m}"));
+            let value = ctx.compile_expr(root, x).map_err(|e| fail(&first(&e)))?;
             match ctx.export(value) {
-                Ok(cuecue::Exported::String(name)) => ls.push(name),
+                Ok(cuecue::Exported::String(name)) => vs.push(name),
                 Ok(other) => return Err(fail(&other.to_json())),
                 Err(e) => return Err(fail(&first(&e))),
             }
         }
-        ls
+        vs
     };
+    let labels: Vec<String> = path
+        .iter()
+        .zip(
+            values
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::repeat("")),
+        )
+        .map(|(l, v)| match l {
+            PathLabel::Ident(name) => name.clone(),
+            PathLabel::Str(s) => cuetext::label(s),
+            PathLabel::Expr(_) => cuetext::label(v),
+        })
+        .collect();
     Ok((place(&text, &labels, a.package.as_deref()), Vec::new()))
 }
 
-/// `labels: { file body }`, with the file's imports and leading comments kept outside.
-// ponytail: line-based split of the generated file; enough for extractor output, which
-// starts with comments, then imports.
-fn place(text: &str, labels: &[String], pkg: Option<&str>) -> String {
-    let mut head = String::new();
-    let mut imports = String::new();
-    let mut body = String::new();
-    let mut in_import = false;
-    let mut leading = true;
-    for line in text.lines() {
-        if in_import {
-            imports.push_str(line);
-            imports.push('\n');
-            in_import = line != ")";
-        } else if line.starts_with("import ") {
-            imports.push_str(line);
-            imports.push('\n');
-            in_import = line.ends_with('(');
-        } else if leading && (line.starts_with("//") || line.is_empty()) {
-            if line.starts_with("//") {
-                head.push_str(line);
-                head.push('\n');
+/// A `-l` label: an identifier or string of a full path (`#A: "b":`), or an expression to
+/// evaluate (`strings.ToLower(kind)`, or an interpolation or `(x)` in a full path).
+enum PathLabel {
+    Ident(String),
+    Str(String),
+    Expr(String),
+}
+
+/// Go's `parsePlacementFlags`: one expression, else a full path (`parseFullPath`).
+fn parse_label_flag(flag: &str) -> Result<Vec<PathLabel>> {
+    use cuecue_syntax::{Decl, ExprKind, FileId, Label, parse_file};
+    let res = parse_file(flag, FileId(0));
+    if res.diagnostics.is_empty()
+        && let [Decl::Embed(_)] = &res.ast[res.ast.file.decls]
+    {
+        return Ok(vec![PathLabel::Expr(flag.to_owned())]);
+    }
+    let fail = |msg: String| {
+        Fail::new(format!(
+            "labels must be expressions (-l foo -l 'strings.ToLower(bar)') or full paths (-l '\"foo\": \"\\(strings.ToLower(bar))\":) : {msg}"
+        ))
+    };
+    if !flag.trim().ends_with(':') {
+        return Err(fail(format!("path {flag:?} must end with a colon")));
+    }
+    // The "_" filler makes the colon-terminated path parse; it is the deepest value.
+    let src = format!("{flag}_");
+    let res = parse_file(&src, FileId(0));
+    if let Some(diag) = res.diagnostics.first() {
+        return Err(fail(format!(
+            "parser error in path {flag:?}: {}",
+            diag.message
+        )));
+    }
+    let ast = &res.ast;
+    let [mut decl] = ast[ast.file.decls] else {
+        return Err(fail(
+            "path flag must be a space-separated sequence of labels".to_owned(),
+        ));
+    };
+    let mut out = Vec::new();
+    loop {
+        let Decl::Field(field) = decl else {
+            return Err(fail(format!("{flag:?} not a sequence of labels")));
+        };
+        out.push(match field.label {
+            Label::Ident(id) => PathLabel::Ident(ast.name(id.name).to_owned()),
+            Label::String(x) if ast[x].kind == ExprKind::String => {
+                let lit = ast[x].span.text(&src);
+                match cuecue_syntax::literal::unquote(lit) {
+                    Ok(unq) => {
+                        PathLabel::Str(unq.into_string().unwrap_or_else(|bytes| match bytes {
+                            cuecue_syntax::literal::Unquoted::Bytes(bytes) => {
+                                String::from_utf8_lossy(&bytes).into_owned()
+                            }
+                            cuecue_syntax::literal::Unquoted::Str(text) => text,
+                        }))
+                    }
+                    Err(_) => PathLabel::Expr(lit.to_owned()),
+                }
             }
-        } else {
-            leading = false;
-            body.push_str(line);
-            body.push('\n');
+            Label::String(x) => PathLabel::Expr(ast[x].span.text(&src).to_owned()),
+            Label::Dynamic(x) => PathLabel::Expr(format!("({})", ast[x].span.text(&src))),
+            Label::Pattern(x) => PathLabel::Expr(format!("[{}]", ast[x].span.text(&src))),
+            _ => return Err(fail(format!("unsupported label type in {flag:?}"))),
+        });
+        let ExprKind::Struct { decls, .. } = ast[field.value].kind else {
+            break;
+        };
+        let [next] = ast[decls] else {
+            return Err(fail("path value may not contain a struct".to_owned()));
+        };
+        decl = next;
+    }
+    Ok(out)
+}
+
+/// `labels: { file body }`. Go turns the generated file into an expression and lets
+/// `astutil.Sanitize` re-add its imports; the file's leading comments stay file comments.
+fn place(text: &str, labels: &[String], pkg: Option<&str>) -> String {
+    let r = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(0));
+    let ast = &r.ast;
+    // File attributes (`@jsonschema(...)` before any import) belong to the body too.
+    let first_decl = ast[ast.file.attrs]
+        .iter()
+        .map(|a| a.span.start)
+        .chain(ast[ast.file.decls].iter().map(|d| ast.decl_span(d).start))
+        .min()
+        .map_or(text.len(), |start| start as usize);
+    let imports = match ast.import_decls() {
+        [first, .., last] | [first @ last] => {
+            Some((first.span.start as usize, last.span.end as usize))
+        }
+        [] => None,
+    };
+    let lead_end = imports.map_or(first_decl, |(start, _)| start);
+    let mut head = String::new();
+    for g in ast.comments() {
+        if (g.span.end as usize) <= lead_end {
+            head.push_str(g.span.text(text));
+            head.push('\n');
         }
     }
+    let body = imports.map_or(&text[first_decl..], |(_, end)| text[end..].trim_start());
     // The title comment leads: as the package's doc comment, else a file comment.
     let mut out = head;
     if let Some(p) = pkg {
         let _ = write!(out, "package {p}\n\n");
-    } else if !out.is_empty() && !imports.is_empty() {
+    } else if !out.is_empty() && imports.is_some() {
         out.push('\n');
     }
-    if !imports.is_empty() {
-        out.push_str(&imports);
-        out.push('\n');
+    if let Some((start, end)) = imports {
+        out.push_str(&text[start..end]);
+        out.push_str("\n\n");
     }
     for l in labels {
-        // Identifiers from full paths (`#Person:`) stay as written.
-        let ident = l.trim_start_matches(['#', '_']);
-        if !ident.is_empty()
-            && ident.len() < l.len()
-            && ident
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-        {
-            out.push_str(l);
-        } else {
-            out.push_str(&cuetext::label(l));
-        }
+        out.push_str(l);
         out.push_str(": ");
     }
     out.push_str("{\n");
-    out.push_str(&body);
+    out.push_str(body);
     out.push_str("}\n");
     cuetext::format(&out)
 }

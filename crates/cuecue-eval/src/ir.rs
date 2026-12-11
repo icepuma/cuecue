@@ -187,6 +187,12 @@ pub(crate) enum Ir {
     ValueRef {
         up: u32,
     },
+    /// `x` evaluated in the `up`-th enclosing scope: the label expression of a dynamic field,
+    /// shared by the field and the references to its aliases (`(k)~(K,V)`).
+    Outer {
+        up: u32,
+        x: ExprId,
+    },
     /// `self`: the struct the expression is evaluated in.
     SelfRef,
     /// A `let` binding in the `up`-th enclosing scope.
@@ -271,7 +277,6 @@ pub(crate) enum Decl {
         key: ExprId,
         arc: ArcType,
         value: ExprId,
-        pos: Pos,
     },
     /// `[filter]: value`
     Pattern {
@@ -322,9 +327,11 @@ pub(crate) struct Program {
     pub(crate) lets: Vec<ExprId>,
     /// Doc comments and attributes of fields, by the field's value expression.
     pub(crate) meta: crate::hash::FxMap<ExprId, FieldMeta>,
-    /// Label positions of fields, by the field's value expression, and of selectors
-    /// (`x.sel`), by the selected expression `x` (Go reports errors there).
+    /// Label positions of fields, by the field's value expression.
     pub(crate) label_pos: crate::hash::FxMap<ExprId, Pos>,
+    /// Positions of selectors (`x.sel`), by the selected expression `x` (Go reports errors
+    /// there). Kept apart from `label_pos`: an inline struct selected from is not a field.
+    pub(crate) sel_pos: crate::hash::FxMap<ExprId, Pos>,
     /// Files with `@experiment(shortcircuit)`: there `&&` and `||` skip the right operand
     /// once the left decides; elsewhere both operands are evaluated.
     pub(crate) short_circuit: Vec<u32>,
@@ -337,6 +344,8 @@ pub(crate) struct Program {
     pub(crate) ref_names: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Declaration attributes of struct literals: (index in `decls` they precede, name, body).
     pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
+    /// Where each of [`Program::struct_attrs`] is written, in the same order.
+    pub(crate) struct_attr_pos: crate::hash::FxMap<StructId, Vec<Pos>>,
     /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
     /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
     pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
@@ -357,6 +366,8 @@ pub(crate) struct FieldMeta {
     pub doc: Option<Arc<str>>,
     /// `(name, body)` of each `@name(body)`.
     pub attrs: Vec<(Arc<str>, Arc<str>)>,
+    /// Where each of `attrs` is written.
+    pub attr_pos: Vec<Pos>,
     /// Written after a blank line (Go's `token.NewSection`), measured at the doc comment if
     /// there is one; never for the first declaration of a struct.
     #[allow(dead_code)]
@@ -429,8 +440,13 @@ impl Program {
         self.exprs[id.0 as usize].pos
     }
 
-    /// The position of the label declaring field value `value`, or of the selector applied
-    /// to `x` (see `label_pos`); else the expression's own position.
+    /// The position of the selector applied to `x` (see `sel_pos`); else `x`'s own.
+    pub(crate) fn sel_pos(&self, x: ExprId) -> Pos {
+        self.sel_pos.get(&x).copied().unwrap_or_else(|| self.pos(x))
+    }
+
+    /// The position of the label declaring field value `value`; else the expression's own
+    /// position.
     pub(crate) fn label_pos(&self, id: ExprId) -> Pos {
         self.label_pos
             .get(&id)

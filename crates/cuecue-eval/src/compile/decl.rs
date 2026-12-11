@@ -41,12 +41,14 @@ impl Compiler<'_> {
         let mut out = Vec::with_capacity(decls.len());
         let mut lets = Vec::new();
         let mut attrs = Vec::new();
+        let mut attr_pos = Vec::new();
         let mut sections = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
             let section = !out.is_empty() && self.new_section(id, ad);
             if let AstDecl::Attribute(a) = ad {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
                 attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
+                attr_pos.push(self.pos(a.span));
                 if !self.injections.is_empty() {
                     for x in self.injected(a.span.start, true) {
                         out.push(Decl::Embed(x));
@@ -61,13 +63,19 @@ impl Compiler<'_> {
             {
                 lets.push((u32::try_from(out.len()).unwrap_or(u32::MAX), *l));
             }
+            let docs = match ad {
+                AstDecl::Field(f) => self.field_docs(id, f),
+                _ => None,
+            };
             if let Some(d) = self.decl(ad) {
                 if let (
                     AstDecl::Field(f),
-                    Decl::Field { value, .. } | Decl::Dynamic { value, .. },
+                    Decl::Field { value, .. }
+                    | Decl::Dynamic { value, .. }
+                    | Decl::Pattern { value, .. },
                 ) = (ad, &d)
                 {
-                    self.record_meta(id, f, *value, section);
+                    self.record_meta(f, *value, docs, section);
                 }
                 if section {
                     sections.push(u32::try_from(out.len()).unwrap_or(u32::MAX));
@@ -86,6 +94,7 @@ impl Compiler<'_> {
         }
         if !attrs.is_empty() {
             self.prog.struct_attrs.insert(id, attrs);
+            self.prog.struct_attr_pos.insert(id, attr_pos);
         }
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
@@ -142,19 +151,54 @@ impl Compiler<'_> {
         (!docs.is_empty()).then(|| Arc::from(docs.join("\n")))
     }
 
-    /// Records the doc comment and attributes of field `f` (declaration `id`).
-    fn record_meta(&mut self, id: DeclId, f: &Field, value: ExprId, section: bool) {
-        let doc = self.ast.doc_comment(id).map(|g| self.comment_text(g));
+    /// The doc comment of field `f` (declaration `id`), with those of the field-chain heads
+    /// above it if it ends a chain (Go's `ast.DocComments`); `None` for a chain head, whose
+    /// comment goes to the leaf.
+    fn field_docs(&mut self, id: DeclId, f: &Field) -> Option<Arc<str>> {
+        let own = self.ast.doc_comment(id).map(|g| self.comment_text(g));
+        if !self.is_chain_leaf(f) {
+            self.chain_docs.extend(own);
+            return None;
+        }
+        let mut docs = std::mem::take(&mut self.chain_docs);
+        docs.extend(own);
+        (!docs.is_empty()).then(|| Arc::from(docs.join("\n")))
+    }
+
+    /// Go's `isFieldChainLeaf`: `f` does not continue a chain `a: b: x`, whose value is a
+    /// struct literal without braces holding one field with a name label.
+    fn is_chain_leaf(&self, f: &Field) -> bool {
+        let e = &self.ast[f.value];
+        let ExprKind::Struct { decls, .. } = e.kind else {
+            return true;
+        };
+        if self.src.as_bytes().get(e.span.start as usize) == Some(&b'{') {
+            return true;
+        }
+        match self.ast[decls] {
+            [AstDecl::Field(child)] => match child.label {
+                AstLabel::Ident(_) => false,
+                AstLabel::String(s) => !matches!(self.ast[s].kind, ExprKind::String),
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    /// Records the doc comment and attributes of field `f`.
+    fn record_meta(&mut self, f: &Field, value: ExprId, doc: Option<Arc<str>>, section: bool) {
         let attrs: Vec<_> = self.ast[f.attrs]
             .iter()
             .map(|a| (Arc::from(a.name(self.src)), Arc::from(a.body(self.src))))
             .collect();
+        let attr_pos = self.ast[f.attrs].iter().map(|a| self.pos(a.span)).collect();
         if doc.is_some() || !attrs.is_empty() || section {
             self.prog.meta.insert(
                 value,
                 FieldMeta {
                     doc,
                     attrs,
+                    attr_pos,
                     section,
                 },
             );
@@ -235,6 +279,17 @@ impl Compiler<'_> {
             }
             AstDecl::Let { ident, expr, span } => {
                 let name = self.ast.name(ident.name).to_owned();
+                // Go's insertAlias.
+                if name == "_" {
+                    let pos = self.pos(ident.span);
+                    self.errors.push(super::CompileError {
+                        path: self.path.join("."),
+                        prev: None,
+                        msg: "cannot use _ as alias or let clause".into(),
+                        pos,
+                    });
+                    return;
+                }
                 // The expression is compiled later; reserve the id now so references resolve.
                 let id = self.prog.add_let(ExprId(u32::MAX), &name);
                 let pos = self.pos(*span);
@@ -299,6 +354,11 @@ impl Compiler<'_> {
     fn field(&mut self, f: &Field) -> Option<Decl> {
         let pos = self.pos(f.span);
         let arc = arc_type(f.constraint);
+        if let AstLabel::Ident(id) = f.label
+            && self.ast.name(id.name) == "_"
+        {
+            return Some(Decl::Embed(self.err(pos, "cannot use _ as label")));
+        }
         match f.label {
             AstLabel::Ident(_) | AstLabel::String(_) => {
                 if let Some(label) = self.static_label(f.label) {
@@ -316,24 +376,16 @@ impl Compiler<'_> {
                 self.path.push("?".into());
                 let value = self.dynamic_value(f);
                 self.path.pop();
-                Some(Decl::Dynamic {
-                    key,
-                    arc,
-                    value,
-                    pos,
-                })
+                self.prog.label_pos.insert(value, pos);
+                Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Dynamic(e) => {
                 let key = self.dynamic_label(e);
                 self.path.push("?".into());
                 let value = self.dynamic_value(f);
                 self.path.pop();
-                Some(Decl::Dynamic {
-                    key,
-                    arc,
-                    value,
-                    pos,
-                })
+                self.prog.label_pos.insert(value, pos);
+                Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Pattern(e) => {
                 let (filter_expr, alias) = match self.ast[e].kind {
@@ -363,6 +415,7 @@ impl Compiler<'_> {
                 let value = self.field_value(f);
                 self.path.pop();
                 self.pop_frame();
+                self.prog.label_pos.insert(value, pos);
                 Some(Decl::Pattern { filter, value })
             }
             AstLabel::Bad(span) => {
@@ -376,9 +429,21 @@ impl Compiler<'_> {
     /// Compiles the label expression of a dynamic field.
     fn dynamic_label(&mut self, e: AstExpr) -> ExprId {
         let frame = self.frames.len().saturating_sub(1);
+        self.dynamic_key_in(e, frame)
+    }
+
+    /// The label expression `e` of a dynamic field declared in frame `frame`, compiled once
+    /// in that frame's scope (a reference to the field's alias may come first).
+    pub(super) fn dynamic_key_in(&mut self, e: AstExpr, frame: usize) -> ExprId {
+        if let Some(&k) = self.dyn_keys.get(&(self.file, e)) {
+            return k;
+        }
+        let inner = self.frames.split_off((frame + 1).min(self.frames.len()));
         self.keys.push((frame, self.ast[e].span.start));
         let key = self.expr(e);
         self.keys.pop();
+        self.frames.extend(inner);
+        self.dyn_keys.insert((self.file, e), key);
         key
     }
 
@@ -473,6 +538,8 @@ impl Compiler<'_> {
                     let n = self.ast.name(value.name).to_owned();
                     let vl = self.ident_label(&n);
                     self.bind(&n, Binding::Var(vl));
+                    // Go's forScope: errors below carry `for[]` in their path.
+                    self.path.push("for[]".into());
                     clauses.push(Clause::For {
                         key,
                         value: vl,
@@ -489,6 +556,7 @@ impl Compiler<'_> {
                     let n = self.ast.name(ident.name).to_owned();
                     let l = self.ident_label(&n);
                     self.bind(&n, Binding::Var(l));
+                    self.path.push("let[]".into());
                     clauses.push(Clause::Let { label: l, expr: e });
                 }
                 AstClause::Try { span, .. } => {
@@ -502,6 +570,7 @@ impl Compiler<'_> {
         let body = self.expr(c.value);
         for _ in 0..pushed {
             self.pop_frame();
+            self.path.pop();
         }
         // The fallback body cannot see clause variables. The IR has no fallback yet, so it is
         // compiled only for its errors.
