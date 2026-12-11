@@ -521,7 +521,20 @@ impl Engine {
                 });
             }
             _ => {
-                self.unshare_ctx(ctx);
+                // A constant is Go's `Value`, inserted as is: `insertValueConjunct` unshares
+                // once its kind is met (`add_value`). Other expressions are evaluated first.
+                if !matches!(
+                    self.prog.ir(e),
+                    Ir::Basic(_)
+                        | Ir::Null
+                        | Ir::Bool(_)
+                        | Ir::Num(_)
+                        | Ir::Str(_)
+                        | Ir::Bytes(_)
+                        | Ir::Bottom(_)
+                ) {
+                    self.unshare_ctx(ctx);
+                }
                 self.eval_task(ctx, e, env, close);
             }
         }
@@ -887,7 +900,9 @@ impl Engine {
             }
             _ => false,
         };
-        if !reference {
+        // Go's `insertValueConjunct` unshares a vertex value at once, other values once their
+        // kind is met (`meet_with`).
+        if !reference && matches!(val, Value::Vertex(_) | Value::Func(_) | Value::Fn(_)) {
             self.unshare_ctx(ctx);
         }
         match val {
@@ -971,7 +986,7 @@ impl Engine {
                 {
                     self.declare_open(ctx.v, close.group);
                 }
-                self.meet(ctx.v, other, pos, close.def.id);
+                self.meet_with(ctx.v, other, pos, close.def.id, &mut |e| e.unshare_ctx(ctx));
             }
         }
     }

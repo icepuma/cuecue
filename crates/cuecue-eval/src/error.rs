@@ -46,8 +46,8 @@ pub struct Bottom {
     /// `atCallSite`).
     pub call_rel: Option<Box<[Label]>>,
     /// For an error wrapping another (Go's `errors.Wrapf`): the length of its own text,
-    /// which `msg` continues with `: ` and the wrapped message.
-    pub wrap: Option<usize>,
+    /// which `msg` continues with `: ` and the wrapped message; 0 if it wraps nothing.
+    pub wrap: u32,
 }
 
 impl Bottom {
@@ -62,7 +62,7 @@ impl Bottom {
             sorted_children: false,
             close_check: false,
             call_rel: None,
-            wrap: None,
+            wrap: 0,
         }
     }
 
@@ -71,7 +71,7 @@ impl Bottom {
     pub fn wrapped(&self, own: &str) -> Bottom {
         let mut w = self.clone();
         w.msg = format!("{own}: {}", self.msg);
-        w.wrap = Some(own.len());
+        w.wrap = u32::try_from(own.len()).unwrap_or(0);
         w
     }
 
@@ -80,7 +80,8 @@ impl Bottom {
     #[must_use]
     pub fn listed(&self) -> Bottom {
         let mut b = self.clone();
-        if let Some(n) = b.wrap.take() {
+        let n = std::mem::take(&mut b.wrap) as usize;
+        if n > 0 {
             b.msg.truncate(n);
         }
         b
