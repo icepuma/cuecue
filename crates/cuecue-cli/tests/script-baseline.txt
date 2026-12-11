@@ -44,6 +44,8 @@ export
 export_cue
 export_defaulterr
 export_escape
+export_issue2354
+export_issue3341
 export_issue3368
 export_issue3371
 export_issue3999
@@ -54,6 +56,7 @@ export_select
 export_yaml_indentseq
 file_forms
 filetypes_matrix
+filetypes_out_forms
 fmt
 fmt_check
 fmt_diff
@@ -85,11 +88,13 @@ import_merge
 import_path
 import_quoting
 injecterr
+inside_cuemod
 issue-2945
 issue-2945-with-modules
 issue116
 issue174
 issue2207
+issue2575
 issue269
 issue2707
 issue289
@@ -111,6 +116,7 @@ issue398
 issue4025
 issue4065
 issue4131
+issue4201
 issue425
 issue473
 issue512
@@ -118,6 +124,7 @@ issue749
 issue986
 json_syntax_error
 load_module_context
+load_pkg
 load_underscore
 load_with_unnamed_pkg
 modedit_initial
@@ -142,8 +149,10 @@ stdin_read_once
 unknown_args
 vet
 vet_altdata
-vet_data
 vet_disjunction
+vet_embed
+vet_expr
+vet_file
 vet_issue1926
 vet_issue2273
 vet_issue2704

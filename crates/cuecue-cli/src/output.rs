@@ -53,6 +53,8 @@ pub(crate) struct Sink {
     pub indent_seq: bool,
     /// `-p`: the package clause of `--out cue` output.
     pub package: Option<String>,
+    /// The form qualifier of `-o form:file` (`data`, `graph`, `dag`, `schema`).
+    pub form: Option<&'static str>,
 }
 
 /// Splits `fmt+opt[=bool]+...` into the format and its boolean options.
@@ -98,11 +100,19 @@ impl Sink {
             }
         }
         let mut file = None;
+        let mut form = None;
         if let Some(of) = outfile.filter(|f| *f != "-") {
-            let (q, name) = match of.split_once(':') {
+            let (mut q, name) = match of.split_once(':') {
                 Some((q, n)) if !q.contains('/') && !q.contains('.') => (Some(q), n),
                 _ => (None, of),
             };
+            if let Some(f) = ["data", "graph", "dag", "schema"]
+                .into_iter()
+                .find(|f| q == Some(*f))
+            {
+                form = Some(f);
+                q = None;
+            }
             if format.is_none() {
                 format = match q {
                     Some(q) => Some(Format::parse(q)?),
@@ -126,7 +136,26 @@ impl Sink {
             compact,
             indent_seq,
             package: None,
+            form,
         })
+    }
+
+    /// Checks the `-o` form qualifier against the form `mode` (`export`, `eval`, `def`) writes
+    /// CUE in: export writes data, def a schema (or a graph), eval its final form.
+    pub(crate) fn check_form(&self, mode: &str) -> Result<()> {
+        let ok = match (self.form, mode) {
+            (None, _) => true,
+            _ if self.format != Format::Cue => true,
+            (Some("data"), "export") | (Some("graph" | "schema"), "def") => true,
+            _ => false,
+        };
+        if ok {
+            return Ok(());
+        }
+        Err(Fail::new(format!(
+            "form \"{}\" is not supported for encoding \"cue\" in {mode} mode",
+            self.form.unwrap_or_default()
+        )))
     }
 
     /// Encodes exported documents, with `cue`'s separators (not `--out cue`: see

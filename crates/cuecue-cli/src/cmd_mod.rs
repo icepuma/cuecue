@@ -56,6 +56,20 @@ fn err(e: impl std::fmt::Display) -> Fail {
 /// The directory holding `cue.mod`, searching up from the working directory.
 fn module_root() -> Result<PathBuf> {
     let cwd = std::env::current_dir().map_err(err)?;
+    // Inside `cue.mod`, except its `pkg`, `usr` and `gen` trees (Go `modpkgload.InsideCueMod`).
+    let parts: Vec<_> = cwd
+        .components()
+        .map(std::path::Component::as_os_str)
+        .collect();
+    if let Some(i) = parts.iter().rposition(|p| *p == "cue.mod")
+        && !parts
+            .get(i + 1)
+            .is_some_and(|n| ["pkg", "usr", "gen"].iter().any(|x| n == x))
+    {
+        return Err(Fail::new(
+            "cannot run this command inside the cue.mod directory",
+        ));
+    }
     cwd.ancestors()
         .find(|d| d.join("cue.mod").is_dir())
         .map(Path::to_path_buf)
