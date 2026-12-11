@@ -332,6 +332,7 @@ modupgrade_unloadable
 modupgrade_unparseable
 modupgrade_version_args
 no_read_stdin
+openapiv2
 openlists_export
 parser_trace
 path_flag
