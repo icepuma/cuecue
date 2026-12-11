@@ -47,3 +47,33 @@ for s in ["", "plain", "<a href=\"x\">'&'</a>", "&amp;&lt;&gt;&quot;&#39;&apos;"
     html.append(("Unescape", s))
 
 CASES = {"strings": strings, "html": html}
+
+# path: argument tuples harvested from Go's path_test.go/match_test.go (as vendored in cue).
+import json as _json
+import os as _os
+
+_tuples = _json.load(open(_os.path.join(_os.path.dirname(__file__), "path_inputs.json")))
+_singles = sorted({x for t in _tuples for x in t} | {"", "c:", "C:\\", "\\\\?\\c:\\x", "a/../c:", "a//../c:/x", "\\??\\x", "a\\..\\??\\b", "//host/share/x/..", "#a/b"})
+OSES = ["unix", "windows", "plan9"]
+
+path = []
+for p in _singles:
+    for os in OSES:
+        for f in ["Clean", "ToSlash", "FromSlash", "SplitList", "Split", "Ext", "Base", "Dir", "IsAbs", "VolumeName"]:
+            path.append((f, p, os))
+for t in _tuples:
+    if len(t) < 2:
+        continue
+    a, b = t[0], t[1]
+    for os in OSES:
+        path.append(("Rel", a, b, os))
+        path.append(("Resolve", a, b, os))
+        path.append(("Join", t[:-1] if len(t) > 2 else [a, b], os))
+        path.append(("Match", a, b, os))
+for os in ["linux", "darwin"]:
+    path.append(("Join", ["a", "b"], os))
+path.append(("Join", ["a", "b"]))
+path.append(("Base", "a/b"))
+path.append(("VolumeName", "c:/x"))
+path.append(("Match", "a*", "abc"))
+CASES["path"] = path

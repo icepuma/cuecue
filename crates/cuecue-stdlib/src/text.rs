@@ -4,5 +4,6 @@
 //! (`unix`, `windows`, `plan9`) as an argument instead.
 
 pub mod html;
+pub mod path;
 pub mod strings;
 mod unicode;

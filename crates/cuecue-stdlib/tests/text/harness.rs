@@ -15,7 +15,7 @@ pub(crate) fn check(
     same: impl Fn(&str, &str, &Value) -> bool,
 ) {
     let path = format!("{}/tests/data/text/{pkg}.json", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = std::fs::read_to_string(&path).expect("test data (run generate.py)");
     let cases: Vec<Value> = serde_json::from_str(&text).expect("valid JSON");
     let (mut agree, mut skipped, mut report) = (0, 0, String::new());
     for case in &cases {
@@ -104,10 +104,12 @@ pub(crate) fn bytes_out(b: &[u8]) -> Value {
     Value::from(out)
 }
 
+#[allow(clippy::unnecessary_wraps)] // `None` means "unsupported" to `check`.
 pub(crate) fn ok(v: impl Into<Value>) -> Option<Outcome> {
     Some(Ok(v.into()))
 }
 
+#[allow(clippy::unnecessary_wraps)]
 pub(crate) fn res<T: Into<Value>>(r: Result<T, cuecue_stdlib::StdError>) -> Option<Outcome> {
     Some(r.map(Into::into).map_err(|e| e.to_string()))
 }

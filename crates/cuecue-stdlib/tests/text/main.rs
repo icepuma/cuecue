@@ -3,4 +3,5 @@
 
 mod harness;
 mod html;
+mod path;
 mod strings;
