@@ -65,8 +65,16 @@ impl Engine {
             Ir::Interpolation { .. } => self.interpolate(e, env),
             Ir::Unary { op, x } => {
                 let (op, x) = (*op, *x);
+                let tok = match op {
+                    UnOp::Neg => "-",
+                    UnOp::Pos => "+",
+                    UnOp::Not => "!",
+                };
+                if let Some(b) = self.concrete_impossible(tok, x) {
+                    return b;
+                }
                 let xv = self.eval_expr(x, env);
-                self.unary(op, &xv)
+                self.unary(op, &xv, x, e)
             }
             Ir::Bound { op, x } => {
                 let (op, x) = (*op, *x);
@@ -425,7 +433,8 @@ impl Engine {
         Value::Vertex(t)
     }
 
-    fn unary(&mut self, op: UnOp, x: &Value) -> Value {
+    /// `xe` is the operand expression and `e` the unary expression (Go's `x.X` and `x`).
+    fn unary(&mut self, op: UnOp, x: &Value, xe: ExprId, e: ExprId) -> Value {
         let c = self.concrete(x);
         match (op, &c) {
             (_, Value::Bottom(_)) => c,
@@ -433,18 +442,32 @@ impl Engine {
             (UnOp::Pos, Value::Num(..)) => c,
             (UnOp::Not, Value::Bool(b)) => Value::Bool(!b),
             _ => {
-                let s = self.fmt_value(&c);
                 let tok = match op {
                     UnOp::Neg => "-",
                     UnOp::Pos => "+",
                     UnOp::Not => "!",
                 };
-                if self.is_concrete_deep(&c) {
-                    Value::bottom(Bottom::eval(format!("invalid operation {tok}{s}")))
+                let k = self.kind_of(&c);
+                let want = if op == UnOp::Not {
+                    Kind::BOOL
                 } else {
-                    Value::bottom(Bottom::incomplete(format!(
-                        "operand {s} of '{tok}' not concrete (was {})",
-                        self.kind_of(&c).name()
+                    Kind::NUMBER
+                };
+                // Go's UnaryExpr.evaluate.
+                if k.overlaps(want) {
+                    let s = self.fmt_expr(xe);
+                    Value::bottom(
+                        Bottom::incomplete(format!(
+                            "operand {s} of '{tok}' not concrete (was {})",
+                            k.name()
+                        ))
+                        .at(self.prog.pos(xe)),
+                    )
+                } else {
+                    let s = self.fmt_expr(e);
+                    Value::bottom(Bottom::eval(format!(
+                        "invalid operation {s} ({tok} {})",
+                        k.name()
                     )))
                 }
             }

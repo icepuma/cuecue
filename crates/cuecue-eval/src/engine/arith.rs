@@ -19,6 +19,11 @@ impl Engine {
         env: EnvId,
         pos: Pos,
     ) -> Value {
+        for e in [x, y] {
+            if let Some(b) = self.concrete_impossible(op.token(), e) {
+                return b;
+            }
+        }
         // `x == _|_` / `x != _|_`: whether `x` is an error (an existence test).
         if matches!(op, BinOp::Eq | BinOp::Ne) {
             let is_bot = |e: ExprId| matches!(self.prog.ir(e), crate::ir::Ir::Bottom(_));
@@ -165,6 +170,22 @@ impl Engine {
                 )
             };
             Value::bottom(Bottom::eval(msg))
+        }
+    }
+
+    /// Go's `concreteIsPossible`: an operand that is a non-concrete literal value (`int`,
+    /// `<=2`, `_`) can never become concrete, which is a permanent error.
+    pub(crate) fn concrete_impossible(&self, op: &str, e: ExprId) -> Option<Value> {
+        use crate::ir::Ir;
+        match self.prog.ir(e) {
+            Ir::Basic(_) | Ir::Bound { .. } | Ir::Top => Some(Value::bottom(
+                Bottom::eval(format!(
+                    "invalid operand {} ('{op}' requires concrete value)",
+                    self.fmt_expr(e)
+                ))
+                .at(self.prog.pos(e)),
+            )),
+            _ => None,
         }
     }
 
