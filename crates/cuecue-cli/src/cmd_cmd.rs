@@ -58,6 +58,7 @@ fn build_tools(env: &Env, a: &CmdArgs, args: &[String]) -> Result<Option<(Contex
         proto: (&[], None),
         language_version: a.language_version.as_deref(),
         tools: true,
+        ..LoadOpts::default()
     };
     let (mut insts, mut ctx) = input::instances(env, args, &opts)?;
     let Some(first) = insts.first() else {
@@ -185,24 +186,20 @@ fn do_tasks(ctx: &mut Context, root: Value, name: &str) -> Result<()> {
     cfg.infer_tasks = true;
     cfg.ignore_concrete = true;
     let did_work = Rc::new(Cell::new(false));
-    let services = crate::tool::http::services();
+    let services = crate::tool::http::services(Box::new(|services| {
+        Box::new(TaskFunc {
+            did_work: Rc::new(Cell::new(false)),
+            services: services.clone(),
+        })
+    }));
+    cfg.events = Some(crate::tool::http::events(&services));
     let f = Box::new(TaskFunc {
         did_work: did_work.clone(),
         services: services.clone(),
     });
     let mut c = flow::Controller::new(ctx, cfg, root, f);
     c.run(ctx)?;
-    if crate::tool::http::running(&services) {
-        let forked = || -> Box<dyn flow::TaskFunc> {
-            Box::new(TaskFunc {
-                did_work: Rc::new(Cell::new(false)),
-                services: services.clone(),
-            })
-        };
-        let config = c.value();
-        crate::tool::http::serve(ctx, &services, config, &forked)
-            .map_err(|e| Fail::from(ctx.task_error(&e)))?;
-    }
+    crate::tool::http::serve(ctx, &services).map_err(|e| Fail::from(ctx.task_error(&e)))?;
     if !did_work.get() {
         let sel = |s: &str| {
             if is_identifier(s) {

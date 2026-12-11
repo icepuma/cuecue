@@ -118,9 +118,18 @@ impl Engine {
                     if m == DefaultMode::Is {
                         right_drops = false;
                     }
+                    // The disjunct's own disjunctions may have set its mode (Go's
+                    // `n.defaultMode` of the disjunct node).
+                    let own = self
+                        .store
+                        .v(created)
+                        .extra
+                        .as_ref()
+                        .and_then(|e| e.own_mode);
+                    let mode = own.unwrap_or(p.mode);
                     let r = Partial {
                         choices,
-                        mode: p.mode,
+                        mode,
                         orig: m,
                         value: Value::Vertex(dv),
                     };
@@ -179,21 +188,19 @@ impl Engine {
             })
             .collect();
         match results.len() {
-            // Inside an outer disjunct, a sole survivor still carries its default mode
-            // (`(*1 | 2) & (1 | *2)`): keep it a disjunction for the outer one to flatten.
-            1 if !base.is_empty() && results[0].mode != DefaultMode::Maybe => {
-                let vx = self.store.vm(v);
-                vx.is_disjunction = true;
-                vx.extra().disjuncts = results;
-            }
             1 => {
+                // Go: `if n.defaultMode == maybeDefault { n.defaultMode = cross[0].defaultMode }`,
+                // the mode the enclosing cross product continues with for this disjunct.
+                if left == DefaultMode::Maybe && self.store.v(v).is_disjunct {
+                    self.store.vm(v).extra().own_mode = Some(results[0].mode);
+                }
                 let r = results.pop().map(|d| d.value);
                 match r {
                     Some(Value::Vertex(x)) => {
                         let vx = self.store.vm(v);
                         vx.forward = Some(x);
                     }
-                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE),
+                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE, 0),
                     None => {}
                 }
             }

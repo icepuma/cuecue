@@ -350,7 +350,7 @@ impl Compiler<'_> {
         if let Some(f) = self.registry.lookup("", n) {
             return Some(self.add(Ir::Builtin(f), pos));
         }
-        let (lo, hi, k) = range(n)?;
+        let (name, (lo, hi, k)) = range(n)?;
         // Go's range conjunction is synthesized: it has no source position.
         let _ = pos;
         let pos = Pos::NONE;
@@ -362,6 +362,7 @@ impl Compiler<'_> {
             let b = self.add(Ir::Bound { op, x: v }, pos);
             e = self.add(Ir::Unify(e, b), pos);
         }
+        self.prog.ranges.insert(e, name);
         Some(e)
     }
 }
@@ -412,9 +413,12 @@ const RANGES: &[(&str, &str, Option<&str>, bool)] = &[
     ),
 ];
 
-fn range(name: &str) -> Option<Range> {
-    let &(_, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
-    Some((Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }))
+fn range(name: &str) -> Option<(&'static str, Range)> {
+    let &(name, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
+    Some((
+        name,
+        (Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }),
+    ))
 }
 
 /// Go's `compile.MatchBuiltinRange`: the predeclared range that the bounds `cs`, with an

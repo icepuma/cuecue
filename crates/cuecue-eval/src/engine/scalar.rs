@@ -7,12 +7,13 @@ use crate::engine::Engine;
 use crate::error::Bottom;
 use crate::ir::{BoundOp, ExprId, Pos};
 use crate::kind::Kind;
-use crate::store::VertexId;
+use crate::store::{KindExpr, VertexId};
 use crate::value::{Value, scalar_eq};
 
 impl Engine {
     /// Unifies a non-vertex value into `v`'s scalar state.
-    pub(crate) fn meet(&mut self, v: VertexId, val: Value, pos: Pos) {
+    /// `def` is where the value came from (see `DefId`).
+    pub(crate) fn meet(&mut self, v: VertexId, val: Value, pos: Pos, def: u32) {
         match val {
             Value::Top => {}
             Value::Bottom(b) => {
@@ -26,13 +27,13 @@ impl Engine {
             Value::Vertex(_) => {}
             Value::Basic(k) => {
                 // A type adds nothing to the provenance of a concrete value already there.
-                if self.meet_kind(v, k, &val, pos) && self.store.v(v).scalar.is_none() {
+                if self.meet_kind(v, k, &val, pos, def) && self.store.v(v).scalar.is_none() {
                     self.note_pos(v, pos);
                 }
             }
             Value::Bound(..) | Value::Validator(_) => {
                 let k = self.constraint_kind(&val);
-                if !self.meet_kind(v, k, &val, pos) {
+                if !self.meet_kind(v, k, &val, pos, def) {
                     return;
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
@@ -46,7 +47,7 @@ impl Engine {
             }
             concrete => {
                 let k = concrete.scalar_kind();
-                if !self.meet_kind(v, k, &concrete, pos) {
+                if !self.meet_kind(v, k, &concrete, pos, def) {
                     return;
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
@@ -58,6 +59,8 @@ impl Engine {
                         );
                         let mut ps = self.store.v(v).pos.clone();
                         ps.push(pos);
+                        self.def_positions(self.store.v(v).scalar_def, &mut ps);
+                        self.def_positions(def, &mut ps);
                         self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
                     }
                     return;
@@ -72,6 +75,7 @@ impl Engine {
                 }
                 let vx = self.store.vm(v);
                 vx.scalar = Some(concrete);
+                vx.scalar_def = def;
                 if !pos.is_none() {
                     vx.pos.push(pos);
                 }
@@ -101,7 +105,7 @@ impl Engine {
     }
 
     /// Restricts the kind of `v`; reports a conflict and returns false if nothing is left.
-    fn meet_kind(&mut self, v: VertexId, k: Kind, val: &Value, pos: Pos) -> bool {
+    fn meet_kind(&mut self, v: VertexId, k: Kind, val: &Value, pos: Pos, def: u32) -> bool {
         let old = self.store.v(v).kind;
         // Go's updateNodeType: once the kinds conflicted, later values add no conflict.
         if self.kind_conflicted(v) {
@@ -111,28 +115,63 @@ impl Engine {
         if new.is_bottom() {
             // Go's updateNodeType: reportConflict(n.kindExpr, v, n.kind, k).
             let a = self.describe(v);
-            let b = self.fmt_value(val);
+            let b = match self.cur_range {
+                Some(r) => self.prog.ranges[&r].to_owned(),
+                None => self.fmt_value(val),
+            };
             let msg = format!(
                 "conflicting values {a} and {b} (mismatched types {} and {})",
                 old.name(),
                 k.name()
             );
-            let mut ps = self.store.v(v).pos.clone();
-            // The kind expression is the struct or list literal (Go's `Pos(n.kindExpr)`).
-            if let Some(e) = self.kind_literal(v) {
-                ps.push(self.prog.pos(e));
-            }
+            let mut ps = self.kind_positions(v);
             ps.push(pos);
+            self.def_positions(self.store.v(v).kind_def, &mut ps);
+            self.def_positions(def, &mut ps);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             self.store.vm(v).extra().kind_conflict = true;
             return false;
         }
-        self.store.vm(v).kind = new;
+        // Go's updateNodeType: `if n.kind != kind || n.kindExpr == nil { n.kindExpr = v }`.
+        let vx = self.store.vm(v);
+        if new != old || vx.kind_expr == KindExpr::None {
+            vx.kind_pos = pos;
+            vx.kind_expr = match (self.cur_range, val) {
+                (Some(r), _) => KindExpr::Range(r),
+                (None, Value::Basic(k)) => KindExpr::Basic(*k),
+                (None, Value::Bound(..) | Value::Validator(_)) => {
+                    vx.extra().kind_constraint = Some(val.clone());
+                    KindExpr::Constraint
+                }
+                _ => KindExpr::Scalar,
+            };
+        }
+        vx.kind = new;
+        vx.kind_def = def;
         true
     }
 
     fn kind_conflicted(&self, v: VertexId) -> bool {
         (self.store.v(v).extra.as_ref()).is_some_and(|e| e.kind_conflict)
+    }
+
+    /// The positions of what set the kind of `v`, for a kind conflict (Go's reportConflict:
+    /// `appendNodePositions` of the kind expression).
+    fn kind_positions(&self, v: VertexId) -> Vec<Pos> {
+        let vx = self.store.v(v);
+        if vx.kind_expr != KindExpr::None {
+            return if vx.kind_pos.is_none() {
+                Vec::new()
+            } else {
+                vec![vx.kind_pos]
+            };
+        }
+        let mut ps = vx.pos.clone();
+        // The kind expression is the struct or list literal (Go's `Pos(n.kindExpr)`).
+        if let Some(e) = self.kind_literal(v) {
+            ps.push(self.prog.pos(e));
+        }
+        ps
     }
 
     /// The struct or list literal that set the kind of `v`, when it describes `v`.
@@ -145,7 +184,14 @@ impl Engine {
     }
 
     /// Kind restriction from a struct or list literal.
-    pub(crate) fn meet_kind_only(&mut self, v: VertexId, k: Kind, lit: Option<ExprId>, pos: Pos) {
+    pub(crate) fn meet_kind_only(
+        &mut self,
+        v: VertexId,
+        k: Kind,
+        lit: Option<ExprId>,
+        pos: Pos,
+        def: u32,
+    ) {
         let old = self.store.v(v).kind;
         if self.kind_conflicted(v) {
             return;
@@ -159,13 +205,22 @@ impl Engine {
                 old.name(),
                 k.name()
             );
-            let mut ps = self.store.v(v).pos.clone();
+            let mut ps = self.kind_positions(v);
             ps.push(pos);
+            self.def_positions(self.store.v(v).kind_def, &mut ps);
+            self.def_positions(def, &mut ps);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             self.store.vm(v).extra().kind_conflict = true;
             return;
         }
-        self.store.vm(v).kind = new;
+        let lit_pos = lit.map_or(pos, |e| self.prog.pos(e));
+        let vx = self.store.vm(v);
+        if new != old || vx.kind_expr == KindExpr::None {
+            vx.kind_expr = KindExpr::Literal;
+            vx.kind_pos = lit_pos;
+        }
+        vx.kind = new;
+        vx.kind_def = def;
         if let Some(e) = lit {
             self.store.vm(v).extra().literal.get_or_insert(e);
         }
@@ -177,6 +232,17 @@ impl Engine {
     /// A short description of the current value of `v` for messages.
     pub(crate) fn describe(&mut self, v: VertexId) -> String {
         let vx = self.store.v(v);
+        // Go's reportConflict names the kind expression.
+        match vx.kind_expr {
+            KindExpr::Basic(k) => return k.name(),
+            KindExpr::Range(r) => return self.prog.ranges[&r].to_owned(),
+            KindExpr::Constraint => {
+                if let Some(c) = vx.extra.as_ref().and_then(|e| e.kind_constraint.clone()) {
+                    return self.fmt_value(&c);
+                }
+            }
+            KindExpr::None | KindExpr::Scalar | KindExpr::Literal => {}
+        }
         if let Some(s) = vx.scalar.clone() {
             return self.fmt_value(&s);
         }

@@ -34,10 +34,8 @@ pub(super) fn registry(addr: Option<&str>) -> Result<()> {
     })?;
     println!("listening on {}", server.addr());
     let (tx, rx) = mpsc::channel();
-    ctrlc::set_handler(move || {
-        let _ = tx.send(());
-    })
-    .map_err(|e| Fail::new(e.to_string()))?;
+    crate::signal::notify(&[crate::signal::SIGINT, crate::signal::SIGTERM], tx, ())
+        .map_err(|e| Fail::new(e.to_string()))?;
     let _ = rx.recv();
     if !server.shutdown(Duration::from_secs(2)) {
         println!("HTTP server Shutdown: context deadline exceeded");

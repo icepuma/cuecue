@@ -836,6 +836,13 @@ impl<'a> Tree<'a> {
         }
     }
 
+    /// Removes `child` from the declarations of file or struct `id`.
+    pub fn remove_child(&mut self, id: NodeId, child: NodeId) {
+        if let Node::File { decls: elts } | Node::Struct { elts, .. } = self.node_mut(id) {
+            elts.retain(|&e| e != child);
+        }
+    }
+
     /// Replaces the child `old` of `id` (one of [`Tree::children`]) by `new`.
     pub fn replace_child(&mut self, id: NodeId, old: NodeId, new: NodeId) {
         let set = |x: &mut NodeId| {

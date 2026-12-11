@@ -27,6 +27,7 @@ mod order;
 mod print;
 mod resolve;
 mod scalar;
+mod sched;
 mod share;
 mod unify;
 
@@ -100,6 +101,8 @@ pub struct Engine {
     pub(crate) pkgs: Vec<PkgEntry>,
     pub(crate) store: Store,
     pub(crate) groups: Groups,
+    /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
+    pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
@@ -118,6 +121,8 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The predeclared range whose parts are being added (see [`Program::ranges`]).
+    pub(crate) cur_range: Option<crate::ir::ExprId>,
     /// Validators running on a composite value, by function and position (see
     /// `check_composite_validators`).
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
@@ -138,9 +143,11 @@ impl Engine {
             pkgs: Vec::new(),
             store: Store::default(),
             groups: Groups::default(),
+            defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
             probe: None,
             copying: Vec::new(),
+            cur_range: None,
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),
             printing: Vec::new(),

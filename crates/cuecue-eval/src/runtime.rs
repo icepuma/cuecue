@@ -44,6 +44,17 @@ impl Runtime {
         self.eng
     }
 
+    /// Compiles data (JSON, YAML, ...) from now on: Go builds a data document as a file of
+    /// fields (`astutil.ToFile`), never an embedding, so no language version's embedding rule
+    /// applies to it. Off again restores the language version's rule.
+    pub fn set_data_mode(&mut self, on: bool) {
+        if on {
+            self.legacy_embed = false;
+        } else {
+            self.set_language_version(&self.language_version.clone());
+        }
+    }
+
     /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
     /// compiled from now on. Versions before v0.18.0 use the old embedding rule: fields next to
     /// an embedded definition are allowed. Unparsable versions count as current.
@@ -368,13 +379,17 @@ impl Runtime {
                 }]),
             );
         };
-        let x = self.eng.store.new_vertex(Label::index(0), None);
-        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         let env = self.eng.store.new_env(crate::store::Env {
             up: None,
             vertex: scope,
             label: None,
         });
+        // Go's `BuildExpr` (`adt.Resolve`): a reference is the vertex it resolves to.
+        if let Ok(Some(w)) = self.eng.resolve(e, env) {
+            return (prefix, Ok(self.eng.store.deref(w)));
+        }
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
             expr: crate::store::ConjExpr::Expr(e),
             env,
