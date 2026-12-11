@@ -6,7 +6,8 @@ embeddable as a library so hosts like cuenv need no Go toolchain or FFI.
 ## Goal #1: speed
 
 cuecue must be much faster than Go `cue` and never blow up where the `rawkode/cue` fork doesn't.
-Every design choice is judged on this first, correctness second, and everything else after.
+Correctness is a hard constraint, not a trade-off: an optimisation that changes any conformance or
+anneal result is a bug. Within that constraint, every design choice is judged on speed first.
 
 - **Data layout:** values live in per-evaluation arenas and are addressed by `u32` indices, not
   `Rc<RefCell<…>>` graphs. Labels and strings are interned to `u32` symbols. Small vectors are inline
