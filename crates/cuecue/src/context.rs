@@ -742,9 +742,11 @@ impl Context {
                 map.insert(path.to_owned(), p);
             }
         }
+        self.rt.set_data_mode(true);
         let errs = self
             .rt
             .compile_package(id, &key, &srcs, &|p| map.get(p).copied());
+        self.rt.set_data_mode(false);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }

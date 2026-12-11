@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::engine::Engine;
+use crate::engine::sched::Task;
 use crate::error::{Bottom, ErrCode, combine};
 use crate::ir::{BoundOp, Comprehension, ExprId, Ir, Pos, StructId};
 use crate::kind::Kind;
@@ -67,12 +68,8 @@ pub(crate) struct NodeCtx {
     pub(crate) shared: Vec<(VertexId, CloseCtx, Pos, bool, bool)>,
     /// A conjunct ruled sharing out (Go's `noSharing`).
     pub(crate) no_share: bool,
-    /// Resolved references not yet unified in, in order (Go's resolver tasks, which run after
-    /// the conjuncts scheduled before them, struct literals at once).
-    /// With each, the vertices being copied when it was met (`Engine::copying`): like Go's
-    /// `CycleInfo.Refs`, the chain travels with the conjunct, so a cycle through copies is
-    /// still seen when the reference is unified in later.
-    pub(crate) queue: std::collections::VecDeque<(VertexId, CloseCtx, Pos, Vec<VertexId>)>,
+    /// Scheduled tasks not yet run, in order (see `sched.rs`).
+    pub(crate) queue: std::collections::VecDeque<Task>,
     /// The terms of disjunctions this disjunct chose, added once the other conjuncts are in
     /// (Go evaluates the disjuncts after the rest of the node).
     /// With each, the disjunction it came from.
@@ -108,7 +105,18 @@ impl NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        // Go's `CycleInfo.Refs` travel with conjuncts: a field evaluated on demand starts with
+        // its own, only inline values continue the chain of the conjunct that made them.
+        let fresh = !self.inline_between(VertexId(0), v) && !self.store.v(v).is_disjunct;
+        let outer = if fresh {
+            std::mem::take(&mut self.copying)
+        } else {
+            Vec::new()
+        };
         crate::engine::grow_stack(|| self.expand_inner(v));
+        if fresh {
+            self.copying = outer;
+        }
     }
 
     fn expand_inner(&mut self, v: VertexId) {
@@ -210,27 +218,25 @@ impl Engine {
         self.leave();
     }
 
-    /// Unifies in the queued references, first come first served.
+    /// Runs the scheduled tasks, then the chosen disjunct terms, first come first served.
     pub(crate) fn drain(&mut self, ctx: &mut NodeCtx) {
         loop {
-            if let Some((w, close, pos, chain)) = ctx.queue.pop_front() {
-                let outer = std::mem::replace(&mut self.copying, chain);
-                self.add_vertex(ctx, w, close, pos);
-                self.copying = outer;
-            } else if let Some((x, env, close, d)) = ctx.terms.pop_front() {
-                // Go's disjunct starts from the state where the disjunction was met, once the
-                // references before it were in: it keeps sharing as there (below).
-                if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
-                    self.unshare_ctx(ctx);
-                }
-                let close = CloseCtx {
-                    optional: true,
-                    ..close
-                };
-                self.add_expr(ctx, x, env, close);
-            } else {
-                return;
+            if self.run_task(ctx) {
+                continue;
             }
+            let Some((x, env, close, d)) = ctx.terms.pop_front() else {
+                return;
+            };
+            // Go's disjunct starts from the state where the disjunction was met, once the
+            // references before it were in: it keeps sharing as there (below).
+            if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
+                self.unshare_ctx(ctx);
+            }
+            let close = CloseCtx {
+                optional: true,
+                ..close
+            };
+            self.add_expr(ctx, x, env, close);
         }
     }
 
@@ -249,7 +255,7 @@ impl Engine {
             && !(x.is_struct || x.is_list || x.is_disjunction)
             && x.kind.overlaps(Kind::STRUCT)
         {
-            self.mark_struct(ctx.v, Pos::NONE, None);
+            self.mark_struct(ctx.v, Pos::NONE, None, 0);
         }
     }
 
@@ -281,12 +287,11 @@ impl Engine {
             }
         }
         self.check_bounds(ctx.v);
-        // Every disjunct evaluates the conjuncts again, with its term: a comprehension that is
-        // incomplete here may run there (`if type == "bar"` beside
-        // `{type: "foo"} | {type: "bar"}`).
+        // Every disjunct evaluates the conjuncts again, with its term: work that is incomplete
+        // here may complete there (`if type == "bar"` beside `{type: "foo"} | {type: "bar"}`),
+        // or the disjunct fails first (Go copies the blocked tasks into each disjunct).
         if !ctx.disjunctions.is_empty() {
-            ctx.pending
-                .retain(|(p, _)| !matches!(p, Pending::Comp { .. }));
+            ctx.pending.clear();
         }
         for (_, b) in std::mem::take(&mut ctx.pending) {
             // A reference cycle through a vertex that has a concrete value from another
@@ -453,8 +458,10 @@ impl Engine {
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
                 Ok(Some(w)) => {
+                    // Go's `addResolver`: the reference is where what it brings in came from.
                     let close = CloseCtx {
                         via: close.via.or(Some(e)),
+                        def: self.new_def(close.def, pos),
                         ..close
                     };
                     ctx.progress += 1;
@@ -467,7 +474,12 @@ impl Engine {
                             ex.followed.push(w);
                         }
                     }
-                    ctx.queue.push_back((w, close, pos, self.copying.clone()));
+                    ctx.queue.push_back(Task::Ref {
+                        w,
+                        close,
+                        pos,
+                        chain: self.copying.clone(),
+                    });
                 }
                 Ok(None) => {
                     let val = self.eval_expr(e, env);
@@ -482,12 +494,27 @@ impl Engine {
                     self.defer(ctx, p, b);
                 }
             },
+            _ if self.is_task(e) => {
+                self.unshare_ctx(ctx);
+                ctx.queue.push_back(Task::Expr {
+                    e,
+                    env,
+                    close,
+                    chain: self.copying.clone(),
+                });
+            }
             _ => {
                 self.unshare_ctx(ctx);
-                let val = self.eval_expr(e, env);
-                self.add_value_or_defer(ctx, val, e, env, close, pos);
+                self.eval_task(ctx, e, env, close);
             }
         }
+    }
+
+    /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
+    pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
+        let pos = self.prog.pos(e);
+        let val = self.eval_expr(e, env);
+        self.add_value_or_defer(ctx, val, e, env, close, pos);
     }
 
     fn add_value_or_defer(
@@ -914,7 +941,7 @@ impl Engine {
                 {
                     self.declare_open(ctx.v, close.group);
                 }
-                self.meet(ctx.v, other, pos);
+                self.meet(ctx.v, other, pos, close.def.id);
             }
         }
     }
@@ -927,13 +954,13 @@ impl Engine {
             self.add_err(v, e);
         }
         if let Some(s) = wx.scalar {
-            self.meet(v, s, Pos::NONE);
+            self.meet(v, s, Pos::NONE, close.def.id);
         } else if wx.kind != crate::kind::Kind::TOP && !wx.is_struct && !wx.is_list {
-            self.meet(v, Value::Basic(wx.kind), Pos::NONE);
+            self.meet(v, Value::Basic(wx.kind), Pos::NONE, close.def.id);
         }
         if let Some(ex) = &wx.extra {
             for (c, p) in ex.constraints.clone() {
-                self.meet(v, c, p);
+                self.meet(v, c, p, close.def.id);
             }
             for a in &ex.allowed {
                 self.ensure_groups(v, a.group);
@@ -947,10 +974,10 @@ impl Engine {
         }
         let lit = wx.extra.as_ref().and_then(|e| e.literal);
         if wx.is_struct {
-            self.mark_struct(v, Pos::NONE, lit);
+            self.mark_struct(v, Pos::NONE, lit, close.def.id);
         }
         if wx.is_list {
-            self.mark_list(v, Pos::NONE, lit);
+            self.mark_list(v, Pos::NONE, lit, close.def.id);
             let n = wx.arcs.len();
             // A list created open (`@experiment(openlists)` data, Go's `ListMarker.IsOpen`)
             // has no length to copy.
