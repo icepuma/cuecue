@@ -68,7 +68,8 @@ enum Binding {
     ValueAlias,
     /// The label of a regular field, as a string (`a~(K,V)`'s `K`).
     LabelString(Label),
-    Import(PkgId),
+    /// An import; whether its name was written in the spec and differs from the default one.
+    Import(PkgId, bool),
     /// The value of a field with a dynamic or interpolated label (`(k)~X`), looked up by
     /// recompiling the label expression where it is referenced.
     // ponytail: the key is recompiled at the reference, so a name the key uses that is
@@ -197,6 +198,7 @@ impl<'a> Compiler<'a> {
                     crate::ir::FieldMeta {
                         doc: Some(doc),
                         attrs,
+                        section: false,
                     },
                 );
             }
@@ -218,15 +220,17 @@ impl<'a> Compiler<'a> {
             Some((b, q)) => (b, Some(q)),
             None => (path.as_str(), None),
         };
+        let default = qual
+            .unwrap_or_else(|| base.rsplit('/').next().unwrap_or(base))
+            .split('@')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
         let name = match spec.name {
             Some(id) => self.ast.name(id.name).to_owned(),
-            None => qual
-                .unwrap_or_else(|| base.rsplit('/').next().unwrap_or(base))
-                .split('@')
-                .next()
-                .unwrap_or_default()
-                .to_owned(),
+            None => default.clone(),
         };
+        let alias = name != default;
         match (self.imports)(&path) {
             Some(pkg) => {
                 let what = match spec.name {
@@ -235,7 +239,7 @@ impl<'a> Compiler<'a> {
                 };
                 let pos = self.pos(spec.span);
                 frame.imports.push((name.as_str().into(), what, pos));
-                frame.names.insert(name.into(), Binding::Import(pkg));
+                frame.names.insert(name.into(), Binding::Import(pkg, alias));
             }
             None => self.err_at(spec.path.start, format!("import failed: {path}")),
         }
@@ -355,9 +359,13 @@ impl<'a> Compiler<'a> {
                 let x = self.add(Ir::ValueRef { up }, pos);
                 Ir::Index { x, index }
             }
-            Some(Binding::Import(p)) => {
+            Some(Binding::Import(p, alias)) => {
                 self.used_imports.insert(name.into());
-                Ir::Import(p)
+                let id = self.add(Ir::Import(p), pos);
+                if alias {
+                    self.prog.import_aliases.insert(id, Arc::from(name));
+                }
+                return id;
             }
             None if self.file_scope.contains(name) => Ir::FieldRef {
                 up,
@@ -451,6 +459,40 @@ mod tests {
             .filter_map(|m| m.doc.as_deref())
             .collect();
         assert_eq!(docs, ["Before.\nFloating."]);
+    }
+
+    #[test]
+    fn sections_and_import_aliases() {
+        let src =
+            "a: 1\n\n// doc\nb: 2\n// doc\nc: 3\nd: {\n\n\te: 1\n\n\t[string]: int\n\tf: 1\n}\n";
+        let (prog, errs) = compile(src);
+        assert!(errs.is_empty(), "{errs:?}");
+        let secs: Vec<_> = (0..prog.structs.len())
+            .map(|i| prog.struct_sections(crate::ir::StructId(u32::try_from(i).unwrap())))
+            .collect();
+        // `d`'s struct: `e` is first, the pattern follows a blank line; the file: `b`.
+        assert!(secs.contains(&&[1][..]), "{secs:?}");
+        assert_eq!(secs.iter().filter(|s| !s.is_empty()).count(), 2);
+        assert_eq!(prog.meta.values().filter(|m| m.section).count(), 1);
+
+        let src = "import _s \"strings\"\nimport \"list\"\na: _s.ToUpper(\"x\")\nb: list.Sum\n";
+        let p = parse_file(src, FileId(0));
+        let mut prog = Program::default();
+        let mut int = Interner::default();
+        let reg = Registry::with_core();
+        let empty = Ast::default();
+        let imports = |_: &str| Some(PkgId(0));
+        let mut c = Compiler::new(&mut prog, &mut int, &reg, "", &imports, &empty);
+        c.compile_files(&[SourceFile {
+            file: 0,
+            ast: &p.ast,
+            src,
+        }]);
+        assert!(c.errors.is_empty(), "{:?}", c.errors);
+        let aliases: Vec<_> = prog.import_aliases.values().map(|a| &**a).collect();
+        assert_eq!(aliases, ["_s"]);
+        let id = *prog.import_aliases.keys().next().unwrap();
+        assert_eq!(prog.import_alias(id), Some("_s"));
     }
 
     #[test]

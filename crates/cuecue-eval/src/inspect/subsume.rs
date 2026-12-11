@@ -129,7 +129,7 @@ impl Runtime {
         for f in &fa {
             let g = fb.iter().find(|g| g.label == f.label);
             match g {
-                None if schema || f.optional || f.is_definition() || f.is_hidden() => {}
+                None if f.optional || f.is_definition() || f.is_hidden() => {}
                 None => return false,
                 Some(g) => {
                     if !schema

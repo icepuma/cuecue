@@ -82,7 +82,8 @@ impl Engine {
         let has_embed = lit.decls.iter().any(|d| matches!(d, Decl::Embed(_)));
         let has_field = lit.decls.iter().any(|d| match d {
             Decl::Field { label, .. } => label.is_regular(),
-            Decl::Dynamic { .. } | Decl::Pattern { .. } => true,
+            Decl::Dynamic { .. } => true,
+            // A pattern constrains whatever the embeddings are: `{[...], [int]: int}` is a list.
             _ => false,
         });
         let closed_lit = lit.closed;
@@ -345,7 +346,7 @@ impl Engine {
         let arcs = self.store.v(v).arcs.clone();
         for a in arcs {
             let label = self.store.v(a).label;
-            if !label.is_regular() {
+            if !label.is_regular() && label.as_index().is_none() {
                 continue;
             }
             for i in 0..n {
@@ -402,7 +403,11 @@ impl Engine {
             return false;
         };
         let filter = self.eval_expr(p.filter, p.env);
-        let name = Value::str(&label.name(&self.int));
+        // List elements match by index (`{[...], [int]: int}`).
+        let name = match label.as_index() {
+            Some(i) => Value::int(i64::from(i)),
+            None => Value::str(&label.name(&self.int)),
+        };
         self.value_admits(&filter, &name)
     }
 }

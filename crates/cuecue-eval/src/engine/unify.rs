@@ -64,6 +64,9 @@ pub(crate) struct NodeCtx {
     noncyclic: bool,
 }
 
+/// How deeply unifying one vertex's conjuncts may nest others' (see `Engine::copying`).
+const MAX_COPY_DEPTH: usize = 256;
+
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
@@ -513,11 +516,23 @@ impl Engine {
         ctx.seen.push((w, close));
         ctx.progress += 1;
         let cyclic = self.followed_above(ctx.v, w);
+        // A cycle reached again through what a cycle brought in, in a vertex with nothing
+        // else (no data below `tail: #list | *null`), only unrolls further.
+        if cyclic && close.cyclic && (self.store.v(ctx.v).conjuncts.iter()).all(|c| c.close.cyclic)
+        {
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
+            self.add_err(ctx.v, b.arc());
+            return;
+        }
         if cyclic {
             ctx.cyclic = true;
         } else {
             ctx.noncyclic = true;
         }
+        let close = CloseCtx {
+            cyclic: close.cyclic || cyclic,
+            ..close
+        };
         // What a cyclic reference brings in is cyclic too (`foo?: Foo` inside `Foo`, printed
         // with `eval -O`, would otherwise unfold forever).
         let noncyclic = ctx.noncyclic;
@@ -531,6 +546,23 @@ impl Engine {
             self.add_computed(ctx, w, close);
             return;
         }
+        // ponytail: a fixed nesting limit also stops chains of fresh copies (a validator
+        // re-applied to each copy it validates, `matchN(1, [#x])` embedded in the value); track
+        // validators in progress if a real configuration nests deeper.
+        if self.copying.contains(&w) || self.copying.len() >= MAX_COPY_DEPTH {
+            // Inside an inline value (`total: list.Sum([for v in s {v}])` inside `s`) the
+            // cycle only builds new copies: structural. Otherwise a reference cycle, which a
+            // concrete conjunct may still resolve (`X: b1, X: 5.0`).
+            let code = if self.inline_between(VertexId(0), ctx.v) {
+                ErrCode::StructuralCycle
+            } else {
+                ErrCode::Cycle
+            };
+            let b = Bottom::new(code, "structural cycle").at(pos);
+            self.add_err(ctx.v, b.arc());
+            return;
+        }
+        self.copying.push(w);
         let keep = self.keeps_closedness(w);
         for c in conjuncts {
             let c = self.drop_inherited(c, keep);
@@ -544,6 +576,7 @@ impl Engine {
                 },
             );
         }
+        self.copying.pop();
         // ponytail: only for optional fields, where Go stops expanding a cycle; elsewhere
         // `followed_above` also flags references from an embedding parent (root5).
         if cyclic && self.store.v(ctx.v).arc_type == crate::ir::ArcType::Optional {

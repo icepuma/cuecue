@@ -39,6 +39,8 @@ pub struct PrintOptions {
     /// With [`PrintOptions::schema`], references into imported non-builtin packages are
     /// replaced by their values (`cue def --inline-imports`).
     pub inline_imports: bool,
+    /// Everything on one line, without comments (`--out cue+compact`).
+    pub compact: bool,
 }
 
 impl Default for PrintOptions {
@@ -54,6 +56,7 @@ impl Default for PrintOptions {
             errors: false,
             indent: "    ".into(),
             inline_imports: false,
+            compact: false,
         }
     }
 }
@@ -71,6 +74,16 @@ impl Context {
     /// expression. Defaults are applied and closed lists print without `...`, as `cue eval`
     /// does.
     pub fn print(&mut self, v: Value, opts: &PrintOptions) -> String {
+        let compact;
+        let opts = if opts.compact {
+            compact = PrintOptions {
+                docs: false,
+                ..opts.clone()
+            };
+            &compact
+        } else {
+            opts
+        };
         let mut p = Printer {
             ctx: self,
             opts,
@@ -81,7 +94,9 @@ impl Context {
             p.file(v);
         } else {
             let v = p.resolve(v);
-            if p.is_struct(v) {
+            if p.ctx.is_incomplete(v) {
+                p.file(v);
+            } else if p.is_struct(v) {
                 p.fields(v, 0);
             } else if p.ctx.list_info(v).is_none()
                 && p.ctx.literal(v).is_none()
@@ -117,6 +132,9 @@ impl Context {
             indent: opts.indent.clone(),
             ..cuecue_format::FormatOptions::default()
         };
+        if opts.compact {
+            return src;
+        }
         cuecue_format::format_source(&src, &fo).unwrap_or(src)
     }
 }
@@ -125,7 +143,18 @@ impl Printer<'_> {
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
     fn file(&mut self, v: Value) {
         let (ds, lets) = self.ctx.def_file(v, self.opts.inline_imports);
-        self.decls(&ds, 0);
+        match ds.as_slice() {
+            // `cue eval` prints expressions as they are, without `def`'s `_#def` wrapper.
+            [Decl::Embed(Expr::Ident(n)), Decl::Field { value, .. }]
+                if !self.opts.schema && n == "_#def" =>
+            {
+                match value {
+                    Expr::Struct(ds) => self.decls(ds, 0),
+                    e => self.expr(e, 0, 0),
+                }
+            }
+            _ => self.decls(&ds, 0),
+        }
         for h in lets {
             self.out.push_str("\n\n//cue:path: ");
             if let Some(k) = &h.pkg {
@@ -143,6 +172,16 @@ impl Printer<'_> {
             let _ = write!(self.out, "\nlet {} = ", h.name);
             self.expr(&h.value, 0, 0);
         }
+    }
+
+    /// In `cue eval`, an incomplete value as written (Go's fallback to expressions).
+    fn written(&mut self, v: Value, depth: usize) -> bool {
+        if self.opts.schema || !self.ctx.is_incomplete(v) {
+            return false;
+        }
+        let e = self.ctx.def_syntax(v);
+        self.expr(&e, depth, 0);
+        true
     }
 
     /// The default of a disjunction, else `v`.
@@ -204,8 +243,16 @@ impl Printer<'_> {
 
     fn field_list(&mut self, fs: &[crate::Field], depth: usize) {
         for (i, f) in fs.iter().enumerate() {
-            if i > 0 {
+            if i > 0 && self.opts.compact {
+                self.out.push_str(", ");
+            } else if i > 0 {
                 self.out.push('\n');
+                // A commented field starts a new section. ponytail: Go keeps the comment's
+                // source position, so adjacent commented fields stay adjacent there; read
+                // the source's line breaks if that case shows up.
+                if self.opts.docs && f.doc.is_some() {
+                    self.out.push('\n');
+                }
                 self.indent(depth);
             }
             if self.opts.docs
@@ -231,6 +278,9 @@ impl Printer<'_> {
             let v = self.resolve(f.value);
             if let Some(e) = self.error(v) {
                 let _ = write!(self.out, "_|_ // {e}");
+                continue;
+            }
+            if !f.optional && self.written(v, depth) {
                 continue;
             }
             if !attrs && self.is_struct(v) {
@@ -259,6 +309,12 @@ impl Printer<'_> {
             self.out.push_str("{}");
             return;
         }
+        if self.opts.compact {
+            self.out.push('{');
+            self.field_list(fs, depth + 1);
+            self.out.push('}');
+            return;
+        }
         if fs.len() == 1 || inline {
             let mark = self.out.len();
             self.out.push('{');
@@ -280,6 +336,9 @@ impl Printer<'_> {
     #[allow(clippy::too_many_lines)] // one arm per kind of value
     fn value(&mut self, v: Value, depth: usize) {
         let v = self.resolve(v);
+        if self.written(v, depth) {
+            return;
+        }
         if let Some(d) = self.ctx.disjunction(v) {
             for (i, x) in d.values.into_iter().enumerate() {
                 if i > 0 {
@@ -319,7 +378,7 @@ impl Printer<'_> {
             // Like Go's printer: a list that does not fit in the line width breaks.
             let line = &self.out[self.out[..mark].rfind('\n').map_or(0, |i| i + 1)..];
             let width: usize = line.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
-            if !line.contains('\n') && width > 120 && !elems.is_empty() {
+            if !line.contains('\n') && width > 120 && !elems.is_empty() && !self.opts.compact {
                 self.out.truncate(mark);
                 self.list(&elems, rest.as_deref(), depth, true);
             }
@@ -462,9 +521,15 @@ impl Printer<'_> {
     /// Struct declarations, one per line (`cue def`).
     fn decls(&mut self, ds: &[Decl], depth: usize) {
         for (i, d) in ds.iter().enumerate() {
-            if i > 0 {
+            if i > 0 && self.opts.compact {
+                self.out.push_str(", ");
+            } else if i > 0 {
                 self.newline();
-                if self.opts.docs && matches!(d, Decl::Field { doc: Some(_), .. }) {
+                // A comprehension keeps its source position in Go, and with it the blank
+                // line usually written before it.
+                if self.opts.docs && matches!(d, Decl::Field { doc: Some(_), .. })
+                    || matches!(d, Decl::Comprehension { .. })
+                {
                     self.out.push('\n');
                 }
                 self.indent(depth);
@@ -505,9 +570,11 @@ impl Printer<'_> {
                 // `a: b: c` for a struct of one plain field.
                 match value {
                     Expr::Struct(inner)
-                        if matches!(inner.as_slice(), [Decl::Field { doc: None, .. }])
-                            || matches!(inner.as_slice(), [Decl::Field { .. }])
-                                && !self.opts.docs =>
+                        if matches!(
+                            inner.as_slice(),
+                            [Decl::Field { doc: None, .. } | Decl::Pattern { .. }]
+                        ) || matches!(inner.as_slice(), [Decl::Field { .. }])
+                            && !self.opts.docs =>
                     {
                         self.decl(&inner[0], depth);
                     }
@@ -548,6 +615,9 @@ impl Printer<'_> {
             }
             Decl::Ellipsis => self.out.push_str("..."),
             Decl::Embed(e) => self.expr(e, depth, 0),
+            Decl::Attr(a) => {
+                let _ = write!(self.out, "@{}({})", a.name, a.body);
+            }
             Decl::Let { name, value } => {
                 let _ = write!(self.out, "let {name} = ");
                 self.expr(value, depth, 0);
@@ -663,6 +733,7 @@ impl Printer<'_> {
             Expr::Null => self.out.push_str("null"),
             Expr::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
             Expr::Num(n) => self.out.push_str(&n.to_cue()),
+            Expr::NumText(_, t) => self.out.push_str(t),
             Expr::String(s) => {
                 let s = string(s, depth, &self.opts.indent);
                 self.out.push_str(&s);
@@ -835,6 +906,12 @@ impl Printer<'_> {
     }
 
     fn block(&mut self, ds: &[Decl], depth: usize) {
+        if self.opts.compact {
+            self.out.push('{');
+            self.decls(ds, depth + 1);
+            self.out.push('}');
+            return;
+        }
         self.out.push_str("{\n");
         self.indent(depth + 1);
         self.decls(ds, depth + 1);

@@ -322,7 +322,12 @@ impl Runtime {
 
     /// The terms of a disjunction without the defaults another term subsumes (Go's
     /// `survivingDisjuncts`: `*1 | int` is `int`).
-    fn surviving(&mut self, elems: &[(ExprId, bool)], env: EnvId, close: CloseCtx) -> Vec<ExprId> {
+    pub(crate) fn surviving(
+        &mut self,
+        elems: &[(ExprId, bool)],
+        env: EnvId,
+        close: CloseCtx,
+    ) -> Vec<ExprId> {
         let vs: Vec<VertexId> = elems
             .iter()
             .map(|&(x, _)| self.remake(x, env, close))

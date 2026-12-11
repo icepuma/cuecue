@@ -319,8 +319,15 @@ fn read_known(
                 "encoding {e:?} not (yet) supported: requires support for schema-guided decoding"
             ));
         }
+        FileKind::Unsupported("xml") => {
+            return Err("xml requires a variant, such as: xml+koala".into());
+        }
         FileKind::Unsupported(e) => return Err(format!("encoding {e:?} not supported")),
-        FileKind::Json | FileKind::Yaml | FileKind::Toml => {
+        FileKind::Json
+        | FileKind::Yaml
+        | FileKind::Toml
+        | FileKind::Ini(_)
+        | FileKind::XmlKoala => {
             let data = d
                 .decode(cuecue_encoding::FileId(0))
                 .map_err(|e| e.cue_message(file))?;

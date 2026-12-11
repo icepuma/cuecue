@@ -951,6 +951,27 @@ mod tests {
     }
 
     #[test]
+    fn failed_bound_is_reported_at_the_bound_first() {
+        let e = export_err("b: 5\nb: <3\n");
+        let (msg, pos) = &e[0];
+        assert!(msg.contains("out of bound <3"), "{msg}");
+        assert!(
+            pos[0].ends_with("2:4") && pos[1].ends_with("1:4"),
+            "{pos:?}"
+        );
+    }
+
+    #[test]
+    fn builtin_over_its_own_struct_is_a_cycle_not_a_crash() {
+        let start = std::time::Instant::now();
+        let e = export_err(
+            "import \"list\"\nf: {\n\ta: 3\n\ttotal: list.Sum([for _, v in f {v}])\n}\n",
+        );
+        assert!(e[0].0.contains("structural cycle"), "{e:?}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
     fn printing_recursive_optional_field_terminates() {
         let mut ctx = super::Context::new();
         let v = ctx

@@ -68,6 +68,7 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         popts.definitions = false;
         popts.docs = true;
         popts.indent = "\t".into();
+        popts.compact = sink.compact;
         let mut texts: Vec<String> = Vec::new();
         for (_, v) in l.values.clone() {
             let labels = resolve(&mut l.ctx, v, &place)?;
@@ -140,6 +141,14 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     Ok(())
 }
 
+/// The `--out` of `eval`/`def`, which write CUE: `cue` with its options (`cue+compact`).
+fn cue_out(a: &EvalArgs) -> &str {
+    a.out
+        .as_deref()
+        .filter(|o| o.starts_with("cue"))
+        .unwrap_or("cue")
+}
+
 pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     reject_unsupported(a)?;
     if a.out.as_deref().is_some_and(|o| !o.starts_with("cue")) {
@@ -147,7 +156,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
         return export(a);
     }
     let sink = Sink::new(
-        Some("cue"),
+        Some(cue_out(a)),
         a.outfile.as_deref(),
         EvalArgs::on(a.force),
         false,
@@ -160,6 +169,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.attributes = EvalArgs::on(a.show_attributes);
     popts.definitions = !EvalArgs::on(a.concrete);
     popts.errors = ignore;
+    popts.compact = sink.compact;
     let env = Env::new()?;
     let mut l = load(&env, a, &opts(a))?;
     let place = place_labels(a);
@@ -192,7 +202,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         return def_generate(a, &target);
     }
     let sink = Sink::new(
-        Some("cue"),
+        Some(cue_out(a)),
         a.outfile.as_deref(),
         EvalArgs::on(a.force),
         false,
@@ -205,6 +215,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.schema = true;
     popts.indent = "\t".into();
     popts.inline_imports = EvalArgs::on(a.inline_imports);
+    popts.compact = sink.compact;
     sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.

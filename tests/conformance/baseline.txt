@@ -13,11 +13,13 @@ cmd/cmd_textproto.3
 cmd/cmd_textproto_required_optional.2
 cmd/cyclecomp.1
 cmd/dotfile.1
+cmd/embed_allowEmptyGlob.1
 cmd/embed_allowEmptyGlob_err.1
 cmd/embed_err.1
 cmd/embed_err.2
 cmd/embed_file_err.1
 cmd/embed_missing_extern.1
+cmd/embed_missing_extern.2
 cmd/embed_nomatch.1
 cmd/encoding_empty.12
 cmd/encoding_empty.13
@@ -122,6 +124,7 @@ cmd/issue269.1
 cmd/issue2707.1
 cmd/issue2707.2
 cmd/issue2707.3
+cmd/issue2707.4
 cmd/issue2966.1
 cmd/issue2966.2
 cmd/issue2966.3
@@ -170,7 +173,9 @@ cmd/pkg_resolution_multiple_packages_no_matching_path_element.3
 cmd/pkg_resolution_multiple_packages_no_matching_path_element.4
 cmd/pkg_resolution_multiple_packages_one_matching_path_element.1
 cmd/pkg_resolution_multiple_packages_one_matching_path_element.2
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.3
 cmd/pkg_resolution_multiple_packages_one_matching_path_element.4
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.5
 cmd/pkg_resolution_path_element_invalid_ident.1
 cmd/pkg_resolution_path_element_invalid_ident.2
 cmd/pkg_resolution_path_element_invalid_ident.3

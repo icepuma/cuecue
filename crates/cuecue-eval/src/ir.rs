@@ -337,6 +337,12 @@ pub(crate) struct Program {
     /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
     /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
     pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Indices in `decls` of struct literals of the declarations written after a blank line
+    /// (Go's `token.NewSection`).
+    pub(crate) struct_sections: crate::hash::FxMap<StructId, Vec<u32>>,
+    /// Import names written in the import spec that differ from the package's default name
+    /// (`import _s "strings"`), by the [`Ir::Import`] expressions referring to them.
+    pub(crate) import_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
 }
 
 /// A declaration attribute of a struct literal: (index in `decls` it precedes, name, body).
@@ -348,6 +354,10 @@ pub(crate) struct FieldMeta {
     pub doc: Option<Arc<str>>,
     /// `(name, body)` of each `@name(body)`.
     pub attrs: Vec<(Arc<str>, Arc<str>)>,
+    /// Written after a blank line (Go's `token.NewSection`), measured at the doc comment if
+    /// there is one; never for the first declaration of a struct.
+    #[allow(dead_code)]
+    pub section: bool,
 }
 
 impl Program {
@@ -382,15 +392,25 @@ impl Program {
 
     /// The declaration attributes of a struct literal: (index in `decls` they precede, name,
     /// body).
-    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
     pub(crate) fn struct_attrs(&self, id: StructId) -> &[DeclAttr] {
         self.struct_attrs.get(&id).map_or(&[], Vec::as_slice)
     }
 
     /// The source text of a number literal, if not a plain decimal integer.
-    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
     pub(crate) fn num_text(&self, id: ExprId) -> Option<&str> {
         self.num_texts.get(&id).map(|n| &**n)
+    }
+
+    /// The indices in `decls` of a struct literal's declarations written after a blank line.
+    #[allow(dead_code)]
+    pub(crate) fn struct_sections(&self, id: StructId) -> &[u32] {
+        self.struct_sections.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The import name written for an [`Ir::Import`], if it differs from the default name.
+    #[allow(dead_code)]
+    pub(crate) fn import_alias(&self, id: ExprId) -> Option<&str> {
+        self.import_aliases.get(&id).map(|n| &**n)
     }
 
     /// The alias name a [`Ir::LabelRef`] or [`Ir::ValueRef`] was written as.

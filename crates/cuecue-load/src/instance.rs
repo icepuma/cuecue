@@ -84,10 +84,10 @@ impl DataFile {
         }
     }
 
-    /// Decodes a JSON, JSON Lines, YAML or TOML file into a tree with source spans (a YAML or
+    /// Decodes a JSON, JSON Lines, YAML, TOML, INI or XML (Koala) file into a tree with source spans (a YAML or
     /// JSON Lines stream gives one document each). Other kinds are an error.
     pub fn decode(&self, file: FileId) -> Result<Data<'_>, cuecue_encoding::Error> {
-        use cuecue_encoding::{json, toml, yaml};
+        use cuecue_encoding::{ini, json, toml, xml, yaml};
         let Some(src) = self.text() else {
             return Err(decode_error(file, "not a text file"));
         };
@@ -96,6 +96,12 @@ impl DataFile {
             FileKind::Jsonl => json::decode_stream(src, file),
             FileKind::Yaml => yaml::decode_stream(src, file),
             FileKind::Toml => toml::decode(src, file),
+            FileKind::Ini(f) => ini::decode(
+                src,
+                file,
+                &f.and_then(ini::Config::flavor).unwrap_or_default(),
+            ),
+            FileKind::XmlKoala => xml::decode_koala(src, file),
             k => Err(decode_error(
                 file,
                 &format!("encoding {:?} not supported", k.encoding()),

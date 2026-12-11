@@ -107,9 +107,14 @@ impl Engine {
         while let Some(c) = cur {
             let x = self.store.v(c);
             let next = x.parent;
-            if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e))
-                && self.same_inline_site(parent, c)
-            {
+            let repeats = if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e)) {
+                self.same_inline_site(parent, c)
+            } else {
+                // A field whose value selects from this expression, copied below itself
+                // (`out: (X & {x: X}).out` applied to itself): every copy evaluates it again.
+                c != parent && self.selects_from(c, e)
+            };
+            if repeats {
                 let b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
                 return Value::bottom(b.at(pos));
             }
@@ -121,6 +126,16 @@ impl Engine {
         tx.is_disjunct = true; // not part of paths
         tx.extra().temp_of = Some(e);
         self.value_of(t)
+    }
+
+    /// Whether a conjunct of `v` is `e.sel` (or `e[i]`).
+    fn selects_from(&self, v: VertexId, e: ExprId) -> bool {
+        self.store.v(v).conjuncts.iter().any(|c| {
+            matches!(c.expr, ConjExpr::Expr(x) if matches!(
+                self.prog.ir(x),
+                Ir::Selector { x, .. } | Ir::Index { x, .. } if *x == e
+            ))
+        })
     }
 
     /// Whether evaluating an inline expression in scope `p`, below an earlier evaluation `t`
@@ -382,6 +397,7 @@ impl Engine {
                     group: g,
                     open: false,
                     via: None,
+                    cyclic: false,
                 },
             });
         } else {
@@ -392,6 +408,7 @@ impl Engine {
                         group: self.groups.nest(c.close.group, g),
                         open: c.close.open,
                         via: c.close.via,
+                        cyclic: c.close.cyclic,
                     },
                     ..c
                 })

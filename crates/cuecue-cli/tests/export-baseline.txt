@@ -72,6 +72,22 @@ cmd/encoding_empty.7 msg
 cmd/encoding_empty.8
 cmd/encoding_empty.9
 cmd/encoding_empty.9 yaml
+cmd/encoding_ini.1
+cmd/encoding_ini.1 yaml
+cmd/encoding_ini.2
+cmd/encoding_ini.2 yaml
+cmd/encoding_ini.3
+cmd/encoding_ini.3 yaml
+cmd/encoding_ini.4
+cmd/encoding_ini.4 yaml
+cmd/encoding_ini.5
+cmd/encoding_ini.5 yaml
+cmd/encoding_ini.6
+cmd/encoding_ini.6 yaml
+cmd/encoding_ini.7
+cmd/encoding_ini.7 yaml
+cmd/encoding_ini.8
+cmd/encoding_ini.8 yaml
 cmd/encoding_jsonl.1
 cmd/encoding_jsonl.1 yaml
 cmd/encoding_jsonl.2
@@ -93,6 +109,11 @@ cmd/encoding_jsonl.9 yaml
 cmd/encoding_toml.1
 cmd/encoding_toml.1 yaml
 cmd/encoding_xml_koala.1
+cmd/encoding_xml_koala.1 msg
+cmd/encoding_xml_koala.2
+cmd/encoding_xml_koala.2 yaml
+cmd/encoding_xml_koala.3
+cmd/encoding_xml_koala.3 yaml
 cmd/eval_concrete.1
 cmd/eval_concrete.1 yaml
 cmd/eval_datapkg.1
