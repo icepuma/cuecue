@@ -519,7 +519,10 @@ impl Compiler<'_> {
         self.frames.push(Frame::default());
         // The aliases are those the enclosing struct declares (Go's single alias entry).
         let k = self.frames.len() - 1;
-        let names = f.alias.into_iter().chain(f.postfix_alias.map(|pa| pa.field));
+        let names = f
+            .alias
+            .into_iter()
+            .chain(f.postfix_alias.map(|pa| pa.field));
         for id in names.collect::<Vec<_>>() {
             let n = self.ast.name(id.name).to_owned();
             if let Some(j) = k
