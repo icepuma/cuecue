@@ -125,18 +125,19 @@ impl Registry {
             return Ok(m.clone());
         }
         let name = mv.to_string();
-        let not_found = |host: Option<String>| Error::NotFound {
+        // Go's `GetModule` names no registry for a missing module.
+        let not_found = || Error::NotFound {
             module: name.clone(),
-            host,
+            host: None,
         };
         let loc = self
             .resolver
             .resolve(mv.base_path(), mv.version())
-            .ok_or_else(|| not_found(None))?;
+            .ok_or_else(not_found)?;
         let m = self
             .client
             .get_manifest(&loc, &name)?
-            .ok_or_else(|| not_found(Some(loc.host.clone())))?;
+            .ok_or_else(not_found)?;
         let bad = |reason: String| Error::Registry {
             module: name.clone(),
             host: loc.host.clone(),

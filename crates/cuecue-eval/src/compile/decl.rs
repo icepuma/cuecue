@@ -244,6 +244,16 @@ impl Compiler<'_> {
             }
             AstDecl::Let { ident, expr, span } => {
                 let name = self.ast.name(ident.name).to_owned();
+                // Go's insertAlias.
+                if name == "_" {
+                    let pos = self.pos(ident.span);
+                    self.errors.push(super::CompileError {
+                        path: self.path.join("."),
+                        msg: "cannot use _ as alias or let clause".into(),
+                        pos,
+                    });
+                    return;
+                }
                 // The expression is compiled later; reserve the id now so references resolve.
                 let id = self.prog.add_let(ExprId(u32::MAX), &name);
                 let pos = self.pos(*span);
@@ -308,6 +318,11 @@ impl Compiler<'_> {
     fn field(&mut self, f: &Field) -> Option<Decl> {
         let pos = self.pos(f.span);
         let arc = arc_type(f.constraint);
+        if let AstLabel::Ident(id) = f.label
+            && self.ast.name(id.name) == "_"
+        {
+            return Some(Decl::Embed(self.err(pos, "cannot use _ as label")));
+        }
         match f.label {
             AstLabel::Ident(_) | AstLabel::String(_) => {
                 if let Some(label) = self.static_label(f.label) {
@@ -325,24 +340,16 @@ impl Compiler<'_> {
                 self.path.push("?".into());
                 let value = self.dynamic_value(f);
                 self.path.pop();
-                Some(Decl::Dynamic {
-                    key,
-                    arc,
-                    value,
-                    pos,
-                })
+                self.prog.label_pos.insert(value, pos);
+                Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Dynamic(e) => {
                 let key = self.dynamic_label(e);
                 self.path.push("?".into());
                 let value = self.dynamic_value(f);
                 self.path.pop();
-                Some(Decl::Dynamic {
-                    key,
-                    arc,
-                    value,
-                    pos,
-                })
+                self.prog.label_pos.insert(value, pos);
+                Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Pattern(e) => {
                 let (filter_expr, alias) = match self.ast[e].kind {
@@ -372,6 +379,7 @@ impl Compiler<'_> {
                 let value = self.field_value(f);
                 self.path.pop();
                 self.pop_frame();
+                self.prog.label_pos.insert(value, pos);
                 Some(Decl::Pattern { filter, value })
             }
             AstLabel::Bad(span) => {
@@ -494,6 +502,8 @@ impl Compiler<'_> {
                     let n = self.ast.name(value.name).to_owned();
                     let vl = self.ident_label(&n);
                     self.bind(&n, Binding::Var(vl));
+                    // Go's forScope: errors below carry `for[]` in their path.
+                    self.path.push("for[]".into());
                     clauses.push(Clause::For {
                         key,
                         value: vl,
@@ -510,6 +520,7 @@ impl Compiler<'_> {
                     let n = self.ast.name(ident.name).to_owned();
                     let l = self.ident_label(&n);
                     self.bind(&n, Binding::Var(l));
+                    self.path.push("let[]".into());
                     clauses.push(Clause::Let { label: l, expr: e });
                 }
                 AstClause::Try { span, .. } => {
@@ -523,6 +534,7 @@ impl Compiler<'_> {
         let body = self.expr(c.value);
         for _ in 0..pushed {
             self.pop_frame();
+            self.path.pop();
         }
         // The fallback body cannot see clause variables. The IR has no fallback yet, so it is
         // compiled only for its errors.

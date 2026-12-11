@@ -117,7 +117,7 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
         schemas: Vec::new(),
         path: Vec::new(),
         errs: Vec::new(),
-        depth: 0,
+        cycle_nodes: Vec::new(),
         externals: BTreeMap::new(),
         expand_next: false,
     };
@@ -239,7 +239,8 @@ struct Ctx<'c, V> {
     schemas: Obj,
     path: Vec<Selector>,
     errs: Vec<String>,
-    depth: usize,
+    /// The values being built, innermost last (Go's `cycleNodes`).
+    cycle_nodes: Vec<V>,
 }
 
 /// What a builder sees of its `core` (Go's `builder.core`): the parent builder a disjunct
@@ -339,8 +340,6 @@ impl<V> Default for B<V> {
     }
 }
 
-const MAX_DEPTH: usize = 100;
-
 impl<V: SchemaValue> Ctx<'_, V> {
     fn make_ref(&self, p: &CuePath) -> String {
         if let Some(f) = &self.cfg.name_func {
@@ -362,11 +361,6 @@ impl<V: SchemaValue> Ctx<'_, V> {
 
     /// Go's `builder.schema`.
     fn schema(&mut self, core: Option<Core<V>>, name: Selector, v: &V) -> Obj {
-        if self.depth > MAX_DEPTH {
-            self.errs.push("value nested too deeply".into());
-            return Vec::new();
-        }
-        self.depth += 1;
         self.path.push(name);
         let s = if core.is_none() && self.structural() {
             // Go's `newCoreBuilder`, `buildCore` and `coreSchema`.
@@ -382,7 +376,6 @@ impl<V: SchemaValue> Ctx<'_, V> {
             self.fill_schema(&mut b, v)
         };
         self.path.pop();
-        self.depth -= 1;
         s
     }
 
@@ -423,6 +416,12 @@ impl<V: SchemaValue> Ctx<'_, V> {
     /// Go's `builder.buildCore`: collects the values at one position of a structural
     /// schema, and the positions below it.
     fn build_core(&mut self, n: &mut CoreNode<V>, v: &V) {
+        self.cycle_nodes.push(v.clone());
+        self.build_core0(n, v);
+        self.cycle_nodes.pop();
+    }
+
+    fn build_core0(&mut self, n: &mut CoreNode<V>, v: &V) {
         if !self.cfg.expand_references && v.reference().is_some_and(|(_, p)| !p.0.is_empty()) {
             return;
         }
@@ -434,6 +433,9 @@ impl<V: SchemaValue> Ctx<'_, V> {
             n.kind = v.incomplete_kind();
             if n.kind == Kind::STRUCT {
                 if let Some(t) = v.any_field() {
+                    if !self.check_cycle(&t) {
+                        return;
+                    }
                     let items = n.items.get_or_insert_with(|| Box::new(CoreNode::new()));
                     self.build_core(items, &t);
                 }
@@ -441,6 +443,9 @@ impl<V: SchemaValue> Ctx<'_, V> {
             } else if n.kind == Kind::LIST
                 && let (_, Some(t)) = v.list()
             {
+                if !self.check_cycle(&t) {
+                    return;
+                }
                 let items = n.items.get_or_insert_with(|| Box::new(CoreNode::new()));
                 self.build_core(items, &t);
             }
@@ -561,6 +566,31 @@ impl<V: SchemaValue> Ctx<'_, V> {
 
     /// Go's `builder.value`: references become `$ref`s, the rest is dispatched on its kind.
     fn value(&mut self, b: &mut B<V>, v: &V) -> bool {
+        self.cycle_nodes.push(v.clone());
+        let r = self.value0(b, v);
+        self.cycle_nodes.pop();
+        r
+    }
+
+    /// Go's `checkCycle`: with expanded references, whether `v` refers to none of the
+    /// values being built.
+    fn check_cycle(&mut self, v: &V) -> bool {
+        if !self.cfg.expand_references {
+            return true;
+        }
+        for d in v.dependencies() {
+            if self.cycle_nodes.iter().any(|n| n.same(&d)) {
+                self.errs.push(format!(
+                    "cycle in reference at {}: cyclic structures not allowed when reference expansion is requested",
+                    v.path()
+                ));
+                return false;
+            }
+        }
+        true
+    }
+
+    fn value0(&mut self, b: &mut B<V>, v: &V) -> bool {
         let mut values = Vec::new();
         let mut is_ref = false;
         let mut disallow_default = false;
@@ -701,7 +731,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
             let subsumed: Vec<J> = disjuncts
                 .iter()
                 .enumerate()
-                .filter(|&(j, w)| i != j && v.subsumes(w))
+                .filter(|&(j, w)| i != j && v.subsumes_inexact(w))
                 .map(|(j, _)| J::Obj(schemas[j].clone()))
                 .collect();
             let t = schemas[i].clone();
@@ -809,7 +839,10 @@ impl<V: SchemaValue> Ctx<'_, V> {
             .core
             .as_ref()
             .is_some_and(|c| c.node.as_ref().is_some_and(|n| n.items.is_some()));
-        if !core_items && let Some(t) = v.any_field() {
+        if !core_items
+            && let Some(t) = v.any_field()
+            && self.check_cycle(&t)
+        {
             let schema = self.schema(None, Selector::Str("*".into()), &t);
             if !schema.is_empty() {
                 set_single(b, "additionalProperties", J::Obj(schema));
@@ -847,7 +880,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
         if rest.is_some() && n > 0 {
             self.set_filter(b, "minItems", J::Num(n.to_string()));
         }
-        if let Some(t) = rest {
+        if let Some(t) = rest.filter(|t| self.check_cycle(t)) {
             let core = b
                 .core
                 .as_ref()

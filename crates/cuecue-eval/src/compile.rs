@@ -356,8 +356,9 @@ impl<'a> Compiler<'a> {
             }
             for (name, pos, id) in f.lets {
                 if !self.used_lets.contains(&id) {
+                    // Go reports it at the struct whose scope is closed (`c.path()`).
                     self.errors.push(CompileError {
-                        path: String::new(),
+                        path: self.path.join("."),
                         msg: format!("unreferenced alias or let clause {name}"),
                         pos,
                     });

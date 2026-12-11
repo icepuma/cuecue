@@ -160,12 +160,13 @@ impl Context {
         data.schema = Some(schema);
         let docs = self.data(&inst, &data)?;
         // With `-d`, the documents are Go's orphaned values, each unified with the schema on
-        // its own (`streamingIterator`).
+        // its own (`streamingIterator`). `cue` unifies the data with the schema
+        // (`v.Unify(schema)`), in that order, which decides the order of conflict operands.
         Ok(if opts.split || !opts.schema.is_empty() {
-            docs.into_iter().map(|d| self.unify(&[schema, d])).collect()
+            docs.into_iter().map(|d| self.unify(&[d, schema])).collect()
         } else {
-            let mut all = vec![schema];
-            all.extend(docs);
+            let mut all = docs;
+            all.push(schema);
             vec![self.unify(&all)]
         })
     }

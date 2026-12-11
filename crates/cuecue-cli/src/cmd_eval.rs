@@ -205,8 +205,10 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         let id = (n > 1).then(|| a.expression[i % n].as_str());
         if !ignore && let Err(e) = l.ctx.validate(v, EvalArgs::on(a.concrete)) {
+            // Go heads the error with the expression, or else the instance's ID when there
+            // are several instances.
             let mut msg = String::new();
-            if let Some(id) = id {
+            if let Some(id) = id.or(Some(l.ids[i].as_str()).filter(|s| !s.is_empty())) {
                 let _ = writeln!(msg, "// {id}");
             }
             let _ = writeln!(msg, "{}", Fail::from(e).msg);
@@ -424,10 +426,12 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
         values: Vec::new(),
         heads: Vec::new(),
         places: Vec::new(),
+        ids: Vec::new(),
     };
     l.values = l.ctx.expressions(v, &a.expression)?;
     l.heads = vec![SCHEMA.to_owned(); l.values.len()];
     l.places = vec![Vec::new(); l.values.len()];
+    l.ids = vec![String::new(); l.values.len()];
     Ok(l)
 }
 

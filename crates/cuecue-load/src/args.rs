@@ -309,6 +309,10 @@ impl Loader<'_> {
                 scope = qualifier(q)?;
                 continue;
             }
+            if a.is_empty() {
+                // Go's `filetypes.ParseArgs`.
+                return Err(LoadError::new("empty file name"));
+            }
             let form = scope.form;
             // `jsonschema:` and `openapi:` read JSON unless the file says otherwise
             // (`encoding: *"json" | _`).
