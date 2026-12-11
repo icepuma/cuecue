@@ -236,9 +236,7 @@ impl Exporter<'_> {
                 match at {
                     ArcType::Member => {}
                     ArcType::Required => {
-                        let pos = self.eng.conjunct_positions(a);
-                        let b =
-                            Bottom::incomplete("field is required but not present").at_all(&pos);
+                        let b = self.eng.required_not_present(a);
                         self.err(&p, b.arc());
                         continue;
                     }

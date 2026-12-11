@@ -90,6 +90,15 @@ impl Engine {
                     self.leave_disjunct(v);
                     let created = dv;
                     let dv = self.store.deref(dv);
+                    // A disjunct whose own disjunctions came down to one of its disjuncts
+                    // carries their choices on: like Go's cloned node, later steps keep them
+                    // made.
+                    let choices = match self.store.v(dv).extra.as_ref() {
+                        Some(e) if self.store.v(dv).is_disjunct && self.below(dv, created) => {
+                            e.choices.clone()
+                        }
+                        _ => choices,
+                    };
                     let err = if last {
                         self.hard_error(dv)
                     } else {
@@ -191,7 +200,7 @@ impl Engine {
                         let vx = self.store.vm(v);
                         vx.forward = Some(x);
                     }
-                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE),
+                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE, 0),
                     None => {}
                 }
             }
@@ -226,6 +235,18 @@ impl Engine {
         ex.left_mode = left;
         ex.attempt_only = attempt_only;
         dv
+    }
+
+    /// Whether `x` lies strictly below `v`.
+    fn below(&self, x: VertexId, v: VertexId) -> bool {
+        let mut cur = self.store.v(x).parent;
+        while let Some(c) = cur {
+            if c == v {
+                return true;
+            }
+            cur = self.store.v(c).parent;
+        }
+        false
     }
 
     /// Whether the nearest disjunct at or above `v` is only attempted (Go's `outerRunMode`).

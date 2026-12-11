@@ -34,6 +34,32 @@ impl GroupId {
     }
 }
 
+/// Where a conjunct came from (Go's `defID` with the `outerID` and `FromEmbed` it is
+/// scheduled with): an entry of `Engine::defs`, whose chain of parents gives the positions of
+/// the references, embeddings and struct scopes that led to it, for messages
+/// (`posInfo.AncestorPositions`). Provenance only: it never tells conjuncts apart, so equality
+/// and hashing ignore it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DefId {
+    pub id: u32,
+    /// Inside a struct scope of the node (Go's `outerID != 0`).
+    pub outer: bool,
+    /// An embedding of a struct literal (Go's `FromEmbed`).
+    pub from_embed: bool,
+}
+
+impl PartialEq for DefId {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DefId {}
+
+impl std::hash::Hash for DefId {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 /// The closedness context a conjunct is evaluated in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) struct CloseCtx {
@@ -50,6 +76,8 @@ pub(crate) struct CloseCtx {
     /// Reached through a disjunction term (Go's `IsOptional` cycle type), inherited by child
     /// fields.
     pub optional: bool,
+    /// Where the conjunct came from, for messages.
+    pub def: DefId,
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
@@ -62,6 +90,9 @@ pub(crate) struct StructRec {
     pub comp: u32,
     /// How many more times it was unified in.
     pub repeats: u32,
+    /// Added through a definition (Go's `StructInfo.fromDef`).
+    // ponytail: any closedness group counts, close() included; Go marks definitions only.
+    pub from_def: bool,
 }
 
 /// What a conjunct holds.
@@ -197,6 +228,14 @@ pub(crate) struct Extra {
     pub literal: Option<ExprId>,
     /// `...T` element constraints with the index they start at.
     pub list_rest_start: Vec<u32>,
+    /// Where the positions of the scalar start in `Vertex::pos`: those before are of the
+    /// types noted earlier, which are no part of the scalar (Go's `n.scalar`).
+    pub scalar_from: u32,
+    /// For the vertex of a `let`: its label in error paths (Go's let arc label).
+    pub let_label: Option<Label>,
+    /// Go's `AddChildError` (a `ChildError` `BaseValue`): the first fatal error of a field
+    /// that `faultsParent`, with the vertex it arose in. Set when the vertex is finalized.
+    pub child_err: Option<(VertexId, Arc<Bottom>)>,
 }
 
 /// Identifies a disjunction within a vertex's conjuncts, so disjunct vertices can pick one of
@@ -244,6 +283,10 @@ pub(crate) struct Vertex {
     pub kind_pos: Pos,
     /// Positions of the conjuncts that determined the value, for messages.
     pub pos: Vec<Pos>,
+    /// Where the conjuncts that last set the kind and the scalar came from (Go's `kindID`,
+    /// `scalarID`), for messages.
+    pub kind_def: u32,
+    pub scalar_def: u32,
     pub extra: Option<Box<Extra>>,
 }
 
@@ -269,6 +312,8 @@ impl Vertex {
             kind_expr: KindExpr::None,
             kind_pos: Pos::NONE,
             pos: Vec::new(),
+            kind_def: 0,
+            scalar_def: 0,
             extra: None,
         }
     }
