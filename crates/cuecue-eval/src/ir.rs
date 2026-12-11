@@ -341,6 +341,8 @@ pub(crate) struct Program {
     /// Files evaluated with `explicitopen` (language v0.18 or `@experiment(explicitopen)`),
     /// where `__closeAll` and `__reclose` may be used.
     pub(crate) explicit_open: Vec<u32>,
+    /// Closed list literals (`#[...]`, `@experiment(openlists)`): they limit the length.
+    pub(crate) closed_lists: crate::hash::FxSet<ExprId>,
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,

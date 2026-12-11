@@ -1390,6 +1390,7 @@ cue/lists/020_list_compilefail msg
 cue/lists/021_list_equality
 cue/lists/021_list_equality msg
 cue/lists/bottomellipsis
+cue/lists/bottomellipsis msg
 cue/lists/closelist
 cue/lists/closeslice
 cue/lists/closeslice msg
