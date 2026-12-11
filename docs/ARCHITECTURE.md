@@ -118,3 +118,23 @@ of it. Design rules:
   `crates/<crate>/tests/`, and the differential corpus in `cuecue-conformance`.
 - **Dependencies** are declared once in `[workspace.dependencies]`, and crates use `{ workspace = true }`.
   Optional integrations (serde, yaml, rayon) sit behind features.
+
+## CI (`.github/workflows/`)
+
+- **`ci.yml` runs on every PR.** Jobs run in parallel:
+  - `fmt` needs no build.
+  - `clippy` also builds the docs, both with warnings denied.
+  - `test` uses nextest; the conformance ratchet runs here as a normal test.
+
+  A single `ci-ok` job is the required check.
+- **Speed:**
+  - Runs are cancelled when the same PR gets a new push.
+  - Builds use `rust-cache` with one shared key per OS; only `main` writes the cache, and PRs read it.
+  - Incremental builds and debuginfo are off, nextest runs test binaries in parallel, and `--locked` is used everywhere.
+  - macOS only runs on `main`.
+- **Slow jobs are path-filtered or scheduled:**
+  - `anneal.yml` runs only when `crates/cuecue-kernels/**` changes.
+  - Planned: a nightly fuzz smoke job and a weekly re-check of oracle expectations against `cue` v0.18.
+- **Planned perf gate:** instruction counts via `gungraun` (formerly iai-callgrind) on Linux, not wall time,
+  because wall time is too noisy on shared runners. It will fail when a benchmark regresses by more than 5% against `main`.
+  Wall-clock comparisons with `cue` run nightly and are reported, not gated.

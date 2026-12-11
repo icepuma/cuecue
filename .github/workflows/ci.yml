@@ -1,0 +1,74 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+# A new push to the same PR cancels the old run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"     # incremental artefacts only bloat the cache in CI
+  CARGO_PROFILE_DEV_DEBUG: "0"  # no debuginfo: smaller cache, faster links
+  RUST_BACKTRACE: short
+
+jobs:
+  # Fast feedback: formatting needs no build and no cache.
+  fmt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo fmt --all --check
+
+  # clippy and tests share one cache key per OS, so the build is reused between runs.
+  clippy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo doc --workspace --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # PRs run Linux only; main also covers macOS (cuenv's main dev platform).
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04","macos-15"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # nextest runs test binaries in parallel processes; the conformance ratchet is one of them.
+      - run: cargo nextest run --workspace --all-features --locked --profile ci
+      - run: cargo test --workspace --doc --all-features --locked
+
+  # Required-check anchor: branch protection points at this one job only.
+  ci-ok:
+    if: always()
+    needs: [fmt, clippy, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: '[ "${{ contains(needs.*.result, ''failure'') || contains(needs.*.result, ''cancelled'') }}" = false ]'
