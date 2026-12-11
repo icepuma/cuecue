@@ -242,7 +242,7 @@ impl<'d, 'a> Doc<'d, 'a> {
     /// Go's `Value.Pos`: the label of a struct member (just past the opening quote of a JSON
     /// key that becomes an identifier), the value itself otherwise. The YAML root has only a
     /// file position.
-    fn offset(&self, v: V) -> Option<u32> {
+    pub(crate) fn offset(&self, v: V) -> Option<u32> {
         match self.parents.get(&v) {
             Some(Parent { key: Some(k), .. }) => {
                 let start = self.r(*k).span().start;

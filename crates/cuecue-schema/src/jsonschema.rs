@@ -291,10 +291,24 @@ pub fn extract(
     format: Format,
     cfg: &Config,
 ) -> Result<String, Error> {
+    extract_with_map(data, name, src, format, cfg).map(|(s, _)| s)
+}
+
+/// Like [`extract`], plus a map from the generated CUE back to the schema: pairs of an
+/// offset in the CUE text (where a constraint starts) and the offset in `src` of the keyword
+/// value it was decoded from, ordered by CUE offset. An error at a CUE offset belongs to
+/// the last pair at or before it.
+pub fn extract_with_map(
+    data: &Data<'_>,
+    name: &str,
+    src: &str,
+    format: Format,
+    cfg: &Config,
+) -> Result<(String, Vec<(u32, u32)>), Error> {
     let root = data.root().ok_or_else(|| Error::msg("empty input"))?.id();
     let doc = Doc::new(data, root, name, src, format);
     let (mut out, file) = extract_tree(&doc, doc.root(), cfg, |_, _| Vec::new())?;
-    Ok(out.print(file))
+    Ok(out.print_with_map(file))
 }
 
 /// Like [`extract`], decoding `src` as JSON or, for `.yaml`/`.yml` names, YAML.
@@ -304,4 +318,17 @@ pub fn extract_str(name: &str, src: &str, cfg: &Config) -> Result<String, Error>
         .decode(src, FileId(0))
         .map_err(|e| Error::msg(e.to_string()))?;
     extract(&data, name, src, format, cfg)
+}
+
+/// Like [`extract_with_map`], decoding `src` as [`extract_str`] does.
+pub fn extract_str_with_map(
+    name: &str,
+    src: &str,
+    cfg: &Config,
+) -> Result<(String, Vec<(u32, u32)>), Error> {
+    let format = Format::from_name(name);
+    let data = format
+        .decode(src, FileId(0))
+        .map_err(|e| Error::msg(e.to_string()))?;
+    extract_with_map(&data, name, src, format, cfg)
 }

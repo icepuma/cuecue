@@ -21,6 +21,8 @@ pub(crate) struct Out {
     /// Identifiers that refer to an imported package, with its import path (Go's
     /// `ast.Ident.Node` pointing at an `ast.ImportSpec`).
     imports: HashMap<NodeId, String>,
+    /// Nodes decoded from an input value, with the value's offset in the input.
+    marks: Vec<(NodeId, u32)>,
 }
 
 /// Go's `token.Pos` set by `ast.SetPos` from a value in another file: a valid position with
@@ -32,6 +34,7 @@ impl Default for Out {
         Out {
             t: Tree::new(""),
             imports: HashMap::new(),
+            marks: Vec::new(),
         }
     }
 }
@@ -527,6 +530,205 @@ impl Out {
     }
 
     /// Prints `root` like `cue fmt`.
+    /// Records that `n` was decoded from the input value at offset `input`.
+    pub(crate) fn mark(&mut self, n: NodeId, input: u32) {
+        self.marks.push((n, input));
+    }
+
+    /// Like [`Out::print`], plus where the marked nodes are: pairs of an offset in the output
+    /// (the node's first token) and the offset in the input it was decoded from, ordered by
+    /// output offset. Empty if the tokens of the output cannot be matched with the tree.
+    pub(crate) fn print_with_map(&mut self, root: NodeId) -> (String, Vec<(u32, u32)>) {
+        let text = self.print(root);
+        // The printer keeps the tree's leaves (identifiers, literals, attributes) in order,
+        // one token each: match them with the tokens of the output.
+        let mut leaves = Vec::new();
+        self.leaves(root, &mut leaves);
+        let (tokens, _) = cuecue_syntax::lexer::tokenize(&text, cuecue_syntax::FileId(0));
+        let tokens: Vec<_> = tokens
+            .into_iter()
+            .filter(|t| {
+                t.kind != cuecue_syntax::lexer::TokenKind::Comment && !t.is_inserted_comma()
+            })
+            .collect();
+        // Indexes in `tokens` of the leaf tokens.
+        let starts: Vec<usize> = (0..tokens.len())
+            .filter(|&i| {
+                use cuecue_syntax::lexer::TokenKind as K;
+                let t = tokens[i];
+                matches!(
+                    t.kind,
+                    K::Ident
+                        | K::Int
+                        | K::Float
+                        | K::String
+                        | K::Bottom
+                        | K::Attribute
+                        | K::True
+                        | K::False
+                        | K::Null
+                )
+            })
+            .collect();
+        if starts.len() != leaves.len() {
+            return (text, Vec::new());
+        }
+        // Per marked node: its first leaf, and the tokens printed before that leaf (`>=` of
+        // `>=5`, `[` of a list).
+        let mut first: HashMap<NodeId, (usize, u32)> = HashMap::new();
+        for &(n, input) in &self.marks {
+            let mut l = Vec::new();
+            self.leaves(n, &mut l);
+            if let Some(&f) = l.first() {
+                first
+                    .entry(f)
+                    .or_insert((self.tokens_before_leaf(n), input));
+            }
+        }
+        let mut map: Vec<(u32, u32)> = leaves
+            .iter()
+            .zip(&starts)
+            .filter_map(|(l, &i)| {
+                let &(k, input) = first.get(l)?;
+                Some((tokens[i.saturating_sub(k)].span.start, input))
+            })
+            .collect();
+        map.sort_unstable();
+        (text, map)
+    }
+
+    /// How many tokens of `n` precede its first leaf: unary operators and opening brackets.
+    fn tokens_before_leaf(&self, mut n: NodeId) -> usize {
+        let mut k = 0;
+        loop {
+            match self.t.node(n) {
+                Node::Unary { x, .. } | Node::Paren { x, .. } => {
+                    k += 1;
+                    n = *x;
+                }
+                Node::List { elts, .. } if !elts.is_empty() => {
+                    k += 1;
+                    n = elts[0];
+                }
+                Node::Binary { x, .. } | Node::Call { fun: x, .. } | Node::Selector { x, .. } => {
+                    n = *x;
+                }
+                _ => return k,
+            }
+        }
+    }
+
+    /// The leaf nodes under `n` in source order; `package` and `import` keywords count as
+    /// leaves of their declarations (they lex as identifiers).
+    fn leaves(&self, n: NodeId, out: &mut Vec<NodeId>) {
+        let go = |x: &Option<NodeId>, out: &mut Vec<NodeId>| {
+            if let Some(x) = x {
+                self.leaves(*x, out);
+            }
+        };
+        match self.t.node(n) {
+            Node::Ident { .. }
+            | Node::BasicLit { .. }
+            | Node::Bottom { .. }
+            | Node::Attribute { .. }
+            | Node::Interpolation { .. } => out.push(n),
+            Node::BadExpr { .. } | Node::BadDecl { .. } | Node::CommentGroup { .. } => {}
+            Node::Field(f) | Node::FuncParam(f) => {
+                go(&f.alias, out);
+                go(&f.label, out);
+                go(&f.value, out);
+                go(&f.default, out);
+                for &a in &f.attrs {
+                    self.leaves(a, out);
+                }
+            }
+            Node::Struct { elts, .. } | Node::List { elts, .. } => {
+                for &e in elts {
+                    self.leaves(e, out);
+                }
+            }
+            Node::File { decls: xs } | Node::ImportDecl { specs: xs, .. } => {
+                if matches!(self.t.node(n), Node::ImportDecl { .. }) {
+                    out.push(n);
+                }
+                for &e in xs {
+                    self.leaves(e, out);
+                }
+            }
+            Node::Package { name, .. } => {
+                out.push(n);
+                self.leaves(*name, out);
+            }
+            Node::Func {
+                params, ret, body, ..
+            } => {
+                for &p in params {
+                    self.leaves(p, out);
+                }
+                go(ret, out);
+                go(body, out);
+            }
+            Node::Ellipsis { ty, .. } => go(ty, out),
+            Node::For {
+                key, value, source, ..
+            } => {
+                go(key, out);
+                self.leaves(*value, out);
+                self.leaves(*source, out);
+            }
+            Node::If { cond: x, .. }
+            | Node::Fallback { body: x, .. }
+            | Node::Paren { x, .. }
+            | Node::Unary { x, .. }
+            | Node::Postfix { x, .. }
+            | Node::Embed { expr: x } => self.leaves(*x, out),
+            Node::Let { ident, expr, .. } | Node::Alias { ident, expr } => {
+                self.leaves(*ident, out);
+                self.leaves(*expr, out);
+            }
+            Node::Try { ident, expr, .. } => {
+                go(ident, out);
+                go(expr, out);
+            }
+            Node::Selector { x, sel: y }
+            | Node::Index { x, index: y, .. }
+            | Node::Binary { x, y, .. } => {
+                self.leaves(*x, out);
+                self.leaves(*y, out);
+            }
+            Node::Slice { x, low, high, .. } => {
+                self.leaves(*x, out);
+                go(low, out);
+                go(high, out);
+            }
+            Node::Call { fun, args, .. } => {
+                self.leaves(*fun, out);
+                for &a in args {
+                    self.leaves(a, out);
+                }
+            }
+            Node::PostfixAlias { label, field, .. } => {
+                go(label, out);
+                self.leaves(*field, out);
+            }
+            Node::ImportSpec { name, path } => {
+                go(name, out);
+                self.leaves(*path, out);
+            }
+            Node::Comprehension {
+                clauses,
+                value,
+                fallback,
+            } => {
+                for &c in clauses {
+                    self.leaves(c, out);
+                }
+                self.leaves(*value, out);
+                go(fallback, out);
+            }
+        }
+    }
+
     pub(crate) fn print(&mut self, root: NodeId) -> String {
         let opts = FormatOptions {
             simplify: true,

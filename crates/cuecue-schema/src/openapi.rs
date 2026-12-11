@@ -36,6 +36,18 @@ pub fn extract(
     format: Format,
     cfg: &Config,
 ) -> Result<String, Error> {
+    extract_with_map(data, name, src, format, cfg).map(|(s, _)| s)
+}
+
+/// Like [`extract`], plus a map from the CUE text back to `src` (see
+/// [`crate::jsonschema::extract_with_map`]).
+pub fn extract_with_map(
+    data: &Data<'_>,
+    name: &str,
+    src: &str,
+    format: Format,
+    cfg: &Config,
+) -> Result<(String, Vec<(u32, u32)>), Error> {
     let root = data.root().ok_or_else(|| Error::msg("empty input"))?.id();
     let doc = Doc::new(data, root, name, src, format);
     let r = doc.root();
@@ -134,7 +146,7 @@ pub fn extract(
     }
     out.extend_from_slice(body);
     let new = o.push(Node::File { decls: out });
-    Ok(o.print(new))
+    Ok(o.print_with_map(new))
 }
 
 /// Like [`extract`], decoding `src` as JSON or, for `.yaml`/`.yml` names, YAML.

@@ -69,6 +69,9 @@ pub(crate) struct Decoder<'d, 'a, 'c> {
     pub(crate) builder: Builder,
     pub(crate) need_another_pass: bool,
     pub(crate) frames: Vec<Frame>,
+    /// The input offset of the keyword value being decoded (Go's `n` in
+    /// `constraintInfo.add(n, x)`).
+    pub(crate) cur_pos: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -245,6 +248,7 @@ pub(crate) fn extract_tree(
         builder: Builder::default(),
         need_another_pass: false,
         frames: Vec::new(),
+        cur_pos: None,
     };
     let file = d.decode(v);
     if !d.errs.is_empty() {
@@ -572,7 +576,9 @@ impl Decoder<'_, '_, '_> {
                     self.warn_unrecognized_keyword(s, key, value, msg);
                     continue;
                 }
+                let saved = self.cur_pos.replace(self.doc.offset(value).unwrap_or(0));
                 (c.f)(self, key, value, s);
+                self.cur_pos = saved;
             }
             if s.version() == Version::KubernetesCrd && self.frames[s.frame].is_root {
                 let c = constraints::lookup("x-kubernetes-embedded-resource");
@@ -747,6 +753,9 @@ impl Decoder<'_, '_, '_> {
     /// Adds `x` to `c` with the position of `n` (Go's `constraintInfo.add`).
     pub(crate) fn add_to(&mut self, c: &mut ConstraintInfo, x: NodeId) {
         if !self.o.is_top(x) {
+            if let Some(p) = self.cur_pos {
+                self.o.mark(x, p);
+            }
             self.o.set_pos(x);
             self.o.clear_rel(x);
             c.constraints.push(x);
