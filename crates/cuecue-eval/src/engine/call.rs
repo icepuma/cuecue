@@ -5,13 +5,14 @@ use std::sync::Arc;
 use crate::builtin::{Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ExprId;
+use crate::ir::{ExprId, Pos};
 use crate::kind::Kind;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{Validator, Value};
 
 impl Engine {
-    pub(crate) fn call(&mut self, func: ExprId, args: &[ExprId], env: EnvId) -> Value {
+    /// Evaluates the call `func(args)` at `src`.
+    pub(crate) fn call(&mut self, func: ExprId, args: &[ExprId], env: EnvId, src: Pos) -> Value {
         let fv = self.eval_expr(func, env);
         let f = match self.concrete(&fv) {
             Value::Func(f) => f,
@@ -33,7 +34,7 @@ impl Engine {
             }
         };
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
-        self.call_func(f, vals)
+        self.call_func_as(f, vals, false, src)
     }
 
     /// The function of a vertex holding just a one-parameter validator (a package member).
@@ -46,12 +47,14 @@ impl Engine {
         }
     }
 
-    /// Calls builtin `f` (or makes a validator of it when one argument is missing).
-    pub(crate) fn call_func(&mut self, f: FuncId, vals: Vec<Value>) -> Value {
-        self.call_func_as(f, vals, false)
-    }
-
-    fn call_func_as(&mut self, f: FuncId, mut vals: Vec<Value>, validating: bool) -> Value {
+    /// Calls builtin `f` at `src` (or makes a validator of it when one argument is missing).
+    fn call_func_as(
+        &mut self,
+        f: FuncId,
+        mut vals: Vec<Value>,
+        validating: bool,
+        src: Pos,
+    ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
         };
@@ -111,7 +114,7 @@ impl Engine {
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
             Err(e) => {
-                let mut b = Engine::call_error(&func, e);
+                let mut b = Engine::call_error(&func, e, src, validating);
                 if func.name == "error" {
                     b.code = ErrCode::User;
                 }
@@ -196,7 +199,7 @@ impl Engine {
             Some(f) if f.raw => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, true) {
+        match self.call_func_as(vd.func, args, true, Pos::NONE) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",

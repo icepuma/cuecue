@@ -89,7 +89,7 @@ impl Engine {
             }
             Ir::Call { func, args } => {
                 let (func, args) = (*func, args.clone());
-                self.call(func, &args, env)
+                self.call(func, &args, env, pos)
             }
             Ir::Slice { x, lo, hi } => {
                 let (x, lo, hi) = (*x, *lo, *hi);

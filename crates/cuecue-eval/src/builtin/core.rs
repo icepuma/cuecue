@@ -106,9 +106,9 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
         c.as_list(&v)?.len()
     } else if k == Kind::STRUCT {
         c.as_fields(&v)?.len()
-    } else if k == Kind::STRING {
+    } else if k == Kind::STRING && c.is_concrete(&v) {
         c.as_string(&v)?.len()
-    } else if k == Kind::BYTES {
+    } else if k == Kind::BYTES && c.is_concrete(&v) {
         c.as_bytes(&v)?.len()
     } else if k.overlaps(Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING) {
         let s = c.eng.fmt_value(&v.0);
@@ -140,8 +140,7 @@ fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
     let l = c.list(0)?;
     if l.is_empty() {
         // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
-        let e = CallError::incomplete("empty list in call to or");
-        return Err(CallError { raw: true, ..e });
+        return Err(CallError::incomplete("empty list in call to or"));
     }
     Ok(c.disjunction(l))
 }
@@ -154,7 +153,7 @@ fn int_op(
     let b = c.num(1)?;
     f(&a, &b)
         .map(Val::num)
-        .map_err(|e| CallError::raw(e.to_string()))
+        .map_err(|e| CallError::new(e.to_string()))
 }
 
 fn div(c: &mut Call<'_>) -> Result<Val, CallError> {

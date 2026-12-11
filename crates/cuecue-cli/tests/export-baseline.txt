@@ -669,6 +669,7 @@ cue/builtins/issue4208 msg
 cue/builtins/issue490
 cue/builtins/issue490 msg
 cue/builtins/issue_3567
+cue/builtins/issue_3567 msg
 cue/builtins/list/issue332
 cue/builtins/list/issue332 yaml
 cue/builtins/list/sort
@@ -729,6 +730,7 @@ cue/comprehensions/issue287 yaml
 cue/comprehensions/issue293
 cue/comprehensions/issue293 msg
 cue/comprehensions/issue3007
+cue/comprehensions/issue3007 msg
 cue/comprehensions/issue3762
 cue/comprehensions/issue3762 yaml
 cue/comprehensions/issue3763
@@ -1029,6 +1031,7 @@ cue/eval/disjunctions
 cue/eval/dynamic_field
 cue/eval/embed
 cue/eval/errunifiy
+cue/eval/errunifiy msg
 cue/eval/expressions
 cue/eval/expressions yaml
 cue/eval/fields
@@ -1104,6 +1107,8 @@ cue/eval/resolve_env
 cue/eval/selectors
 cue/eval/sharing
 cue/eval/shortcircuit
+cue/eval/shortcircuit_noexp
+cue/eval/shortcircuit_noexp msg
 cue/eval/structs
 cue/eval/structs yaml
 cue/eval/unify
@@ -1409,6 +1414,7 @@ pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
 pkg/encoding/yaml/gen
 pkg/encoding/yaml/issue2718
+pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate
 pkg/list/gen
 pkg/list/issue2569

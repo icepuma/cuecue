@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ArcType;
+use crate::ir::{ArcType, Pos};
 use crate::kind::Kind;
 use crate::num::Num;
 use crate::store::{ConjExpr, Conjunct, VertexId};
@@ -357,6 +357,8 @@ pub struct CallError {
     /// Further errors reported with this one (each failed disjunct, every error found by
     /// [`Call::check_final`]); prefixed like it.
     pub children: Vec<CallError>,
+    /// Source positions of the error (of an error value read from an argument).
+    pub pos: Vec<Pos>,
 }
 
 impl CallError {
@@ -366,6 +368,7 @@ impl CallError {
             incomplete: false,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -375,6 +378,7 @@ impl CallError {
             incomplete: true,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -385,15 +389,19 @@ impl CallError {
             incomplete: false,
             raw: true,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
-    /// An error value as a builtin error, verbatim, with the errors folded into it.
+    /// An error value as a builtin error, with its positions and the errors folded into it.
+    /// Like any error of a builtin, it is reported in a call as `error in call to F: ...`
+    /// (Go wraps every error a builtin returns).
     pub(crate) fn from_bottom(b: &Bottom) -> CallError {
         CallError {
             msg: b.msg.clone(),
             incomplete: b.is_incomplete(),
-            raw: true,
+            raw: false,
+            pos: b.pos.clone(),
             children: b
                 .children
                 .iter()
@@ -818,23 +826,34 @@ impl Call<'_> {
 }
 
 impl Engine {
-    /// Turns a builtin error into a bottom value.
-    pub(crate) fn call_error(f: &Func, e: CallError) -> Bottom {
+    /// Turns a builtin error into a bottom value. Like Go's `finishCall`, an error of a call
+    /// at `src` is wrapped as `error in call to F: ...`, reported at the call first and then
+    /// at the error's own positions; a validator's error is not (the validator explains it),
+    /// nor is a raw one.
+    pub(crate) fn call_error(f: &Func, e: CallError, src: Pos, validating: bool) -> Bottom {
         let code = if e.incomplete {
             ErrCode::Incomplete
         } else {
             ErrCode::Eval
         };
-        let msg = if e.raw {
-            e.msg
-        } else {
+        let wrap = !e.raw && !validating;
+        let msg = if wrap {
             format!("error in call to {}: {}", f.name, e.msg)
+        } else {
+            e.msg
         };
         let mut b = Bottom::new(code, msg);
+        if wrap && !src.is_none() {
+            b = b.at(src).primary();
+        }
+        b = b.at_all(&e.pos);
         b.children = e
             .children
             .into_iter()
-            .map(|c| Arc::new(Engine::call_error(f, CallError { raw: e.raw, ..c })))
+            .map(|c| {
+                let c = CallError { raw: e.raw, ..c };
+                Arc::new(Engine::call_error(f, c, src, validating))
+            })
             .collect();
         b
     }
