@@ -36,7 +36,7 @@ pub(crate) enum Pending {
 }
 
 /// Per-expansion state.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct NodeCtx {
     pub(crate) v: VertexId,
     /// Work that could not complete, with its error and whether it failed for good (it
@@ -93,6 +93,34 @@ pub(crate) struct NodeCtx {
 }
 
 impl NodeCtx {
+    pub(crate) fn new(v: VertexId) -> NodeCtx {
+        NodeCtx {
+            v,
+            pending: Vec::new(),
+            comps: Vec::new(),
+            disjunctions: Vec::new(),
+            seen: Vec::new(),
+            aliases: Vec::new(),
+            legacy: Vec::new(),
+            comp: 0,
+            progress: 0,
+            origin: None,
+            occurrences: Vec::new(),
+            cyclic: false,
+            noncyclic: false,
+            share: None,
+            shared: Vec::new(),
+            no_share: false,
+            queue: std::collections::VecDeque::new(),
+            terms: std::collections::VecDeque::new(),
+            embeds: Vec::new(),
+            has_top: false,
+            ancestor_cycle: false,
+            has_non_cycle: false,
+            cyclic_conjuncts: Vec::new(),
+        }
+    }
+
     /// Go's `updateCyclicStatus` / `overrideCyclicConjuncts`: a conjunct not reached through
     /// a cycle that gives the vertex a value lets the parked references to ancestors in: they
     /// are scheduled, so [`Engine::settle`] adds them.
@@ -107,6 +135,9 @@ impl NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        // Each evaluation runs its tasks in its own mode: what a lookup ran ahead
+        // (`attemptOnly`) ends at the vertices it looked in.
+        let attempt = std::mem::replace(&mut self.attempt_only, false);
         // Go's `CycleInfo.Refs` travel with conjuncts: a field evaluated on demand starts with
         // its own, only inline values continue the chain of the conjunct that made them.
         let fresh = !self.inline_between(VertexId(0), v) && !self.store.v(v).is_disjunct;
@@ -119,6 +150,7 @@ impl Engine {
         if fresh {
             self.copying = outer;
         }
+        self.attempt_only = attempt;
     }
 
     fn expand_inner(&mut self, v: VertexId) {
@@ -150,31 +182,7 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Expanding;
-        let mut ctx = NodeCtx {
-            v,
-            pending: Vec::new(),
-            comps: Vec::new(),
-            disjunctions: Vec::new(),
-            seen: Vec::new(),
-            aliases: Vec::new(),
-            legacy: Vec::new(),
-            comp: 0,
-            progress: 0,
-            origin: None,
-            occurrences: Vec::new(),
-            cyclic: false,
-            noncyclic: false,
-            share: None,
-            shared: Vec::new(),
-            no_share: false,
-            queue: std::collections::VecDeque::new(),
-            terms: std::collections::VecDeque::new(),
-            embeds: Vec::new(),
-            has_top: false,
-            ancestor_cycle: false,
-            has_non_cycle: false,
-            cyclic_conjuncts: Vec::new(),
-        };
+        let mut ctx = NodeCtx::new(v);
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
             self.add_conjunct(&mut ctx, c);
@@ -544,7 +552,7 @@ impl Engine {
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let pos = self.prog.pos(e);
         let waits = self.waits.get();
-        let val = self.eval_expr(e, env);
+        let val = self.parked(ctx, |s| s.eval_expr(e, env));
         if let Value::Bottom(b) = &val
             && b.is_incomplete()
         {
