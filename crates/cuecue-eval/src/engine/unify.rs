@@ -73,14 +73,18 @@ pub(crate) struct NodeCtx {
     /// (Go evaluates the disjuncts after the rest of the node).
     /// With each, the disjunction it came from.
     terms: std::collections::VecDeque<(ExprId, EnvId, CloseCtx, ExprId)>,
+    /// Own fields (or fields below them) embedded here (`t: {c, c: c: g: 1}`) with how many of their conjuncts were
+    /// unified; what the embedding adds to them is embedded too (`reembed`).
+    pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
 }
-
-/// How deeply unifying one vertex's conjuncts may nest others' (see `Engine::copying`).
-const MAX_COPY_DEPTH: usize = 256;
 
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        crate::engine::grow_stack(|| self.expand_inner(v));
+    }
+
+    fn expand_inner(&mut self, v: VertexId) {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         // A vertex that failed only because a vertex it refers to was still being evaluated
@@ -128,6 +132,7 @@ impl Engine {
             no_share: false,
             queue: std::collections::VecDeque::new(),
             terms: std::collections::VecDeque::new(),
+            embeds: Vec::new(),
         };
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
@@ -135,13 +140,13 @@ impl Engine {
         }
         self.drain(&mut ctx);
         self.settle(&mut ctx);
+        self.reembed(&mut ctx);
         if self.finish_sharing(&mut ctx) {
             self.leave();
             return;
         }
         if ctx.cyclic && !ctx.noncyclic {
-            let pos = self.conjunct_positions(v);
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
         for (sid, from, env) in std::mem::take(&mut ctx.legacy) {
@@ -195,7 +200,8 @@ impl Engine {
 
     /// Retries pending work and runs comprehensions until nothing changes.
     pub(crate) fn settle(&mut self, ctx: &mut NodeCtx) {
-        for _ in 0..10_000 {
+        // A fixpoint: each round either makes progress or ends the loop.
+        loop {
             let before = ctx.progress;
             let pending = std::mem::take(&mut ctx.pending);
             for (p, _) in pending {
@@ -317,6 +323,9 @@ impl Engine {
                     }
                     return;
                 }
+                if self.deferred(ctx.v, key) {
+                    return;
+                }
                 let terms = elems
                     .iter()
                     .map(|&(x, m)| {
@@ -432,6 +441,15 @@ impl Engine {
         DisjKey::Expr(e, n)
     }
 
+    /// Whether the disjunction `key` is left to a later step of `v`'s cross product.
+    fn deferred(&self, v: VertexId, key: DisjKey) -> bool {
+        self.store
+            .v(v)
+            .extra
+            .as_ref()
+            .is_some_and(|e| e.deferred.contains(&key))
+    }
+
     /// The disjunct chosen for `key` in `v` or one of its disjunct ancestors.
     fn choice(&self, v: VertexId, key: DisjKey) -> Option<usize> {
         let x = self.store.v(v);
@@ -501,7 +519,7 @@ impl Engine {
     /// definition. Go keeps it only where `w` is part of a definition, directly or through
     /// structure sharing (`a: #A` makes `a.b` the definition's `b`); selecting into a value
     /// that only unifies a definition with more (`p: #P, p: {...}`) gives an open value.
-    fn keeps_closedness(&self, w: VertexId) -> bool {
+    pub(crate) fn keeps_closedness(&self, w: VertexId) -> bool {
         let mut cur = Some(w);
         while let Some(u) = cur {
             let x = self.store.v(u);
@@ -527,7 +545,7 @@ impl Engine {
     }
 
     /// `c` without the group it inherited from an enclosing definition, unless `keep`.
-    fn drop_inherited(&self, mut c: Conjunct, keep: bool) -> Conjunct {
+    pub(crate) fn drop_inherited(&self, mut c: Conjunct, keep: bool) -> Conjunct {
         if !keep && self.groups.is_inherited(c.close.group) {
             c.close.group = GroupId::NONE;
         }
@@ -553,7 +571,7 @@ impl Engine {
             return;
         }
         if self.is_ancestor(w, ctx.v) && !self.inline_between(w, ctx.v) {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(ctx.v, b.arc());
             return;
         }
@@ -564,7 +582,7 @@ impl Engine {
         // else (no data below `tail: #list | *null`), only unrolls further.
         if cyclic && close.cyclic && (self.store.v(ctx.v).conjuncts.iter()).all(|c| c.close.cyclic)
         {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(ctx.v, b.arc());
             return;
         }
@@ -665,10 +683,7 @@ impl Engine {
             self.add_computed(ctx, w, close);
             return;
         }
-        // ponytail: a fixed nesting limit also stops chains of fresh copies (a validator
-        // re-applied to each copy it validates, `matchN(1, [#x])` embedded in the value); track
-        // validators in progress if a real configuration nests deeper.
-        if self.copying.contains(&w) || self.copying.len() >= MAX_COPY_DEPTH {
+        if self.copying.contains(&w) {
             // Inside an inline value (`total: list.Sum([for v in s {v}])` inside `s`) the
             // cycle only builds new copies: structural. Otherwise a reference cycle, which a
             // concrete conjunct may still resolve (`X: b1, X: 5.0`).
@@ -682,6 +697,7 @@ impl Engine {
             return;
         }
         self.copying.push(w);
+        let copied = conjuncts.len();
         let keep = self.keeps_closedness(w);
         for c in conjuncts {
             let c = self.drop_inherited(c, keep);
@@ -696,6 +712,9 @@ impl Engine {
             );
         }
         self.copying.pop();
+        if let Some(path) = self.path_below(ctx.v, w) {
+            ctx.embeds.push((path, copied, close));
+        }
         // ponytail: only for optional fields, where Go stops expanding a cycle; elsewhere
         // `followed_above` also flags references from an embedding parent (root5).
         if cyclic && self.store.v(ctx.v).arc_type == crate::ir::ArcType::Optional {
@@ -753,6 +772,9 @@ impl Engine {
                         }
                         return;
                     }
+                    if self.deferred(ctx.v, key) {
+                        return;
+                    }
                     ctx.disjunctions.push(Disj {
                         key,
                         terms,
@@ -766,7 +788,17 @@ impl Engine {
                     self.add_vertex(ctx, w, close, pos);
                 }
             }
-            other => self.meet(ctx.v, other, pos),
+            other => {
+                // A validator taking schemas (`matchN`) leaves the fields to them: Go opens the
+                // struct it is in.
+                if let Value::Validator(vd) = &other
+                    && !close.group.is_none()
+                    && self.registry.func(vd.func).is_some_and(|f| f.raw)
+                {
+                    self.declare_open(ctx.v, close.group);
+                }
+                self.meet(ctx.v, other, pos);
+            }
         }
     }
 
@@ -806,7 +838,8 @@ impl Engine {
             if wx.list_open {
                 self.store.vm(v).list_open = true;
             } else {
-                self.set_list_len(v, u32::try_from(n).unwrap_or(u32::MAX), false);
+                let p = lit.map_or(Pos::NONE, |e| self.prog.pos(e));
+                self.set_list_len(v, u32::try_from(n).unwrap_or(u32::MAX), p, true);
             }
         }
         for a in wx.arcs {

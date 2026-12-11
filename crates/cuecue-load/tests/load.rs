@@ -188,8 +188,8 @@ fn data_files_and_old_entry_points() {
     let doc = insts[0].data[1].decode(cuecue_encoding::FileId(1)).unwrap();
     let (k, _) = doc.root().unwrap().entries().next().unwrap();
     assert_eq!(k.span().text(insts[0].data[1].text().unwrap()), "a");
-    // `load_args` is CUE-only.
-    assert!(l.load_args(&["d.json".into()]).is_err());
+    // `load_args` takes data files too.
+    assert_eq!(l.load_args(&["d.json".into()]).unwrap()[0].data.len(), 1);
     assert_eq!(l.load_args(&["s.cue".into()]).unwrap()[0].files.len(), 1);
 }
 
@@ -475,4 +475,50 @@ fn ini_and_xml_qualifiers() {
     );
     let i = &l.load(&["koala:".into(), "a.xml".into()]).unwrap()[0];
     assert!(i.data[0].decode(cuecue_encoding::FileId(0)).is_ok());
+}
+
+#[test]
+fn proto_files_and_pb_qualifier() {
+    let m = fs(&[
+        (
+            "a.proto",
+            "syntax = \"proto3\";\npackage x.y;\nimport \"inc/b.proto\";\nmessage M { int64 n = 1; B b = 2; }\n",
+        ),
+        (
+            "include/inc/b.proto",
+            "syntax = \"proto3\";\npackage x.y;\nmessage B { string s = 1; }\n",
+        ),
+        ("d.json", "{\"n\": \"1\"}"),
+        ("d.yaml", "n: \"1\"\n"),
+    ]);
+    let mut cfg = LoadConfig::new("");
+    cfg.proto_paths = vec!["include".into()];
+    cfg.proto_package = Some("api".into());
+    let l = Loader::with_config(&m, cfg);
+    let i = &l.load(&["a.proto".into()]).unwrap()[0];
+    assert_eq!(i.package, "api");
+    assert!(i.files[0].src.contains("#M: {"), "{}", i.files[0].src);
+    let load = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        l.load(&args).map(|i| {
+            let d = &i[0].data[0];
+            (d.kind, d.protobuf)
+        })
+    };
+    assert_eq!(
+        load(&["pb:", "d.json"]).unwrap(),
+        (cuecue_load::FileKind::Json, true)
+    );
+    assert_eq!(
+        load(&["yaml+pb:", "d.yaml"]).unwrap(),
+        (cuecue_load::FileKind::Yaml, true)
+    );
+    assert_eq!(
+        load(&["d.json"]).unwrap(),
+        (cuecue_load::FileKind::Json, false)
+    );
+    assert_eq!(
+        load(&["pb+pb:", "d.json"]).unwrap_err().to_string(),
+        "invalid tag combination"
+    );
 }

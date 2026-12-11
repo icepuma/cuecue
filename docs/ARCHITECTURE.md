@@ -3,11 +3,18 @@
 A pure-Rust implementation of CUE (spec: cuelang.org/docs/reference/spec, pinned to v0.18.0),
 embeddable as a library so hosts like cuenv need no Go toolchain or FFI.
 
-## Goal #1: speed
+## Order of work: parity first, then speed
 
-cuecue must be much faster than Go `cue` and never blow up where the `rawkode/cue` fork doesn't.
-Correctness is a hard constraint, not a trade-off: an optimisation that changes any conformance or
-anneal result is a bug. Within that constraint, every design choice is judged on speed first.
+**Phase 1, feature parity.** cuecue matches `cue` v0.18.0 on every upstream and cuenv
+case: values, field order, exit codes, error text and positions, `--out yaml`, every CLI
+command and script. Semantics are ported from Go's source (see `docs/SHORTCUTS.md`). Speed
+work in this phase is limited to what parity needs: structure sharing changes Go's output
+(field order, `~(#a)` printing, cycles), so it is ported here as semantics, not tuning.
+
+**Phase 2, speed.** Then make cuecue much faster than Go `cue`, and never let it blow up where
+the `rawkode/cue` fork doesn't. Correctness stays a hard constraint: an optimisation that
+changes any conformance or anneal result is a bug. The design choices below are the plan for
+phase 2; the data layout is already in place.
 
 - **Data layout:** values live in per-evaluation arenas and are addressed by `u32` indices, not
   `Rc<RefCell<…>>` graphs. Labels and strings are interned to `u32` symbols. Small vectors are inline

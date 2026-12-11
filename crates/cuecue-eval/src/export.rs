@@ -131,11 +131,10 @@ impl Engine {
 
 impl Exporter<'_> {
     fn err(&mut self, path: &[Label], err: Arc<Bottom>) {
-        if self
-            .errs
-            .iter()
-            .any(|e| e.path == path && e.err.msg == err.msg)
-        {
+        let path = err.path.as_deref().filter(|p| p.is_empty()).unwrap_or(path);
+        if self.errs.iter().any(|e| {
+            e.path == path && e.err.msg == err.msg && (!path.is_empty() || e.err.pos == err.pos)
+        }) {
             return;
         }
         self.errs.push(ExportError {
@@ -162,6 +161,10 @@ impl Exporter<'_> {
     }
 
     fn vertex(&mut self, v: VertexId, path: &[Label]) -> Exported {
+        crate::engine::grow_stack(|| self.vertex_inner(v, path))
+    }
+
+    fn vertex_inner(&mut self, v: VertexId, path: &[Label]) -> Exported {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
         let x = self.eng.store.v(w);

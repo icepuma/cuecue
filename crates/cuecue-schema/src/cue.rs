@@ -21,6 +21,8 @@ pub struct CueValue<'c> {
     resolve: Option<&'c Resolver<'c>>,
     /// [`SchemaValue::eval`]: `expr` gives the alternatives of an unresolved disjunction.
     evaluated: bool,
+    /// Go's `Value.Path`, as reached from `root`.
+    path: Rc<str>,
 }
 
 /// Gives the root value of an imported package by import path.
@@ -54,6 +56,7 @@ impl<'c> CueValue<'c> {
             pkg: None,
             resolve: None,
             evaluated: false,
+            path: "".into(),
         }
     }
 
@@ -73,7 +76,18 @@ impl<'c> CueValue<'c> {
             pkg: self.pkg.clone(),
             resolve: self.resolve,
             evaluated: false,
+            path: self.path.clone(),
         }
+    }
+
+    /// The value `node` at selector `sel` below `self` (`[i]` is joined without a dot).
+    fn child(&self, node: N, sel: &str) -> Self {
+        let mut c = self.with(node);
+        c.path = match (self.path.is_empty(), sel.starts_with('[')) {
+            (true, _) | (false, true) => format!("{}{sel}", self.path).into(),
+            (false, false) => format!("{}.{sel}", self.path).into(),
+        };
+        c
     }
 
     fn value(&self) -> Option<Value> {
@@ -159,33 +173,12 @@ impl SchemaValue for CueValue<'_> {
     fn expr(&self) -> (Op, Vec<Self>) {
         match &self.node {
             N::Value(v) => {
-                let d = if self.evaluated {
-                    self.ctx.borrow_mut().disjunction(*v)
+                // Go's `v.Eval().Expr()` once evaluated.
+                let (op, a) = if self.evaluated {
+                    self.ctx.borrow_mut().eval_expr(*v)
                 } else {
-                    None
+                    self.ctx.borrow_mut().expr(*v)
                 };
-                if let Some(d) = d {
-                    // Go's `Value.Expr` of a disjunction: a default another alternative
-                    // subsumes is dropped, and a sole survivor is reported as itself.
-                    let mut ctx = self.ctx.borrow_mut();
-                    let a: Vec<Value> = (d.values.iter().enumerate())
-                        .filter(|&(i, &x)| {
-                            d.default != Some(i)
-                                || !(d.values.iter().enumerate())
-                                    .any(|(j, &n)| j != i && ctx.subsumes(n, x))
-                        })
-                        .map(|(_, &x)| x)
-                        .collect();
-                    drop(ctx);
-                    if let [x] = a[..] {
-                        return self.with(N::Value(x)).expr();
-                    }
-                    return (
-                        Op::Or,
-                        a.into_iter().map(|x| self.with(N::Value(x))).collect(),
-                    );
-                }
-                let (op, a) = self.ctx.borrow_mut().expr(*v);
                 let op = match op {
                     cuecue::Op::None => Op::None,
                     cuecue::Op::And => Op::And,
@@ -225,6 +218,7 @@ impl SchemaValue for CueValue<'_> {
             _ => None,
         };
         let mut root = self.with(N::Value(self.root));
+        root.path = "".into();
         if let Some(p) = pkg_root {
             root.root = p;
             root.node = N::Value(p);
@@ -240,7 +234,9 @@ impl SchemaValue for CueValue<'_> {
         let root = self.value()?;
         let p: Vec<String> = path.0.iter().map(ToString::to_string).collect();
         let v = self.ctx.borrow_mut().lookup(root, &p.join("."))?;
-        Some(self.with(N::Value(v)))
+        let mut c = self.with(N::Value(v));
+        c.path = path.to_string().into();
+        Some(c)
     }
 
     fn kind(&self) -> Kind {
@@ -310,8 +306,11 @@ impl SchemaValue for CueValue<'_> {
                 } else {
                     FieldKind::Regular
                 },
+                value: self.child(
+                    N::Value(f.value),
+                    &Selector::Str(f.name.clone()).to_string(),
+                ),
                 name: f.name,
-                value: self.with(N::Value(f.value)),
             })
             .collect()
     }
@@ -330,9 +329,9 @@ impl SchemaValue for CueValue<'_> {
         let v = self.value()?;
         let mut ctx = self.ctx.borrow_mut();
         match ctx.any_field(v) {
-            Some(a) => Some(self.with(N::Value(a))),
+            Some(a) => Some(self.child(N::Value(a), "[_]")),
             // `...` is Go's `LookupPath(AnyString)` giving `_`.
-            None => ctx.is_explicitly_open(v).then(|| self.with(N::Top)),
+            None => ctx.is_explicitly_open(v).then(|| self.child(N::Top, "[_]")),
         }
     }
 
@@ -344,14 +343,15 @@ impl SchemaValue for CueValue<'_> {
         let elems = ctx
             .fields(v)
             .into_iter()
-            .map(|f| self.with(N::Value(f.value)))
+            .enumerate()
+            .map(|(i, f)| self.child(N::Value(f.value), &format!("[{i}]")))
             .collect();
         let rest = match ctx.list_info(v) {
             Some(false) => None,
             Some(true) => Some(ctx.any_element(v).map_or(N::Top, N::Value)),
             None => Some(N::Top),
         };
-        let rest = rest.map(|n| self.with(n));
+        let rest = rest.map(|n| self.child(n, "[_]"));
         (elems, rest)
     }
 
@@ -373,6 +373,58 @@ impl SchemaValue for CueValue<'_> {
 
     fn package(&self) -> String {
         self.pkg.as_deref().unwrap_or("").to_owned()
+    }
+
+    fn subsumes_raw(&self, other: &Self) -> bool {
+        match (self.value(), other.value()) {
+            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes(a, b),
+            _ => false,
+        }
+    }
+
+    fn accepts_all_strings(&self) -> bool {
+        match &self.node {
+            N::Value(v) => {
+                let mut ctx = self.ctx.borrow_mut();
+                let Ok(s) = ctx.compile_str("string.cue", "string") else {
+                    return false;
+                };
+                let u = ctx.unify(&[*v, s]);
+                ctx.subsumes(u, s)
+            }
+            N::Func(_) => false,
+            N::Top => true,
+        }
+    }
+
+    fn subsumes_inexact(&self, other: &Self) -> bool {
+        match (self.value(), other.value()) {
+            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes_schema_inexact(a, b),
+            _ => false,
+        }
+    }
+
+    fn equals(&self, other: &Self) -> bool {
+        match (self.value(), other.value()) {
+            (Some(a), Some(b)) => self.ctx.borrow_mut().equals(a, b),
+            _ => false,
+        }
+    }
+
+    fn dependencies(&self) -> Vec<Self> {
+        let Some(v) = self.value() else {
+            return Vec::new();
+        };
+        let ds = self.ctx.borrow_mut().dependencies(v);
+        ds.into_iter().map(|d| self.with(N::Value(d))).collect()
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        matches!((&self.node, &other.node), (N::Value(a), N::Value(b)) if a == b)
+    }
+
+    fn path(&self) -> String {
+        self.path.to_string()
     }
 
     fn subsumes(&self, other: &Self) -> bool {
@@ -427,7 +479,10 @@ impl SchemaValue for CueValue<'_> {
         let fs = self.ctx.borrow_mut().fields(v);
         fs.into_iter()
             .filter(|f| f.is_definition() && !f.is_hidden())
-            .map(|f| (f.selector, self.with(N::Value(f.value))))
+            .map(|f| {
+                let v = self.child(N::Value(f.value), &f.selector);
+                (f.selector, v)
+            })
             .collect()
     }
 

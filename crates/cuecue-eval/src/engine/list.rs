@@ -50,7 +50,7 @@ impl Engine {
         self.mark_list(v, pos, Some(e));
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
         match rest {
-            None => self.set_list_len(v, n, true),
+            None => self.set_list_len(v, n, pos, false),
             Some(t) => {
                 self.store.vm(v).list_open = true;
                 if let Some(t) = t {
@@ -73,14 +73,26 @@ impl Engine {
         }
     }
 
-    /// Records the length of a closed list; conflicting lengths are an error.
-    pub(crate) fn set_list_len(&mut self, v: VertexId, n: u32, _lit: bool) {
+    /// Records the length of a closed list; conflicting lengths are an error, reported at
+    /// `pos`, the list being added, or at the computed list (`computed`) involved.
+    pub(crate) fn set_list_len(
+        &mut self,
+        v: VertexId,
+        n: u32,
+        pos: crate::ir::Pos,
+        computed: bool,
+    ) {
         let ex = self.store.vm(v).extra();
+        if computed && ex.list_len_computed.is_none() {
+            ex.list_len_computed = Some(pos);
+        }
         match ex.list_len {
             Some(m) if m != n => {
+                let pos = ex.list_len_computed.unwrap_or(pos);
                 let (a, b) = (m.max(n), m.min(n));
                 let b = Bottom::eval(format!("incompatible list lengths ({b} and {a})"));
-                self.add_err(v, b.arc());
+                // Go's `invalidListLength`: `ctx.Newf` at the current position.
+                self.add_err(v, b.at(pos).primary().arc());
             }
             _ => ex.list_len = Some(n),
         }

@@ -12,13 +12,16 @@ use crate::cache::ParseCache;
 use crate::config::LoadConfig;
 use crate::embed;
 use crate::error::{ErrorPos, LoadError};
-use crate::filetype::FileKind;
 use crate::fs::{FileSystem, Overlay};
 use crate::instance::{DataFile, Embed, EmbedValue, File, Injected, Injection, Instance};
 use crate::modfile::{Module, parse_module};
 use crate::package::{Built, Loc, Mode, Request};
 use crate::path::{ImportPath, base, join, parent, rel, resolve, within};
 use crate::resolver::{ModuleResolver, ResolvedPackage};
+
+/// A package directory to load: its base (module root or `cue.mod/{gen,usr,pkg}`), then the
+/// directory itself.
+type PkgDir = (String, String);
 
 /// Why a directory was not visited by a `./...` pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -194,19 +197,17 @@ impl<'a> Loader<'a> {
         Ok(out)
     }
 
-    /// Like [`Loader::load`], for hosts that handle CUE only: data file arguments are an
-    /// error. Unlike `load`, relative paths are relative to the filesystem root, not to the
-    /// loader's directory (which then only locates the module).
+    /// Like [`Loader::load`], but relative paths are relative to the filesystem root, not to
+    /// the loader's directory (which then only locates the module).
     pub fn load_args(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
-        for a in args {
-            if a.ends_with(':')
-                || FileKind::of_path(a).is_some_and(|k| k != FileKind::Cue)
-                || (a.contains(':') && !a.starts_with('.') && !a.contains('/'))
-            {
-                return Err(LoadError::new(format!("unsupported data argument {a}")));
-            }
-        }
-        let args: Vec<String> = args.iter().map(|a| from_root(&self.dir, a)).collect();
+        let (_, files) = crate::args::split_args(args);
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| {
+                let file = files.iter().any(|f| std::ptr::eq(*f, a.as_str()));
+                from_root(&self.dir, a, file)
+            })
+            .collect();
         self.load(&args)
     }
 
@@ -300,6 +301,30 @@ impl<'a> Loader<'a> {
         Ok(f)
     }
 
+    /// A `.proto` file read as CUE (Go's `protobuf.Extract`), with the imports it names found
+    /// through [`LoadConfig::proto_paths`]; `arg` is the path as given, for messages.
+    pub(crate) fn parse_proto(
+        &self,
+        loc: &Loc<'_>,
+        path: &str,
+        arg: &str,
+    ) -> Result<Arc<File>, LoadError> {
+        use cuecue_encoding::proto;
+        let cfg = proto::Config {
+            paths: self.cfg.proto_paths.clone(),
+            pkg_name: self.cfg.proto_package.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let mut read = |p: &str| {
+            let p = resolve(&self.dir, p)?;
+            self.read_text(loc.fs, &p).ok()
+        };
+        let src = proto::Extractor::new(cfg, &mut read)
+            .extract(arg)
+            .map_err(LoadError::new)?;
+        Ok(self.parse_src(path.to_owned(), src, loc.version.clone()))
+    }
+
     /// Reads a file; `-` is the configured stdin, if any.
     pub(crate) fn read_text(&self, fs: &dyn FileSystem, path: &str) -> std::io::Result<String> {
         match &self.cfg.stdin {
@@ -373,6 +398,7 @@ impl<'a> Loader<'a> {
             imports: Vec::new(),
             embeds: Vec::new(),
             data: Vec::new(),
+            id: String::new(),
             fingerprint: 0,
         }
     }
@@ -424,12 +450,24 @@ impl<'a> Loader<'a> {
             ));
         };
         let not_found = |why: String| LoadError::new(format!("cannot find package {unq:?}: {why}"));
+        // `importFromModules` validates the path before any lookup.
+        #[cfg(feature = "registry")]
+        cuecue_registry::check_import_path(path).map_err(|e| not_found(e.to_string()))?;
         let has_cue = |fs: &dyn FileSystem, d: &str| {
             fs.read_dir(d)
                 .is_ok_and(|es| es.iter().any(|e| !e.is_dir && e.name.ends_with(".cue")))
         };
         // Candidate locations: cue.mod/{gen,usr,pkg}, the main module, dependencies.
-        let mut found: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        // Each candidate: the module as Go's `AmbiguousImportError` names it, the package
+        // directory relative to the module root, and the directories to load.
+        let mut found: Vec<(String, String, Vec<PkgDir>)> = Vec::new();
+        let shown = |root: &str, dir: &str| -> String {
+            match dir.strip_prefix(root).map(|d| d.trim_start_matches('/')) {
+                Some("") => ".".into(),
+                Some(d) => d.into(),
+                None => dir.into(),
+            }
+        };
         let local: Vec<String> = ["gen", "usr", "pkg"]
             .iter()
             .map(|s| join(&join(&join(root, "cue.mod"), s), &ip.path))
@@ -443,7 +481,7 @@ impl<'a> Loader<'a> {
                     (b.clone(), join(&b, &ip.path))
                 })
                 .collect();
-            found.push(("local".into(), dirs));
+            found.push(("local".into(), shown(root, &local[0]), dirs));
         }
         let mpath = module.path_unversioned();
         let major = module.path.split_once('@').map(|(_, v)| v);
@@ -465,25 +503,33 @@ impl<'a> Loader<'a> {
                 nested
             };
             if !nested && has_cue(&self.fs, &dir) {
-                found.push((module.path.clone(), vec![(root.clone(), dir)]));
+                found.push((
+                    module.path.clone(),
+                    shown(root, &dir),
+                    vec![(root.clone(), dir)],
+                ));
             }
         }
         let mut external: Option<ResolvedPackage> = None;
         if let Some(r) = self.resolver
             && let Some(p) = r.resolve(path).map_err(&not_found)?
         {
-            found.push((p.module.clone(), Vec::new()));
+            // `path@vX.Y.Z` reads as `path@vX vX.Y.Z`.
+            let named = match p.module.rsplit_once('@') {
+                Some((base, v)) => format!("{base}@{} {v}", v.split('.').next().unwrap_or(v)),
+                None => p.module.clone(),
+            };
+            found.push((named, shown(&p.module_root, &p.dir), Vec::new()));
             external = Some(p);
         }
         if found.len() > 1 {
             let mut s = format!("ambiguous import: found package {unq} in multiple locations:");
-            for (m, dirs) in found.iter().rev() {
-                let d = dirs.first().map_or(String::new(), |d| d.1.clone());
+            for (m, d, _) in found.iter().rev() {
                 let _ = write!(s, "\n\t{m} ({d})");
             }
             return Err(not_found(s));
         }
-        let Some((_, dirs)) = found.pop() else {
+        let Some((_, _, dirs)) = found.pop() else {
             return Err(not_found(format!(
                 "cannot find module providing package {unq}"
             )));
@@ -554,6 +600,7 @@ impl<'a> Loader<'a> {
 
     pub(crate) fn finish(&self, inst: &mut Instance) -> Result<(), LoadError> {
         let loc = self.main_loc();
+        inst.id = self.id(inst);
         let r = self.finish_with(&loc, inst);
         // `cue` prefixes errors of directory instances with their import path.
         r.map_err(|mut e| {
@@ -566,6 +613,31 @@ impl<'a> Loader<'a> {
             }
             e
         })
+    }
+
+    /// Go's `build.Instance.ID()`: the canonical import path, else the import path, else
+    /// `_` without a package, else `module:package`.
+    fn id(&self, inst: &Instance) -> String {
+        if !inst.import_path.is_empty() {
+            let Some(mut s) = self.canonical(inst) else {
+                return inst.import_path.clone();
+            };
+            // The package found, written when it differs from the qualifier the path implies
+            // (`ImportPath.Canonical`).
+            if !inst.import_path.contains(':') && inst.package != "_" {
+                let path = s.rsplit_once('@').map_or(s.as_str(), |(p, _)| p);
+                if implied_qualifier(path) != inst.package {
+                    s.push(':');
+                    s.push_str(&inst.package);
+                }
+            }
+            return s;
+        }
+        if inst.package == "_" {
+            return "_".into();
+        }
+        let m = inst.module.as_ref().map_or("", |m| m.path.as_str());
+        format!("{m}:{}", inst.package)
     }
 
     /// `mod.com/x@v0` for an instance in directory `x` of module `mod.com`.
@@ -737,8 +809,10 @@ fn inside_cue_mod(dir: &str) -> bool {
 }
 
 /// Rewrites a root-relative path argument (`./x`, `./x:pkg`, `x/y.cue`) relative to `dir`.
-fn from_root(dir: &str, arg: &str) -> String {
-    let file = arg.ends_with(".cue") && !arg.starts_with('/');
+/// `file` says it is a file argument (Go's `filetypes.SplitArgs`); `qualifier:` scopes and
+/// stdin (`-`) are kept.
+fn from_root(dir: &str, arg: &str, file: bool) -> String {
+    let file = file && !arg.starts_with('/') && arg != "-" && !arg.ends_with(':');
     if dir.is_empty() || !(file || crate::path::is_local(arg)) {
         return arg.to_owned();
     }
@@ -781,19 +855,37 @@ fn find_root(fs: &dyn FileSystem, dir: &str) -> Option<String> {
     None
 }
 
+/// Go's `ast.impliedQualifier`: the last element of `path` if it is a valid identifier other
+/// than `_` and not a definition name, else `""`.
+fn implied_qualifier(path: &str) -> &str {
+    let q = path.rsplit('/').next().unwrap_or(path);
+    let letter = |c: char| c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic());
+    let digit = |c: char| c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric());
+    let rest = q.strip_prefix('_').unwrap_or(q);
+    let valid = !q.is_empty()
+        && !q.starts_with('#')
+        && q != "_"
+        && (q.starts_with('_') || !rest.chars().next().is_some_and(digit))
+        && rest.chars().all(|c| letter(c) || digit(c) || c == '_' || c == '$');
+    if valid { q } else { "" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn root_relative_args() {
-        assert_eq!(from_root("foo", "./foo"), ".");
-        assert_eq!(from_root("foo", "./foo/x.cue"), "./x.cue");
-        assert_eq!(from_root("foo", "_gen.cue"), "../_gen.cue");
-        assert_eq!(from_root("a/b", "./a/c:p"), "../c:p");
-        assert_eq!(from_root("foo", "./foo/..."), "./...");
-        assert_eq!(from_root("foo", "mod.com/x"), "mod.com/x");
-        assert_eq!(from_root("", "./x"), "./x");
+        assert_eq!(from_root("foo", "./foo", false), ".");
+        assert_eq!(from_root("foo", "./foo/x.cue", true), "./x.cue");
+        assert_eq!(from_root("foo", "_gen.cue", true), "../_gen.cue");
+        assert_eq!(from_root("a/b", "./a/c:p", false), "../c:p");
+        assert_eq!(from_root("foo", "./foo/...", false), "./...");
+        assert_eq!(from_root("foo", "mod.com/x", false), "mod.com/x");
+        assert_eq!(from_root("", "./x", false), "./x");
+        assert_eq!(from_root("foo", "foo/d.json", true), "./d.json");
+        assert_eq!(from_root("foo", "json:", true), "json:");
+        assert_eq!(from_root("foo", "-", true), "-");
     }
 
     #[test]

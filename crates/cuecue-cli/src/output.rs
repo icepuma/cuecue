@@ -62,6 +62,9 @@ pub(crate) struct Sink {
     pub package: Option<String>,
     /// The form qualifier of `-o form:file` (`data`, `graph`, `dag`, `schema`).
     pub form: Option<&'static str>,
+    /// Per document of [`Sink::encode`]: YAML tags by child-index path
+    /// ([`cuecue::Context::yaml_tags`]).
+    pub yaml_tags: Vec<Vec<(Vec<usize>, String)>>,
 }
 
 /// Splits `fmt+opt[=bool]+...` into the format and its boolean options.
@@ -147,6 +150,7 @@ impl Sink {
             indent_seq,
             package: None,
             form,
+            yaml_tags: Vec::new(),
         })
     }
 
@@ -171,6 +175,16 @@ impl Sink {
     /// Encodes exported documents, with `cue`'s separators (not `--out cue`: see
     /// [`Sink::cue`]).
     pub(crate) fn encode(&self, docs: &[(String, cuecue::Exported)]) -> Result<String> {
+        self.encode_with(docs, &mut |_, _| None)
+    }
+
+    /// Like [`Sink::encode`]; `pos` gives the source position of a path in a document, for
+    /// encoder errors.
+    pub(crate) fn encode_with(
+        &self,
+        docs: &[(String, cuecue::Exported)],
+        pos: &mut dyn FnMut(usize, &str) -> Option<String>,
+    ) -> Result<String> {
         let mut out = String::new();
         for (i, (path, e)) in docs.iter().enumerate() {
             let j;
@@ -179,7 +193,8 @@ impl Sink {
                 json::decode(&j, FileId(0)).map_err(|e| Fail::new(e.to_string()))?
             } else {
                 let mut b = Builder::new(FileId(0));
-                let root = build(&mut b, e);
+                let tags = self.yaml_tags.get(i).map_or(&[][..], Vec::as_slice);
+                let root = build(&mut b, e, &mut Vec::new(), tags);
                 b.document(root);
                 b.finish()
             };
@@ -201,7 +216,9 @@ impl Sink {
                     out.push_str(&toml::encode(root).map_err(|e| Fail::new(format!("toml: {e}")))?);
                 }
                 Format::Cue => return Err(Fail::new("internal: --out cue goes through Sink::cue")),
-                Format::Ini(f) => out.push_str(&crate::encodings::encode_ini(root, f)?),
+                Format::Ini(f) => {
+                    out.push_str(&crate::encodings::encode_ini(root, f, &mut |p| pos(i, p))?);
+                }
                 Format::Binary => match root.kind() {
                     Kind::String(s) => out.push_str(s),
                     Kind::Bytes(b) => out.push_str(&String::from_utf8_lossy(b)),
@@ -254,12 +271,29 @@ impl Sink {
         let Some(f) = &self.file else {
             return stdout(text);
         };
-        if !self.force && std::path::Path::new(f).exists() {
-            return Err(Fail::new(format!(
-                "error writing \"{f}\": file already exists"
-            )));
+        // Go's `encoding.writer`: create exclusively unless forced; an existing file that is
+        // not regular (a named pipe, `/dev/null`) is written to anyway.
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true);
+        if self.force {
+            opts.create(true).truncate(true);
+        } else {
+            opts.create_new(true);
         }
-        std::fs::write(f, text).map_err(|e| Fail::new(format!("error writing \"{f}\": {e}")))
+        let file = match opts.open(f) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::metadata(f).is_ok_and(|m| !m.file_type().is_file()) {
+                    std::fs::OpenOptions::new().write(true).open(f)
+                } else {
+                    return Err(Fail::new(format!(
+                        "error writing \"{f}\": file already exists"
+                    )));
+                }
+            }
+            r => r,
+        };
+        file.and_then(|mut w| w.write_all(text.as_bytes()))
+            .map_err(|e| Fail::new(format!("error writing \"{f}\": {e}")))
     }
 }
 
@@ -309,11 +343,16 @@ fn compact(n: NodeRef<'_, '_>) -> String {
     }
 }
 
-/// An exported value as an encoder tree.
-fn build<'a>(b: &mut Builder<'a>, e: &'a cuecue::Exported) -> NodeId {
+/// An exported value as an encoder tree, with the YAML `tags` of nodes by child-index path.
+fn build<'a>(
+    b: &mut Builder<'a>,
+    e: &'a cuecue::Exported,
+    path: &mut Vec<usize>,
+    tags: &[(Vec<usize>, String)],
+) -> NodeId {
     use cuecue::Exported as E;
     let sp = Span::new(0, 0);
-    match e {
+    let id = match e {
         E::Null => b.scalar(Kind::Null, sp),
         E::Bool(x) => b.scalar(Kind::Bool(*x), sp),
         E::Num(n) => {
@@ -326,16 +365,27 @@ fn build<'a>(b: &mut Builder<'a>, e: &'a cuecue::Exported) -> NodeId {
         E::String(s) => b.string(s.as_str(), sp),
         E::Bytes(x) => b.scalar(Kind::Bytes(x.as_slice().into()), sp),
         E::List(xs) => {
-            let ids: Vec<NodeId> = xs.iter().map(|x| build(b, x)).collect();
+            let mut ids = Vec::with_capacity(xs.len());
+            for (i, x) in xs.iter().enumerate() {
+                path.push(i);
+                ids.push(build(b, x, path, tags));
+                path.pop();
+            }
             b.list(&ids, sp)
         }
         E::Struct(fs) => {
             let mut ids = Vec::with_capacity(fs.len() * 2);
-            for (k, v) in fs {
+            for (i, (k, v)) in fs.iter().enumerate() {
                 ids.push(b.string(k.as_str(), sp));
-                ids.push(build(b, v));
+                path.push(i);
+                ids.push(build(b, v, path, tags));
+                path.pop();
             }
             b.map(&ids, sp)
         }
+    };
+    if let Some((_, t)) = tags.iter().find(|(p, _)| p == path) {
+        b.tag(id, t.as_str());
     }
+    id
 }

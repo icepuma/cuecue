@@ -74,7 +74,8 @@ impl Groups {
 
     /// Whether `g` or one of its ancestors belongs to closing instance `base`.
     fn reaches_base(&self, mut g: GroupId, base: GroupId) -> bool {
-        for _ in 0..10_000 {
+        // A group's parent is created before it: the walk ends at a root group.
+        loop {
             if g.is_none() {
                 return false;
             }
@@ -83,7 +84,6 @@ impl Groups {
             }
             g = self.parent(g);
         }
-        false
     }
 
     /// A fresh group (for `close()`: not recursive).

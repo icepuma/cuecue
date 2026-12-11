@@ -94,7 +94,9 @@ impl Context {
             p.file(v);
         } else {
             let v = p.resolve(v);
-            if p.ctx.is_incomplete(v) {
+            if let Some(m) = p.missing(v) {
+                let _ = write!(p.out, "_|_ // {m}");
+            } else if p.ctx.is_incomplete(v) {
                 p.file(v);
             } else if p.is_struct(v) {
                 p.fields(v, 0);
@@ -115,14 +117,14 @@ impl Context {
             1 => {
                 let _ = writeln!(
                     src,
-                    "import {:?}\n",
+                    "import {}\n",
                     p.imports.first().map_or("", String::as_str)
                 );
             }
             _ => {
                 src.push_str("import (\n");
                 for i in &p.imports {
-                    let _ = writeln!(src, "\t{i:?}");
+                    let _ = writeln!(src, "\t{i}");
                 }
                 src.push_str(")\n\n");
             }
@@ -176,7 +178,9 @@ impl Printer<'_> {
 
     /// In `cue eval`, an incomplete value as written (Go's fallback to expressions).
     fn written(&mut self, v: Value, depth: usize) -> bool {
-        if self.opts.schema || !self.ctx.is_incomplete(v) {
+        // Go exports the conjuncts of an incomplete value (an `adt.Bottom` base); an
+        // unresolved disjunction is a value (`{x: 1} | {x: 2, y: 3}`), printed arm by arm.
+        if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
             return false;
         }
         let e = self.ctx.def_syntax(v);
@@ -212,8 +216,20 @@ impl Printer<'_> {
         })
     }
 
+    /// The error of a value that refers to a required field that has no value
+    /// (`cue eval -e a` for `a!: int`): Go prints it rather than the expression.
+    fn missing(&mut self, v: Value) -> Option<String> {
+        self.ctx
+            .incomplete_error(v)
+            .filter(|m| m.starts_with("required field missing"))
+    }
+
+    /// A struct value: not a list, nor an unresolved disjunction of structs, which Go
+    /// exports as the disjunction (`{x: 1} | {x: 2, y: 3}`).
     fn is_struct(&mut self, v: Value) -> bool {
-        self.ctx.list_info(v).is_none() && self.ctx.incomplete_kind(v) == Kind::STRUCT
+        self.ctx.list_info(v).is_none()
+            && self.ctx.incomplete_kind(v) == Kind::STRUCT
+            && self.ctx.disjunction(v).is_none()
     }
 
     fn shown(&mut self, v: Value) -> Vec<crate::Field> {
@@ -247,10 +263,8 @@ impl Printer<'_> {
                 self.out.push_str(", ");
             } else if i > 0 {
                 self.out.push('\n');
-                // A commented field starts a new section. ponytail: Go keeps the comment's
-                // source position, so adjacent commented fields stay adjacent there; read
-                // the source's line breaks if that case shows up.
-                if self.opts.docs && f.doc.is_some() {
+                // A doc comment written after a blank line keeps it, as in Go.
+                if self.opts.docs && f.doc.is_some() && f.section {
                     self.out.push('\n');
                 }
                 self.indent(depth);
@@ -281,6 +295,18 @@ impl Printer<'_> {
                 continue;
             }
             if !f.optional && self.written(v, depth) {
+                continue;
+            }
+            // Go's export (`vertex`): an optional field in error, such as a structural cycle
+            // (`foo?: Foo` in `Foo`), is shown as its conjuncts.
+            if f.optional && !self.opts.schema && self.ctx.incomplete_kind(v) == Kind::BOTTOM {
+                let mut es = self.ctx.syntax(v);
+                let e = if es.len() == 1 {
+                    es.remove(0)
+                } else {
+                    Expr::And(es)
+                };
+                self.expr(&e, depth, 0);
                 continue;
             }
             if !attrs && self.is_struct(v) {
@@ -333,8 +359,12 @@ impl Printer<'_> {
         self.out.push('}');
     }
 
-    #[allow(clippy::too_many_lines)] // one arm per kind of value
     fn value(&mut self, v: Value, depth: usize) {
+        cuecue_eval::grow_stack(|| self.value_inner(v, depth));
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per kind of value
+    fn value_inner(&mut self, v: Value, depth: usize) {
         let v = self.resolve(v);
         if self.written(v, depth) {
             return;
@@ -347,7 +377,26 @@ impl Printer<'_> {
                 if d.default == Some(i) && self.opts.schema {
                     self.out.push('*');
                 }
-                self.value(x, depth);
+                // A scalar arm with definitions beside it (`#D: int, #D | string`) is
+                // laid out like a struct with an embedded value, as Go does.
+                let fs = if self.is_struct(x) || self.ctx.list_info(x).is_some() {
+                    Vec::new()
+                } else {
+                    self.shown(x)
+                };
+                if fs.is_empty() {
+                    self.value(x, depth);
+                } else {
+                    self.out.push_str("{\n");
+                    self.indent(depth + 1);
+                    self.value(x, depth + 1);
+                    self.out.push('\n');
+                    self.indent(depth + 1);
+                    self.field_list(&fs, depth + 1);
+                    self.out.push('\n');
+                    self.indent(depth);
+                    self.out.push('}');
+                }
             }
             return;
         }
@@ -423,8 +472,9 @@ impl Printer<'_> {
                 Constraint::Validator { name, args } => {
                     if let Some((path, _)) = name.rsplit_once('.') {
                         let short = path.rsplit('/').next().unwrap_or(path);
-                        if !self.imports.iter().any(|i| i == path) {
-                            self.imports.push(path.to_owned());
+                        let spec = format!("{path:?}");
+                        if !self.imports.contains(&spec) {
+                            self.imports.push(spec);
                         }
                         let f = &name[path.len() + 1..];
                         let _ = write!(self.out, "{short}.{f}");
@@ -499,7 +549,10 @@ impl Printer<'_> {
                 let s = string(s, depth, &self.opts.indent);
                 self.out.push_str(&s);
             }
-            Literal::Bytes(b) => self.out.push_str(&bytes(b)),
+            Literal::Bytes(b) => {
+                let s = bytes(b, depth, &self.opts.indent);
+                self.out.push_str(&s);
+            }
         }
     }
 }
@@ -520,20 +573,24 @@ fn precedence(op: &str) -> u8 {
 impl Printer<'_> {
     /// Struct declarations, one per line (`cue def`).
     fn decls(&mut self, ds: &[Decl], depth: usize) {
-        for (i, d) in ds.iter().enumerate() {
-            if i > 0 && self.opts.compact {
+        let mut blank = false;
+        let mut first = true;
+        for d in ds {
+            if matches!(d, Decl::Blank) {
+                blank = true;
+                continue;
+            }
+            if !first && self.opts.compact {
                 self.out.push_str(", ");
-            } else if i > 0 {
+            } else if !first {
                 self.newline();
-                // A comprehension keeps its source position in Go, and with it the blank
-                // line usually written before it.
-                if self.opts.docs && matches!(d, Decl::Field { doc: Some(_), .. })
-                    || matches!(d, Decl::Comprehension { .. })
-                {
+                // The blank line is the doc comment's (or the comprehension's) in Go.
+                if blank && (self.opts.docs || matches!(d, Decl::Comprehension { .. })) {
                     self.out.push('\n');
                 }
                 self.indent(depth);
             }
+            (blank, first) = (false, false);
             self.decl(d, depth);
         }
     }
@@ -567,19 +624,7 @@ impl Printer<'_> {
                     _ => "",
                 });
                 self.out.push_str(": ");
-                // `a: b: c` for a struct of one plain field.
-                match value {
-                    Expr::Struct(inner)
-                        if matches!(
-                            inner.as_slice(),
-                            [Decl::Field { doc: None, .. } | Decl::Pattern { .. }]
-                        ) || matches!(inner.as_slice(), [Decl::Field { .. }])
-                            && !self.opts.docs =>
-                    {
-                        self.decl(&inner[0], depth);
-                    }
-                    v => self.expr(v, depth, 0),
-                }
+                self.field_value(value, depth, self.opts.attributes && !attrs.is_empty());
                 if self.opts.attributes {
                     for a in attrs {
                         let _ = write!(self.out, " @{}({})", a.name, a.body);
@@ -611,7 +656,7 @@ impl Printer<'_> {
                 self.out.push('[');
                 self.expr(filter, depth, 0);
                 self.out.push_str("]: ");
-                self.expr(value, depth, 0);
+                self.field_value(value, depth, false);
             }
             Decl::Ellipsis => self.out.push_str("..."),
             Decl::Embed(e) => self.expr(e, depth, 0),
@@ -627,6 +672,27 @@ impl Printer<'_> {
                 self.body(body, depth);
             }
             _ => self.out.push('_'),
+        }
+    }
+
+    /// A field's value; `a: b: c` for a struct of one field (Go's `inlineField`): not when
+    /// either field carries attributes, nor a doc comment on the inner one.
+    fn field_value(&mut self, value: &Expr, depth: usize, attrs: bool) {
+        let shown = |a: &Vec<crate::Attr>| self.opts.attributes && !a.is_empty();
+        match value {
+            Expr::Struct(inner)
+                if !attrs
+                    && match inner.as_slice() {
+                        [Decl::Field { doc, attrs, .. }] => {
+                            !shown(attrs) && (doc.is_none() || !self.opts.docs)
+                        }
+                        [Decl::Pattern { .. }] => true,
+                        _ => false,
+                    } =>
+            {
+                self.decl(&inner[0], depth);
+            }
+            v => self.expr(v, depth, 0),
         }
     }
 
@@ -692,11 +758,18 @@ impl Printer<'_> {
         }
     }
 
-    /// An import path's package name (`mod.test/a/pkg:x` is `x`).
-    fn import(&mut self, key: &str) -> String {
+    /// An import path's package name (`mod.test/a/pkg:x` is `x`), or `alias` as written.
+    fn import(&mut self, key: &str, alias: Option<&str>) -> String {
         let path = self.ctx.import_path(key).to_owned();
-        if !self.imports.contains(&path) {
-            self.imports.push(path.clone());
+        let spec = match alias {
+            Some(a) => format!("{a} {path:?}"),
+            None => format!("{path:?}"),
+        };
+        if !self.imports.contains(&spec) {
+            self.imports.push(spec);
+        }
+        if let Some(a) = alias {
+            return a.to_owned();
         }
         // A loaded package's key is `dir:name`; a builtin's is its import path.
         match key.rsplit_once(':') {
@@ -706,8 +779,12 @@ impl Printer<'_> {
     }
 
     /// `e` as CUE syntax; `outer` is the precedence of the enclosing operator.
-    #[allow(clippy::too_many_lines)] // one arm per kind of expression
     fn expr(&mut self, e: &Expr, depth: usize, outer: u8) {
+        cuecue_eval::grow_stack(|| self.expr_inner(e, depth, outer));
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per kind of expression
+    fn expr_inner(&mut self, e: &Expr, depth: usize, outer: u8) {
         let bin = |p: &mut Self, op: &str, xs: &[&Expr]| {
             let prec = precedence(op);
             if prec < outer {
@@ -738,7 +815,10 @@ impl Printer<'_> {
                 let s = string(s, depth, &self.opts.indent);
                 self.out.push_str(&s);
             }
-            Expr::Bytes(b) => self.out.push_str(&bytes(b)),
+            Expr::Bytes(b) => {
+                let s = bytes(b, depth, &self.opts.indent);
+                self.out.push_str(&s);
+            }
             Expr::Kind(k) => {
                 let k = kind(*k);
                 if k.contains('|') && outer > 1 {
@@ -827,12 +907,16 @@ impl Printer<'_> {
             }
             Expr::Ident(n) => self.out.push_str(n),
             Expr::Import(path) => {
-                let n = self.import(path);
+                let n = self.import(path, None);
+                self.out.push_str(&n);
+            }
+            Expr::ImportAs(path, alias) => {
+                let n = self.import(path, Some(alias));
                 self.out.push_str(&n);
             }
             Expr::Builtin(name) => match name.rsplit_once('.') {
                 Some((path, f)) => {
-                    let n = self.import(path);
+                    let n = self.import(path, None);
                     let _ = write!(self.out, "{n}.{f}");
                 }
                 None => self.out.push_str(name),
@@ -1022,19 +1106,132 @@ fn string(s: &str, depth: usize, unit: &str) -> String {
     o
 }
 
-fn bytes(b: &[u8]) -> String {
-    let mut o = String::from("'");
-    for &c in b {
-        match c {
-            b'\'' => o.push_str("\\'"),
-            b'\\' => o.push_str("\\\\"),
-            b'\n' => o.push_str("\\n"),
-            0x20..=0x7e => o.push(char::from(c)),
-            _ => {
-                let _ = write!(o, "\\x{c:02x}");
+/// Go's `literal.Bytes.WithOptionalTabIndent(depth).Quote`: single-line with `\xNN` for
+/// bytes that are not UTF-8 and escapes for runes `strconv.IsPrint` rejects; multi-line
+/// (with as many `#` as a `'''` in the data needs) when the data has a newline.
+fn bytes(b: &[u8], depth: usize, unit: &str) -> String {
+    let multiline = b.contains(&b'\n');
+    let hash = "#".repeat(if multiline { triple_quote_hashes(b) } else { 0 });
+    let pad = unit.repeat(depth + 1);
+    let mut o = hash.clone();
+    if multiline {
+        o.push_str("'''\n");
+        if b[0] != b'\n' {
+            o.push_str(&pad);
+        }
+    } else {
+        o.push('\'');
+    }
+    let esc = |o: &mut String| {
+        o.push('\\');
+        o.push_str(&hash);
+    };
+    let mut at = 0;
+    for chunk in b.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            at += c.len_utf8();
+            if multiline && c == '\n' {
+                o.push('\n');
+                if b.get(at).is_some_and(|&n| n != b'\n') {
+                    o.push_str(&pad);
+                }
+                continue;
             }
+            if (!multiline && c == '\'') || c == '\\' {
+                esc(&mut o);
+                o.push(c);
+                continue;
+            }
+            if cuecue_stdlib::text::strconv::is_print(i64::from(u32::from(c))) {
+                o.push(c);
+                continue;
+            }
+            esc(&mut o);
+            let _ = match c {
+                '\u{7}' => write!(o, "a"),
+                '\u{8}' => write!(o, "b"),
+                '\u{c}' => write!(o, "f"),
+                '\n' => write!(o, "n"),
+                '\r' => write!(o, "r"),
+                '\t' => write!(o, "t"),
+                '\u{b}' => write!(o, "v"),
+                c if u32::from(c) < 0x20 || c == '\u{7f}' => write!(o, "x{:02x}", u32::from(c)),
+                c if u32::from(c) < 0x10000 => write!(o, "u{:04x}", u32::from(c)),
+                c => write!(o, "U{:08x}", u32::from(c)),
+            };
+        }
+        for &x in chunk.invalid() {
+            at += 1;
+            esc(&mut o);
+            let _ = write!(o, "x{x:02x}");
         }
     }
-    o.push('\'');
+    if multiline {
+        o.push('\n');
+        o.push_str(&pad);
+        o.push_str("'''");
+    } else {
+        o.push('\'');
+    }
+    o.push_str(&hash);
     o
+}
+
+/// Go's `requiredHashCount`: one more `#` than follows any `'''` in `b`.
+fn triple_quote_hashes(b: &[u8]) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while let Some(j) = b[i..].windows(3).position(|w| w == b"'''") {
+        i += j + 3;
+        while b.get(i) == Some(&b'\'') {
+            i += 1;
+        }
+        let e = i - 1;
+        while b.get(i) == Some(&b'#') {
+            i += 1;
+        }
+        n = n.max(i - e);
+    }
+    n
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    fn eval(src: &str) -> String {
+        let mut ctx = crate::Context::new();
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            optional: true,
+            ..crate::PrintOptions::default()
+        };
+        ctx.print(v, &opts)
+    }
+
+    #[test]
+    fn optional_fields_in_error_print_their_conjuncts() {
+        let out = eval("Foo: {foo?: Foo, bar: string}\n");
+        assert!(out.contains("foo?: Foo"), "{out}");
+        let out = eval("a: {b?: int & string, c: 1}\n");
+        assert!(out.contains("b?: int & string"), "{out}");
+    }
+
+    #[test]
+    fn bytes_quote_as_go() {
+        assert_eq!(
+            super::bytes("Hello, 世界".as_bytes(), 0, "\t"),
+            "'Hello, 世界'"
+        );
+        assert_eq!(super::bytes(b"\xff\x00'x\\", 0, "\t"), r"'\xff\x00\'x\\'");
+        assert_eq!(
+            super::bytes(b"l1\n\xfe '''#", 0, "\t"),
+            "##'''\n\tl1\n\t\\##xfe '''#\n\t'''##"
+        );
+    }
+
+    #[test]
+    fn unresolved_struct_disjunction_prints_its_arms() {
+        let out = eval("d: {x: 1 | 2} & ({x: 1} | {x: 2, y: 3})\n");
+        assert!(out.starts_with("d: {x: 1} | {"), "{out}");
+    }
 }

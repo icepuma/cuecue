@@ -6,10 +6,11 @@
 //! Like Go it builds an interned item tree, collects referenced definitions, optimizes
 //! (`allOf` flattening, `enum` from constants) and renders the schema as CUE syntax.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use cuecue_format::{Constraint, NodeId};
+use cuecue_stdlib::text::regexp;
 use cuecue_syntax::lexer::TokenKind as T;
 
 use crate::jsonschema::Version;
@@ -152,11 +153,43 @@ pub trait SchemaValue: Clone {
     fn package(&self) -> String {
         String::new()
     }
+    /// Whether every instance of `other` is an instance of `self`, as written (Go's
+    /// `Subsume(other, cue.Raw())`).
+    fn subsumes_raw(&self, _other: &Self) -> bool {
+        false
+    }
+    /// Whether `self` and `other` are the same value (Go's `Value.Equals`); by default, whether
+    /// each subsumes the other.
+    fn equals(&self, other: &Self) -> bool {
+        self.subsumes_raw(other) && other.subsumes_raw(self)
+    }
     /// `self` evaluated (Go's `Value.Eval`): [`SchemaValue::expr`] of an unresolved
     /// disjunction then gives its alternatives, even if `self` was written as a selector.
     #[must_use]
     fn eval(&self) -> Self {
         self.clone()
+    }
+    /// Whether the value accepts every string once unified with `string` (Go's
+    /// `acceptsAllString`): `_` and `string` do, `=~"x"` does not.
+    fn accepts_all_strings(&self) -> bool {
+        false
+    }
+    /// [`SchemaValue::subsumes`], also true when only pattern constraints could not be
+    /// compared (Go's `subsume.ErrInexact`).
+    fn subsumes_inexact(&self, other: &Self) -> bool {
+        self.subsumes(other)
+    }
+    /// The values `self`'s conjuncts reference (Go's `dep.Visit`, each `Dependency.Node`).
+    fn dependencies(&self) -> Vec<Self> {
+        Vec::new()
+    }
+    /// Whether `self` and `other` are the same node (Go compares `*adt.Vertex`).
+    fn same(&self, _other: &Self) -> bool {
+        false
+    }
+    /// Go's `Value.Path`, for messages.
+    fn path(&self) -> String {
+        String::new()
     }
     /// Whether every instance of `other` is an instance of `self`, ignoring closedness and
     /// optionality (Go's `Subsume(other, cue.Schema())`).
@@ -212,9 +245,6 @@ impl Mode {
 }
 
 type I = usize;
-
-/// How deeply values may nest (a cycle the reference tracking misses ends here).
-const MAX_DEPTH: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Item {
@@ -343,7 +373,6 @@ struct Gen<'c, V> {
     /// The package of each of `defs`.
     def_pkgs: Vec<String>,
     errs: Vec<String>,
-    depth: usize,
     /// The names of `defs`, once assigned.
     names: Vec<String>,
     /// While a definition wrapping a non-definition is regenerated: references to the
@@ -447,7 +476,6 @@ impl<'c, V: SchemaValue> Gen<'c, V> {
             defs: Vec::new(),
             def_pkgs: Vec::new(),
             errs: Vec::new(),
-            depth: 0,
             names: Vec::new(),
             redirect: None,
             inlining_non_def: false,
@@ -513,13 +541,7 @@ impl<V: SchemaValue> Gen<'_, V> {
     }
 
     fn make_item(&mut self, v: &V, mode: Mode) -> I {
-        if self.depth > MAX_DEPTH {
-            self.errs.push("value nested too deeply".into());
-            return self.intern(Item::False);
-        }
-        self.depth += 1;
         let it = self.make_item0(v, mode);
-        self.depth -= 1;
         let mut i = self.intern(it);
         let docs = v.doc();
         let desc = match &self.cfg.description_func {
@@ -904,6 +926,9 @@ impl<V: SchemaValue> Gen<'_, V> {
                 all_of.push(self.make_item(&c, Mode::Open));
                 continue;
             }
+            // The pattern constraints of this conjunct with their items' conjuncts, which
+            // are redundant in the fields they match.
+            let mut pattern_constraints: Vec<(String, HashSet<I>)> = Vec::new();
             for (pat, val) in c.patterns() {
                 let re = match pat.literal() {
                     Some(Literal::String(s)) => Some(format!("^{}$", regex_quote(&s))),
@@ -912,17 +937,22 @@ impl<V: SchemaValue> Gen<'_, V> {
                             Some(Literal::String(s)) => Some(s),
                             _ => None,
                         },
-                        _ if pat.incomplete_kind() == Kind::STRING => Some(String::new()),
+                        _ if pat.accepts_all_strings() => Some(String::new()),
                         _ => None,
                     },
                 };
+                // Go's `regexp.Compile` must accept it too.
+                let re = re.filter(|re| regexp::match_(re, "").is_ok());
                 if let Some(re) = re {
-                    if re.is_empty() {
+                    if re.is_empty() && pat.accepts_all_strings() {
                         universal = true;
                     }
                     let it = self.make_item(&val, mode.descend());
                     let j = join(self, patterns.get(&re).copied(), Some(it));
-                    patterns.insert(re, j);
+                    patterns.insert(re.clone(), j);
+                    let mut cs = Vec::new();
+                    self.item_siblings(it, &mut cs);
+                    pattern_constraints.push((re, cs.into_iter().collect()));
                 } else {
                     let t = self.intern(Item::True);
                     let j = join(self, patterns.get("").copied(), Some(t));
@@ -941,7 +971,28 @@ impl<V: SchemaValue> Gen<'_, V> {
                         }
                     }
                 }
-                let it = self.make_item(&f.value, mode.descend());
+                let mut it = self.make_item(&f.value, mode.descend());
+                if matches!(self.item(it), Item::AllOf(es) if es.len() > 1) {
+                    let mut elems: Option<Vec<I>> = None;
+                    for (re, cs) in &pattern_constraints {
+                        if !regexp::match_(re, &f.name).unwrap_or(false) {
+                            continue;
+                        }
+                        let es = elems.get_or_insert_with(|| {
+                            let mut out = Vec::new();
+                            self.item_siblings(it, &mut out);
+                            out
+                        });
+                        es.retain(|e| !cs.contains(e));
+                    }
+                    if let Some(es) = elems {
+                        it = if es.is_empty() {
+                            self.intern(Item::True)
+                        } else {
+                            self.intern(Item::AllOf(es))
+                        };
+                    }
+                }
                 let j = join(self, properties.get(&f.name).copied(), Some(it));
                 properties.insert(f.name, j);
             }
@@ -1117,6 +1168,18 @@ impl<V: SchemaValue> Gen<'_, V> {
             }
         }
         Some(out)
+    }
+
+    /// Go's `itemConjuncts`: the operands of nested `allOf`s, in order.
+    fn item_siblings(&self, i: I, out: &mut Vec<I>) {
+        match self.item(i) {
+            Item::AllOf(es) => {
+                for &e in es {
+                    self.item_siblings(e, out);
+                }
+            }
+            _ => out.push(i),
+        }
     }
 
     fn is_true(&self, i: I) -> bool {

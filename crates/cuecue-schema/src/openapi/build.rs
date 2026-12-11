@@ -1,7 +1,9 @@
 //! CUE definitions to an `OpenAPI` 3 document (Go's `openapi.Generate`/`Gen`, the builder of
 //! `encoding/openapi/build.go`), over [`SchemaValue`].
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::generate::{FieldKind, Kind, Literal, Op, SchemaValue};
 use crate::path::{CuePath, Selector};
@@ -115,7 +117,7 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
         schemas: Vec::new(),
         path: Vec::new(),
         errs: Vec::new(),
-        depth: 0,
+        cycle_nodes: Vec::new(),
         externals: BTreeMap::new(),
         expand_next: false,
     };
@@ -237,18 +239,78 @@ struct Ctx<'c, V> {
     schemas: Obj,
     path: Vec<Selector>,
     errs: Vec<String>,
-    depth: usize,
+    /// The values being built, innermost last (Go's `cycleNodes`).
+    cycle_nodes: Vec<V>,
 }
 
-/// The parts of a parent builder a disjunct builder compares with (Go's `core`).
-#[derive(Clone, Default)]
-struct Core {
+/// What a builder sees of its `core` (Go's `builder.core`): the parent builder a disjunct
+/// builder was made from, or in structural mode the core builder of the same position.
+struct Core<V> {
     typ: String,
     format: String,
+    node: Option<Rc<CoreInfo<V>>>,
 }
 
-#[derive(Default)]
-struct B {
+impl<V> Clone for Core<V> {
+    fn clone(&self) -> Self {
+        Core {
+            typ: self.typ.clone(),
+            format: self.format.clone(),
+            node: self.node.clone(),
+        }
+    }
+}
+
+/// The structure of a core builder that other builders consult (Go's `builder.values`,
+/// `properties` and `items` of a builder made by `newCoreBuilder`).
+struct CoreInfo<V> {
+    values: Vec<V>,
+    properties: Vec<(String, Rc<CoreInfo<V>>)>,
+    items: Option<Rc<CoreInfo<V>>>,
+    /// The type and format the core builder ended up with.
+    typ: RefCell<String>,
+    format: RefCell<String>,
+}
+
+impl<V> CoreInfo<V> {
+    fn core(node: &Rc<Self>) -> Core<V> {
+        Core {
+            typ: node.typ.borrow().clone(),
+            format: node.format.borrow().clone(),
+            node: Some(node.clone()),
+        }
+    }
+
+    fn property(&self, label: &str) -> Option<&Rc<Self>> {
+        self.properties
+            .iter()
+            .find(|(k, _)| k == label)
+            .map(|(_, n)| n)
+    }
+}
+
+/// A core builder being collected (Go's `buildCore`).
+struct CoreNode<V> {
+    b: B<V>,
+    kind: Kind,
+    values: Vec<V>,
+    properties: Vec<(String, CoreNode<V>)>,
+    items: Option<Box<CoreNode<V>>>,
+}
+
+impl<V> CoreNode<V> {
+    fn new() -> Self {
+        CoreNode {
+            b: B::default(),
+            kind: Kind::BOTTOM,
+            values: Vec::new(),
+            properties: Vec::new(),
+            items: None,
+        }
+    }
+}
+
+struct B<V> {
     typ: String,
     format: String,
     single: Option<Obj>,
@@ -256,10 +318,27 @@ struct B {
     current: Option<usize>,
     all_of: Vec<Obj>,
     deprecated: bool,
-    core: Option<Core>,
+    core: Option<Core<V>>,
+    /// The structure of this builder if it is a core builder.
+    own: Option<Rc<CoreInfo<V>>>,
+    filled: Option<Obj>,
 }
 
-const MAX_DEPTH: usize = 100;
+impl<V> Default for B<V> {
+    fn default() -> Self {
+        B {
+            typ: String::new(),
+            format: String::new(),
+            single: None,
+            current: None,
+            all_of: Vec::new(),
+            deprecated: false,
+            core: None,
+            own: None,
+            filled: None,
+        }
+    }
+}
 
 impl<V: SchemaValue> Ctx<'_, V> {
     fn make_ref(&self, p: &CuePath) -> String {
@@ -281,24 +360,35 @@ impl<V: SchemaValue> Ctx<'_, V> {
     }
 
     /// Go's `builder.schema`.
-    fn schema(&mut self, core: Option<Core>, name: Selector, v: &V) -> Obj {
-        if self.depth > MAX_DEPTH {
-            self.errs.push("value nested too deeply".into());
-            return Vec::new();
-        }
-        self.depth += 1;
+    fn schema(&mut self, core: Option<Core<V>>, name: Selector, v: &V) -> Obj {
         self.path.push(name);
-        let mut b = B {
-            core,
-            ..B::default()
+        let s = if core.is_none() && self.structural() {
+            // Go's `newCoreBuilder`, `buildCore` and `coreSchema`.
+            let mut n = CoreNode::new();
+            self.build_core(&mut n, v);
+            let (mut b, _, _) = self.core_schema(n);
+            self.fill_schema(&mut b, v)
+        } else {
+            let mut b = B {
+                core,
+                ..B::default()
+            };
+            self.fill_schema(&mut b, v)
         };
-        let s = self.fill_schema(&mut b, v);
         self.path.pop();
-        self.depth -= 1;
         s
     }
 
-    fn fill_schema(&mut self, b: &mut B, v: &V) -> Obj {
+    /// Go's `buildContext.structural`: set with `ExpandReferences`.
+    fn structural(&self) -> bool {
+        self.cfg.expand_references
+    }
+
+    /// Go's `builder.fillSchema`.
+    fn fill_schema(&mut self, b: &mut B<V>, v: &V) -> Obj {
+        if let Some(s) = &b.filled {
+            return s.clone();
+        }
         if b.core.is_none() {
             b.typ = value_type(v.incomplete_kind()).into();
         }
@@ -306,20 +396,148 @@ impl<V: SchemaValue> Ctx<'_, V> {
         b.deprecated = v
             .attribute("protobuf")
             .is_some_and(|a| a.split(',').skip(1).any(|x| x.trim() == "deprecated"));
-        let is_ref = self.value(b, v);
-        if is_ref {
-            b.typ.clear();
+        let several = |c: &Core<V>| c.node.as_ref().is_some_and(|n| n.values.len() > 1);
+        if b.core.as_ref().is_none_or(several) {
+            let is_ref = self.value(b, v);
+            if is_ref {
+                b.typ.clear();
+            }
+            if !is_ref && !self.structural() {
+                self.get_doc(b, v);
+            }
         }
-        if !is_ref {
-            self.get_doc(b, v);
-        }
-        let mut s = finish(b);
+        let mut s = finish(b, self.structural());
         simplify(b, &mut s);
         sort_schema(&mut s);
+        b.filled = Some(s.clone());
         s
     }
 
-    fn get_doc(&mut self, b: &mut B, v: &V) {
+    /// Go's `builder.buildCore`: collects the values at one position of a structural
+    /// schema, and the positions below it.
+    fn build_core(&mut self, n: &mut CoreNode<V>, v: &V) {
+        self.cycle_nodes.push(v.clone());
+        self.build_core0(n, v);
+        self.cycle_nodes.pop();
+    }
+
+    fn build_core0(&mut self, n: &mut CoreNode<V>, v: &V) {
+        if !self.cfg.expand_references && v.reference().is_some_and(|(_, p)| !p.0.is_empty()) {
+            return;
+        }
+        self.get_doc(&mut n.b, v);
+        let format = extract_format(v);
+        let mut v = v.clone();
+        if format.is_empty() {
+            v = v.eval();
+            n.kind = v.incomplete_kind();
+            if n.kind == Kind::STRUCT {
+                if let Some(t) = v.any_field() {
+                    if !self.check_cycle(&t) {
+                        return;
+                    }
+                    let items = n.items.get_or_insert_with(|| Box::new(CoreNode::new()));
+                    self.build_core(items, &t);
+                }
+                self.build_core_struct(n, &v);
+            } else if n.kind == Kind::LIST
+                && let (_, Some(t)) = v.list()
+            {
+                if !self.check_cycle(&t) {
+                    return;
+                }
+                let items = n.items.get_or_insert_with(|| Box::new(CoreNode::new()));
+                self.build_core(items, &t);
+            }
+        } else {
+            n.b.format = format;
+        }
+        if n.values.iter().any(|x| x.equals(&v)) {
+            return;
+        }
+        n.values.push(v);
+    }
+
+    /// Go's `builder.buildCoreStruct`.
+    fn build_core_struct(&mut self, n: &mut CoreNode<V>, v: &V) {
+        if let (Op::Or | Op::And, args) = v.expr() {
+            for a in &args {
+                self.build_core(n, a);
+            }
+        }
+        for f in v.fields() {
+            let i = match n.properties.iter().position(|(k, _)| *k == f.name) {
+                Some(i) => i,
+                None => {
+                    n.properties.push((f.name.clone(), CoreNode::new()));
+                    n.properties.len() - 1
+                }
+            };
+            self.build_core(&mut n.properties[i].1, &f.value);
+        }
+    }
+
+    /// Go's `builder.coreSchema`: the core builder with its sub-builders filled, the
+    /// structure other builders consult, and its schema.
+    fn core_schema(&mut self, n: CoreNode<V>) -> (B<V>, Rc<CoreInfo<V>>, Obj) {
+        let CoreNode {
+            mut b,
+            kind,
+            values,
+            properties,
+            items,
+        } = n;
+        let items = items.map(|i| self.core_schema_with_name(*i, Selector::Str("*".into())));
+        let mut subs = Vec::new();
+        let mut p = Vec::new();
+        for (k, sub) in properties {
+            let (info, schema) = self.core_schema_with_name(sub, Selector::Str(k.clone()));
+            set(&mut p, &k, J::Obj(schema));
+            subs.push((k, info));
+        }
+        if kind == Kind::LIST {
+            if let Some((_, schema)) = &items {
+                b.set_type("array", "");
+                set_single(&mut b, "items", J::Obj(schema.clone()));
+            }
+        } else if kind == Kind::STRUCT {
+            if !p.is_empty() || items.is_some() {
+                b.set_type("object", "");
+            }
+            if !p.is_empty() {
+                set_single(&mut b, "properties", J::Obj(p));
+            }
+            if let Some((_, schema)) = &items {
+                set_single(&mut b, "additionalProperties", J::Obj(schema.clone()));
+            }
+        }
+        let info = Rc::new(CoreInfo {
+            values,
+            properties: subs,
+            items: items.map(|(i, _)| i),
+            typ: RefCell::new(String::new()),
+            format: RefCell::new(String::new()),
+        });
+        b.own = Some(info.clone());
+        let schema = if let [v] = info.values.as_slice() {
+            self.fill_schema(&mut b, v)
+        } else {
+            finish(&mut b, self.structural())
+        };
+        b.typ.clone_into(&mut info.typ.borrow_mut());
+        b.format.clone_into(&mut info.format.borrow_mut());
+        (b, info, schema)
+    }
+
+    /// Go's `builder.coreSchemaWithName`.
+    fn core_schema_with_name(&mut self, n: CoreNode<V>, name: Selector) -> (Rc<CoreInfo<V>>, Obj) {
+        self.path.push(name);
+        let (_, info, schema) = self.core_schema(n);
+        self.path.pop();
+        (info, schema)
+    }
+
+    fn get_doc(&mut self, b: &mut B<V>, v: &V) {
         let docs = v.doc();
         let doc = match &self.cfg.description_func {
             Some(f) => {
@@ -340,14 +558,39 @@ impl<V: SchemaValue> Ctx<'_, V> {
             .is_some_and(|re| re.is_match(&format!("Schema/{key}")))
     }
 
-    fn set_filter(&self, b: &mut B, key: &str, v: J) {
+    fn set_filter(&self, b: &mut B<V>, key: &str, v: J) {
         if !self.filtered(key) {
             b.set(key, v);
         }
     }
 
     /// Go's `builder.value`: references become `$ref`s, the rest is dispatched on its kind.
-    fn value(&mut self, b: &mut B, v: &V) -> bool {
+    fn value(&mut self, b: &mut B<V>, v: &V) -> bool {
+        self.cycle_nodes.push(v.clone());
+        let r = self.value0(b, v);
+        self.cycle_nodes.pop();
+        r
+    }
+
+    /// Go's `checkCycle`: with expanded references, whether `v` refers to none of the
+    /// values being built.
+    fn check_cycle(&mut self, v: &V) -> bool {
+        if !self.cfg.expand_references {
+            return true;
+        }
+        for d in v.dependencies() {
+            if self.cycle_nodes.iter().any(|n| n.same(&d)) {
+                self.errs.push(format!(
+                    "cycle in reference at {}: cyclic structures not allowed when reference expansion is requested",
+                    v.path()
+                ));
+                return false;
+            }
+        }
+        true
+    }
+
+    fn value0(&mut self, b: &mut B<V>, v: &V) -> bool {
         let mut values = Vec::new();
         let mut is_ref = false;
         let mut disallow_default = false;
@@ -368,7 +611,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     let r = f.rsplit('.').next().unwrap_or(&f).to_owned();
                     if !refs.contains(&r) {
                         refs.push(r.clone());
-                        add_ref(b, &r);
+                        add_ref(b, &r, self.structural());
                         self.externals.entry(r).or_insert((c.clone(), true));
                     }
                     disallow_default = true;
@@ -389,7 +632,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
                         continue;
                     }
                     refs.push(r.clone());
-                    add_ref(b, &r);
+                    add_ref(b, &r, self.structural());
                     if !root.package().is_empty()
                         && let Some(t) = root.lookup(&path)
                     {
@@ -444,7 +687,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
     }
 
     /// Go's `builder.disjunction`.
-    fn disjunction(&mut self, b: &mut B, a: &[V]) {
+    fn disjunction(&mut self, b: &mut B<V>, a: &[V]) {
         let mut disjuncts = Vec::new();
         let mut enums = Vec::new();
         let mut nullable = false;
@@ -478,7 +721,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
         for v in &disjuncts {
             let mut c = b.child();
             self.value(&mut c, v);
-            let t = finish(&mut c);
+            let t = finish(&mut c, self.structural());
             if t.is_empty() && c.typ.is_empty() {
                 return;
             }
@@ -488,7 +731,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
             let subsumed: Vec<J> = disjuncts
                 .iter()
                 .enumerate()
-                .filter(|&(j, w)| i != j && v.subsumes(w))
+                .filter(|&(j, w)| i != j && v.subsumes_inexact(w))
                 .map(|(j, _)| J::Obj(schemas[j].clone()))
                 .collect();
             let t = schemas[i].clone();
@@ -507,7 +750,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
         b.set("oneOf", J::List(any_of));
     }
 
-    fn dispatch(&mut self, b: &mut B, v: &V) {
+    fn dispatch(&mut self, b: &mut B<V>, v: &V) {
         let k = v.incomplete_kind();
         if k == Kind::NULL {
             set_single(b, "nullable", J::Bool(true));
@@ -534,7 +777,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
         }
     }
 
-    fn object(&mut self, b: &mut B, v: &V) {
+    fn object(&mut self, b: &mut B<V>, v: &V) {
         if let (Op::Call, a) = v.expr() {
             let n = a
                 .first()
@@ -566,7 +809,12 @@ impl<V: SchemaValue> Ctx<'_, V> {
             _ => Vec::new(),
         };
         for f in &fields {
-            let schema = self.schema(None, Selector::Str(f.name.clone()), &f.value);
+            let core = b
+                .core
+                .as_ref()
+                .and_then(|c| c.node.as_ref()?.property(&f.name))
+                .map(CoreInfo::core);
+            let schema = self.schema(core, Selector::Str(f.name.clone()), &f.value);
             if b.core.is_none() || !schema.is_empty() {
                 set(&mut properties, &f.name, J::Obj(schema));
             }
@@ -587,7 +835,14 @@ impl<V: SchemaValue> Ctx<'_, V> {
         if !properties.is_empty() {
             set_single(b, "properties", J::Obj(properties));
         }
-        if let Some(t) = v.any_field() {
+        let core_items = b
+            .core
+            .as_ref()
+            .is_some_and(|c| c.node.as_ref().is_some_and(|n| n.items.is_some()));
+        if !core_items
+            && let Some(t) = v.any_field()
+            && self.check_cycle(&t)
+        {
             let schema = self.schema(None, Selector::Str("*".into()), &t);
             if !schema.is_empty() {
                 set_single(b, "additionalProperties", J::Obj(schema));
@@ -595,7 +850,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
         }
     }
 
-    fn array(&mut self, b: &mut B, v: &V) {
+    fn array(&mut self, b: &mut B<V>, v: &V) {
         if let (Op::Call, a) = v.expr() {
             let n = a
                 .first()
@@ -625,8 +880,13 @@ impl<V: SchemaValue> Ctx<'_, V> {
         if rest.is_some() && n > 0 {
             self.set_filter(b, "minItems", J::Num(n.to_string()));
         }
-        if let Some(t) = rest {
-            let t = self.schema(None, Selector::Str("*".into()), &t);
+        if let Some(t) = rest.filter(|t| self.check_cycle(t)) {
+            let core = b
+                .core
+                .as_ref()
+                .and_then(|c| c.node.as_ref()?.items.as_ref())
+                .map(CoreInfo::core);
+            let t = self.schema(core, Selector::Str("*".into()), &t);
             if n > 0 {
                 self.set_filter(b, "additionalItems", J::Obj(t));
             } else if b.core.is_none() || !t.is_empty() {
@@ -635,7 +895,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
         }
     }
 
-    fn number(&mut self, b: &mut B, (op, a): (Op, Vec<V>)) {
+    fn number(&mut self, b: &mut B<V>, (op, a): (Op, Vec<V>)) {
         let num = || {
             a.first()
                 .and_then(SchemaValue::literal)
@@ -677,7 +937,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
         }
     }
 
-    fn string(&mut self, b: &mut B, (op, a): (Op, Vec<V>)) {
+    fn string(&mut self, b: &mut B<V>, (op, a): (Op, Vec<V>)) {
         match op {
             Op::RegexMatch | Op::NotRegexMatch => {
                 let Some(Literal::String(s)) = a.first().and_then(SchemaValue::literal) else {
@@ -713,12 +973,14 @@ fn int_arg<V: SchemaValue>(a: &[V]) -> J {
     }
 }
 
-impl B {
-    fn child(&self) -> B {
+impl<V> B<V> {
+    /// Go's `newOASBuilder`.
+    fn child(&self) -> B<V> {
         B {
-            core: Some(self.core.clone().unwrap_or(Core {
+            core: Some(self.core.clone().unwrap_or_else(|| Core {
                 typ: self.typ.clone(),
                 format: self.format.clone(),
+                node: self.own.clone(),
             })),
             typ: self.typ.clone(),
             format: self.format.clone(),
@@ -758,20 +1020,24 @@ impl B {
     }
 }
 
-fn add_ref(b: &mut B, name: &str) {
+fn add_ref<V>(b: &mut B<V>, name: &str, structural: bool) {
     let r = format!("#/components/schemas/{name}");
     let mut c = b.child();
     c.all_of.push(vec![("$ref".into(), J::Str(r))]);
-    b.add(finish(&mut c));
+    b.add(finish(&mut c, structural));
 }
 
-fn set_single(b: &mut B, key: &str, v: J) {
+fn set_single<V>(b: &mut B<V>, key: &str, v: J) {
     set(b.single.get_or_insert_with(Vec::new), key, v);
 }
 
-/// Go's `builder.finish`.
-fn finish(b: &mut B) -> Obj {
-    let mut t = match b.all_of.len() {
+/// Go's `builder.finish`. As in Go, the single fields become the result, so a second call
+/// adds to them again.
+fn finish<V>(b: &mut B<V>, structural: bool) -> Obj {
+    if let Some(s) = &b.filled {
+        return s.clone();
+    }
+    let t = match b.all_of.len() {
         0 => Vec::new(),
         1 if !exists(&b.all_of[0], "$ref") || b.single.is_none() => b.all_of[0].clone(),
         _ => vec![(
@@ -779,25 +1045,30 @@ fn finish(b: &mut B) -> Obj {
             J::List(b.all_of.iter().cloned().map(J::Obj).collect()),
         )],
     };
-    if let Some(s) = &b.single {
-        let mut s = s.clone();
-        s.extend(t);
-        t = s;
+    let (deprecated, typ, format) = (b.deprecated, b.typ.clone(), b.format.clone());
+    let core = b.core.as_ref().map(|c| (c.typ.clone(), c.format.clone()));
+    let mut own = t;
+    let t = match &mut b.single {
+        Some(s) => {
+            s.extend(own);
+            s
+        }
+        None => &mut own,
+    };
+    if deprecated {
+        set(t, "deprecated", J::Bool(true));
     }
-    if b.deprecated {
-        set(&mut t, "deprecated", J::Bool(true));
-    }
-    if !b.typ.is_empty() {
-        let differs = b.core.as_ref().is_none_or(|c| c.typ != b.typ);
-        if differs && !exists(&t, "type") {
-            set(&mut t, "type", J::Str(b.typ.clone()));
+    if !typ.is_empty() {
+        let differs = core.as_ref().is_none_or(|c| c.0 != typ && !structural);
+        if differs && !exists(t, "type") {
+            set(t, "type", J::Str(typ));
         }
     }
-    if !b.format.is_empty() && b.core.as_ref().is_none_or(|c| c.format != b.format) {
-        set(&mut t, "format", J::Str(b.format.clone()));
+    if !format.is_empty() && core.as_ref().is_none_or(|c| c.1 != format) {
+        set(t, "format", J::Str(format));
     }
-    sort_schema(&mut t);
-    t
+    sort_schema(t);
+    t.clone()
 }
 
 fn field_order(k: &str) -> i32 {
@@ -833,7 +1104,7 @@ fn sort_schema(s: &mut Obj) {
 }
 
 /// Go's `simplify`: bounds implied by a sized-number format are dropped.
-fn simplify(b: &B, t: &mut Obj) {
+fn simplify<V>(b: &B<V>, t: &mut Obj) {
     if b.format.is_empty() || !(b.typ == "number" || b.typ == "integer") {
         return;
     }
@@ -926,7 +1197,14 @@ fn deref<V: SchemaValue>(v: &V) -> V {
 
 /// Go's `appendSplit`: the operands of nested `op`.
 fn split<V: SchemaValue>(op: Op, v: &V) -> Vec<V> {
-    let (o, args) = v.expr();
+    let (o, all) = v.expr();
+    // Operands that subsume each other are the same.
+    let mut args: Vec<V> = Vec::with_capacity(all.len());
+    for a in all {
+        if !args.iter().any(|b| a.subsumes_raw(b) && b.subsumes_raw(&a)) {
+            args.push(a);
+        }
+    }
     if o == Op::None && args.len() == 1 {
         return args;
     }

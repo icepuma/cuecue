@@ -24,7 +24,10 @@ fn export(src: &str) -> Result<String, String> {
     let root = rt.root(id);
     rt.export_json(root).map_err(|es| {
         es.iter()
-            .map(|e| format!("{}: {}", rt.path_string(&e.path), e.err.msg))
+            .map(|e| {
+                let path = e.err.path.as_deref().unwrap_or(&e.path);
+                format!("{}: {}", rt.path_string(path), e.err.msg)
+            })
             .collect::<Vec<_>>()
             .join("\n")
     })
@@ -442,7 +445,7 @@ fn calling_a_value_that_may_become_a_function_is_incomplete() {
         "#X: {\n\t_f: _\n\ta: string\n\tb: _f(a)\n}\nx: #X & {_f: len, a: \"foo\"}",
         r#"{"x":{"a":"foo","b":3}}"#,
     );
-    fails("f: 1\nb: f(2)", "cannot call non-function 1");
+    fails("f: 1\nb: f(2)", "cannot call non-function f (type int)");
 }
 
 #[test]
@@ -523,5 +526,117 @@ fn index_patterns_beside_an_embedded_list() {
     fails(
         "x: {[...], [0]: string}\ny: x & [1, 2]",
         "conflicting values 1 and string",
+    );
+}
+
+#[test]
+fn schema_validator_embedded_in_the_value_it_validates() {
+    ok(
+        "#S: {\n\tmatchN(1, [#x])\n\t#x: t?: \"all\"\n}\ndata: t: \"all\"\ndata: #S",
+        r#"{"data":{"t":"all"}}"#,
+    );
+    fails(
+        "#S: {\n\tmatchN(1, [#x])\n\t#x: t?: \"all\"\n}\ndata: t: \"none\"\ndata: #S",
+        "0 matched, expected 1",
+    );
+}
+
+#[test]
+fn embedded_own_field_embeds_what_the_embedding_adds() {
+    ok(
+        "t: {\n\tc\n\tc: c: g: 1\n}",
+        r#"{"t":{"c":{"g":1,"c":{"g":1}},"g":1}}"#,
+    );
+    ok(
+        "t: {\n\tc.d\n\te: f: 1\n\tc: d: c: d: e: g: 1\n}",
+        r#"{"t":{"e":{"g":1,"f":1},"c":{"d":{"e":{"g":1},"c":{"d":{"e":{"g":1}}}}}}}"#,
+    );
+}
+
+/// Go's `selectErrors`: disjuncts failing alike are reported once, as the error of the field
+/// that failed rather than as "N errors in empty disjunction".
+#[test]
+fn disjuncts_failing_alike_report_one_error() {
+    let e = export("x: {t: \"a\"} | {t: \"a\", u: 1} | {t: \"a\", v: 1}\nx: t: \"b\"").unwrap_err();
+    assert!(
+        !e.contains('\n') && e.starts_with("x.t: conflicting values"),
+        "{e}"
+    );
+}
+
+#[test]
+fn repeat_counts_are_bounded_like_go() {
+    fails(
+        "a: \"ab\" * 1000001",
+        "string multiplication count 1000001 exceeds limit of 1000000",
+    );
+    fails("a: \"ab\" * -1", "cannot convert negative number to uint64");
+    ok("a: 'ab' * 2", r#"{"a":"YWJhYg=="}"#);
+    fails("a: [1] * 2", "superseded by list.Repeat");
+}
+
+#[test]
+fn long_reference_chains_do_not_overflow() {
+    use std::fmt::Write as _;
+    let mut src = String::from("a0: 1\n");
+    for i in (1..=20_000).rev() {
+        let _ = writeln!(src, "a{i}: a{} + 1", i - 1);
+    }
+    src.push_str("out: a20000\n");
+    let mut want = String::from("{\"a0\":1");
+    for i in (1..=20_000).rev() {
+        let _ = write!(want, ",\"a{i}\":{}", i + 1);
+    }
+    want.push_str(",\"out\":20001}");
+    ok(&src, &want);
+}
+
+#[test]
+fn disjunctions_fold_left_and_dedup_each_step() {
+    // 40 copies of the same disjunction stay at two results (2^40 without dedup).
+    let mut src = String::from("x: string\n");
+    for _ in 0..40 {
+        src.push_str("x: *\"d\" | string\n");
+    }
+    ok(&src, r#"{"x":"d"}"#);
+    fails("a: *1 | 2\na: 1 | *2", "incomplete value 1 | 2");
+    ok("r: string | *null\nr: string | *\"x\"", r#"{"r":"x"}"#);
+}
+
+#[test]
+fn dynamic_field_aliases_evaluate_the_label_in_the_field_scope() {
+    // `k` in the label is the outer `k`, also where `X` is used below a shadowing `k`.
+    ok(
+        "k: \"a\"\n(k)~X: {v: 1}\ns: {\n\tk: \"b\"\n\ty: X.v\n}\n\"\\(k)x\"~(K,V): K\nm: V\n",
+        r#"{"k":"a","a":{"v":1},"s":{"k":"b","y":1},"ax":"ax","m":"ax"}"#,
+    );
+}
+
+#[test]
+fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
+    // cue/eval/issue4512: each level would otherwise finalize every candidate's `deps`.
+    let mut src = String::from(
+        "#Task: {\n\ttype?: _|_\n\tcmd?: string\n\tscript?: string\n\
+         \t({cmd!: string, script?: _|_} | {script!: string, cmd?: _|_})\n\tdeps?: [...#Node]\n}\n\
+         #Group: {\n\ttype: \"group\"\n\tdeps?: [...#Node]\n\t[!~\"^(type|deps)$\"]: #Task | #Group\n}\n\
+         #Node: #Task | #Group | [...#Node]\n\
+         tasks: [string]: ((#Task | #Group) & {_kind: \"task\"}) | [...#Node]\n\
+         tasks: n0: cmd: \"x\"\n",
+    );
+    for i in 1..7 {
+        let p = i - 1;
+        src += &[
+            "tasks: n",
+            &i.to_string(),
+            ": {cmd: \"x\", deps: [tasks.n",
+            &p.to_string(),
+            "]}\n",
+        ]
+        .concat();
+    }
+    let out = export(&src).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        out.contains(r#""n6":{"cmd":"x","deps":[{"cmd":"x","deps""#),
+        "{out}"
     );
 }

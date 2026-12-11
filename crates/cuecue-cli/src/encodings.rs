@@ -1,5 +1,5 @@
-//! The file types of `cuecue-encoding` beyond JSON, YAML and TOML: `xml+koala` input and
-//! `ini` (with its `flavor=` tag) input and output.
+//! The file types of `cuecue-encoding` beyond JSON, YAML and TOML: `xml+koala` input, `ini`
+//! (with its `flavor=` tag) input and output, `binary`, and `cue import proto`.
 
 use std::fmt::Write as _;
 
@@ -62,10 +62,22 @@ pub(crate) fn output_format(s: &str) -> Result<Option<Format>> {
     }
 }
 
-/// `--out ini`: the value written in the flavor, or the error `cue` reports.
-pub(crate) fn encode_ini(root: cuecue_encoding::NodeRef<'_, '_>, flavor: &str) -> Result<String> {
+/// `--out ini`: the value written in the flavor, or the error `cue` reports, with the
+/// position `pos` gives for the offending path.
+pub(crate) fn encode_ini(
+    root: cuecue_encoding::NodeRef<'_, '_>,
+    flavor: &str,
+    pos: &mut dyn FnMut(&str) -> Option<String>,
+) -> Result<String> {
     let cfg = ini::Config::flavor(flavor).unwrap_or_default();
-    ini::encode(root, &cfg).map_err(|e| Fail::new(format!("{}:", e.message)))
+    ini::encode(root, &cfg).map_err(|e| {
+        let mut m = format!("{}:", e.message);
+        if let Some(p) = pos(&e.path) {
+            m.push_str("\n    ");
+            m.push_str(&p);
+        }
+        Fail::new(m)
+    })
 }
 
 /// `cue import binary [--ext e]... <files or dirs>`: each file becomes a bytes literal in
@@ -111,6 +123,123 @@ pub(crate) fn import_binary(a: &crate::EvalArgs, args: &[String]) -> Result<()> 
                     .map_err(|e| Fail::new(format!("error writing \"{out}\": {e}")))?;
             }
         }
+    }
+    crate::output::stdout(&stdout)
+}
+
+/// The `.proto` files `args` name: files, directories, and `dir/...` trees (skipping
+/// `cue.mod` and hidden directories).
+fn proto_files(args: &[String]) -> Vec<String> {
+    fn walk(dir: &std::path::Path, rec: bool, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut found = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let p = e.path();
+            if p.is_dir() {
+                if rec && !name.starts_with(['.', '_']) && name != "cue.mod" {
+                    walk(&p, rec, &mut found);
+                }
+            } else if name.ends_with(".proto") {
+                found.push(p.to_string_lossy().into_owned());
+            }
+        }
+        found.sort();
+        out.extend(found);
+    }
+    let mut out = Vec::new();
+    for a in args {
+        if let Some(dir) = a.strip_suffix("...") {
+            let dir = dir.trim_end_matches('/');
+            walk(
+                std::path::Path::new(if dir.is_empty() { "." } else { dir }),
+                true,
+                &mut out,
+            );
+        } else if std::path::Path::new(a).is_dir() {
+            walk(std::path::Path::new(a), false, &mut out);
+        } else {
+            out.push(a.clone());
+        }
+    }
+    out.iter()
+        .map(|p| p.strip_prefix("./").unwrap_or(p).to_owned())
+        .collect()
+}
+
+/// The module root and path above the current directory, if any.
+fn module() -> Option<(std::path::PathBuf, String)> {
+    let cwd = std::env::current_dir().ok()?;
+    let root = cwd
+        .ancestors()
+        .find(|d| d.join("cue.mod/module.cue").is_file())?
+        .to_path_buf();
+    let src = std::fs::read_to_string(root.join("cue.mod/module.cue")).ok()?;
+    let path = src
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("module:"))
+        .map_or_else(String::new, |m| m.trim().trim_matches('"').to_owned());
+    Some((root, path))
+}
+
+/// `cue import proto [-I path]... <files>`: CUE files generated from `.proto` files, next to
+/// them inside the module, else under `cue.mod/gen`.
+pub(crate) fn import_proto(a: &crate::EvalArgs, args: &[String]) -> Result<()> {
+    use cuecue_encoding::proto;
+    let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+    let (root, module) = module().unwrap_or_else(|| (cwd.clone(), String::new()));
+    let root_s = root.to_string_lossy().into_owned();
+    let mut paths = a.proto_path.clone();
+    if !module.is_empty() {
+        paths.insert(0, root_s.clone());
+    }
+    let cfg = proto::Config {
+        root: root_s.clone(),
+        module,
+        paths,
+        pkg_name: a.package.clone().unwrap_or_default(),
+        enum_mode: a.proto_enum.clone().unwrap_or_else(|| "int".to_owned()),
+    };
+    let mut read = |p: &str| std::fs::read_to_string(p).ok();
+    let mut x = proto::Extractor::new(cfg, &mut read);
+    for f in proto_files(args) {
+        let abs = if f.starts_with('/') {
+            f
+        } else {
+            cwd.join(&f).to_string_lossy().into_owned()
+        };
+        x.add_file(&abs).map_err(Fail::new)?;
+    }
+    let files = x.files().map_err(Fail::new)?;
+    let gen_dir = root.join("cue.mod");
+    let mut stdout = String::new();
+    for f in files {
+        let text = crate::cuetext::format(&f.source);
+        let target = a.outfile.clone().unwrap_or_else(|| f.filename.clone());
+        if target == "-" {
+            stdout.push_str(&text);
+            continue;
+        }
+        let path = std::path::Path::new(&target);
+        let in_gen = path.starts_with(&gen_dir);
+        let force = crate::EvalArgs::on(a.force) && !(crate::EvalArgs::on(a.recursive) && in_gen);
+        if path.exists() && !force {
+            let rel = path.strip_prefix(&root).unwrap_or(path).to_string_lossy();
+            let hint = if rel.starts_with("cue.mod") {
+                "-Rf"
+            } else {
+                "-f"
+            };
+            eprintln!("Skipping file \"{rel}\": already exists.\nUse {hint} to override.");
+            continue;
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::write(path, text)
+            .map_err(|e| Fail::new(format!("error writing {target:?}: {e}")))?;
     }
     crate::output::stdout(&stdout)
 }

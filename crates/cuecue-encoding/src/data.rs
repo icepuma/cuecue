@@ -92,6 +92,8 @@ pub struct Data<'a> {
     docs: Vec<NodeId>,
     /// Sorted by node, stable within a node.
     comments: Vec<(NodeId, Comment)>,
+    /// YAML tags (`@yaml(,tag=...)`) of encoded values, sorted by node.
+    tags: Vec<(NodeId, String)>,
 }
 
 impl<'a> Data<'a> {
@@ -179,6 +181,15 @@ impl<'d, 'a> NodeRef<'d, 'a> {
         let lo = cs.partition_point(|(n, _)| n.0 < self.id.0);
         let hi = cs.partition_point(|(n, _)| n.0 <= self.id.0);
         cs[lo..hi].iter().map(|(_, c)| c)
+    }
+
+    /// The YAML tag `cue export --out yaml` writes for this node (`@yaml(,tag="!T")`).
+    pub fn tag(self) -> Option<&'d str> {
+        let ts = &self.data.tags;
+        let i = ts.partition_point(|(n, _)| n.0 < self.id.0);
+        ts.get(i)
+            .filter(|(n, _)| *n == self.id)
+            .map(|(_, t)| t.as_str())
     }
 
     /// The text of a string key or value; `None` for other kinds.
@@ -279,8 +290,16 @@ impl<'a> Builder<'a> {
         self.data.comments.push((node, c));
     }
 
+    /// Sets the YAML tag of `node` (the last one set wins).
+    pub fn tag(&mut self, node: NodeId, tag: impl Into<String>) {
+        self.data.tags.push((node, tag.into()));
+    }
+
     pub fn finish(mut self) -> Data<'a> {
         self.data.comments.sort_by_key(|(n, _)| n.0);
+        // Stable, then the last tag of a node first.
+        self.data.tags.reverse();
+        self.data.tags.sort_by_key(|(n, _)| n.0);
         self.data
     }
 

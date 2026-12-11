@@ -42,36 +42,54 @@ pub(crate) struct DockerConfig {
 }
 
 impl DockerConfig {
-    /// `ociauth.LoadWithEnv`: `$DOCKER_AUTH_CONFIG`, else the first existing of
-    /// `$DOCKER_CONFIG/config.json`, `~/.docker/config.json`, `$XDG_RUNTIME_DIR/containers/auth.json`.
+    /// `ociauth.LoadWithEnv`, with Go's `cannot load OCI auth configuration` prefix on errors:
+    /// merges `$DOCKER_AUTH_CONFIG`, then `$DOCKER_CONFIG/config.json` (or
+    /// `~/.docker/config.json` when `$DOCKER_CONFIG` is unset), then
+    /// `$XDG_RUNTIME_DIR/containers/auth.json`; an earlier source wins per host.
     pub(crate) fn load(env: &Env) -> Result<Self> {
+        let fail = |m: String| Error::Config(format!("cannot load OCI auth configuration: {m}"));
+        // Read in source order; a missing file reads as empty.
+        let read = |name: &'static str, p: PathBuf| match std::fs::read(&p) {
+            Ok(d) => Ok((name, d)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name, Vec::new())),
+            Err(e) => Err(fail(format!("read {name}: {e}"))),
+        };
+        let mut sources: Vec<(&str, Vec<u8>)> = Vec::new();
         if let Some(data) = env.get("DOCKER_AUTH_CONFIG") {
-            return Self::decode(data.as_bytes())
-                .map_err(|e| Error::Config(format!("invalid config: {e}")));
+            sources.push(("content of $DOCKER_AUTH_CONFIG", data.into_bytes()));
         }
-        let home = env.get(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-        let candidates = [
-            env.get("DOCKER_CONFIG")
-                .map(|d| PathBuf::from(d).join("config.json")),
-            home.map(|h| PathBuf::from(h).join(".docker/config.json")),
-            env.get("XDG_RUNTIME_DIR")
-                .map(|d| PathBuf::from(d).join("containers/auth.json")),
-        ];
-        for file in candidates.into_iter().flatten() {
-            match std::fs::read(&file) {
-                Ok(data) => {
-                    return Self::decode(&data).map_err(|e| {
-                        Error::Config(format!(
-                            "invalid config file {:?}: {e}",
-                            file.display().to_string()
-                        ))
-                    });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(Error::io(file, e)),
+        let home = env
+            .get(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .filter(|h| !h.is_empty());
+        if let Some(d) = env.get("DOCKER_CONFIG").filter(|d| !d.is_empty()) {
+            let p = PathBuf::from(d).join("config.json");
+            sources.push(read("file at $DOCKER_CONFIG", p)?);
+        } else if let Some(h) = home {
+            let p = PathBuf::from(h).join(".docker").join("config.json");
+            sources.push(read("file at ~/.docker/config.json", p)?);
+        }
+        if let Some(d) = env.get("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+            let p = PathBuf::from(d).join("containers").join("auth.json");
+            sources.push(read("file at $XDG_RUNTIME_DIR/containers/auth.json", p)?);
+        }
+        let mut cfg = Self::default();
+        for (name, data) in sources {
+            if data.is_empty() {
+                continue;
+            }
+            let f = Self::decode(&data).map_err(|e| fail(format!("invalid config {name}: {e}")))?;
+            // `mergeInto`.
+            for (host, v) in f.auths {
+                cfg.auths.entry(host).or_insert(v);
+            }
+            for (host, v) in f.cred_helpers {
+                cfg.cred_helpers.entry(host).or_insert(v);
+            }
+            if cfg.creds_store.is_empty() {
+                cfg.creds_store = f.creds_store;
             }
         }
-        Ok(Self::default())
+        Ok(cfg)
     }
 
     fn decode(data: &[u8]) -> std::result::Result<Self, String> {
@@ -293,6 +311,20 @@ pub(crate) fn read_logins(path: &Path) -> Result<BTreeMap<String, Login>> {
     };
     let bad = |m: String| Error::Config(format!("cannot load CUE registry logins: {m}"));
     let v: Value = serde_json::from_slice(&data).map_err(|e| bad(e.to_string()))?;
+    // Go's `encoding/json` type error for `Logins.Registries`.
+    // ponytail: only the top-level field is type-checked; nested fields read leniently.
+    let json_kind = match v.get("registries") {
+        Some(Value::String(_)) => Some("string"),
+        Some(Value::Number(_)) => Some("number"),
+        Some(Value::Bool(_)) => Some("bool"),
+        Some(Value::Array(_)) => Some("array"),
+        _ => None,
+    };
+    if let Some(k) = json_kind {
+        return Err(bad(format!(
+            "json: cannot unmarshal {k} into Go struct field Logins.registries of type map[string]cueconfig.RegistryLogin"
+        )));
+    }
     let mut out = BTreeMap::new();
     for (host, l) in v
         .get("registries")

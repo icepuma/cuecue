@@ -17,6 +17,7 @@ mod cmd_get;
 mod cmd_import;
 mod cmd_mod;
 mod cuetext;
+mod deps;
 mod encodings;
 mod help;
 mod input;
@@ -48,7 +49,11 @@ impl Fail {
 }
 
 impl From<cuecue::Error> for Fail {
-    fn from(e: cuecue::Error) -> Fail {
+    /// Errors print sorted and deduplicated, as Go's `errors.Print` does.
+    fn from(mut e: cuecue::Error) -> Fail {
+        if let Ok(cwd) = std::env::current_dir() {
+            e.sanitize(&cwd);
+        }
         Fail::new(e.to_string())
     }
 }

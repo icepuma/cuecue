@@ -1,21 +1,24 @@
 //! A small testscript runner for `cue`'s CLI tests (`tests/script/*.txtar`, copied unchanged
 //! from `cmd/cue/cmd/testdata/script` of cue v0.18.0, Apache-2.0), run against `cuecue`.
 //!
-//! It implements the testscript commands those scripts use for the commands cuecue covers
-//! (`exec`, `cmp`, `cmpenv`, `stdout`, `stderr`, `cd`, `env`, `cp`, `stdin`, `exists`, `rm`,
-//! `mkdir`, `mv`, `grep`, `skip`, `stop`). A script using anything else (registries, `go`,
-//! `curl`, ...) is *unsupported*. Passing scripts are ratcheted in `tests/script-baseline.txt`;
-//! `CUECUE_BLESS=1` rewrites it.
+//! It implements the testscript built-ins those scripts use and the commands Go's `TestScript`
+//! adds (`env-fill`, `env-read`, `find-files`, `mod-time`, `strconv-unquote`), and sets up the
+//! environment of Go's `cuetestscript.Setup`, including a local registry for each `_registry*`
+//! directory (see `registry`). A script using anything else (`go`, `memregistry`, `curl`, `cue`
+//! commands cuecue does not implement, ...) is *unsupported*. Passing scripts are ratcheted in
+//! `tests/script-baseline.txt`; `CUECUE_BLESS=1` rewrites it.
 
 #![allow(clippy::too_many_lines, clippy::match_same_arms)]
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cuecue_conformance::parse_txtar;
 
+mod registry;
 mod timeout;
 use regex::Regex;
 
@@ -29,10 +32,24 @@ struct Script {
     work: PathBuf,
     cwd: PathBuf,
     env: Vec<(String, String)>,
-    stdout: String,
-    stderr: String,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
     stdin: Option<String>,
+    /// Commands started with a trailing `&`, collected by `wait`.
+    background: Vec<Background>,
 }
+
+/// A background `exec`: its command line, expectation and running thread.
+struct Background {
+    line: String,
+    neg: bool,
+    maybe: bool,
+    exitzero: bool,
+    handle: std::thread::JoinHandle<Result<std::process::Output, String>>,
+}
+
+/// `cue mod` commands cuecue does not implement.
+const MOD_OUT_OF_SCOPE: &[&str] = &["fix", "mirror", "publish", "registry", "rename", "upgrade"];
 
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &[
@@ -44,12 +61,151 @@ const OUT_OF_SCOPE: &[&str] = &[
     "exp",
     "completion",
     "add",
+    "refactor",
 ];
 
 const SUPPORTED: &[&str] = &[
-    "exec", "cmp", "cmpenv", "stdout", "stderr", "cd", "env", "cp", "stdin", "exists", "rm",
-    "mkdir", "mv", "grep", "skip", "stop",
+    "exec",
+    "cmp",
+    "cmpenv",
+    "stdout",
+    "stderr",
+    "cd",
+    "env",
+    "cp",
+    "stdin",
+    "exists",
+    "rm",
+    "mkdir",
+    "mv",
+    "grep",
+    "skip",
+    "stop",
+    "wait",
+    "chmod",
+    "symlink",
+    "env-fill",
+    "env-read",
+    "find-files",
+    "mod-time",
+    "strconv-unquote",
 ];
+
+/// The program `exec` runs: the `cue` binary (also as Go's `cue_exitzero`, which ignores the
+/// exit status), or a host program found on `$PATH`. `None` for the programs of Go's test
+/// binary (`cuectx_export`, `testcmd`, ...) and the Go toolchain.
+fn program(name: &str, bin: &Path) -> Option<PathBuf> {
+    match name {
+        "cue" | "cue_exitzero" => Some(bin.to_path_buf()),
+        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" | "testcmd" => None,
+        _ => lookpath(name),
+    }
+}
+
+/// `exec.LookPath` on the host `$PATH`.
+fn lookpath(name: &str) -> Option<PathBuf> {
+    if name.contains('/') {
+        return Some(PathBuf::from(name));
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+}
+
+/// `find-files`: the regular files below `dir`, relative to `work`, one per line.
+fn find_files(dir: &Path, work: &Path, out: &mut String) -> Result<(), String> {
+    let md = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if md.is_file() {
+        let rel = dir.strip_prefix(work).unwrap_or(dir);
+        out.push_str(&rel.to_string_lossy());
+        out.push('\n');
+        return Ok(());
+    }
+    if !md.is_dir() {
+        return Ok(());
+    }
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    entries.sort();
+    for e in entries {
+        find_files(&e, work, out)?;
+    }
+    Ok(())
+}
+
+/// Go's `strconv.Unquote` for `"..."`, `` `...` `` and `'.'` literals.
+fn unquote(lit: &str) -> Result<Vec<u8>, String> {
+    let bad = || format!("strconv.Unquote: invalid syntax: {lit}");
+    let bytes = lit.as_bytes();
+    if bytes.len() < 2 || bytes[0] != bytes[bytes.len() - 1] {
+        return Err(bad());
+    }
+    let (quote, body) = (bytes[0], &lit[1..lit.len() - 1]);
+    match quote {
+        b'`' if !body.contains('`') => return Ok(body.replace('\r', "").into_bytes()),
+        b'"' | b'\'' => {}
+        _ => return Err(bad()),
+    }
+    let mut out = Vec::new();
+    let mut cs = body.chars();
+    let hex = |cs: &mut std::str::Chars<'_>, n: usize| -> Result<u32, String> {
+        let h: String = cs.by_ref().take(n).collect();
+        if h.len() != n {
+            return Err(bad());
+        }
+        u32::from_str_radix(&h, 16).map_err(|_| bad())
+    };
+    while let Some(c) = cs.next() {
+        if c == char::from(quote) || c == '\n' {
+            return Err(bad());
+        }
+        if c != '\\' {
+            let mut buf = [0; 4];
+            out.extend(c.encode_utf8(&mut buf).as_bytes());
+            continue;
+        }
+        let esc = cs.next().ok_or_else(bad)?;
+        let simple = match esc {
+            'a' => Some(7),
+            'b' => Some(8),
+            'f' => Some(12),
+            'n' => Some(b'\n'),
+            'r' => Some(b'\r'),
+            't' => Some(b'\t'),
+            'v' => Some(11),
+            '\\' => Some(b'\\'),
+            '\'' if quote == b'\'' => Some(b'\''),
+            '"' if quote == b'"' => Some(b'"'),
+            _ => None,
+        };
+        if let Some(x) = simple {
+            out.push(x);
+            continue;
+        }
+        let code = match esc {
+            'x' => {
+                out.push(u8::try_from(hex(&mut cs, 2)?).map_err(|_| bad())?);
+                continue;
+            }
+            '0'..='7' => {
+                let rest: String = cs.by_ref().take(2).collect();
+                let v = u32::from_str_radix(&format!("{esc}{rest}"), 8).map_err(|_| bad())?;
+                out.push(u8::try_from(v).map_err(|_| bad())?);
+                continue;
+            }
+            'u' => hex(&mut cs, 4)?,
+            'U' => hex(&mut cs, 8)?,
+            _ => return Err(bad()),
+        };
+        let c = char::from_u32(code).ok_or_else(bad)?;
+        let mut buf = [0; 4];
+        out.extend(c.encode_utf8(&mut buf).as_bytes());
+    }
+    Ok(out)
+}
 
 /// Splits a script line into words: `'...'` quotes, `$VAR`/`${VAR}` expansion, `#` comments.
 fn words(line: &str, env: &dyn Fn(&str) -> String) -> Vec<String> {
@@ -129,12 +285,45 @@ impl Script {
         self.cwd.join(p)
     }
 
-    fn read(&self, name: &str) -> Result<String, String> {
+    fn read_bytes(&self, name: &str) -> Result<Vec<u8>, String> {
         match name {
             "stdout" => Ok(self.stdout.clone()),
             "stderr" => Ok(self.stderr.clone()),
-            _ => fs::read_to_string(self.path(name)).map_err(|e| format!("read {name}: {e}")),
+            _ => fs::read(self.path(name)).map_err(|e| format!("read {name}: {e}")),
         }
+    }
+
+    /// Lets background commands still running at the end of the script finish.
+    fn wait_background(&mut self) {
+        for b in self.background.drain(..) {
+            let _ = b.handle.join();
+        }
+    }
+
+    fn read(&self, name: &str) -> Result<String, String> {
+        self.read_bytes(name)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    /// Checks an exec's exit status against `!`/`?` and records its output.
+    fn finish(
+        &mut self,
+        line: &str,
+        (neg, maybe, exitzero): (bool, bool, bool),
+        o: std::process::Output,
+    ) -> Result<(), String> {
+        self.stdout = o.stdout;
+        self.stderr = o.stderr;
+        let ok = exitzero || o.status.success();
+        if !maybe && ok == neg {
+            return Err(format!(
+                "exec {line}: unexpected {}\nstdout:\n{}stderr:\n{}",
+                if ok { "success" } else { "failure" },
+                String::from_utf8_lossy(&self.stdout),
+                String::from_utf8_lossy(&self.stderr)
+            ));
+        }
+        Ok(())
     }
 
     fn expand(&self, s: &str) -> String {
@@ -156,28 +345,47 @@ impl Script {
         match w[0].as_str() {
             "skip" | "stop" => return Ok(true),
             "exec" => {
-                let prog = arg(0)?;
-                if prog != "cue" {
-                    return Err(format!("unsupported program {prog}"));
-                }
-                let mut cmd = Command::new(bin);
+                let name = arg(0)?;
+                let (args, bg) = match args.split_last() {
+                    Some((l, rest)) if l == "&" => (rest, true),
+                    _ => (args, false),
+                };
+                let prog = program(&name, bin)
+                    .ok_or_else(|| format!("exec: {name:?}: executable file not found in $PATH"))?;
+                let mut cmd = Command::new(prog);
                 cmd.args(&args[1..])
                     .current_dir(&self.cwd)
                     .env_clear()
                     .envs(self.env.iter().map(|(a, b)| (a, b)));
-                let o = timeout::output(&mut cmd, self.stdin.take().as_deref())?;
-                self.stdout = String::from_utf8_lossy(&o.stdout).into_owned();
-                self.stderr = String::from_utf8_lossy(&o.stderr).into_owned();
-                let ok = o.status.success();
-                if !maybe && ok == neg {
-                    return Err(format!(
-                        "exec {}: unexpected {}\nstdout:\n{}stderr:\n{}",
-                        args.join(" "),
-                        if ok { "success" } else { "failure" },
-                        self.stdout,
-                        self.stderr
-                    ));
+                let stdin = self.stdin.take();
+                let line = args.join(" ");
+                let exitzero = name == "cue_exitzero";
+                if bg {
+                    let handle =
+                        std::thread::spawn(move || timeout::output(&mut cmd, stdin.as_deref()));
+                    self.background.push(Background {
+                        line,
+                        neg,
+                        maybe,
+                        exitzero,
+                        handle,
+                    });
+                } else {
+                    let o = timeout::output(&mut cmd, stdin.as_deref())?;
+                    self.finish(&line, (neg, maybe, exitzero), o)?;
                 }
+            }
+            "wait" => {
+                // Each background command's output is appended in start order, as in Go.
+                let (mut out, mut err) = (Vec::new(), Vec::new());
+                for b in std::mem::take(&mut self.background) {
+                    let o = b.handle.join().map_err(|_| "wait: panic".to_owned())??;
+                    self.finish(&b.line, (b.neg, b.maybe, b.exitzero), o)?;
+                    out.append(&mut self.stdout);
+                    err.append(&mut self.stderr);
+                }
+                self.stdout = out;
+                self.stderr = err;
             }
             "stdout" | "stderr" | "grep" => {
                 let mut i = 0;
@@ -206,13 +414,17 @@ impl Script {
             }
             "cmp" | "cmpenv" => {
                 let (a, b) = (arg(0)?, arg(1)?);
-                let got = self.read(&a)?;
-                let mut want = self.read(&b)?;
+                let got = self.read_bytes(&a)?;
+                let mut want = self.read_bytes(&b)?;
                 if w[0] == "cmpenv" {
-                    want = self.expand(&want);
+                    want = self.expand(&String::from_utf8_lossy(&want)).into_bytes();
                 }
                 if (got == want) == neg {
-                    return Err(format!("{a} and {b} differ\n--- {a}\n{got}--- {b}\n{want}"));
+                    return Err(format!(
+                        "{a} and {b} differ\n--- {a}\n{}--- {b}\n{}",
+                        String::from_utf8_lossy(&got),
+                        String::from_utf8_lossy(&want)
+                    ));
                 }
             }
             "cd" => {
@@ -235,7 +447,7 @@ impl Script {
             "cp" => {
                 let dst = self.path(args.last().ok_or("cp: no args")?);
                 for s in &args[..args.len() - 1] {
-                    let data = self.read(s)?;
+                    let data = self.read_bytes(s)?;
                     let to = if dst.is_dir() {
                         dst.join(Path::new(s).file_name().unwrap_or_default())
                     } else {
@@ -253,12 +465,13 @@ impl Script {
             }
             "rm" => {
                 for a in args {
+                    // Like go-internal's `removeAll`, read-only trees (the module cache) go too.
                     let p = self.path(a);
-                    let _ = if p.is_dir() {
-                        fs::remove_dir_all(&p)
+                    if p.is_dir() && !p.is_symlink() {
+                        remove_all(&p);
                     } else {
-                        fs::remove_file(&p)
-                    };
+                        let _ = fs::remove_file(&p);
+                    }
                 }
             }
             "mkdir" => {
@@ -269,10 +482,84 @@ impl Script {
             "mv" => {
                 fs::rename(self.path(&arg(0)?), self.path(&arg(1)?)).map_err(|e| e.to_string())?;
             }
+            "chmod" => {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = u32::from_str_radix(&arg(0)?, 8).map_err(|e| format!("chmod: {e}"))?;
+                for a in &args[1..] {
+                    fs::set_permissions(self.path(a), fs::Permissions::from_mode(mode))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            "symlink" => {
+                // `symlink file -> target`: the target is used as written.
+                if args.len() != 3 || args[1] != "->" {
+                    return Err("usage: symlink file -> target".into());
+                }
+                std::os::unix::fs::symlink(&args[2], self.path(&args[0]))
+                    .map_err(|e| e.to_string())?;
+            }
+            "env-fill" => {
+                for a in args {
+                    let data = self.read(a)?;
+                    fs::write(self.path(a), self.expand(&data)).map_err(|e| e.to_string())?;
+                }
+            }
+            "env-read" => {
+                let data = self.read(&arg(1)?)?;
+                let v = data.strip_suffix('\n').unwrap_or(&data).to_owned();
+                self.env.push((arg(0)?, v));
+            }
+            "find-files" => {
+                let mut out = String::new();
+                for a in args {
+                    find_files(&self.path(a), &self.work, &mut out)?;
+                }
+                self.stdout = out.into_bytes();
+            }
+            "mod-time" => {
+                let m = fs::metadata(self.path(&arg(0)?))
+                    .and_then(|m| m.modified())
+                    .map_err(|e| e.to_string())?;
+                let ns = m
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?
+                    .as_nanos();
+                self.stdout = ns.to_string().into_bytes();
+            }
+            "strconv-unquote" => {
+                let mut out = Vec::new();
+                for a in args {
+                    out.extend(unquote(a)?);
+                    out.push(b'\n');
+                }
+                self.stdout = out;
+            }
             other => return Err(format!("unknown command {other}")),
         }
         Ok(false)
     }
+}
+
+/// Removes a work tree, first making everything in it writable: the module cache is read-only
+/// and scripts `chmod` files.
+fn remove_all(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fn writable(p: &Path) {
+        let Ok(md) = fs::symlink_metadata(p) else {
+            return;
+        };
+        if md.file_type().is_symlink() {
+            return;
+        }
+        let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
+        if md.is_dir() {
+            for e in fs::read_dir(p).into_iter().flatten().flatten() {
+                writable(&e.path());
+            }
+        }
+    }
+    writable(dir);
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// Evaluates a `[cond]` prefix; `None` if the condition is unknown.
@@ -286,7 +573,8 @@ fn cond(c: &str) -> Option<bool> {
         "darwin" => cfg!(target_os = "macos"),
         "linux" => cfg!(target_os = "linux"),
         "race" => false,
-        _ if c.starts_with("exec:") => false,
+        "symlink" => cfg!(unix),
+        _ if c.starts_with("exec:") => lookpath(&c["exec:".len()..]).is_some(),
         _ => return None,
     };
     Some(v != neg)
@@ -294,10 +582,6 @@ fn cond(c: &str) -> Option<bool> {
 
 fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
     let (comment, sections) = parse_txtar(text);
-    if sections.iter().any(|(n, _)| n.starts_with("_registry")) || comment.contains("CUE_REGISTRY1")
-    {
-        return Outcome::Unsupported("needs a module registry".into());
-    }
     // Pre-scan: unsupported commands or conditions make the script unsupported.
     for line in comment.lines() {
         let mut l = line.trim();
@@ -318,12 +602,24 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         let mut ws = l.split_whitespace().skip(1);
         if cmd == "exec" {
             let prog = ws.next().unwrap_or_default();
-            if prog != "cue" {
+            if program(prog, bin).is_none() {
                 return Outcome::Unsupported(format!("program {prog}"));
+            }
+            if !matches!(prog, "cue" | "cue_exitzero") {
+                continue;
             }
             let sub = ws.next().unwrap_or_default();
             if OUT_OF_SCOPE.contains(&sub) {
                 return Outcome::Unsupported(format!("cue {sub}"));
+            }
+            // Their help text is supported.
+            let help = l.split_whitespace().any(|a| a == "-h" || a == "--help");
+            if sub == "mod"
+                && !help
+                && let Some(m) = ws.next()
+                && MOD_OUT_OF_SCOPE.contains(&m)
+            {
+                return Outcome::Unsupported(format!("cue mod {m}"));
             }
             if sub == "get" && ws.next() == Some("go") {
                 return Outcome::Unsupported("cue get go".to_owned());
@@ -331,7 +627,7 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         }
     }
     let work = tmp.join(name);
-    let _ = fs::remove_dir_all(&work);
+    remove_all(&work);
     for (path, body) in &sections {
         let p = work.join(path);
         if path.ends_with('/') {
@@ -351,26 +647,44 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             return Outcome::Fail(format!("write {path}: {e}"));
         }
     }
-    let _ = fs::create_dir_all(&work);
+    let _ = fs::create_dir_all(work.join(".tmp"));
+    // Go's `setupModuleRoot`: a module above every work directory, so loading never walks up
+    // into the host's directories.
+    let _ = fs::create_dir(tmp.join("cue.mod"));
     let w = work.display().to_string();
+    let mut env: Vec<(String, String)> = vec![
+        ("WORK".into(), w.clone()),
+        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+        ("HOME".into(), format!("{w}/.home")),
+        ("TMPDIR".into(), format!("{w}/.tmp")),
+        ("CUE_CONFIG_DIR".into(), format!("{w}/.config")),
+        ("PWD".into(), w.clone()),
+        // `cuetestscript.Setup`.
+        ("CUE_CACHE_DIR".into(), format!("{w}/.tmp/cache")),
+        ("CUE_LANGUAGE_VERSION".into(), "v0.18.0".into()),
+        ("CUE_LANGUAGE_VERSION_BUGFIX".into(), "v0.18.99".into()),
+        ("CUE_REGISTRY".into(), "none".into()),
+    ];
+    // Held until the script ends.
+    let _servers = match registry::setup(&work) {
+        Ok((renv, servers)) => {
+            env.extend(renv);
+            servers
+        }
+        Err(e) => {
+            remove_all(&work);
+            return Outcome::Fail(format!("setup: {e}"));
+        }
+    };
     let mut s = Script {
         work: work.clone(),
         cwd: work.clone(),
-        env: vec![
-            ("WORK".into(), w.clone()),
-            ("HOME".into(), format!("{w}/.home")),
-            ("CUE_CACHE_DIR".into(), format!("{w}/.cache")),
-            ("CUE_CONFIG_DIR".into(), format!("{w}/.config")),
-            ("CUE_REGISTRY".into(), "none".into()),
-            ("PWD".into(), w.clone()),
-            ("CUE_LANGUAGE_VERSION".into(), "v0.18.0".into()),
-            ("TMPDIR".into(), format!("{w}/.tmp")),
-        ],
-        stdout: String::new(),
-        stderr: String::new(),
+        env,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
         stdin: None,
+        background: Vec::new(),
     };
-    let _ = &s.work;
     for (n, line) in comment.lines().enumerate() {
         let mut l = line.trim();
         let mut skip = false;
@@ -398,12 +712,14 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             Ok(true) => break,
             Ok(false) => {}
             Err(e) => {
-                let _ = fs::remove_dir_all(&work);
+                s.wait_background();
+                remove_all(&work);
                 return Outcome::Fail(format!("line {}: {line}\n{e}", n + 1));
             }
         }
     }
-    let _ = fs::remove_dir_all(&work);
+    s.wait_background();
+    remove_all(&work);
     Outcome::Pass
 }
 
@@ -451,10 +767,13 @@ fn scripts() -> Result<(), String> {
             .flat_map(|h| h.join().unwrap_or_default())
             .collect()
     });
-    let _ = fs::remove_dir_all(&tmp);
+    remove_all(&tmp);
     let mut passing = BTreeSet::new();
     let (mut fail, mut unsup) = (0, 0);
     let verbose = std::env::var_os("CUECUE_VERBOSE").is_some();
+    // `CUECUE_SCRIPT_FAILURES=path`: every failure as `=== name` and its detail (for
+    // `scripts/parity-report.sh`).
+    let mut failures = String::new();
     for (n, o) in &results {
         match o {
             Outcome::Pass => {
@@ -462,6 +781,7 @@ fn scripts() -> Result<(), String> {
             }
             Outcome::Fail(e) => {
                 fail += 1;
+                let _ = writeln!(failures, "=== {n}\n{e}");
                 if verbose {
                     println!("FAIL {n}: {e}\n");
                 }
@@ -478,6 +798,9 @@ fn scripts() -> Result<(), String> {
         "scripts: {} pass, {fail} fail, {unsup} unsupported",
         passing.len()
     );
+    if let Some(path) = std::env::var_os("CUECUE_SCRIPT_FAILURES") {
+        fs::write(path, &failures).map_err(|e| e.to_string())?;
+    }
     if filter.is_some() {
         return Ok(());
     }

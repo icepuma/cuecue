@@ -1,0 +1,36 @@
+# Shortcuts to remove
+
+Rule: no shortcuts and no tape. A fix goes to the root cause. Semantics come from
+Go CUE's source (`cue-lang/cue` v0.18.0), never from black-box guessing against
+`cue` output.
+
+Limits are exactly Go's, for now. Where Go has a limit we use the same value and
+message; where Go has none we have none by default. Host budgets (`Limits`) stay
+available, but default to off. Deep recursion that Go survives on its growable
+goroutine stack must not overflow ours.
+
+| Go limit (v0.18.0) | Value | Ours |
+|---|---|---|
+| parser `maxNestLevel` | 10,000 | 10,000 |
+| parser `maxChainLevel` | 100,000 | 100,000 |
+| `adt.MaxRepeatCount` (list/string repeat) | 1,000,000 | check |
+| `adt.maxFuncTypeDepth`, `maxWitnesses` | 8, 48 | check |
+| `convert.maxNestingDepth` | 10,000 | check |
+| YAML `MaxAliasNodes` | 50,000 | 50,000 |
+| go-yaml flow level / indents | 10,000 | 10,000 |
+| JSON nesting (Go `encoding/json`) | 10,000 | 10,000 |
+| go-toml `maxValueNesting` | 10,000 | 10,000 |
+| evaluation steps | none | 5,000,000 default: make opt-in |
+| evaluation depth | none (1 GB goroutine stack) | 2,000 default: make opt-in, grow the stack |
+
+Every entry below is a known shortcut. Delete the entry when it is fixed.
+
+| Where | Shortcut | Root-cause fix | Owner |
+|---|---|---|---|
+| `cuecue-eval/src/engine/unify.rs:49` | re-unify cap on `seen` (heuristic) | compare closedness group chains, as Go does | perf |
+| `cuecue-eval/src/engine/comprehension.rs:94` | mutually waiting comprehensions run in source order | Go's task scheduler semantics | evaluator |
+| field order under structure sharing | rule inferred from ~40 `cue` runs | port Go's ordering from source | perf |
+| `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
+
+Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
+allocations) are not correctness shortcuts and stay until a benchmark says otherwise.

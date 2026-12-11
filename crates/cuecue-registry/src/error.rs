@@ -75,17 +75,13 @@ impl fmt::Display for Error {
             } => {
                 write!(f, "module {module} in registry {h:?} not found")
             }
+            // Go's `ModuleError`; an HTTP failure's message starts with its status.
             Error::Registry {
                 module,
                 host,
-                status,
                 message,
-            } => {
-                write!(
-                    f,
-                    "module {module} in registry {host:?}: {status}: {message}"
-                )
-            }
+                ..
+            } => write!(f, "module {module} in registry {host:?}: {message}"),
             Error::Network { host, message } => {
                 write!(f, "cannot reach registry {host:?}: {message}")
             }

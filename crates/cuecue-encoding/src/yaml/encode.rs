@@ -324,8 +324,36 @@ fn analyze(value: &str) -> Analysis {
 /// A scalar ready for the emitter: CUE's node plus go-yaml's tag elision.
 struct Scalar<'s> {
     value: &'s str,
-    tag: &'static str,
+    tag: &'s str,
     style: Style,
+}
+
+/// go-yaml's tag output: `tag:yaml.org,2002:x` as `!!x`, local tags as written, other URIs
+/// verbatim.
+fn tag_text(tag: &str) -> String {
+    if let Some(rest) = tag.strip_prefix("tag:yaml.org,2002:") {
+        format!("!!{rest}")
+    } else if tag.starts_with('!') {
+        tag.to_owned()
+    } else {
+        format!("!<{tag}>")
+    }
+}
+
+/// go-yaml's `encoder.node` tag elision for a scalar of `style`: the tag to write (empty when
+/// it is the one the value resolves to) and whether the value must be quoted instead.
+fn scalar_tag(tag: &str, value: &str, style: Style) -> (String, bool) {
+    let short = tag_text(tag);
+    if short == STR && style != Style::Plain {
+        return (String::new(), false);
+    }
+    if short == resolve(value) {
+        return (String::new(), false);
+    }
+    if short == STR {
+        return (String::new(), true);
+    }
+    (short, false)
 }
 
 impl Emitter {
@@ -345,14 +373,7 @@ impl Emitter {
         if style == Style::Literal && (!a.block || simple_key) {
             style = Style::Double;
         }
-        if !s.tag.is_empty() {
-            if !self.whitespace {
-                self.put(' ');
-            }
-            self.write(s.tag);
-            self.whitespace = false;
-            self.indention = false;
-        }
+        self.write_tag(s.tag);
         self.increase_indent(ctx, true, false);
         match style {
             Style::Plain => {
@@ -370,6 +391,17 @@ impl Emitter {
             Style::Literal => self.literal(s.value),
         }
         self.pop_indent();
+    }
+
+    fn write_tag(&mut self, tag: &str) {
+        if !tag.is_empty() {
+            if !self.whitespace {
+                self.put(' ');
+            }
+            self.write(tag);
+            self.whitespace = false;
+            self.indention = false;
+        }
     }
 
     fn single_quoted(&mut self, value: &str) {
@@ -596,6 +628,19 @@ pub(crate) fn encode(node: NodeRef<'_, '_>, indent_sequences: bool) -> String {
 impl Emitter {
     /// Emits a scalar or empty collection, or opens a block collection on `stack`.
     fn node<'d, 'a>(&mut self, node: NodeRef<'d, 'a>, ctx: Ctx, stack: &mut Vec<Frame<'d, 'a>>) {
+        let user_tag = node.tag();
+        // A collection's own tag is implied; any other is written before it.
+        if let (Some(t), Kind::List(_) | Kind::Map(_)) = (user_tag, node.kind()) {
+            let short = tag_text(t);
+            let own = if matches!(node.kind(), Kind::List(_)) {
+                "!!seq"
+            } else {
+                "!!map"
+            };
+            if short != own {
+                self.write_tag(&short);
+            }
+        }
         match node.kind() {
             Kind::List(_) | Kind::Map(_) if node.child_ids().is_empty() => {
                 let (open, close) = if matches!(node.kind(), Kind::List(_)) {
@@ -620,19 +665,31 @@ impl Emitter {
                 let mut value = String::new();
                 crate::base64::encode_into(b, &mut value);
                 let literal = std::str::from_utf8(b).is_ok_and(|s| s.contains('\n'));
+                let style = if literal {
+                    Style::Literal
+                } else {
+                    Style::Plain
+                };
+                let (tag, quote) = scalar_tag(user_tag.unwrap_or("!!binary"), &value, style);
+                let style = if quote { Style::Double } else { style };
                 let s = Scalar {
                     value: &value,
-                    tag: "!!binary",
-                    style: if literal {
-                        Style::Literal
-                    } else {
-                        Style::Plain
-                    },
+                    tag: &tag,
+                    style,
                 };
                 self.scalar(&s, ctx);
             }
             _ => {
-                if let Some(s) = to_scalar(node) {
+                if let Some(mut s) = to_scalar(node) {
+                    let tag;
+                    if let Some(t) = user_tag {
+                        let quote;
+                        (tag, quote) = scalar_tag(t, s.value, s.style);
+                        s.tag = &tag;
+                        if quote {
+                            s.style = Style::Double;
+                        }
+                    }
                     self.scalar(&s, ctx);
                 }
             }
@@ -643,6 +700,55 @@ impl Emitter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_like_cue() {
+        use crate::data::Builder;
+        use cuecue_syntax::{FileId, Span};
+        let sp = Span::new(0, 0);
+        let mut bld = Builder::new(FileId(0));
+        let mut entries = Vec::new();
+        let one = bld.scalar(Kind::Int("1".into()), sp);
+        let bk = bld.string("b", sp);
+        let tagged_map = bld.map(&[bk, one], sp);
+        bld.tag(tagged_map, "!T");
+        let str_x = bld.string("x", sp);
+        bld.tag(str_x, "!S");
+        let five = bld.scalar(Kind::Int("5".into()), sp);
+        bld.tag(five, "!!str");
+        let empty = bld.map(&[], sp);
+        bld.tag(empty, "!E");
+        let foo = bld.string("a b", sp);
+        bld.tag(foo, "tag:yaml.org,2002:foo");
+        let multi = bld.string("multi\nline", sp);
+        bld.tag(multi, "!M");
+        let c1 = bld.scalar(Kind::Int("1".into()), sp);
+        let ck = bld.string("c", sp);
+        let item = bld.map(&[ck, c1], sp);
+        bld.tag(item, "!X");
+        let seq = bld.list(&[item], sp);
+        bld.tag(seq, "!!seq");
+        for (k, v) in [
+            ("a", tagged_map),
+            ("s", str_x),
+            ("n", five),
+            ("e", empty),
+            ("q", foo),
+            ("m", multi),
+            ("x", seq),
+        ] {
+            entries.push(bld.string(k, sp));
+            entries.push(v);
+        }
+        let root = bld.map(&entries, sp);
+        bld.document(root);
+        let d = bld.finish();
+        assert_eq!(
+            encode(d.root().unwrap(), true),
+            "a: !T\n  b: 1\ns: !S x\n\"n\": \"5\"\ne: !E {}\nq: !!foo a b\nm: !M |-\n  multi\n  line\n\
+             x:\n  - !X\n    c: 1\n"
+        );
+    }
 
     #[test]
     fn bytes_like_cue() {

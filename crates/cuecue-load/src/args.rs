@@ -309,6 +309,10 @@ impl Loader<'_> {
                 scope = qualifier(q)?;
                 continue;
             }
+            if a.is_empty() {
+                // Go's `filetypes.ParseArgs`.
+                return Err(LoadError::new("empty file name"));
+            }
             let form = scope.form;
             let kind = match scope.kind {
                 Some(k) => k,
@@ -340,7 +344,7 @@ impl Loader<'_> {
                     "open {a}: no such file or directory"
                 )));
             };
-            if kind != FileKind::Cue {
+            if !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
                 let display = self.display(&loc, &path);
                 let content = if kind == FileKind::Binary && path != "-" {
                     self.fs.read_bytes(&path).map(Content::Bytes)
@@ -352,10 +356,15 @@ impl Loader<'_> {
                     path,
                     kind,
                     content,
+                    protobuf: scope.protobuf,
                 });
                 continue;
             }
-            let file = self.parse_file(&loc, &path)?;
+            let file = if kind == FileKind::Cue {
+                self.parse_file(&loc, &path)?
+            } else {
+                self.parse_proto(&loc, &path, a)?
+            };
             if let Some(f) = form {
                 let errs = crate::form::validate(&file.parsed.ast, &file.src, f)
                     .into_iter()
@@ -444,7 +453,9 @@ fn qualifier(q: &str) -> Result<Scope, LoadError> {
             sc.flavor = Some(name);
             continue;
         }
-        let dup = if let Some(k) = FileKind::from_qualifier(t) {
+        let dup = if t == "pb" {
+            std::mem::replace(&mut sc.protobuf, true)
+        } else if let Some(k) = FileKind::from_qualifier(t) {
             match (sc.kind, k) {
                 // `xml+koala`
                 (Some(FileKind::Unsupported("xml")), FileKind::XmlKoala)
@@ -472,6 +483,8 @@ struct Scope {
     kind: Option<FileKind>,
     form: Option<Form>,
     flavor: Option<&'static str>,
+    /// `pb`: the protobuf JSON interpretation.
+    protobuf: bool,
 }
 
 /// Go's `cleanPatterns`: a cleaned path, keeping a leading `./` and the `:qualifier`.
