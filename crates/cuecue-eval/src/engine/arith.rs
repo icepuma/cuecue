@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::engine::Engine;
 use crate::error::Bottom;
 use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
+use crate::kind::Kind;
 use crate::label::Label;
 use crate::store::EnvId;
 use crate::value::Value;
@@ -269,76 +270,101 @@ impl Engine {
             .collect()
     }
 
+    /// Go's `SliceExpr.evaluate`: lists and bytes slice; index errors accumulate like Go's
+    /// `c.uint64`, which records them and goes on with 0.
     pub(crate) fn slice(
         &mut self,
         x: ExprId,
         lo: Option<ExprId>,
         hi: Option<ExprId>,
         env: EnvId,
+        pos: Pos,
     ) -> Value {
         let xv = self.eval_expr(x, env);
         let xv = self.concrete(&xv);
-        let idx = |e: Option<ExprId>, this: &mut Engine| -> Result<Option<i64>, Value> {
-            let Some(e) = e else { return Ok(None) };
-            let v = this.eval_expr(e, env);
-            match this.concrete(&v) {
-                Value::Num(n) if n.is_int() => Ok(crate::num::to_i64(&n)),
-                b @ Value::Bottom(_) => Err(b),
-                other => {
-                    let s = this.fmt_value(&other);
-                    Err(Value::bottom(Bottom::eval(format!(
-                        "invalid slice index {s}"
-                    ))))
-                }
+        let len = match &xv {
+            Value::Bytes(b) => b.len(),
+            b @ Value::Bottom(_) => return b.clone(),
+            Value::Vertex(w) if self.store.v(self.store.deref(*w)).is_disjunction => {
+                // Go: the subject evaluates to nothing (an unresolved disjunction).
+                let s = self.fmt_expr(x);
+                return Value::bottom(
+                    Bottom::incomplete(format!("non-concrete slice subject {s}")).at(pos),
+                );
             }
-        };
-        let lo = match idx(lo, self) {
-            Ok(v) => v,
-            Err(b) => return b,
-        };
-        let hi = match idx(hi, self) {
-            Ok(v) => v,
-            Err(b) => return b,
-        };
-        let bounds = |len: usize| -> Result<(usize, usize), Value> {
-            let l = lo.unwrap_or(0);
-            let h = hi.unwrap_or(i64::try_from(len).unwrap_or(i64::MAX));
-            if l < 0 || h < l || usize::try_from(h).unwrap_or(usize::MAX) > len {
-                return Err(Value::bottom(Bottom::eval(format!(
-                    "invalid slice index: {l} > {h}"
-                ))));
+            Value::Vertex(_) if self.list_elems(&xv).is_some() => {
+                self.list_elems(&xv).map_or(0, |e| e.len())
             }
-            Ok((
-                usize::try_from(l).unwrap_or(0),
-                usize::try_from(h).unwrap_or(0),
-            ))
-        };
-        match &xv {
-            Value::Str(s) => {
-                let b = s.as_bytes();
-                match bounds(b.len()) {
-                    Ok((l, h)) => Value::str(&String::from_utf8_lossy(&b[l..h])),
-                    Err(e) => e,
-                }
-            }
-            Value::Bytes(b) => match bounds(b.len()) {
-                Ok((l, h)) => Value::Bytes(Arc::from(&b[l..h])),
-                Err(e) => e,
-            },
-            Value::Vertex(_) => match self.list_elems(&xv) {
-                Some(elems) => match bounds(elems.len()) {
-                    Ok((l, h)) => {
-                        let vals = elems[l..h].iter().map(|&e| Value::Vertex(e)).collect();
-                        self.make_list(vals)
-                    }
-                    Err(e) => e,
-                },
-                None => Value::bottom(Bottom::eval("cannot slice non-list")),
-            },
-            b @ Value::Bottom(_) => b.clone(),
             other => {
                 let s = self.fmt_value(other);
-                Value::bottom(Bottom::eval(format!("cannot slice {s}")))
+                let k = self.kind_of(other);
+                return Value::bottom(
+                    Bottom::eval(format!("cannot slice {s} (type {})", k.name())).at(pos),
+                );
+            }
+        };
+        let mut err: Option<Arc<Bottom>> = None;
+        let mut index = |e: Option<ExprId>, dflt: u64, this: &mut Engine| -> u64 {
+            let Some(e) = e else { return dflt };
+            let v = this.eval_expr(e, env);
+            let b = match this.concrete(&v) {
+                Value::Num(n) if n.is_int() => {
+                    if n.value().is_negative() {
+                        Bottom::eval("cannot convert negative number to uint64").at(pos)
+                    } else if let Some(i) = crate::num::to_i64(&n) {
+                        return u64::try_from(i).unwrap_or(0);
+                    } else {
+                        Bottom::eval(format!("cannot convert number {} to uint64", n.to_cue()))
+                            .at(pos)
+                    }
+                }
+                Value::Bottom(b) => (*b).clone(),
+                other => {
+                    // Go's typeErrorAs(v, IntKind, "slice index").
+                    let s = this.fmt_value(&other);
+                    let k = this.kind_of(&other);
+                    if !this.is_concrete_deep(&other) && k.overlaps(Kind::INT) {
+                        Bottom::incomplete(format!("incomplete int in slice index: {s}"))
+                            .at(this.prog.pos(e))
+                    } else {
+                        Bottom::eval(format!(
+                            "cannot use {s} (type {}) as type int in slice index",
+                            k.name()
+                        ))
+                        .at(pos)
+                        .primary()
+                        .at(this.prog.pos(e))
+                    }
+                }
+            };
+            let b = b.arc();
+            err = Some(match err.take() {
+                Some(a) => crate::error::combine(a, b),
+                None => b,
+            });
+            0
+        };
+        let l = index(lo, 0, self);
+        let h = index(hi, u64::try_from(len).unwrap_or(u64::MAX), self);
+        if let Some(b) = err {
+            return Value::Bottom(b);
+        }
+        if h > u64::try_from(len).unwrap_or(u64::MAX) {
+            return Value::bottom(Bottom::eval(format!("index {h} out of range")).at(pos));
+        }
+        if l > h {
+            return Value::bottom(Bottom::eval(format!("invalid slice index: {l} > {h}")).at(pos));
+        }
+        let (l, h) = (
+            usize::try_from(l).unwrap_or(0),
+            usize::try_from(h).unwrap_or(0),
+        );
+        match &xv {
+            Value::Bytes(b) => Value::Bytes(Arc::from(&b[l..h])),
+            _ => {
+                let elems = self.list_elems(&xv).unwrap_or_default();
+                let vals = elems[l..h].iter().map(|&e| Value::Vertex(e)).collect();
+                self.make_list(vals)
             }
         }
     }

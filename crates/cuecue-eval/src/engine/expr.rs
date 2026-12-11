@@ -101,7 +101,7 @@ impl Engine {
             }
             Ir::Slice { x, lo, hi } => {
                 let (x, lo, hi) = (*x, *lo, *hi);
-                self.slice(x, lo, hi, env)
+                self.slice(x, lo, hi, env, pos)
             }
         };
         match v {
