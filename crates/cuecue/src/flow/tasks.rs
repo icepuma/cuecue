@@ -33,6 +33,9 @@ impl Controller {
             }
             i += 1;
         }
+        if !self.cfg.run_inferred_tasks {
+            self.defer_tasks();
+        }
         let e = self.check_cycle(ctx);
         if !e.is_empty() {
             self.add_err(e);
@@ -65,7 +68,11 @@ impl Controller {
             match self.is_task.task(ctx, v) {
                 Ok(Some(runner)) => {
                     let index = self.tasks.len();
+                    let is_service = runner.is_service();
                     self.tasks.push(Task {
+                        is_service,
+                        deferred: false,
+                        runtime_deps: Vec::new(),
                         runner,
                         labels: ctx.rt.path_labels(w),
                         v,
@@ -98,8 +105,8 @@ impl Controller {
         t.map_or(Slot::None, Slot::Task)
     }
 
-    fn tag_children(&mut self, ctx: &Context, n: VertexId, t: usize) {
-        for a in ctx.rt.arcs(n) {
+    fn tag_children(&mut self, ctx: &mut Context, n: VertexId, t: usize) {
+        for a in ctx.rt.value_arcs(n) {
             self.nodes.insert(a, Slot::Task(t));
             self.tag_children(ctx, a, t);
         }
@@ -172,11 +179,47 @@ impl Controller {
         true
     }
 
+    /// Go's `addDep`: a service is waited for only at run time, a deferred task not at all.
     fn add_dep(&mut self, t: usize, dep: usize) {
-        if dep == t || !self.tasks[t].dep_set.insert(dep) {
+        if dep == t {
+            return;
+        }
+        if self.tasks[dep].is_service {
+            self.tasks[t].runtime_deps.push(dep);
+            return;
+        }
+        if self.tasks[dep].deferred || !self.tasks[t].dep_set.insert(dep) {
             return;
         }
         self.tasks[t].deps.push(dep);
+    }
+
+    /// Defers the tasks that wait for a service, directly or through other deferred tasks,
+    /// and lets services not wait for deferred tasks (Go's `initTasks`).
+    fn defer_tasks(&mut self) {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for i in 0..self.tasks.len() {
+                let t = &self.tasks[i];
+                if t.deferred || t.is_service {
+                    continue;
+                }
+                if !t.runtime_deps.is_empty() || t.deps.iter().any(|&d| self.tasks[d].deferred) {
+                    self.tasks[i].deferred = true;
+                    changed = true;
+                }
+            }
+        }
+        for i in 0..self.tasks.len() {
+            if self.tasks[i].is_service {
+                let deps = std::mem::take(&mut self.tasks[i].deps);
+                self.tasks[i].deps = deps
+                    .into_iter()
+                    .filter(|&d| !self.tasks[d].deferred)
+                    .collect();
+            }
+        }
     }
 }
 

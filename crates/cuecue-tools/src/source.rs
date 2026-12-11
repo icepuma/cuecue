@@ -27,23 +27,38 @@ impl<'a> SourceFile<'a> {
     /// # Errors
     /// The syntax errors of the file.
     pub fn parse(src: &'a str, version: Option<&str>) -> Result<Self, Vec<Diagnostic>> {
+        let (f, diags, _) = Self::parse_partial(src, version);
+        if diags.is_empty() { Ok(f) } else { Err(diags) }
+    }
+
+    /// Like [`SourceFile::parse`], but also returns the tree of a file with syntax errors, as
+    /// far as the parser got, and whether the parser gave up: then, as Go's `ParseFile`
+    /// returns an empty file without a name, the tree is empty.
+    pub fn parse_partial(src: &'a str, version: Option<&str>) -> (Self, Vec<Diagnostic>, bool) {
         let mut opts = ParseOptions::default().with_node_comments();
         if let Some(v) = version {
             opts = opts.with_version(v);
         }
         let r = cuecue_syntax::parse_file_with(src, FileId(0), &opts);
-        if !r.diagnostics.is_empty() {
-            return Err(r.diagnostics);
-        }
-        let (mut tree, root) = cuecue_format::lower(&r.ast, src);
+        let f = if r.aborted {
+            Self::from_ast(&cuecue_syntax::Ast::default(), src)
+        } else {
+            Self::from_ast(&r.ast, src)
+        };
+        (f, r.diagnostics, r.aborted)
+    }
+
+    /// The file `ast`, parsed from `src` with node comments.
+    fn from_ast(ast: &cuecue_syntax::Ast, src: &'a str) -> Self {
+        let (mut tree, root) = cuecue_format::lower(ast, src);
         let mut refs = Refs::default();
         astutil::resolve(&mut tree, root, &mut refs);
-        Ok(SourceFile {
+        SourceFile {
             tree,
             root,
             refs,
-            experiments: r.ast.experiments(),
-        })
+            experiments: ast.experiments(),
+        }
     }
 
     /// Prints the file as Go's `format.Node` does.

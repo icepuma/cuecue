@@ -214,7 +214,7 @@ impl Context {
 
     /// Like [`Context::build`], placing data documents as `opts` says.
     pub fn build_with(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Value, Error> {
-        let id = self.compile_instance(inst, None)?;
+        let id = self.compile_instance(inst, None, None)?;
         let root = Value(self.rt.root(id));
         if inst.data.is_empty() {
             return Ok(root);
@@ -618,6 +618,18 @@ impl Context {
     pub(crate) fn remap_file(&mut self, path: &str, text: &str, src: &str, map: Vec<(u32, u32)>) {
         self.remaps
             .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
+    }
+
+    /// A file of the runtime by index: the loader's path of a loaded file, else the name it
+    /// is shown as.
+    pub(crate) fn file_path(&self, file: u32) -> String {
+        self.files
+            .get(file as usize)
+            .map_or_else(String::new, |f| f.key.clone())
+    }
+
+    pub(crate) fn file_count(&self) -> usize {
+        self.files.len()
     }
 
     /// Registers a file the loader read from `path`; returns its index.
@@ -1130,7 +1142,28 @@ impl Context {
         self.import_paths.get(key).map_or(key, String::as_str)
     }
 
-    fn compile_instance(&mut self, inst: &Instance, key: Option<&str>) -> Result<PkgId, Error> {
+    /// Builds the files of `inst` in the scope of `scope`, unified with it (Go's
+    /// `Instance.Build`, as `cue cmd` builds tool files on the package): identifiers its
+    /// files do not declare may refer to the fields of `scope`. Data files of `inst` are
+    /// not used.
+    pub fn build_in(&mut self, inst: &Instance, scope: Value) -> Result<Value, Error> {
+        let id = self.compile_instance(inst, None, Some(scope))?;
+        Ok(Value(self.rt.root(id)))
+    }
+
+    /// The unification of the regular fields of `values`, without definitions, hidden
+    /// fields or closedness (Go's `cue.Merge` of instances).
+    pub fn merge(&mut self, values: &[Value]) -> Value {
+        let ids: Vec<_> = values.iter().map(|v| v.0).collect();
+        Value(self.rt.merge(&ids))
+    }
+
+    fn compile_instance(
+        &mut self,
+        inst: &Instance,
+        key: Option<&str>,
+        outer: Option<Value>,
+    ) -> Result<PkgId, Error> {
         let key = if let Some(k) = key {
             k.to_owned()
         } else {
@@ -1174,7 +1207,7 @@ impl Context {
                         .or_insert_with(|| imp.clone());
                     match self.pkgs.get(&k) {
                         Some(&p) => p,
-                        None => self.compile_instance(dep, Some(&k))?,
+                        None => self.compile_instance(dep, Some(&k), None)?,
                     }
                 } else if !imp.contains('.') {
                     // An undefined builtin package, which compiling reports.
@@ -1218,6 +1251,9 @@ impl Context {
         };
         self.rt
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
+        if let Some(o) = outer {
+            self.rt.set_package_scope(id, o.0);
+        }
         let errs =
             self.rt
                 .compile_package_with(id, scope, &srcs, &|p| map.get(p).copied(), &injections);

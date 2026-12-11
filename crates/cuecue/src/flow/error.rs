@@ -246,8 +246,8 @@ impl Context {
 
     /// Go's `Value.Err`: the error `v` evaluated to, if any.
     pub fn value_err(&mut self, v: Value) -> Option<TaskError> {
-        let b = self.rt.bottom(v.0)?;
-        Some(self.bottom_error(v, &b))
+        let (x, b) = self.rt.child_error(v.0)?;
+        Some(self.bottom_error(Value(x), &b))
     }
 
     /// Go's `Value.checkKind` after `Default`: an error unless `v` is a concrete value of
@@ -347,6 +347,19 @@ impl Context {
             .filter(|f| f.label.as_index().is_none() && (hidden || !f.is_hidden()))
             .map(|f| (f.name, Value(f.value)))
             .collect()
+    }
+
+    /// The elements of list `v`, or why it is not a list (Go's `Value.List()`).
+    pub fn value_list(&mut self, v: Value) -> Result<Vec<Value>, TaskError> {
+        let v = self.check_kind(v, Kind::LIST)?;
+        Ok(self.list_elements(v))
+    }
+
+    /// The regular fields of struct `v`, or why it is not a struct (Go's
+    /// `Value.Fields()`).
+    pub fn value_fields(&mut self, v: Value) -> Result<Vec<(String, Value)>, TaskError> {
+        let v = self.check_kind(v, Kind::STRUCT)?;
+        Ok(self.struct_fields(v, false))
     }
 
     /// The elements of list `v` (Go's `Value.List()`); empty if `v` is not a list.

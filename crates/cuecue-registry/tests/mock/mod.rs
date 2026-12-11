@@ -13,7 +13,7 @@
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -337,11 +337,9 @@ fn make_writable(d: &Path) {
 }
 
 pub fn make_zip(files: &[(&str, &str)]) -> Vec<u8> {
-    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut w = cuecue_registry::ZipWriter::new();
     for (name, body) in files {
-        w.start_file(*name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        w.write_all(body.as_bytes()).unwrap();
+        w.add(name, body.as_bytes()).unwrap();
     }
-    w.finish().unwrap().into_inner()
+    w.finish()
 }

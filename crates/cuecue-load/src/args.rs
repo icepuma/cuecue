@@ -109,8 +109,28 @@ impl Loader<'_> {
         }
     }
 
-    pub(crate) fn load_pkg_arg(&self, a: &str) -> Result<Vec<Instance>, LoadError> {
-        let a = &clean_pattern(a);
+    /// Go's checks of a local package argument `orig` naming `dir`: inside a module it
+    /// must lie in the module root (`importPathFromAbsDir`), and without a qualifier it must
+    /// not be a file (`appendExpandedUnqualifiedPackagePath`).
+    fn check_local(&self, orig: &str, dir: &str, explicit: bool) -> Result<(), LoadError> {
+        if self.module.as_ref().is_some_and(|m| !m.path.is_empty())
+            && let Some(root) = &self.root
+            && !within(dir, root)
+        {
+            return Err(LoadError::new(format!(
+                "cannot determine import path for {orig:?} (dir outside of root)"
+            )));
+        }
+        if !explicit && !self.fs.is_dir(dir) && self.fs.is_file(dir) {
+            return Err(LoadError::new(format!(
+                "{orig} is a file and not a package directory"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn load_pkg_arg(&self, orig: &str) -> Result<Vec<Instance>, LoadError> {
+        let a = &clean_pattern(orig);
         // Go's meta packages (`isMetaPackage`) match nothing: `matchPackages` is unimplemented.
         if matches!(a.as_str(), "std" | "cmd" | "all") {
             return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
@@ -155,6 +175,7 @@ impl Loader<'_> {
         let Some(dir) = resolve(&self.dir, path) else {
             return Err(LoadError::new(format!("cannot find package {path:?}")));
         };
+        self.check_local(orig, &dir, ip.explicit)?;
         let display = Self::local_display(path);
         let loc = self.main_loc();
         let mode = if mode == Mode::First {
@@ -385,17 +406,11 @@ impl Loader<'_> {
                 return Err(LoadError::new("empty file name"));
             }
             let form = scope.form;
-            // `jsonschema:` and `openapi:` read JSON unless the file says otherwise
-            // (`encoding: *"json" | _`).
-            let schema_default = scope
-                .interpretation
-                .is_some_and(|i| i != Interpretation::Auto);
+            // Go's `encodingPinned`: `auto:`, `jsonschema:` and `openapi:` default their
+            // encoding to JSON (`encoding: *"json" | _`), so the file extension is not consulted.
             let kind = match scope.kind {
                 Some(k) => k,
-                None if schema_default => match FileKind::of_path(a) {
-                    Some(k @ (FileKind::Yaml | FileKind::Json)) => k,
-                    _ => FileKind::Json,
-                },
+                None if scope.interpretation.is_some() => FileKind::Json,
                 None if *a == "-" => FileKind::Cue,
                 None => FileKind::of_path(a).ok_or_else(|| {
                     let ext = extension(a);

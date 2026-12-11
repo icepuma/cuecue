@@ -108,6 +108,10 @@ pub(crate) struct Compiler<'a> {
     /// Files without a package clause declare their fields across files too (the synthetic
     /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
     pub(crate) anon_file_scope: bool,
+    /// The labels of the vertex the package is compiled in the scope of (Go's
+    /// `compile.Config.Scope`): unresolved identifiers naming one refer to it, one
+    /// environment above the package.
+    pub(crate) outer: FxSet<Label>,
     frames: Vec<Frame>,
     /// Top-level identifier labels of all files.
     file_scope: FxSet<Box<str>>,
@@ -149,6 +153,7 @@ impl<'a> Compiler<'a> {
             errors: Vec::new(),
             legacy_embed: false,
             anon_file_scope: false,
+            outer: FxSet::default(),
             frames: Vec::new(),
             file_scope: FxSet::default(),
             path: Vec::new(),
@@ -238,6 +243,7 @@ impl<'a> Compiler<'a> {
             let span = Span::new(0, 0);
             let e = self.struct_lit(decls, false, span, true);
             self.leading_attrs(f, e);
+            self.prog.file_lits.insert(e);
             if let Some(doc) = self.file_doc() {
                 let attrs = Vec::new();
                 self.prog.meta.insert(
@@ -269,6 +275,7 @@ impl<'a> Compiler<'a> {
         };
         let mut attrs = Vec::new();
         let mut pos = Vec::new();
+        let mut docs = Vec::new();
         let mut version = false;
         for a in &f.ast[f.ast.file.attrs] {
             let name = a.name(self.src);
@@ -279,9 +286,23 @@ impl<'a> Compiler<'a> {
             }
             attrs.push((0, Arc::from(name), Arc::from(a.body(self.src))));
             pos.push(self.pos(a.span));
+            let groups = self.ast.comments();
+            docs.push(
+                groups
+                    .iter()
+                    .find(|g| self.documents(g, a.span))
+                    .map(|g| self.comment_text(g)),
+            );
         }
         if attrs.is_empty() {
             return;
+        }
+        let n_old = self.prog.struct_attrs.get(&sid).map_or(0, Vec::len);
+        if docs.iter().any(Option::is_some) || self.prog.struct_attr_docs.contains_key(&sid) {
+            let mut old = self.prog.struct_attr_docs.remove(&sid).unwrap_or_default();
+            old.resize(n_old, None);
+            docs.extend(old);
+            self.prog.struct_attr_docs.insert(sid, docs);
         }
         let old = self.prog.struct_attrs.remove(&sid).unwrap_or_default();
         let old_pos = self.prog.struct_attr_pos.remove(&sid).unwrap_or_default();
@@ -500,12 +521,28 @@ impl<'a> Compiler<'a> {
                 up,
                 label: Label::ident(self.int, name, self.pkg),
             },
+            None if !self.outer.is_empty()
+                && self.outer.contains(&Label::ident(self.int, name, self.pkg)) =>
+            {
+                Ir::FieldRef {
+                    up: up + 1,
+                    label: Label::ident(self.int, name, self.pkg),
+                }
+            }
             None => match self.predeclared(name, pos) {
                 Some(e) => return e,
                 None => return self.err(pos, format!("reference \"{name}\" not found")),
             },
         };
-        let named = matches!(ir, Ir::LabelRef { .. } | Ir::ValueRef { .. });
+        // A field referred to by an alias (`X=a`, `a~X`, `a: X={...}`) keeps the alias name
+        // for printing.
+        let named = match (&ir, found) {
+            (Ir::LabelRef { .. } | Ir::ValueRef { .. }, _) => true,
+            (Ir::FieldRef { label, .. }, Some(Binding::Field(_))) => {
+                label.selector(self.int) != name
+            }
+            _ => false,
+        };
         let id = self.add(ir, pos);
         if named {
             self.prog.ref_names.insert(id, Arc::from(name));

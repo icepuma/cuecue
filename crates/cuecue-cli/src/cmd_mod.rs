@@ -9,7 +9,9 @@ use crate::{Fail, Result};
 
 mod mirror;
 mod publish;
+mod registry;
 mod rename;
+mod upgrade;
 mod vcs;
 
 #[derive(Subcommand, Debug)]
@@ -42,6 +44,13 @@ pub(crate) enum ModCmd {
     },
     /// fix a legacy cue.mod/module.cue file
     Fix,
+    /// upgrade the module to a new language version
+    Upgrade {
+        version: String,
+        /// write the files that converted and bump the version even when some file could not be converted
+        #[arg(short = 'f', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        force: Option<bool>,
+    },
     /// mirror module content between registries
     Mirror {
         modules: Vec<String>,
@@ -82,6 +91,11 @@ pub(crate) enum ModCmd {
         /// write module contents to specified directory in OCI Image Layout format (implies --dry-run)
         #[arg(long)]
         out: Option<String>,
+    },
+    /// start a local in-memory module registry
+    Registry {
+        #[arg(value_name = "listen-address")]
+        addr: Option<String>,
     },
     /// rename the current module
     Rename { new_module_path: String },
@@ -315,6 +329,7 @@ fn fix() -> Result<()> {
 pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
     match cmd {
         ModCmd::Fix => fix(),
+        ModCmd::Upgrade { version, force } => upgrade::upgrade(version, force.unwrap_or(false)),
         ModCmd::Mirror {
             modules,
             dry_run,
@@ -347,6 +362,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
                 out: out.as_deref(),
             },
         ),
+        ModCmd::Registry { addr } => registry::registry(addr.as_deref()),
         ModCmd::Rename { new_module_path } => rename::rename(new_module_path),
         ModCmd::Resolve { modules, deps } => resolve(modules, deps.unwrap_or(false)),
         ModCmd::Init {

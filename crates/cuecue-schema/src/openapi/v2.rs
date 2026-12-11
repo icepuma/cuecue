@@ -1,25 +1,32 @@
-//! Whole `OpenAPI` documents to CUE (Go's `ExtractV2`, behind `CUE_EXPERIMENT=openapiv2`).
+//! Whole `OpenAPI` documents to and from CUE (Go's `ExtractV2` and `GenerateV2`, behind
+//! `CUE_EXPERIMENT=openapiv2`).
 //!
 //! [`extract`] keeps all of a document: every Schema Object becomes CUE under a `#` field at
 //! its position, and each `components.schemas` entry becomes a top-level definition.
-//! Go's `GenerateV2` goes the other way; it is not ported yet.
+//! [`generate`] goes the other way.
 //!
 //! Go unifies the document with the meta-schema `openapimeta.cue`, which marks every Schema
 //! Object position. `Meta` is that meta-schema, and `schema_positions` is the
 //! unification: it finds the same positions, and fails on the first conflict in document
 //! order with the message the evaluator gives.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use cuecue_encoding::{Data, FileId};
 use cuecue_format::{Node, NodeId, RelPos};
 
+use crate::generate::{
+    CueRef, DescriptionFn, FieldKind, GenerateConfig as JsGenerateConfig, Kind, Literal, NamesFn,
+    SchemaValue, default_names_func, generate_many,
+};
 use crate::jsonschema::builder::Base;
 use crate::jsonschema::doc::{self, Doc, V};
 use crate::jsonschema::{
     Config as JsConfig, Error, Format, SchemaLoc, Version as JsVersion, extract_tree,
 };
-use crate::lit::{go_quote, label_needs_quoting, quote};
+use crate::lit::{go_quote, label_needs_quoting, quote, quote_bytes};
 use crate::path::{CuePath, Selector, pointer_from_tokens};
 
 /// The `OpenAPI` version of a document (Go's `openapi.Version`).
@@ -557,4 +564,390 @@ pub fn extract_str(name: &str, src: &str, cfg: &ExtractConfig) -> Result<String,
         .decode(src, FileId(0))
         .map_err(|e| Error::msg(e.to_string()))?;
     extract(&data, name, src, format, cfg)
+}
+
+/// Options for [`generate`] (Go's `GenerateConfig`).
+#[derive(Default)]
+pub struct GenerateConfig {
+    /// Names the shared schemas in `components.schemas`; Go's `DefaultNamesFunc` if unset.
+    /// With [`GenerateConfig::all_schemas`] it is also given a reference to each top-level
+    /// definition.
+    pub names_func: Option<Box<NamesFn>>,
+    /// The description of a value from its doc comments; the comments if unset.
+    pub description_func: Option<Box<DescriptionFn>>,
+    /// Put every top-level definition in `components.schemas`, referenced or not.
+    pub all_schemas: bool,
+    /// Detected from the document's `openapi` field if [`Version::Unknown`].
+    pub version: Version,
+}
+
+impl std::fmt::Debug for GenerateConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GenerateConfig")
+            .field("all_schemas", &self.all_schemas)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The document being rebuilt: data as is, generated schemas as CUE text.
+enum Gen {
+    Struct(Vec<(String, Gen)>),
+    List(Vec<Gen>),
+    Text(String),
+}
+
+/// Generates the `OpenAPI` document `v` (Go's `GenerateV2`), as CUE source of one struct.
+///
+/// At each Schema Object position a `#` definition is converted to JSON Schema; a position
+/// without one is kept as data. Schemas referenced from more than one place go to
+/// `components.schemas`, referenced with `$ref`.
+///
+/// # Errors
+///
+/// Go's messages: an undetectable version, a value that does not fit the document
+/// structure, a `#` beside data, or bad names.
+pub fn generate<T: SchemaValue>(v: &T, cfg: GenerateConfig) -> Result<String, String> {
+    let version = match cfg.version {
+        Version::Unknown => detect_version_value(v)?,
+        x => x,
+    };
+    let js_version = version.jsonschema().map_err(|e| e.to_string())?;
+    let mut values = Vec::new();
+    collect(v, Some(version.meta()), &mut Vec::new(), &mut values).map_err(|e| {
+        if e.starts_with("schema position ") {
+            e
+        } else {
+            format!("value does not conform to the OpenAPI document structure: {e}")
+        }
+    })?;
+    let n_positions = values.len();
+    let mut def_paths = Vec::new();
+    if cfg.all_schemas {
+        for (sel, d) in v.definitions() {
+            def_paths.push(CuePath(vec![Selector::Def(sel)]));
+            values.push(d);
+        }
+    }
+
+    // Go wraps the names function so that, with AllSchemas, the top-level schemas are named
+    // in the same call as the references: a referenced one arrives as a reference, and a
+    // synthetic reference is added for each other one.
+    let names = Rc::new(RefCell::new(Names::default()));
+    let wrapped = {
+        let names = Rc::clone(&names);
+        let def_paths = def_paths.clone();
+        let names_func = cfg.names_func;
+        move |refs: &mut [CueRef]| {
+            let mut st = names.borrow_mut();
+            st.called = true;
+            let is_ref: HashSet<&CuePath> = refs
+                .iter()
+                .filter(|r| r.inst.is_empty())
+                .map(|r| &r.path)
+                .collect();
+            let synthetic: Vec<CueRef> = def_paths
+                .iter()
+                .filter(|p| !is_ref.contains(p))
+                .map(|p| CueRef {
+                    path: p.clone(),
+                    ..CueRef::default()
+                })
+                .collect();
+            let n = refs.len();
+            let mut all: Vec<CueRef> = refs.iter().cloned().chain(synthetic).collect();
+            match &names_func {
+                Some(f) => f(&mut all),
+                None => default_names_func(&mut all),
+            }
+            for (r, named) in refs.iter_mut().zip(&all) {
+                r.name.clone_from(&named.name);
+                if r.inst.is_empty() {
+                    st.referenced.insert(r.path.clone(), r.name.clone());
+                }
+            }
+            for r in &all[n..] {
+                st.unreferenced.insert(r.path.clone(), r.name.clone());
+            }
+        }
+    };
+    let gcfg = JsGenerateConfig {
+        version: js_version,
+        names_func: Some(Box::new(wrapped)),
+        description_func: cfg.description_func,
+        ..JsGenerateConfig::default()
+    };
+    let (exprs, mut shared) = generate_many(&values, SHARED_SCHEMA_ROOT, &gcfg)?;
+    // GenerateMany names only when there are references; the top-level schemas always are.
+    if !names.borrow().called
+        && !def_paths.is_empty()
+        && let Some(f) = &gcfg.names_func
+    {
+        f(&mut []);
+    }
+    let names = names.borrow();
+    for (i, p) in def_paths.iter().enumerate() {
+        if names.referenced.contains_key(p) {
+            continue;
+        }
+        let name = names.unreferenced.get(p).cloned().unwrap_or_default();
+        if name.is_empty() {
+            return Err(format!("NamesFunc did not set a name for {p}"));
+        }
+        if shared.contains_key(&name) {
+            return Err(format!("NamesFunc returned non-unique name {name:?}"));
+        }
+        shared.insert(name, exprs[n_positions + i].clone());
+    }
+
+    let mut generated = exprs.into_iter().take(n_positions);
+    let mut doc = build(v, Some(version.meta()), &mut generated)?;
+    let Gen::Struct(fields) = &mut doc else {
+        return Err("OpenAPI document must be a struct".into());
+    };
+    merge_components_schemas(fields, shared)?;
+    let mut out = String::new();
+    write_gen(&mut out, &doc, 0);
+    out.push('\n');
+    Ok(out)
+}
+
+/// The names [`generate`] gave the top-level schemas, by whether they are referenced.
+#[derive(Default)]
+struct Names {
+    called: bool,
+    referenced: HashMap<CuePath, String>,
+    unreferenced: HashMap<CuePath, String>,
+}
+
+/// Go's `sharedSchemaRoot`.
+const SHARED_SCHEMA_ROOT: &str = "#/components/schemas";
+
+/// Go's `detectVersion` on an evaluated value.
+fn detect_version_value<T: SchemaValue>(v: &T) -> Result<Version, String> {
+    let f = v
+        .fields()
+        .into_iter()
+        .find(|f| f.name == "openapi")
+        .ok_or("openapi field is required but not found")?;
+    match f.value.literal() {
+        Some(Literal::String(s)) => Version::detect(&s).map_err(|e| e.to_string()),
+        l => {
+            let k = f.value.incomplete_kind();
+            Err(format!(
+                "invalid openapi field (must be string): openapi: cannot use value {} (type {}) as string",
+                l.map_or_else(|| doc::kind_name(k.0).to_owned(), |l| lit_text(&l)),
+                doc::kind_name(k.0),
+            ))
+        }
+    }
+}
+
+/// The regular fields of a struct as Go's `Value.Fields` lists them.
+fn data_fields<T: SchemaValue>(v: &T) -> Vec<(String, T)> {
+    v.fields()
+        .into_iter()
+        .filter(|f| f.kind == FieldKind::Regular)
+        .map(|f| (f.name, f.value))
+        .collect()
+}
+
+/// The children of `v` with their labels, and the meta-schema of each.
+fn children<T: SchemaValue>(v: &T, m: Option<Meta>) -> Vec<(String, T, Option<Meta>)> {
+    let kids: Vec<(String, T)> = if v.incomplete_kind() == Kind::LIST {
+        v.list()
+            .0
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| (i.to_string(), x))
+            .collect()
+    } else if v.incomplete_kind() == Kind::STRUCT {
+        data_fields(v)
+    } else {
+        Vec::new()
+    };
+    kids.into_iter()
+        .map(|(k, x)| {
+            let cm = m.and_then(|m| m.child(&k));
+            (k, x, cm)
+        })
+        .collect()
+}
+
+/// The `#` definition at a schema position.
+fn schema_def<T: SchemaValue>(v: &T) -> Option<T> {
+    v.definitions()
+        .into_iter()
+        .find_map(|(s, d)| (s == "#").then_some(d))
+}
+
+/// Go's `collect` after unifying with the meta-schema: the `#` value of every Schema Object
+/// position, checking that `v` fits the meta-schema `m` on the way.
+fn collect<T: SchemaValue>(
+    v: &T,
+    m: Option<Meta>,
+    path: &mut Vec<String>,
+    out: &mut Vec<T>,
+) -> Result<(), String> {
+    if let Some(m) = m {
+        let want = if m.is_list() {
+            Kind::LIST
+        } else {
+            Kind::STRUCT
+        };
+        let have = v.incomplete_kind();
+        if have != want {
+            let p = error_path(path);
+            let p = if p.is_empty() { p } else { p + ": " };
+            let data = v
+                .literal()
+                .map_or_else(|| doc::kind_name(have.0).to_owned(), |l| lit_text(&l));
+            return Err(format!(
+                "{p}conflicting values {data} and {} (mismatched types {} and {})",
+                m.text(),
+                doc::kind_name(have.0),
+                doc::kind_name(want.0),
+            ));
+        }
+        if m == Meta::Schema {
+            if let Some(sch) = schema_def(v) {
+                // A "#" beside data would be converted while the data is dropped.
+                if let Some((name, _)) = data_fields(v).into_iter().next() {
+                    let at = CuePath(path.iter().map(|s| Selector::Str(s.clone())).collect());
+                    return Err(format!(
+                        "schema position {at} has both a # definition and a data field {name:?}; a # schema cannot be combined with data"
+                    ));
+                }
+                out.push(sch);
+            }
+            return Ok(());
+        }
+    }
+    for (k, x, cm) in children(v, m) {
+        path.push(k);
+        let r = collect(&x, cm, path, out);
+        path.pop();
+        r?;
+    }
+    Ok(())
+}
+
+/// Go's `build`: the document with the generated schemas in place of the `#` positions, in
+/// the order [`collect`] found them.
+fn build<T: SchemaValue>(
+    v: &T,
+    m: Option<Meta>,
+    generated: &mut impl Iterator<Item = String>,
+) -> Result<Gen, String> {
+    if m == Some(Meta::Schema) && schema_def(v).is_some() {
+        return Ok(Gen::Text(generated.next().unwrap_or_default()));
+    }
+    let k = v.incomplete_kind();
+    if k == Kind::STRUCT || k == Kind::LIST {
+        let mut elts = Vec::new();
+        for (label, x, cm) in children(v, m) {
+            elts.push((label, build(&x, cm, generated)?));
+        }
+        return Ok(if k == Kind::LIST {
+            Gen::List(elts.into_iter().map(|(_, g)| g).collect())
+        } else {
+            Gen::Struct(elts)
+        });
+    }
+    v.literal()
+        .map(|l| Gen::Text(lit_text(&l)))
+        .ok_or_else(|| format!("cannot represent value at {} as an expression", v.path()))
+}
+
+/// Go's `mergeComponentsSchemas`.
+fn merge_components_schemas(
+    doc: &mut Vec<(String, Gen)>,
+    shared: std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    if shared.is_empty() {
+        return Ok(());
+    }
+    let components = find_or_add_struct(doc, "components");
+    let schemas = find_or_add_struct(components, "schemas");
+    for (name, e) in shared {
+        if schemas.iter().any(|(l, _)| *l == name) {
+            return Err(format!(
+                "generated schema {name:?} conflicts with an existing components.schemas entry"
+            ));
+        }
+        schemas.push((name, Gen::Text(e)));
+    }
+    Ok(())
+}
+
+/// Go's `findOrAddStruct`.
+fn find_or_add_struct<'a>(
+    st: &'a mut Vec<(String, Gen)>,
+    name: &str,
+) -> &'a mut Vec<(String, Gen)> {
+    let i = st
+        .iter()
+        .position(|(l, g)| l == name && matches!(g, Gen::Struct(_)));
+    let i = i.unwrap_or_else(|| {
+        st.push((name.to_owned(), Gen::Struct(Vec::new())));
+        st.len() - 1
+    });
+    match &mut st[i].1 {
+        Gen::Struct(f) => f,
+        _ => unreachable!("found or added a struct"),
+    }
+}
+
+fn write_gen(out: &mut String, g: &Gen, depth: usize) {
+    let indent = "\t".repeat(depth + 1);
+    match g {
+        Gen::Text(t) => out.push_str(t),
+        Gen::List(es) => {
+            out.push('[');
+            for (i, e) in es.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_gen(out, e, depth);
+            }
+            out.push(']');
+        }
+        Gen::Struct(fs) => {
+            out.push('{');
+            for (l, e) in fs {
+                out.push('\n');
+                out.push_str(&indent);
+                out.push_str(&quote(l));
+                out.push_str(": ");
+                write_gen(out, e, depth + 1);
+            }
+            if !fs.is_empty() {
+                out.push('\n');
+                out.push_str(&"\t".repeat(depth));
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// CUE syntax of a concrete value.
+fn lit_text(l: &Literal) -> String {
+    match l {
+        Literal::Null => "null".into(),
+        Literal::Bool(b) => b.to_string(),
+        Literal::Int(s) | Literal::Float(s) => s.clone(),
+        Literal::String(s) => quote(s),
+        Literal::Bytes(b) => quote_bytes(b, 0),
+        Literal::List(es) => format!(
+            "[{}]",
+            es.iter().map(lit_text).collect::<Vec<_>>().join(", ")
+        ),
+        Literal::Struct(fs) => format!(
+            "{{{}}}",
+            fs.iter()
+                .map(|(k, v)| format!("{}: {}", quote(k), lit_text(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }

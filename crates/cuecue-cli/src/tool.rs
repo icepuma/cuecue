@@ -4,13 +4,16 @@
 mod cli;
 mod exec;
 mod file;
+pub(crate) mod http;
 mod os;
 
 use cuecue::flow::{Runner, TaskError};
 
-/// The runner for a task kind (`$id`), if there is one (Go's `task.Lookup`).
-pub(crate) fn runner(kind: &str) -> Option<Box<dyn Runner>> {
+/// The runner for a task kind (`$id`), if there is one (Go's `task.Lookup`). `Serve` tasks
+/// add their servers to `services`.
+pub(crate) fn runner(kind: &str, services: &http::Shared) -> Option<Box<dyn Runner>> {
     Some(match kind {
+        "tool/http.Serve" => Box::new(http::Serve(services.clone())),
         "tool/cli.Print" => Box::new(cli::Print),
         "tool/cli.Ask" => Box::new(cli::Ask),
         "tool/exec.Run" => Box::new(exec::Run),
@@ -22,6 +25,7 @@ pub(crate) fn runner(kind: &str) -> Option<Box<dyn Runner>> {
         "tool/file.Mkdir" => Box::new(file::Mkdir),
         "tool/file.MkdirTemp" => Box::new(file::MkdirTemp),
         "tool/file.RemoveAll" => Box::new(file::RemoveAll),
+        "tool/http.Do" => Box::new(http::Do),
         "tool/os.Getenv" => Box::new(os::Getenv),
         "tool/os.Environ" => Box::new(os::Environ),
         _ => return None,
