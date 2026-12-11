@@ -9,6 +9,7 @@
 //! - `time`, `template`: time (Go layouts), text/template
 //! - `encoding`, `crypto`, `net`, `uuid`, `math`: encoding/{base64,hex,csv}, crypto/*, net, uuid, math, math/bits
 
+pub mod encoding;
 mod error;
 pub mod text;
 
