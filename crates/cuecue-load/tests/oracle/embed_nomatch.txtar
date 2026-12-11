@@ -1,0 +1,12 @@
+args: .
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- a.cue --
+@extern(embed)
+package a
+g: _ @embed(glob="d/*.yaml")
+-- expect --
+error:
+@embed: no matches for glob pattern "d/*.yaml":
+    ./a.cue:3:6

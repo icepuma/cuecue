@@ -1,0 +1,13 @@
+args: ./x
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- x/a.cue --
+a: 1
+-- x/_b.cue --
+b: 1
+-- expect --
+error:
+build constraints exclude all CUE files in ./x:
+    ./x/_b.cue: filename starts with a '_'
+    ./x/a.cue: no package name
