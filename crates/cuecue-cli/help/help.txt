@@ -65,6 +65,184 @@ Flags:
   -i, --ignore[=true|false]       proceed in the presence of errors
 
 Use "cue [command] --help" for more information about a command.
+-- help exp --
+exp groups commands which are still in an experimental stage.
+
+Experimental commands may be changed or removed at any time,
+as the objective is to gain experience and then move the feature elsewhere.
+
+Usage:
+  cue exp <cmd> [arguments] [flags]
+  cue exp [command]
+
+Available Commands:
+  ast           inspect and manipulate CUE syntax trees
+  gengotypes    generate Go types from CUE definitions
+  writefs       remove and create files in bulk
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue exp [command] --help" for more information about a command.
+-- usage exp --
+Usage:
+  cue exp <cmd> [arguments] [flags]
+  cue exp [command]
+
+Available Commands:
+  ast           inspect and manipulate CUE syntax trees
+  gengotypes    generate Go types from CUE definitions
+  writefs       remove and create files in bulk
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue exp [command] --help" for more information about a command.
+-- help refactor --
+This command groups together commands relating
+to altering code within the current CUE module.
+
+Usage:
+  cue refactor <cmd> [arguments] [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage refactor --
+Usage:
+  cue refactor <cmd> [arguments] [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help refactor imports --
+WARNING: THIS COMMAND IS EXPERIMENTAL.
+
+This command alters import directives in the current module. By
+default it rewrites any imports in the current module that have a path
+prefix matching oldImportPath to replace that prefix by newImportPath.
+It does not attempt to adjust the contents of the cue.mod/module.cue file:
+use "cue mod get" or "cue mod tidy" for that.
+
+If oldImportPath is underneath one of the dependency modules,
+only imports in that module will be altered, unless --all-major
+is specified, in which case all modules with that as a prefix will be
+refactored.
+
+Note: if oldImportPath specifies a major version, then it
+*must* be underneath a dependency module.
+
+If the --exact flag is specified, then oldImportPath is only
+considered to match when the entire path matches, rather than matching
+any path prefix. The --exact flag is implied if either oldImportPath
+or newImportPath contain an explicit package qualifier or when the
+--ident flag is specified.
+
+With only one argument, the command will first resolve the current
+default major version for the argument (ignoring any major version)
+and then take oldImportPath to be path of the argument with that major
+version. This means that the single argument form can be used to
+upgrade the major version of a module, assuming the packages in that
+module remain stable.
+
+If oldImportPath is omitted and --exact *is* specified, oldImportPath
+is taken to be the same as newImportPath. This is useful in
+conjunction with --ident.
+
+By default the identifier that the package is imported as will be kept
+the same (this is to minimize code churn). However, if --update-ident
+is specified, the identifier that the package is imported as will be
+updated according to the new import path's default identifier. If
+--ident is specified, the identifier that the package is imported as
+will be updated to that identifier; this also implies --exact. The
+resulting CUE code is sanitized: that is, other than importing a
+different package, identifiers within the file will always refer to
+the same import directive.
+
+For example:
+
+	# Change from k8s "cue get go" imports to new curated namespace
+	cue refactor imports k8s.io cuelabs.dev/x/k8s
+
+	# Update to use a new major version of the foo.com/bar module.
+	cue refactor imports foo.com/bar@v0 foo.com/bar@v1
+
+	# A shorter form of the above, assuming v0 is the default major
+	# version for foo.com/bar.
+	cue refactor imports foo.com/bar@v1
+
+	# Use a different package from the pubsub package directory
+	cue refactor imports github.com/cue-unity/services/pubsub github.com/cue-unity/services/pubsub:otherpkg
+
+	# Use a different identifier for the import of the pubsub package.
+	cue refactor imports --ident otherPubSub github.com/cue-unity/services/pubsub
+
+	# Update only foo.com/bar, not (say) foo.com/baz/somethingelse
+	cue refactor imports --exact foo.com/bar foo.com/baz
+
+Usage:
+  cue refactor imports [<oldImportPath] <newImportPath> [flags]
+
+Flags:
+      --all-major[=true|false]      match all versions when major version omitted
+      --exact[=true|false]          exact match for package path instead of prefix match
+      --ident string                specify imported identifier (implies --exact)
+      --update-ident[=true|false]   update imported identifier name too
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage refactor imports --
+Usage:
+  cue refactor imports [<oldImportPath] <newImportPath> [flags]
+
+Flags:
+      --all-major[=true|false]      match all versions when major version omitted
+      --exact[=true|false]          exact match for package path instead of prefix match
+      --ident string                specify imported identifier (implies --exact)
+      --update-ident[=true|false]   update imported identifier name too
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help add --
+Append a common snippet of CUE to many files and commit atomically.
+
+Usage:
+  cue add <glob> [--list] [flags]
+
+Flags:
+  -n, --dry-run[=true|false]      only run simulation
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]         text executed as Go template with instance info
+  -p, --package string            package to append to
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage add --
+Usage:
+  cue add <glob> [--list] [flags]
+
+Flags:
+  -n, --dry-run[=true|false]      only run simulation
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+      --list[=true|false]         text executed as Go template with instance info
+  -p, --package string            package to append to
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
 -- help cmd --
 cmd executes the named workflow command for each of the named instances.
 
@@ -1205,6 +1383,174 @@ Global Flags:
   -E, --all-errors[=true|false]   print all available errors
   -C, --chdir string              change working directory before running command (must be the first flag)
   -i, --ignore[=true|false]       proceed in the presence of errors
+-- help exp ast --
+WARNING: THIS COMMAND IS EXPERIMENTAL.
+
+ast groups commands which work on CUE syntax trees,
+mainly to help debug the parser and to reduce bug reproducers.
+
+Usage:
+  cue exp ast <cmd> [arguments] [flags]
+  cue exp ast [command]
+
+Available Commands:
+  join        join a package into a single file
+  print       print CUE syntax trees
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue exp ast [command] --help" for more information about a command.
+-- usage exp ast --
+Usage:
+  cue exp ast <cmd> [arguments] [flags]
+  cue exp ast [command]
+
+Available Commands:
+  join        join a package into a single file
+  print       print CUE syntax trees
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Use "cue exp ast [command] --help" for more information about a command.
+-- help exp gengotypes --
+WARNING: THIS COMMAND IS EXPERIMENTAL.
+
+gengotypes generates Go type definitions from exported CUE definitions.
+
+The generated Go types are guaranteed to accept any value accepted by the CUE definitions,
+but may be more general. For example, "string | int" will translate into the Go
+type "any" because the Go type system is not able to express disjunctions.
+
+To ensure that the resulting Go code works, any imported CUE packages or
+referenced CUE definitions are transitively generated as well.
+Code is generated in each CUE package directory at cue_types_${pkgname}_gen.go,
+where the package name is omitted from the filename if it is implied by the import path.
+The --outfile flag can be used to write the output for a single CUE package to a specific file,
+or to stdout when set to "-".
+
+Generated Go type and field names may differ from the original CUE names by default.
+For instance, an exported definition "#foo" becomes "Foo",
+and a nested definition like "#foo.#bar" becomes "Foo_Bar".
+
+@go attributes can be used to override which name to be generated,
+where a package attribute must follow the package clause and any imports:
+
+	package foo
+	@go(betterpkgname)
+
+	#Bar: {
+		@go(BetterBarTypeName)
+		renamed: int @go(BetterFieldName)
+	}
+
+The attribute "@go(-)" can be used to ignore a definition or field:
+
+	#ignoredDefinition: {
+		@go(-)
+	}
+	ignoredField: int @go(-)
+
+"type=" overrides an entire value to generate as a given Go type expression:
+
+	retypedLocal:  [string]: int @go(,type=map[LocalType]int)
+	retypedImport: [...string]   @go(,type=[]"foo.com/bar".ImportedType)
+
+"optional=" controls how CUE optional fields are generated as Go fields.
+The default is "zero", representing a missing field as the zero value.
+"nillable" ensures the generated Go type can represent missing fields as nil.
+
+	optionalDefault?:  int                         // generates as "int64"
+	optionalNillable?: int @go(,optional=nillable) // generates as "*int64"
+	nested: {
+		@go(,optional=nillable) // set for all fields under this struct
+	}
+
+Usage:
+  cue exp gengotypes [flags]
+
+Flags:
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+  -o, --outfile string            generate one Go file for a single CUE package
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage exp gengotypes --
+Usage:
+  cue exp gengotypes [flags]
+
+Flags:
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+  -o, --outfile string            generate one Go file for a single CUE package
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help exp writefs --
+WARNING: THIS COMMAND IS EXPERIMENTAL.
+In the future, it will be entirely replaced by native @export(...)
+as described in https://cuelang.org/issue/2031.
+
+writefs takes JSON via stdin in the form of
+
+	// tool is the name of the tool that initiated the writefs call.
+	tool!: string
+
+	// remove is a list of glob patterns of files to remove before creating new ones.
+	remove?: [...string]
+
+	// create is the set of files to create, keyed by Unix file paths.
+	create?: [string]: {
+		type!:     "symlink"
+		contents!: string
+	} | *{
+		type: "file"
+
+		// encoding can be set to a filetype like "text", "json", or "yaml"
+		// to control how the arbitrary concrete value in contents is encoded.
+		// When unset, the filepath extension is used to infer an encoding,
+		// with a fallback to "text" for filepaths with no extension.
+		encoding?: string
+		contents!: _
+	}
+
+For example, this tool can be used via "cue cmd" as follows:
+
+	command: gen: exec.Run & {
+		cmd: ["cue", "exp", "writefs"]
+		stdin: json.Marshal({
+			tool: "cue cmd gen"
+			remove: ["out/*.yaml"]
+			create: {
+				"out/foo.yaml": {contents: {body: "some struct"}}
+				"out/bar.yaml": {contents: [some list]}
+			}
+		})
+	}
+
+Usage:
+  cue exp writefs [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage exp writefs --
+Usage:
+  cue exp writefs [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
 -- help get crd --
 crd converts Kubernetes Custom Resource Definitions (CRDs)
 to CUE packages.
@@ -1985,6 +2331,71 @@ Usage:
 
 Flags:
   -f, --force[=true|false]   write the files that converted and bump the version even when some file could not be converted
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help exp ast join --
+join writes the files of the input package as a single CUE file,
+which is useful to reduce bug reproducers.
+Joining multiple packages is not supported yet.
+
+See 'cue help inputs' as well.
+
+Usage:
+  cue exp ast join [flags] [inputs]
+
+Flags:
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage exp ast join --
+Usage:
+  cue exp ast join [flags] [inputs]
+
+Flags:
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- help exp ast print --
+print writes multi-line Go-like representations of CUE syntax trees.
+
+Arguments are loaded as packages; see 'cue help inputs'.
+Use --files to parse each argument as a single file instead,
+where "-" reads from stdin. In this mode, a file with syntax errors
+still has its partial syntax tree printed.
+
+Usage:
+  cue exp ast print [flags] [inputs]
+
+Flags:
+      --files[=true|false]        treat arguments as literal files; do not try to load as package
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+      --omitempty[=true|false]    omit empty strings, empty structs, empty lists, nil pointers, invalid positions, and missing tokens
+      --pos[=true|false]          print position info for all nodes
+      --refs[=true|false]         print node references for Node fields
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+-- usage exp ast print --
+Usage:
+  cue exp ast print [flags] [inputs]
+
+Flags:
+      --files[=true|false]        treat arguments as literal files; do not try to load as package
+      --language-version string   fallback language version for input outside a module (for example, v0.17.0)
+      --omitempty[=true|false]    omit empty strings, empty structs, empty lists, nil pointers, invalid positions, and missing tokens
+      --pos[=true|false]          print position info for all nodes
+      --refs[=true|false]         print node references for Node fields
 
 Global Flags:
   -E, --all-errors[=true|false]   print all available errors
@@ -3034,3 +3445,25 @@ definition:
 	#modulePath: string
 	#tag:        string
 
+-- flag help --
+show help text for a command or topic
+
+Usage:
+  cue help [command] [flags]
+
+Global Flags:
+  -E, --all-errors[=true|false]   print all available errors
+  -C, --chdir string              change working directory before running command (must be the first flag)
+  -i, --ignore[=true|false]       proceed in the presence of errors
+
+Additional help topics:
+  cue help commands       user-defined commands
+  cue help embed          file embedding
+  cue help environment    environment variables
+  cue help experiments    experimental language features
+  cue help filetypes      supported file types and qualifiers
+  cue help flags          common flags for composing packages
+  cue help injection      inject files or values into specific fields for a build
+  cue help inputs         package list, patterns, and files
+  cue help modules        module support
+  cue help registryconfig module registry configuration

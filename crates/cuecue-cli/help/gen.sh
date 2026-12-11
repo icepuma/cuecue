@@ -16,7 +16,8 @@ emit() { # path
     # shellcheck disable=SC2086
     { cue help $1 zz-unknown-topic 2>&1 >/dev/null || true; } | tail -n +2 >>"$out"
 }
-queue=("")
+# Hidden commands are not listed, so their trees are walked from here too.
+queue=("" exp refactor "refactor imports" add)
 while ((${#queue[@]})); do
     p=${queue[0]}
     queue=("${queue[@]:1}")
@@ -30,5 +31,9 @@ for t in $(cue help | sed -n '/^Additional help topics:/,/^$/p' | awk 'NR>1 && N
     printf -- '-- help %s --\n' "$t" >>"$out"
     cue help "$t" >>"$out"
 done
+# The help command's own help, which `cue help -h` prints, without the help flag that
+# -h adds to it.
+printf -- '-- flag help --\n' >>"$out"
+cue help -h | awk '/^Flags:$/ {skip = 1; next} skip && /^$/ {skip = 0; next} !skip' >>"$out"
 cd - >/dev/null
 mv "$out" help.txt

@@ -1039,6 +1039,7 @@ cue/definitions/exclude
 cue/definitions/explicitopen
 cue/definitions/explicitopen_cycle
 cue/definitions/fields
+cue/definitions/fields msg
 cue/definitions/files
 cue/definitions/files yaml
 cue/definitions/hidden

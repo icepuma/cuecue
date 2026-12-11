@@ -470,6 +470,8 @@ impl Loader<'_> {
             } else {
                 self.parse_proto(&loc, &path, a)?
             };
+            // Go's `fileProcessor.add`: a named file is checked like those of a directory.
+            self.check_version_attr(&loc, &path, &file)?;
             if let Some(f) = form {
                 let errs = crate::form::validate(&file.parsed.ast, &file.src, f)
                     .into_iter()
@@ -481,7 +483,12 @@ impl Loader<'_> {
             }
             let display = self.display(&loc, &path);
             let mut set = |t: &str| self.tag_is_set(t);
-            match crate::attr::should_build(&file.parsed.ast, &file.src, &mut set) {
+            let build = if self.cfg.all_cue_files {
+                Ok(())
+            } else {
+                crate::attr::should_build(&file.parsed.ast, &file.src, &mut set)
+            };
+            match build {
                 Ok(()) => {}
                 Err(crate::attr::Exclude::Excluded(why, _)) => {
                     b.ignored.push((display, why, true));

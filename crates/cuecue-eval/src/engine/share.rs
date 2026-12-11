@@ -157,15 +157,11 @@ impl Engine {
             ctx.share = None;
             return false;
         }
-        // A target already failed is unified in instead: its parent's checks (`field not
-        // allowed`) run here when it is looked up, where Go runs them only when the parent
-        // itself is finalized, and are not part of its value.
         // Inside a temporary, a reference looks through sharing (Go resolves with
         // `DerefNonRooted`), so what is selected from it stays the temporary's own and loses
         // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in as well, though held
         // till here as Go holds it, so that what came after it is unified in first.
-        let failed = self.store.v(self.store.deref(w)).err.is_some();
-        if failed || self.inline_between(VertexId(0), v) || !self.store.v(v).arcs.is_empty() {
+        if self.inline_between(VertexId(0), v) || !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);

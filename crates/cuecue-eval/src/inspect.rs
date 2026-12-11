@@ -117,7 +117,10 @@ impl Runtime {
             if at == ArcType::NotPresent {
                 continue;
             }
-            let (doc, attrs, section) = self.meta(a);
+            let (docs, attrs, section) = self.meta(a);
+            // Go's format joins a field's doc comment groups with an empty `//` line
+            // (`mergeDocComments`).
+            let doc = (!docs.is_empty()).then(|| docs.join("\n\n"));
             out.push(FieldInfo {
                 label,
                 name: label.name(&self.eng.int),
@@ -134,8 +137,8 @@ impl Runtime {
     }
 
     /// The doc comment and attributes declared with the field `v`.
-    fn meta(&self, v: VertexId) -> (Option<String>, Vec<Attr>, bool) {
-        let mut doc: Option<String> = None;
+    fn meta(&self, v: VertexId) -> (Vec<String>, Vec<Attr>, bool) {
+        let mut docs: Vec<String> = Vec::new();
         let mut section = false;
         let mut attrs = Vec::new();
         for c in &self.eng.store.v(v).conjuncts {
@@ -144,14 +147,8 @@ impl Runtime {
                 continue;
             };
             if let Some(d) = &m.doc {
-                section |= doc.is_none() && m.section;
-                match &mut doc {
-                    Some(s) => {
-                        s.push('\n');
-                        s.push_str(d);
-                    }
-                    None => doc = Some(d.to_string()),
-                }
+                section |= docs.is_empty() && m.section;
+                docs.push(d.to_string());
             }
             for (n, b) in &m.attrs {
                 attrs.push(Attr {
@@ -160,7 +157,7 @@ impl Runtime {
                 });
             }
         }
-        (doc, attrs, section)
+        (docs, attrs, section)
     }
 
     /// The doc comment of the first declaration of field `v` that has one (Go's
@@ -182,7 +179,8 @@ impl Runtime {
 
     /// The doc comments of the declarations of field `v`, joined.
     pub fn doc(&self, v: VertexId) -> Option<String> {
-        self.meta(v).0
+        let docs = self.meta(v).0;
+        (!docs.is_empty()).then(|| docs.join("\n"))
     }
 
     /// The body of the first field attribute `@name(...)` of `v`.

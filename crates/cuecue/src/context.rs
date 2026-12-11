@@ -797,29 +797,6 @@ impl Context {
         Ok(Value(self.rt.root(id)))
     }
 
-    /// Compiles CUE `text` that holds no references (generated data, such as the results
-    /// of workflow tasks) without source positions, as Go's `convert.FromGoValue` values
-    /// have none. Hidden labels in it are scoped to package `scope`.
-    pub(crate) fn compile_data(&mut self, scope: &str, text: &str) -> Result<Value, Error> {
-        let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(u32::MAX));
-        if let Some(d) = parsed.diagnostics.first() {
-            return Err(Error::msg(d.message.clone()));
-        }
-        self.anon += 1;
-        let key = format!("data:{}", self.anon);
-        let id = self.rt.declare_package(&key);
-        let srcs = [SourceFile {
-            file: u32::MAX,
-            ast: &parsed.ast,
-            src: text,
-        }];
-        let errs = self.rt.compile_package(id, scope, &srcs, &|_| None);
-        if !errs.is_empty() {
-            return Err(self.compile_errors(&errs));
-        }
-        Ok(Value(self.rt.root(id)))
-    }
-
     /// Compiles CUE expression `expr` in the scope of `scope`: identifiers refer to its
     /// fields, unresolved names such as `strings` to standard library packages (like
     /// `cue eval -e`). Positions in it show as `--expression`.

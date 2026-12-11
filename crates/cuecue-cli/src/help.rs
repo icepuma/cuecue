@@ -31,12 +31,86 @@ pub(crate) fn print(topic: &[String]) -> Result<()> {
     Err(Fail::new(format!("Unknown help topic: {path}\n{usage}")))
 }
 
-/// Prints the help `-h`/`--help` asks for: the help flag is then listed too.
+/// Prints the help `-h`/`--help` asks for: cobra then adds the help flag to the command's
+/// flags (`InitDefaultHelpFlag`), which `cue help` does not.
 pub(crate) fn print_flag(topic: &[String]) -> Result<()> {
     if topic == ["cmd"] {
         return print_cmd(&[], true);
     }
-    print(topic)
+    if topic == ["help"] {
+        let text = section("flag", "help").unwrap_or_default();
+        return crate::output::stdout(&with_help_flag(text, "help"));
+    }
+    let path = topic.join(" ");
+    match section("help", &path) {
+        // The root's own help flag is hidden (`cmd.Flag("help").Hidden` in Go's root.go).
+        Some(text) if !topic.is_empty() => {
+            let name = topic.last().map_or("cue", String::as_str);
+            crate::output::stdout(&with_help_flag(text, name))
+        }
+        _ => print(topic),
+    }
+}
+
+/// `text` with cobra's `-h, --help` flag in its `Flags:` section, which pflag keeps sorted
+/// by name and aligned (`FlagUsages`): the usages start three columns after the longest
+/// flag. A command without flags gets the section, before its global flags.
+fn with_help_flag(text: &str, name: &str) -> String {
+    use std::fmt::Write as _;
+    let help = format!("  -h, --help[=true|false]\x00help for {name}");
+    if text.contains("--help[=true|false]") {
+        return text.to_owned();
+    }
+    let Some(start) = text
+        .find("\nFlags:\n")
+        .map(|i| i + "\nFlags:\n".len())
+        .or_else(|| text.starts_with("Flags:\n").then_some("Flags:\n".len()))
+    else {
+        let line = help.replace('\x00', "   ");
+        let at = text.find("Global Flags:\n").unwrap_or(text.len());
+        return format!("{}Flags:\n{line}\n\n{}", &text[..at], &text[at..]);
+    };
+    let end = text[start..]
+        .find("\n\n")
+        .map_or(text.len(), |i| start + i + 1);
+    // Each flag: its left column and its usage lines (continuations keep their place).
+    let mut flags: Vec<(String, Vec<String>)> = Vec::new();
+    let mut col = 0;
+    for line in text[start..end].lines() {
+        let body = line.trim_start();
+        if body.starts_with('-') {
+            let lead = line.len() - body.len();
+            let left_len = lead + body.find("  ").unwrap_or(body.len());
+            let usage_at = line[left_len..]
+                .find(|c| c != ' ')
+                .map_or(line.len(), |i| left_len + i);
+            col = usage_at;
+            flags.push((
+                line[..left_len].to_owned(),
+                vec![line[usage_at..].to_owned()],
+            ));
+        } else if let Some(f) = flags.last_mut() {
+            f.1.push(line.get(col..).unwrap_or(line.trim_start()).to_owned());
+        }
+    }
+    let (left, usage) = help.split_once('\x00').unwrap_or_default();
+    flags.push((left.to_owned(), vec![usage.to_owned()]));
+    let long = |l: &str| {
+        l.split("--").nth(1).map_or_else(String::new, |n| {
+            n.split(['[', ' ']).next().unwrap_or(n).to_owned()
+        })
+    };
+    flags.sort_by_key(|f| long(&f.0));
+    let width = flags.iter().map(|f| f.0.len()).max().unwrap_or(0) + 3;
+    let mut out = text[..start].to_owned();
+    for (left, usage) in flags {
+        for (i, u) in usage.iter().enumerate() {
+            let l = if i == 0 { left.as_str() } else { "" };
+            let _ = writeln!(out, "{l:width$}{u}");
+        }
+    }
+    out.push_str(&text[end..]);
+    out
 }
 
 /// `cue help cmd [name [inputs]]`: the help of `cue cmd` lists the workflow commands of the
@@ -51,11 +125,7 @@ fn print_cmd(args: &[String], flag: bool) -> Result<()> {
     let Some(name) = name else {
         let mut text = with_commands(help, &cmds);
         if flag {
-            text = text.replacen(
-                "Flags:\n",
-                "Flags:\n  -h, --help[=true|false]          help for cmd\n",
-                1,
-            );
+            text = with_help_flag(&text, "cmd");
         }
         return crate::output::stdout(&text);
     };
@@ -109,6 +179,14 @@ pub(crate) fn requested(args: &[String]) -> Option<Vec<String>> {
         return None;
     }
     let mut path = Vec::new();
+    // `cue help ... -h` asks for the help command's own help.
+    if args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .is_some_and(|a| *a == "help")
+    {
+        return Some(vec!["help".to_owned()]);
+    }
     for a in args.into_iter().filter(|a| !a.starts_with('-')) {
         path.push(a.clone());
         if section("usage", &path.join(" ")).is_none() {

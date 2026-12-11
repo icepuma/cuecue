@@ -219,8 +219,10 @@ impl Engine {
             self.copy_allowed(v, new, old);
         }
         // With disjunctions, the terms may declare the fields (`#O: {{a: int} | {b: int}, ...}`):
-        // every disjunct checks closedness with its terms in.
-        if ctx.disjunctions.is_empty() {
+        // every disjunct checks closedness with its terms in. A disjunct is complete here (Go's
+        // `doDisjunct` unifies it with `checkTypos`); any other vertex is checked once it is
+        // complete (`finalize`), so a reference reads its fields first.
+        if ctx.disjunctions.is_empty() && self.in_disjunct(v) {
             self.check_closedness(v);
         }
         self.check_list_len(v);
@@ -360,9 +362,18 @@ impl Engine {
 
     pub(crate) fn add_err(&mut self, v: VertexId, b: Arc<Bottom>) {
         self.unshare(v);
-        // An error keeps the path of the vertex it arose in (Go's `errNode`), also where a
-        // reference carries it to another field.
-        let b = if b.path.is_none() && b.code != ErrCode::Cycle {
+        let b = self.at_node(v, b);
+        let vx = self.store.vm(v);
+        vx.err = Some(match vx.err.take() {
+            Some(e) => combine(e, b),
+            None => b,
+        });
+    }
+
+    /// `b` as an error of `v`: it keeps the path of the vertex it arose in (Go's `errNode`),
+    /// also where a reference carries it to another field.
+    pub(crate) fn at_node(&mut self, v: VertexId, b: Arc<Bottom>) -> Arc<Bottom> {
+        if b.path.is_none() && b.code != ErrCode::Cycle {
             let mut e = (*b).clone();
             match self.call_rel_path(v) {
                 Some(rel) => e.call_rel = Some(rel.into()),
@@ -387,12 +398,7 @@ impl Engine {
             e.arc()
         } else {
             b
-        };
-        let vx = self.store.vm(v);
-        vx.err = Some(match vx.err.take() {
-            Some(e) => combine(e, b),
-            None => b,
-        });
+        }
     }
 
     pub(crate) fn add_conjunct(&mut self, ctx: &mut NodeCtx, c: Conjunct) {
