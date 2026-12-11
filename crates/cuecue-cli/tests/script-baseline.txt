@@ -265,6 +265,7 @@ registry_invalid_env
 registry_issue4446
 registry_lazy_config
 registry_local_import_not_found
+registry_local_module_ignored
 registry_module_not_found
 registry_mux
 registry_mux_auth
