@@ -61,7 +61,7 @@ becomes a general `cuecue` capability:
 
 ## Embedding API (`cuecue` crate)
 
-`cuecue` is the general embedding API for any Rust host. `cuecue-cuengine` is just one consumer
+`cuecue` is the general embedding API for any Rust host. cuenv is just one consumer
 of it. Design rules:
 
 - **Shape:** `Context` (owns interned strings and caches, cheap to clone) → `Instance`/`Value`
