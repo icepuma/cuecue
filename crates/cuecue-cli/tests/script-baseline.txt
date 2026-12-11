@@ -311,6 +311,7 @@ module_compatibility_backwards
 module_compatibility_forwards
 module_path_dash
 no_read_stdin
+openapiv2
 openlists_export
 parser_trace
 path_flag
