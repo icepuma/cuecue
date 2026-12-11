@@ -163,7 +163,7 @@ impl Engine {
                 func.name
             ))));
         }
-        if !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
+        if !func.value_args && !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
             // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
             let what = if pk == Kind::TOP {
                 format!("argument {i}")

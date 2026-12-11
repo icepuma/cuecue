@@ -81,6 +81,9 @@ pub enum Mode {
     Concrete,
     /// Unchecked, possibly non-concrete arguments ([`Package::raw_func`]).
     Raw,
+    /// Arguments as Go's `OpContext.value` gives them to a core builtin (`len`): defaults
+    /// resolved and kinds checked, but scalars possibly non-concrete.
+    Value,
     /// A `bool` function usable as a validator ([`Package::validator`]).
     Validator,
     /// A validator whose arguments are passed unchecked, possibly non-concrete
@@ -99,6 +102,8 @@ pub struct Func {
     pub validator: bool,
     /// Arguments are passed as evaluated but possibly non-concrete values.
     pub raw: bool,
+    /// Arguments may be non-concrete scalars ([`Mode::Value`]).
+    pub value_args: bool,
     /// Defaults for trailing parameters (`path.Base(p)` means `path.Base(p, "unix")`).
     pub defaults: Vec<Const>,
     /// The strings the last parameter accepts, if restricted (`path`'s `os`).
@@ -186,6 +191,7 @@ impl Package {
             result: if validator { Kind::BOOL } else { result },
             validator,
             raw: matches!(mode, Mode::Raw | Mode::RawValidator),
+            value_args: mode == Mode::Value,
             defaults: Vec::new(),
             choices: Vec::new(),
             imp,
