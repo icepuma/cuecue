@@ -164,6 +164,9 @@ pub struct Engine {
     exhausted: bool,
     /// The id of the last call started.
     pub(crate) next_call: u32,
+    /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
+    /// the errors its `Validate` makes are.
+    pub(crate) validator_src: crate::ir::Pos,
     /// Whether a vertex was made part of a call ([`crate::store::CallPart`]).
     pub(crate) call_parts: bool,
     /// The calls each environment created for a call belongs to, innermost last (see
@@ -218,6 +221,7 @@ impl Engine {
             depth: 0,
             exhausted: false,
             next_call: 0,
+            validator_src: crate::ir::Pos::NONE,
             call_parts: false,
             env_chains: FxMap::default(),
             default_checks: FxMap::default(),
