@@ -119,12 +119,9 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
         popts.simplify = true;
         let mut texts: Vec<String> = Vec::new();
         for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
-            texts.push(place_text(
-                l.ctx.print(v, &popts),
-                &l.places[i],
-                &l.place_idents[i],
-                "\t",
-            ));
+            let mut out = l.ctx.print_linked(v, &popts);
+            out.place(&place_labels(&l.places[i], &l.place_idents[i]));
+            texts.push(out.format(&popts));
         }
         return sink.write(&sink.cue(&texts));
     }
@@ -296,13 +293,10 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
             out.push_str("// ---\n");
         }
         // The encoder gives the file `-p`'s package clause.
-        let body = place_text(
-            l.ctx.print(v, &popts),
-            &l.places[i],
-            &l.place_idents[i],
-            "    ",
-        );
-        out.push_str(&l.ctx.file_text(None, a.package.as_deref(), &body));
+        let mut file = l.ctx.print_linked(v, &popts);
+        file.place(&place_labels(&l.places[i], &l.place_idents[i]));
+        l.ctx.add_file_head(&mut file, None, a.package.as_deref());
+        out.push_str(&file.format(&popts));
     }
     if failed {
         if sink.file.is_none() {
@@ -357,6 +351,11 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         let inst = l.heads[i]
             .filter(|_| l.places[i].is_empty())
             .map(|k| &l.instances[k]);
+        let labels = place_labels(&l.places[i], &l.place_idents[i]);
+        let head = |ctx: &cuecue::Context, out: &mut cuecue::DefOutput| {
+            out.place(&labels);
+            ctx.add_file_head(out, inst, a.package.as_deref());
+        };
         let text = if popts.schema {
             // The output targets the selected language version, else the instance's (its
             // module's).
@@ -368,25 +367,28 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
                     .language_version
                     .clone_from(&l.instances[k].language_version);
             }
-            def_text(&mut l.ctx, v, &popts)?
+            def_text(&mut l.ctx, v, &popts, head)?
         } else {
-            l.ctx.print(v, &popts)
+            let mut out = l.ctx.print_linked(v, &popts);
+            head(&l.ctx, &mut out);
+            out.format(&popts)
         };
-        let body = place_text(text, &l.places[i], &l.place_idents[i], "\t");
-        texts.push(l.ctx.file_text(inst, a.package.as_deref(), &body));
+        texts.push(text);
     }
     sink.write(&sink.cue(&texts))
 }
 
-/// The file `cue def` prints for `v`, finalized as Go's exporter does (`exporter.finalize`):
-/// the references linked to what they point at, then `astutil.Sanitize`d for the target
-/// language version.
+/// The file `cue def` prints for `v`, with what `head` adds around it (Go's `toFile`),
+/// finalized as Go's exporter does (`exporter.finalize`): the references linked to what they
+/// point at, then `astutil.Sanitize`d for the target language version.
 pub(crate) fn def_text(
     ctx: &mut cuecue::Context,
     v: cuecue::Value,
     popts: &cuecue::PrintOptions,
+    head: impl FnOnce(&cuecue::Context, &mut cuecue::DefOutput),
 ) -> Result<String> {
-    let out = ctx.print_linked(v, popts);
+    let mut out = ctx.print_linked(v, popts);
+    head(ctx, &mut out);
     if popts.compact {
         return Ok(out.source());
     }
@@ -513,34 +515,16 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     sink.write(&sink.encode(&[(String::new(), exported)])?)
 }
 
-/// Printed CUE `text` placed under `labels`; a single field folds into the path
-/// (`a: b: {...}`). `indent` is the printer's indent unit.
-fn place_text(text: String, labels: &[String], idents: &[bool], indent: &str) -> String {
-    if labels.is_empty() {
-        return text;
-    }
-    let mut t = String::new();
-    for (p, &ident) in labels.iter().zip(idents) {
-        // An identifier label (`-l '#A:'`) is written as is.
-        if ident {
-            t.push_str(p);
-        } else {
-            t.push_str(&crate::cuetext::label(p));
-        }
-        t.push_str(": ");
-    }
-    let parsed = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(0));
-    if matches!(
-        &parsed.ast[parsed.ast.file.decls],
-        [cuecue_syntax::Decl::Field(_)]
-    ) {
-        t.push_str(&text);
-    } else {
-        let _ = write!(t, "{{\n{text}}}\n");
-    }
-    let opts = cuecue_format::FormatOptions {
-        indent: indent.to_owned(),
-        ..cuecue_format::FormatOptions::default()
-    };
-    cuecue_format::format_source(&t, &opts).unwrap_or(t)
+/// The `-l` labels as written: an identifier label (`-l '#A:'`) as is, any other quoted if
+/// it is not an identifier.
+fn place_labels(labels: &[String], idents: &[bool]) -> Vec<String> {
+    (labels.iter().zip(idents))
+        .map(|(p, &ident)| {
+            if ident {
+                p.clone()
+            } else {
+                crate::cuetext::label(p)
+            }
+        })
+        .collect()
 }
