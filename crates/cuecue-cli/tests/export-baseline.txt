@@ -822,6 +822,7 @@ cue/comprehensions/lists
 cue/comprehensions/multi
 cue/comprehensions/multi yaml
 cue/comprehensions/nested
+cue/comprehensions/nested msg
 cue/comprehensions/nested2
 cue/comprehensions/nestembed
 cue/comprehensions/nestembed yaml
@@ -1286,6 +1287,7 @@ cue/fulleval/016_struct_comprehension_with_template yaml
 cue/fulleval/017_resolutions_in_struct_comprehension_keys
 cue/fulleval/017_resolutions_in_struct_comprehension_keys yaml
 cue/fulleval/018_recursive_evaluation_within_list
+cue/fulleval/018_recursive_evaluation_within_list msg
 cue/fulleval/020_complex_interaction_of_groundness
 cue/fulleval/020_complex_interaction_of_groundness msg
 cue/fulleval/021_complex_groundness_2
@@ -1359,6 +1361,7 @@ cue/inlinetest/struct_eq yaml
 cue/inlinetest/structural
 cue/inlinetest/structural msg
 cue/inlinetest/validators
+cue/inlinetest/validators msg
 cue/interpolation/041_interpolation
 cue/interpolation/041_interpolation msg
 cue/interpolation/042_multiline_interpolation
@@ -1371,6 +1374,7 @@ cue/interpolation/issue487 yaml
 cue/interpolation/scalars
 cue/interpolation/scalars yaml
 cue/lists/019_list_types
+cue/lists/019_list_types msg
 cue/lists/020_list_compilefail
 cue/lists/020_list_compilefail msg
 cue/lists/021_list_equality
@@ -1477,6 +1481,7 @@ cue/resolve/048_builtins
 cue/scalars/embed
 cue/scalars/embed msg
 cue/scalars/embed_bound
+cue/scalars/embed_bound msg
 cue/scalars/emptystruct
 cue/scalars/yield
 cue/scalars/yield msg
