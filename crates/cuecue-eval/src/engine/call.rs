@@ -90,11 +90,20 @@ impl Engine {
             }
             let k = self.kind_of(&c);
             let pk = func.params[i];
+            if let Value::Vertex(w) = c
+                && self.store.v(self.store.deref(w)).is_disjunction
+            {
+                let s = self.fmt_value(&c);
+                return Value::bottom(Bottom::incomplete(format!(
+                    "unresolved disjunction {s} (type {})",
+                    k.name()
+                )));
+            }
             if !self.is_concrete_deep(&c) {
                 if k.overlaps(pk) {
                     let s = self.fmt_value(&c);
                     return Value::bottom(Bottom::incomplete(format!(
-                        "non-concrete argument {s} in call to {}",
+                        "error in call to {}: non-concrete value {s}",
                         func.name
                     )));
                 }

@@ -253,3 +253,9 @@ fn builtin_api_extras() {
         r#"{"a":[1]}"#
     );
 }
+
+#[test]
+fn arg_prechecks() {
+    fails("x: string | \"n\"\na: len(x)", "");
+    fails("x: {a!: string}\nb: x.a", "required field missing: a");
+}

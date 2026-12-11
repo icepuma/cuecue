@@ -634,6 +634,22 @@ impl Call<'_> {
         Val(Value::Vertex(v))
     }
 
+    /// A validator value of a registered builtin with its extra arguments, e.g.
+    /// `validator("time", "Format", vec![layout])` is `time.Format(layout)`. Unify it into a
+    /// result (`c.unify(vec![v, validator])`) so failures are reported at the field.
+    pub fn validator(&mut self, path: &str, name: &str, args: Vec<Val>) -> Result<Val, CallError> {
+        let f = self
+            .eng
+            .registry
+            .lookup(path, name)
+            .filter(|&f| self.eng.registry.func(f).is_some_and(|x| x.validator))
+            .ok_or_else(|| CallError::new(format!("no validator {path}.{name}")))?;
+        Ok(Val(Value::Validator(Arc::new(crate::value::Validator {
+            func: f,
+            args: args.into_iter().map(|v| v.0).collect(),
+        }))))
+    }
+
     /// A disjunction whose terms may be marked as defaults (`*null | _` is
     /// `[(null, true), (top, false)]`).
     pub fn disjunction_with_defaults(&mut self, vals: Vec<(Val, bool)>) -> Val {
@@ -665,7 +681,7 @@ impl Call<'_> {
         let k = self.eng.kind_of(got);
         if !self.eng.is_concrete_deep(got) && k.overlaps(want) {
             let s = self.eng.fmt_value(got);
-            return CallError::incomplete(format!("non-concrete argument {s}"));
+            return CallError::incomplete(format!("non-concrete value {s}"));
         }
         let s = self.eng.fmt_value(got);
         CallError::new(format!(

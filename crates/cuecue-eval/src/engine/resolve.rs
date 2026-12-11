@@ -138,11 +138,12 @@ impl Engine {
                     ArcType::NotPresent if expanding => Err(self.not_yet(label, pos)),
                     _ => {
                         let n = label.selector(&self.int);
-                        Err(
-                            Bottom::incomplete(format!("cannot reference optional field: {n}"))
-                                .at(pos)
-                                .arc(),
-                        )
+                        let msg = if at == ArcType::Required {
+                            format!("required field missing: {n}")
+                        } else {
+                            format!("cannot reference optional field: {n}")
+                        };
+                        Err(Bottom::incomplete(msg).at(pos).arc())
                     }
                 }
             }
