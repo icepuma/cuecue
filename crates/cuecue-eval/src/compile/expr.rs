@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use cuecue_syntax::{BinaryOp, ExprId as AstExpr, ExprKind, UnaryOp, literal};
 
-use super::Compiler;
+use super::{CompileError, Compiler};
 use crate::ir::{BinOp, BoundOp, ExprId, Ir, ListElem, Pos, UnOp};
 use crate::kind::Kind;
 use crate::label::Label;
@@ -224,9 +224,41 @@ impl Compiler<'_> {
                     _ => return self.err(pos, "unsupported binary operator"),
                 };
                 let (xe, ye) = (self.expr(x), self.expr(y));
+                self.assert_concrete_is_possible(x, xe, op);
+                self.assert_concrete_is_possible(y, ye, op);
                 self.add(Ir::Binary { op, x: xe, y: ye }, pos)
             }
         }
+    }
+
+    /// Go's `compiler.assertConcreteIsPossible`: an operand of an arithmetic or comparison
+    /// operator that is a non-concrete value (`int`, `<=2`, `_`) can never be concrete.
+    fn assert_concrete_is_possible(&mut self, src: AstExpr, e: ExprId, op: BinOp) {
+        if !matches!(self.prog.ir(e), Ir::Basic(_) | Ir::Bound { .. } | Ir::Top) {
+            return;
+        }
+        // Go's astinternal.DebugStr: a bound prints without the space after its operator.
+        let span = self.ast[src].span;
+        let text = match self.ast[src].kind {
+            ExprKind::Unary { x, .. } => {
+                let inner = self.ast[x].span;
+                let op = self.src[span.start as usize..inner.start as usize].trim();
+                format!(
+                    "{op}{}",
+                    &self.src[inner.start as usize..inner.end as usize]
+                )
+            }
+            _ => self.src[span.start as usize..span.end as usize].to_owned(),
+        };
+        let pos = self.pos(span);
+        self.errors.push(CompileError {
+            path: self.path.join("."),
+            msg: format!(
+                "invalid operand {text} ('{}' requires concrete value)",
+                op.token()
+            ),
+            pos,
+        });
     }
 
     /// Collects the terms of a syntactically consecutive disjunction with their default marks.
