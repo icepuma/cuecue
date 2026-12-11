@@ -470,6 +470,7 @@ impl<'a> Compiler<'a> {
     fn let_cycles(&mut self, refs: &[LetRefSite]) {
         fn lookup(
             refs: &[LetRefSite],
+            within: &FxMap<LetId, Vec<usize>>,
             r: &LetRefSite,
             state: &mut FxMap<LetId, bool>,
             errs: &mut Vec<CompileError>,
@@ -484,8 +485,8 @@ impl<'a> Compiler<'a> {
                 }),
                 None => {
                     state.insert(r.target, false);
-                    for r2 in refs.iter().filter(|x| x.owner == Some(r.target)) {
-                        lookup(refs, r2, state, errs);
+                    for &i in within.get(&r.target).into_iter().flatten() {
+                        crate::engine::grow_stack(|| lookup(refs, within, &refs[i], state, errs));
                     }
                     state.insert(r.target, true);
                 }
@@ -494,8 +495,15 @@ impl<'a> Compiler<'a> {
         // done: true; being compiled: false.
         let mut state = FxMap::default();
         let mut errs = Vec::new();
+        // The references within each let, in compile order.
+        let mut within: FxMap<LetId, Vec<usize>> = FxMap::default();
+        for (i, r) in refs.iter().enumerate() {
+            if let Some(o) = r.owner {
+                within.entry(o).or_default().push(i);
+            }
+        }
         for r in refs {
-            lookup(refs, r, &mut state, &mut errs);
+            lookup(refs, &within, r, &mut state, &mut errs);
         }
         self.errors.extend(errs);
     }
