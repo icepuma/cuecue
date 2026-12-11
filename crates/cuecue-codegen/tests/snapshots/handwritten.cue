@@ -1,9 +1,11 @@
 package api
 
+import "strings"
+
 // A server.
 #Server: {
 	// Host name.
-	host: string
+	host: string & strings.MinRunes(1)
 	port: int & >=1 & <=65535 | *8080
 	tls?: bool
 	weight: *1.5 | float
@@ -33,6 +35,7 @@ package api
 
 #Base: {
 	id: uint64
+	...
 }
 
 #Derived: {
@@ -45,3 +48,14 @@ package api
 #Mixed: 1 | "a"
 
 #Big: int & >=-1 & <=4294967296
+
+#Outer: {
+	#Inner: {
+		v: string
+	}
+	inner: #Inner
+	extra: {k: int, [!~"^k$"]: string}
+}
+
+#Twice: {a: int}
+#Twice: {b?: string}

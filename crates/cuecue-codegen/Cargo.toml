@@ -18,7 +18,6 @@ generate = ["dep:cuecue"]
 cuecue = { path = "../cuecue", optional = true }
 cuecue-derive = { path = "../cuecue-derive", optional = true }
 cuecue-format = { path = "../cuecue-format" }
-cuecue-syntax = { path = "../cuecue-syntax" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

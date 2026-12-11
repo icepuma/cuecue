@@ -214,7 +214,6 @@ dependencies = [
  "cuecue",
  "cuecue-derive",
  "cuecue-format",
- "cuecue-syntax",
  "serde",
  "serde_json",
  "trybuild",

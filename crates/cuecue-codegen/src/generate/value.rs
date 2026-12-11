@@ -1,15 +1,10 @@
-//! What the Rust generator needs from a CUE definition.
-//!
-//! The generator only talks to [`SchemaValue`]. Today [`super::syntax`] implements it over the
-//! syntax tree of a single file; once `cuecue::Value` has introspection (fields with
-//! constraints, disjuncts, defaults, bounds, reference paths, docs and attributes) an
-//! implementation over evaluated values replaces it, as Go's `cue exp gengotypes` works on
-//! `cue.Value`.
+//! What the Rust generator needs from a CUE value: its [`Shape`], one level deep.
+//! [`super::eval`] reads it from evaluated values, as `cue exp gengotypes` reads `cue.Value`.
 
 /// The shape of a value, one level deep.
 #[derive(Debug)]
 pub(crate) enum Shape<V> {
-    /// A reference to a top-level definition `#name` (`name` without the `#`).
+    /// A reference to a definition, by generated type name (`#A.#B` → `A_B`).
     Ref(String),
     Struct(StructShape<V>),
     /// `{[string]: V}`.
@@ -39,12 +34,12 @@ pub(crate) enum Shape<V> {
     Number,
     BoolLit(bool),
     StringLit(String),
-    /// An integer or float literal, as written.
+    /// An integer or float literal.
     NumLit {
         text: String,
         float: bool,
     },
-    /// `_`, or something the source cannot describe (the text says what).
+    /// `_`, or a value with no Rust type (the text says which kinds).
     Top(Option<String>),
 }
 
@@ -52,11 +47,9 @@ pub(crate) enum Shape<V> {
 #[derive(Clone, Debug)]
 pub(crate) struct StructShape<V> {
     pub(crate) fields: Vec<FieldInfo<V>>,
-    /// Embedded values (`#A` in `{#A, b: int}`).
-    pub(crate) embeds: Vec<V>,
     /// A `[string]: V` pattern next to the fields (a pattern alone is [`Shape::Map`]).
     pub(crate) pattern: Option<V>,
-    /// Has `...`.
+    /// Not closed.
     pub(crate) open: bool,
 }
 

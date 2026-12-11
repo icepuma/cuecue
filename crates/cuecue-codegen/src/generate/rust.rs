@@ -1,4 +1,4 @@
-//! Rust source from [`SchemaValue`]s, following `cue exp gengotypes` where Go and Rust agree:
+//! Rust source from evaluated CUE values, following `cue exp gengotypes` where Go and Rust agree:
 //! one type per definition, doc comments carried over, `@rust(Name)`, `@rust(-)` and
 //! `@rust(,type=path)` like gengotypes' `@go(...)`, and `serde_json::Value` where Go uses
 //! `any`. Rust has sum types, so disjunctions become enums where Go gives up.
@@ -134,17 +134,6 @@ impl Gen {
             }
             let _ = writeln!(body, "    pub {fname}: {},", t.rust);
         }
-        for (i, e) in st.embeds.iter().enumerate() {
-            let (fname, t) = match e.shape() {
-                Shape::Ref(r) => (snake(&r), self.ty(e, "", true)),
-                _ => (
-                    format!("embedded{i}"),
-                    self.ty(e, &format!("{name}Embedded{i}"), true),
-                ),
-            };
-            let fname = unique(&mut used, &fname);
-            let _ = writeln!(body, "    #[serde(flatten)]\n    pub {fname}: {},", t.rust);
-        }
         if let Some(p) = &st.pattern {
             let t = self.ty(p, &format!("{name}Value"), false);
             let fname = unique(&mut used, "rest");
@@ -155,7 +144,7 @@ impl Gen {
             );
         }
         // serde rejects `deny_unknown_fields` together with `flatten`.
-        let deny = if !st.open && st.embeds.is_empty() && st.pattern.is_none() {
+        let deny = if !st.open && st.pattern.is_none() {
             "#[serde(deny_unknown_fields)]\n"
         } else {
             ""
@@ -194,9 +183,7 @@ impl Gen {
         // `"A" | {B: T}`: serde's externally tagged representation.
         let external = shapes.iter().all(|s| match s {
             Shape::StringLit(_) => true,
-            Shape::Struct(st) => {
-                st.fields.len() == 1 && st.embeds.is_empty() && !st.fields[0].optional
-            }
+            Shape::Struct(st) => st.fields.len() == 1 && !st.fields[0].optional,
             _ => false,
         });
         if external {
@@ -222,11 +209,33 @@ impl Gen {
         if let Some(code) = self.tagged(name, &shapes) {
             return Some(code);
         }
-        // Anything else whose disjuncts all have types: an untagged enum.
+        // Anything else whose disjuncts all have types: an untagged enum, with the string
+        // literals gathered into one unit-enum variant.
+        if shapes
+            .iter()
+            .any(|s| matches!(s, Shape::NumLit { .. } | Shape::BoolLit(_) | Shape::Top(_)))
+        {
+            return None;
+        }
+        let lits: Vec<V> = disjuncts
+            .iter()
+            .zip(&shapes)
+            .filter(|(_, s)| matches!(s, Shape::StringLit(_)))
+            .map(|(d, _)| d.clone())
+            .collect();
+        let mut lits_done = false;
         for (i, (d, s)) in disjuncts.iter().zip(&shapes).enumerate() {
             match s {
-                Shape::StringLit(_) | Shape::NumLit { .. } | Shape::BoolLit(_) | Shape::Top(_) => {
-                    return None;
+                Shape::StringLit(_) if lits_done => {}
+                Shape::StringLit(_) => {
+                    lits_done = true;
+                    let v = unique(&mut used, "Str");
+                    let t = if lits.len() == 1 {
+                        Ty::plain("String")
+                    } else {
+                        self.nested_enum(&lits, None, &format!("{name}{v}"))
+                    };
+                    let _ = writeln!(body, "    {v}({}),", t.rust);
                 }
                 Shape::Null => {
                     let v = unique(&mut used, "Null");
@@ -254,7 +263,7 @@ impl Gen {
         let structs: Vec<&StructShape<V>> = shapes
             .iter()
             .map(|s| match s {
-                Shape::Struct(st) if st.embeds.is_empty() && st.pattern.is_none() => Some(st),
+                Shape::Struct(st) if st.pattern.is_none() => Some(st),
                 _ => None,
             })
             .collect::<Option<_>>()?;
@@ -305,7 +314,6 @@ impl Gen {
                     &n,
                     &StructShape {
                         fields: rest,
-                        embeds: Vec::new(),
                         pattern: None,
                         open: st.open,
                     },

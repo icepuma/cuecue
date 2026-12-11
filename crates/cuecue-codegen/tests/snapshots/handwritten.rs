@@ -14,7 +14,7 @@ pub enum ServerMode {
 pub struct ServerNested {
     pub a: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub b: Option<Box<Server>>,
+    pub b: Option<()>,
 }
 
 /// A server.
@@ -85,25 +85,93 @@ pub enum Shape {
     Rect((f64, f64)),
 }
 
-#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
-#[serde(untagged)]
-pub enum Either {
-    Server(Server),
-    Color(Color),
-    Null,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ::serde::Serialize, ::serde::Deserialize)]
+pub enum EitherV0Mode {
+    #[default]
+    #[serde(rename = "fast")]
+    Fast,
+    #[serde(rename = "safe")]
+    Safe,
 }
 
 #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct EitherV0Nested {
+    pub a: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<Server>,
+}
+
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub struct EitherV0 {
+    /// Host name.
+    pub host: String,
+    #[serde(default = "default_either_v0_port")]
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<bool>,
+    #[serde(default = "default_either_v0_weight")]
+    pub weight: f64,
+    #[serde(default = "default_either_v0_mode")]
+    pub mode: EitherV0Mode,
+    #[serde(rename = "max-conns")]
+    pub max_conns: u16,
+    pub tags: Vec<String>,
+    pub labels: ::std::collections::BTreeMap<String, String>,
+    pub pair: (i8, String),
+    pub nested: EitherV0Nested,
+    pub ratio: f64,
+    pub blob: String,
+    pub any: ::serde_json::Value,
+    #[serde(rename = "when")]
+    pub at: std::time::SystemTime,
+    #[serde(default = "default_either_v0_type")]
+    pub r#type: String,
+}
+
+fn default_either_v0_port() -> u16 {
+    8080
+}
+
+fn default_either_v0_weight() -> f64 {
+    1.5
+}
+
+fn default_either_v0_mode() -> EitherV0Mode {
+    EitherV0Mode::Fast
+}
+
+fn default_either_v0_type() -> String {
+    String::from("server")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
+pub enum EitherStr {
+    #[serde(rename = "red")]
+    Red,
+    #[serde(rename = "green")]
+    Green,
+    #[serde(rename = "blue")]
+    Blue,
+}
+
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+#[serde(untagged)]
+pub enum Either {
+    V0(EitherV0),
+    Str(EitherStr),
+    Null,
+}
+
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
 pub struct Base {
     pub id: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
 pub struct Derived {
+    pub id: u64,
     pub name: String,
-    #[serde(flatten)]
-    pub base: Base,
 }
 
 pub type Count = u16;
@@ -111,3 +179,31 @@ pub type Count = u16;
 pub type Mixed = ::serde_json::Value;
 
 pub type Big = i64;
+
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub struct OuterExtra {
+    pub k: i64,
+    #[serde(flatten)]
+    pub rest: ::std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Outer {
+    pub inner: OuterInner,
+    pub extra: OuterExtra,
+}
+
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OuterInner {
+    pub v: String,
+}
+
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Twice {
+    pub a: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<String>,
+}

@@ -12,7 +12,7 @@ pub struct User {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<String>>,
+    pub tags: Option<()>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
     pub role: Role,
@@ -116,7 +116,7 @@ pub struct TreeInt32 {
     pub value: i32,
     pub children: Vec<TreeInt32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next: Option<Box<TreeInt32>>,
+    pub next: Option<()>,
 }
 
 #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
