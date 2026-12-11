@@ -89,7 +89,7 @@ impl Engine {
     }
 
     /// The kinds a constraint admits.
-    fn constraint_kind(&self, val: &Value) -> Kind {
+    pub(crate) fn constraint_kind(&self, val: &Value) -> Kind {
         match val {
             Value::Validator(f) => self
                 .registry
@@ -200,6 +200,15 @@ impl Engine {
 
     fn same_constraint(a: &Value, b: &Value) -> bool {
         match (a, b) {
+            (Value::Validator(x), Value::Validator(y)) => {
+                x.func == y.func
+                    && x.args.len() == y.args.len()
+                    && x.args.iter().zip(&y.args).all(|(p, q)| {
+                        p.is_concrete_scalar()
+                            && scalar_eq(p, q)
+                            && p.scalar_kind() == q.scalar_kind()
+                    })
+            }
             (Value::Bound(o1, v1), Value::Bound(o2, v2)) => {
                 o1 == o2 && scalar_eq(v1, v2) && v1.scalar_kind() == v2.scalar_kind()
             }

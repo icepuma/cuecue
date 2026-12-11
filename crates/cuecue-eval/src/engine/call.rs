@@ -200,9 +200,10 @@ impl Engine {
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
-        // Validators over arbitrary values (`matchN`, `list.MatchN`) print by name only.
+        // Validators over arbitrary values (`matchN`, `list.MatchN`) and those without
+        // arguments (`time.Time`) print by name only.
         let shown = match self.registry.func(vd.func) {
-            Some(f) if f.raw => f.name.clone(),
+            Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
         match self.call_func_as(vd.func, args, true) {

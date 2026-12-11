@@ -41,17 +41,16 @@ impl Engine {
                     .registry
                     .func(vd.func)
                     .map_or_else(String::new, |f| f.name.clone());
+                // Go prints a BuiltinValidator as a call, `time.Time()` included.
                 s.push_str(&name);
-                if !vd.args.is_empty() {
-                    s.push('(');
-                    for (i, a) in vd.args.iter().enumerate() {
-                        if i > 0 {
-                            s.push_str(", ");
-                        }
-                        self.write_value(s, a, depth + 1);
+                s.push('(');
+                for (i, a) in vd.args.iter().enumerate() {
+                    if i > 0 {
+                        s.push_str(", ");
                     }
-                    s.push(')');
+                    self.write_value(s, a, depth + 1);
                 }
+                s.push(')');
             }
             Value::Func(f) => {
                 let name = self
@@ -208,7 +207,8 @@ impl Engine {
             if i > 0 {
                 s.push_str(" & ");
             }
-            implied = implied & c.scalar_kind();
+            // A validator restricts the kind to that of its first parameter.
+            implied = implied & self.constraint_kind(c);
             self.write_value(s, c, depth + 1);
         }
         if cs.is_empty() || x.kind != implied {
