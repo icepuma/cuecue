@@ -11,6 +11,7 @@ mod mirror;
 mod publish;
 mod registry;
 mod rename;
+pub(crate) use rename::pkg_is_underneath;
 mod upgrade;
 mod vcs;
 
