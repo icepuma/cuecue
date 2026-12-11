@@ -28,6 +28,9 @@ impl Engine {
         // Survivors with the mode of their term here and of the nested disjunctions.
         let mut raw: Vec<(Value, DefaultMode, DefaultMode)> = Vec::new();
         let mut errs: Vec<Arc<Bottom>> = Vec::new();
+        // First skip the terms the discriminator quick-check rejects; if none survives,
+        // evaluate them all, for the same errors.
+        let mut quick = true;
         // Go evaluates the disjunctions of one vertex as a cross product, and those nested in
         // a chosen term within that disjunct. Here both are expanded inside the disjunct; tell
         // them apart so that defaults are dropped only for nested ones.
@@ -35,35 +38,50 @@ impl Engine {
         let mark = self.disj_siblings.len();
         self.disj_siblings
             .extend(ctx.disjunctions[1..].iter().map(|x| x.key));
-        for (i, (_, marked)) in d.terms.iter().enumerate() {
-            let mode = DefaultMode::of_term(d.has_defaults, *marked);
-            let dv = self.store.new_vertex(self.store.v(v).label, Some(v));
-            let conjuncts = self.store.v(v).conjuncts.clone();
-            let at = self.store.v(v).arc_type;
-            {
-                let x = self.store.vm(dv);
-                x.is_disjunct = true;
-                x.arc_type = at;
-                x.conjuncts = conjuncts;
-                let mut choices = base.clone();
-                choices.push((d.key, u32::try_from(i).unwrap_or(u32::MAX)));
-                x.extra().choices = choices;
+        loop {
+            raw.clear();
+            errs.clear();
+            let mut rejected = false;
+            let mut known = Vec::new();
+            for (i, (term, marked)) in d.terms.iter().enumerate() {
+                if quick && self.term_conflicts(v, term, &mut known) {
+                    rejected = true;
+                    continue;
+                }
+                let mode = DefaultMode::of_term(d.has_defaults, *marked);
+                let dv = self.store.new_vertex(self.store.v(v).label, Some(v));
+                let conjuncts = self.store.v(v).conjuncts.clone();
+                let at = self.store.v(v).arc_type;
+                {
+                    let x = self.store.vm(dv);
+                    x.is_disjunct = true;
+                    x.arc_type = at;
+                    x.conjuncts = conjuncts;
+                    let mut choices = base.clone();
+                    choices.push((d.key, u32::try_from(i).unwrap_or(u32::MAX)));
+                    x.extra().choices = choices;
+                }
+                self.enter_disjunct(v, dv);
+                self.finalize(dv);
+                self.leave_disjunct(v);
+                let dv = self.store.deref(dv);
+                if let Some(e) = self.hard_error(dv) {
+                    errs.push(e);
+                    continue;
+                }
+                if self.store.v(dv).is_disjunction {
+                    for sub in self.store.v(dv).disjuncts().to_vec() {
+                        raw.push((sub.value, mode, sub.mode));
+                    }
+                } else {
+                    raw.push((Value::Vertex(dv), mode, DefaultMode::Maybe));
+                }
             }
-            self.enter_disjunct(v, dv);
-            self.finalize(dv);
-            self.leave_disjunct(v);
-            let dv = self.store.deref(dv);
-            if let Some(e) = self.hard_error(dv) {
-                errs.push(e);
+            if raw.is_empty() && rejected && quick {
+                quick = false;
                 continue;
             }
-            if self.store.v(dv).is_disjunction {
-                for sub in self.store.v(dv).disjuncts().to_vec() {
-                    raw.push((sub.value, mode, sub.mode));
-                }
-            } else {
-                raw.push((Value::Vertex(dv), mode, DefaultMode::Maybe));
-            }
+            break;
         }
         self.disj_siblings.truncate(mark);
         // A disjunction nested in a chosen term whose defaults were all eliminated has no
@@ -123,6 +141,131 @@ impl Engine {
                 vx.is_disjunction = true;
                 vx.extra().disjuncts = results;
             }
+        }
+    }
+
+    /// Discriminator quick-check: whether the term evidently fails against `v`, because a
+    /// field it declares with a literal value contradicts the concrete value `v` already has
+    /// for that field (`{t!: "r1"}` against `t: "leaf"`). `v` only gets more specific in the
+    /// disjunct, so the disjunct would fail on that field. `known` caches `v`'s field values.
+    fn term_conflicts(
+        &mut self,
+        v: VertexId,
+        term: &crate::store::Conjunct,
+        known: &mut Vec<(crate::label::Label, Option<Value>)>,
+    ) -> bool {
+        let crate::store::ConjExpr::Expr(e) = term.expr else {
+            return false;
+        };
+        let crate::ir::Ir::Struct(sid) = *self.prog.ir(e) else {
+            return false;
+        };
+        let decls = self.prog.strukt(sid).decls.clone();
+        for decl in decls {
+            let crate::ir::Decl::Field { label, arc, value } = decl else {
+                continue;
+            };
+            if !Self::literal_shape(self.prog.ir(value)) {
+                continue;
+            }
+            let val = if let Some((_, x)) = known.iter().find(|(l, _)| *l == label) {
+                x.clone()
+            } else {
+                let x = self.base_field(v, label, arc);
+                known.push((label, x.clone()));
+                x
+            };
+            if let Some(val) = val
+                && self.lit_conflicts(value, &val)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The value of `v`'s field `label`, if `v` has it and it or the term's field is a member.
+    fn base_field(
+        &mut self,
+        v: VertexId,
+        label: crate::label::Label,
+        term_arc: crate::ir::ArcType,
+    ) -> Option<Value> {
+        let a = self.store.arc(v, label)?;
+        let at = self.store.v(a).arc_type;
+        if at != crate::ir::ArcType::Member && term_arc != crate::ir::ArcType::Member {
+            return None;
+        }
+        if at == crate::ir::ArcType::NotPresent {
+            return None;
+        }
+        // Evaluated in a scratch vertex: the arc itself may already be marked as not allowed
+        // by `v`'s closedness, which the disjunct may change.
+        let conjuncts = self.store.v(a).conjuncts.clone();
+        let t = self.store.new_vertex(label, Some(v));
+        let tx = self.store.vm(t);
+        tx.arc_type = crate::ir::ArcType::Member;
+        tx.is_disjunct = true;
+        tx.conjuncts = conjuncts;
+        Some(self.value_of(t))
+    }
+
+    /// Literal expressions [`Self::lit_conflicts`] understands.
+    fn literal_shape(ir: &crate::ir::Ir) -> bool {
+        use crate::ir::Ir;
+        matches!(
+            ir,
+            Ir::Str(_) | Ir::Bool(_) | Ir::Null | Ir::List { .. } | Ir::Disjunction { .. }
+        )
+    }
+
+    /// Whether literal expression `e` evidently does not unify with the concrete value `val`.
+    fn lit_conflicts(&mut self, e: crate::ir::ExprId, val: &Value) -> bool {
+        use crate::ir::{Ir, ListElem};
+        let vertex = match val {
+            Value::Vertex(w) => Some(self.store.deref(*w)),
+            _ => None,
+        };
+        // A disjunction may still become any of its values; an error or a non-concrete scalar
+        // proves nothing.
+        if vertex.is_some_and(|w| {
+            let x = self.store.v(w);
+            x.is_disjunction || x.err.is_some()
+        }) {
+            return false;
+        }
+        let is_list = vertex.is_some_and(|w| self.store.v(w).is_list);
+        let is_struct = vertex.is_some_and(|w| self.store.v(w).is_struct);
+        let concrete = val.is_concrete_scalar() || is_list || is_struct;
+        match self.prog.ir(e).clone() {
+            Ir::Str(s) => concrete && !matches!(val, Value::Str(t) if *t == s),
+            Ir::Bool(b) => concrete && !matches!(val, Value::Bool(c) if *c == b),
+            Ir::Null => concrete && !matches!(val, Value::Null),
+            Ir::Disjunction { elems, .. } => elems
+                .iter()
+                .all(|&(x, _)| Self::literal_shape(self.prog.ir(x)) && self.lit_conflicts(x, val)),
+            Ir::List { elems, .. } => {
+                if !is_list {
+                    return val.is_concrete_scalar() || is_struct;
+                }
+                let Some(w) = vertex else { return false };
+                for (i, el) in elems.iter().enumerate() {
+                    let ListElem::Expr(x) = *el else { return false };
+                    if !Self::literal_shape(self.prog.ir(x)) {
+                        continue;
+                    }
+                    let label = crate::label::Label::index(u32::try_from(i).unwrap_or(u32::MAX));
+                    let Some(a) = self.store.arc(w, label) else {
+                        continue;
+                    };
+                    let ev = self.value_of(a);
+                    if self.lit_conflicts(x, &ev) {
+                        return true;
+                    }
+                }
+                false
+            }
+            _ => false,
         }
     }
 
