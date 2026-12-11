@@ -573,26 +573,20 @@ impl Out {
         if starts.len() != leaves.len() {
             return (text, Vec::new());
         }
-        // Per marked node: its first leaf, and the tokens printed before that leaf (`>=` of
-        // `>=5`, `[` of a list).
-        let mut first: HashMap<NodeId, (usize, u32)> = HashMap::new();
+        // Per marked node: its first token, found from its first leaf and the tokens printed
+        // before that leaf (`>=` of `>=5`, `[` of a list). The first mark of a token wins.
+        let leaf_token: HashMap<NodeId, usize> = leaves.iter().copied().zip(starts).collect();
+        let mut at: HashMap<u32, u32> = HashMap::new();
         for &(n, input) in &self.marks {
             let mut l = Vec::new();
             self.leaves(n, &mut l);
-            if let Some(&f) = l.first() {
-                first
-                    .entry(f)
-                    .or_insert((self.tokens_before_leaf(n), input));
+            if let Some(&i) = l.first().and_then(|f| leaf_token.get(f)) {
+                let k = self.tokens_before_leaf(n);
+                at.entry(tokens[i.saturating_sub(k)].span.start)
+                    .or_insert(input);
             }
         }
-        let mut map: Vec<(u32, u32)> = leaves
-            .iter()
-            .zip(&starts)
-            .filter_map(|(l, &i)| {
-                let &(k, input) = first.get(l)?;
-                Some((tokens[i.saturating_sub(k)].span.start, input))
-            })
-            .collect();
+        let mut map: Vec<(u32, u32)> = at.into_iter().collect();
         map.sort_unstable();
         (text, map)
     }
