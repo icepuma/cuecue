@@ -310,24 +310,70 @@ impl Engine {
     }
 
     /// Regular fields of a struct value, in order.
-    pub(crate) fn struct_fields(&mut self, v: &Value) -> Option<Vec<(Label, VertexId)>> {
+    pub(crate) fn struct_fields(&mut self, v: &Value) -> Option<Vec<(Label, Value)>> {
         let Value::Vertex(w) = v else { return None };
         self.expand(*w);
         let w = self.store.deref(*w);
         if !self.store.v(w).is_struct {
             return None;
         }
-        // In Go's field order, as `Value.Fields` iterates them.
+        // In Go's field order, as `Value.Fields` iterates them; a required field is
+        // there as the error that it is not present.
         let arcs = self.field_order(w);
-        Some(
-            arcs.into_iter()
-                .filter_map(|a| {
-                    let ax = self.store.v(a);
-                    (ax.label.is_regular() && ax.arc_type == ArcType::Member)
-                        .then_some((ax.label, a))
-                })
-                .collect(),
-        )
+        let mut out = Vec::with_capacity(arcs.len());
+        for a in arcs {
+            let (label, at) = {
+                let ax = self.store.v(a);
+                (ax.label, ax.arc_type)
+            };
+            if !label.is_regular() {
+                continue;
+            }
+            match at {
+                ArcType::Member => out.push((label, Value::Vertex(a))),
+                ArcType::Required => {
+                    let pos = self.conjunct_positions(a);
+                    let b = crate::error::Bottom::incomplete("field is required but not present")
+                        .at_all(&pos);
+                    out.push((label, Value::Bottom(std::sync::Arc::new(b))));
+                }
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+
+    /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,
+    /// recursively, and no closedness; other values are kept as they are.
+    pub(crate) fn data_all(&mut self, v: VertexId) -> Value {
+        self.expand(v);
+        let w = self.store.deref(v);
+        let (is_struct, is_list, err) = {
+            let x = self.store.v(w);
+            (x.is_struct, x.is_list, x.err.is_some())
+        };
+        if err || !(is_struct || is_list) {
+            return Value::Vertex(v);
+        }
+        let arcs = self.data_arcs(w);
+        let elems: Vec<(Label, Value)> = arcs
+            .into_iter()
+            .map(|(l, a)| (l, self.data_all(a)))
+            .collect();
+        let x = self.store.new_vertex(Label::index(0), None);
+        {
+            let xm = self.store.vm(x);
+            xm.is_struct = is_struct;
+            xm.is_list = is_list;
+            xm.kind = if is_list { Kind::LIST } else { Kind::STRUCT };
+            xm.arc_type = ArcType::Member;
+        }
+        for (l, e) in elems {
+            let a = self.store.push_arc(x, l);
+            self.fill_value(a, e);
+        }
+        self.store.vm(x).status = Status::Expanded;
+        Value::Vertex(x)
     }
 
     /// Builds a finished list value.

@@ -24,14 +24,14 @@ pub use context::{Context, DataOptions, Value, registry};
 pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
-    Attr, Clause, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Literal, Num,
-    NumKind, Op, Reference,
+    Attr, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Literal,
+    Num, NumKind, Op, Reference, SrcKind,
 };
 pub use cuecue_load::{
     Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,
     Loader, MemFs, ModuleResolver, OsFs, ParseCache, SchemaTags,
 };
 pub use error::{Diagnostic, Error};
-pub use inspect::{Disjunction, Field};
+pub use inspect::{ConjunctInfo, Disjunction, Field, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};
 pub use print::PrintOptions;

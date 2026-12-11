@@ -72,7 +72,11 @@ fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for s in built.values {
-        let mut e = ctx.export(s.value).map_err(|e| e.to_string())?;
+        // `cue` prints errors sanitized (Go's `errors.Sanitize`).
+        let mut e = ctx.export(s.value).map_err(|mut e| {
+            e.sanitize(std::path::Path::new("/"));
+            e.to_string()
+        })?;
         for l in s.placement.into_iter().rev() {
             e = cuecue::Exported::Struct(vec![(l, e)]);
         }

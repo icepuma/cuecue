@@ -6,6 +6,7 @@ mod equal;
 mod expr;
 mod subsume;
 mod syntax;
+pub(crate) mod trim;
 
 pub use dep::{Dependency, DependencyVisitor};
 pub use expr::Op;
@@ -314,6 +315,27 @@ impl Runtime {
             return None;
         }
         self.eng.default_vertex(w)
+    }
+
+    /// How the scalar `v` was written, when not in its canonical form (`0x1`, `"r\n"`):
+    /// the text of its first literal conjunct (Go's `extractBasic`). The conjuncts of an
+    /// element of a list literal are its literals; those of a field are not (Go's conjunct
+    /// source is then the field).
+    pub fn literal_text(&mut self, v: VertexId) -> Option<String> {
+        let prog = &self.eng.prog;
+        self.eng
+            .store
+            .v(v)
+            .conjuncts
+            .iter()
+            .find_map(|c| match c.expr {
+                ConjExpr::Expr(e)
+                    if matches!(prog.ir(e), Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_)) =>
+                {
+                    Some(prog.lit_text(e).map(ToOwned::to_owned))
+                }
+                _ => None,
+            })?
     }
 
     /// The concrete scalar value of `v`, if any (defaults applied).

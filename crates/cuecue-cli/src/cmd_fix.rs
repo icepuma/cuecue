@@ -580,20 +580,13 @@ pub(crate) fn write_file_atomic(path: &Path, data: &str) -> std::io::Result<()> 
 }
 
 /// The key grouping files into packages (Go's `rewriteModule` pass 1), from the package clause
-/// as `modimports` reads it: Go parses `ImportsOnly`, which stops before any
-/// version-dependent syntax, so only an error in the header (attributes, package clause,
-/// imports) makes a file a package of its own.
+/// as `modimports` reads it: parsed `ImportsOnly`, which stops before any version-dependent
+/// syntax; a file that does not parse that far is a package of its own.
 fn package_key(rel: &str, src: &str) -> String {
-    let res = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
+    let opts = cuecue_syntax::ParseOptions::default().with_imports_only();
+    let res = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &opts);
     let ast = &res.ast;
-    let header_end = ast[ast.file.attrs]
-        .iter()
-        .map(|a| a.span.end)
-        .chain(ast.file.package.map(|p| p.span.end))
-        .chain(ast[ast.file.imports].iter().map(|i| i.span.end))
-        .max()
-        .unwrap_or(0);
-    if res.diagnostics.iter().any(|d| d.span.start < header_end) {
+    if !res.is_ok() {
         return format!("\0\0{rel}");
     }
     match ast.file.package.map(|p| ast.name(p.name)) {

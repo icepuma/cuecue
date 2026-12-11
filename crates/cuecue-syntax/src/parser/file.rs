@@ -237,8 +237,13 @@ impl Parser<'_> {
                 Slice::new(imp_start, self.ast.imports.len() as u32 - imp_start);
         }
 
-        let decls = self.parse_field_list();
-        self.expect(T::Eof);
+        let decls = if self.imports_only {
+            Slice::EMPTY
+        } else {
+            let decls = self.parse_field_list();
+            self.expect(T::Eof);
+            decls
+        };
         self.c_close_list();
         self.c_close(0, Some(NodeKey::new(NodeKind::File, Span::default())));
 
