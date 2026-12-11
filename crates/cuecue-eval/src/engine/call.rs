@@ -22,12 +22,16 @@ impl Engine {
             }
             b @ Value::Bottom(_) => return b,
             other => {
-                let s = self.fmt_value(&other);
-                // Go: a value that may still become a function (`_`) is incomplete.
-                let b = if self.kind_of(&other).overlaps(Kind::FUNC) {
-                    Bottom::incomplete(format!("cannot call non-concrete value {s}"))
+                // Go prints the callee expression and the kind of its value.
+                let s = self.fmt_expr(func);
+                let k = self.kind_of(&other);
+                let b = if k.overlaps(Kind::FUNC) {
+                    Bottom::incomplete(format!(
+                        "cannot call non-concrete value {s} (type {})",
+                        k.name()
+                    ))
                 } else {
-                    Bottom::eval(format!("cannot call non-function {s}"))
+                    Bottom::eval(format!("cannot call non-function {s} (type {})", k.name()))
                 };
                 return Value::bottom(b);
             }
@@ -196,9 +200,10 @@ impl Engine {
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
-        // Validators over arbitrary values (`matchN`, `list.MatchN`) print by name only.
+        // Validators over arbitrary values (`matchN`, `list.MatchN`) and those without
+        // arguments (`time.Time`) print by name only.
         let shown = match self.registry.func(vd.func) {
-            Some(f) if f.raw => f.name.clone(),
+            Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
         match self.call_func_as(vd.func, args, true) {

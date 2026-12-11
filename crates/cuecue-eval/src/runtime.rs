@@ -288,6 +288,7 @@ impl Runtime {
                 prefix,
                 Err(vec![CompileError {
                     path: String::new(),
+                    prev: None,
                     msg: "not an expression".into(),
                     pos: Pos {
                         file,
@@ -380,6 +381,11 @@ impl Runtime {
             }
         }
         out
+    }
+
+    /// `v` as Go's `OpContext.Str` writes values in messages (`[{x:5}]`).
+    pub fn message_str(&mut self, v: VertexId) -> String {
+        self.eng.fmt_value(&crate::value::Value::Vertex(v))
     }
 
     /// Where field `v` is declared: the label of its first conjunct written as a field.
