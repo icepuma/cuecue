@@ -218,6 +218,24 @@ fn selecting_into_error_fails() {
 }
 
 #[test]
+fn comprehension_only_literal_is_what_it_yields() {
+    ok("x: {if true {=~\"^10\"}}\nx: \"10.1\"", r#"{"x":"10.1"}"#);
+    ok("x: {if false {a: 1}}", r#"{"x":{}}"#);
+}
+
+#[test]
+fn undefined_field_of_closed_struct_is_an_error() {
+    fails(
+        "#T: {arg: x: string, vy: arg.y}",
+        "#T.vy: undefined field: y",
+    );
+    ok(
+        "#W: {#J: or([for k, _ in j {k}]), j: {}}\nx: #W",
+        r#"{"x":{"j":{}}}"#,
+    );
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");

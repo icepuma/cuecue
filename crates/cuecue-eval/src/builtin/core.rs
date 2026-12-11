@@ -139,7 +139,9 @@ fn and(c: &mut Call<'_>) -> Result<Val, CallError> {
 fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
     let l = c.list(0)?;
     if l.is_empty() {
-        return Err(CallError::raw("empty list in call to or"));
+        // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
+        let e = CallError::incomplete("empty list in call to or");
+        return Err(CallError { raw: true, ..e });
     }
     Ok(c.disjunction(l))
 }

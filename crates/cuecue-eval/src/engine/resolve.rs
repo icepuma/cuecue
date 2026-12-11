@@ -190,9 +190,17 @@ impl Engine {
                     );
                 }
                 let n = label.selector(&self.int);
-                Err(Bottom::incomplete(format!("undefined field: {n}"))
-                    .at(pos)
-                    .arc())
+                let msg = format!("undefined field: {n}");
+                // A closed struct can never get the field: a hard error (Go reportFieldError).
+                let closed = label.is_regular()
+                    && !self.store.v(p).allowed().is_empty()
+                    && !self.allows(p, label);
+                let b = if closed {
+                    Bottom::eval(msg)
+                } else {
+                    Bottom::incomplete(msg)
+                };
+                Err(b.at(pos).arc())
             }
         }
     }

@@ -88,7 +88,13 @@ impl Engine {
         let closed_lit = lit.closed;
         let legacy = lit.legacy_embed && has_embed;
         let n = lit.decls.len();
-        if !has_embed || has_field {
+        // A literal of only embeddings and comprehensions is what they yield
+        // (`x: {if c {=~"^10"}}` is a string constraint); see `run_comprehension`.
+        let has_comp = lit
+            .decls
+            .iter()
+            .any(|d| matches!(d, Decl::Comprehension(_)));
+        if (!has_embed && !has_comp) || has_field {
             self.mark_struct(v, pos, Some(lit_expr));
         }
         let ex = self.store.vm(v).extra();

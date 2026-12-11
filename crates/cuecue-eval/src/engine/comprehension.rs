@@ -20,6 +20,10 @@ impl Engine {
         match self.yield_envs(comp, env) {
             Ok(envs) => {
                 ctx.progress += 1;
+                if envs.is_empty() {
+                    // Yielding nothing still makes the enclosing literal a struct.
+                    self.mark_struct(ctx.v, crate::ir::Pos::NONE, None);
+                }
                 self.next_comp += 1;
                 let prev = std::mem::replace(&mut ctx.comp, self.next_comp);
                 for e in envs {

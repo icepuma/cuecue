@@ -135,6 +135,7 @@ cmd/issue3819.1
 cmd/issue398.1
 cmd/issue4065.1
 cmd/issue4477.1
+cmd/issue473.1
 cmd/issue749.1
 cmd/json_syntax_error.1
 cmd/json_syntax_error.2
@@ -337,6 +338,7 @@ cue/comprehensions/issue4487
 cue/comprehensions/issue4520
 cue/comprehensions/issue4521
 cue/comprehensions/issue507
+cue/comprehensions/issue837
 cue/comprehensions/issue843
 cue/comprehensions/lists
 cue/comprehensions/multi
@@ -467,6 +469,7 @@ cue/definitions/selectclosed
 cue/definitions/typocheck
 cue/definitions/visibility
 cue/disjunctions/019_ips
+cue/disjunctions/confluence
 cue/disjunctions/crossembed
 cue/disjunctions/defaults
 cue/disjunctions/defembed
@@ -622,6 +625,7 @@ cue/fulleval/028_slice_rewrite_bug
 cue/fulleval/029_Issue_#94
 cue/fulleval/030_retain_references_with_interleaved_embedding
 cue/fulleval/031_comparison_against_bottom
+cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list
 cue/fulleval/034_label_and_field_aliases
 cue/fulleval/035_optionals_with_label_filters
 cue/fulleval/040
@@ -638,6 +642,7 @@ cue/fulleval/051_detectIncompleteYAML
 cue/fulleval/052_detectIncompleteJSON
 cue/fulleval/053_issue312
 cue/fulleval/054_issue312
+cue/fulleval/055_issue318
 cue/functions/builtin_kind_only_stats
 cue/functions/builtins
 cue/functions/disabled
