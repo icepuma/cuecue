@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::engine::Engine;
+use crate::engine::sched::Task;
 use crate::error::{Bottom, ErrCode, combine};
 use crate::ir::{BoundOp, Comprehension, ExprId, Ir, Pos, StructId};
 use crate::kind::Kind;
@@ -67,12 +68,8 @@ pub(crate) struct NodeCtx {
     pub(crate) shared: Vec<(VertexId, CloseCtx, Pos, bool, bool)>,
     /// A conjunct ruled sharing out (Go's `noSharing`).
     pub(crate) no_share: bool,
-    /// Resolved references not yet unified in, in order (Go's resolver tasks, which run after
-    /// the conjuncts scheduled before them, struct literals at once).
-    /// With each, the vertices being copied when it was met (`Engine::copying`): like Go's
-    /// `CycleInfo.Refs`, the chain travels with the conjunct, so a cycle through copies is
-    /// still seen when the reference is unified in later.
-    pub(crate) queue: std::collections::VecDeque<(VertexId, CloseCtx, Pos, Vec<VertexId>)>,
+    /// Scheduled tasks not yet run, in order (see `sched.rs`).
+    pub(crate) queue: std::collections::VecDeque<Task>,
     /// The terms of disjunctions this disjunct chose, added once the other conjuncts are in
     /// (Go evaluates the disjuncts after the rest of the node).
     /// With each, the disjunction it came from.
@@ -184,27 +181,25 @@ impl Engine {
         self.leave();
     }
 
-    /// Unifies in the queued references, first come first served.
+    /// Runs the scheduled tasks, then the chosen disjunct terms, first come first served.
     pub(crate) fn drain(&mut self, ctx: &mut NodeCtx) {
         loop {
-            if let Some((w, close, pos, chain)) = ctx.queue.pop_front() {
-                let outer = std::mem::replace(&mut self.copying, chain);
-                self.add_vertex(ctx, w, close, pos);
-                self.copying = outer;
-            } else if let Some((x, env, close, d)) = ctx.terms.pop_front() {
-                // Go's disjunct starts from the state where the disjunction was met, once the
-                // references before it were in: it keeps sharing as there (below).
-                if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
-                    self.unshare_ctx(ctx);
-                }
-                let close = CloseCtx {
-                    optional: true,
-                    ..close
-                };
-                self.add_expr(ctx, x, env, close);
-            } else {
-                return;
+            if self.run_task(ctx) {
+                continue;
             }
+            let Some((x, env, close, d)) = ctx.terms.pop_front() else {
+                return;
+            };
+            // Go's disjunct starts from the state where the disjunction was met, once the
+            // references before it were in: it keeps sharing as there (below).
+            if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
+                self.unshare_ctx(ctx);
+            }
+            let close = CloseCtx {
+                optional: true,
+                ..close
+            };
+            self.add_expr(ctx, x, env, close);
         }
     }
 
@@ -247,12 +242,11 @@ impl Engine {
                 break;
             }
         }
-        // Every disjunct evaluates the conjuncts again, with its term: a comprehension that is
-        // incomplete here may run there (`if type == "bar"` beside
-        // `{type: "foo"} | {type: "bar"}`).
+        // Every disjunct evaluates the conjuncts again, with its term: work that is incomplete
+        // here may complete there (`if type == "bar"` beside `{type: "foo"} | {type: "bar"}`),
+        // or the disjunct fails first (Go copies the blocked tasks into each disjunct).
         if !ctx.disjunctions.is_empty() {
-            ctx.pending
-                .retain(|(p, _)| !matches!(p, Pending::Comp { .. }));
+            ctx.pending.clear();
         }
         for (_, b) in std::mem::take(&mut ctx.pending) {
             // A reference cycle through a vertex that has a concrete value from another
@@ -413,7 +407,12 @@ impl Engine {
                             ex.followed.push(w);
                         }
                     }
-                    ctx.queue.push_back((w, close, pos, self.copying.clone()));
+                    ctx.queue.push_back(Task::Ref {
+                        w,
+                        close,
+                        pos,
+                        chain: self.copying.clone(),
+                    });
                 }
                 Ok(None) => {
                     let val = self.eval_expr(e, env);
@@ -428,12 +427,27 @@ impl Engine {
                     self.defer(ctx, p, b);
                 }
             },
+            _ if self.is_task(e) => {
+                self.unshare_ctx(ctx);
+                ctx.queue.push_back(Task::Expr {
+                    e,
+                    env,
+                    close,
+                    chain: self.copying.clone(),
+                });
+            }
             _ => {
                 self.unshare_ctx(ctx);
-                let val = self.eval_expr(e, env);
-                self.add_value_or_defer(ctx, val, e, env, close, pos);
+                self.eval_task(ctx, e, env, close);
             }
         }
+    }
+
+    /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
+    pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
+        let pos = self.prog.pos(e);
+        let val = self.eval_expr(e, env);
+        self.add_value_or_defer(ctx, val, e, env, close, pos);
     }
 
     fn add_value_or_defer(
