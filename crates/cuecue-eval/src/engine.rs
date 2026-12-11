@@ -390,6 +390,41 @@ impl Engine {
         }
     }
 
+    /// The positions Go reports for a vertex named in a message (`appendNodePositions`): its
+    /// scalar's, then those of its conjuncts, through conjuncts that are vertices themselves.
+    pub(crate) fn node_positions(&self, v: VertexId) -> Vec<Pos> {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        self.add_node_positions(v, &mut out, &mut seen);
+        out
+    }
+
+    fn add_node_positions(&self, v: VertexId, out: &mut Vec<Pos>, seen: &mut Vec<VertexId>) {
+        if seen.contains(&v) {
+            return;
+        }
+        seen.push(v);
+        let x = self.store.v(v);
+        if !x.scalar_pos.is_none() {
+            out.push(x.scalar_pos);
+        }
+        for c in &x.conjuncts {
+            match &c.expr {
+                ConjExpr::Expr(e) => out.push(self.prog.pos(*e)),
+                ConjExpr::Value(crate::value::Value::Vertex(w)) => {
+                    self.add_node_positions(*w, out, seen);
+                }
+                ConjExpr::ValueAt(val, p) => {
+                    out.push(*p);
+                    if let crate::value::Value::Vertex(w) = val {
+                        self.add_node_positions(*w, out, seen);
+                    }
+                }
+                ConjExpr::Value(_) => {}
+            }
+        }
+    }
+
     /// Positions of the conjuncts of `v`.
     pub(crate) fn conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
         self.store
@@ -398,7 +433,7 @@ impl Engine {
             .iter()
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some(self.prog.pos(e)),
-                ConjExpr::Value(_) => None,
+                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
             })
             .collect()
     }

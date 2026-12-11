@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, ExprId};
+use crate::ir::{ArcType, ExprId, Pos};
 use crate::kind::Kind;
 use crate::num::Num;
 use crate::store::{ConjExpr, Conjunct, VertexId};
@@ -81,6 +81,10 @@ pub enum Mode {
     Concrete,
     /// Unchecked, possibly non-concrete arguments ([`Package::raw_func`]).
     Raw,
+    /// Arguments of the declared kinds with their defaults resolved, but possibly
+    /// non-concrete: Go's evaluation of the arguments of a builtin that reads them itself
+    /// (`len`, `and`). An unresolved disjunction is incomplete.
+    Resolved,
     /// A `bool` function usable as a validator ([`Package::validator`]).
     Validator,
     /// A validator whose arguments are passed unchecked, possibly non-concrete
@@ -99,10 +103,14 @@ pub struct Func {
     pub validator: bool,
     /// Arguments are passed as evaluated but possibly non-concrete values.
     pub raw: bool,
+    /// Arguments are kind-checked and resolved but may be non-concrete ([`Mode::Resolved`]).
+    pub resolved: bool,
     /// Defaults for trailing parameters (`path.Base(p)` means `path.Base(p, "unix")`).
     pub defaults: Vec<Const>,
     /// The strings the last parameter accepts, if restricted (`path`'s `os`).
     pub choices: Vec<&'static str>,
+    /// The language version that added the builtin (`v0.14.0`), if it is checked.
+    pub added: Option<&'static str>,
     pub imp: Imp,
 }
 
@@ -186,8 +194,10 @@ impl Package {
             result: if validator { Kind::BOOL } else { result },
             validator,
             raw: matches!(mode, Mode::Raw | Mode::RawValidator),
+            resolved: mode == Mode::Resolved,
             defaults: Vec::new(),
             choices: Vec::new(),
+            added: None,
             imp,
         };
         self.members.push((name.to_owned(), Member::Func(f)));
@@ -235,6 +245,16 @@ impl Package {
     pub fn choices(mut self, choices: &[&'static str]) -> Self {
         if let Some((_, Member::Func(f))) = self.members.last_mut() {
             f.choices = choices.to_vec();
+        }
+        self
+    }
+
+    /// Marks the function added last as available from language version `version` on
+    /// (`v0.14.0`); a file of an older module version cannot refer to it.
+    #[must_use]
+    pub fn added(mut self, version: &'static str) -> Self {
+        if let Some((_, Member::Func(f))) = self.members.last_mut() {
+            f.added = Some(version);
         }
         self
     }
@@ -377,6 +397,8 @@ pub struct CallError {
     /// Further errors reported with this one (each failed disjunct, every error found by
     /// [`Call::check_final`]); prefixed like it.
     pub children: Vec<CallError>,
+    /// Source positions of the error (of an error value read from an argument).
+    pub pos: Vec<Pos>,
 }
 
 impl CallError {
@@ -386,6 +408,7 @@ impl CallError {
             incomplete: false,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -395,6 +418,7 @@ impl CallError {
             incomplete: true,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -405,15 +429,35 @@ impl CallError {
             incomplete: false,
             raw: true,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
-    /// An error value as a builtin error, verbatim, with the errors folded into it.
+    /// The error, reported at `p` too.
+    #[must_use]
+    pub fn at(mut self, p: Pos) -> CallError {
+        self.at_all(&[p]);
+        self
+    }
+
+    /// Adds positions to report the error at.
+    pub fn at_all(&mut self, ps: &[Pos]) {
+        for &p in ps {
+            if !p.is_none() && !self.pos.contains(&p) {
+                self.pos.push(p);
+            }
+        }
+    }
+
+    /// An error value as a builtin error, with its positions and the errors folded into it.
+    /// Like any error of a builtin, it is reported in a call as `error in call to F: ...`
+    /// (Go wraps every error a builtin returns).
     pub(crate) fn from_bottom(b: &Bottom) -> CallError {
         CallError {
             msg: b.msg.clone(),
             incomplete: b.is_incomplete(),
-            raw: true,
+            raw: false,
+            pos: b.pos.clone(),
             children: b
                 .children
                 .iter()
@@ -466,6 +510,8 @@ impl Val {
 pub struct Call<'a> {
     pub(crate) eng: &'a mut Engine,
     pub(crate) args: Vec<Value>,
+    /// Source positions of the arguments given (defaults have none).
+    pub(crate) arg_pos: Vec<Pos>,
     pub(crate) name: String,
     pub(crate) validating: bool,
     /// The argument expressions, when called from CUE (not as a validator).
@@ -538,6 +584,39 @@ impl Call<'_> {
         } else {
             x.is_struct && x.allowed().is_empty()
         }
+    }
+
+    /// Where argument `i` came from (Go's `Pos` of the argument value), for errors about it.
+    pub fn arg_pos(&self, i: usize) -> Pos {
+        self.arg_pos.get(i).copied().unwrap_or(Pos::NONE)
+    }
+
+    /// The positions Go reports for a value named in an error (a list element, a field):
+    /// those of a list or struct's conjuncts and of its scalar.
+    pub fn positions(&mut self, v: &Val) -> Vec<Pos> {
+        match v.0 {
+            Value::Vertex(w) => {
+                let w = self.eng.store.deref(w);
+                self.eng.node_positions(w)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The file id under which positions in text `src` decoded by this builtin show as
+    /// `name:line:col` (Go's `token.NewFile(name, ...)` of a decoder).
+    pub fn source_file(&mut self, name: &str, src: &str) -> u32 {
+        self.eng.prog.vfile_id(name, src)
+    }
+
+    /// `v` written at `pos`, as a value Go builds from a decoder's AST is: errors about it
+    /// name that position.
+    pub fn at(&mut self, v: Val, pos: Pos) -> Val {
+        let env = self.eng.root_env();
+        let w = self
+            .eng
+            .temp_vertex(crate::store::ConjExpr::ValueAt(v.0, pos), env);
+        Val(Value::Vertex(w))
     }
 
     /// Argument `i` as is.
@@ -698,11 +777,29 @@ impl Call<'_> {
     /// Errors as for [`Call::check_final`].
     pub fn data(&mut self, v: &Val) -> Result<Val, CallError> {
         self.check_final(v)?;
-        let w = self.eng.value_vertex(v.0.clone());
-        match self.eng.export(w) {
-            Ok(x) => Ok(Val(self.eng.value_of_data(&x))),
-            Err(_) => Err(CallError::incomplete("incomplete value")),
+        Ok(self.data_all(v))
+    }
+
+    /// Go's `toDataAllRec`: the regular fields and elements of a (valid) value, each leaf
+    /// kept as the vertex it is so its positions stay.
+    fn data_all(&mut self, v: &Val) -> Val {
+        let k = self.kind_of(v);
+        if k == Kind::STRUCT
+            && let Ok(fields) = self.as_fields(v)
+        {
+            let fields = fields
+                .into_iter()
+                .map(|(l, f)| (l, self.data_all(&f)))
+                .collect();
+            return self.make_struct(fields);
         }
+        if k == Kind::LIST
+            && let Ok(elems) = self.as_list(v)
+        {
+            let elems = elems.iter().map(|e| self.data_all(e)).collect();
+            return self.make_list(elems);
+        }
+        v.clone()
     }
 
     /// Whether `v` is a complete, valid value (Go `Validate` with `Final`): no errors,
@@ -820,10 +917,9 @@ impl Call<'_> {
             .lookup(path, name)
             .filter(|&f| self.eng.registry.func(f).is_some_and(|x| x.validator))
             .ok_or_else(|| CallError::new(format!("no validator {path}.{name}")))?;
-        Ok(Val(Value::Validator(Arc::new(crate::value::Validator {
-            func: f,
-            args: args.into_iter().map(|v| v.0).collect(),
-        }))))
+        Ok(Val(Value::Validator(Arc::new(
+            crate::value::Validator::bare(f, args.into_iter().map(|v| v.0).collect()),
+        ))))
     }
 
     /// A disjunction whose terms may be marked as defaults (`*null | _` is
@@ -880,23 +976,34 @@ impl Call<'_> {
 }
 
 impl Engine {
-    /// Turns a builtin error into a bottom value.
-    pub(crate) fn call_error(f: &Func, e: CallError) -> Bottom {
+    /// Turns a builtin error into a bottom value. Like Go's `finishCall`, an error of a call
+    /// at `src` is wrapped as `error in call to F: ...`, reported at the call first and then
+    /// at the error's own positions; a validator's error is not (the validator explains it),
+    /// nor is a raw one.
+    pub(crate) fn call_error(f: &Func, e: CallError, src: Pos, validating: bool) -> Bottom {
         let code = if e.incomplete {
             ErrCode::Incomplete
         } else {
             ErrCode::Eval
         };
-        let msg = if e.raw {
-            e.msg
-        } else {
+        let wrap = !e.raw && !validating;
+        let msg = if wrap {
             format!("error in call to {}: {}", f.name, e.msg)
+        } else {
+            e.msg
         };
         let mut b = Bottom::new(code, msg);
+        if wrap && !src.is_none() {
+            b = b.at(src).primary();
+        }
+        b = b.at_all(&e.pos);
         b.children = e
             .children
             .into_iter()
-            .map(|c| Arc::new(Engine::call_error(f, CallError { raw: e.raw, ..c })))
+            .map(|c| {
+                let c = CallError { raw: e.raw, ..c };
+                Arc::new(Engine::call_error(f, c, src, validating))
+            })
             .collect();
         b
     }

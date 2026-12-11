@@ -1069,6 +1069,17 @@ impl Context {
         let mut v: Vec<(String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
+                if let Some((name, src)) = self.rt.virtual_file(p.file) {
+                    // Go's token.Pos.String of a file without a path: `name:line:col`, or
+                    // `line:col` without a name.
+                    let lc = SourceMap::new(src).line_col(p.offset);
+                    let s = if name.is_empty() {
+                        format!("{}:{}", lc.line, lc.col)
+                    } else {
+                        format!("{name}:{}:{}", lc.line, lc.col)
+                    };
+                    return Some((name.to_owned(), p.offset, s));
+                }
                 let Some(f) = self.files.get(p.file as usize) else {
                     // Go names the file of a builtin package by its import path.
                     let (path, src) = self.rt.builtin_source(p.file)?;

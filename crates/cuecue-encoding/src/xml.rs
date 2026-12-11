@@ -90,6 +90,7 @@ impl<'s> Dec<'s> {
             span: None,
             message: msg.into(),
             location: Location::Span,
+            context: None,
         }
     }
 

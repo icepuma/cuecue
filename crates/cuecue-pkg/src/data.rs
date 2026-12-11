@@ -2,8 +2,8 @@
 //! packages (`Marshal` builds a tree from a value, `Unmarshal` a value from a tree).
 
 use cuecue_encoding::{Builder, Data, DateTimeKind, FileId, Kind as D, NodeId, NodeRef, Span};
-use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Val};
+use cuecue_eval::{Kind, Pos};
 use cuecue_num::parse_literal;
 
 /// A one-document tree of a concrete value.
@@ -65,6 +65,27 @@ fn node(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<NodeId, C
 
 /// A CUE value of a decoded node. Duplicate keys unify, as in CUE.
 pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, CallError> {
+    from_data_in(c, n, None)
+}
+
+/// [`from_data`] of text read as virtual file `file` (see [`Call::source_file`]): each value
+/// is placed at its node, as Go's values built from a decoder's AST are.
+pub(crate) fn from_data_in(
+    c: &mut Call<'_>,
+    n: NodeRef<'_, '_>,
+    file: Option<u32>,
+) -> Result<Val, CallError> {
+    let v = from_node(c, n, file)?;
+    Ok(match file {
+        Some(file) => {
+            let offset = n.span().start;
+            c.at(v, Pos { file, offset })
+        }
+        None => v,
+    })
+}
+
+fn from_node(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: Option<u32>) -> Result<Val, CallError> {
     Ok(match n.kind() {
         D::Null | D::Empty => Val::null(),
         D::Bool(b) => Val::bool(*b),
@@ -77,7 +98,7 @@ pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, Cal
         D::List(_) => {
             let items = n
                 .items()
-                .map(|e| from_data(c, e))
+                .map(|e| from_data_in(c, e, file))
                 .collect::<Result<Vec<_>, _>>()?;
             c.make_list(items)
         }
@@ -85,7 +106,7 @@ pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, Cal
             let mut fields: Vec<(String, Val)> = Vec::new();
             for (k, v) in n.entries() {
                 let key = k.as_str().unwrap_or_default().to_owned();
-                let v = from_data(c, v)?;
+                let v = from_data_in(c, v, file)?;
                 if let Some(i) = fields.iter().position(|(f, _)| *f == key) {
                     let old = fields[i].1.clone();
                     fields[i].1 = c.unify(vec![old, v]);

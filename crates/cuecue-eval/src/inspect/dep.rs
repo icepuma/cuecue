@@ -106,7 +106,7 @@ impl Runtime {
     fn dynamic(&mut self, n: VertexId, top: bool, s: &mut Visit<'_>) {
         let found = self.eng.store.v(n).conjuncts.iter().any(|c| match c.expr {
             ConjExpr::Expr(e) => s.marked.as_ref().is_some_and(|m| m.contains(&e)),
-            ConjExpr::Value(_) => false,
+            ConjExpr::Value(_) | ConjExpr::ValueAt(..) => false,
         });
         if !found {
             return;

@@ -1,6 +1,6 @@
 //! Predeclared builtins: `len`, `close`, `and`, `or`, `div`, `mod`, `quo`, `rem`, `error`.
 
-use super::{Call, CallError, Package, Val};
+use super::{Call, CallError, Imp, Mode, Package, Val};
 use crate::engine::Closing;
 use crate::ir::Ir;
 use crate::kind::Kind;
@@ -10,22 +10,30 @@ use crate::value::Value;
 pub(super) fn package() -> Package {
     let int2 = [Kind::INT, Kind::INT];
     Package::new("")
-        .raw_func(
+        .func_with(
             "len",
             &[Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING],
             Kind::INT,
-            len,
+            Mode::Resolved,
+            Imp::Static(len),
         )
         .raw_func("close", &[Kind::TOP], Kind::TOP, close)
         .raw_func("__closeAll", &[Kind::TOP], Kind::TOP, close_all)
         .raw_func("__reclose", &[Kind::TOP], Kind::TOP, reclose)
-        .raw_func("and", &[Kind::LIST], Kind::TOP, and)
+        .func_with(
+            "and",
+            &[Kind::LIST],
+            Kind::TOP,
+            Mode::Resolved,
+            Imp::Static(and),
+        )
         .raw_func("or", &[Kind::LIST], Kind::TOP, or)
         .func("div", &int2, Kind::INT, div)
         .func("mod", &int2, Kind::INT, modulo)
         .func("quo", &int2, Kind::INT, quo)
         .func("rem", &int2, Kind::INT, rem)
         .raw_func("error", &[Kind::STRING], Kind::BOTTOM, error)
+        .added("v0.14.0")
         .raw_validator("matchN", &[Kind::TOP, Kind::TOP, Kind::LIST], match_n)
         .raw_validator(
             "matchIf",
@@ -111,9 +119,9 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
         c.as_list(&v)?.len()
     } else if k == Kind::STRUCT {
         c.as_fields(&v)?.len()
-    } else if k == Kind::STRING {
+    } else if k == Kind::STRING && c.is_concrete(&v) {
         c.as_string(&v)?.len()
-    } else if k == Kind::BYTES {
+    } else if k == Kind::BYTES && c.is_concrete(&v) {
         c.as_bytes(&v)?.len()
     } else if k.overlaps(Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING) {
         let s = c.eng.fmt_value(&v.0);
@@ -221,8 +229,7 @@ fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
     let l = c.list(0)?;
     if l.is_empty() {
         // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
-        let e = CallError::incomplete("empty list in call to or");
-        return Err(CallError { raw: true, ..e });
+        return Err(CallError::incomplete("empty list in call to or"));
     }
     Ok(c.disjunction(l))
 }
@@ -235,7 +242,7 @@ fn int_op(
     let b = c.num(1)?;
     f(&a, &b)
         .map(Val::num)
-        .map_err(|e| CallError::raw(e.to_string()))
+        .map_err(|e| CallError::new(e.to_string()))
 }
 
 fn div(c: &mut Call<'_>) -> Result<Val, CallError> {

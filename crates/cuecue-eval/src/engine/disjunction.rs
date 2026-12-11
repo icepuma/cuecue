@@ -353,8 +353,10 @@ impl Engine {
                     }
                     _ => r.tasks.push((0, e.0)),
                 },
-                ConjExpr::Value(Value::Vertex(w)) => r.tasks.push((1, w.0)),
-                ConjExpr::Value(val) => {
+                ConjExpr::Value(Value::Vertex(w)) | ConjExpr::ValueAt(Value::Vertex(w), _) => {
+                    r.tasks.push((1, w.0));
+                }
+                ConjExpr::Value(val) | ConjExpr::ValueAt(val, _) => {
                     r.kind = r.kind & val.scalar_kind();
                     r.scalars.push(val);
                 }

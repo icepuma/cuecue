@@ -13,6 +13,9 @@ pub enum Location {
     FileName,
     /// `file:line: message`: YAML errors carry only a line.
     FileLine(u32),
+    /// `file:line:col: message` (`line:col: message` without a file name): Go's
+    /// `token.Pos` in a message.
+    LineCol(u32, u32),
 }
 
 /// A decode or encode error.
@@ -24,6 +27,8 @@ pub struct Error {
     /// The message as `cue` prints it, without location.
     pub message: String,
     pub location: Location,
+    /// Text Go's `fmt.Errorf("context: %v", err)` puts before the located message.
+    pub context: Option<&'static str>,
 }
 
 impl Error {
@@ -34,24 +39,37 @@ impl Error {
             span: Some(Span::new(o, o)),
             message: message.into(),
             location: Location::Span,
+            context: None,
         }
     }
 
     /// The first line `cue` prints for this error, given the file name it was decoded under.
     /// For [`Location::Span`] errors the position follows on its own line, rendered by the host.
     pub fn cue_message(&self, filename: &str) -> String {
-        match self.location {
+        let m = match self.location {
             Location::Span => self.message.clone(),
             Location::FileName => format!("{filename}: {}", self.message),
             Location::FileLine(line) => format!("{filename}:{line}: {}", self.message),
+            Location::LineCol(line, col) if filename.is_empty() => {
+                format!("{line}:{col}: {}", self.message)
+            }
+            Location::LineCol(line, col) => format!("{filename}:{line}:{col}: {}", self.message),
+        };
+        match self.context {
+            Some(c) => format!("{c}: {m}"),
+            None => m,
         }
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(c) = self.context {
+            write!(f, "{c}: ")?;
+        }
         match self.location {
             Location::FileLine(line) => write!(f, "line {line}: {}", self.message),
+            Location::LineCol(line, col) => write!(f, "{line}:{col}: {}", self.message),
             _ => f.write_str(&self.message),
         }
     }
