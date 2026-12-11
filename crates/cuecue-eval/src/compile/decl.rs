@@ -235,6 +235,16 @@ impl Compiler<'_> {
             }
             AstDecl::Let { ident, expr, span } => {
                 let name = self.ast.name(ident.name).to_owned();
+                // Go's insertAlias.
+                if name == "_" {
+                    let pos = self.pos(ident.span);
+                    self.errors.push(super::CompileError {
+                        path: self.path.join("."),
+                        msg: "cannot use _ as alias or let clause".into(),
+                        pos,
+                    });
+                    return;
+                }
                 // The expression is compiled later; reserve the id now so references resolve.
                 let id = self.prog.add_let(ExprId(u32::MAX), &name);
                 let pos = self.pos(*span);
@@ -299,6 +309,11 @@ impl Compiler<'_> {
     fn field(&mut self, f: &Field) -> Option<Decl> {
         let pos = self.pos(f.span);
         let arc = arc_type(f.constraint);
+        if let AstLabel::Ident(id) = f.label
+            && self.ast.name(id.name) == "_"
+        {
+            return Some(Decl::Embed(self.err(pos, "cannot use _ as label")));
+        }
         match f.label {
             AstLabel::Ident(_) | AstLabel::String(_) => {
                 if let Some(label) = self.static_label(f.label) {
