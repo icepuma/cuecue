@@ -328,6 +328,22 @@ impl Runtime {
         x
     }
 
+    /// `v` unified with `w`, at the place of `v`: its parent and label, so errors carry
+    /// its path (Go's `Value.Unify`).
+    pub fn unify_at(&mut self, v: VertexId, w: VertexId) -> VertexId {
+        let (label, parent) = {
+            let x = self.eng.store.v(v);
+            (x.label, x.parent)
+        };
+        let x = self.eng.store.new_vertex(label, parent);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
+        for u in [v, w] {
+            let cs = self.eng.store.v(u).conjuncts.clone();
+            self.eng.store.vm(x).conjuncts.extend(cs);
+        }
+        x
+    }
+
     /// The declaration attributes (`{x, @name(...)}`) of the struct literals unified into
     /// `v`, with where each is written, without repeats of the same text (Go's
     /// `export.ExtractDeclAttrs` over `Vertex.Structs`).

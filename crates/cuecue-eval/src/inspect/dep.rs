@@ -328,8 +328,8 @@ impl Runtime {
 
     /// Go's `reportDependency`: a detached vertex (a value computed in place, not a field)
     /// is looked through; its own references are the dependencies.
-    fn report(&mut self, w: VertexId, s: &mut Visit<'_>) {
-        let w = self.eng.store.deref(w);
+    fn report(&mut self, arc: VertexId, s: &mut Visit<'_>) {
+        let w = self.eng.store.deref(arc);
         if w == s.node {
             return;
         }
@@ -348,8 +348,10 @@ impl Runtime {
             s.out.push(w);
             return;
         };
+        // The node is the field the reference resolves to, not the value it shares
+        // (Go's `Resolve` keeps the indirection of structure sharing in the arc).
         let d = Dependency {
-            node: w,
+            node: arc,
             is_root: s.top,
             import: s.import,
         };
@@ -364,7 +366,7 @@ impl Runtime {
             let cb = s.cb.take();
             (s.all, s.top, s.marked, s.node) = saved;
             if let Some(cb) = cb {
-                cb.recursed(self, w);
+                cb.recursed(self, arc);
                 s.cb = Some(cb);
             }
         } else {
@@ -383,6 +385,22 @@ impl Runtime {
         if !s.resolved.insert((env, e)) {
             return None;
         }
-        Some(self.eng.resolve(e, env))
+        Some(
+            self.eng
+                .resolve(e, env)
+                .map(|w| w.map(|w| self.field_of(w))),
+        )
+    }
+
+    /// The field whose value `w` is: lookups return the value a field shares, such as
+    /// the default of a disjunction kept below it, where Go's `Resolve` returns the field.
+    fn field_of(&self, w: VertexId) -> VertexId {
+        let mut a = w;
+        while let Some(p) = self.eng.store.v(a).parent
+            && self.eng.store.deref(p) == a
+        {
+            a = p;
+        }
+        a
     }
 }

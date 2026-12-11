@@ -162,6 +162,23 @@ impl Runtime {
         (doc, attrs, section)
     }
 
+    /// The doc comment of the first declaration of field `v` that has one (Go's
+    /// `Value.Doc()[0]`).
+    pub fn first_doc(&self, v: VertexId) -> Option<String> {
+        self.eng.store.v(v).conjuncts.iter().find_map(|c| {
+            let ConjExpr::Expr(e) = c.expr else {
+                return None;
+            };
+            self.eng
+                .prog
+                .meta
+                .get(&e)?
+                .doc
+                .as_ref()
+                .map(|d| d.to_string())
+        })
+    }
+
     /// The doc comments of the declarations of field `v`, joined.
     pub fn doc(&self, v: VertexId) -> Option<String> {
         self.meta(v).0

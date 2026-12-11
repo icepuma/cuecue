@@ -52,6 +52,8 @@ pub enum Data {
     List(Vec<Data>),
     /// Fields of a struct; they are filled in sorted by name, as Go sorts map keys.
     Struct(Vec<(String, Data)>),
+    /// A disjunction of values (`10 | "10"`).
+    Or(Vec<Data>),
 }
 
 /// The work of a task, run on a thread of its own: the values to fill in, if any.
@@ -169,7 +171,7 @@ impl Controller {
 
     fn run_loop(&mut self, ctx: &mut Context) {
         let (tx, rx) = mpsc::channel::<(usize, Result<Option<Data>, TaskError>)>();
-        self.mark_ready();
+        self.mark_ready(ctx);
         while self.errs.is_empty() {
             let mut waiting = false;
             let mut running = false;
@@ -242,12 +244,12 @@ impl Controller {
                     self.tasks[i].v = v;
                 }
             }
-            self.mark_ready();
+            self.mark_ready(ctx);
         }
     }
 
     /// Go's `markReady`: tasks whose dependencies are done become ready.
-    fn mark_ready(&mut self) {
+    fn mark_ready(&mut self, ctx: &mut Context) {
         for i in 0..self.tasks.len() {
             if self.tasks[i].state != State::Waiting {
                 continue;
@@ -260,6 +262,33 @@ impl Controller {
                 self.tasks[i].state = State::Ready;
             }
         }
+        if debug_tools_flow() {
+            let g = self.mermaid_graph(ctx);
+            eprint!("tools/flow task dependency graph:\n```mermaid\n{g}```\n");
+        }
+    }
+
+    /// Go's `mermaidGraph`: the tasks and their dependencies.
+    fn mermaid_graph(&self, ctx: &mut Context) -> String {
+        use std::fmt::Write as _;
+        let mut w = String::from("graph TD\n");
+        for (i, t) in self.tasks.iter().enumerate() {
+            let path = ctx
+                .path_string(t.v)
+                .replace('#', "#35;")
+                .replace('"', "#quot;");
+            let state = match t.state {
+                State::Waiting => "Waiting",
+                State::Ready => "Ready",
+                State::Running => "Running",
+                State::Terminated => "Terminated",
+            };
+            let _ = writeln!(w, "  t{i}(\"{path} [{state}]\")");
+            for d in &t.deps {
+                let _ = writeln!(w, "  t{i}-->t{d}");
+            }
+        }
+        w
     }
 
     /// The value at `labels` in the current configuration, if it exists.
@@ -374,6 +403,14 @@ fn data_text(d: &Data, out: &mut String) {
             }
             out.push(']');
         }
+        Data::Or(xs) => {
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(" | ");
+                }
+                data_text(x, out);
+            }
+        }
         Data::Struct(fs) => {
             let mut fs: Vec<&(String, Data)> = fs.iter().collect();
             fs.sort_by(|a, b| a.0.cmp(&b.0));
@@ -389,4 +426,15 @@ fn data_text(d: &Data, out: &mut String) {
             out.push('}');
         }
     }
+}
+
+/// Whether `CUE_DEBUG` sets `toolsflow` (Go's `cuedebug.Flags.ToolsFlow`).
+fn debug_tools_flow() -> bool {
+    std::env::var("CUE_DEBUG").is_ok_and(|s| {
+        s.split(',').any(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, "true"));
+            k.trim() == "toolsflow"
+                && matches!(v.trim(), "1" | "t" | "T" | "true" | "TRUE" | "True")
+        })
+    })
 }

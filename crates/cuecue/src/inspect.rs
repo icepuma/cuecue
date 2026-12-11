@@ -72,6 +72,11 @@ impl Context {
         self.rt.doc(v.0)
     }
 
+    /// The doc comment of the first declaration of field `v` that has one.
+    pub fn first_doc(&self, v: Value) -> Option<String> {
+        self.rt.first_doc(v.0)
+    }
+
     /// The body of field attribute `@name(...)` of `v`.
     pub fn attribute(&self, v: Value, name: &str) -> Option<String> {
         self.rt.attribute(v.0, name)

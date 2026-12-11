@@ -730,6 +730,11 @@ impl Context {
         Value(self.rt.unify(&ids))
     }
 
+    /// `v` unified with `w`, keeping the path of `v` (Go's `Value.Unify`).
+    pub fn unify_at(&mut self, v: Value, w: Value) -> Value {
+        Value(self.rt.unify_at(v.0, w.0))
+    }
+
     fn compile_errors(&self, errs: &[cuecue_eval::CompileError]) -> Error {
         Error {
             diagnostics: errs

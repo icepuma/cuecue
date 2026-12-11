@@ -21,6 +21,8 @@ struct Part {
     pos: Option<Pos>,
     inputs: Vec<Pos>,
     incomplete: bool,
+    /// An error already rendered (from [`TaskError::from_error`]).
+    rendered: Option<Diagnostic>,
 }
 
 /// The errors of a task (Go's `errors.Error`, a list). Render them with
@@ -51,6 +53,7 @@ impl TaskError {
                 pos: pos.map(|p| p.0),
                 inputs: Vec::new(),
                 incomplete: false,
+                rendered: None,
             }],
             cue: true,
         }
@@ -62,6 +65,25 @@ impl TaskError {
         let mut e = TaskError::at(ps.first().copied(), msg);
         e.parts[0].inputs = ps.iter().map(|p| p.0).collect();
         e
+    }
+
+    /// Errors rendered by [`Context`] (such as [`Context::validate`]'s), as CUE errors.
+    pub fn from_error(e: Error) -> TaskError {
+        TaskError {
+            parts: e
+                .diagnostics
+                .into_iter()
+                .map(|d| Part {
+                    path: Some(d.path.clone()),
+                    msg: d.msg.clone(),
+                    pos: None,
+                    inputs: Vec::new(),
+                    incomplete: d.incomplete,
+                    rendered: Some(d),
+                })
+                .collect(),
+            cue: true,
+        }
     }
 
     /// Whether this is a CUE error (Go's `errors.Error`).
@@ -79,6 +101,7 @@ impl TaskError {
             pos: pos.map(|p| p.0),
             inputs: Vec::new(),
             incomplete: false,
+            rendered: None,
         };
         self.wrapped_by(&parent)
     }
@@ -103,6 +126,7 @@ impl TaskError {
                         pos: parent.pos.or(c.pos),
                         inputs,
                         incomplete: c.incomplete,
+                        rendered: c.rendered,
                     }
                 })
                 .collect(),
@@ -138,6 +162,7 @@ impl TaskError {
             pos: None,
             inputs: Vec::new(),
             incomplete: false,
+            rendered: None,
         };
         self.wrapped_by(&parent)
     }
@@ -151,6 +176,9 @@ impl Context {
                 .parts
                 .iter()
                 .map(|p| {
+                    if let Some(d) = &p.rendered {
+                        return d.clone();
+                    }
                     let mut ps: Vec<Pos> = p.pos.into_iter().collect();
                     ps.extend(p.inputs.iter().filter(|&&x| Some(x) != p.pos));
                     Diagnostic {
@@ -190,6 +218,7 @@ impl Context {
             pos,
             inputs,
             incomplete: b.is_incomplete(),
+            rendered: None,
         });
         for c in &b.children {
             self.push_bottom_part(v, c, out);
@@ -243,6 +272,7 @@ impl Context {
                 pos,
                 inputs: Vec::new(),
                 incomplete,
+                rendered: None,
             }],
         };
         if !k.overlaps(want) {
@@ -330,6 +360,48 @@ impl Context {
             .filter(|f| f.label.as_index().is_some())
             .map(|f| Value(f.value))
             .collect()
+    }
+
+    /// The value of member `name` of builtin package `pkg` (`tool/exec`, `Run`).
+    pub fn builtin(&mut self, pkg: &str, name: &str) -> Option<Value> {
+        let id = self.rt.builtin_package(pkg)?;
+        let root = Value(self.rt.root(id));
+        self.lookup_field(root, name)
+    }
+
+    /// The files the conjuncts of `v` are declared in, as positions show them
+    /// (`./x_tool.cue`, `tool/exec`).
+    pub fn conjunct_files(&mut self, v: Value) -> Vec<String> {
+        let ps = self.rt.conjunct_positions(v.0);
+        self.position_files(&ps)
+    }
+
+    /// The file the value of `v` is written in (Go's `Value.Pos().Filename()`).
+    pub fn value_file(&mut self, v: Value) -> Option<String> {
+        let p = self
+            .rt
+            .value_positions(v.0)
+            .first()
+            .copied()
+            .or_else(|| self.rt.position(v.0))?;
+        self.position_files(&[p]).pop()
+    }
+
+    fn position_files(&self, ps: &[Pos]) -> Vec<String> {
+        ps.iter()
+            .flat_map(|p| self.positions(&[*p]))
+            .map(|s| {
+                let mut it = s.rsplitn(3, ':');
+                it.next();
+                it.next();
+                it.next().unwrap_or_default().to_owned()
+            })
+            .collect()
+    }
+
+    /// `v` as CUE prints it in messages (Go's `fmt.Sprint(v)` of a value).
+    pub fn format(&mut self, v: Value) -> String {
+        self.rt.format(v.0)
     }
 
     /// Go's `Value.Path().String()` of `v` (`a.b[0]`).
@@ -429,6 +501,7 @@ impl<'a> TaskContext<'a> {
             pos,
             inputs,
             incomplete: false,
+            rendered: None,
         };
         match wrap {
             Some(w) => w.wrapped_by(&parent),
