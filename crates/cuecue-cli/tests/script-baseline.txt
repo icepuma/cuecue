@@ -131,6 +131,7 @@ export_cue
 export_defaulterr
 export_err
 export_escape
+export_expr
 export_force
 export_issue2354
 export_issue2391
@@ -422,6 +423,7 @@ stdin_read_once
 symlink
 test_files
 toolonly
+trim
 trim_force
 trim_package
 trim_stdin
@@ -442,6 +444,7 @@ vet_issue1926
 vet_issue2273
 vet_issue2511
 vet_issue2704
+vet_issue2778
 vet_issue3706
 vet_issue3726
 vet_issue4200

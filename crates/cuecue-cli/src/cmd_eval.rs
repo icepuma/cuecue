@@ -194,15 +194,6 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     o.build.require_schema = unplaced;
     let mut l = input::load(&env, &a.args, &o)?;
     let orphans = unplaced && l.instances.iter().any(|i| !i.data.is_empty());
-    let concrete = if orphans { Some(true) } else { a.concrete };
-    let mut errs = Vec::new();
-    for (_, v) in l.values.clone() {
-        if let Err(e) = l.ctx.export_json(v) {
-            errs.push(e);
-        }
-    }
-    let mut msgs = Vec::new();
-    let mut incomplete = false;
     // Go's `printError` for each instance: its errors sorted and deduplicated.
     let cwd = crate::input::getwd().ok();
     let text = |mut e: cuecue::Error| {
@@ -211,26 +202,39 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
         }
         e.to_string()
     };
-    for e in errs {
-        if concrete == Some(true) {
+    let mut msgs = Vec::new();
+    let mut shown = false;
+    for (_, v) in l.values.clone() {
+        let res = match (orphans, a.concrete) {
+            (true, _) => l.ctx.validate(v, true),
+            (false, Some(c)) => l.ctx.validate(v, c),
+            // Without `-c`, an instance that is only incomplete is reported once for all.
+            (false, None) => {
+                let res = l.ctx.validate(v, true);
+                if res.is_ok() {
+                    res
+                } else {
+                    let res = l.ctx.validate(v, false);
+                    if res.is_ok() && !shown {
+                        shown = true;
+                        msgs.push(
+                            "some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances"
+                                .to_owned(),
+                        );
+                    }
+                    res
+                }
+            }
+        };
+        if let Err(e) = res {
             msgs.push(text(e));
-            continue;
-        }
-        let (inc, real): (Vec<_>, Vec<_>) = e.diagnostics.into_iter().partition(|d| d.incomplete);
-        incomplete |= !inc.is_empty();
-        if !real.is_empty() {
-            msgs.push(text(cuecue::Error { diagnostics: real }));
         }
     }
-    if !msgs.is_empty() {
-        return Err(Fail::new(msgs.join("\n")));
+    if msgs.is_empty() {
+        Ok(())
+    } else {
+        Err(Fail::new(msgs.join("\n")))
     }
-    if concrete.is_none() && incomplete {
-        return Err(Fail::new(
-            "some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances",
-        ));
-    }
-    Ok(())
 }
 
 /// The `--out` of `eval`/`def`, which write CUE: `cue` with its options (`cue+compact`).
@@ -353,15 +357,67 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         let inst = l.heads[i]
             .filter(|_| l.places[i].is_empty())
             .map(|k| &l.instances[k]);
-        let body = place_text(
-            l.ctx.print(v, &popts),
-            &l.places[i],
-            &l.place_idents[i],
-            "\t",
-        );
+        let text = if popts.schema {
+            // The output targets the selected language version, else the instance's (its
+            // module's).
+            let mut popts = popts.clone();
+            if popts.language_version.is_none()
+                && let Some(k) = l.heads[i]
+            {
+                popts
+                    .language_version
+                    .clone_from(&l.instances[k].language_version);
+            }
+            def_text(&mut l.ctx, v, &popts)?
+        } else {
+            l.ctx.print(v, &popts)
+        };
+        let body = place_text(text, &l.places[i], &l.place_idents[i], "\t");
         texts.push(l.ctx.file_text(inst, a.package.as_deref(), &body));
     }
     sink.write(&sink.cue(&texts))
+}
+
+/// The file `cue def` prints for `v`, finalized as Go's exporter does (`exporter.finalize`):
+/// the references linked to what they point at, then `astutil.Sanitize`d for the target
+/// language version.
+fn def_text(
+    ctx: &mut cuecue::Context,
+    v: cuecue::Value,
+    popts: &cuecue::PrintOptions,
+) -> Result<String> {
+    let out = ctx.print_linked(v, popts);
+    if popts.compact {
+        return Ok(out.source());
+    }
+    let Ok((tree, root, links)) = out.tree() else {
+        return Ok(out.source());
+    };
+    let mut refs = cuecue_tools::astutil::Refs::default();
+    for (ident, to) in links {
+        refs.set_node(ident, Some(to));
+    }
+    let version = popts.language_version.as_deref().unwrap_or("");
+    let experiments =
+        cuecue_syntax::version::FileExperiments::new(version, &[]).map_err(Fail::new)?;
+    let mut f = cuecue_tools::SourceFile {
+        tree,
+        root,
+        refs,
+        experiments,
+    };
+    if let Err(errs) = cuecue_tools::astutil::sanitize_files(&mut [&mut f]) {
+        let msgs: Vec<String> = (errs.into_iter())
+            .map(|e| format!("export: {}", e.msg))
+            .collect();
+        return Err(Fail::new(msgs.join("\n")));
+    }
+    let fo = cuecue_format::FormatOptions {
+        indent: popts.indent.clone(),
+        simplify: popts.simplify,
+        ..cuecue_format::FormatOptions::default()
+    };
+    Ok(cuecue_format::print(&mut f.tree, f.root, &fo))
 }
 
 /// `def --out jsonschema|openapi[+json|yaml|cue]` or `-o openapi[+…]:file`: the schema kind,

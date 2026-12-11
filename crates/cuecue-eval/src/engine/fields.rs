@@ -44,6 +44,7 @@ impl Engine {
     pub(crate) fn reset(&mut self, v: VertexId) {
         let x = self.store.vm(v);
         let conjuncts = std::mem::take(&mut x.conjuncts);
+        let arcs = std::mem::take(&mut x.arcs);
         let (label, parent, at, dj) = (x.label, x.parent, x.arc_type, x.is_disjunct);
         let choices = x.extra.as_ref().map_or_default(|e| e.choices.clone());
         let deferred = x.extra.as_ref().map_or_default(|e| e.deferred.clone());
@@ -65,6 +66,7 @@ impl Engine {
         if attempt {
             x.extra().attempt_only = true;
         }
+        self.retired.extend(arcs);
     }
 
     /// Marks `v` as a struct, written as literal `lit` if known.
@@ -111,19 +113,22 @@ impl Engine {
         if (!has_embed && !has_comp) || has_field {
             self.mark_struct(v, pos, Some(lit_expr), close.def.id);
         }
+        let env2 = self.new_env(Some(env), v);
         let ex = self.store.vm(v).extra();
         if let Some(r) = ex.structs.iter_mut().find(|r| r.sid == sid) {
             r.repeats += 1;
+            r.repeat_envs.push(env2);
         } else {
             ex.structs.push(crate::store::StructRec {
                 lit: lit_expr,
                 sid,
                 comp: ctx.comp,
                 repeats: 0,
+                env: env2,
+                repeat_envs: Vec::new(),
                 from_def: close.group != crate::store::GroupId::NONE,
             });
         }
-        let env2 = self.new_env(Some(env), v);
         let mut close = close;
         if closed_lit {
             let g = self.groups.fresh(false);

@@ -89,19 +89,18 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             .zip(labels)
             .filter_map(|(doc, ls)| Some((doc, ls?)))
             .unzip();
-        let json = matches!(
-            d.kind(),
-            cuecue_load::FileKind::Json | cuecue_load::FileKind::Jsonl
-        );
+        let layout = match d.kind() {
+            cuecue_load::FileKind::Json | cuecue_load::FileKind::Jsonl => cuetext::Layout::Json,
+            cuecue_load::FileKind::Toml => cuetext::Layout::Toml,
+            _ => cuetext::Layout::Source,
+        };
         let mut g = Gen {
-            src: Some(d.src()),
             hoist: EvalArgs::on(a.recursive).then(cuetext::Hoist::default),
-            reflow: json.then(Vec::new),
-            ..Gen::default()
+            ..Gen::new(Some(d.src()), layout)
         };
         let body = if EvalArgs::on(a.files) {
             docs.iter()
-                .map(|doc| cuetext::document(*doc, Some(d.src()), json))
+                .map(|doc| cuetext::document(*doc, Some(d.src()), layout))
                 .collect::<String>()
         } else if list {
             // One list per label path, in order of first appearance.
@@ -146,7 +145,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         } else if let ([doc], cuecue_load::FileKind::Ini(_)) = (docs.as_slice(), d.kind()) {
             cuetext::document_plain(*doc)
         } else if let [doc] = docs.as_slice() {
-            cuetext::document(*doc, Some(d.src()), json)
+            cuetext::document(*doc, Some(d.src()), layout)
         } else {
             return Err(Fail::new(format!(
                 "path, list, or files flag needed to handle multiple objects in file {}",

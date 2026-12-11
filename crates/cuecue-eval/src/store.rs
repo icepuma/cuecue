@@ -81,7 +81,7 @@ pub(crate) struct CloseCtx {
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct StructRec {
     /// The `Ir::Struct` expression.
     pub lit: ExprId,
@@ -90,6 +90,10 @@ pub(crate) struct StructRec {
     pub comp: u32,
     /// How many more times it was unified in.
     pub repeats: u32,
+    /// The environment of its declarations (the scope its `let`s are bound in), and those of
+    /// each repeat.
+    pub env: EnvId,
+    pub repeat_envs: Vec<EnvId>,
     /// Added through a definition (Go's `StructInfo.fromDef`).
     // ponytail: any closedness group counts, close() included; Go marks definitions only.
     pub from_def: bool,

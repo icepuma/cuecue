@@ -58,7 +58,7 @@ impl Runtime {
     /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
     /// compiled from now on. Versions before v0.18.0 use the old embedding rule: fields next to
     /// an embedded definition are allowed. Unparsable versions count as current.
-    /// The language version set by [`Runtime::set_language_version`] (`""`: the latest).
+    /// The language version set by [`Runtime::set_language_version`] (empty for the latest).
     pub fn language_version(&self) -> &str {
         &self.language_version
     }

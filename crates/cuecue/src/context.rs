@@ -821,8 +821,9 @@ impl Context {
     ) -> Result<Value, Error> {
         let fi = self.add_file(display.into(), expr, vec![(0, 0)]);
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
-        // It must be one expression: a file of a single embedded declaration, parsed at the
-        // language version the runtime compiles it at (Go's `parseExprFlags`).
+        // It must be one expression: a file of a single embedded declaration, at the language
+        // version of the instance loaded last (`--language-version`), as Go parses flag
+        // expressions.
         let mut popts = cuecue_syntax::ParseOptions::default();
         if !self.rt.language_version().is_empty() {
             popts = popts.with_version(self.rt.language_version());
