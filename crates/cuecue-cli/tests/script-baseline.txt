@@ -28,6 +28,7 @@ cmd_issue1405
 cmd_issue1595
 cmd_issue2060
 cmd_issue3108
+cmd_issue3187
 cmd_issue4194
 cmd_issue4195
 cmd_issue4275
@@ -44,6 +45,7 @@ cmd_ref
 cmd_referencepkg
 cmd_run
 cmd_run_list
+cmd_serve
 cmd_short
 cmd_tags
 cmd_tags_vars
@@ -421,6 +423,7 @@ unknown_args
 unknown_filetype_attrval
 vet
 vet_altdata
+vet_concrete
 vet_data
 vet_disjunction
 vet_embed

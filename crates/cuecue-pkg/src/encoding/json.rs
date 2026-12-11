@@ -33,7 +33,8 @@ fn marshal(c: &mut Call<'_>, v: &Val) -> Result<String, CallError> {
     Ok(out)
 }
 
-fn unmarshal(c: &mut Call<'_>, src: &str) -> R {
+/// Go's `json.Unmarshal`: the value of JSON `src`, at positions in a file named `name`.
+fn unmarshal(c: &mut Call<'_>, src: &str, name: &str) -> R {
     if !json::valid(src.as_bytes()) {
         return Err(CallError::new("json: invalid JSON"));
     }
@@ -41,7 +42,8 @@ fn unmarshal(c: &mut Call<'_>, src: &str) -> R {
     let root = d
         .root()
         .ok_or_else(|| CallError::new("json: invalid JSON"))?;
-    from_data(c, root)
+    let file = c.source_file(name, src);
+    from_data(c, root, file)
 }
 
 pub fn package() -> Package {
@@ -78,20 +80,22 @@ pub fn package() -> Package {
         .func("UnmarshalStream", &[BS], Kind::TOP, |c| {
             let src = text(c, 0)?;
             let d = json::decode_stream(&src, FileId(0)).map_err(enc_err)?;
+            // Go's decoder is given no file name.
+            let file = c.source_file("", &src);
             let docs = d
                 .documents()
-                .map(|n| from_data(c, n))
+                .map(|n| from_data(c, n, file))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(c.make_list(docs))
         })
         .func("Unmarshal", &[BS], Kind::TOP, |c| {
             let src = text(c, 0)?;
-            unmarshal(c, &src)
+            unmarshal(c, &src, "json")
         })
         .raw_validator("Validate", &[sb, Kind::TOP], |c| {
             let src = text(c, 0)?;
             let schema = c.arg(1);
-            let v = unmarshal(c, &src)?;
+            let v = unmarshal(c, &src, "json.Validate")?;
             let u = c.unify(vec![v, schema]);
             // Go's `Validate(Final)`: errors and missing required fields, not concreteness.
             c.check_final_partial(&u)?;

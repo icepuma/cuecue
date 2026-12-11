@@ -399,6 +399,7 @@ cmd/issue3228.5 yaml
 cmd/issue3228.6
 cmd/issue3228.6 yaml
 cmd/issue324.1
+cmd/issue324.1 msg
 cmd/issue3250.1
 cmd/issue3250.1 yaml
 cmd/issue3250.2

@@ -639,6 +639,16 @@ impl Runtime {
         self.eng.registry.package_source(idx as usize)
     }
 
+    /// The name and text of a source a builtin decoded values from (see
+    /// [`Call::source_file`](crate::builtin::Call::source_file)), for positions in it.
+    pub fn decoded_source(&self, file: u32) -> Option<(&str, &str)> {
+        let i = file.checked_sub(crate::engine::DECODED_FILES)?;
+        self.eng
+            .decoded
+            .get(i as usize)
+            .map(|(n, s)| (n.as_str(), &**s))
+    }
+
     /// The parent of field `v` (Go's `Vertex.Parent`).
     pub fn parent(&self, v: VertexId) -> Option<VertexId> {
         self.eng.store.v(v).parent

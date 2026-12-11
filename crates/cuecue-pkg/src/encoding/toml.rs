@@ -21,8 +21,9 @@ pub fn package() -> Package {
         .func("Unmarshal", &[Kind::BYTES], Kind::TOP, |c| {
             let src = text(c, 0)?;
             let d = toml::decode(&src, FileId(0)).map_err(|e| CallError::new(e.cue_message("")))?;
+            let file = c.source_file("", &src);
             match d.root() {
-                Some(n) => from_data(c, n),
+                Some(n) => from_data(c, n, file),
                 None => Ok(Val::null()),
             }
         })
