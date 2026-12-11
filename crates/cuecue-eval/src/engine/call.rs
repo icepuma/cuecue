@@ -49,6 +49,16 @@ impl Engine {
         self.call_func_as(f, vals, &arg_pos, false, src)
     }
 
+    /// The positions Go reports for an operand value named in a message
+    /// (`appendNodePositions`): a list's or struct's conjuncts, else [`Engine::arg_pos`].
+    pub(crate) fn value_positions(&mut self, e: ExprId, env: EnvId, v: &Value) -> Vec<Pos> {
+        if let Value::Vertex(w) = v {
+            let w = self.store.deref(*w);
+            return self.node_positions(w);
+        }
+        vec![self.arg_pos(e, env, v)]
+    }
+
     /// Go's `Pos` of an argument value: where a scalar came from (through a reference, the
     /// value it resolves to), none for a list or struct.
     fn arg_pos(&mut self, e: ExprId, env: EnvId, v: &Value) -> Pos {

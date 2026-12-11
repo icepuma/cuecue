@@ -653,6 +653,7 @@ cue/benchmarks/typocheck yaml
 cue/builtins/056_issue314
 cue/builtins/056_issue314 yaml
 cue/builtins/all
+cue/builtins/all msg
 cue/builtins/and
 cue/builtins/args
 cue/builtins/args yaml
@@ -721,6 +722,7 @@ cue/comprehensions/else
 cue/comprehensions/else_compile_errors
 cue/comprehensions/else_compile_errors msg
 cue/comprehensions/else_on_error
+cue/comprehensions/else_on_error msg
 cue/comprehensions/errors
 cue/comprehensions/fields
 cue/comprehensions/for
@@ -1013,6 +1015,7 @@ cue/disjunctions/issue4453 msg
 cue/disjunctions/nested
 cue/disjunctions/operands
 cue/disjunctions/propagate_err
+cue/disjunctions/propagate_err msg
 cue/disjunctions/resolve
 cue/disjunctions/specdeviation
 cue/eval/basictypes

@@ -85,7 +85,7 @@ impl Engine {
             }
             Ir::Binary { op, x, y } => {
                 let (op, x, y) = (*op, *x, *y);
-                self.binary(op, x, y, env)
+                self.binary(op, x, y, env, pos)
             }
             Ir::Call { func, args } => {
                 let (func, args) = (*func, args.clone());

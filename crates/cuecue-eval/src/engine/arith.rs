@@ -5,13 +5,21 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::Bottom;
-use crate::ir::{ArcType, BinOp, BoundOp, ExprId};
+use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
 use crate::label::Label;
 use crate::store::EnvId;
 use crate::value::Value;
 
 impl Engine {
-    pub(crate) fn binary(&mut self, op: BinOp, x: ExprId, y: ExprId, env: EnvId) -> Value {
+    /// Evaluates the binary expression `x op y` at `src`.
+    pub(crate) fn binary(
+        &mut self,
+        op: BinOp,
+        x: ExprId,
+        y: ExprId,
+        env: EnvId,
+        src: Pos,
+    ) -> Value {
         // `x == _|_` / `x != _|_`: whether `x` is an error (an existence test).
         if matches!(op, BinOp::Eq | BinOp::Ne) {
             let is_bot = |e: ExprId| matches!(self.prog.ir(e), crate::ir::Ir::Bottom(_));
@@ -47,10 +55,18 @@ impl Engine {
             }
         }
         let yv = self.eval_expr(y, env);
-        self.binop(op, &xv, &yv)
+        self.binop(op, &xv, &yv, (x, y, env, src))
     }
 
-    pub(crate) fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value) -> Value {
+    /// Applies `op` to the values of the operand expressions of `site` (operands, their
+    /// environment and the operation's position).
+    fn binop(
+        &mut self,
+        op: BinOp,
+        xv: &Value,
+        yv: &Value,
+        site: (ExprId, ExprId, EnvId, Pos),
+    ) -> Value {
         let a = self.concrete(xv);
         let b = self.concrete(yv);
         if let Value::Bottom(_) = a {
@@ -133,31 +149,21 @@ impl Engine {
             _ => None,
         };
         if let Some(v) = r {
-            v
-        } else {
-            let (sa, sb) = (self.fmt_value(&a), self.fmt_value(&b));
-            let (ka, kb) = (self.kind_of(&a), self.kind_of(&b));
-            let msg = if ka == kb
-                || matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
-                    && ka.overlaps(crate::kind::Kind::NUMBER)
-                    && kb.overlaps(crate::kind::Kind::NUMBER)
-            {
-                format!(
-                    "invalid operation {sa} {} {sb} (operator '{}' not defined on {})",
-                    op.token(),
-                    op.token(),
-                    ka.name()
-                )
-            } else {
-                format!(
-                    "invalid operation {sa} {} {sb} (mismatched types {} and {})",
-                    op.token(),
-                    ka.name(),
-                    kb.name()
-                )
-            };
-            Value::bottom(Bottom::eval(msg))
+            return v;
         }
+        // Go names the operands, so the error is at them too, after the operation.
+        let (x, y, env, src) = site;
+        let (sa, sb) = (self.fmt_value(&a), self.fmt_value(&b));
+        let (ka, kb) = (self.kind_of(&a), self.kind_of(&b));
+        let mut ps = self.value_positions(x, env, xv);
+        ps.extend(self.value_positions(y, env, yv));
+        let msg = format!(
+            "invalid operands {sa} and {sb} to '{}' (type {} and {})",
+            op.token(),
+            ka.name(),
+            kb.name()
+        );
+        Value::bottom(Bottom::eval(msg).at(src).primary().at_all(&ps))
     }
 
     fn incomplete_operand(&mut self, op: BinOp, v: &Value) -> Value {
