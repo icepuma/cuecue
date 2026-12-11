@@ -429,6 +429,7 @@ impl Engine {
                 open: false,
                 via: None,
                 cyclic: false,
+                optional: false,
             },
         });
         self.ensure_groups(t, g);
