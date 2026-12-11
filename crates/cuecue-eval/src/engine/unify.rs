@@ -208,7 +208,7 @@ impl Engine {
             self.check_closedness(v);
         }
         self.check_list_len(v);
-        if !ctx.disjunctions.is_empty() && self.store.v(v).err.is_none() {
+        if !ctx.disjunctions.is_empty() && self.store.v(v).err.is_none() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
         }
         let vx = self.store.vm(v);

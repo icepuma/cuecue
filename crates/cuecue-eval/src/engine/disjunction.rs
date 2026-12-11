@@ -88,16 +88,7 @@ impl Engine {
                         self.expand(dv);
                     }
                     self.leave_disjunct(v);
-                    let created = dv;
                     let dv = self.store.deref(dv);
-                    // A disjunct whose own disjunctions came down to one result carries their
-                    // choices on: like Go's cloned node, later steps keep them made.
-                    let choices = match self.store.v(dv).extra.as_ref() {
-                        Some(e) if dv != created && self.store.v(dv).is_disjunct => {
-                            e.choices.clone()
-                        }
-                        _ => choices,
-                    };
                     let err = if last {
                         self.hard_error(dv)
                     } else {
@@ -398,6 +389,34 @@ impl Engine {
             .iter()
             .zip(&y.checks)
             .all(|(a, b)| self.same_value(a, b))
+    }
+
+    /// Go's `initArcs`: false if a regular field at or below `v` failed already, in which
+    /// case the disjunctions of `v` are not processed (the field's error is the result).
+    /// A field not evaluated yet has failed if the literal values Go would have inserted
+    /// into it conflict.
+    pub(crate) fn init_arcs(&mut self, v: VertexId) -> bool {
+        for a in self.store.v(v).arcs.clone() {
+            let x = self.store.v(a);
+            let member = x.arc_type == ArcType::Member;
+            let failed = if x.status == Status::Unprocessed {
+                let r = self.inserted(a);
+                let s = r.scalars;
+                r.kind.is_bottom()
+                    || s.split_first()
+                        .is_some_and(|(p, rest)| rest.iter().any(|q| !self.same_value(p, q)))
+            } else {
+                x.err.as_ref().is_some_and(|e| !e.is_incomplete())
+            };
+            if failed {
+                if member {
+                    return false;
+                }
+            } else if !self.init_arcs(a) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether `x` is complete (Go's `finalized`): otherwise it is a partial disjunct, which

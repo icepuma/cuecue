@@ -32,6 +32,9 @@ pub struct ParseResult {
     pub ast: Ast,
     /// Syntax errors, in source order of detection. Empty iff the file is valid CUE.
     pub diagnostics: Vec<Diagnostic>,
+    /// Whether the parse was given up (Go's parser panics out: too many errors, or nesting
+    /// too deep), after which Go's `ParseFile` returns an empty file.
+    pub aborted: bool,
 }
 
 impl ParseResult {
@@ -102,6 +105,7 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
                 span: Span::default(),
                 message: "file too large (max 4 GiB)".into(),
             }],
+            aborted: false,
         };
     }
     let mut p = Parser::new(src, file, opts);
@@ -113,6 +117,7 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
     ParseResult {
         ast: p.ast,
         diagnostics: p.diags,
+        aborted: p.bail,
     }
 }
 

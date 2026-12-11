@@ -716,3 +716,16 @@ fn ambiguous_nested_disjuncts_collapse_like_go() {
         r#"{"e":[{"cmd":"x"}]}"#,
     );
 }
+
+#[test]
+fn a_failed_field_stops_the_disjunctions_like_go_init_arcs() {
+    // Go's initArcs: the field conflict is the error, not an empty disjunction of the
+    // element.
+    let e = export(
+        "#Value: {type: \"int\"} | {type: \"float\"} | {type: \"string\"}\n\
+         foo: [{type: \"float\"}] & [...#Value]\nfoo: [{type: \"string\"}] & [...#Value]",
+    )
+    .unwrap_err();
+    assert!(e.contains("conflicting values"), "{e}");
+    assert!(!e.contains("empty disjunction"), "{e}");
+}

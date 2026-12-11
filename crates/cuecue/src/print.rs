@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use cuecue_eval::{Clause, Constraint, Decl, Elem, Expr, Kind, Literal};
+use cuecue_eval::{Clause, Decl, Elem, Expr, Kind, Literal};
 
 use crate::context::{Context, Value};
 
@@ -470,56 +470,8 @@ impl Printer<'_> {
             self.literal(&l, depth);
             return;
         }
-        let k = self.ctx.incomplete_kind(v);
-        let cs = self.ctx.constraints(v);
-        if cs.is_empty() {
-            self.out.push_str(&kind(k));
-            return;
-        }
-        let implied = cs.iter().fold(Kind::BOTTOM, |acc, c| match c {
-            Constraint::Bound { op, value } => match (*op, value) {
-                ("=~" | "!~", _) | (_, Literal::String(_)) => acc | Kind::STRING,
-                ("!=" | "==", _) => acc,
-                _ => acc | Kind::NUMBER,
-            },
-            Constraint::Validator { .. } => acc,
-        });
-        if implied != Kind::BOTTOM && implied != k {
-            self.out.push_str(&kind(k));
-            self.out.push_str(" & ");
-        }
-        for (i, c) in cs.iter().enumerate() {
-            if i > 0 {
-                self.out.push_str(" & ");
-            }
-            match c {
-                Constraint::Bound { op, value } => {
-                    self.out.push_str(op);
-                    self.literal(value, depth);
-                }
-                Constraint::Validator { name, args } => {
-                    if let Some((path, _)) = name.rsplit_once('.') {
-                        let short = path.rsplit('/').next().unwrap_or(path);
-                        let spec = format!("{path:?}");
-                        if !self.imports.contains(&spec) {
-                            self.imports.push(spec);
-                        }
-                        let f = &name[path.len() + 1..];
-                        let _ = write!(self.out, "{short}.{f}");
-                    } else {
-                        self.out.push_str(name);
-                    }
-                    self.out.push('(');
-                    for (j, a) in args.iter().enumerate() {
-                        if j > 0 {
-                            self.out.push_str(", ");
-                        }
-                        self.literal(a, depth);
-                    }
-                    self.out.push(')');
-                }
-            }
-        }
+        let e = self.ctx.scalar_syntax(v);
+        self.expr(&e, depth, 0);
     }
 
     fn list(&mut self, elems: &[crate::Field], rest: Option<&str>, depth: usize, broken: bool) {
@@ -544,6 +496,12 @@ impl Printer<'_> {
             if self.is_struct(x) {
                 let fs = self.shown(x);
                 self.strukt(&fs, d, true);
+            } else if !self.opts.schema
+                && self.ctx.literal(x).is_some()
+                && let Some(t) = self.ctx.literal_text(e.value)
+            {
+                // Go's `extractBasic`: an element as written.
+                self.out.push_str(&t);
             } else {
                 self.value(x, d);
             }

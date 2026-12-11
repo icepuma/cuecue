@@ -19,6 +19,7 @@ pub enum TagVar {
 /// [`FileSystem`](crate::FileSystem) root.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
+#[allow(clippy::struct_excessive_bools)] // Go's `load.Config` flags
 pub struct LoadConfig {
     /// The working directory; arguments are relative to it. `""` is the filesystem root.
     pub dir: String,
@@ -43,6 +44,8 @@ pub struct LoadConfig {
     pub exclude: Vec<String>,
     /// The language version for files outside any module (a module's `language.version` wins).
     pub language_version: Option<String>,
+    /// Leave imports unresolved (Go's `Config.SkipImports`).
+    pub skip_imports: bool,
     /// The content of the file argument `-` (Go's `Config.Stdin`); positions name it `-`.
     /// Without it, `-` is read as a file named `-` in the loader's directory.
     pub stdin: Option<String>,

@@ -1,15 +1,14 @@
 //! `cue mod registry` (Go's `runModRegistry`): a scratch in-memory module registry.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::Duration;
 
 use cuecue_registry::server::{Memory, Server};
 
 use crate::{Fail, Result};
 
 /// Serves an empty registry with immutable tags on `addr` (default `localhost:0`), logging each
-/// tag pushed, until the process is stopped.
-// ponytail: no SIGINT/SIGTERM trap (no signal dependency, unsafe is forbidden), so an
-// interrupted registry dies by the signal where Go shuts down and exits 0.
+/// tag pushed, until SIGINT or SIGTERM; then shuts down, giving requests in progress 2s.
 pub(super) fn registry(addr: Option<&str>) -> Result<()> {
     let addr = addr.unwrap_or("localhost:0");
     let mut mem = Memory::default();
@@ -34,6 +33,15 @@ pub(super) fn registry(addr: Option<&str>) -> Result<()> {
         Fail::new(format!("listen tcp {addr}: {e}"))
     })?;
     println!("listening on {}", server.addr());
-    server.serve_forever();
+    let (tx, rx) = mpsc::channel();
+    ctrlc::set_handler(move || {
+        let _ = tx.send(());
+    })
+    .map_err(|e| Fail::new(e.to_string()))?;
+    let _ = rx.recv();
+    if !server.shutdown(Duration::from_secs(2)) {
+        println!("HTTP server Shutdown: context deadline exceeded");
+        return Err(Fail::new("context deadline exceeded"));
+    }
     Ok(())
 }
