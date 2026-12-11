@@ -1,0 +1,1046 @@
+[
+ {
+  "pkg": "strings",
+  "field": "a",
+  "src": "import \"strings\"\na: strings.Repeat(\"ab\", 3)\n",
+  "want": "{\n    \"a\": \"ababab\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "b",
+  "src": "import \"strings\"\nb: strings.SplitN(\"a,b,c\", \",\", 2)\n",
+  "want": "{\n    \"b\": [\n        \"a\",\n        \"b,c\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "c",
+  "src": "import \"strings\"\nc: strings.Fields(\"  a b  c \")\n",
+  "want": "{\n    \"c\": [\n        \"a\",\n        \"b\",\n        \"c\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "d",
+  "src": "import \"strings\"\nd: strings.ToTitle(\"hello world\")\n",
+  "want": "{\n    \"d\": \"Hello World\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "e",
+  "src": "import \"strings\"\ne: strings.ToCamel(\"Hello World\")\n",
+  "want": "{\n    \"e\": \"hello world\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "f",
+  "src": "import \"strings\"\nf: strings.Runes(\"héllo\")\n",
+  "want": "{\n    \"f\": [\n        104,\n        233,\n        108,\n        108,\n        111\n    ]\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "g",
+  "src": "import \"strings\"\ng: strings.SliceRunes(\"héllo\", 1, 3)\n",
+  "want": "{\n    \"g\": \"él\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "h",
+  "src": "import \"strings\"\nh: strings.ByteAt(\"abc\", 1)\n",
+  "want": "{\n    \"h\": 98\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "i",
+  "src": "import \"strings\"\ni: \"abcd\" & strings.MinRunes(3)\n",
+  "want": "{\n    \"i\": \"abcd\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "j",
+  "src": "import \"strings\"\nj: strings.Replace(\"aaaa\", \"a\", \"b\", 2)\n",
+  "want": "{\n    \"j\": \"bbaa\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "k",
+  "src": "import \"strings\"\nk: strings.Join([\"x\", \"y\"], \"-\")\n",
+  "want": "{\n    \"k\": \"x-y\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "l",
+  "src": "import \"strings\"\nl: strings.LastIndexAny(\"golang\", \"go\")\n",
+  "want": "{\n    \"l\": 5\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "m",
+  "src": "import \"strings\"\nm: strings.Trim(\"xxhixx\", \"x\")\n",
+  "want": "{\n    \"m\": \"hi\"\n}\n"
+ },
+ {
+  "pkg": "strings",
+  "field": "n",
+  "src": "import \"strings\"\nn: strings.Count(\"cheese\", \"\")\n",
+  "want": "{\n    \"n\": 7\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "a",
+  "src": "import \"list\"\na: list.Sort([3, 1, 2], list.Ascending)\n",
+  "want": "{\n    \"a\": [\n        1,\n        2,\n        3\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "b",
+  "src": "import \"list\"\nb: list.Sort([\"b\", \"c\", \"a\"], list.Descending)\n",
+  "want": "{\n    \"b\": [\n        \"c\",\n        \"b\",\n        \"a\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "c",
+  "src": "import \"list\"\nc: list.SortStable([{k: 2, v: \"a\"}, {k: 1, v: \"b\"}, {k: 2, v: \"c\"}], {x: _, y: _, less: x.k < y.k})\n",
+  "want": "{\n    \"c\": [\n        {\n            \"k\": 1,\n            \"v\": \"b\"\n        },\n        {\n            \"k\": 2,\n            \"v\": \"a\"\n        },\n        {\n            \"k\": 2,\n            \"v\": \"c\"\n        }\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "d",
+  "src": "import \"list\"\nd: list.IsSorted([1, 2, 2], list.Ascending)\n",
+  "want": "{\n    \"d\": true\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "e",
+  "src": "import \"list\"\ne: list.FlattenN([1, [2, [3, [4]]]], 1)\n",
+  "want": "{\n    \"e\": [\n        1,\n        2,\n        [\n            3,\n            [\n                4\n            ]\n        ]\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "f",
+  "src": "import \"list\"\nf: list.FlattenN([1, [2, [3, [4]]]], -1)\n",
+  "want": "{\n    \"f\": [\n        1,\n        2,\n        3,\n        4\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "g",
+  "src": "import \"list\"\ng: list.Range(0, 2, 0.5)\n",
+  "want": "{\n    \"g\": [\n        0,\n        0.5,\n        1.0,\n        1.5\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "h",
+  "src": "import \"list\"\nh: list.Range(5, 0, -2)\n",
+  "want": "{\n    \"h\": [\n        5,\n        3,\n        1\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "i",
+  "src": "import \"list\"\ni: list.Sum([1, 2.5, 3])\n",
+  "want": "{\n    \"i\": 6.5\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "j",
+  "src": "import \"list\"\nj: list.Avg([1, 2])\n",
+  "want": "{\n    \"j\": 1.5\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "k",
+  "src": "import \"list\"\nk: list.Max([1, 3.0, 2])\n",
+  "want": "{\n    \"k\": 3.0\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "l",
+  "src": "import \"list\"\nl: list.Min([4, -1, 2])\n",
+  "want": "{\n    \"l\": -1\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "m",
+  "src": "import \"list\"\nm: list.Product([2, 3, 0.5])\n",
+  "want": "{\n    \"m\": 3.0\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "n",
+  "src": "import \"list\"\nn: list.Contains([1, {a: 2}], {a: 2})\n",
+  "want": "{\n    \"n\": true\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "o",
+  "src": "import \"list\"\no: list.UniqueItems([1, 1.0])\n",
+  "want": "{\n    \"o\": false\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "p",
+  "src": "import \"list\"\np: list.Concat([[1], [], [2, 3]])\n",
+  "want": "{\n    \"p\": [\n        1,\n        2,\n        3\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "q",
+  "src": "import \"list\"\nq: list.Slice([1, 2, 3, 4], 1, 3)\n",
+  "want": "{\n    \"q\": [\n        2,\n        3\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "r",
+  "src": "import \"list\"\nr: list.Repeat([1, 2], 2)\n",
+  "want": "{\n    \"r\": [\n        1,\n        2,\n        1,\n        2\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "s",
+  "src": "import \"list\"\ns: list.Reverse([1, 2, 3])\n",
+  "want": "{\n    \"s\": [\n        3,\n        2,\n        1\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "t",
+  "src": "import \"list\"\nt: list.SortStrings([\"b\", \"a\", \"C\"])\n",
+  "want": "{\n    \"t\": [\n        \"C\",\n        \"a\",\n        \"b\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "u",
+  "src": "import \"list\"\nu: list.Take([1, 2], 5)\n",
+  "want": "{\n    \"u\": [\n        1,\n        2\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "v",
+  "src": "import \"list\"\nv: list.Drop([1, 2], 1)\n",
+  "want": "{\n    \"v\": [\n        2\n    ]\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "w",
+  "src": "import \"list\"\nw: list.MinItems([1, 2], 3)\n",
+  "want": "{\n    \"w\": false\n}\n"
+ },
+ {
+  "pkg": "list",
+  "field": "x",
+  "src": "import \"list\"\nx: list.Sum([])\n",
+  "want": "{\n    \"x\": 0\n}\n"
+ },
+ {
+  "pkg": "struct",
+  "field": "a",
+  "src": "import \"struct\"\na: struct.MinFields({a: 1, b: 2}, 2)\n",
+  "want": "{\n    \"a\": true\n}\n"
+ },
+ {
+  "pkg": "struct",
+  "field": "b",
+  "src": "import \"struct\"\nb: struct.MaxFields({a: 1, b: 2}, 1)\n",
+  "want": "{\n    \"b\": false\n}\n"
+ },
+ {
+  "pkg": "struct",
+  "field": "c",
+  "src": "import \"struct\"\nc: {a: 1} & struct.MaxFields(1)\n",
+  "want": "{\n    \"c\": {\n        \"a\": 1\n    }\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "a",
+  "src": "import \"math\"\na: math.Floor(-1.5)\n",
+  "want": "{\n    \"a\": -2\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "b",
+  "src": "import \"math\"\nb: math.Round(2.5)\n",
+  "want": "{\n    \"b\": 3\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "c",
+  "src": "import \"math\"\nc: math.RoundToEven(2.5)\n",
+  "want": "{\n    \"c\": 2\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "d",
+  "src": "import \"math\"\nd: math.Trunc(-2.7)\n",
+  "want": "{\n    \"d\": -2\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "e",
+  "src": "import \"math\"\ne: math.Pow(2, 10)\n",
+  "want": "{\n    \"e\": 1024\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "f",
+  "src": "import \"math\"\nf: math.Pow(2, 0.5)\n",
+  "want": "{\n    \"f\": 1.414213562373095048801688724209698\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "g",
+  "src": "import \"math\"\ng: math.Sqrt(2)\n",
+  "want": "{\n    \"g\": 1.4142135623730951\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "h",
+  "src": "import \"math\"\nh: math.Exp(1)\n",
+  "want": "{\n    \"h\": 2.718281828459045235360287471352662\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "i",
+  "src": "import \"math\"\ni: math.Log(10)\n",
+  "want": "{\n    \"i\": 2.302585092994045684017991454684364\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "j",
+  "src": "import \"math\"\nj: math.Abs(-3.25)\n",
+  "want": "{\n    \"j\": 3.25\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "k",
+  "src": "import \"math\"\nk: math.Sin(1)\n",
+  "want": "{\n    \"k\": 0.8414709848078965\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "l",
+  "src": "import \"math\"\nl: math.Atan2(1, 2)\n",
+  "want": "{\n    \"l\": 0.4636476090008061\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "m",
+  "src": "import \"math\"\nm: math.Pi\n",
+  "want": "{\n    \"m\": 3.14159265358979323846264338327950288419716939937510582097494459\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "n",
+  "src": "import \"math\"\nn: math.MultipleOf(10, 2.5)\n",
+  "want": "{\n    \"n\": true\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "o",
+  "src": "import \"math\"\no: math.Jacobi(3, 7)\n",
+  "want": "{\n    \"o\": -1\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "p",
+  "src": "import \"math\"\np: math.Pow10(3)\n",
+  "want": "{\n    \"p\": 1000\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "q",
+  "src": "import \"math\"\nq: math.Cbrt(27)\n",
+  "want": "{\n    \"q\": 3\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "r",
+  "src": "import \"math\"\nr: math.Ilogb(1024)\n",
+  "want": "{\n    \"r\": 10\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "s",
+  "src": "import \"math\"\ns: math.Gamma(5.5)\n",
+  "want": "{\n    \"s\": 52.34277778455352\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "t",
+  "src": "import \"math\"\nt: math.Log2(8)\n",
+  "want": "{\n    \"t\": 3\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "u",
+  "src": "import \"math\"\nu: math.Hypot(3, 4)\n",
+  "want": "{\n    \"u\": 5\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "v",
+  "src": "import \"math\"\nv: math.Mod(7, 3)\n",
+  "want": "{\n    \"v\": 1\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "w",
+  "src": "import \"math\"\nw: math.Copysign(3, -1)\n",
+  "want": "{\n    \"w\": -3\n}\n"
+ },
+ {
+  "pkg": "math",
+  "field": "x",
+  "src": "import \"math\"\nx: math.Erf(0.5)\n",
+  "want": "{\n    \"x\": 0.5204998778130465\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "a",
+  "src": "import \"math/bits\"\na: bits.Lsh(1, 70)\n",
+  "want": "{\n    \"a\": 1180591620717411303424\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "b",
+  "src": "import \"math/bits\"\nb: bits.Rsh(-5, 1)\n",
+  "want": "{\n    \"b\": -3\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "c",
+  "src": "import \"math/bits\"\nc: bits.At(5, 2)\n",
+  "want": "{\n    \"c\": 1\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "d",
+  "src": "import \"math/bits\"\nd: bits.Set(0, 3, 1)\n",
+  "want": "{\n    \"d\": 8\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "e",
+  "src": "import \"math/bits\"\ne: bits.And(12, 10)\n",
+  "want": "{\n    \"e\": 8\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "f",
+  "src": "import \"math/bits\"\nf: bits.Or(12, 10)\n",
+  "want": "{\n    \"f\": 14\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "g",
+  "src": "import \"math/bits\"\ng: bits.Xor(12, 10)\n",
+  "want": "{\n    \"g\": 6\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "h",
+  "src": "import \"math/bits\"\nh: bits.Clear(12, 10)\n",
+  "want": "{\n    \"h\": 4\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "i",
+  "src": "import \"math/bits\"\ni: bits.OnesCount(255)\n",
+  "want": "{\n    \"i\": 8\n}\n"
+ },
+ {
+  "pkg": "bits",
+  "field": "j",
+  "src": "import \"math/bits\"\nj: bits.Len(1024)\n",
+  "want": "{\n    \"j\": 11\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "a",
+  "src": "import \"encoding/json\"\na: json.Marshal({a: 1, b: [1.0, \"x\", null, true], c: \"<&>\"})\n",
+  "want": "{\n    \"a\": \"{\\\"a\\\":1,\\\"b\\\":[1.0,\\\"x\\\",null,true],\\\"c\\\":\\\"<&>\\\"}\"\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "b",
+  "src": "import \"encoding/json\"\nb: json.Unmarshal(\"{\\\"a\\\": [1, 2.50, {\\\"b\\\": null}]}\")\n",
+  "want": "{\n    \"b\": {\n        \"a\": [\n            1,\n            2.50,\n            {\n                \"b\": null\n            }\n        ]\n    }\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "c",
+  "src": "import \"encoding/json\"\nc: json.Valid(\"{\")\n",
+  "want": "{\n    \"c\": false\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "d",
+  "src": "import \"encoding/json\"\nd: json.Compact(\"[1, 2,  3 ]\")\n",
+  "want": "{\n    \"d\": \"[1,2,3]\"\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "e",
+  "src": "import \"encoding/json\"\ne: json.Indent(\"{\\\"a\\\":[1,2]}\", \"\", \"  \")\n",
+  "want": "{\n    \"e\": \"{\\n  \\\"a\\\": [\\n    1,\\n    2\\n  ]\\n}\"\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "f",
+  "src": "import \"encoding/json\"\nf: json.MarshalStream([1, {a: 2}])\n",
+  "want": "{\n    \"f\": \"1\\n{\\\"a\\\":2}\\n\"\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "g",
+  "src": "import \"encoding/json\"\ng: json.UnmarshalStream(\"1 {\\\"a\\\": 2}\")\n",
+  "want": "{\n    \"g\": [\n        1,\n        {\n            \"a\": 2\n        }\n    ]\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "h",
+  "src": "import \"encoding/json\"\nh: json.HTMLEscape(\"<a>\")\n",
+  "want": "{\n    \"h\": \"\\\\u003ca\\\\u003e\"\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "i",
+  "src": "import \"encoding/json\"\ni: json.Validate(\"{\\\"a\\\": 1}\", {a: int})\n",
+  "want": "{\n    \"i\": true\n}\n"
+ },
+ {
+  "pkg": "json",
+  "field": "j",
+  "src": "import \"encoding/json\"\nj: json.Unmarshal(\"{\\\"a\\\": 1, \\\"a\\\": 1}\")\n",
+  "want": "{\n    \"j\": {\n        \"a\": 1\n    }\n}\n"
+ },
+ {
+  "pkg": "yaml",
+  "field": "a",
+  "src": "import \"encoding/yaml\"\na: yaml.Unmarshal(\"a: 1\\nb: [x, 2.5]\\n\")\n",
+  "want": "{\n    \"a\": {\n        \"a\": 1,\n        \"b\": [\n            \"x\",\n            2.5\n        ]\n    }\n}\n"
+ },
+ {
+  "pkg": "yaml",
+  "field": "b",
+  "src": "import \"encoding/yaml\"\nb: yaml.UnmarshalStream(\"1\\n---\\na: b\\n\")\n",
+  "want": "{\n    \"b\": [\n        1,\n        {\n            \"a\": \"b\"\n        }\n    ]\n}\n"
+ },
+ {
+  "pkg": "yaml",
+  "field": "c",
+  "src": "import \"encoding/yaml\"\nc: yaml.Validate(\"a: 1\", {a: int})\n",
+  "want": "{\n    \"c\": true\n}\n"
+ },
+ {
+  "pkg": "yaml",
+  "field": "d",
+  "src": "import \"encoding/yaml\"\nd: yaml.ValidatePartial(\"a: 1\", {a: int, b: string})\n",
+  "want": "{\n    \"d\": true\n}\n"
+ },
+ {
+  "pkg": "base64",
+  "field": "a",
+  "src": "import \"encoding/base64\"\na: base64.Encode(null, \"hello\")\n",
+  "want": "{\n    \"a\": \"aGVsbG8=\"\n}\n"
+ },
+ {
+  "pkg": "base64",
+  "field": "b",
+  "src": "import \"encoding/base64\"\nb: base64.Decode(null, \"aGVsbG8=\")\n",
+  "want": "{\n    \"b\": \"aGVsbG8=\"\n}\n"
+ },
+ {
+  "pkg": "base64",
+  "field": "c",
+  "src": "import \"encoding/base64\"\nc: base64.EncodedLen(null, 5)\n",
+  "want": "{\n    \"c\": 8\n}\n"
+ },
+ {
+  "pkg": "base64",
+  "field": "d",
+  "src": "import \"encoding/base64\"\nd: base64.DecodedLen(null, 8)\n",
+  "want": "{\n    \"d\": 6\n}\n"
+ },
+ {
+  "pkg": "hex",
+  "field": "a",
+  "src": "import \"encoding/hex\"\na: hex.Encode(\"hi\")\n",
+  "want": "{\n    \"a\": \"6869\"\n}\n"
+ },
+ {
+  "pkg": "hex",
+  "field": "b",
+  "src": "import \"encoding/hex\"\nb: hex.Decode(\"6869\")\n",
+  "want": "{\n    \"b\": \"aGk=\"\n}\n"
+ },
+ {
+  "pkg": "hex",
+  "field": "c",
+  "src": "import \"encoding/hex\"\nc: hex.Dump(\"hello world, abc\")\n",
+  "want": "{\n    \"c\": \"00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 2c 20 61 62 63  |hello world, abc|\\n\"\n}\n"
+ },
+ {
+  "pkg": "csv",
+  "field": "a",
+  "src": "import \"encoding/csv\"\na: csv.Encode([[\"a\", 1, true], [\"b,c\", 2.5, null]])\n",
+  "want": "{\n    \"a\": \"a,1,true\\n\\\"b,c\\\",2.5,null\\n\"\n}\n"
+ },
+ {
+  "pkg": "csv",
+  "field": "b",
+  "src": "import \"encoding/csv\"\nb: csv.Decode(\"x,y\\n1,\\\"a,b\\\"\\n\")\n",
+  "want": "{\n    \"b\": [\n        [\n            \"x\",\n            \"y\"\n        ],\n        [\n            \"1\",\n            \"a,b\"\n        ]\n    ]\n}\n"
+ },
+ {
+  "pkg": "crypto",
+  "field": "a",
+  "src": "import (\"crypto/md5\", \"crypto/sha256\", \"crypto/hmac\", \"encoding/hex\")\n_u: [md5.Size, sha256.Size, hmac.MD5, hex.Encode]\na: hex.Encode(md5.Sum(\"abc\"))\n",
+  "want": "{\n    \"a\": \"900150983cd24fb0d6963f7d28e17f72\"\n}\n"
+ },
+ {
+  "pkg": "crypto",
+  "field": "b",
+  "src": "import (\"crypto/md5\", \"crypto/sha256\", \"crypto/hmac\", \"encoding/hex\")\n_u: [md5.Size, sha256.Size, hmac.MD5, hex.Encode]\nb: hex.Encode(sha256.Sum256(\"abc\"))\n",
+  "want": "{\n    \"b\": \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n}\n"
+ },
+ {
+  "pkg": "crypto",
+  "field": "c",
+  "src": "import (\"crypto/md5\", \"crypto/sha256\", \"crypto/hmac\", \"encoding/hex\")\n_u: [md5.Size, sha256.Size, hmac.MD5, hex.Encode]\nc: hex.Encode(hmac.Sign(\"SHA256\", \"key\", \"data\"))\n",
+  "want": "{\n    \"c\": \"5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0\"\n}\n"
+ },
+ {
+  "pkg": "crypto",
+  "field": "d",
+  "src": "import (\"crypto/md5\", \"crypto/sha256\", \"crypto/hmac\", \"encoding/hex\")\n_u: [md5.Size, sha256.Size, hmac.MD5, hex.Encode]\nd: sha256.Size\n",
+  "want": "{\n    \"d\": 32\n}\n"
+ },
+ {
+  "pkg": "html",
+  "field": "a",
+  "src": "import \"html\"\na: html.Escape(\"<a href=\\\"x\\\">&</a>\")\n",
+  "want": "{\n    \"a\": \"&lt;a href=&#34;x&#34;&gt;&amp;&lt;/a&gt;\"\n}\n"
+ },
+ {
+  "pkg": "html",
+  "field": "b",
+  "src": "import \"html\"\nb: html.Unescape(\"&lt;&amp;&#39;&eacute;\")\n",
+  "want": "{\n    \"b\": \"<&'é\"\n}\n"
+ },
+ {
+  "pkg": "path",
+  "field": "a",
+  "src": "import \"path\"\na: path.Join([\"a\", \"b/../c\"], path.Unix)\n",
+  "want": "{\n    \"a\": \"a/c\"\n}\n"
+ },
+ {
+  "pkg": "path",
+  "field": "b",
+  "src": "import \"path\"\nb: path.Base(\"C:\\\\x\\\\y.txt\", path.Windows)\n",
+  "want": "{\n    \"b\": \"y.txt\"\n}\n"
+ },
+ {
+  "pkg": "path",
+  "field": "c",
+  "src": "import \"path\"\nc: path.Ext(\"a/b.tar.gz\", \"unix\")\n",
+  "want": "{\n    \"c\": \".gz\"\n}\n"
+ },
+ {
+  "pkg": "path",
+  "field": "d",
+  "src": "import \"path\"\nd: path.Split(\"a/b/c\", \"unix\")\n",
+  "want": "{\n    \"d\": [\n        \"a/b/\",\n        \"c\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "path",
+  "field": "e",
+  "src": "import \"path\"\ne: path.Rel(\"/a/b\", \"/a/c/d\", \"unix\")\n",
+  "want": "{\n    \"e\": \"../c/d\"\n}\n"
+ },
+ {
+  "pkg": "path",
+  "field": "f",
+  "src": "import \"path\"\nf: path.Match(\"*.go\", \"x.go\", \"unix\")\n",
+  "want": "{\n    \"f\": true\n}\n"
+ },
+ {
+  "pkg": "path",
+  "field": "g",
+  "src": "import \"path\"\ng: path.VolumeName(\"C:\\\\foo\", \"windows\")\n",
+  "want": "{\n    \"g\": \"C:\"\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "a",
+  "src": "import \"regexp\"\na: regexp.Find(\"a+\", \"baaac\")\n",
+  "want": "{\n    \"a\": \"aaa\"\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "b",
+  "src": "import \"regexp\"\nb: regexp.FindAll(\"[0-9]+\", \"a1b22c333\", -1)\n",
+  "want": "{\n    \"b\": [\n        \"1\",\n        \"22\",\n        \"333\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "c",
+  "src": "import \"regexp\"\nc: regexp.FindSubmatch(\"(a)(x)?\", \"ab\")\n",
+  "want": "{\n    \"c\": [\n        \"a\",\n        \"a\",\n        \"\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "d",
+  "src": "import \"regexp\"\nd: regexp.FindNamedSubmatch(\"(?P<k>\\\\w+)=(?P<v>\\\\w+)\", \"x=y\")\n",
+  "want": "{\n    \"d\": {\n        \"k\": \"x\",\n        \"v\": \"y\"\n    }\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "e",
+  "src": "import \"regexp\"\ne: regexp.ReplaceAll(\"a(b)\", \"abab\", \"[$1]\")\n",
+  "want": "{\n    \"e\": \"[b][b]\"\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "f",
+  "src": "import \"regexp\"\nf: regexp.ReplaceAllLiteral(\"a(b)\", \"abab\", \"[$1]\")\n",
+  "want": "{\n    \"f\": \"[$1][$1]\"\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "g",
+  "src": "import \"regexp\"\ng: regexp.QuoteMeta(\"a.b*c\")\n",
+  "want": "{\n    \"g\": \"a\\\\.b\\\\*c\"\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "h",
+  "src": "import \"regexp\"\nh: regexp.Match(\"^a\", \"abc\")\n",
+  "want": "{\n    \"h\": true\n}\n"
+ },
+ {
+  "pkg": "regexp",
+  "field": "i",
+  "src": "import \"regexp\"\ni: regexp.FindAllNamedSubmatch(\"(?P<d>\\\\d)\", \"a1b2\", 1)\n",
+  "want": "{\n    \"i\": [\n        {\n            \"d\": \"1\"\n        }\n    ]\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "a",
+  "src": "import \"strconv\"\na: strconv.Quote(\"hi\\n\\\"x\\\"\")\n",
+  "want": "{\n    \"a\": \"\\\"hi\\\\n\\\\\\\"x\\\\\\\"\\\"\"\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "b",
+  "src": "import \"strconv\"\nb: strconv.Unquote(\"\\\"a\\\\tb\\\"\")\n",
+  "want": "{\n    \"b\": \"a\\tb\"\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "c",
+  "src": "import \"strconv\"\nc: strconv.ParseInt(\"-ff\", 16, 64)\n",
+  "want": "{\n    \"c\": -255\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "d",
+  "src": "import \"strconv\"\nd: strconv.FormatInt(255, 2)\n",
+  "want": "{\n    \"d\": \"11111111\"\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "e",
+  "src": "import \"strconv\"\ne: strconv.ParseFloat(\"1e3\", 64)\n",
+  "want": "{\n    \"e\": 1E+3\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "f",
+  "src": "import \"strconv\"\nf: strconv.FormatFloat(3.14159, \"f\", 2, 64)\n",
+  "want": "{\n    \"f\": \"3.14\"\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "g",
+  "src": "import \"strconv\"\ng: strconv.ParseNumber(\"1.50\")\n",
+  "want": "{\n    \"g\": 1.50\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "h",
+  "src": "import \"strconv\"\nh: strconv.Atoi(\"123456789012345678901234567890\")\n",
+  "want": "{\n    \"h\": 123456789012345678901234567890\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "i",
+  "src": "import \"strconv\"\ni: strconv.QuoteRune(9731)\n",
+  "want": "{\n    \"i\": \"'☃'\"\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "j",
+  "src": "import \"strconv\"\nj: strconv.ParseBool(\"TRUE\")\n",
+  "want": "{\n    \"j\": true\n}\n"
+ },
+ {
+  "pkg": "strconv",
+  "field": "k",
+  "src": "import \"strconv\"\nk: strconv.FormatFloat(1e21, 103, -1, 64)\n",
+  "want": "{\n    \"k\": \"1e+21\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "a",
+  "src": "import \"net\"\na: net.SplitHostPort(\"[::1]:80\")\n",
+  "want": "{\n    \"a\": [\n        \"::1\",\n        \"80\"\n    ]\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "b",
+  "src": "import \"net\"\nb: net.JoinHostPort([127, 0, 0, 1], 8080)\n",
+  "want": "{\n    \"b\": \"127.0.0.1:8080\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "c",
+  "src": "import \"net\"\nc: net.ParseIP(\"::ffff:1.2.3.4\")\n",
+  "want": "{\n    \"c\": [\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        255,\n        255,\n        1,\n        2,\n        3,\n        4\n    ]\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "d",
+  "src": "import \"net\"\nd: net.ToIP4(\"1.2.3.4\")\n",
+  "want": "{\n    \"d\": [\n        1,\n        2,\n        3,\n        4\n    ]\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "e",
+  "src": "import \"net\"\ne: net.IPString([10, 0, 0, 1])\n",
+  "want": "{\n    \"e\": \"10.0.0.1\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "f",
+  "src": "import \"net\"\nf: net.AddIP(\"10.0.0.255/8\", 1)\n",
+  "want": "{\n    \"f\": \"10.0.1.0/8\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "g",
+  "src": "import \"net\"\ng: net.AddIPCIDR(\"10.0.0.0/24\", 2)\n",
+  "want": "{\n    \"g\": \"10.0.2.0/24\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "h",
+  "src": "import \"net\"\nh: net.ParseCIDR(\"192.168.1.10/20\")\n",
+  "want": "{\n    \"h\": {\n        \"prefix_mask\": \"255.255.240.0\",\n        \"prefix_len\": 20,\n        \"prefix_addr\": \"192.168.0.0\",\n        \"broadcast_addr\": \"192.168.15.255\"\n    }\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "i",
+  "src": "import \"net\"\ni: net.InCIDR(\"10.1.2.3\", \"10.0.0.0/8\")\n",
+  "want": "{\n    \"i\": true\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "j",
+  "src": "import \"net\"\nj: net.CompareIP(\"10.0.0.1\", \"10.0.0.2\")\n",
+  "want": "{\n    \"j\": -1\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "k",
+  "src": "import \"net\"\nk: net.PathEscape(\"a b/c\")\n",
+  "want": "{\n    \"k\": \"a%20b%2Fc\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "l",
+  "src": "import \"net\"\nl: net.QueryEscape(\"a b&c\")\n",
+  "want": "{\n    \"l\": \"a+b%26c\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "m",
+  "src": "import \"net\"\nm: \"1.2.3.4\" & net.IPv4\n",
+  "want": "{\n    \"m\": \"1.2.3.4\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "n",
+  "src": "import \"net\"\nn: \"example.com\" & net.FQDN\n",
+  "want": "{\n    \"n\": \"example.com\"\n}\n"
+ },
+ {
+  "pkg": "net",
+  "field": "o",
+  "src": "import \"net\"\no: net.ToIP16(\"1.2.3.4\")\n",
+  "want": "{\n    \"o\": [\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        0,\n        255,\n        255,\n        1,\n        2,\n        3,\n        4\n    ]\n}\n"
+ },
+ {
+  "pkg": "uuid",
+  "field": "a",
+  "src": "import \"uuid\"\na: uuid.SHA1(uuid.ns.DNS, \"example.com\")\n",
+  "want": "{\n    \"a\": \"cfbff0d1-9375-5685-968c-48ce8b15ae17\"\n}\n"
+ },
+ {
+  "pkg": "uuid",
+  "field": "b",
+  "src": "import \"uuid\"\nb: uuid.MD5(uuid.ns.URL, \"x\")\n",
+  "want": "{\n    \"b\": \"60a7f89c-e446-309c-8b4f-460bfdfd0dee\"\n}\n"
+ },
+ {
+  "pkg": "uuid",
+  "field": "c",
+  "src": "import \"uuid\"\nc: uuid.Parse(\"{6BA7B810-9DAD-11D1-80B4-00C04FD430C8}\")\n",
+  "want": "{\n    \"c\": \"6ba7b810-9dad-11d1-80b4-00c04fd430c8\"\n}\n"
+ },
+ {
+  "pkg": "uuid",
+  "field": "d",
+  "src": "import \"uuid\"\nd: uuid.ToInt(\"6ba7b810-9dad-11d1-80b4-00c04fd430c8\")\n",
+  "want": "{\n    \"d\": 143098242404177361603877621312831893704\n}\n"
+ },
+ {
+  "pkg": "uuid",
+  "field": "e",
+  "src": "import \"uuid\"\ne: uuid.FromInt(1)\n",
+  "want": "{\n    \"e\": \"00000000-0000-0000-0000-000000000001\"\n}\n"
+ },
+ {
+  "pkg": "uuid",
+  "field": "f",
+  "src": "import \"uuid\"\nf: uuid.Version(\"6ba7b810-9dad-11d1-80b4-00c04fd430c8\")\n",
+  "want": "{\n    \"f\": 1\n}\n"
+ },
+ {
+  "pkg": "uuid",
+  "field": "g",
+  "src": "import \"uuid\"\ng: uuid.URN(\"6ba7b810-9dad-11d1-80b4-00c04fd430c8\")\n",
+  "want": "{\n    \"g\": \"urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8\"\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "a",
+  "src": "import \"time\"\na: time.Parse(time.RFC3339, \"2024-02-29T12:30:00+02:00\")\n",
+  "want": "{\n    \"a\": \"2024-02-29T10:30:00Z\"\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "b",
+  "src": "import \"time\"\nb: time.Unix(1700000000, 5)\n",
+  "want": "{\n    \"b\": \"2023-11-14T22:13:20.000000005Z\"\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "c",
+  "src": "import \"time\"\nc: time.FormatString(time.Kitchen, \"2024-02-29T15:04:05Z\")\n",
+  "want": "{\n    \"c\": \"3:04PM\"\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "d",
+  "src": "import \"time\"\nd: time.ParseDuration(\"1h2m3.5s\")\n",
+  "want": "{\n    \"d\": 3723500000000\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "e",
+  "src": "import \"time\"\ne: time.FormatDuration(3723500000000)\n",
+  "want": "{\n    \"e\": \"1h2m3.5s\"\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "f",
+  "src": "import \"time\"\nf: time.Split(\"2024-02-29T12:30:00.123Z\")\n",
+  "want": "{\n    \"f\": {\n        \"year\": 2024,\n        \"month\": 2,\n        \"day\": 29,\n        \"hour\": 12,\n        \"minute\": 30,\n        \"second\": 0,\n        \"nanosecond\": 123000000\n    }\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "g",
+  "src": "import \"time\"\ng: time.ToUnixNano(\"2024-02-29T12:30:00.123Z\")\n",
+  "want": "{\n    \"g\": 1709209800123000000\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "h",
+  "src": "import \"time\"\nh: \"2024-01-01T00:00:00Z\" & time.Time\n",
+  "want": "{\n    \"h\": \"2024-01-01T00:00:00Z\"\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "i",
+  "src": "import \"time\"\ni: \"1h\" & time.Duration\n",
+  "want": "{\n    \"i\": \"1h\"\n}\n"
+ },
+ {
+  "pkg": "time",
+  "field": "j",
+  "src": "import \"time\"\nj: time.Hour\n",
+  "want": "{\n    \"j\": 3600000000000\n}\n"
+ },
+ {
+  "pkg": "tabwriter",
+  "field": "a",
+  "src": "import \"text/tabwriter\"\na: tabwriter.Write([\"a\\tbb\\tc\", \"aaa\\tb\\tc\"])\n",
+  "want": "{\n    \"a\": \"a   bb c\\naaa b  c\\n\"\n}\n"
+ },
+ {
+  "pkg": "tabwriter",
+  "field": "b",
+  "src": "import \"text/tabwriter\"\nb: tabwriter.Write(\"x\\ty\\n\")\n",
+  "want": "{\n    \"b\": \"x y\\n\"\n}\n"
+ },
+ {
+  "pkg": "template",
+  "field": "a",
+  "src": "import \"text/template\"\na: template.Execute(\"{{.name}} has {{len .items}} items{{range .items}} {{.}}{{end}}\", {name: \"x\", items: [1, 2.5, \"z\"]})\n",
+  "want": "{\n    \"a\": \"x has 3 items 1 2.5 z\"\n}\n"
+ },
+ {
+  "pkg": "template",
+  "field": "b",
+  "src": "import \"text/template\"\nb: template.HTMLEscape(\"<a>\")\n",
+  "want": "{\n    \"b\": \"&lt;a&gt;\"\n}\n"
+ },
+ {
+  "pkg": "template",
+  "field": "c",
+  "src": "import \"text/template\"\nc: template.JSEscape(\"'x'\")\n",
+  "want": "{\n    \"c\": \"\\\\'x\\\\'\"\n}\n"
+ },
+ {
+  "pkg": "template",
+  "field": "d",
+  "src": "import \"text/template\"\nd: template.Execute(\"{{printf \\\"%05.1f\\\" .}}\", 3.14159)\n",
+  "want": "{\n    \"d\": \"003.1\"\n}\n"
+ },
+ {
+  "pkg": "tool",
+  "field": "c",
+  "src": "import (\"tool/exec\", \"tool/file\", \"tool/cli\", \"tool/http\", \"tool/os\")\n_u: [exec.Run, file.Read, cli.Print, http.Get, os.Getenv]\nc: cli.Print & {text: \"hi\"}\n",
+  "want": "{\n    \"c\": {\n        \"$id\": \"tool/cli.Print\",\n        \"text\": \"hi\"\n    }\n}\n"
+ },
+ {
+  "pkg": "tool",
+  "field": "e",
+  "src": "import (\"tool/exec\", \"tool/file\", \"tool/cli\", \"tool/http\", \"tool/os\")\n_u: [exec.Run, file.Read, cli.Print, http.Get, os.Getenv]\ne: os.Getenv & {HOME: \"x\"}\n",
+  "want": "{\n    \"e\": {\n        \"$id\": \"tool/os.Getenv\",\n        \"HOME\": \"x\"\n    }\n}\n"
+ },
+ {
+  "pkg": "yamlenc",
+  "field": "a",
+  "src": "import \"encoding/yaml\"\na: yaml.Marshal({a: 1, b: [\"x\", \"true\", 2.50], c: {d: null}, e: \"multi\\nline\"})\n",
+  "want": "{\n    \"a\": \"a: 1\\nb:\\n  - x\\n  - \\\"true\\\"\\n  - 2.50\\nc:\\n  d: null\\ne: |-\\n  multi\\n  line\\n\"\n}\n"
+ },
+ {
+  "pkg": "yamlenc",
+  "field": "b",
+  "src": "import \"encoding/yaml\"\nb: yaml.MarshalStream([1, {a: \"b\"}])\n",
+  "want": "{\n    \"b\": \"1\\n---\\na: b\\n\"\n}\n"
+ },
+ {
+  "pkg": "yamlenc",
+  "field": "c",
+  "src": "import \"encoding/yaml\"\nc: yaml.Marshal([])\n",
+  "want": "{\n    \"c\": \"[]\\n\"\n}\n"
+ }
+]
