@@ -605,45 +605,16 @@ impl Runtime {
         Some(Reference { package, path })
     }
 
-    /// Evaluates `v` fully, definitions and hidden fields included, and returns its errors.
-    /// With `concrete`, regular fields must also be concrete (as for export).
+    /// The errors of `v`, definitions and hidden fields included (Go's `Value.Validate` with
+    /// `Concrete(concrete)`, which is also final): with `concrete`, every value outside
+    /// definitions must be concrete and every required field present.
     pub fn validate(&mut self, v: VertexId, concrete: bool) -> Vec<ExportError> {
-        let mut out = Vec::new();
-        let path = self.eng.path_of(v);
-        self.validate_into(v, path, &mut out);
-        if concrete && let Err(errs) = self.eng.export_json(v) {
-            for e in errs {
-                if !out
-                    .iter()
-                    .any(|o| o.path == e.path && o.err.msg == e.err.msg)
-                {
-                    out.push(e);
-                }
-            }
-        }
-        out
-    }
-
-    fn validate_into(&mut self, v: VertexId, path: Vec<Label>, out: &mut Vec<ExportError>) {
-        self.eng.finalize(v);
-        let w = self.eng.store.deref(v);
-        let x = self.eng.store.v(w);
-        if let Some(e) = x.err.clone() {
-            if !e.is_incomplete() {
-                out.push(ExportError { path, err: e });
-            }
-            return;
-        }
-        let arcs = x.arcs.clone();
-        for a in arcs {
-            let ax = self.eng.store.v(a);
-            if ax.arc_type != ArcType::Member {
-                continue;
-            }
-            let mut p = path.clone();
-            p.push(ax.label);
-            self.validate_into(a, p, out);
-        }
+        let cfg = crate::validate::Config {
+            concrete,
+            final_: concrete,
+            ..crate::validate::Config::default()
+        };
+        self.eng.validate_all(v, cfg)
     }
 }
 

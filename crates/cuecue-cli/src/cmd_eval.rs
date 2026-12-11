@@ -165,15 +165,6 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     o.build.require_schema = unplaced;
     let mut l = input::load(&env, &a.args, &o)?;
     let orphans = unplaced && l.instances.iter().any(|i| !i.data.is_empty());
-    let concrete = if orphans { Some(true) } else { a.concrete };
-    let mut errs = Vec::new();
-    for (_, v) in l.values.clone() {
-        if let Err(e) = l.ctx.export_json(v) {
-            errs.push(e);
-        }
-    }
-    let mut msgs = Vec::new();
-    let mut incomplete = false;
     // Go's `printError` for each instance: its errors sorted and deduplicated.
     let cwd = crate::input::getwd().ok();
     let text = |mut e: cuecue::Error| {
@@ -182,26 +173,39 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
         }
         e.to_string()
     };
-    for e in errs {
-        if concrete == Some(true) {
+    let mut msgs = Vec::new();
+    let mut shown = false;
+    for (_, v) in l.values.clone() {
+        let res = match (orphans, a.concrete) {
+            (true, _) => l.ctx.validate(v, true),
+            (false, Some(c)) => l.ctx.validate(v, c),
+            // Without `-c`, an instance that is only incomplete is reported once for all.
+            (false, None) => {
+                let res = l.ctx.validate(v, true);
+                if res.is_ok() {
+                    res
+                } else {
+                    let res = l.ctx.validate(v, false);
+                    if res.is_ok() && !shown {
+                        shown = true;
+                        msgs.push(
+                            "some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances"
+                                .to_owned(),
+                        );
+                    }
+                    res
+                }
+            }
+        };
+        if let Err(e) = res {
             msgs.push(text(e));
-            continue;
-        }
-        let (inc, real): (Vec<_>, Vec<_>) = e.diagnostics.into_iter().partition(|d| d.incomplete);
-        incomplete |= !inc.is_empty();
-        if !real.is_empty() {
-            msgs.push(text(cuecue::Error { diagnostics: real }));
         }
     }
-    if !msgs.is_empty() {
-        return Err(Fail::new(msgs.join("\n")));
+    if msgs.is_empty() {
+        Ok(())
+    } else {
+        Err(Fail::new(msgs.join("\n")))
     }
-    if concrete.is_none() && incomplete {
-        return Err(Fail::new(
-            "some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances",
-        ));
-    }
-    Ok(())
 }
 
 /// The `--out` of `eval`/`def`, which write CUE: `cue` with its options (`cue+compact`).

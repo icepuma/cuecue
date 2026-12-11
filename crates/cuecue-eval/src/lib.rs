@@ -30,6 +30,7 @@ mod label;
 mod num;
 mod runtime;
 mod store;
+mod validate;
 mod value;
 
 pub use compile::{CompileError, Injection, SourceFile};
