@@ -37,7 +37,8 @@ impl Engine {
             }
         };
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
-        self.call_func_as(f, vals, false, args, env)
+        let at = self.prog.pos(func);
+        self.call_func_as(f, vals, false, args, env, at)
     }
 
     /// The function of a vertex holding just a one-parameter validator (a package member).
@@ -57,6 +58,7 @@ impl Engine {
         validating: bool,
         exprs: &[ExprId],
         env: EnvId,
+        at: Pos,
     ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
@@ -135,7 +137,7 @@ impl Engine {
                 e.raw |= validating;
                 let mut b = Engine::call_error(&func, e);
                 if !validating {
-                    b = b.primary();
+                    b = at_call(b, at);
                 }
                 if func.name == "error" {
                     b.code = ErrCode::User;
@@ -230,7 +232,7 @@ impl Engine {
     /// value, or else the first conjunct, of what a reference refers to), otherwise the
     /// expression's. A struct
     /// has none (Go's `StructMarker` has no source).
-    fn arg_pos(&mut self, e: ExprId, v: &Value, env: EnvId) -> Option<Pos> {
+    pub(crate) fn arg_pos(&mut self, e: ExprId, v: &Value, env: EnvId) -> Option<Pos> {
         if let Value::Vertex(w) = v
             && self.store.v(self.store.deref(*w)).is_struct
         {
@@ -276,7 +278,7 @@ impl Engine {
             Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, true, &[], EnvId(0)) {
+        match self.call_func_as(vd.func, args, true, &[], EnvId(0), Pos::NONE) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",
@@ -330,4 +332,13 @@ impl Engine {
             });
         }
     }
+}
+
+/// Go's `errors.Wrap(NewPosf(Pos(call), "error in call to %s"), err)`: the call is the
+/// position of the error and of each error wrapped in it, before their own.
+fn at_call(mut b: Bottom, at: Pos) -> Bottom {
+    b.children = (b.children.iter())
+        .map(|c| Arc::new(at_call((**c).clone(), at)))
+        .collect();
+    b.first_at(at).primary()
 }

@@ -51,13 +51,18 @@ pub(crate) fn from_int(i: &Int) -> Val {
 /// Argument `i` as a `float64`, as Go's `CallCtxt.Float64` converts it.
 pub(crate) fn f64_arg(c: &mut Call<'_>, i: usize) -> Result<f64, CallError> {
     let n = c.num(i)?;
-    n.value().to_f64().ok_or_else(|| {
-        let up = if n.value().is_negative() {
-            "down"
-        } else {
-            "up"
-        };
-        CallError::new(format!(
+    if let Some(f) = n.value().to_f64() {
+        return Ok(f);
+    }
+    let up = if n.value().is_negative() {
+        "down"
+    } else {
+        "up"
+    };
+    // Go's `invalidArgType`: the error is also where the argument is written.
+    Err(CallError {
+        pos: c.arg_positions(i),
+        ..CallError::new(format!(
             "cannot use {} (type {}) as float64 in argument {i}: value was rounded {up}",
             n.value(),
             if n.is_int() { "int" } else { "float" }
@@ -90,10 +95,14 @@ pub(crate) fn string_args(c: &mut Call<'_>, i: usize) -> Result<Vec<String>, Cal
         let k = c.kind_of(v);
         if k != Kind::STRING && k.is_single() {
             let text = scalar_text(c, v, k).unwrap_or_default();
-            return Err(CallError::new(format!(
-                "invalid list element {n} in argument {i} to call: cannot use value {text} ({}) as string",
-                k.name()
-            )));
+            // Go's `NewErrf(.., w, ..)`: the error is also where the element is written.
+            return Err(CallError {
+                pos: c.node_positions(v),
+                ..CallError::new(format!(
+                    "invalid list element {n} in argument {i} to call: cannot use value {text} ({}) as string",
+                    k.name()
+                ))
+            });
         }
         out.push(c.as_string(v)?);
     }
@@ -134,9 +143,13 @@ pub(crate) fn bounded(
 ) -> Result<i128, CallError> {
     let b = big(c, i)?;
     if min == 0 && b < IBig::ZERO {
-        return Err(CallError::new(format!(
-            "cannot use {b} (type int) as {typ} in argument {i}"
-        )));
+        // Go's `invalidArgType`: the error is also where the argument is written.
+        return Err(CallError {
+            pos: c.arg_positions(i),
+            ..CallError::new(format!(
+                "cannot use {b} (type int) as {typ} in argument {i}"
+            ))
+        });
     }
     match i128::try_from(&b) {
         Ok(v) if (min..=max).contains(&v) => Ok(v),

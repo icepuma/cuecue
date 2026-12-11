@@ -399,6 +399,7 @@ cmd/issue3228.5 yaml
 cmd/issue3228.6
 cmd/issue3228.6 yaml
 cmd/issue324.1
+cmd/issue324.1 msg
 cmd/issue3250.1
 cmd/issue3250.1 yaml
 cmd/issue3250.2
@@ -1597,6 +1598,7 @@ pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
 pkg/encoding/yaml/gen
 pkg/encoding/yaml/issue2718
+pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate
 pkg/list/gen
 pkg/list/issue2569
@@ -1604,6 +1606,7 @@ pkg/list/issue2569 msg
 pkg/list/issue4171
 pkg/list/issues
 pkg/list/list
+pkg/list/list msg
 pkg/list/matchn
 pkg/list/matchn yaml
 pkg/list/matchn_err
@@ -1622,6 +1625,7 @@ pkg/math/bits/gen yaml
 pkg/math/consts
 pkg/math/consts yaml
 pkg/math/gen
+pkg/math/gen msg
 pkg/math/issue418
 pkg/math/issue418 msg
 pkg/math/mult
@@ -1651,6 +1655,7 @@ pkg/regexp/gen msg
 pkg/strconv/gen
 pkg/strconv/gen msg
 pkg/strings/gen
+pkg/strings/gen msg
 pkg/strings/join
 pkg/strings/join yaml
 pkg/strings/repeat

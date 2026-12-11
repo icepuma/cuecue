@@ -513,6 +513,15 @@ impl Call<'_> {
         self.validating
     }
 
+    /// Where argument `i` is written (Go's `Pos(arg)`, as `invalidArgType` passes the
+    /// argument to `NewPosf`); none when called as a validator.
+    pub fn arg_positions(&mut self, i: usize) -> Vec<crate::ir::Pos> {
+        let (Some(&e), Some(v)) = (self.exprs.get(i), self.args.get(i).cloned()) else {
+            return Vec::new();
+        };
+        self.eng.arg_pos(e, &v, self.env).into_iter().collect()
+    }
+
     /// Where `v` is written (Go's `appendNodePositions` of a value given to `NewPosf`): the
     /// positions of the conjuncts of a struct or list, none for a scalar.
     pub fn node_positions(&mut self, v: &Val) -> Vec<crate::ir::Pos> {

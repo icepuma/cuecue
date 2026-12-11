@@ -139,9 +139,12 @@ fn repeat(c: &mut Call<'_>) -> R {
 
 /// The elements of a list, with Go's `cue.Value.List` error message.
 fn list_of(c: &mut Call<'_>, v: &Val) -> Result<Vec<Val>, CallError> {
+    let pos = c.node_positions(v);
     c.as_list(v).map_err(|mut e| {
         if let Some(rest) = e.msg.strip_prefix("cannot use ") {
             e.msg = format!("cannot use value {rest}");
+            // Go's `cue.Value` error is where the value is written.
+            e.pos = pos;
         }
         e
     })
