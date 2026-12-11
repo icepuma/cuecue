@@ -381,9 +381,17 @@ impl Engine {
 
     /// Marks arcs that some group of `v` does not allow.
     pub(crate) fn check_closedness(&mut self, v: VertexId) {
-        if self.store.v(v).allowed().is_empty() {
+        if self.store.v(v).allowed().is_empty()
+            || self
+                .store
+                .v(v)
+                .extra
+                .as_ref()
+                .is_some_and(|e| e.typos_checked)
+        {
             return;
         }
+        self.store.vm(v).extra().typos_checked = true;
         let arcs = self.store.v(v).arcs.clone();
         let mut errs = Vec::new();
         for a in arcs {
@@ -408,15 +416,21 @@ impl Engine {
                     }
                 }
                 // Go reports the field's label.
-                let pos: Vec<_> = (self.store.v(a).conjuncts.iter())
-                    .filter_map(|c| match c.expr {
-                        crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
-                        crate::store::ConjExpr::Value(_) => None,
-                    })
+                // Go's `NewErrf` is at the source being evaluated (`OpContext.src`): the
+                // validator whose argument completed the vertex, if any.
+                let src = (!self.validator_src.is_none()).then_some(self.validator_src);
+                let pos: Vec<_> = src
+                    .into_iter()
+                    .chain(
+                        (self.store.v(a).conjuncts.iter()).filter_map(|c| match c.expr {
+                            crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
+                            crate::store::ConjExpr::Value(_) => None,
+                        }),
+                    )
                     .collect();
                 let mut b = Bottom::eval("field not allowed").at_all(&pos);
                 b.close_check = true;
-                let b = b.arc();
+                let b = self.at_node(a, b.arc());
                 self.unshare(a);
                 let ax = self.store.vm(a);
                 ax.err = Some(b.clone());

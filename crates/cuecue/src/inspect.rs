@@ -661,6 +661,19 @@ mod recursion_tests {
     }
 
     #[test]
+    fn merged_field_docs_are_separated_like_go() {
+        // Go's format mergeDocComments: an empty `//` line between the groups; Value.Doc
+        // groups stay joined by a newline.
+        let mut ctx = Context::new();
+        let src = "// One.\na: int\n// Two.\na: 1\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let fs = ctx.fields(root);
+        assert_eq!(fs[0].doc.as_deref(), Some("One.\n\nTwo."));
+        let a = ctx.lookup(root, "a").unwrap();
+        assert_eq!(ctx.doc(a).as_deref(), Some("One.\nTwo."));
+    }
+
+    #[test]
     fn root_doc() {
         let mut ctx = Context::new();
         let src = "// Package doc.\n// Two.\npackage p\n\n// A doc\na: 1\n";

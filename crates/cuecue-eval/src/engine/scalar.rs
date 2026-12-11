@@ -237,7 +237,7 @@ impl Engine {
 
     /// The positions of the scalar of `v` (Go's `n.scalar`): those noted from when it was
     /// set; a type noted before it has no place in its conflicts.
-    fn scalar_positions(&self, v: VertexId) -> Vec<Pos> {
+    pub(crate) fn scalar_positions(&self, v: VertexId) -> Vec<Pos> {
         let vx = self.store.v(v);
         let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
         vx.pos.get(from..).unwrap_or_default().to_vec()

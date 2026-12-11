@@ -381,7 +381,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
 /// The file `cue def` prints for `v`, finalized as Go's exporter does (`exporter.finalize`):
 /// the references linked to what they point at, then `astutil.Sanitize`d for the target
 /// language version.
-fn def_text(
+pub(crate) fn def_text(
     ctx: &mut cuecue::Context,
     v: cuecue::Value,
     popts: &cuecue::PrintOptions,
