@@ -5,6 +5,7 @@
 //! an [`IpArg`]. Validators return `Ok(bool)` or an error, like the Go builtins.
 
 mod host;
+mod idna;
 mod ip;
 mod url;
 

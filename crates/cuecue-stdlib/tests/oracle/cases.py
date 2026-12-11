@@ -145,6 +145,11 @@ def net_cases():
           ".".join(["a" * 63] * 3) + "." + "a" * 61 + ".", "bücher.ch", "a.-b", "a..b", ".a", "xn--mnchen-3ya.de",
           "xn--n3h.com", "xn--ls8h.la", "xn--a.com", "xn--ab--c.com", "xn--4ca.com", "xn--tda.com", "xn--0ca.com",
           "xn--8ca.com", "xn--1ug.com", "xn--wgv71a119e.jp", "xn--a-ecp.ru", "zz--x.com", "xn--bcher-kva.xn--bcher-kva"]
+    # Go's idna tables, NFC check and ContextJ rules: e+U+0301 (not NFC), a leading combining
+    # mark, ZWNJ after a virama (allowed) and between letters (not), unassigned U+0378, and a
+    # 59-byte ACE label that decodes to a long Unicode label.
+    fq += ["xn--ex-8tb.com", "xn--a-wbb.com", "xn--11b2ezcs70k.in", "xn--ab-j1t.com", "xn--a-pib.com",
+           "xn--9ca68h.com", "xn--" + "a" * 55 + "-xbb.com"]
     for s in fq:
         c.append(("net.FQDN", [s]))
     urls = ["http://example.com", "https://user:pass@host:8080/p/a/t/h?query=string#hash", "/relative/path", "relative",

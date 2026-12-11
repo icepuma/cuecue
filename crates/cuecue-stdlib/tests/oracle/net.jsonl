@@ -1771,6 +1771,13 @@
 {"fn": "net.FQDN", "args": ["xn--a-ecp.ru"], "ok": false}
 {"fn": "net.FQDN", "args": ["zz--x.com"], "ok": false}
 {"fn": "net.FQDN", "args": ["xn--bcher-kva.xn--bcher-kva"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--ex-8tb.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--a-wbb.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--11b2ezcs70k.in"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--ab-j1t.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--a-pib.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--9ca68h.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-xbb.com"], "ok": false}
 {"fn": "net.URL", "args": ["http://example.com"], "ok": true}
 {"fn": "net.AbsURL", "args": ["http://example.com"], "ok": true}
 {"fn": "net.URL", "args": ["https://user:pass@host:8080/p/a/t/h?query=string#hash"], "ok": true}
