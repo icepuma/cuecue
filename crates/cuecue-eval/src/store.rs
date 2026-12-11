@@ -44,6 +44,9 @@ pub(crate) struct CloseCtx {
     /// The first reference followed to reach this conjunct (Go's oldest `CycleInfo.Refs`),
     /// inherited by child fields. Field order places structs reached through it there.
     pub via: Option<ExprId>,
+    /// Reached through a reference cycle (Go's `CloseInfo.IsCyclic`), inherited by child
+    /// fields: such a conjunct does not make its vertex non-cyclic.
+    pub cyclic: bool,
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.

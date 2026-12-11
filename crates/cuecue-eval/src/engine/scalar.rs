@@ -36,9 +36,8 @@ impl Engine {
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
-                        let mut ps = self.store.v(v).pos.clone();
-                        ps.push(pos);
-                        self.add_err(v, b.at_all(&ps).arc());
+                        let ps = self.store.v(v).pos.clone();
+                        self.add_err(v, bound_first(b, &val, pos, &ps).arc());
                     }
                     return;
                 }
@@ -65,7 +64,7 @@ impl Engine {
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
                     if let Err(b) = self.check_constraint(&concrete, c) {
-                        let b = b.at(*cp).at(pos);
+                        let b = bound_first(b, c, *cp, &[pos]);
                         self.add_err(v, b.arc());
                         return;
                     }
@@ -358,5 +357,15 @@ impl Engine {
             }
             concrete => scalar_eq(concrete, val) && concrete.scalar_kind() == val.scalar_kind(),
         }
+    }
+}
+
+/// Go reports a failed bound at the bound first (its primary position), then the value.
+fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
+    let b = b.at(cp).at_all(rest);
+    if matches!(c, Value::Bound(..)) {
+        b.primary()
+    } else {
+        b
     }
 }

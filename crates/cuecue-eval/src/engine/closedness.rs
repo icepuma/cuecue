@@ -186,6 +186,7 @@ impl Engine {
             group,
             open: ctx.open,
             via: ctx.via,
+            cyclic: ctx.cyclic,
         }
     }
 
@@ -211,6 +212,7 @@ impl Engine {
             group,
             open: inner.open,
             via: outer.via.or(inner.via),
+            cyclic: outer.cyclic,
         }
     }
 

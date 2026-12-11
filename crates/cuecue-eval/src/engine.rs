@@ -99,6 +99,10 @@ pub struct Engine {
     pub(crate) next_comp: u32,
     /// Reads of a comprehension evaluated on trial (see `run_comps`).
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
+    /// Vertices whose conjuncts are being unified into another (`add_vertex`), innermost
+    /// last: unifying one again while that runs is a cycle through values
+    /// (`total: list.Sum([for v in s {v}])` inside `s`).
+    pub(crate) copying: Vec<crate::store::VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
     /// Disjunctions of the vertices whose disjuncts are being evaluated that come after the
@@ -117,6 +121,7 @@ impl Engine {
             groups: Groups::default(),
             next_comp: 0,
             probe: None,
+            copying: Vec::new(),
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),

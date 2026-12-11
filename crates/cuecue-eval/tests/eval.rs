@@ -472,3 +472,44 @@ fn fields_declared_by_sibling_disjunction_terms_are_allowed() {
         r#"{"o":{"a":1,"n":null}}"#,
     );
 }
+
+/// Fails the test if `src` takes long to export: these used to unroll cycles thousands of
+/// levels deep (or overflow the stack) before stopping.
+#[track_caller]
+fn fails_fast(src: &str, want: &str) {
+    let start = std::time::Instant::now();
+    fails(src, want);
+    let t = start.elapsed();
+    assert!(t < std::time::Duration::from_secs(2), "took {t:?}:\n{src}");
+}
+
+#[test]
+fn structural_cycles_stop_at_the_first_repeat() {
+    // A pattern applying the definition to its own fields.
+    fails_fast(
+        "a: #T\n#T: {\n\t[string]: #T\n\tb: {}\n}",
+        "structural cycle",
+    );
+    // Self-application through an inline value.
+    fails_fast(
+        "g: {\n\tx: _\n\tlet X = x\n\tout: {n: 1, out: (X & {x: X}).out}\n}\nout: (g & {x: g}).out",
+        "structural cycle",
+    );
+    // A field whose value ranges over the struct holding it (as in Go, `and` stops early).
+    let start = std::time::Instant::now();
+    ok(
+        "f: {\n\ta: true\n\ttotal: and([for _, v in f {v}])\n}",
+        r#"{"f":{"a":true,"total":true}}"#,
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn recursive_list_with_data_ends_at_default() {
+    let start = std::time::Instant::now();
+    ok(
+        "#l: {\n\tv~(V): int\n\tt~(T): #l | *null\n\tif T != null {s: V + T.s}\n\tif T == null {s: V}\n}\nx: #l & {v: 1, t: {v: 2}}",
+        r#"{"x":{"s":3,"v":1,"t":{"s":2,"v":2,"t":null}}}"#,
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}

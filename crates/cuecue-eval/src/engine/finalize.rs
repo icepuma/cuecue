@@ -40,7 +40,14 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Finalizing;
-        let arcs = self.store.v(v).arcs.clone();
+        // Below a structural cycle the fields only repeat it (`[string]: #T` in `#T`).
+        let cycle = (self.store.v(v).err.as_ref())
+            .is_some_and(|e| e.code == crate::error::ErrCode::StructuralCycle);
+        let arcs = if cycle {
+            Vec::new()
+        } else {
+            self.store.v(v).arcs.clone()
+        };
         for a in arcs {
             if self.store.v(a).arc_type == ArcType::Member {
                 self.finalize(a);
