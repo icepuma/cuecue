@@ -99,10 +99,12 @@ impl Engine {
         let ground = |this: &mut Engine, want: &str| {
             let s = this.fmt_value(&v);
             let p = vpos(this);
+            // Go's `addErrf(IncompleteError, Pos(v), msgGround, …)`.
             Err(Bottom::incomplete(format!(
                 "invalid non-ground value {s} (must be concrete {want})"
             ))
             .at(p)
+            .primary()
             .arc())
         };
         match &v {
@@ -179,6 +181,8 @@ impl Engine {
                 k.name()
             ))
             .at(self.prog.pos(x))
+            // Go's `addErrf(0, Pos(x), …)`.
+            .primary()
             .arc());
         }
         if k.overlaps(Kind::STRUCT) && k != Kind::STRUCT && k != Kind::LIST {
@@ -207,10 +211,13 @@ impl Engine {
                 let pos = self.prog.pos(x);
                 let k = self.kind_of(&other);
                 let b = if self.is_concrete_deep(&other) {
+                    // Go's `addErrf(0, Pos(x), …)`.
                     Bottom::eval(format!(
                         "invalid operand {s} (found {}, want list or struct)",
                         k.name()
                     ))
+                    .at(pos)
+                    .primary()
                 } else {
                     Bottom::incomplete(format!("{s} is not a struct or list"))
                 };
@@ -286,7 +293,8 @@ impl Engine {
                         } else {
                             format!("cannot reference optional field: {n}")
                         };
-                        Err(Bottom::incomplete(msg).at(pos).arc())
+                        // Go's `NewPosf(pos, …)`.
+                        Err(Bottom::incomplete(msg).at(pos).primary().arc())
                     }
                 }
             }
@@ -312,6 +320,7 @@ impl Engine {
                             k.name()
                         ))
                         .at(pos)
+                        .primary()
                         .arc());
                     }
                 }
