@@ -46,6 +46,7 @@ mod auth;
 mod cache;
 mod config;
 mod error;
+mod httplog;
 mod login;
 mod mirror;
 mod modfile;
@@ -56,6 +57,7 @@ mod publish;
 mod registry;
 mod replace;
 pub mod semver;
+pub mod server;
 mod tidy;
 mod zip;
 
