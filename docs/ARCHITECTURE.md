@@ -3,6 +3,27 @@
 A pure-Rust implementation of CUE (spec: cuelang.org/docs/reference/spec, pinned to v0.18.0),
 embeddable as a library so hosts like cuenv need no Go toolchain or FFI.
 
+## Goal #1: speed
+
+cuecue must be much faster than Go `cue` and never blow up where the `rawkode/cue` fork doesn't.
+Every design choice is judged on this first, correctness second, and everything else after.
+
+- **Data layout:** values live in per-evaluation arenas and are addressed by `u32` indices, not
+  `Rc<RefCell<…>>` graphs. Labels and strings are interned to `u32` symbols. Small vectors are inline
+  (`smallvec`), and hashing uses `FxHash`/`foldhash`.
+- **Structure sharing:** a reference to a finished, closed value is shared, not copied and re-unified.
+  Unifying a value with itself, or with a value it already subsumes, is O(1). Unification results are
+  hash-consed and memoised on (value id, value id).
+- **Laziness:** fields are evaluated on demand. Export, lookup and `validate(path)` touch only what they
+  need. Comprehensions and imported packages are evaluated once and shared across importers.
+- **Disjunctions:** prune by kind before unifying (via the kernel lattice), deduplicate by structural hash,
+  and resolve defaults early. No exponential cross products where Go has them.
+- **Front end:** a zero-copy lexer over `&str` and a single-pass parser without a lossless CST. Files in a
+  package are parsed in parallel (`rayon`, behind a feature) and the parse is cached per file hash.
+- **Measurement:** `divan` benchmarks, wall-clock comparison against `cue` v0.18 on
+  `cue/testdata/benchmarks` and cuenv's deep `dependsOn` chains, `dhat` allocation counts, and a CI perf
+  ratchet that fails on a >5% regression.
+
 ## Crates (`crates/`)
 
 | crate | role |
