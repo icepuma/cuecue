@@ -260,11 +260,12 @@ impl Engine {
                     return false;
                 }
                 for a in x.arcs.clone() {
-                    let ax = self.store.v(a);
-                    if !ax.label.is_data() {
+                    if !self.store.v(a).label.is_data() {
                         continue;
                     }
-                    if ax.arc_type != ArcType::Member && ax.err.is_none() {
+                    self.finalize(a);
+                    let ax = self.store.v(self.store.deref(a));
+                    if self.store.v(a).arc_type != ArcType::Member && ax.err.is_none() {
                         return false;
                     }
                     if !self.is_final_closed(&Value::Vertex(a), false) {
