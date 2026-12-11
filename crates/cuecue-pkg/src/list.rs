@@ -193,25 +193,38 @@ fn max_items(c: &mut Call<'_>) -> R {
     fail(c, || format!("len(list) > MaxItems({max}) ({n} > {max})"))
 }
 
+/// Go's `UniqueItems`: two equal elements are an error, incomplete unless the later one is
+/// final (it could still become different); the search stops at the first final pair.
 fn unique_items(c: &mut Call<'_>) -> R {
     let l = c.list(0)?;
-    for i in 0..l.len() {
+    let mut pair = None;
+    let mut is_final = false;
+    'outer: for i in 0..l.len() {
         for j in i + 1..l.len() {
             if equal(c, &l[i], &l[j]) {
-                if !c.in_validator() {
-                    return Ok(Val::bool(false));
+                pair = Some((i, j));
+                if c.is_final(&l[j]) {
+                    is_final = true;
+                    break 'outer;
                 }
-                let k = c.kind_of(&l[i]);
-                let msg = if k == Kind::LIST || k == Kind::STRUCT || !c.is_concrete(&l[i]) {
-                    format!("equal values at position {i} and {j}")
-                } else {
-                    format!("equal value ({}) at position {i} and {j}", c.format(&l[i]))
-                };
-                return fail(c, || msg);
             }
         }
     }
-    Ok(Val::bool(true))
+    let Some((i, j)) = pair else {
+        return Ok(Val::bool(true));
+    };
+    if !c.in_validator() {
+        return Ok(Val::bool(false));
+    }
+    let k = c.kind_of(&l[i]);
+    let msg = if k == Kind::LIST || k == Kind::STRUCT || !c.is_concrete(&l[i]) {
+        format!("equal values at position {i} and {j}")
+    } else {
+        format!("equal value ({}) at position {i} and {j}", c.format(&l[i]))
+    };
+    let mut e = CallError::raw(msg);
+    e.incomplete = !is_final;
+    Err(e)
 }
 
 fn match_n(c: &mut Call<'_>) -> R {

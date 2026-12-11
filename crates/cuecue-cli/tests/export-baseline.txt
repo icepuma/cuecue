@@ -1694,6 +1694,7 @@ pkg/strings/join yaml
 pkg/strings/repeat
 pkg/strings/repeat msg
 pkg/struct/gen
+pkg/struct/gen msg
 pkg/struct/struct
 pkg/struct/struct msg
 pkg/text/tabwriter/gen
