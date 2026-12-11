@@ -454,6 +454,8 @@ cmd/modupgrade_unparseable.1
 cmd/modupgrade_unparseable.1 yaml
 cmd/no_read_stdin.1
 cmd/no_read_stdin.1 msg
+cmd/openlists_export.1
+cmd/openlists_export.1 yaml
 cmd/path_flag.1
 cmd/path_flag.1 yaml
 cmd/pkg_resolution_multiple_packages_build_attr.1

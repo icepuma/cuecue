@@ -300,22 +300,12 @@ impl Context {
                     None
                 };
                 let mut t = crate::data::Text::default();
-                match &pb {
-                    Some(node) => node.render(&mut t),
-                    None => match self.interpret_document(
-                        df,
-                        &data,
-                        doc,
-                        src,
-                        inst.language_version.as_deref(),
-                    )? {
-                        // Go's `placeOrphans` places the file as an expression.
-                        Some(s) if !opts.path.is_empty() || opts.list || opts.with_context => {
-                            t = crate::interpret::to_expr(&s, inst.language_version.as_deref());
-                        }
-                        Some(s) => t = s,
-                        None => t.append(&orig),
-                    },
+                if let Some(node) = &pb {
+                    node.render(&mut t);
+                } else if let Some(s) = self.interpret_document(df, &data, doc, src, inst, opts)? {
+                    t = s;
+                } else {
+                    t.append(&orig);
                 }
                 let labels = if opts.path.is_empty() {
                     Some(Vec::new())

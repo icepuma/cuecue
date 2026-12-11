@@ -230,15 +230,19 @@ impl Context {
 
     /// A document of a data file that is read as data (its first document is no schema)
     /// but is itself a detected schema, converted to CUE: Go's decoder interprets each
-    /// document it streams.
+    /// document it streams. A `placed` document (`-l`, `--list`, `--with-context`) is the
+    /// converted file as an expression, as Go's `placeOrphans` places it.
     pub(crate) fn interpret_document(
         &mut self,
         df: &DataFile,
         data: &Data<'_>,
         doc: NodeRef<'_, '_>,
         src: &str,
-        language_version: Option<&str>,
+        inst: &Instance,
+        opts: &crate::context::DataOptions,
     ) -> Result<Option<crate::data::Text>, Error> {
+        let placed = !opts.path.is_empty() || opts.list || opts.with_context;
+        let language_version = inst.language_version.as_deref();
         if df.interpretation != Some(Interpretation::Auto) {
             return Ok(None);
         }
@@ -259,13 +263,18 @@ impl Context {
             language_version: language_version.unwrap_or_default(),
         };
         let (text, map) = (interpreter.0)(&schema).map_err(Error::msg)?;
-        Ok(Some(crate::data::Text { text, map }))
+        let t = crate::data::Text { text, map };
+        Ok(Some(if placed {
+            to_expr(&t, language_version)
+        } else {
+            t
+        }))
     }
 }
 
 /// Go's `internal.ToExpr` of a converted file, for placing it (`-l`, `--list`): the
 /// declarations after its preamble (package clause and imports) as a struct literal.
-pub(crate) fn to_expr(t: &crate::data::Text, language_version: Option<&str>) -> crate::data::Text {
+fn to_expr(t: &crate::data::Text, language_version: Option<&str>) -> crate::data::Text {
     let f = File::parse(
         String::new(),
         t.text.clone(),

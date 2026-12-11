@@ -238,6 +238,7 @@ cmd/modupgrade_pkg_intermediate.1
 cmd/modupgrade_unloadable.1
 cmd/modupgrade_unparseable.1
 cmd/no_read_stdin.1
+cmd/openlists_export.1
 cmd/path_flag.1
 cmd/pkg_resolution_multiple_packages_build_attr.1
 cmd/pkg_resolution_multiple_packages_build_attr.2
