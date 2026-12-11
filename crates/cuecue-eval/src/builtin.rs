@@ -546,6 +546,26 @@ impl Call<'_> {
         }
     }
 
+    /// Whether a struct may still gain fields as Go's `pkg.Struct` sees it: it is open
+    /// (`IsOpen`, which counts pattern constraints), or the number of its optional and
+    /// required fields (`NumConstraintFields`).
+    pub fn struct_growth(&mut self, v: &Val) -> (bool, usize) {
+        let open = self.is_open(v);
+        let Value::Vertex(w) = self.eng.concrete(&v.0) else {
+            return (open, 0);
+        };
+        let w = self.eng.store.deref(w);
+        let x = self.eng.store.v(w);
+        let patterns = !x.patterns().is_empty();
+        let n = (x.arcs.iter())
+            .filter(|&&a| {
+                let ax = self.eng.store.v(a);
+                ax.label.is_regular() && ax.arc_type != crate::ir::ArcType::Member
+            })
+            .count();
+        (open || patterns, n)
+    }
+
     /// Argument `i` as is.
     pub fn arg(&self, i: usize) -> Val {
         Val(self.args.get(i).cloned().unwrap_or(Value::Top))
