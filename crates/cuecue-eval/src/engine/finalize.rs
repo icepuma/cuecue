@@ -31,6 +31,15 @@ impl Engine {
                 continue;
             }
             self.validating.push(key);
+            // Go's `pkg.Struct` argument completes the vertex with typo checking
+            // (`CompleteArcsRecursive`) while the validator is the source.
+            if (self.registry.func(vd.func))
+                .is_some_and(|f| f.params.first() == Some(&crate::kind::Kind::STRUCT))
+            {
+                let saved = std::mem::replace(&mut self.validator_src, vd.src);
+                self.check_closedness(v);
+                self.validator_src = saved;
+            }
             let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
             self.validating.pop();
             if let Err(b) = r {
@@ -51,7 +60,7 @@ impl Engine {
     }
 
     /// Whether `v` is a disjunct or lies within one (Go's `nodeContext.isDisjunct`).
-    fn in_disjunct(&self, v: VertexId) -> bool {
+    pub(crate) fn in_disjunct(&self, v: VertexId) -> bool {
         let mut cur = Some(v);
         while let Some(c) = cur {
             let x = self.store.v(c);
@@ -156,6 +165,24 @@ impl Engine {
             }
         }
         self.check_composite_validators(v);
+        // Go's `checkTypos` after `completeAllArcs` and `runChecks`; its errors join the
+        // vertex's (`AddChildError`). A disjunction is its disjuncts, checked as they are
+        // made (`unify` returns at `DerefDisjunct` before it).
+        if !disjunction {
+            self.check_closedness(v);
+        }
+        if self.store.v(v).err.is_none()
+            && let Some(f) =
+                (self.store.v(v).extra.as_ref()).and_then(|e| e.close_errs.first().cloned())
+            && self
+                .store
+                .v(v)
+                .extra
+                .as_ref()
+                .is_none_or(|e| e.child_err.is_none())
+        {
+            self.store.vm(v).extra().child_err = Some(f);
+        }
         self.run_default_checks(v);
         self.store.vm(v).status = Status::Final;
         self.leave();
