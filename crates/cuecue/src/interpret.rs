@@ -175,22 +175,20 @@ impl Context {
         } else {
             df.clone()
         };
-        // Decode errors are reported when the file is read as data.
+        // Go's getDecoders: a file read as a schema is one whatever it holds (decode errors
+        // are reported when it is converted); an `auto:` one if its first document is one
+        // (decode errors are then reported when the file is read as data).
+        if interp != Interpretation::Auto {
+            if self.interpreter.is_none() {
+                return Err(no_interpreter(interp));
+            }
+            return Ok(Some(json));
+        }
         let Ok(decoded) = json.decode(cuecue_encoding::FileId(0)) else {
             return Ok(None);
         };
-        let first = decoded.documents().next();
-        if interp == Interpretation::Auto && first.and_then(detect).is_none() {
+        if self.interpreter.is_none() || decoded.documents().next().and_then(detect).is_none() {
             return Ok(None);
-        }
-        if first.is_none() {
-            return Ok(None);
-        }
-        if self.interpreter.is_none() {
-            if interp == Interpretation::Auto {
-                return Ok(None);
-            }
-            return Err(no_interpreter(interp));
         }
         Ok(Some(json))
     }
@@ -208,9 +206,10 @@ impl Context {
         };
         let name = self.display(&df.path);
         let (src, kind) = (df.text().unwrap_or_default().to_owned(), df.kind);
-        let Ok(decoded) = df.decode(cuecue_encoding::FileId(0)) else {
-            return Ok(Vec::new());
-        };
+        let decoded = df.decode(cuecue_encoding::FileId(0)).map_err(|e| {
+            let fi = self.add_loaded_file(&df.path, &src);
+            self.decode_error(&df.path, fi, &e)
+        })?;
         let docs: Vec<(NodeRef<'_, '_>, Option<Interpretation>)> = decoded
             .documents()
             .map(|d| match interp {

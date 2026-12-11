@@ -157,16 +157,15 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
         return Err(Fail::new("unknown shorthand flag: 'e' in -e"));
     }
     let env = Env::new()?;
-    let data = has_data(&a.args);
+    // Data files that are not placed (`-l`, `--list`) are Go's orphaned files, which
+    // `vetFiles` checks against the schema one document at a time, always concretely.
+    let unplaced = a.path.is_empty() && !EvalArgs::on(a.list);
     let mut o = opts(a);
-    // Every data document is validated on its own; errors of all of them are reported.
-    o.build.split |= data;
+    o.build.split |= unplaced;
+    o.build.require_schema = unplaced;
     let mut l = input::load(&env, &a.args, &o)?;
-    let concrete = if data {
-        Some(a.concrete.unwrap_or(true))
-    } else {
-        a.concrete
-    };
+    let orphans = unplaced && l.instances.iter().any(|i| !i.data.is_empty());
+    let concrete = if orphans { Some(true) } else { a.concrete };
     let mut errs = Vec::new();
     for (_, v) in l.values.clone() {
         if let Err(e) = l.ctx.export_json(v) {
