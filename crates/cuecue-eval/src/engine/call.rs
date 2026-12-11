@@ -148,10 +148,15 @@ impl Engine {
             ))));
         }
         if !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
+            // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
+            let what = if pk == Kind::TOP {
+                format!("argument {i}")
+            } else {
+                format!("value {}", (k & pk).name())
+            };
             return Err(Value::bottom(Bottom::incomplete(format!(
-                "error in call to {}: non-concrete value {}",
-                func.name,
-                (k & pk).name()
+                "error in call to {}: non-concrete {what}",
+                func.name
             ))));
         }
         if i + 1 == func.params.len()

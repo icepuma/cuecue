@@ -33,6 +33,7 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
+use crate::ir::ArcType;
 use crate::kind::Kind;
 use crate::num::Num;
 use crate::store::{ConjExpr, Conjunct, VertexId};
@@ -675,6 +676,51 @@ impl Call<'_> {
                 let mut first = all.next().unwrap_or_else(|| CallError::new(""));
                 first.children.extend(all);
                 Err(first)
+            }
+        }
+    }
+
+    /// Like [`Call::check_final`] without requiring concreteness (Go `Validate(Final)` without
+    /// `Concrete`): errors and missing required fields (`a!`) fail, non-concrete values pass.
+    pub fn check_final_partial(&mut self, v: &Val) -> Result<(), CallError> {
+        let w = self.eng.value_vertex(v.0.clone());
+        let mut errs = Vec::new();
+        self.partial_errors(w, &mut errs);
+        let incomplete = errs.iter().all(|e| e.incomplete);
+        let mut all = errs.into_iter().map(|e| CallError { incomplete, ..e });
+        match all.next() {
+            None => Ok(()),
+            Some(mut first) => {
+                first.children.extend(all);
+                Err(first)
+            }
+        }
+    }
+
+    fn partial_errors(&mut self, v: VertexId, out: &mut Vec<CallError>) {
+        self.eng.finalize(v);
+        let w = self.eng.store.deref(v);
+        let x = self.eng.store.v(w);
+        if let Some(b) = &x.err {
+            if !b.is_incomplete() {
+                out.push(CallError {
+                    raw: false,
+                    ..CallError::from_bottom(b)
+                });
+            }
+            return;
+        }
+        for a in x.arcs.clone() {
+            let ax = self.eng.store.v(a);
+            if !ax.label.is_regular() && ax.label.as_index().is_none() {
+                continue;
+            }
+            match ax.arc_type {
+                ArcType::Member => self.partial_errors(a, out),
+                ArcType::Required => {
+                    out.push(CallError::incomplete("field is required but not present"));
+                }
+                _ => {}
             }
         }
     }

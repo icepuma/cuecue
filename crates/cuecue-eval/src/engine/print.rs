@@ -1,9 +1,12 @@
 //! Printing values as CUE syntax, for messages.
 
 use crate::engine::Engine;
+use crate::error::{Bottom, ErrCode};
 use crate::ir::ArcType;
+use crate::ir::Ir;
 use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
+use crate::store::{ConjExpr, VertexId};
 use crate::value::Value;
 
 /// Depth limit for printing nested values in messages.
@@ -59,8 +62,53 @@ impl Engine {
                     .map_or_else(String::new, |f| f.name.clone());
                 s.push_str(&name);
             }
-            Value::Bottom(_) => s.push_str("_|_"),
+            Value::Bottom(b) => self.write_bottom(s, b, None),
             Value::Vertex(w) => self.write_vertex(s, *w, depth),
+        }
+    }
+
+    /// An error value as Go prints it in messages: `_|_(path: msg (and N more errors))`. The
+    /// path is that of the value in error, if known; explicit errors and cycles have none.
+    fn write_bottom(&self, s: &mut String, b: &Bottom, at: Option<VertexId>) {
+        s.push_str("_|_(");
+        if !matches!(b.code, ErrCode::User | ErrCode::Cycle) {
+            let path = b.path.clone().or_else(|| at.map(|w| self.path_of(w)));
+            if let Some(p) = path.filter(|p| !p.is_empty()) {
+                s.push_str(&self.path_string(&p));
+                s.push_str(": ");
+            }
+        }
+        s.push_str(&b.msg);
+        if !b.children.is_empty() {
+            s.push_str(" (and ");
+            s.push_str(&b.children.len().to_string());
+            s.push_str(" more errors)");
+        }
+        s.push(')');
+    }
+
+    /// The vertex a list or struct shares its structure with: one declared by exactly one
+    /// reference to another value (`x: #a`).
+    fn shared_target(&mut self, w: VertexId) -> Option<VertexId> {
+        let cs = &self.store.v(w).conjuncts;
+        let [c] = cs.as_slice() else { return None };
+        let (ConjExpr::Expr(e), env) = (&c.expr, c.env) else {
+            return None;
+        };
+        let e = *e;
+        if !matches!(self.prog.ir(e), Ir::FieldRef { .. } | Ir::Selector { .. }) {
+            return None;
+        }
+        let t = self.resolve(e, env).ok()??;
+        let t = self.store.deref(t);
+        (t != w).then_some(t)
+    }
+
+    /// A field or element, so that an error in it prints with its path.
+    fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32) {
+        match self.value_of(a) {
+            Value::Bottom(b) => self.write_bottom(s, &b, Some(a)),
+            v => self.write_value(s, &v, depth),
         }
     }
 
@@ -72,8 +120,18 @@ impl Engine {
             s.push_str("...");
             return;
         }
-        if x.err.is_some() {
-            s.push_str("_|_");
+        if let Some(b) = &x.err {
+            self.write_bottom(s, b, Some(w));
+            return;
+        }
+        if (x.is_list || x.is_struct)
+            && let Some(t) = self.shared_target(w)
+        {
+            // Structure shared with another value (`x: #a`): Go prints a reference to it.
+            s.push_str("~(");
+            let path = self.path_of(t);
+            s.push_str(&self.path_string(&path));
+            s.push(')');
             return;
         }
         if x.is_disjunction {
@@ -99,15 +157,9 @@ impl Engine {
                     s.push(',');
                 }
                 first = false;
-                let v = self.value_of(a);
-                self.write_value(s, &v, depth + 1);
+                self.write_arc(s, a, depth + 1);
             }
-            if x.list_open {
-                if !first {
-                    s.push(',');
-                }
-                s.push_str("...");
-            }
+            // Go prints an open list by its elements only.
             s.push(']');
             return;
         }
@@ -130,8 +182,7 @@ impl Engine {
                     _ => {}
                 }
                 s.push(':');
-                let v = self.value_of(a);
-                self.write_value(s, &v, depth + 1);
+                self.write_arc(s, a, depth + 1);
             }
             s.push('}');
             return;

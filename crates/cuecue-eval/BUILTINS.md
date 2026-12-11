@@ -62,7 +62,9 @@ let rt = cuecue_eval::Runtime::new(reg);
 - `func`: arguments are checked as Go checks them: the kind must fit the parameter's
   (`cannot use 1 (type int) as string in argument 1 to strings.ToUpper`), a disjunction must
   be resolved, and a scalar must be concrete (`non-concrete value string`, incomplete). Lists
-  and structs are passed as they are; the builtin judges their contents (`check_final`).
+  and structs are passed as they are; the builtin judges their contents (`check_final` for
+  Go's `Validate(Final, Concrete)`, `check_final_partial` for `Validate(Final)`). A parameter of
+  kind `TOP` reports `non-concrete argument i`, as Go's `cue.Value` arguments do.
   `.choices(&[...])` restricts the last parameter to some strings (`path`'s `os`).
 - `raw_func`: arguments are passed unchecked, possibly non-concrete (`len`, `close`, `and`).
 - `validator`: a `bool` function whose first parameter is the validated value.
