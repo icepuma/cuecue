@@ -4,9 +4,11 @@ cl-1204137
 cmd_after
 cmd_baddisplay
 cmd_concurrent
+cmd_cycle
 cmd_datafiles
 cmd_debug
 cmd_dep
+cmd_dep_cycle
 cmd_depissue
 cmd_deppkg
 cmd_dir
