@@ -57,6 +57,7 @@ mod publish;
 mod registry;
 mod replace;
 pub mod semver;
+pub mod server;
 mod tidy;
 mod zip;
 

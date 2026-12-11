@@ -593,6 +593,9 @@ impl Pass<'_, '_> {
             _ => None,
         };
         let mut out = Vec::new();
+        // An error resolving an import other than a missing package fails this package, but
+        // its imports still load.
+        let mut err = None;
         for imp in imports {
             let imp = repls.map_or(imp.clone(), |r| r.canonical_import_path(&imp));
             let mut ip = ImportPath::parse(&imp);
@@ -601,10 +604,14 @@ impl Pass<'_, '_> {
                 && !is_stdlib_package(&imp)
             {
                 let dd = |prefix: &str| self.dependency_default(dep, prefix);
-                if let Ok((ModRef::Dep(found), _)) = self.import_from_modules(&imp, &dd) {
-                    semver::major(found.version()).clone_into(&mut ip.version);
-                    out.push(ip.canonical().to_string());
-                    continue;
+                match self.import_from_modules(&imp, &dd) {
+                    Ok((ModRef::Dep(found), _)) => {
+                        semver::major(found.version()).clone_into(&mut ip.version);
+                        out.push(ip.canonical().to_string());
+                        continue;
+                    }
+                    Err(e @ PkgErr::Other(_)) => err = Some(e),
+                    _ => {}
                 }
             }
             out.push(imp);
@@ -613,7 +620,7 @@ impl Pass<'_, '_> {
             Pkg {
                 path: path.to_owned(),
                 module: Some(m),
-                err: None,
+                err,
             },
             out,
         ))

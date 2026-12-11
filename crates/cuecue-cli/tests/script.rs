@@ -35,23 +35,21 @@ struct Script {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     stdin: Option<String>,
-    /// Commands started with a trailing `&`, collected by `wait`.
+    /// Commands started with a trailing `&` or `&name&`, collected by `wait`.
     background: Vec<Background>,
     /// Registries started by `memregistry`, stopped when the script ends.
     servers: Vec<registry::Server>,
 }
 
-/// A background `exec`: its command line, expectation and running thread.
+/// A background `exec`: its name (empty if none), command line, expectation and process.
 struct Background {
+    name: String,
     line: String,
     neg: bool,
     maybe: bool,
     exitzero: bool,
-    handle: std::thread::JoinHandle<Result<std::process::Output, String>>,
+    run: timeout::Running,
 }
-
-/// `cue mod` commands cuecue does not implement.
-const MOD_OUT_OF_SCOPE: &[&str] = &["registry"];
 
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &["trim", "lsp", "exp", "completion", "add", "refactor"];
@@ -74,6 +72,7 @@ const SUPPORTED: &[&str] = &[
     "skip",
     "stop",
     "wait",
+    "waitmatch",
     "chmod",
     "symlink",
     "env-fill",
@@ -309,11 +308,20 @@ impl Script {
         }
     }
 
-    /// Lets background commands still running at the end of the script finish.
+    /// Stops the background commands still running at the end of the script; their status
+    /// is ignored, as in Go.
     fn wait_background(&mut self) {
         for b in self.background.drain(..) {
-            let _ = b.handle.join();
+            b.run.kill();
         }
+    }
+
+    /// The running background command `name`.
+    fn find_background(&self, name: &str) -> Result<usize, String> {
+        self.background
+            .iter()
+            .position(|b| !name.is_empty() && b.name == name)
+            .ok_or_else(|| format!("unknown background process {name:?}"))
     }
 
     fn read(&self, name: &str) -> Result<String, String> {
@@ -362,9 +370,21 @@ impl Script {
             "skip" | "stop" => return Ok(true),
             "exec" => {
                 let name = arg(0)?;
+                // `&` or `&name&` (testscript's `backgroundSpecifier`).
+                let bg_name = |l: &str| {
+                    let n = l.strip_prefix('&')?;
+                    if n.is_empty() {
+                        return Some(String::new());
+                    }
+                    let n = n.strip_suffix('&')?;
+                    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                        .then(|| n.to_owned())
+                };
                 let (args, bg) = match args.split_last() {
-                    Some((l, rest)) if l == "&" => (rest, true),
-                    _ => (args, false),
+                    Some((l, rest)) if !rest.is_empty() && bg_name(l).is_some() => {
+                        (rest, bg_name(l))
+                    }
+                    _ => (args, None),
                 };
                 let prog = program(&name, bin)
                     .ok_or_else(|| format!("exec: {name:?}: executable file not found in $PATH"))?;
@@ -376,32 +396,80 @@ impl Script {
                 let stdin = self.stdin.take();
                 let line = args.join(" ");
                 let exitzero = name == "cue_exitzero";
-                if bg {
-                    let handle =
-                        std::thread::spawn(move || timeout::output(&mut cmd, stdin.as_deref()));
+                if let Some(name) = bg {
+                    if self.find_background(&name).is_ok() {
+                        return Err(format!("duplicate background process name {name:?}"));
+                    }
+                    let run = timeout::spawn(&mut cmd, stdin.as_deref())?;
                     self.background.push(Background {
+                        name,
                         line,
                         neg,
                         maybe,
                         exitzero,
-                        handle,
+                        run,
                     });
+                    self.stdout.clear();
+                    self.stderr.clear();
                 } else {
                     let o = timeout::output(&mut cmd, stdin.as_deref())?;
                     self.finish(&line, (neg, maybe, exitzero), o)?;
                 }
             }
             "wait" => {
+                if args.len() > 1 {
+                    return Err("usage: wait [name]".into());
+                }
+                let bgs = match args.first() {
+                    Some(name) => {
+                        let i = self.find_background(name)?;
+                        vec![self.background.remove(i)]
+                    }
+                    None => std::mem::take(&mut self.background),
+                };
                 // Each background command's output is appended in start order, as in Go.
                 let (mut out, mut err) = (Vec::new(), Vec::new());
-                for b in std::mem::take(&mut self.background) {
-                    let o = b.handle.join().map_err(|_| "wait: panic".to_owned())??;
+                for b in bgs {
+                    let o = b.run.wait()?;
                     self.finish(&b.line, (b.neg, b.maybe, b.exitzero), o)?;
                     out.append(&mut self.stdout);
                     err.append(&mut self.stderr);
                 }
                 self.stdout = out;
                 self.stderr = err;
+            }
+            "waitmatch" => {
+                let (stderr, args) = match args.split_first() {
+                    Some((f, rest)) if f == "-stderr" => (true, rest),
+                    _ => (false, args),
+                };
+                let [name, pat, vars @ ..] = args else {
+                    return Err("usage: waitmatch [-stderr] command pattern [var...]".into());
+                };
+                let b = &self.background[self.find_background(name)?];
+                let re = Regex::new(pat).map_err(|e| format!("bad regexp {pat}: {e}"))?;
+                let n = re.captures_len() - 1;
+                if vars.len() > n {
+                    return Err(format!(
+                        "cannot set {} variables from {n} subexpressions",
+                        vars.len()
+                    ));
+                }
+                let (out, stream) = if stderr {
+                    (&b.run.stderr, "stderr")
+                } else {
+                    (&b.run.stdout, "stdout")
+                };
+                let want = format!("a line matching `{pat}` to {stream}");
+                let m = out
+                    .wait_line(&re)
+                    .map_err(|_| {
+                        format!("test timed out while waiting for {name:?} to print {want}")
+                    })?
+                    .ok_or_else(|| format!("{name:?} exited without printing {want}"))?;
+                for (k, v) in vars.iter().zip(m) {
+                    self.env.push((k.clone(), v));
+                }
             }
             "stdout" | "stderr" | "grep" => {
                 let mut i = 0;
@@ -715,15 +783,6 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             let sub = ws.next().unwrap_or_default();
             if OUT_OF_SCOPE.contains(&sub) {
                 return Outcome::Unsupported(format!("cue {sub}"));
-            }
-            // Their help text is supported.
-            let help = l.split_whitespace().any(|a| a == "-h" || a == "--help");
-            if sub == "mod"
-                && !help
-                && let Some(m) = ws.next()
-                && MOD_OUT_OF_SCOPE.contains(&m)
-            {
-                return Outcome::Unsupported(format!("cue mod {m}"));
             }
             if sub == "get" && ws.next() == Some("go") {
                 return Outcome::Unsupported("cue get go".to_owned());
