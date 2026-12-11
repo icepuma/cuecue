@@ -3,6 +3,8 @@
 
 use std::fmt::Write as _;
 
+use crate::go::unicode;
+
 /// A block of a doc comment.
 enum Block {
     Para(String),
@@ -483,8 +485,8 @@ fn is_list(l: &str) -> bool {
 
 /// `parseLinkedText` and the printing of its result: links to definitions print as
 /// `[text]` and mark them used; other text converts old-style quotes.
-// ponytail: doc links (`[io.Reader]`) print as plain text, which differs from Go only for
-// old-style quotes next to a URL inside the brackets.
+/// Go's `parseLinkedText` as printed: `[text]` of a used link definition or a doc link
+/// keeps its brackets around the text parsed without auto-links.
 fn linked_text(text: &str, links: &mut [LinkDef]) -> String {
     let b = text.as_bytes();
     let mut out = String::new();
@@ -502,8 +504,12 @@ fn linked_text(text: &str, links: &mut [LinkDef]) -> String {
             b']' => {
                 if let Some(s) = start {
                     let key = String::from_utf8_lossy(&buf).into_owned();
-                    if let Some(d) = links.iter_mut().find(|d| d.text == key) {
+                    let def = links.iter_mut().find(|d| d.text == key);
+                    let found = def.is_some();
+                    if let Some(d) = def {
                         d.used = true;
+                    }
+                    if found || doc_link(&text[s + 1..i], &text[..s], &text[i + 1..]) {
                         out.push_str(&plain_text(&text[wrote..s], true));
                         out.push('[');
                         out.push_str(&plain_text(&text[s + 1..i], false));
@@ -571,13 +577,82 @@ fn plain_text(s: &str, auto_link: bool) -> String {
     out
 }
 
+/// Go's `docLink`, with go/printer's parser: no `LookupPackage` and a `lookupSym` that
+/// finds nothing. Doc links must be preceded and followed by punctuation, spaces, tabs,
+/// or the start or end of the text.
+fn doc_link(text: &str, before: &str, after: &str) -> bool {
+    let sep =
+        |r: Option<char>| r.is_none_or(|r| unicode::is_punct(r) || matches!(r, ' ' | '\t' | '\n'));
+    if !sep(before.chars().next_back()) || !sep(after.chars().next()) {
+        return false;
+    }
+    let text = text.strip_prefix('*').unwrap_or(text);
+    let (mut pkg, name) = split_doc_name(text);
+    if name.is_some() {
+        pkg = split_doc_name(pkg).0;
+    }
+    if pkg.is_empty() {
+        // lookupSym reports no symbols.
+        return false;
+    }
+    lookup_pkg(pkg)
+}
+
+/// Go's `splitDocName`: `before.Name` with a capitalized Go identifier `Name`.
+fn split_doc_name(text: &str) -> (&str, Option<&str>) {
+    let i = text.rfind('.');
+    let name = &text[i.map_or(0, |i| i + 1)..];
+    if !is_name(name) {
+        return (text, None);
+    }
+    (i.map_or("", |i| &text[..i]), Some(name))
+}
+
+/// Go's `isName`: a capitalized Go identifier.
+fn is_name(s: &str) -> bool {
+    !s.is_empty() && ident_len(s) == s.len() && s.chars().next().is_some_and(unicode::is_upper)
+}
+
+/// Go's `lookupPkg` without `LookupPackage`: a valid full import path, or a standard
+/// library package with a single-element import path.
+fn lookup_pkg(pkg: &str) -> bool {
+    if pkg.contains('/') {
+        return valid_import_path(pkg);
+    }
+    STD_PKGS.binary_search(&pkg).is_ok()
+}
+
+/// Go's `stdPkgs` (go/doc/comment/std.go, Go 1.27.4).
+const STD_PKGS: &[&str] = &[
+    "bufio", "bytes", "cmp", "context", "crypto", "embed", "encoding", "errors", "expvar", "flag",
+    "fmt", "hash", "html", "image", "io", "iter", "log", "maps", "math", "mime", "net", "os",
+    "path", "plugin", "reflect", "regexp", "runtime", "slices", "sort", "strconv", "strings",
+    "structs", "sync", "syscall", "testing", "time", "unicode", "unique", "unsafe", "uuid", "weak",
+];
+
+/// Go's `validImportPath`.
+fn valid_import_path(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('-') || path.contains("//") || path.ends_with('/') {
+        return false;
+    }
+    path.split('/').all(|elem| {
+        !elem.is_empty()
+            && !elem.starts_with('.')
+            && !elem.ends_with('.')
+            && elem
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'~' | b'_' | b'+'))
+    })
+}
+
+/// Go's `ident`: the length of the `[\pL_][\pL_0-9]*` prefix of `s`.
 fn ident_len(s: &str) -> usize {
     let mut n = 0;
     for (i, c) in s.char_indices() {
         let ok = if c.is_ascii() {
             c.is_ascii_alphanumeric() || c == '_'
         } else {
-            c.is_alphabetic()
+            unicode::is_letter(c)
         };
         if !ok || (i == 0 && c.is_ascii_digit()) {
             break;
@@ -706,6 +781,18 @@ mod tests {
                 "//",
                 "// end",
             ]
+        );
+    }
+
+    #[test]
+    fn doc_links_end_urls() {
+        let lines = vec![
+            "// http://x.com/[io.Reader]'' and http://x.com/[Foo]'' and [a/b.C]'' [a//b.C]''"
+                .to_owned(),
+        ];
+        assert_eq!(
+            super::format(&lines),
+            ["// http://x.com/[io.Reader]” and http://x.com/[Foo]'' and [a/b.C]” [a//b.C]”"]
         );
     }
 }
