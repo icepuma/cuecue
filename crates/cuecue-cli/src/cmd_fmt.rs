@@ -66,6 +66,12 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
     } else {
         a.args.clone()
     };
+    if files_mode && args.iter().any(|a| a.contains("...")) {
+        return Err(Fail::new("cannot use \"...\" in --files mode"));
+    }
+    // `--files` formats each file as it finds it: an argument that fails stops the walk,
+    // after the files before it (Go's `filepath.WalkDir` per argument).
+    let mut failed = None;
     let mut forced_cue = false;
     for arg in &args {
         // `cue:` makes the files after it CUE whatever their extension.
@@ -91,10 +97,13 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
                 Some(e) => return Err(Fail::new(format!("unknown file extension .{e}"))),
             }
         }
-        if files_mode && arg.contains("...") {
-            return Err(Fail::new("cannot use \"...\" in --files mode"));
+        match collect(arg, files_mode, &mut paths) {
+            Err(e) if files_mode => {
+                failed = Some(e);
+                break;
+            }
+            r => r?,
         }
-        collect(arg, files_mode, &mut paths)?;
     }
     let _ = stdin;
     // Files named together form an instance: `cue` orders them by depth, then name.
@@ -162,6 +171,9 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
         }
     }
     output::stdout(&out)?;
+    if let Some(e) = failed {
+        return Err(e);
+    }
     if on(a.check) && unformatted {
         return Err(Fail::new(""));
     }
