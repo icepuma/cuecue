@@ -43,7 +43,7 @@ pub mod lexer;
 pub mod literal;
 mod parser;
 mod source;
-mod version;
+pub mod version;
 
 pub use ast::*;
 pub use diagnostic::Diagnostic;

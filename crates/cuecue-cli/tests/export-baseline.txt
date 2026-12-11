@@ -239,6 +239,7 @@ cmd/export_issue2354.2 yaml
 cmd/export_issue2391.1
 cmd/export_issue2391.2
 cmd/export_issue2391.3
+cmd/export_issue2391.3 msg
 cmd/export_issue3341.1
 cmd/export_issue3341.1 yaml
 cmd/export_issue3341.2
@@ -265,6 +266,8 @@ cmd/export_issue3371.3
 cmd/export_issue3371.3 yaml
 cmd/export_issue3371.4
 cmd/export_issue3371.4 msg
+cmd/export_issue3511.1
+cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
 cmd/export_issue3986.1
 cmd/export_issue3999.1
@@ -856,6 +859,7 @@ cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
 cue/cycle/049_self-reference_cycles_conflicts_with_strings
 cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
 cue/cycle/050_resolved_self-reference_cycles_with_disjunctions
+cue/cycle/050_resolved_self-reference_cycles_with_disjunctions msg
 cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
@@ -1086,6 +1090,7 @@ cue/disjunctions/propagate_err
 cue/disjunctions/propagate_err msg
 cue/disjunctions/resolve
 cue/disjunctions/specdeviation
+cue/disjunctions/specdeviation msg
 cue/eval/basictypes
 cue/eval/basictypes msg
 cue/eval/bounds
@@ -1170,6 +1175,8 @@ cue/eval/issue494 yaml
 cue/eval/issue500
 cue/eval/issue500 yaml
 cue/eval/issue545
+cue/eval/issue599
+cue/eval/issue599 yaml
 cue/eval/issue962
 cue/eval/let
 cue/eval/letjoin
@@ -1270,6 +1277,7 @@ cue/export/issue854
 cue/fulleval/000_detect_conflicting_value
 cue/fulleval/000_detect_conflicting_value msg
 cue/fulleval/001_conflicts_in_optional_fields_are_okay_
+cue/fulleval/001_conflicts_in_optional_fields_are_okay_ msg
 cue/fulleval/002_resolve_all_disjunctions
 cue/fulleval/002_resolve_all_disjunctions yaml
 cue/fulleval/003_field_templates
@@ -1394,11 +1402,13 @@ cue/lists/021_list_equality msg
 cue/lists/bottomellipsis
 cue/lists/bottomellipsis msg
 cue/lists/closelist
+cue/lists/closelist msg
 cue/lists/closeslice
 cue/lists/closeslice msg
 cue/lists/openlists
 cue/lists/openlists_gate
 cue/lists/openlists_noexp
+cue/lists/openlists_noexp msg
 cue/packages/builtin
 cue/packages/builtin msg
 cue/packages/embed

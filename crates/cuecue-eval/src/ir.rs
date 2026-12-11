@@ -354,6 +354,9 @@ pub(crate) struct Program {
     pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
     /// Where each of [`Program::struct_attrs`] is written, in the same order.
     pub(crate) struct_attr_pos: crate::hash::FxMap<StructId, Vec<Pos>>,
+    /// The doc comment of each of [`Program::struct_attrs`], in the same order; only for
+    /// literals where one has a doc comment.
+    pub(crate) struct_attr_docs: crate::hash::FxMap<StructId, Vec<Option<Arc<str>>>>,
     /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
     /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
     pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
@@ -416,6 +419,11 @@ impl Program {
     /// body).
     pub(crate) fn struct_attrs(&self, id: StructId) -> &[DeclAttr] {
         self.struct_attrs.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The doc comment of the `i`th declaration attribute of a struct literal.
+    pub(crate) fn struct_attr_doc(&self, id: StructId, i: usize) -> Option<&Arc<str>> {
+        self.struct_attr_docs.get(&id)?.get(i)?.as_ref()
     }
 
     /// The source text of a number literal, if not a plain decimal integer.
