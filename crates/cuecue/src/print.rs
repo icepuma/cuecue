@@ -518,6 +518,10 @@ impl Printer<'_> {
             }
             Decl::Ellipsis => self.out.push_str("..."),
             Decl::Embed(e) => self.expr(e, depth, 0),
+            Decl::Let { name, value } => {
+                let _ = write!(self.out, "let {name} = ");
+                self.expr(value, depth, 0);
+            }
             Decl::Comprehension { clauses, body } => {
                 self.clauses(clauses, depth);
                 self.expr(body, depth, 0);

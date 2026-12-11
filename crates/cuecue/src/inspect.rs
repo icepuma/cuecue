@@ -431,6 +431,20 @@ mod syntax_tests {
     }
 
     #[test]
+    fn lets_keep_names() {
+        let mut ctx = Context::new();
+        let root = ctx
+            .compile_str("in.cue", "x: {\n\tlet y = 1\n\tz: y\n}\n")
+            .unwrap();
+        let x = ctx.lookup(root, "x").unwrap();
+        let o = crate::PrintOptions {
+            schema: true,
+            ..Default::default()
+        };
+        assert_eq!(ctx.print(x, &o), "let y = 1\nz: y\n");
+    }
+
+    #[test]
     fn subsumption_and_closedness() {
         let mut ctx = Context::new();
         let src = "a: >=0\nb: >1\nc: int\n#D: {x: {y: int}}\nd: #D\ne: close({x: {}})\n";

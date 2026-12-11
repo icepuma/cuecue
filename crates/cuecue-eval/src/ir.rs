@@ -360,19 +360,16 @@ impl Program {
     }
 
     /// The name of a `let`.
-    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
     pub(crate) fn let_name(&self, id: LetId) -> &str {
         self.let_names.get(id.0 as usize).map_or("_", |n| n)
     }
 
     /// The `let` declarations of a struct literal: (index in `decls` they precede, let).
-    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
     pub(crate) fn struct_lets(&self, id: StructId) -> &[(u32, LetId)] {
         self.struct_lets.get(&id).map_or(&[], Vec::as_slice)
     }
 
     /// The alias name a [`Ir::LabelRef`] or [`Ir::ValueRef`] was written as.
-    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
     pub(crate) fn ref_name(&self, id: ExprId) -> Option<&str> {
         self.ref_names.get(&id).map(|n| &**n)
     }

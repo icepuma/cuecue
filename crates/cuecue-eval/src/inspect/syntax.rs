@@ -94,6 +94,11 @@ pub enum Decl {
         clauses: Vec<Clause>,
         body: Expr,
     },
+    /// `let name = value`
+    Let {
+        name: String,
+        value: Expr,
+    },
 }
 
 /// A list literal element.
@@ -170,7 +175,9 @@ impl Expr {
 impl Decl {
     fn walk(&self, f: &mut dyn FnMut(&Expr)) {
         match self {
-            Decl::Field { value, .. } | Decl::Embed(value) => value.walk(f),
+            Decl::Field { value, .. } | Decl::Embed(value) | Decl::Let { value, .. } => {
+                value.walk(f);
+            }
             Decl::Dynamic { key, value, .. } | Decl::Pattern { filter: key, value } => {
                 key.walk(f);
                 value.walk(f);
@@ -252,12 +259,14 @@ struct Merge {
     fields: Vec<(Label, ArcType, Vec<ExprId>)>,
     ellipsis: bool,
     structs: usize,
+    /// `let` declarations of the merged literals, in order.
+    lets: Vec<crate::ir::LetId>,
 }
 
 impl Runtime {
     /// The conjuncts of `v` as written (Go's `Value.Source`, one per conjunct): `k: #D & {h:
     /// 1}` gives `[And([#D, {h: 1}])]`. References keep their names, struct literals all their
-    /// declarations. `let` references are replaced by the let's expression.
+    /// declarations, `let`s included.
     pub fn syntax(&mut self, v: VertexId) -> Vec<Expr> {
         let cs = self.eng.store.v(v).conjuncts.clone();
         cs.into_iter()
@@ -314,7 +323,7 @@ impl Runtime {
             let e = self.value_syntax(t, depth);
             m.embeds.push(e);
         }
-        if m.fields.is_empty() && !m.ellipsis {
+        if m.fields.is_empty() && !m.ellipsis && m.lets.is_empty() {
             match m.embeds.len() + m.conjuncts.len() {
                 0 if m.structs > 0 => return Expr::Struct(Vec::new()),
                 0 => return Expr::Top,
@@ -328,7 +337,11 @@ impl Runtime {
                 _ => {}
             }
         }
-        let mut decls: Vec<Decl> = m.embeds.into_iter().map(Decl::Embed).collect();
+        let mut decls: Vec<Decl> = Vec::new();
+        for id in std::mem::take(&mut m.lets) {
+            decls.push(self.let_decl(id, depth));
+        }
+        decls.extend(m.embeds.into_iter().map(Decl::Embed));
         if let Some(s) = src {
             self.eng.expand(s);
         }
@@ -406,6 +419,11 @@ impl Runtime {
                     return;
                 }
                 m.structs += 1;
+                for &(_, id) in self.eng.prog.struct_lets(sid) {
+                    if !m.lets.contains(&id) {
+                        m.lets.push(id);
+                    }
+                }
                 for d in lit.decls {
                     match d {
                         IrDecl::Field { label, arc, value } => {
@@ -579,6 +597,14 @@ impl Runtime {
             .collect()
     }
 
+    fn let_decl(&mut self, id: crate::ir::LetId, depth: u32) -> Decl {
+        let x = self.eng.prog.let_expr(id);
+        Decl::Let {
+            name: self.eng.prog.let_name(id).to_owned(),
+            value: self.ir_syntax(x, depth + 1),
+        }
+    }
+
     /// An IR expression as syntax.
     pub(crate) fn ir_syntax(&mut self, e: ExprId, depth: u32) -> Expr {
         if depth > MAX_DEPTH {
@@ -606,8 +632,13 @@ impl Runtime {
             },
             Ir::Struct(sid) => {
                 let lit = self.eng.prog.strukt(sid).clone();
-                let mut out = Vec::with_capacity(lit.decls.len());
-                for decl in lit.decls {
+                let lets = self.eng.prog.struct_lets(sid).to_vec();
+                let mut out = Vec::with_capacity(lit.decls.len() + lets.len());
+                let n = lit.decls.len();
+                for (i, decl) in lit.decls.into_iter().enumerate() {
+                    for &(_, id) in lets.iter().filter(|(at, _)| *at as usize == i) {
+                        out.push(self.let_decl(id, d));
+                    }
                     out.push(match decl {
                         IrDecl::Field { label, arc, value } => {
                             let meta = self.eng.prog.meta.get(&value).cloned();
@@ -650,6 +681,9 @@ impl Runtime {
                         },
                     });
                 }
+                for &(_, id) in lets.iter().filter(|(at, _)| *at as usize >= n) {
+                    out.push(self.let_decl(id, d));
+                }
                 Expr::Struct(out)
             }
             Ir::List { elems, rest } => Expr::List {
@@ -666,16 +700,12 @@ impl Runtime {
                 rest: rest.map(|r| r.map(|x| b(self, x))),
             },
             Ir::FieldRef { label, .. } => Expr::Ident(label.selector(&self.eng.int)),
-            // ponytail: pattern-alias names are not kept by the compiler; `_` keeps the
-            // syntax valid but loses the reference.
-            Ir::LabelRef { .. } | Ir::ValueRef { .. } => Expr::Top,
+            Ir::LabelRef { .. } | Ir::ValueRef { .. } => match self.eng.prog.ref_name(e) {
+                Some(n) => Expr::Ident(n.to_owned()),
+                None => Expr::Top,
+            },
             Ir::SelfRef => Expr::Ident("self".into()),
-            // ponytail: let names and declarations are not kept by the compiler, so a let
-            // reference is replaced by the let's expression.
-            Ir::LetRef { id, .. } => {
-                let x = self.eng.prog.let_expr(id);
-                self.ir_syntax(x, d)
-            }
+            Ir::LetRef { id, .. } => Expr::Ident(self.eng.prog.let_name(id).to_owned()),
             Ir::Import(p) => Expr::Import(
                 self.eng
                     .pkgs
