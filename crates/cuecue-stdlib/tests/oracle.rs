@@ -13,11 +13,14 @@ mod crypto;
 mod encoding;
 #[path = "oracle/net.rs"]
 mod net;
+#[path = "oracle/uuid.rs"]
+mod uuid;
 
 fn call(name: &str, a: &[Value]) -> Result<Value, StdError> {
     None.or_else(|| encoding::call(name, a))
         .or_else(|| crypto::call(name, a))
         .or_else(|| net::call(name, a))
+        .or_else(|| uuid::call(name, a))
         .unwrap_or_else(|| panic!("no dispatch for {name}"))
 }
 
@@ -93,5 +96,9 @@ fn net() {
     check("net");
 }
 
+#[test]
+fn uuid() {
+    check("uuid");
+}
 
 

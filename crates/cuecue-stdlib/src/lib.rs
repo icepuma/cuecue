@@ -14,5 +14,6 @@ pub mod encoding;
 mod error;
 pub mod net;
 pub mod text;
+pub mod uuid;
 
 pub use error::StdError;
