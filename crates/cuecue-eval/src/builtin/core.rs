@@ -1,20 +1,27 @@
 //! Predeclared builtins: `len`, `close`, `and`, `or`, `div`, `mod`, `quo`, `rem`, `error`.
 
-use super::{Call, CallError, Package, Val};
+use super::{Call, CallError, Imp, Mode, Package, Val};
 use crate::kind::Kind;
 use crate::num::Num;
 
 pub(super) fn package() -> Package {
     let int2 = [Kind::INT, Kind::INT];
     Package::new("")
-        .raw_func(
+        .func_with(
             "len",
             &[Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING],
             Kind::INT,
-            len,
+            Mode::Resolved,
+            Imp::Static(len),
         )
         .raw_func("close", &[Kind::TOP], Kind::TOP, close)
-        .raw_func("and", &[Kind::LIST], Kind::TOP, and)
+        .func_with(
+            "and",
+            &[Kind::LIST],
+            Kind::TOP,
+            Mode::Resolved,
+            Imp::Static(and),
+        )
         .raw_func("or", &[Kind::LIST], Kind::TOP, or)
         .func("div", &int2, Kind::INT, div)
         .func("mod", &int2, Kind::INT, modulo)

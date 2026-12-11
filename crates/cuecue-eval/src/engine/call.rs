@@ -147,7 +147,7 @@ impl Engine {
                 continue;
             }
             let at = arg_pos.get(i).copied().unwrap_or(Pos::NONE);
-            match self.check_arg(&func, i, &v, at) {
+            match self.check_arg(&func, i, &v, at, !func.resolved) {
                 Ok(c) => args.push(c),
                 Err(b) => return b,
             }
@@ -175,8 +175,17 @@ impl Engine {
     /// Argument `i` of a call to `func`, checked as Go checks it before the call: its kind
     /// must fit the parameter's and a scalar must be concrete. A list or struct is passed as
     /// is; the builtin judges its contents (`json.Marshal` reports what is incomplete).
-    /// A rejected argument is reported at `at`, where it came from.
-    fn check_arg(&mut self, func: &Func, i: usize, v: &Value, at: Pos) -> Result<Value, Value> {
+    /// A rejected argument is reported at `at`, where it came from. With `accessor`, the
+    /// argument is also checked as Go's typed accessors (`CallCtxt.String`) read it: concrete
+    /// and, for a restricted parameter, one of its choices.
+    fn check_arg(
+        &mut self,
+        func: &Func,
+        i: usize,
+        v: &Value,
+        at: Pos,
+        accessor: bool,
+    ) -> Result<Value, Value> {
         let c = self.concrete(v);
         if let Value::Bottom(_) = c {
             return Err(c);
@@ -211,6 +220,9 @@ impl Engine {
         }
         // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
         // which reports a value that is not a list yet.
+        if !accessor {
+            return Ok(c);
+        }
         if pk != Kind::LIST && !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
             // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
             let what = if pk == Kind::TOP {

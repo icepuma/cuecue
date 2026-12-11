@@ -81,6 +81,10 @@ pub enum Mode {
     Concrete,
     /// Unchecked, possibly non-concrete arguments ([`Package::raw_func`]).
     Raw,
+    /// Arguments of the declared kinds with their defaults resolved, but possibly
+    /// non-concrete: Go's evaluation of the arguments of a builtin that reads them itself
+    /// (`len`, `and`). An unresolved disjunction is incomplete.
+    Resolved,
     /// A `bool` function usable as a validator ([`Package::validator`]).
     Validator,
     /// A validator whose arguments are passed unchecked, possibly non-concrete
@@ -99,6 +103,8 @@ pub struct Func {
     pub validator: bool,
     /// Arguments are passed as evaluated but possibly non-concrete values.
     pub raw: bool,
+    /// Arguments are kind-checked and resolved but may be non-concrete ([`Mode::Resolved`]).
+    pub resolved: bool,
     /// Defaults for trailing parameters (`path.Base(p)` means `path.Base(p, "unix")`).
     pub defaults: Vec<Const>,
     /// The strings the last parameter accepts, if restricted (`path`'s `os`).
@@ -185,6 +191,7 @@ impl Package {
             result: if validator { Kind::BOOL } else { result },
             validator,
             raw: matches!(mode, Mode::Raw | Mode::RawValidator),
+            resolved: mode == Mode::Resolved,
             defaults: Vec::new(),
             choices: Vec::new(),
             added: None,

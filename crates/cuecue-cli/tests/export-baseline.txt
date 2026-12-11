@@ -1229,6 +1229,7 @@ cue/fulleval/022_references_from_template_to_concrete yaml
 cue/fulleval/024_Issue_#23
 cue/fulleval/026_dont_convert_incomplete_errors_to_non-incomplete
 cue/fulleval/027_len_of_incomplete_types
+cue/fulleval/027_len_of_incomplete_types msg
 cue/fulleval/028_slice_rewrite_bug
 cue/fulleval/028_slice_rewrite_bug yaml
 cue/fulleval/029_Issue_#94
