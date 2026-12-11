@@ -73,6 +73,9 @@ enum Binding {
     LabelString(Label),
     /// An import; whether its name was written in the spec and differs from the default one.
     Import(PkgId, bool),
+    /// An import of a builtin package that does not exist (reported where it is imported):
+    /// the bottom its references evaluate to.
+    UndefinedBuiltin(ExprId),
     /// The value of a field with a dynamic or interpolated label (`(k)~X`): the field's
     /// label expression, evaluated in the field's scope ([`Ir::Outer`]).
     Dynamic(AstExpr),
@@ -101,6 +104,9 @@ pub(crate) struct Compiler<'a> {
     pub(crate) errors: Vec<CompileError>,
     /// Compile for a language version before v0.18 (see `StructLit::legacy_embed`).
     pub(crate) legacy_embed: bool,
+    /// Files without a package clause declare their fields across files too (the synthetic
+    /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
+    pub(crate) anon_file_scope: bool,
     frames: Vec<Frame>,
     /// Top-level identifier labels of all files.
     file_scope: FxSet<Box<str>>,
@@ -141,6 +147,7 @@ impl<'a> Compiler<'a> {
             imports,
             errors: Vec::new(),
             legacy_embed: false,
+            anon_file_scope: false,
             frames: Vec::new(),
             file_scope: FxSet::default(),
             path: Vec::new(),
@@ -177,10 +184,10 @@ impl<'a> Compiler<'a> {
     /// unification.
     pub(crate) fn compile_files(&mut self, files: &[SourceFile<'a>]) -> Vec<ExprId> {
         for f in files {
-            // References never resolve to files of an anonymous package (no package or
-            // `package _`).
-            let anonymous = f.ast.file.package.is_none_or(|p| f.ast.name(p.name) == "_");
-            if anonymous {
+            // Go's `compileFiles`: an anonymous file (no package or `package _`) declares
+            // nothing for other files.
+            let anon = f.ast.file.package.is_none_or(|p| f.ast.name(p.name) == "_");
+            if anon && !self.anon_file_scope {
                 continue;
             }
             for d in &f.ast[f.ast.file.decls] {
@@ -222,6 +229,9 @@ impl<'a> Compiler<'a> {
             }
             if experiment("openlists") {
                 self.prog.open_lists.push(f.file);
+            }
+            if experiment("explicitopen") || !self.legacy_embed {
+                self.prog.explicit_open.push(f.file);
             }
             let decls = f.ast.file.decls;
             let span = Span::new(0, 0);
@@ -330,16 +340,22 @@ impl<'a> Compiler<'a> {
                 frame.imports.push((name.as_str().into(), what, pos));
                 frame.names.insert(name.into(), Binding::Import(pkg, alias));
             }
-            // Go's `Runtime.buildSpec`: a path without a dot names a builtin package. The
-            // import is still checked for use.
+            // Go's `Runtime.buildSpec`: a path without a dot names a builtin package. Its name
+            // still resolves to the import (Go's `ImportReference` without an instance), which
+            // is checked for use.
             None if !path.contains('.') => {
+                let msg = format!("builtin package {path:?} undefined");
                 self.errors.push(CompileError {
                     path: String::new(),
                     prev: None,
-                    msg: format!("builtin package {path:?} undefined"),
+                    msg: msg.clone(),
                     pos,
                 });
                 frame.imports.push((name.as_str().into(), what, pos));
+                let bottom = self.add(Ir::Bottom(Some(msg.into())), pos);
+                frame
+                    .names
+                    .insert(name.into(), Binding::UndefinedBuiltin(bottom));
             }
             None => self.err_at(spec.path.start, format!("import failed: {path}")),
         }
@@ -471,6 +487,10 @@ impl<'a> Compiler<'a> {
                     self.prog.import_aliases.insert(id, Arc::from(name));
                 }
                 return id;
+            }
+            Some(Binding::UndefinedBuiltin(bottom)) => {
+                self.used_imports.insert(name.into());
+                return bottom;
             }
             None if self.file_scope.contains(name) => Ir::FieldRef {
                 up,

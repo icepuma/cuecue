@@ -49,11 +49,16 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
         proto: (&a.proto_path, a.package.as_deref()),
+        language_version: a.language_version.as_deref(),
     }
 }
 
 pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     reject_unsupported(a)?;
+    // Go's encoder interprets the value as a schema for these outputs, as `def` does.
+    if let Some(target) = schema_target(a) {
+        return def_generate(a, &target);
+    }
     let mut sink = Sink::new(
         a.out.as_deref(),
         a.outfile.as_deref(),
@@ -358,11 +363,15 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     )?;
     let env = Env::new()?;
     let loaded = input::load(&env, &a.args, &opts(a))?;
-    let Some(&(_, root)) = loaded.values.first() else {
+    let (Some(&(_, v)), Some(&root)) = (loaded.values.first(), loaded.roots.first()) else {
         return Ok(());
     };
-    let ctx = std::cell::RefCell::new(loaded.ctx);
-    let cv = CueValue::new(&ctx, root, root);
+    let mut lctx = loaded.ctx;
+    // Go's generators iterate the fields of the value, which fails on its errors.
+    lctx.validate(v, false)?;
+    let ctx = std::cell::RefCell::new(lctx);
+    // References of a `-e` value resolve in its instance.
+    let cv = CueValue::new(&ctx, root, v);
     let text = if t.openapi {
         openapi::generate(&cv, &openapi::GenConfig::default())
     } else {
@@ -370,7 +379,7 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     }
     .map_err(Fail::new)?;
     // The generated document is CUE (JSON for `OpenAPI`): evaluate it and encode it.
-    let mut out = cuecue::Context::new();
+    let mut out = cuecue::Context::with_registry(cuecue_schema::registry());
     let doc = out.compile_source("-", &text)?;
     if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();

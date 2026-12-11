@@ -84,7 +84,9 @@ impl Client {
     /// `GET /v2/<repo>/manifests/<tag>`; `None` if the registry says it does not exist.
     pub(crate) fn get_manifest(&self, loc: &Location, module: &str) -> Result<Option<Manifest>> {
         let url = format!("{}/manifests/{}", base(loc), loc.tag);
-        let mut resp = self.get(&url, loc, MANIFEST_ACCEPT)?;
+        let mut resp = self
+            .get(&url, loc, MANIFEST_ACCEPT)
+            .map_err(|e| request_err(e, loc, module, &url))?;
         if !resp.status().is_success() {
             return not_found_or_err(resp, loc, module);
         }
@@ -115,7 +117,9 @@ impl Client {
     ) -> Result<()> {
         let mut v = Verifier::new(digest, &format!("blob {digest} of {module}"))?;
         let url = format!("{}/blobs/{digest}", base(loc));
-        let resp = self.get(&url, loc, "*/*")?;
+        let resp = self
+            .get(&url, loc, "*/*")
+            .map_err(|e| request_err(e, loc, module, &url))?;
         if !resp.status().is_success() {
             not_found_or_err::<()>(resp, loc, module)?;
             return Err(Error::NotFound {
@@ -150,7 +154,9 @@ impl Client {
         let mut url = format!("{}/tags/list", base(loc));
         let mut tags = Vec::new();
         loop {
-            let mut resp = self.get(&url, loc, "application/json")?;
+            let mut resp = self
+                .get(&url, loc, "application/json")
+                .map_err(|e| request_err(e, loc, module, &url))?;
             if !resp.status().is_success() {
                 return not_found_or_err::<()>(resp, loc, module).map(|_| None);
             }
@@ -524,6 +530,20 @@ fn net(loc: &Location, e: &dyn std::fmt::Display) -> Error {
     Error::Network {
         host: loc.host.clone(),
         message: e.to_string(),
+    }
+}
+
+/// A failure inside the HTTP round trip (authentication, the network) as Go's `ociclient`
+/// reports it, `cannot do HTTP request: Get "<url>": <err>`, for module `module`.
+fn request_err(e: Error, loc: &Location, module: &str, url: &str) -> Error {
+    match e {
+        Error::Auth { message, .. } | Error::Network { message, .. } => registry_err(
+            loc,
+            module,
+            0,
+            format!("cannot do HTTP request: Get {url:?}: {message}"),
+        ),
+        e => e,
     }
 }
 

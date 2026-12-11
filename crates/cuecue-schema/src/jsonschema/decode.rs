@@ -966,7 +966,7 @@ impl Decoder<'_, '_, '_> {
                     .map(|x| self.const_value(x))
                     .collect();
                 let l = self.o.list(a);
-                self.o.set_pos(l);
+                self.set_pos_of(l, n);
                 l
             }
             STRUCT => {
@@ -978,7 +978,7 @@ impl Decoder<'_, '_, '_> {
                 }
                 let st = self.o.struct_raw(a);
                 let c = self.o.call_ident("close", vec![st]);
-                self.o.set_pos(c);
+                self.set_pos_of(c, n);
                 c
             }
             k => {
@@ -997,23 +997,31 @@ impl Decoder<'_, '_, '_> {
                     _ => T::String,
                 };
                 let x = self.o.lit(kind, &text);
-                self.o.set_pos(x);
+                self.set_pos_of(x, n);
                 if k & NUMBER == 0 {
                     return x;
                 }
                 if self.cfg.struct_cmp {
                     let u = self.o.unary(T::Eql, x);
-                    self.o.set_pos(u);
+                    self.set_pos_of(u, n);
                     return u;
                 }
                 let y = self.o.lit(kind, &text);
-                self.o.set_pos(y);
+                self.set_pos_of(y, n);
                 let ge = self.o.unary(T::Geq, x);
-                self.o.set_pos(ge);
+                self.set_pos_of(ge, n);
                 let le = self.o.unary(T::Leq, y);
-                self.o.set_pos(le);
+                self.set_pos_of(le, n);
                 self.o.binary(T::And, ge, le)
             }
+        }
+    }
+
+    /// Go's `setPos(x, n)`: `x` has the position of the input value `n`.
+    fn set_pos_of(&mut self, x: NodeId, n: V) {
+        self.o.set_pos(x);
+        if let Some(p) = self.doc.offset(n) {
+            self.o.mark(x, p);
         }
     }
 

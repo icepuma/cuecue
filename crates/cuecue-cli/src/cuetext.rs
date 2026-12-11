@@ -430,8 +430,12 @@ fn bytes(b: &[u8]) -> String {
 
 /// Formats generated CUE text like `cue` prints values.
 pub(crate) fn format(src: &str) -> String {
-    cuecue_format::format_source(src, &cuecue_format::FormatOptions::default())
-        .unwrap_or_else(|_| src.to_owned())
+    // Go's `cue import` writes with `format.Simplify()`.
+    let opts = cuecue_format::FormatOptions {
+        simplify: true,
+        ..cuecue_format::FormatOptions::default()
+    };
+    cuecue_format::format_source(src, &opts).unwrap_or_else(|_| src.to_owned())
 }
 
 /// A data document as a CUE file body (fields for a map, else the bare value). With `src`,

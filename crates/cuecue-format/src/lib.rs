@@ -105,6 +105,14 @@ pub fn format(ast: &Ast, src: &str, opts: &FormatOptions) -> Result<String, Form
     Ok(print(&mut tree, root, opts))
 }
 
+/// Lowers a parse of `src` to a [`Tree`] and returns it with its [`Node::File`], for tools
+/// that rewrite a file before printing it with [`print()`] (Go's `ast.File` + `format.Node`).
+///
+/// `ast` must come from a parse with [`ParseOptions::node_comments`] and no diagnostics.
+pub fn lower<'a>(ast: &Ast, src: &'a str) -> (Tree<'a>, NodeId) {
+    lower::lower(ast, src)
+}
+
 /// Parses and formats `src`. `cue fmt` refuses files with syntax errors, and so does this.
 ///
 /// # Errors
@@ -142,4 +150,24 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
     let mut out = String::with_capacity(tree.source().len() + 64);
     render::render(&c.d, &cfg, d, &mut out);
     out
+}
+
+/// [`format_source`] for CUE text that stands for a tree built without positions, as Go's
+/// export builds one (`cue def`, `cue eval`): struct braces carry no position, so such
+/// structs are laid out as generated ones (Go's `internal/pretty` finite width).
+///
+/// # Errors
+/// [`FormatError::Syntax`] if `src` is not valid CUE.
+pub fn format_generated(src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
+    let popts = ParseOptions::default().with_node_comments();
+    let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
+    if !r.diagnostics.is_empty() {
+        return Err(FormatError::Syntax);
+    }
+    let (mut tree, root) = lower::lower(&r.ast, src);
+    for i in 0..tree.len() {
+        #[allow(clippy::cast_possible_truncation)]
+        tree.node_mut(NodeId(i as u32)).unposition();
+    }
+    Ok(print(&mut tree, root, opts))
 }

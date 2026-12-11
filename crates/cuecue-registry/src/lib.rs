@@ -51,6 +51,7 @@ mod module;
 mod mvs;
 mod oci;
 mod registry;
+mod replace;
 pub mod semver;
 mod tidy;
 mod zip;
@@ -63,7 +64,8 @@ pub use module::{
     ImportPath, Version, check_file_path, check_import_path, check_path,
     check_path_without_version, escape_path, escape_version, is_stdlib_package, split_path_version,
 };
-pub use mvs::{Imports, ResolvedModules};
+pub use mvs::{Imports, Located, ResolvedModules};
 pub use registry::{Registry, latest_version};
-pub use tidy::{check_tidy, get, tidy};
+pub use replace::{MainModule, check_replacement};
+pub use tidy::{Tidied, check_tidy, get, tidy};
 pub use zip::{MAX_CUE_MOD, MAX_LICENSE, MAX_ZIP_FILE};

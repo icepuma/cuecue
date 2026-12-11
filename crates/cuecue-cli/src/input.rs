@@ -68,7 +68,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
     let insts = Loader::with_config(&fs, cfg)
         .load(args)
         .map_err(|e| Fail::new(e.to_string()))?;
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     for inst in insts {
         inp.cue |= !inst.files.is_empty();
@@ -152,6 +152,8 @@ pub(crate) struct LoadOpts<'a> {
     pub tags: &'a [String],
     /// `-T`
     pub tag_vars: bool,
+    /// `--language-version`: the version of input outside a module.
+    pub language_version: Option<&'a str>,
     /// `-I` and `-p`, for `.proto` files read as CUE.
     pub proto: (&'a [String], Option<&'a str>),
 }
@@ -167,6 +169,8 @@ pub(crate) struct Loaded {
     /// Per value: its instance, whose files' comments and package clause `cue def` prints
     /// ([`cuecue::Context::file_text`]); `None` for `-e` values.
     pub heads: Vec<Option<usize>>,
+    /// Per value: the instance value it was evaluated in, where its references resolve.
+    pub roots: Vec<cuecue::Value>,
     /// Per value: the `-l` labels it is placed under ([`cuecue::Selected::placement`]).
     pub places: Vec<Vec<String>>,
     /// Per value: which of its `-l` labels are identifiers ([`cuecue::Selected::placement_ident`]).
@@ -331,6 +335,19 @@ fn embed_schema(
     })
 }
 
+/// Go's `cuedebug.Flags.ParserTrace` from `CUE_DEBUG`: comma-separated `name[=bool]` flags.
+fn parser_trace(debug: &str) -> bool {
+    debug
+        .split(',')
+        .fold(false, |on, f| match f.split_once('=') {
+            Some((k, v)) if k.eq_ignore_ascii_case("parsertrace") => {
+                matches!(v, "1" | "t" | "T" | "true" | "TRUE" | "True")
+            }
+            None if f.eq_ignore_ascii_case("parsertrace") => true,
+            _ => on,
+        })
+}
+
 /// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
 /// `-e` expressions applied.
 pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
@@ -340,6 +357,11 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     cfg.tags = opts.tags.to_vec();
     cfg.proto_paths = opts.proto.0.to_vec();
     cfg.proto_package = opts.proto.1.map(str::to_owned);
+    if let Some(v) = opts.language_version.filter(|v| !v.is_empty()) {
+        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
+        cfg.language_version = Some(v.to_owned());
+    }
+    cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }
@@ -347,10 +369,10 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(env.root.join(&env.cwd));
+    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
     let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_interpreter(cuecue_schema::interpreter());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let built = ctx.build_instances(insts, &opts.build)?;
@@ -359,6 +381,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         values: Vec::new(),
         instances: Vec::new(),
         heads: Vec::new(),
+        roots: Vec::new(),
         places: Vec::new(),
         place_idents: Vec::new(),
         ids: Vec::new(),
@@ -367,6 +390,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     for s in built.values {
         l.places.push(s.placement);
         l.place_idents.push(s.placement_ident);
+        l.roots.push(s.root);
         l.ids.push(if several {
             built.instances[s.instance].id.clone()
         } else {
@@ -390,7 +414,7 @@ pub(crate) fn data_labels(
     let fs = OsFs::new(&env.root);
     let loader = Loader::with_config(&fs, LoadConfig::new(env.cwd.clone()));
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let mut out = Vec::new();
     for i in &insts {

@@ -77,6 +77,8 @@ impl Exported {
 struct Exporter<'a> {
     eng: &'a mut Engine,
     errs: Vec<ExportError>,
+    /// Vertices [`Exporter::check`] found free of errors (shared structure is checked once).
+    clean: crate::hash::FxSet<VertexId>,
 }
 
 impl Engine {
@@ -92,6 +94,7 @@ impl Engine {
         let mut x = Exporter {
             eng: self,
             errs: Vec::new(),
+            clean: crate::hash::FxSet::default(),
         };
         let out = x.vertex(v, &path);
         if x.errs.is_empty() {
@@ -262,6 +265,17 @@ impl Exporter<'_> {
     fn check(&mut self, a: VertexId, path: &[Label]) {
         self.eng.finalize(a);
         let w = self.eng.store.deref(a);
+        if self.clean.contains(&w) {
+            return;
+        }
+        let errs = self.errs.len();
+        self.check_arcs(w, path);
+        if self.errs.len() == errs {
+            self.clean.insert(w);
+        }
+    }
+
+    fn check_arcs(&mut self, w: VertexId, path: &[Label]) {
         let x = self.eng.store.v(w);
         if let Some(e) = x.err.clone() {
             if e.code != ErrCode::Incomplete && e.code != ErrCode::Cycle {

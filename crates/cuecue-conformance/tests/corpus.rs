@@ -65,7 +65,7 @@ fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
     }
     let fs: cuecue::MemFs = case.files.iter().cloned().collect();
     let loader = cuecue::Loader::with_config(&fs, cuecue::LoadConfig::new("").with_tags(tags));
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_interpreter(cuecue_schema::interpreter());
     let built = ctx
         .load_instances(&loader, &positional, &opts)
@@ -114,17 +114,19 @@ fn corpus() -> Result<(), String> {
     if runner.is_none() {
         return Ok(());
     }
+    // Baseline ids whose case file is absent (e.g. cuenv fixtures not fetched) are not
+    // regressions, and blessing keeps them.
+    let present: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
     if std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
+        let kept = baseline.iter().filter(|id| !present.contains(id.as_str()));
+        let ids: BTreeSet<&String> = report.passing.iter().chain(kept).collect();
         let mut text = String::from("# Passing conformance cases. Rewrite with CUECUE_BLESS=1.\n");
-        for id in &report.passing {
+        for id in ids {
             text.push_str(id);
             text.push('\n');
         }
         return fs::write(&baseline_path, text).map_err(|e| format!("bless: {e}"));
     }
-    // Baseline ids whose case file is absent (e.g. cuenv fixtures not fetched) are not
-    // regressions.
-    let present: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
     let (regressed, absent): (Vec<_>, Vec<_>) = baseline
         .difference(&report.passing)
         .partition(|id| present.contains(id.as_str()));
