@@ -1526,6 +1526,7 @@ pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
+pkg/encoding/toml/marshal msg
 pkg/encoding/yaml/gen
 pkg/encoding/yaml/gen msg
 pkg/encoding/yaml/issue2718

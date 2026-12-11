@@ -139,7 +139,7 @@ impl Engine {
                 continue;
             }
             let at = arg_pos.get(i).copied().unwrap_or(Pos::NONE);
-            match self.check_arg(&func, i, &v, at, !func.resolved) {
+            match self.check_arg(&func, i, &v, (at, src), !func.resolved) {
                 Ok(c) => args.push(c),
                 Err(b) => return b,
             }
@@ -167,7 +167,7 @@ impl Engine {
     /// Argument `i` of a call to `func`, checked as Go checks it before the call: its kind
     /// must fit the parameter's and a scalar must be concrete. A list or struct is passed as
     /// is; the builtin judges its contents (`json.Marshal` reports what is incomplete).
-    /// A rejected argument is reported at `at`, where it came from. With `accessor`, the
+    /// A rejected argument is reported at `at`, where it came from; `src` is the call. With `accessor`, the
     /// argument is also checked as Go's typed accessors (`CallCtxt.String`) read it: concrete
     /// and, for a restricted parameter, one of its choices.
     fn check_arg(
@@ -175,7 +175,7 @@ impl Engine {
         func: &Func,
         i: usize,
         v: &Value,
-        at: Pos,
+        (at, src): (Pos, Pos),
         accessor: bool,
     ) -> Result<Value, Value> {
         let c = self.concrete(v);
@@ -187,10 +187,9 @@ impl Engine {
             && self.store.v(self.store.deref(w)).is_disjunction
         {
             let s = self.fmt_value(&c);
-            return Err(Value::bottom(Bottom::incomplete(format!(
-                "unresolved disjunction {s} (type {})",
-                k.name()
-            ))));
+            // Go's `getDefault`: `addErrf(IncompleteError, c.pos(), ...)`, at the call.
+            let b = Bottom::incomplete(format!("unresolved disjunction {s} (type {})", k.name()));
+            return Err(Value::bottom(b.at(src).primary_if_placed()));
         }
         // A string is accepted where bytes are (Go declares those `bytes | string`).
         let pk = match func.params[i] {
