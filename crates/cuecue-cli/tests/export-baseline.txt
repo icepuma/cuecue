@@ -389,6 +389,7 @@ cmd/issue3228.5 yaml
 cmd/issue3228.6
 cmd/issue3228.6 yaml
 cmd/issue324.1
+cmd/issue324.1 msg
 cmd/issue3250.1
 cmd/issue3250.1 yaml
 cmd/issue3250.2
@@ -1546,6 +1547,7 @@ pkg/list/repeat
 pkg/list/repeat msg
 pkg/list/sort
 pkg/list/unique
+pkg/list/unique msg
 pkg/math/bits/gen
 pkg/math/bits/gen yaml
 pkg/math/consts
@@ -1561,6 +1563,7 @@ pkg/math/round msg
 pkg/net/compareip
 pkg/net/compareip msg
 pkg/net/gen
+pkg/net/gen msg
 pkg/net/incidr
 pkg/net/incidr msg
 pkg/net/parsecidr
@@ -1576,6 +1579,7 @@ pkg/path/join yaml
 pkg/path/os
 pkg/path/os yaml
 pkg/regexp/gen
+pkg/regexp/gen msg
 pkg/strconv/gen
 pkg/strconv/gen msg
 pkg/strings/gen
@@ -1585,8 +1589,8 @@ pkg/strings/join yaml
 pkg/strings/repeat
 pkg/strings/repeat msg
 pkg/struct/gen
-pkg/struct/gen msg
 pkg/struct/struct
+pkg/struct/struct msg
 pkg/text/tabwriter/gen
 pkg/text/tabwriter/gen yaml
 pkg/text/template/gen

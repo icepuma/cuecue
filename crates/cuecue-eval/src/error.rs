@@ -73,6 +73,16 @@ impl Bottom {
         self
     }
 
+    /// Marks the first position as the primary one, if there is one.
+    #[must_use]
+    pub fn primary_if_placed(self) -> Bottom {
+        if self.pos.is_empty() {
+            self
+        } else {
+            self.primary()
+        }
+    }
+
     #[must_use]
     pub fn at_all(mut self, ps: &[Pos]) -> Bottom {
         for &p in ps {

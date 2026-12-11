@@ -143,11 +143,13 @@ impl Engine {
             } else {
                 "too many"
             };
-            return Value::bottom(Bottom::eval(format!(
+            // Go's `checkArgs`: `addErrf(0, p, ...)` at the call.
+            let b = Bottom::eval(format!(
                 "{which} arguments in call to {} (have {}, want {want})",
                 func.name,
                 vals.len()
-            )));
+            ));
+            return Value::bottom(b.at(src).primary_if_placed());
         }
         let mut args = Vec::with_capacity(vals.len());
         for (i, v) in vals.into_iter().enumerate() {
@@ -224,7 +226,8 @@ impl Engine {
                     i + 1,
                     func.name
                 ))
-                .at(at),
+                .at(at)
+                .primary_if_placed(),
             ));
         }
         // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
@@ -266,7 +269,8 @@ impl Engine {
                     i + 1,
                     func.name
                 ))
-                .at(at),
+                .at(at)
+                .primary_if_placed(),
             ));
         }
         Ok(c)
