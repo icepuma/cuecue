@@ -47,6 +47,7 @@ mod error;
 mod fxhash;
 pub mod ini;
 pub mod json;
+pub mod proto;
 pub mod toml;
 pub mod xml;
 pub mod yaml;
