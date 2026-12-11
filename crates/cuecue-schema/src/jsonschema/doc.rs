@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use cuecue_encoding::{Data, FileId, Kind, NodeId, NodeRef};
+use cuecue_format::RelPos;
 
 use super::Diagnostic;
 use crate::lit::{self, Form, label_needs_quoting};
@@ -252,6 +253,58 @@ impl<'d, 'a> Doc<'d, 'a> {
             None if self.format == Format::Yaml => None,
             _ => Some(self.r(v).span().start),
         }
+    }
+
+    /// The layout hint of Go's `Value.Pos` for `v` (that of its label, for a struct member),
+    /// as the JSON decoder (after `PatchExpr`, which drops hints in reflowed structs and
+    /// lists) or the YAML decoder sets it.
+    pub(crate) fn pos_rel(&self, v: V) -> RelPos {
+        let Some(p) = self.parents.get(&v) else {
+            return RelPos::None;
+        };
+        let tok = p.key.unwrap_or(v);
+        let parent_block = self.format == Format::Yaml && !self.is_flow(p.of);
+        if parent_block && p.key.is_some() {
+            return RelPos::Newline;
+        }
+        if self.format == Format::Json && self.reflows(p.of) {
+            return RelPos::None;
+        }
+        self.gap_rel(self.r(tok).span().start)
+    }
+
+    /// The hint the scanner gives a token at `off` from the whitespace before it.
+    fn gap_rel(&self, off: u32) -> RelPos {
+        let before = self.src.get(..off as usize).unwrap_or("");
+        let ws = &before[before.trim_end().len()..];
+        match ws.matches('\n').count() {
+            0 if ws.is_empty() => RelPos::NoSpace,
+            0 => RelPos::Blank,
+            1 => RelPos::Newline,
+            _ => RelPos::NewSection,
+        }
+    }
+
+    /// Whether a YAML collection is in flow style (`{...}`, `[...]`).
+    fn is_flow(&self, v: V) -> bool {
+        let start = self.r(v).span().start as usize;
+        matches!(self.src.as_bytes().get(start), Some(b'{' | b'['))
+    }
+
+    /// Go's `PatchExpr` reflow: a JSON struct or list over 50 bytes, or one written without
+    /// spaces, loses its layout.
+    fn reflows(&self, v: V) -> bool {
+        let span = self.r(v).span();
+        if span.end - span.start > 50 {
+            return true;
+        }
+        let spaced = |off: u32| self.gap_rel(off) > RelPos::NoSpace;
+        let r = self.r(v);
+        if r.items().next().is_some() {
+            return !r.items().any(|i| spaced(i.span().start));
+        }
+        !r.entries()
+            .any(|(k, val)| spaced(k.span().start) || spaced(val.span().start))
     }
 
     /// A diagnostic at `v` (or without position).

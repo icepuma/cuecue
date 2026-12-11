@@ -26,8 +26,8 @@ pub(crate) struct Out {
 /// Go's `token.Pos` set by `ast.SetPos` from a value in another file: a valid position with
 /// no layout hint of its own.
 // ponytail: cuecue-format has no public constructor for a valid position without a RelPos
-// (`Pos::scanned` is crate-private), so `Elided` (which the printer treats like no hint, but
-// counts as valid) stands in; input line numbers are lost, so Go's line-based breaks are too.
+// (`Pos::scanned` is crate-private), so `Elided` stands in on struct braces, the one place where
+// validity matters; it also marks the struct as having a hint, which Go's does not.
 pub(crate) const VALID: Pos = Pos::rel_only(RelPos::Elided);
 
 impl Default for Out {
@@ -273,9 +273,39 @@ impl Out {
         self.t.set_rel(n, rel);
     }
 
-    /// Go's `setPos`: the node gets a position from the input, without a layout hint.
+    /// Go's `setPos`: the node gets a position from the input, without a layout hint. Only a
+    /// struct's brace tells a valid position from none (it keeps the braces), so other first
+    /// tokens just lose their hint.
     pub(crate) fn set_pos(&mut self, n: NodeId) {
-        self.t.set_rel(n, VALID.rel());
+        let first = self.first_token(n);
+        match self.t.node_mut(first) {
+            Node::Struct { lbrace: p, .. } => *p = VALID,
+            _ => self.t.set_rel(first, RelPos::None),
+        }
+    }
+
+    /// The node holding the first token of `n` (Go's `pos()` chain).
+    fn first_token(&self, mut n: NodeId) -> NodeId {
+        loop {
+            match self.t.node(n) {
+                Node::Struct { lbrace, elts, .. } if *lbrace == Pos::NONE && !elts.is_empty() => {
+                    n = elts[0];
+                }
+                Node::Binary { x, .. }
+                | Node::Selector { x, .. }
+                | Node::Index { x, .. }
+                | Node::Postfix { x, .. }
+                | Node::Call { fun: x, .. }
+                | Node::Embed { expr: x }
+                | Node::Alias { ident: x, .. } => n = *x,
+                Node::Field(f) => match f.label {
+                    Some(l) => n = l,
+                    None => return n,
+                },
+                Node::Comprehension { clauses, .. } if !clauses.is_empty() => n = clauses[0],
+                _ => return n,
+            }
+        }
     }
 
     /// Go's `ast.SetRelPos(n, token.NoRelPos)`: a valid position stays valid.

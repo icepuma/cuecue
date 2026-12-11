@@ -127,14 +127,10 @@ fn go_testdata_txtar() {
     assert!(unexpected.is_empty(), "new failures: {unexpected:?}");
 }
 
-/// Go breaks these lines where input line numbers differ, which needs positions with offsets
-/// that `cuecue-format` cannot yet be given from outside.
+/// Go copies input positions into the output, and the printer leaves out the trailing comma
+/// of a one-element list whose bracket was scanned; `cuecue-format` has no public way to
+/// make a scanned position, so these keep the comma.
 const KNOWN_FAILURES: &[&str] = &[
-    "allof_unify_k8s.txtar",
-    "issue3176.txtar",
     "k8s_group_kind_version.txtar",
     "k8s_group_kind_version_without_fields.txtar",
-    "object.txtar",
-    "refsiblingtypes_openapi.txtar",
-    "unsupported.txtar",
 ];

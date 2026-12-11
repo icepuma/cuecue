@@ -1030,7 +1030,14 @@ impl Decoder<'_, '_, '_> {
             self.errf(Some(n), "invalid uint".into());
             0
         });
-        self.o.lit(T::Float, &v.to_string())
+        let x = self.o.lit(T::Float, &v.to_string());
+        let rel = self.doc.pos_rel(n);
+        if rel == RelPos::None {
+            self.o.set_pos(x);
+        } else {
+            self.o.set_rel(x, rel);
+        }
+        x
     }
 
     /// Go's `decoder.number`: the literal as written.
