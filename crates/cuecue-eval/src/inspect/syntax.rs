@@ -392,6 +392,21 @@ struct Hoist {
     pkg: Option<String>,
 }
 
+/// The pivot of a `cue eval` export (see [`Runtime::eval_pivot`]).
+pub struct PivotSession {
+    piv: Option<Pivot>,
+    root: VertexId,
+    postfix: bool,
+}
+
+impl std::fmt::Debug for PivotSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PivotSession")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Self-contained export state (Go's `pivotter`).
 struct Pivot {
     /// References leaving the root are external (the root is not a package root).
@@ -667,6 +682,53 @@ impl Runtime {
 }
 
 impl Syn<'_> {
+    /// Exports the values hoisted so far, and those they hoist in turn (Go's
+    /// `completePivot`).
+    fn export_hoisted(&mut self) -> Vec<Hoisted> {
+        let s = self;
+        let mut lets = Vec::new();
+        let mut i = 0;
+        while let Some((hv, name, def, pkg)) = s
+            .piv
+            .as_ref()
+            .and_then(|p| p.hoisted.get(i))
+            .map(|h| (h.v, h.name.clone(), h.def, h.pkg.clone()))
+        {
+            i += 1;
+            if let Some(p) = &mut s.piv {
+                p.scopes.push(hv);
+                p.exporting = Some(hv);
+                (p.in_def, p.in_expr) = (0, 0);
+            }
+            let cs = s.rt.eng.store.v(hv).conjuncts.clone();
+            let mut value = s.merge(cs, Some(hv), 0);
+            if let Some(p) = &mut s.piv {
+                p.scopes.pop();
+            }
+            if def {
+                value = Expr::Struct(vec![field("#x".into(), value)]);
+            }
+            let mut labels = Vec::new();
+            let mut x = hv;
+            // Up to the root, or to a computed value (not an arc of its parent).
+            while let Some(p) = s.rt.eng.store.v(x).parent
+                && s.rt.eng.store.v(s.rt.eng.store.deref(p)).arcs.contains(&x)
+            {
+                labels.push(s.rt.eng.store.v(x).label);
+                x = p;
+            }
+            labels.reverse();
+            let path = s.rt.path_string(&labels);
+            lets.push(Hoisted {
+                name,
+                pkg,
+                path,
+                value,
+            });
+        }
+        lets
+    }
+
     /// Go's expression-mode fallback for an incomplete value: each leaf conjunct exported
     /// on its own, joined by `&`.
     fn leaf_join(&mut self, leaves: Vec<Conjunct>) -> Expr {
@@ -806,9 +868,7 @@ impl Runtime {
         let closed = self.rec_closed(root);
         let mut lets = Vec::new();
         let (body, links) = if pivot || inline_imports {
-            let dummy = self.eng.store.new_vertex(Label::index(0), None);
-            // Go's exporter frames have no node: nothing evaluated there counts.
-            self.eng.stat_detached(dummy);
+            let piv = self.new_pivot(root, pivot, inline_imports, closed);
             let cs = self.eng.store.v(root).conjuncts.clone();
             let lv = if leaves {
                 self.leaf_conjuncts_sorted(root)
@@ -817,23 +877,7 @@ impl Runtime {
             };
             let mut s = Syn {
                 rt: self,
-                piv: Some(Pivot {
-                    nested: pivot,
-                    inline_imports,
-                    counting: true,
-                    counts: HashMap::new(),
-                    counted: HashSet::new(),
-                    refs: HashMap::new(),
-                    scopes: vec![root],
-                    hoisted: Vec::new(),
-                    exporting: None,
-                    canon: HashMap::new(),
-
-                    used: HashSet::new(),
-                    in_def: u32::from(closed),
-                    in_expr: 0,
-                    dummy,
-                }),
+                piv: Some(piv),
                 merging: HashSet::new(),
                 postfix: postfix_aliases,
                 aliases: Vec::new(),
@@ -858,45 +902,7 @@ impl Runtime {
             } else {
                 s.merge(cs, Some(root), 0)
             };
-            let mut i = 0;
-            while let Some((hv, name, def, pkg)) = s
-                .piv
-                .as_ref()
-                .and_then(|p| p.hoisted.get(i))
-                .map(|h| (h.v, h.name.clone(), h.def, h.pkg.clone()))
-            {
-                i += 1;
-                if let Some(p) = &mut s.piv {
-                    p.scopes.push(hv);
-                    p.exporting = Some(hv);
-                    (p.in_def, p.in_expr) = (0, 0);
-                }
-                let cs = s.rt.eng.store.v(hv).conjuncts.clone();
-                let mut value = s.merge(cs, Some(hv), 0);
-                if let Some(p) = &mut s.piv {
-                    p.scopes.pop();
-                }
-                if def {
-                    value = Expr::Struct(vec![field("#x".into(), value)]);
-                }
-                let mut labels = Vec::new();
-                let mut x = hv;
-                // Up to the root, or to a computed value (not an arc of its parent).
-                while let Some(p) = s.rt.eng.store.v(x).parent
-                    && s.rt.eng.store.v(s.rt.eng.store.deref(p)).arcs.contains(&x)
-                {
-                    labels.push(s.rt.eng.store.v(x).label);
-                    x = p;
-                }
-                labels.reverse();
-                let path = s.rt.path_string(&labels);
-                lets.push(Hoisted {
-                    name,
-                    pkg,
-                    path,
-                    value,
-                });
-            }
+            lets = s.export_hoisted();
             (body, s.links)
         } else if leaves {
             (
@@ -923,6 +929,101 @@ impl Runtime {
         let mut links: Vec<_> = links.out.into_iter().collect();
         links.sort_unstable_by_key(|l| l.0);
         (decls, lets, links)
+    }
+
+    /// Go's `initPivotter` state for exporting `root`.
+    fn new_pivot(
+        &mut self,
+        root: VertexId,
+        nested: bool,
+        inline_imports: bool,
+        closed: bool,
+    ) -> Pivot {
+        let dummy = self.eng.store.new_vertex(Label::index(0), None);
+        // Go's exporter frames have no node: nothing evaluated there counts.
+        self.eng.stat_detached(dummy);
+        Pivot {
+            nested,
+            inline_imports,
+            counting: true,
+            counts: HashMap::new(),
+            counted: HashSet::new(),
+            refs: HashMap::new(),
+            scopes: vec![root],
+            hoisted: Vec::new(),
+            exporting: None,
+            canon: HashMap::new(),
+            used: HashSet::new(),
+            in_def: u32::from(closed),
+            in_expr: 0,
+            dummy,
+        }
+    }
+
+    /// The pivot of `cue eval` exporting `v` (Go's `Profile.Vertex` with `initPivot`): `None`
+    /// for a package root without inlined imports. The incomplete values within `v` are
+    /// exported with [`Runtime::leaf_syntax_in`], once to count the references that leave
+    /// `v` and, after [`Runtime::pivot_counted`], once more to print them; then
+    /// [`Runtime::pivot_lets`] gives the `let`s hoisted.
+    pub fn eval_pivot(
+        &mut self,
+        v: VertexId,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> Option<PivotSession> {
+        let root = self.resolved(v);
+        let nested = self.eng.store.v(root).parent.is_some();
+        if !nested && !inline_imports {
+            return None;
+        }
+        self.eng.new_op_context();
+        let closed = self.rec_closed(root);
+        let piv = self.new_pivot(root, nested, inline_imports, closed);
+        Some(PivotSession {
+            piv: Some(piv),
+            root,
+            postfix: postfix_aliases,
+        })
+    }
+
+    /// [`Runtime::leaf_syntax_for`] within the pivot `s`.
+    pub fn leaf_syntax_in(&mut self, s: &mut PivotSession, v: VertexId) -> Expr {
+        let leaves = self.leaf_conjuncts_sorted(v);
+        let mut syn = self.pivot_syn(s);
+        let e = syn.leaf_join(leaves);
+        s.piv = syn.piv.take();
+        e
+    }
+
+    /// Ends the counting pass of `s`.
+    pub fn pivot_counted(&mut self, s: &mut PivotSession) {
+        if let Some(p) = &mut s.piv {
+            p.counting = false;
+            p.counted.clear();
+            p.hoisted.clear();
+        }
+    }
+
+    /// The `let`s hoisted by the printing pass of `s`.
+    pub fn pivot_lets(&mut self, s: &mut PivotSession) -> Vec<Hoisted> {
+        let mut syn = self.pivot_syn(s);
+        let lets = syn.export_hoisted();
+        s.piv = syn.piv.take();
+        lets
+    }
+
+    fn pivot_syn(&mut self, s: &mut PivotSession) -> Syn<'_> {
+        Syn {
+            rt: self,
+            piv: s.piv.take(),
+            merging: HashSet::new(),
+            postfix: s.postfix,
+            aliases: Vec::new(),
+            used: None,
+            links: Links::default(),
+            files: Vec::new(),
+            root: Some(s.root),
+        }
     }
 
     /// The value `cue def -e` exports: the target of a detached single reference, else `v`.

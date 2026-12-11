@@ -75,6 +75,9 @@ impl Default for PrintOptions {
 struct Printer<'a> {
     ctx: &'a mut Context,
     opts: &'a PrintOptions,
+    /// In `cue eval` of a value that is not a package root, the pivot its incomplete values
+    /// are exported under (Go's `initPivot` in `Profile.Vertex`).
+    pivot: Option<cuecue_eval::PivotSession>,
     out: String,
     /// Import paths in order of first use.
     imports: Vec<String>,
@@ -290,6 +293,7 @@ impl Context {
         let mut p = Printer {
             ctx: self,
             opts,
+            pivot: None,
             out: String::new(),
             imports: Vec::new(),
             marks: Vec::new(),
@@ -308,16 +312,34 @@ impl Context {
                 let _ = write!(p.out, "_|_ // {m}");
             } else if p.ctx.is_incomplete(v) {
                 p.file(v);
-            } else if p.is_struct(v) {
-                p.fields(v, 0);
             } else if p.ctx.list_info(v).is_none()
                 && p.ctx.literal(v).is_none()
+                && !p.is_struct(v)
                 && matches!(p.ctx.incomplete_kind(v), Kind::BOTTOM | Kind::TOP)
             {
                 // An incomplete value prints as written, like Go's fallback to expressions.
                 p.file(v);
             } else {
-                p.value(v, 0);
+                let postfix = p.postfix_aliases();
+                p.pivot = p.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
+                if p.pivot.is_some() {
+                    // The first pass counts the references leaving `v`.
+                    p.data(v);
+                    p.out.clear();
+                    p.imports.clear();
+                    p.marks.clear();
+                    p.keywords.clear();
+                    p.rendered.clear();
+                    p.col = (0, 0);
+                    if let Some(s) = &mut p.pivot {
+                        p.ctx.rt.pivot_counted(s);
+                    }
+                }
+                p.data(v);
+                if let Some(mut s) = p.pivot.take() {
+                    let lets = p.ctx.rt.pivot_lets(&mut s);
+                    p.lets(lets);
+                }
             }
         }
         p.out.push('\n');
@@ -377,6 +399,21 @@ impl Printer<'_> {
             }
             _ => self.decls(&ds, 0),
         }
+        self.lets(lets);
+        self.linking = false;
+    }
+
+    /// In `cue eval`, a value that is not written as an expression.
+    fn data(&mut self, v: Value) {
+        if self.is_struct(v) {
+            self.fields(v, 0);
+        } else {
+            self.value(v, 0);
+        }
+    }
+
+    /// The `let`s hoisted for references that leave the value (Go's `completePivot`).
+    fn lets(&mut self, lets: Vec<cuecue_eval::Hoisted>) {
         for h in lets {
             self.out.push_str("\n\n//cue:path: ");
             if let Some(k) = &h.pkg {
@@ -396,7 +433,6 @@ impl Printer<'_> {
             self.out.push_str(" = ");
             self.expr(&h.value, 0, 0);
         }
-        self.linking = false;
     }
 
     /// Writes the identifier `n`. In `cue def`'s file, a keyword, which Go's exporter may
@@ -428,8 +464,13 @@ impl Printer<'_> {
         if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
             return false;
         }
-        let postfix = self.postfix_aliases();
-        let e = self.ctx.leaf_syntax_for(v, postfix);
+        let e = match &mut self.pivot {
+            Some(s) => self.ctx.rt.leaf_syntax_in(s, v.0),
+            None => {
+                let postfix = self.postfix_aliases();
+                self.ctx.leaf_syntax_for(v, postfix)
+            }
+        };
         self.expr(&e, depth, 0);
         true
     }
@@ -730,6 +771,7 @@ impl Printer<'_> {
                     let mut p = Printer {
                         ctx: &mut *self.ctx,
                         opts: self.opts,
+                        pivot: None,
                         out: String::new(),
                         imports: Vec::new(),
                         marks: Vec::new(),
