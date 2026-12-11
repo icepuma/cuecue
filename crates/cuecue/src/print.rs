@@ -286,6 +286,11 @@ impl Printer<'_> {
     }
 
     fn field_list(&mut self, fs: &[crate::Field], depth: usize) {
+        // Folded single-field chains (`a: b: c: 1`) recurse here directly.
+        cuecue_eval::grow_stack(|| self.field_list_inner(fs, depth));
+    }
+
+    fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) {
         for (i, f) in fs.iter().enumerate() {
             if i > 0 && self.opts.compact {
                 self.out.push_str(", ");
@@ -624,6 +629,11 @@ impl Printer<'_> {
     }
 
     fn decl(&mut self, d: &Decl, depth: usize) {
+        // Chained fields (`a: b: 1`) recurse through `field_value` without `expr`.
+        cuecue_eval::grow_stack(|| self.decl_inner(d, depth));
+    }
+
+    fn decl_inner(&mut self, d: &Decl, depth: usize) {
         match d {
             Decl::Field {
                 label,
@@ -1263,6 +1273,29 @@ mod tests {
             ..crate::PrintOptions::default()
         };
         ctx.print(v, &opts)
+    }
+
+    /// Values as deep as Go's parser accepts print (`cue eval`, `cue def`) and find their
+    /// YAML tags on a 2 MiB thread: a 12,000-field chain and 9,990 nested structs.
+    #[test]
+    fn deep_values_print() {
+        let h = std::thread::spawn(|| {
+            for src in [
+                format!("x: {}1\n", "a: ".repeat(12_000)),
+                format!("x: {}1{}\n", "{a: ".repeat(9_990), "}".repeat(9_990)),
+            ] {
+                let mut ctx = crate::Context::new();
+                let v = ctx.compile_str("x.cue", &src).unwrap();
+                let def = crate::PrintOptions {
+                    schema: true,
+                    ..crate::PrintOptions::default()
+                };
+                assert!(ctx.print(v, &def).ends_with("1\n"));
+                let e = ctx.export(v).unwrap();
+                assert!(ctx.yaml_tags(v, &e).unwrap().is_empty());
+            }
+        });
+        assert!(h.join().is_ok());
     }
 
     #[test]

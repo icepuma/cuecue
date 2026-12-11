@@ -13,6 +13,8 @@ use crate::num::{Num, parse_literal};
 use crate::runtime::Runtime;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 
+mod drop;
+
 /// A CUE expression, as written or as [`Runtime::def_syntax`] merges it.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -583,10 +585,7 @@ impl Runtime {
                 field("_#def".into(), body),
             ]
         } else {
-            match body {
-                Expr::Struct(ds) => ds,
-                e => vec![Decl::Embed(e)],
-            }
+            body.into_decls().unwrap_or_else(|e| vec![Decl::Embed(e)])
         };
         (decls, lets)
     }
@@ -751,12 +750,12 @@ impl Syn<'_> {
             name,
             value: Expr::Ident("self".into()),
         };
-        match value {
-            Expr::Struct(mut ds) => {
+        match value.into_decls() {
+            Ok(mut ds) => {
                 ds.insert(0, let_self);
                 Expr::Struct(ds)
             }
-            v => Expr::Struct(vec![let_self, Decl::Embed(v)]),
+            Err(v) => Expr::Struct(vec![let_self, Decl::Embed(v)]),
         }
     }
 
@@ -996,7 +995,12 @@ impl Syn<'_> {
         }
     }
 
+    /// Nested values recurse here; it runs on a grown stack, as Go's goroutine stacks grow.
     fn merge(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
+        crate::engine::grow_stack(|| self.merge_inner(cs, src, depth))
+    }
+
+    fn merge_inner(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
         // A value that contains itself is a structural cycle, as Go's evaluator reports. One
         // sharing another stands for itself (it is not inside the value it shares).
         let key = src.map(|v| {
@@ -1616,13 +1620,13 @@ impl Syn<'_> {
                             }
                         }
                         IrDecl::Ellipsis => Decl::Ellipsis,
-                        IrDecl::Embed(x) if self.injected(e, x) => match self.ir_syntax(x, f, d) {
+                        IrDecl::Embed(x) if self.injected(e, x) => match self.ir_syntax(x, f, d).into_decls() {
                             // Its fields follow the literal's own declarations, as in Go.
-                            Expr::Struct(ds) => {
+                            Ok(ds) => {
                                 tail.extend(ds);
                                 continue;
                             }
-                            x => Decl::Embed(x),
+                            Err(x) => Decl::Embed(x),
                         },
                         IrDecl::Embed(x) => Decl::Embed(self.ir_syntax(x, f, d)),
                         IrDecl::Comprehension(c) => self.comprehension(&c, f, d),
@@ -1722,11 +1726,12 @@ impl Syn<'_> {
                 }
                 let mut out = Vec::new();
                 for z in [x, y] {
-                    match self.inner(z, env, d) {
+                    let mut e = self.inner(z, env, d);
+                    match &mut e {
                         Expr::And(xs) if matches!(self.rt.eng.prog.ir(z), Ir::Unify(..)) => {
-                            out.extend(xs);
+                            out.append(xs);
                         }
-                        other => out.push(other),
+                        _ => out.push(e),
                     }
                 }
                 Expr::And(out)
@@ -1741,3 +1746,4 @@ impl Syn<'_> {
         }
     }
 }
+

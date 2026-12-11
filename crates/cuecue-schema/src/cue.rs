@@ -577,17 +577,19 @@ const SIZED: &[(&str, u16, &str, &str)] = &[
     ),
 ];
 
-fn exported(e: cuecue::Exported) -> Literal {
-    match e {
+fn exported(mut e: cuecue::Exported) -> Literal {
+    use std::mem::take;
+    // `Exported` drops iteratively, so its parts are taken rather than moved out.
+    match &mut e {
         cuecue::Exported::Null => Literal::Null,
-        cuecue::Exported::Bool(b) => Literal::Bool(b),
+        cuecue::Exported::Bool(b) => Literal::Bool(*b),
         cuecue::Exported::Num(n) if n.is_int() => Literal::Int(n.to_cue()),
         cuecue::Exported::Num(n) => Literal::Float(n.to_cue()),
-        cuecue::Exported::String(s) => Literal::String(s),
-        cuecue::Exported::Bytes(b) => Literal::Bytes(b),
-        cuecue::Exported::List(xs) => Literal::List(xs.into_iter().map(exported).collect()),
+        cuecue::Exported::String(s) => Literal::String(take(s)),
+        cuecue::Exported::Bytes(b) => Literal::Bytes(take(b)),
+        cuecue::Exported::List(xs) => Literal::List(take(xs).into_iter().map(exported).collect()),
         cuecue::Exported::Struct(fs) => {
-            Literal::Struct(fs.into_iter().map(|(k, v)| (k, exported(v))).collect())
+            Literal::Struct(take(fs).into_iter().map(|(k, v)| (k, exported(v))).collect())
         }
     }
 }

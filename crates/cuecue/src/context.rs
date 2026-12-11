@@ -589,13 +589,13 @@ impl Context {
                 ))
             }
         })?;
-        match self.export(v) {
+        match &self.export(v) {
             Ok(cuecue_eval::Exported::String(_)) if !self.is_label(v) => Err(Error::msg(format!(
                 "expression is not a valid label: {}",
                 l.trim()
             ))),
             Ok(cuecue_eval::Exported::String(s)) => Ok(vec![crate::data::Label {
-                name: s,
+                name: s.clone(),
                 ident: false,
             }]),
             Ok(x) => Err(fail(x.to_json())),
@@ -956,6 +956,17 @@ impl Context {
     /// Go's YAML encoder: the tags below `v`, encoded first, then the tag of `v`'s
     /// declaration attributes, which the caller replaces with a field tag.
     fn yaml_tags_at(
+        &mut self,
+        v: Value,
+        e: &Exported,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, String)>,
+    ) -> Result<Option<String>, Error> {
+        // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
+        cuecue_eval::grow_stack(|| self.yaml_tags_at_inner(v, e, path, out))
+    }
+
+    fn yaml_tags_at_inner(
         &mut self,
         v: Value,
         e: &Exported,

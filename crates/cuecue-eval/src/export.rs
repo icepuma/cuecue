@@ -31,6 +31,26 @@ pub enum Exported {
     Struct(Vec<(String, Exported)>),
 }
 
+/// Deep values (a 100,000-level field chain exports to YAML in Go) drop iteratively: the
+/// derived drop would recurse once per level.
+impl Drop for Exported {
+    fn drop(&mut self) {
+        let mut stack = Vec::new();
+        take_children(self, &mut stack);
+        while let Some(mut x) = stack.pop() {
+            take_children(&mut x, &mut stack);
+        }
+    }
+}
+
+fn take_children(x: &mut Exported, stack: &mut Vec<Exported>) {
+    match x {
+        Exported::List(xs) => stack.append(xs),
+        Exported::Struct(fs) => stack.extend(fs.drain(..).map(|(_, v)| v)),
+        _ => {}
+    }
+}
+
 impl Exported {
     /// Compact JSON (bytes as base64 strings).
     pub fn to_json(&self) -> String {
@@ -40,6 +60,10 @@ impl Exported {
     }
 
     fn write_json(&self, out: &mut String) {
+        crate::engine::grow_stack(|| self.write_json_inner(out));
+    }
+
+    fn write_json_inner(&self, out: &mut String) {
         match self {
             Exported::Null => out.push_str("null"),
             Exported::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
