@@ -359,6 +359,7 @@ name = "cuecue-syntax"
 version = "0.1.0"
 dependencies = [
  "divan",
+ "stacker",
 ]
 
 [[package]]

@@ -11,8 +11,8 @@ goroutine stack must not overflow ours.
 
 | Go limit (v0.18.0) | Value | Ours |
 |---|---|---|
-| parser `maxNestLevel` | 10,000 | 500: fix |
-| parser `maxChainLevel` | 100,000 | check |
+| parser `maxNestLevel` | 10,000 | 10,000 |
+| parser `maxChainLevel` | 100,000 | 100,000 |
 | `adt.MaxRepeatCount` (list/string repeat) | 1,000,000 | check |
 | `adt.maxFuncTypeDepth`, `maxWitnesses` | 8, 48 | check |
 | `convert.maxNestingDepth` | 10,000 | check |
@@ -33,7 +33,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-schema/src/generate.rs:532` | `make_item` stops at `MAX_DEPTH` 200 (Go: none) | track references in progress, as Go's generator | schema |
 | `cuecue-schema/src/openapi/build.rs:365` | `schema` stops at `MAX_DEPTH` 100 (Go: none) | Go's `checkCycle` (needs `dependencies`) | schema |
 | field order under structure sharing | rule inferred from ~40 `cue` runs | port Go's ordering from source | perf |
-| `cuecue-syntax/src/parser.rs:17` | nesting capped at 500 (Go: 10,000) | grow the stack (or iterate) so 10,000 works | encoding |
 | `cuecue-encoding/src/toml/encode.rs:59,133` | float digits ≤ 19, big ints assumed decimal | exact decimal/big.Float formatting like Go | encoding |
 | `cuecue-cli/src/cmd_import.rs:373,402` | splits on every `:`; line-based file split | real label/file parsing | encoding |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
