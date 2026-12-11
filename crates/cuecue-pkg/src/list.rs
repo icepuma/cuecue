@@ -176,6 +176,8 @@ fn flatten_n(c: &mut Call<'_>) -> R {
     Ok(c.make_list(out))
 }
 
+/// Go's `MinItems`: too few elements are an error, incomplete if the list is open (more
+/// could still be added).
 fn min_items(c: &mut Call<'_>) -> R {
     let n = c.list(0)?.len();
     let min = c.int(1)?;
@@ -183,7 +185,11 @@ fn min_items(c: &mut Call<'_>) -> R {
     if n >= min {
         return Ok(Val::bool(true));
     }
-    fail(c, || format!("len(list) < MinItems({min}) ({n} < {min})"))
+    let open = c.is_open(&c.arg(0));
+    fail(c, || format!("len(list) < MinItems({min}) ({n} < {min})")).map_err(|mut e| {
+        e.incomplete = open;
+        e
+    })
 }
 
 fn max_items(c: &mut Call<'_>) -> R {

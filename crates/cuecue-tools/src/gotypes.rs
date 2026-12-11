@@ -1,9 +1,7 @@
 //! Go's `internal/encoding/gotypes`: Go type definitions from the definitions of CUE
 //! packages (`cue exp gengotypes`).
 
-mod doccomment;
 mod goexpr;
-mod gofmt;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -592,7 +590,20 @@ pub fn generate(
             buf.push_str("\n\n");
         }
         types = (std::mem::take(&mut g.defs), std::mem::take(&mut g.by_path));
-        write(&inst, gofmt::source(&buf).as_bytes())?;
+        let formatted = match crate::go::format::source(buf.as_bytes()) {
+            Ok(f) => f,
+            Err(e) => {
+                // Go shows the generated code with line numbers to locate the syntax error.
+                let mut dump = format!("-- {} --\n", go_import_path(&inst));
+                for (i, line) in buf.split('\n').enumerate() {
+                    let _ = writeln!(dump, "{:>4}: {line}", format!(" {}", i + 1));
+                }
+                dump.push_str("\n--\n");
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), dump.as_bytes());
+                return Err(error(e.to_string()));
+            }
+        };
+        write(&inst, &formatted)?;
     }
     Ok(())
 }
@@ -659,9 +670,7 @@ impl Generator<'_> {
                     self.import_go.insert(p.clone(), p);
                 }
             }
-            let mut s = String::new();
-            expr.print(&mut s);
-            self.printf(&s);
+            self.printf(&expr.print());
             facts.is_type_override = true;
             return Ok(facts);
         }

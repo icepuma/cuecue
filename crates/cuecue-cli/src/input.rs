@@ -361,19 +361,6 @@ fn embed_schema(
     })
 }
 
-/// Go's `cuedebug.Flags.ParserTrace` from `CUE_DEBUG`: comma-separated `name[=bool]` flags.
-fn parser_trace(debug: &str) -> bool {
-    debug
-        .split(',')
-        .fold(false, |on, f| match f.split_once('=') {
-            Some((k, v)) if k.eq_ignore_ascii_case("parsertrace") => {
-                matches!(v, "1" | "t" | "T" | "true" | "TRUE" | "True")
-            }
-            None if f.eq_ignore_ascii_case("parsertrace") => true,
-            _ => on,
-        })
-}
-
 /// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
 /// `-e` expressions applied.
 pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
@@ -425,7 +412,7 @@ pub(crate) fn instances(
         cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
         cfg.language_version = Some(v.to_owned());
     }
-    cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
+    cfg.parser_trace = cuecue::DebugFlags::from_env().parser_trace;
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }

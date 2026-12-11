@@ -57,6 +57,9 @@ pub struct FormatOptions {
     pub indent_width: usize,
     /// Target line width.
     pub line_width: usize,
+    /// The language version [`format_source`] parses at, for files without a `@version`
+    /// attribute (Go's `parser.Version` in `cue fmt`); `None` is the latest.
+    pub language_version: Option<String>,
 }
 
 impl Default for FormatOptions {
@@ -66,6 +69,7 @@ impl Default for FormatOptions {
             indent: "\t".into(),
             indent_width: 4,
             line_width: 120,
+            language_version: None,
         }
     }
 }
@@ -119,7 +123,10 @@ pub fn lower<'a>(ast: &Ast, src: &'a str) -> (Tree<'a>, NodeId) {
 /// # Errors
 /// [`FormatError::Syntax`] if `src` is not valid CUE.
 pub fn format_source(src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
-    let popts = ParseOptions::default().with_node_comments();
+    let mut popts = ParseOptions::default().with_node_comments();
+    if let Some(v) = &opts.language_version {
+        popts = popts.with_version(v.clone());
+    }
     let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
     if !r.diagnostics.is_empty() {
         return Err(FormatError::Syntax);

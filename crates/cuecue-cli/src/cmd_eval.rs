@@ -56,6 +56,12 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
 }
 
 pub(crate) fn export(a: &EvalArgs) -> Result<()> {
+    export_as(a, false)
+}
+
+/// `export`, or `eval` with a data `--out` (`per_value`): Go's runEval encodes each value on
+/// its own, reports one that fails and goes on with the others.
+fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
     reject_unsupported(a)?;
     // Go's encoder interprets the value as a schema for these outputs, as `def` does.
     if let Some(target) = schema_target(a) {
@@ -72,8 +78,24 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let mut docs = Vec::new();
+    let mut kept = Vec::new();
+    let mut failed = false;
     for (i, (label, v)) in l.values.clone().into_iter().enumerate() {
-        let mut e = l.ctx.export(v)?;
+        let mut e = match l.ctx.export(v) {
+            Ok(e) => e,
+            Err(e) if per_value => {
+                let mut msg = String::new();
+                if !l.ids[i].is_empty() {
+                    let _ = writeln!(msg, "// {}", l.ids[i]);
+                }
+                let _ = writeln!(msg, "{}", Fail::from(e).msg);
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
+                failed = true;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        kept.push(v);
         let mut tags = if sink.format == Format::Yaml {
             l.ctx.yaml_tags(v, &e)?
         } else {
@@ -127,8 +149,14 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         });
         sink.yaml_tags = vec![tags.collect()];
     }
-    let values: Vec<_> = l.values.iter().map(|(_, v)| *v).collect();
-    let text = sink.encode_with(&docs, &mut |i, p| l.ctx.position(*values.get(i)?, p))?;
+    let text = sink.encode_with(&docs, &mut |i, p| l.ctx.position(*kept.get(i)?, p))?;
+    if failed {
+        // The values that encoded are written; an output file is not.
+        if sink.file.is_none() {
+            crate::output::stdout(&text)?;
+        }
+        return Err(Fail::new(""));
+    }
     sink.write(&text)
 }
 
@@ -220,8 +248,8 @@ fn cue_out(a: &EvalArgs) -> &str {
 pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     reject_unsupported(a)?;
     if a.out.as_deref().is_some_and(|o| !o.starts_with("cue")) {
-        // `eval --out json|yaml|...` writes data like `export`.
-        return export(a);
+        // `eval --out json|yaml|...` writes data like `export`, value by value.
+        return export_as(a, true);
     }
     let sink = Sink::new(
         Some(cue_out(a)),
@@ -263,7 +291,8 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
         }
         if let Some(id) = id {
             let _ = writeln!(out, "// {id}");
-        } else if i > 0 && (n == 0 || i % n == 0) {
+        } else if !out.is_empty() {
+            // Go's encoder separates a file from any written before it.
             out.push_str("// ---\n");
         }
         // The encoder gives the file `-p`'s package clause.
@@ -304,7 +333,6 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.indent = "\t".into();
     popts.inline_imports = EvalArgs::on(a.inline_imports);
     popts.compact = sink.compact;
-    popts.language_version.clone_from(&a.language_version);
     popts.simplify = true;
     sink.check_form("def")?;
     if sink.form == Some("graph") {
@@ -314,6 +342,13 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     }
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
+    // The output targets the language version of the first instance that has one (its
+    // module's, else --language-version), as Go's `TargetLanguageVersion`.
+    popts.language_version = l
+        .instances
+        .iter()
+        .find_map(|i| i.language_version.clone().filter(|v| !v.is_empty()))
+        .or_else(|| a.language_version.clone());
     let mut texts = Vec::new();
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
