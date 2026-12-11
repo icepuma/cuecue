@@ -75,6 +75,13 @@ fn corpus() -> Result<(), String> {
     let runner: Option<Box<dyn Runner>> = Some(Box::new(Cuecue));
     let report = run_corpus(runner.as_deref(), &cases);
     println!("{}", report.table());
+    if let Some(path) = std::env::var_os("CUECUE_FAILURES") {
+        let mut text = String::new();
+        for (id, why) in &report.failures {
+            text.push_str(&format!("=== {id}\n{why}\n"));
+        }
+        fs::write(path, text).map_err(|e| format!("failures: {e}"))?;
+    }
 
     let baseline_path = dir.join("baseline.txt");
     let baseline: BTreeSet<String> = fs::read_to_string(&baseline_path)
