@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
 
 use cuecue_registry::server::Memory;
@@ -280,8 +279,7 @@ fn create_zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
         }
         false
     };
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let opts = zip::write::SimpleFileOptions::default();
+    let mut w = cuecue_registry::ZipWriter::new();
     for (p, data) in files {
         if p.starts_with("cue.mod/vendor/")
             || in_submodule(p)
@@ -291,10 +289,9 @@ fn create_zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
             continue;
         }
         cuecue_registry::check_file_path(p).map_err(|e| e.to_string())?;
-        w.start_file(p.as_str(), opts).map_err(|e| e.to_string())?;
-        w.write_all(data).map_err(|e| e.to_string())?;
+        w.add(p, data)?;
     }
-    Ok(w.finish().map_err(|e| e.to_string())?.into_inner())
+    Ok(w.finish())
 }
 
 /// `splitCUEMod`: the directory (with trailing slash) holding the last `cue.mod` element of `p`,

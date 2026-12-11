@@ -12,6 +12,7 @@ repository = "https://github.com/icepuma/cuecue"
 
 [workspace.dependencies]
 base64 = "0.23"
+crc32fast = "1"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

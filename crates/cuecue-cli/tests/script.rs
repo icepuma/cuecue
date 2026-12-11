@@ -747,6 +747,9 @@ fn cond(c: &str) -> Option<bool> {
         "race" => false,
         "symlink" => cfg!(unix),
         _ if c.starts_with("exec:") => lookpath(&c["exec:".len()..]).is_some(),
+        // `[go1.N]`: the Go release is at least 1.N. cuecue follows the oracle, built with
+        // Go 1.27 (its module zips use Go 1.27's compress/flate).
+        _ if c.starts_with("go1.") => c["go1.".len()..].parse::<u32>().ok()? <= 27,
         _ => return None,
     };
     Some(v != neg)

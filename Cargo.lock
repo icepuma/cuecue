@@ -327,6 +327,7 @@ name = "cuecue-registry"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "crc32fast",
  "cuecue-syntax",
  "flate2",
  "rustls",
