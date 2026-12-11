@@ -215,25 +215,6 @@ fn unique_items(c: &mut Call<'_>) -> R {
     Ok(Val::bool(true))
 }
 
-/// Whether a value is free of errors and concrete all the way down (`Validate(Final)`).
-pub(crate) fn valid_final(c: &mut Call<'_>, v: &Val) -> bool {
-    let k = c.kind_of(v);
-    if k.is_bottom() {
-        return false;
-    }
-    if k == Kind::LIST {
-        return c
-            .as_list(v)
-            .is_ok_and(|l| l.iter().all(|e| valid_final(c, e)));
-    }
-    if k == Kind::STRUCT {
-        return c
-            .as_fields(v)
-            .is_ok_and(|f| f.iter().all(|(_, e)| valid_final(c, e)));
-    }
-    c.is_concrete(v)
-}
-
 fn match_n(c: &mut Call<'_>) -> R {
     let l = c.list(0)?;
     let n = c.arg(1);
@@ -241,7 +222,7 @@ fn match_n(c: &mut Call<'_>) -> R {
     let mut count = 0i64;
     for e in l {
         let u = c.unify(vec![m.clone(), e]);
-        if valid_final(c, &u) {
+        if c.check_final(&u).is_ok() {
             count += 1;
         }
     }

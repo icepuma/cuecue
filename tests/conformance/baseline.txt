@@ -822,6 +822,7 @@ pkg/net/toip4
 pkg/path/error
 pkg/path/issues
 pkg/path/join
+pkg/path/os
 pkg/regexp/gen
 pkg/strconv/gen
 pkg/strings/gen

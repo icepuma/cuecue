@@ -39,9 +39,7 @@ pub fn package() -> Package {
             Ok(Val::string(p::join(&elems, os(c, 1)?)))
         })
         .defaults(UNIX)
-        // ponytail: a plain call. Go's validator form (`"abc" & path.Match("*c")`) needs the
-        // evaluator to skip the partial-validator reading when the next parameter has a default.
-        .func("Match", &[S, S, S], Kind::BOOL, |c| {
+        .validator("Match", &[S, S, S], |c| {
             let (pat, name) = (c.string(0)?, c.string(1)?);
             Ok(Val::bool(p::match_(&pat, &name, os(c, 2)?).map_err(std)?))
         })

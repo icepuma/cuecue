@@ -1140,6 +1140,12 @@
   "want": "{\n    \"f\": [\n        \"a/\",\n        \"b\"\n    ]\n}\n"
  },
  {
+  "pkg": "r2path",
+  "field": "o",
+  "src": "import \"path\"\no: path.Match(\"*c\", \"abc\")\n",
+  "want": "{\n    \"o\": true\n}\n"
+ },
+ {
   "pkg": "r2list",
   "field": "g",
   "src": "import \"list\"\ng: [1, 2] & list.MatchN(2, int)\n",
@@ -1156,6 +1162,12 @@
   "field": "m",
   "src": "import \"list\"\nm: [1, 2] & list.MinItems(1)\n",
   "want": "{\n    \"m\": [\n        1,\n        2\n    ]\n}\n"
+ },
+ {
+  "pkg": "r2list",
+  "field": "p",
+  "src": "import \"list\"\np: [{a: 1}, {}] & list.MatchN(1, {a!: int})\n",
+  "want": "{\n    \"p\": [\n        {\n            \"a\": 1\n        },\n        {}\n    ]\n}\n"
  },
  {
   "pkg": "r2json",
