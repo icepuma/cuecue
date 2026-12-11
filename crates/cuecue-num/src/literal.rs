@@ -15,13 +15,31 @@ use dashu_int::UBig;
 /// Parses a number literal. A literal keeps every digit however wide: `1.000` is a float with
 /// three fractional digits and `0x1_0000_0000_0000_0000` a 65-bit int.
 pub fn parse_literal(src: &str) -> Result<Num, NumError> {
+    scan_literal(src)?.decimal()
+}
+
+/// A scanned number literal, not yet converted: Go's `NumInfo` after `ParseNum`.
+pub struct NumLit<'a> {
+    info: Info,
+    src: &'a str,
+    /// The digits to convert, when they differ from `src`.
+    buf: Option<String>,
+}
+
+/// Scans a number literal: Go's `literal.ParseNum`. Syntax errors are reported here; range
+/// errors only by [`NumLit::decimal`].
+pub fn scan_literal(src: &str) -> Result<NumLit<'_>, NumError> {
     if let Some(kind) = plain_decimal(src) {
         let info = Info {
             base: 10,
             is_float: kind == NumKind::Float,
             mul: None,
         };
-        return info.to_num(src, src);
+        return Ok(NumLit {
+            info,
+            src,
+            buf: None,
+        });
     }
     let mut p = Scanner {
         src: src.as_bytes(),
@@ -35,7 +53,19 @@ pub fn parse_literal(src: &str) -> Result<Num, NumError> {
     if let Some(e) = p.err {
         return Err(e);
     }
-    info.to_num(&p.buf, src)
+    Ok(NumLit {
+        info,
+        src,
+        buf: Some(p.buf),
+    })
+}
+
+impl NumLit<'_> {
+    /// Converts the literal to a number: Go's `NumInfo.Decimal`.
+    pub fn decimal(&self) -> Result<Num, NumError> {
+        self.info
+            .to_num(self.buf.as_deref().unwrap_or(self.src), self.src)
+    }
 }
 
 /// The kind of `src` if it is a plain decimal literal (`123`, `1.50`, `.5`, `1e-3`) that apd can
@@ -290,7 +320,14 @@ impl Info {
             NumKind::Int
         };
         let mut v = if self.base == 10 {
-            let (mut v, r) = Decimal::set_string(&Context::APD_BASE, buf);
+            // apd's `Decimal.SetString` is `BaseContext.SetString`: parse, then round, whose
+            // exponent check catches a last digit below the minimum exponent (`1.5e-100000`).
+            let c = &Context::APD_BASE;
+            let (mut v, mut r) = Decimal::set_string(c, buf);
+            if r.is_ok() {
+                let res = c.round_in_place(&mut v);
+                r = c.go_error(res);
+            }
             if r.is_err() && !v.is_zero() {
                 return Err(NumError::msg(format!(
                     "exponent out of range in number {src:?}"
@@ -363,6 +400,12 @@ mod tests {
             lit("1e100001"),
             "error: exponent out of range in number \"1e100001\""
         );
+        // The last digit's exponent is checked too (Go: apd rounds after parsing).
+        assert_eq!(
+            lit("1.5e-100000"),
+            "error: exponent out of range in number \"1.5e-100000\""
+        );
+        assert_eq!(lit("0.1e-99999"), "Float 1E-100000");
         assert_eq!(lit("1__0"), "error: illegal '_' in number");
         assert_eq!(lit("01"), "error: illegal integer number \"01\"");
         assert_eq!(lit("0x"), "error: illegal hexadecimal number \"0x\"");
