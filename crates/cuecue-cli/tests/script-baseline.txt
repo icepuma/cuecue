@@ -265,6 +265,7 @@ issue749
 issue826
 issue986
 json_syntax_error
+language_version_attr
 language_version_eval
 language_version_fix
 language_version_generate
