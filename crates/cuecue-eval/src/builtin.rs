@@ -38,6 +38,7 @@ use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, ExprId, Pos};
 use crate::kind::Kind;
+use crate::label::Label;
 use crate::num::Num;
 use crate::store::{ConjExpr, Conjunct, VertexId};
 use crate::value::Value;
@@ -401,6 +402,9 @@ pub struct CallError {
     pub children: Vec<CallError>,
     /// Where the error arose, for an error taken from a value ([`Call::check_final`]).
     pub pos: Vec<crate::ir::Pos>,
+    /// For an error listed on its own (Go's `AddBottom` of a `Validate` error): its path
+    /// within the value checked, which follows the path of the field holding the call.
+    pub path: Option<Vec<Label>>,
 }
 
 impl CallError {
@@ -411,6 +415,7 @@ impl CallError {
             raw: false,
             children: Vec::new(),
             pos: Vec::new(),
+            path: None,
         }
     }
 
@@ -421,6 +426,7 @@ impl CallError {
             raw: false,
             children: Vec::new(),
             pos: Vec::new(),
+            path: None,
         }
     }
 
@@ -432,6 +438,7 @@ impl CallError {
             raw: true,
             children: Vec::new(),
             pos: Vec::new(),
+            path: None,
         }
     }
 
@@ -460,6 +467,7 @@ impl CallError {
             incomplete: b.is_incomplete(),
             raw: false,
             pos: b.pos.clone(),
+            path: None,
             children: b
                 .children
                 .iter()
@@ -807,7 +815,17 @@ impl Call<'_> {
                 .into_iter()
                 .map(|(l, f)| (l, self.data_all(&f)))
                 .collect();
-            return self.make_struct(fields);
+            let d = self.make_struct(fields);
+            // Go copies the vertex (`w := *v`): its struct literals stay.
+            if let (Value::Vertex(w), Value::Vertex(n)) = (&v.0, &d.0) {
+                let w = self.eng.store.deref(*w);
+                let structs = (self.eng.store.v(w).extra.as_ref())
+                    .map_or_else(Vec::new, |e| e.structs.clone());
+                if !structs.is_empty() {
+                    self.eng.store.vm(*n).extra().structs = structs;
+                }
+            }
+            return d;
         }
         if k == Kind::LIST
             && let Ok(elems) = self.as_list(v)
@@ -822,22 +840,38 @@ impl Call<'_> {
     /// every regular field concrete and every required field (`a!`) present. The error is
     /// incomplete if `v` could still become valid.
     pub fn check_final(&mut self, v: &Val) -> Result<(), CallError> {
-        let w = self.eng.value_vertex(v.0.clone());
-        match self.eng.export(w) {
-            Ok(_) => Ok(()),
-            Err(errs) => {
-                // Go's `Validate` reports every error; it is incomplete only if all are.
-                let incomplete = errs.iter().all(|e| e.err.is_incomplete());
-                let mut all = errs.iter().map(|e| CallError {
-                    raw: false,
-                    incomplete,
-                    ..CallError::from_bottom(&e.err)
-                });
-                let mut first = all.next().unwrap_or_else(|| CallError::new(""));
+        let errs = self.final_errors(v);
+        // Go's `Validate` reports every error; it is incomplete only if all are.
+        let incomplete = errs.iter().all(|e| e.incomplete);
+        let mut all = errs.into_iter().map(|e| CallError {
+            incomplete,
+            path: None,
+            ..e
+        });
+        match all.next() {
+            None => Ok(()),
+            Some(mut first) => {
                 first.children.extend(all);
                 Err(first)
             }
         }
+    }
+
+    /// Every error of `v` final and concrete (Go's `Validate(c, v, finalCfg)`), each with its
+    /// path within `v`.
+    pub fn final_errors(&mut self, v: &Val) -> Vec<CallError> {
+        let w = self.eng.value_vertex(v.0.clone());
+        let Err(errs) = self.eng.export(w) else {
+            return Vec::new();
+        };
+        let root = self.eng.path_of(w).len();
+        errs.iter()
+            .map(|e| CallError {
+                raw: false,
+                path: Some(e.path.get(root..).unwrap_or_default().to_vec()),
+                ..CallError::from_bottom(&e.err)
+            })
+            .collect()
     }
 
     /// Like [`Call::check_final`] without requiring concreteness (Go `Validate(Final)` without
@@ -1016,9 +1050,12 @@ impl Engine {
         b.children = e
             .children
             .into_iter()
-            .map(|c| {
+            .map(|mut c| {
+                let rel = c.path.take();
                 let c = CallError { raw: e.raw, ..c };
-                Arc::new(Engine::call_error(f, c, src, validating))
+                let mut b = Engine::call_error(f, c, src, validating);
+                b.call_rel = rel.map(Into::into);
+                Arc::new(b)
             })
             .collect();
         b

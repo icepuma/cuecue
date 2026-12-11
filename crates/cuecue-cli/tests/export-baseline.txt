@@ -578,7 +578,9 @@ cmd/vet_issue1319.2 msg
 cmd/vet_issue1319.3
 cmd/vet_issue1319.3 msg
 cmd/vet_issue1319.4
+cmd/vet_issue1319.4 msg
 cmd/vet_issue1319.5
+cmd/vet_issue1319.5 msg
 cmd/vet_issue1395.1
 cmd/vet_issue1395.1 msg
 cmd/vet_issue1926.1

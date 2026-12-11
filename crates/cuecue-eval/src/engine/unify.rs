@@ -337,9 +337,21 @@ impl Engine {
             match self.call_rel_path(v) {
                 Some(rel) => e.call_rel = Some(rel.into()),
                 None => {
-                    let mut p = self.err_path(v);
+                    let base = self.err_path(v);
+                    let mut p = base.clone();
                     p.extend(e.call_rel.take().unwrap_or_default().iter().copied());
                     e.path = Some(p);
+                    // Errors a validator listed on their own (matchN's failed schemas) are
+                    // at their paths within the value it checked.
+                    for c in &mut e.children {
+                        if let Some(rel) = c.call_rel.as_deref().filter(|_| c.path.is_none()) {
+                            let mut p = base.clone();
+                            p.extend(rel.iter().copied());
+                            let c = Arc::make_mut(c);
+                            c.path = Some(p);
+                            c.call_rel = None;
+                        }
+                    }
                 }
             }
             e.arc()
@@ -982,6 +994,14 @@ impl Engine {
         let lit = wx.extra.as_ref().and_then(|e| e.literal);
         if wx.is_struct {
             self.mark_struct(v, Pos::NONE, lit, close.def.id);
+            // Go appends the struct literals of the vertex (`n.node.Structs`).
+            let structs = (wx.extra.as_ref()).map_or_else(Vec::new, |e| e.structs.clone());
+            let ex = self.store.vm(v).extra();
+            for s in structs {
+                if !ex.structs.iter().any(|r| r.sid == s.sid) {
+                    ex.structs.push(s);
+                }
+            }
         }
         if wx.is_list {
             self.mark_list(v, Pos::NONE, lit, close.def.id);
