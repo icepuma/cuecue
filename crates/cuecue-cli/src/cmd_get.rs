@@ -6,7 +6,7 @@ use std::io::Write as _;
 use clap::Subcommand;
 use cuecue_schema::{crd, jsonschema::Format};
 
-use crate::input::{self, DataFmt, Env};
+use crate::input::{self, Env};
 use crate::{Fail, Result};
 
 #[derive(Subcommand, Debug)]
@@ -42,15 +42,7 @@ pub(crate) fn run(cmd: &GetCmd) -> Result<()> {
     }
     let env = Env::new()?;
     let inp = input::classify(&env, files)?;
-    if let Some(f) = files.iter().find(|f| {
-        let ext = f.rsplit_once('.').map(|(_, e)| e);
-        ext.is_some_and(|e| e != "cue" && !e.contains('/')) && !std::path::Path::new(f).is_dir()
-    }) && !inp.cue.is_empty()
-    {
-        let ext = f.rsplit_once('.').map_or("", |(_, e)| e);
-        return Err(Fail::new(format!("unknown file extension .{ext}")));
-    }
-    if !inp.cue.is_empty() || inp.stdin_cue.is_some() {
+    if inp.cue {
         return Err(Fail::new("input must be individual files not packages"));
     }
     let cfg = crd::Config {
@@ -66,12 +58,12 @@ pub(crate) fn run(cmd: &GetCmd) -> Result<()> {
     let mut err = std::io::stderr().lock();
     for d in &inp.data {
         let data = d.decode()?;
-        let format = if d.fmt == DataFmt::Yaml {
+        let format = if d.kind() == cuecue_load::FileKind::Yaml {
             Format::Yaml
         } else {
             Format::Json
         };
-        let crds = crd::extract(&data, &d.display, &d.src, format, &cfg)
+        let crds = crd::extract(&data, &d.display, d.src(), format, &cfg)
             .map_err(|e| Fail::new(e.details().trim_end()))?;
         for c in crds {
             if auto {

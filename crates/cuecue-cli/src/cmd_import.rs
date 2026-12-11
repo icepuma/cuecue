@@ -4,8 +4,9 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 
 use crate::cuetext::{self, Gen};
-use crate::input::{self, DataFile, Env, Interp};
+use crate::input::{self, DataFile, Env};
 use crate::{EvalArgs, Fail, Result, output};
+use cuecue::Interpretation;
 
 pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     if !a.schema.is_empty() {
@@ -50,7 +51,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     // `cue` imports the files of the instance, which it sorts by name.
     inp.data.sort_by(|x, y| x.display.cmp(&y.display));
     let single = inp.data.len() == 1;
-    if !inp.cue.is_empty() || inp.stdin_cue.is_some() {
+    if inp.cue {
         return Err(Fail::unsupported("import of CUE files"));
     }
     let list = EvalArgs::on(a.list);
@@ -62,12 +63,12 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     for d in &inp.data {
         let data = d.decode()?;
         let docs: Vec<_> = data.documents().collect();
-        let detected = d.interp.is_none().then(|| detect(&data)).flatten();
+        let detected = d.interp().is_none().then(|| detect(&data)).flatten();
         if detected.is_some() && !single {
             // `cue` drops automatically detected schemas imported with other files.
             continue;
         }
-        if let Some(interp) = d.interp.or(detected) {
+        if let Some(interp) = d.interp().or(detected) {
             let (text, _) = schema(&env, a, &opts, d, &data, interp, &lang)?;
             out(a, d, &text, &mut stdout)?;
             continue;
@@ -75,8 +76,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         let labels = if a.path.is_empty() {
             vec![Some(Vec::new()); docs.len()]
         } else {
-            let arg = format!("{}:", fmt_name(d.fmt));
-            input::data_labels(&env, &[arg, d.display.clone()], &opts)?
+            input::data_labels(&env, &[d.qualifier(), d.display.clone()], &opts)?
         };
         // Null documents the labels could not be taken from are left out.
         let (docs, labels): (Vec<_>, Vec<_>) = docs
@@ -85,13 +85,13 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             .filter_map(|(doc, ls)| Some((doc, ls?)))
             .unzip();
         let mut g = Gen {
-            src: Some(&d.src),
+            src: Some(d.src()),
             hoist: EvalArgs::on(a.recursive).then(cuetext::Hoist::default),
             ..Gen::default()
         };
         let body = if EvalArgs::on(a.files) {
             docs.iter()
-                .map(|doc| cuetext::document(*doc, Some(&d.src)))
+                .map(|doc| cuetext::document(*doc, Some(d.src())))
                 .collect::<String>()
         } else if list {
             // One list per label path, in order of first appearance.
@@ -130,10 +130,10 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             }
             g.out.push('\n');
             cuetext::format(&g.out)
-        } else if let ([doc], input::DataFmt::Ini(_)) = (docs.as_slice(), d.fmt) {
+        } else if let ([doc], cuecue_load::FileKind::Ini(_)) = (docs.as_slice(), d.kind()) {
             cuetext::document_plain(*doc)
         } else if let [doc] = docs.as_slice() {
-            cuetext::document(*doc, Some(&d.src))
+            cuetext::document(*doc, Some(d.src()))
         } else {
             return Err(Fail::new(format!(
                 "path, list, or files flag needed to handle multiple objects in file {}",
@@ -185,56 +185,32 @@ pub(crate) struct SchemaInput {
 /// `openapi:` files, or data files that `cue` detects as schemas. `None` otherwise.
 pub(crate) fn schema_inputs(a: &EvalArgs) -> Result<Option<Vec<SchemaInput>>> {
     let (schemas, rest) = split_schemas(a)?;
-    Ok((rest.is_empty() && !schemas.is_empty()).then_some(schemas))
+    Ok((!rest && !schemas.is_empty()).then_some(schemas))
 }
 
-/// Splits the arguments into schema inputs (converted to CUE) and the rest: files after a
-/// `jsonschema:`/`openapi:` qualifier, and JSON/YAML files with a JSON Schema `$schema` or an
-/// `OpenAPI` version, as `cue` interprets them.
-pub(crate) fn split_schemas(a: &EvalArgs) -> Result<(Vec<SchemaInput>, Vec<String>)> {
-    let is_schema_q = |q: &str| q.starts_with("jsonschema") || q.starts_with("openapi");
+/// Splits the arguments into schema inputs (converted to CUE) and whether there are others:
+/// files read with the `jsonschema`/`openapi` interpretation, and JSON/YAML files with a JSON
+/// Schema `$schema` or an `OpenAPI` version, as `cue` interprets them. A file of several
+/// documents is left to the library, which reads each document as Go does.
+pub(crate) fn split_schemas(a: &EvalArgs) -> Result<(Vec<SchemaInput>, bool)> {
+    let schema_q = |x: &str| x.contains("jsonschema") || x.contains("openapi");
     let candidate = |x: &str| [".json", ".yaml", ".yml"].iter().any(|e| x.ends_with(e));
-    if !a.args.iter().any(|x| is_schema_q(x) || candidate(x)) {
-        return Ok((Vec::new(), a.args.clone()));
+    if !a.args.iter().any(|x| schema_q(x) || candidate(x)) {
+        return Ok((Vec::new(), !a.args.is_empty()));
     }
     let env = Env::new()?;
     let mut opts = cuecue::DataOptions::default();
     opts.path.clone_from(&a.path);
     opts.with_context = EvalArgs::on(a.with_context);
     let lang = language_version(&env, a.language_version.as_deref());
-    let (mut schemas, mut rest) = (Vec::new(), Vec::new());
-    // A standalone qualifier applies to the files after it.
-    let mut qual: Option<&str> = None;
-    for x in &a.args {
-        if let Some(q) = x.strip_suffix(':').filter(|q| !q.contains(['/', '.'])) {
-            qual = Some(q);
-            if !is_schema_q(q) {
-                rest.push(x.clone());
-            }
-            continue;
-        }
-        let combined = x.split_once(':').filter(|(q, _)| is_schema_q(q));
-        let (q, file) = match (combined, qual) {
-            (Some((q, f)), _) => (Some(q), f),
-            (None, Some(q)) if is_schema_q(q) => (Some(q), x.as_str()),
-            (None, None) if candidate(x) => (None, x.as_str()),
-            _ => {
-                rest.push(x.clone());
-                continue;
-            }
-        };
-        let args = match q {
-            Some(q) => vec![format!("{q}:"), file.to_owned()],
-            None => vec![file.to_owned()],
-        };
-        let inp = input::classify(&env, &args)?;
-        let Some(d) = inp.data.first() else {
-            rest.push(x.clone());
-            continue;
-        };
+    let inp = input::classify(&env, &a.args)?;
+    let mut rest = inp.cue;
+    let mut schemas = Vec::new();
+    for d in &inp.data {
         let data = d.decode()?;
-        let Some(interp) = d.interp.or_else(|| detect(&data)) else {
-            rest.push(x.clone());
+        let interp = d.interp().or_else(|| detect(&data));
+        let (Some(interp), 1) = (interp, data.documents().len()) else {
+            rest = true;
             continue;
         };
         let (text, map) = schema(&env, a, &opts, d, &data, interp, &lang)?;
@@ -242,8 +218,8 @@ pub(crate) fn split_schemas(a: &EvalArgs) -> Result<(Vec<SchemaInput>, Vec<Strin
             display: d.display.clone(),
             text,
             map,
-            src: d.src.clone(),
-            openapi: interp == Interp::OpenApi,
+            src: d.src().to_owned(),
+            openapi: interp == Interpretation::OpenApi,
         });
     }
     Ok((schemas, rest))
@@ -279,12 +255,8 @@ pub(crate) fn language_version(env: &Env, flag: Option<&str>) -> String {
 }
 
 /// `cue`'s automatic interpretation of data ([`cuecue::detect`]).
-fn detect(data: &cuecue_encoding::Data<'_>) -> Option<Interp> {
-    match cuecue::detect(data.root()?)? {
-        cuecue::Interpretation::JsonSchema => Some(Interp::JsonSchema),
-        cuecue::Interpretation::OpenApi => Some(Interp::OpenApi),
-        _ => None,
-    }
+fn detect(data: &cuecue_encoding::Data<'_>) -> Option<Interpretation> {
+    cuecue::detect(data.root()?)
 }
 
 /// Converts a JSON Schema or `OpenAPI` file to CUE, placed under `-l` labels if any, with
@@ -295,7 +267,7 @@ fn schema(
     opts: &cuecue::DataOptions,
     d: &DataFile,
     data: &cuecue_encoding::Data<'_>,
-    interp: Interp,
+    interp: Interpretation,
     lang: &str,
 ) -> Result<(String, Vec<(u32, u32)>)> {
     let pkg = if a.path.is_empty() {
@@ -304,17 +276,9 @@ fn schema(
         String::new()
     };
     let root = data.root().ok_or_else(|| Fail::new("empty input"))?;
-    let interpretation = match interp {
-        Interp::JsonSchema => cuecue::Interpretation::JsonSchema,
-        Interp::OpenApi => cuecue::Interpretation::OpenApi,
-    };
-    let mut sch = cuecue::Schema::new(interpretation, data, root.id(), &d.src, &d.display);
-    let mut tags = cuecue::SchemaTags::default();
-    for (k, on) in &d.interp_opts {
-        tags.set(k, *on);
-    }
-    sch.tags = tags.resolved();
-    sch.yaml = d.fmt == input::DataFmt::Yaml;
+    let mut sch = cuecue::Schema::new(interp, data, root.id(), d.src(), &d.display);
+    sch.tags = d.file.tags.resolved();
+    sch.yaml = d.kind() == cuecue_load::FileKind::Yaml;
     sch.package = &pkg;
     sch.language_version = lang;
     let extracted = cuecue_schema::convert(&sch);
@@ -328,8 +292,7 @@ fn schema(
     }
     // Labels are evaluated in the converted schema, or with --with-context in the source.
     let values = if opts.with_context {
-        let arg = format!("{}:", fmt_name(d.fmt));
-        input::data_labels(env, &[arg, d.display.clone()], opts)?
+        input::data_labels(env, &[d.qualifier(), d.display.clone()], opts)?
             .into_iter()
             .next()
             .flatten()
@@ -505,17 +468,6 @@ fn head(g: &mut Gen<'_>, labels: &[String]) {
     for l in labels {
         g.out.push_str(&cuetext::label(l));
         g.out.push_str(": ");
-    }
-}
-
-fn fmt_name(f: input::DataFmt) -> &'static str {
-    match f {
-        input::DataFmt::Json => "json",
-        input::DataFmt::Jsonl => "jsonl",
-        input::DataFmt::Yaml => "yaml",
-        input::DataFmt::Toml => "toml",
-        input::DataFmt::Koala => "xml",
-        input::DataFmt::Ini(_) => "ini",
     }
 }
 
