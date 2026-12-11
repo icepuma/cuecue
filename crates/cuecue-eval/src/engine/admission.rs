@@ -163,6 +163,39 @@ impl Engine {
         }
     }
 
+    /// Go's `builtinParamCovers`: the builtin parameter value `pv` admits every value the
+    /// signature constraint `x` in `env` admits.
+    pub(crate) fn builtin_param_covers(&mut self, pv: &Value, env: EnvId, x: ExprId) -> bool {
+        let a = self.unwrap_value(pv);
+        if let Some(k) = self.kind_only_constraint(x) {
+            return self.admits(&a, &kind_value(k));
+        }
+        match self.eval_constraint(env, x) {
+            None => true,
+            Some(v) => self.admits(&a, &v),
+        }
+    }
+
+    /// Go's `builtinResultCovered`: the signature result `ret` in `env` admits every value
+    /// of the builtin's declared result, of kind `k`.
+    pub(crate) fn builtin_result_covered(&mut self, env: EnvId, ret: ExprId, k: Kind) -> bool {
+        if let Some(kr) = self.kind_only_constraint(ret) {
+            return k.leq(kr);
+        }
+        let Some(v) = self.eval_constraint(env, ret) else {
+            return true;
+        };
+        match &v {
+            A::Top => true,
+            A::Basic(kb) => k.leq(*kb),
+            A::Comp(_) => {
+                let kv = self.a_kind(&v);
+                k.leq(kv)
+            }
+            _ => self.admits(&v, &kind_value(k)),
+        }
+    }
+
     /// Go's `kindOnlyConstraint`.
     pub(crate) fn kind_only_constraint(&self, x: ExprId) -> Option<Kind> {
         match self.prog.ir(x) {
@@ -199,7 +232,7 @@ impl Engine {
     /// error. Go first skips a constraint referring to a value that may still be refined
     /// (`pendingConstraint`); here such a value is still being evaluated, and evaluating
     /// the constraint fails with a cycle, which leaves the check undone the same way.
-    fn eval_constraint(&mut self, env: EnvId, x: ExprId) -> Option<A> {
+    pub(crate) fn eval_constraint(&mut self, env: EnvId, x: ExprId) -> Option<A> {
         let v = self.inline_vertex(env, &[(x, env)]);
         self.finalize(v);
         let v = self.store.deref(v);
@@ -234,7 +267,7 @@ impl Engine {
         A::Cons(v, x.kind, cs)
     }
 
-    fn unwrap_value(&mut self, v: &Value) -> A {
+    pub(crate) fn unwrap_value(&mut self, v: &Value) -> A {
         match v {
             Value::Vertex(w) => {
                 self.finalize(*w);
@@ -302,7 +335,7 @@ impl Engine {
     }
 
     /// Go's `admits`: `a` subsumes `b`, unless a proof shows otherwise.
-    fn admits(&mut self, a: &A, b: &A) -> bool {
+    pub(crate) fn admits(&mut self, a: &A, b: &A) -> bool {
         let outer = self.admission.is_none();
         if outer {
             self.admission = Some(Box::default());
@@ -365,7 +398,7 @@ impl Engine {
     /// Go's `admitsKind`: `b` admits some value of one of the kinds `ks`.
     pub(crate) fn admits_kind(&mut self, b: &A, ks: Kind) -> bool {
         match b {
-            A::Top | A::Basic(_) | A::Scalar(Value::Fn(_) | Value::Func(_)) => return true,
+            A::Top | A::Basic(_) | A::Scalar(Value::Fn(_) | Value::Func(..)) => return true,
             A::Comp(v) => return self.inhabited(*v),
             A::Disj(_, ds) => {
                 let ds = ds.clone();

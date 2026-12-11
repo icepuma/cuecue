@@ -358,7 +358,7 @@ impl Exporter<'_> {
                 self.unconvertible(Bottom::eval(msg).at(pos));
                 Exported::Null
             }
-            Value::Func(_) => {
+            Value::Func(..) => {
                 let s = self.eng.fmt_value(v);
                 let msg = format!(
                     "cannot convert value {} of type *adt.Builtin to JSON",

@@ -920,7 +920,7 @@ impl Engine {
         };
         // Go's `insertValueConjunct` unshares a vertex value at once, other values once their
         // kind is met (`meet_with`).
-        if !reference && matches!(val, Value::Vertex(_) | Value::Func(_) | Value::Fn(_)) {
+        if !reference && matches!(val, Value::Vertex(_) | Value::Func(..) | Value::Fn(_)) {
             self.unshare_ctx(ctx);
         }
         match val {

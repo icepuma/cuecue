@@ -1437,7 +1437,9 @@ cue/fulleval/054_issue312 yaml
 cue/fulleval/055_issue318
 cue/fulleval/055_issue318 msg
 cue/functions/builtin_kind_only_stats
+cue/functions/builtin_kind_only_stats msg
 cue/functions/builtins
+cue/functions/builtins msg
 cue/functions/disabled
 cue/functions/disabled msg
 cue/functions/errors

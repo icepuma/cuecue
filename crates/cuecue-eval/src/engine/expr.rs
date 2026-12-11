@@ -48,7 +48,7 @@ impl Engine {
             Ir::Str(s) => Value::Str(s.clone()),
             Ir::Bytes(b) => Value::Bytes(b.clone()),
             Ir::Basic(k) => Value::Basic(*k),
-            Ir::Builtin(f) => Value::Func(*f),
+            Ir::Builtin(f) => Value::Func(*f, None),
             Ir::Outer { up, x } => {
                 let (up, x) = (*up, *x);
                 let env = self.env_up(env, up);
