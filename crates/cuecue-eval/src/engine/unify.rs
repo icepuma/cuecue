@@ -94,6 +94,9 @@ pub(crate) struct NodeCtx {
     /// References to ancestors parked until such a conjunct shows up (Go's
     /// `cyclicConjuncts`).
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
+    /// Parked references let in by such a conjunct, for [`Engine::settle`] to add (Go's
+    /// `overrideCyclicConjuncts` schedules them).
+    released: Vec<(VertexId, CloseCtx, Pos)>,
     /// What Go's node context records for its statistics (see `stats.rs`).
     pub(crate) stat: crate::engine::stats::NodeStats,
 }
@@ -125,6 +128,7 @@ impl NodeCtx {
             ancestor_cycle: false,
             has_non_cycle: false,
             cyclic_conjuncts: Vec::new(),
+            released: Vec::new(),
             stat: crate::engine::stats::NodeStats::new(true),
         }
     }
@@ -159,12 +163,14 @@ impl NodeCtx {
 
     /// Go's `updateCyclicStatus` / `overrideCyclicConjuncts`: a conjunct not reached through
     /// a cycle that gives the vertex a value lets the parked references to ancestors in: they
-    /// are scheduled, so [`Engine::settle`] adds them.
+    /// are scheduled, so [`Engine::settle`] adds them. A lookup (`processRef`) only sets
+    /// `has_non_cycle`: what was parked before stays parked.
     fn update_cyclic_status(&mut self, close: CloseCtx) {
-        if close.is_cyclic() || self.has_non_cycle {
+        if close.is_cyclic() {
             return;
         }
         self.has_non_cycle = true;
+        self.released.append(&mut self.cyclic_conjuncts);
     }
 }
 
@@ -318,10 +324,8 @@ impl Engine {
         // A fixpoint: each round either makes progress or ends the loop.
         loop {
             let before = ctx.progress;
-            if ctx.has_non_cycle {
-                for (w, close, pos) in std::mem::take(&mut ctx.cyclic_conjuncts) {
-                    self.add_vertex(ctx, w, close, pos);
-                }
+            for (w, close, pos) in std::mem::take(&mut ctx.released) {
+                self.add_vertex(ctx, w, close, pos);
             }
             let pending = std::mem::take(&mut ctx.pending);
             for (p, ..) in pending {
@@ -331,7 +335,7 @@ impl Engine {
             let comps = std::mem::take(&mut ctx.comps);
             self.run_comps(ctx, comps);
             self.drain(ctx);
-            let parked = ctx.has_non_cycle && !ctx.cyclic_conjuncts.is_empty();
+            let parked = !ctx.released.is_empty();
             if ctx.pending.is_empty() && ctx.comps.is_empty() && !parked {
                 self.check_bounds(ctx.v);
                 return;
