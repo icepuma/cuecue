@@ -135,6 +135,12 @@ pub struct Engine {
     /// still being evaluated, a value still in progress): a task that read none fails
     /// rather than waits (`runTask`).
     pub(crate) waits: std::cell::Cell<u64>,
+    /// The vertex of the last such read.
+    pub(crate) wait_target: std::cell::Cell<Option<crate::store::VertexId>>,
+    /// While a vertex's waiting comprehensions are forced (Go's `unblockTasks`).
+    pub(crate) unblocking: Option<crate::engine::comprehension::Unblock>,
+    /// Counts lookups that met such a pending arc (`cyclic reference to field`).
+    pub(crate) pending_hits: std::cell::Cell<u64>,
     pub(crate) comp_cycle: Option<(
         crate::store::VertexId,
         Vec<crate::engine::comprehension::Yields>,
@@ -208,6 +214,9 @@ impl Engine {
             next_comp: 0,
             waits: std::cell::Cell::new(0),
             comp_cycle: None,
+            wait_target: std::cell::Cell::new(None),
+            pending_hits: std::cell::Cell::new(0),
+            unblocking: None,
             probe: None,
             copying: Vec::new(),
             refs: vec![crate::store::RefNode {

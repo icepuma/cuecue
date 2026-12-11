@@ -319,7 +319,8 @@ impl Engine {
         {
             return Err(e.clone());
         }
-        let expanding = px.status == Status::Expanding;
+        // Go's `unblockTasks`: an arc no waiting task declares is absent.
+        let expanding = px.status == Status::Expanding && !self.absent_now(p, label);
         let is_list = px.is_list;
         let scalar = px.scalar.clone();
         match self.store.arc(p, label) {
@@ -356,7 +357,10 @@ impl Engine {
                 self.nil_lookup = Some(b.clone());
                 Err(b)
             }
-            None if expanding && self.pending_comp_arc(p, label) => {
+            None if (expanding && self.pending_comp_arc(p, label))
+                || self.declared_now(p, label)
+                || self.blocked_arc(p, label) =>
+            {
                 let n = label.selector(&self.int);
                 Err(
                     Bottom::new(ErrCode::Cycle, format!("cyclic reference to field {n}"))
@@ -425,6 +429,16 @@ impl Engine {
         }
     }
 
+    /// Whether `label` of `p` is declared by a comprehension of `p` blocked on a vertex still
+    /// being evaluated (Go's pending arc whose parent task waits): `cyclic reference`.
+    fn blocked_arc(&self, p: VertexId, label: Label) -> bool {
+        self.store.v(p).extra.as_ref().is_some_and(|e| {
+            e.blocked.iter().any(|(_, on, ls)| {
+                self.store.v(*on).status == Status::Expanding && ls.contains(&label)
+            })
+        })
+    }
+
     /// Whether `label` may be a field of `p` (Go's `Vertex.Accept`): definitions and hidden
     /// fields always, an element of a list below its length or if the list is open, a field
     /// of a struct that is open, has it, or whose closedness allows it; a disjunction if any
@@ -464,6 +478,7 @@ impl Engine {
     /// (Go's `ArcPending` arc, reported by `reportFieldIndexError` with the cycle's code.)
     fn not_yet(&self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
         self.waits.set(self.waits.get() + 1);
+        self.wait_target.set(Some(p));
         let n = label.selector(&self.int);
         Bottom::new(ErrCode::Cycle, format!("undefined field: {n}"))
             .at(pos)
