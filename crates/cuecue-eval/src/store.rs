@@ -46,6 +46,8 @@ pub(crate) struct DefId {
     pub outer: bool,
     /// An embedding of a struct literal (Go's `FromEmbed`).
     pub from_embed: bool,
+    /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).
+    pub stat: u32,
 }
 
 impl PartialEq for DefId {

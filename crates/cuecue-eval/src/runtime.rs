@@ -23,6 +23,11 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// The evaluation statistics counted so far (Go's `stats.Counts`).
+    pub fn stats(&self) -> crate::Stats {
+        self.eng.stats()
+    }
+
     pub fn new(registry: Registry) -> Runtime {
         Runtime {
             eng: Engine::new(Arc::new(registry)),

@@ -4,6 +4,7 @@ cl-1204137
 cmd_after
 cmd_baddisplay
 cmd_concurrent
+cmd_cycle
 cmd_datafiles
 cmd_debug
 cmd_dep
@@ -426,6 +427,7 @@ registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
 sortfields
+stats
 stdin_read_once
 symlink
 test_files

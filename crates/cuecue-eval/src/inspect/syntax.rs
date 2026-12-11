@@ -679,6 +679,8 @@ impl Runtime {
     /// [`Runtime::def_syntax`] for a target language version: `postfix_aliases` from
     /// v0.18.0 on, else aliases print as `X=` (Go's `Profile.TargetLanguageVersion`).
     pub fn def_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
+        // Go's `Profile.Def` evaluates in an `OpContext` of its own.
+        self.eng.new_op_context();
         self.def_syntax_links(v, postfix_aliases).0
     }
 
@@ -730,12 +732,16 @@ impl Runtime {
         inline_imports: bool,
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
+        // Go's `Profile.Def` evaluates in an `OpContext` of its own.
+        self.eng.new_op_context();
         let root = self.export_root(v);
         let pivot = self.eng.store.v(root).parent.is_some();
         let closed = self.rec_closed(root);
         let mut lets = Vec::new();
         let (body, links) = if pivot || inline_imports {
             let dummy = self.eng.store.new_vertex(Label::index(0), None);
+            // Go's exporter frames have no node: nothing evaluated there counts.
+            self.eng.stat_detached(dummy);
             let cs = self.eng.store.v(root).conjuncts.clone();
             let mut s = Syn {
                 rt: self,
@@ -921,6 +927,8 @@ impl Syn<'_> {
             (None, None, Some(e)) => e,
             (None, None, None) => {
                 let e = self.rt.eng.store.new_vertex(Label::index(0), None);
+                // Go's exporter frames have no node: nothing evaluated there counts.
+                self.rt.eng.stat_detached(e);
                 self.links.empty = Some(e);
                 e
             }
@@ -1341,6 +1349,8 @@ impl Syn<'_> {
             let tx = self.rt.eng.store.vm(t);
             tx.arc_type = ArcType::Member;
             tx.conjuncts = std::mem::take(&mut m.values);
+            // Go's `e.values.Finalize`.
+            self.rt.eng.finalize(t);
             let mut e = self.value_syntax(t);
             if let Expr::Num(n) = &e
                 && let Some((_, text)) = texts
@@ -1732,7 +1742,8 @@ impl Syn<'_> {
                         .into_iter()
                         .map(|a| match rt.literal(a) {
                             Some(l) => lit_expr(l),
-                            None => rt.def_syntax(a),
+                            // Within the same `OpContext` as the definition around it.
+                            None => rt.def_syntax_links(a, true).0,
                         })
                         .collect();
                     Expr::Call(Box::new(Expr::Builtin(name)), args)

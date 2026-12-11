@@ -35,6 +35,7 @@ mod resolve;
 mod scalar;
 mod sched;
 mod share;
+mod stats;
 mod unify;
 mod witness;
 
@@ -185,6 +186,8 @@ pub struct Engine {
     /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
     pub(crate) decoded: Vec<(String, Arc<str>)>,
     decoded_ids: FxMap<(String, Arc<str>), u32>,
+    /// Go's evaluation statistics (see `stats.rs`).
+    pub(crate) stats: stats::Counter,
 }
 
 /// The first file id of decoded sources (see [`Engine::decoded_file`]).
@@ -232,6 +235,7 @@ impl Engine {
             admission: None,
             decoded: Vec::new(),
             decoded_ids: FxMap::default(),
+            stats: stats::Counter::default(),
         }
     }
 
@@ -271,6 +275,8 @@ impl Engine {
                 label: None,
             });
             if let Some(b) = entry.builtin {
+                // Go evaluates a builtin package in an `OpContext` of its own.
+                self.stat_detached(root);
                 self.install_builtin_pkg(root, b, env);
             }
             for f in entry.files {
