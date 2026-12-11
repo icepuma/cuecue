@@ -512,7 +512,7 @@ fn recursive_list_with_data_ends_at_default() {
     let start = std::time::Instant::now();
     ok(
         "#l: {\n\tv~(V): int\n\tt~(T): #l | *null\n\tif T != null {s: V + T.s}\n\tif T == null {s: V}\n}\nx: #l & {v: 1, t: {v: 2}}",
-        r#"{"x":{"s":3,"v":1,"t":{"s":2,"v":2,"t":null}}}"#,
+        r#"{"x":{"s":3,"v":1,"t":{"v":2,"t":null,"s":2}}}"#,
     );
     assert!(start.elapsed() < std::time::Duration::from_secs(2));
 }

@@ -40,7 +40,11 @@ impl Engine {
             return false;
         }
         let t = self.store.deref(w);
+        // Inside a temporary, a reference looks through sharing (Go resolves with
+        // `DerefNonRooted`), so what is selected from it stays the temporary's own and loses
+        // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in instead.
         !self.store.v(w).conjuncts.is_empty()
+            && !self.inline_between(VertexId(0), v)
             && t != v
             && !self.is_ancestor(t, v)
             && !self.is_ancestor(v, t)
@@ -124,7 +128,11 @@ impl Engine {
             ctx.share = None;
             return false;
         }
-        if !self.store.v(v).arcs.is_empty() {
+        // A target already failed is unified in instead: its parent's checks (`field not
+        // allowed`) run here when it is looked up, where Go runs them only when the parent
+        // itself is finalized, and are not part of its value.
+        let failed = self.store.v(self.store.deref(w)).err.is_some();
+        if failed || !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);

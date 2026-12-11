@@ -306,6 +306,16 @@ impl Store {
         id
     }
 
+    /// [`Store::deref`] up to a vertex that shares another (Go's `DerefNonShared`).
+    pub(crate) fn deref_unshared(&self, mut id: VertexId) -> VertexId {
+        while !self.v(id).shared
+            && let Some(f) = self.v(id).forward
+        {
+            id = f;
+        }
+        id
+    }
+
     /// The arc of `v` with `label`, without evaluating anything.
     pub(crate) fn arc(&self, v: VertexId, label: Label) -> Option<VertexId> {
         let vx = self.v(v);
