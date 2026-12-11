@@ -1,0 +1,3 @@
+exit 1
+neginf: parse error: illegal number start "Inf":
+    ./cuesrc_020.yaml:1:9

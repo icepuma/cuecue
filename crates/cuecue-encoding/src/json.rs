@@ -7,7 +7,7 @@
 //!   `json.Valid`, `json.Compact`, `json.Indent` and `json.HTMLEscape`.
 
 mod decode;
-mod scanner;
+pub(crate) mod scanner;
 
 pub use decode::{decode, decode_stream};
 

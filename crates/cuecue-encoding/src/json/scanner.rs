@@ -516,22 +516,48 @@ fn is_print(c: char) -> bool {
 
 /// Go's `strconv.QuoteRune`.
 fn quote_rune(c: char) -> String {
-    let body = match c {
-        '\'' => r"\'".into(),
-        '\x07' => r"\a".into(),
-        '\x08' => r"\b".into(),
-        '\x0c' => r"\f".into(),
-        '\n' => r"\n".into(),
-        '\r' => r"\r".into(),
-        '\t' => r"\t".into(),
-        '\x0b' => r"\v".into(),
-        '\\' => r"\\".into(),
-        c if is_print(c) => c.to_string(),
-        c if (c as u32) < 0x80 => format!(r"\x{:02x}", c as u32),
-        c if (c as u32) < 0x10000 => format!(r"\u{:04x}", c as u32),
-        c => format!(r"\U{:08x}", c as u32),
-    };
-    format!("'{body}'")
+    let mut buf = [0; 4];
+    quote_with(c.encode_utf8(&mut buf), '\'')
+}
+
+/// Go's `strconv.Quote` (`%q`).
+pub(crate) fn go_quote(s: &str) -> String {
+    quote_with(s, '"')
+}
+
+fn quote_with(s: &str, q: char) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(q);
+    for c in s.chars() {
+        match c {
+            '\x07' => out.push_str(r"\a"),
+            '\x08' => out.push_str(r"\b"),
+            '\x0c' => out.push_str(r"\f"),
+            '\n' => out.push_str(r"\n"),
+            '\r' => out.push_str(r"\r"),
+            '\t' => out.push_str(r"\t"),
+            '\x0b' => out.push_str(r"\v"),
+            '\\' => out.push_str(r"\\"),
+            c if c == q => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if is_print(c) => out.push(c),
+            c if (c as u32) < 0x80 => {
+                let _ = write!(out, r"\x{:02x}", c as u32);
+            }
+            c if (c as u32) < 0x10000 => {
+                let _ = write!(out, r"\u{:04x}", c as u32);
+            }
+            c => {
+                let _ = write!(out, r"\U{:08x}", c as u32);
+            }
+        }
+    }
+    out.push(q);
+    out
 }
 
 #[cfg(test)]

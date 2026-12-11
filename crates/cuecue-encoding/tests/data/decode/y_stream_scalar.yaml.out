@@ -1,0 +1,4 @@
+exit 1
+conflicting values 2 and 1:
+    ./y_stream_scalar.yaml:1:5
+    ./y_stream_scalar.yaml:2:5

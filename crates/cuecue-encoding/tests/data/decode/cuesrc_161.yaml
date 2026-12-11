@@ -1,0 +1,6 @@
+%TAG !m! tag:yaml.org,2002:
+---
+base: &b
+  x: 1
+out:
+  !m!merge "<<": *b

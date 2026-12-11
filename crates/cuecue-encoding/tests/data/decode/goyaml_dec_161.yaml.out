@@ -1,0 +1,2 @@
+exit 1
+goyaml_dec_161.yaml:1: aliases expand to more than 50000 nodes

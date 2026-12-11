@@ -1,0 +1,2 @@
+exit 1
+y_unclosed_quote.yaml:2: found unexpected end of stream

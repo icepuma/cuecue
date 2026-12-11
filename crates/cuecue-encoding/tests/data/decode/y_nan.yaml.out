@@ -1,0 +1,3 @@
+exit 1
+a: parse error: illegal number start "NaN":
+    ./y_nan.yaml:1:4

@@ -10,7 +10,7 @@ use cuecue_syntax::{FileId, LineCol, SourceMap, Span};
 
 /// Index of a node in its [`Data`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NodeId(u32);
+pub struct NodeId(pub(crate) u32);
 
 /// A contiguous range of child ids. For maps, keys and values alternate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

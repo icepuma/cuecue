@@ -1,0 +1,4 @@
+exit 0
+{
+    "not_octal_yaml12": "0o123456789"
+}

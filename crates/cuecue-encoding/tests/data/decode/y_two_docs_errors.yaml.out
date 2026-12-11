@@ -1,0 +1,2 @@
+exit 1
+y_two_docs_errors.yaml:1: cannot decode "x" as !!int: illegal number start "x"

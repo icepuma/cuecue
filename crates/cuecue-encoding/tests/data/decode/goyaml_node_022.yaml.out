@@ -1,0 +1,3 @@
+exit 1
+parse error: illegal number start "NaN":
+    ./goyaml_node_022.yaml:1:1

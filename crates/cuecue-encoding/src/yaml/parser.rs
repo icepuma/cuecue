@@ -1,0 +1,743 @@
+//! A port of the libyaml parser state machine from `go.yaml.in/yaml/v3` (`parserc.go`).
+
+use std::borrow::Cow;
+
+use super::scanner::{ErrorKind, Mark, ScalarStyle, Scanner, Tok, Token, YamlError};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ev<'a> {
+    StreamStart,
+    StreamEnd,
+    DocumentStart,
+    DocumentEnd,
+    Alias(Cow<'a, str>),
+    Scalar {
+        anchor: Option<Cow<'a, str>>,
+        tag: Option<String>,
+        value: Cow<'a, str>,
+        style: ScalarStyle,
+    },
+    SequenceStart {
+        anchor: Option<Cow<'a, str>>,
+        tag: Option<String>,
+        flow: bool,
+    },
+    SequenceEnd,
+    MappingStart {
+        anchor: Option<Cow<'a, str>>,
+        tag: Option<String>,
+        flow: bool,
+    },
+    MappingEnd,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Event<'a> {
+    pub(crate) ev: Ev<'a>,
+    pub(crate) start: Mark,
+    pub(crate) end: Mark,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    StreamStart,
+    ImplicitDocumentStart,
+    DocumentStart,
+    DocumentContent,
+    DocumentEnd,
+    BlockNode,
+    BlockSequenceFirstEntry,
+    BlockSequenceEntry,
+    IndentlessSequenceEntry,
+    BlockMappingFirstKey,
+    BlockMappingKey,
+    BlockMappingValue,
+    FlowSequenceFirstEntry,
+    FlowSequenceEntry,
+    FlowSequenceEntryMappingKey,
+    FlowSequenceEntryMappingValue,
+    FlowSequenceEntryMappingEnd,
+    FlowMappingFirstKey,
+    FlowMappingKey,
+    FlowMappingValue,
+    FlowMappingEmptyValue,
+    End,
+}
+
+type R<T> = Result<T, YamlError>;
+
+pub(crate) struct Parser<'a> {
+    s: Scanner<'a>,
+    state: State,
+    states: Vec<State>,
+    marks: Vec<Mark>,
+    tag_directives: Vec<(String, String)>,
+    pub(crate) stream_end_produced: bool,
+    error: Option<YamlError>,
+}
+
+impl<'a> Parser<'a> {
+    pub(crate) fn new(src: &'a str) -> Self {
+        Self {
+            s: Scanner::new(src),
+            state: State::StreamStart,
+            states: Vec::new(),
+            marks: Vec::new(),
+            tag_directives: Vec::new(),
+            stream_end_produced: false,
+            error: None,
+        }
+    }
+
+    fn err<T>(&mut self, context: Option<Mark>, problem: &str, mark: Mark) -> R<T> {
+        let e = YamlError {
+            kind: ErrorKind::Parser,
+            context_mark: context,
+            problem: problem.into(),
+            problem_mark: mark,
+        };
+        self.error = Some(e.clone());
+        Err(e)
+    }
+
+    fn peek(&mut self) -> R<&Token<'a>> {
+        self.s.peek()
+    }
+
+    fn pop_state(&mut self) {
+        self.state = self.states.pop().unwrap_or(State::End);
+    }
+
+    /// The next event. After `StreamEnd` it keeps returning `StreamEnd`.
+    pub(crate) fn next(&mut self) -> R<Event<'a>> {
+        if let Some(e) = &self.error {
+            return Err(e.clone());
+        }
+        if self.stream_end_produced || self.state == State::End {
+            let m = Mark::default();
+            return Ok(Event {
+                ev: Ev::StreamEnd,
+                start: m,
+                end: m,
+            });
+        }
+        let r = self.state_machine();
+        if let Err(e) = &r {
+            self.error = Some(e.clone());
+        }
+        if let Ok(Event {
+            ev: Ev::StreamEnd, ..
+        }) = &r
+        {
+            self.stream_end_produced = true;
+        }
+        r
+    }
+
+    fn state_machine(&mut self) -> R<Event<'a>> {
+        match self.state {
+            State::StreamStart => self.stream_start(),
+            State::ImplicitDocumentStart => self.document_start(true),
+            State::DocumentStart => self.document_start(false),
+            State::DocumentContent => self.document_content(),
+            State::DocumentEnd => self.document_end(),
+            State::BlockNode => self.node(true, false),
+            State::BlockSequenceFirstEntry => self.block_sequence_entry(true),
+            State::BlockSequenceEntry => self.block_sequence_entry(false),
+            State::IndentlessSequenceEntry => self.indentless_sequence_entry(),
+            State::BlockMappingFirstKey => self.block_mapping_key(true),
+            State::BlockMappingKey => self.block_mapping_key(false),
+            State::BlockMappingValue => self.block_mapping_value(),
+            State::FlowSequenceFirstEntry => self.flow_sequence_entry(true),
+            State::FlowSequenceEntry => self.flow_sequence_entry(false),
+            State::FlowSequenceEntryMappingKey => self.flow_sequence_entry_mapping_key(),
+            State::FlowSequenceEntryMappingValue => self.flow_sequence_entry_mapping_value(),
+            State::FlowSequenceEntryMappingEnd => self.flow_sequence_entry_mapping_end(),
+            State::FlowMappingFirstKey => self.flow_mapping_key(true),
+            State::FlowMappingKey => self.flow_mapping_key(false),
+            State::FlowMappingValue => self.flow_mapping_value(false),
+            State::FlowMappingEmptyValue => self.flow_mapping_value(true),
+            State::End => {
+                let m = Mark::default();
+                Ok(Event {
+                    ev: Ev::StreamEnd,
+                    start: m,
+                    end: m,
+                })
+            }
+        }
+    }
+
+    fn stream_start(&mut self) -> R<Event<'a>> {
+        let t = self.peek()?.clone();
+        if t.tok != Tok::StreamStart {
+            return self.err(None, "did not find expected <stream-start>", t.start);
+        }
+        self.state = State::ImplicitDocumentStart;
+        self.s.skip_token();
+        Ok(Event {
+            ev: Ev::StreamStart,
+            start: t.start,
+            end: t.end,
+        })
+    }
+
+    fn document_start(&mut self, implicit: bool) -> R<Event<'a>> {
+        let mut t = self.peek()?.clone();
+        if !implicit {
+            while t.tok == Tok::DocumentEnd {
+                self.s.skip_token();
+                t = self.peek()?.clone();
+            }
+        }
+        let is_directive =
+            |t: &Tok<'_>| matches!(t, Tok::VersionDirective(..) | Tok::TagDirective(..));
+        if implicit
+            && !is_directive(&t.tok)
+            && t.tok != Tok::DocumentStart
+            && t.tok != Tok::StreamEnd
+        {
+            self.process_directives()?;
+            self.states.push(State::DocumentEnd);
+            self.state = State::BlockNode;
+            Ok(Event {
+                ev: Ev::DocumentStart,
+                start: t.start,
+                end: t.end,
+            })
+        } else if t.tok != Tok::StreamEnd {
+            let start = t.start;
+            self.process_directives()?;
+            let t = self.peek()?.clone();
+            if t.tok != Tok::DocumentStart {
+                return self.err(None, "did not find expected <document start>", t.start);
+            }
+            self.states.push(State::DocumentEnd);
+            self.state = State::DocumentContent;
+            self.s.skip_token();
+            Ok(Event {
+                ev: Ev::DocumentStart,
+                start,
+                end: t.end,
+            })
+        } else {
+            self.state = State::End;
+            self.s.skip_token();
+            Ok(Event {
+                ev: Ev::StreamEnd,
+                start: t.start,
+                end: t.end,
+            })
+        }
+    }
+
+    fn document_content(&mut self) -> R<Event<'a>> {
+        let t = self.peek()?.clone();
+        if matches!(
+            t.tok,
+            Tok::VersionDirective(..)
+                | Tok::TagDirective(..)
+                | Tok::DocumentStart
+                | Tok::DocumentEnd
+                | Tok::StreamEnd
+        ) {
+            self.pop_state();
+            return Ok(empty_scalar(t.start));
+        }
+        self.node(true, false)
+    }
+
+    fn document_end(&mut self) -> R<Event<'a>> {
+        let t = self.peek()?.clone();
+        let mut end = t.start;
+        if t.tok == Tok::DocumentEnd {
+            end = t.end;
+            self.s.skip_token();
+        }
+        self.tag_directives.clear();
+        self.state = State::DocumentStart;
+        Ok(Event {
+            ev: Ev::DocumentEnd,
+            start: t.start,
+            end,
+        })
+    }
+
+    #[allow(clippy::too_many_lines)] // a direct port
+    fn node(&mut self, block: bool, indentless_sequence: bool) -> R<Event<'a>> {
+        let mut t = self.s.take_peeked()?;
+        if let Tok::Alias(name) = t.tok {
+            self.pop_state();
+            self.s.skip_token();
+            return Ok(Event {
+                ev: Ev::Alias(name),
+                start: t.start,
+                end: t.end,
+            });
+        }
+        let mut start = t.start;
+        let mut end = t.start;
+        let mut tag_tok: Option<(String, String)> = None;
+        let mut tag_mark = Mark::default();
+        let mut anchor = None;
+        if let Tok::Anchor(a) = t.tok {
+            anchor = Some(a);
+            start = t.start;
+            end = t.end;
+            self.s.skip_token();
+            t = self.s.take_peeked()?;
+            if let Tok::Tag(h, s) = t.tok {
+                tag_tok = Some((h, s));
+                tag_mark = t.start;
+                end = t.end;
+                self.s.skip_token();
+                t = self.s.take_peeked()?;
+            }
+        } else if let Tok::Tag(h, s) = t.tok {
+            tag_tok = Some((h, s));
+            start = t.start;
+            tag_mark = t.start;
+            end = t.end;
+            self.s.skip_token();
+            t = self.s.take_peeked()?;
+            if let Tok::Anchor(a) = t.tok {
+                anchor = Some(a);
+                end = t.end;
+                self.s.skip_token();
+                t = self.s.take_peeked()?;
+            }
+        }
+        let mut tag = None;
+        if let Some((handle, suffix)) = tag_tok {
+            if handle.is_empty() {
+                tag = Some(suffix);
+            } else {
+                let found = self
+                    .tag_directives
+                    .iter()
+                    .find(|(h, _)| *h == handle)
+                    .map(|(_, p)| format!("{p}{suffix}"));
+                match found {
+                    Some(f) if !f.is_empty() => tag = Some(f),
+                    _ => {
+                        return self.err(Some(start), "found undefined tag handle", tag_mark);
+                    }
+                }
+            }
+        }
+        if indentless_sequence && t.tok == Tok::BlockEntry {
+            self.state = State::IndentlessSequenceEntry;
+            self.s.restore_peeked(t.clone());
+            return Ok(Event {
+                ev: Ev::SequenceStart {
+                    anchor,
+                    tag,
+                    flow: false,
+                },
+                start,
+                end: t.end,
+            });
+        }
+        match t.tok {
+            Tok::Scalar(value, style) => {
+                self.pop_state();
+                self.s.skip_token();
+                Ok(Event {
+                    ev: Ev::Scalar {
+                        anchor,
+                        tag,
+                        value,
+                        style,
+                    },
+                    start,
+                    end: t.end,
+                })
+            }
+            Tok::FlowSequenceStart => {
+                self.state = State::FlowSequenceFirstEntry;
+                self.s.restore_peeked(Token {
+                    tok: Tok::FlowSequenceStart,
+                    start: t.start,
+                    end: t.end,
+                });
+                Ok(Event {
+                    ev: Ev::SequenceStart {
+                        anchor,
+                        tag,
+                        flow: true,
+                    },
+                    start,
+                    end: t.end,
+                })
+            }
+            Tok::FlowMappingStart => {
+                self.state = State::FlowMappingFirstKey;
+                self.s.restore_peeked(Token {
+                    tok: Tok::FlowMappingStart,
+                    start: t.start,
+                    end: t.end,
+                });
+                Ok(Event {
+                    ev: Ev::MappingStart {
+                        anchor,
+                        tag,
+                        flow: true,
+                    },
+                    start,
+                    end: t.end,
+                })
+            }
+            Tok::BlockSequenceStart if block => {
+                self.state = State::BlockSequenceFirstEntry;
+                self.s.restore_peeked(Token {
+                    tok: Tok::BlockSequenceStart,
+                    start: t.start,
+                    end: t.end,
+                });
+                Ok(Event {
+                    ev: Ev::SequenceStart {
+                        anchor,
+                        tag,
+                        flow: false,
+                    },
+                    start,
+                    end: t.end,
+                })
+            }
+            Tok::BlockMappingStart if block => {
+                self.state = State::BlockMappingFirstKey;
+                self.s.restore_peeked(Token {
+                    tok: Tok::BlockMappingStart,
+                    start: t.start,
+                    end: t.end,
+                });
+                Ok(Event {
+                    ev: Ev::MappingStart {
+                        anchor,
+                        tag,
+                        flow: false,
+                    },
+                    start,
+                    end: t.end,
+                })
+            }
+            tok => {
+                let tstart = t.start;
+                self.s.restore_peeked(Token {
+                    tok,
+                    start: t.start,
+                    end: t.end,
+                });
+                if anchor.is_some() || tag.is_some() {
+                    self.pop_state();
+                    return Ok(Event {
+                        ev: Ev::Scalar {
+                            anchor,
+                            tag,
+                            value: Cow::Borrowed(""),
+                            style: ScalarStyle::Plain,
+                        },
+                        start,
+                        end,
+                    });
+                }
+                let ctx = if block {
+                    "while parsing a block node"
+                } else {
+                    "while parsing a flow node"
+                };
+                let _ = ctx;
+                self.err(Some(start), "did not find expected node content", tstart)
+            }
+        }
+    }
+
+    fn block_sequence_entry(&mut self, first: bool) -> R<Event<'a>> {
+        if first {
+            let m = self.peek()?.start;
+            self.marks.push(m);
+            self.s.skip_token();
+        }
+        let t = self.peek()?.clone();
+        if t.tok == Tok::BlockEntry {
+            let mark = t.end;
+            self.s.skip_token();
+            let t = self.peek()?;
+            if t.tok != Tok::BlockEntry && t.tok != Tok::BlockEnd {
+                self.states.push(State::BlockSequenceEntry);
+                return self.node(true, false);
+            }
+            self.state = State::BlockSequenceEntry;
+            return Ok(empty_scalar(mark));
+        }
+        if t.tok == Tok::BlockEnd {
+            self.pop_state();
+            self.marks.pop();
+            self.s.skip_token();
+            return Ok(Event {
+                ev: Ev::SequenceEnd,
+                start: t.start,
+                end: t.end,
+            });
+        }
+        let ctx = self.marks.pop();
+        self.err(ctx, "did not find expected '-' indicator", t.start)
+    }
+
+    fn indentless_sequence_entry(&mut self) -> R<Event<'a>> {
+        let t = self.peek()?.clone();
+        if t.tok == Tok::BlockEntry {
+            let mark = t.end;
+            self.s.skip_token();
+            let t = self.peek()?;
+            if !matches!(
+                t.tok,
+                Tok::BlockEntry | Tok::Key | Tok::Value | Tok::BlockEnd
+            ) {
+                self.states.push(State::IndentlessSequenceEntry);
+                return self.node(true, false);
+            }
+            self.state = State::IndentlessSequenceEntry;
+            return Ok(empty_scalar(mark));
+        }
+        self.pop_state();
+        Ok(Event {
+            ev: Ev::SequenceEnd,
+            start: t.start,
+            end: t.start,
+        })
+    }
+
+    fn block_mapping_key(&mut self, first: bool) -> R<Event<'a>> {
+        if first {
+            let m = self.peek()?.start;
+            self.marks.push(m);
+            self.s.skip_token();
+        }
+        let t = self.peek()?.clone();
+        if t.tok == Tok::Key {
+            let mark = t.end;
+            self.s.skip_token();
+            let t = self.peek()?;
+            if !matches!(t.tok, Tok::Key | Tok::Value | Tok::BlockEnd) {
+                self.states.push(State::BlockMappingValue);
+                return self.node(true, true);
+            }
+            self.state = State::BlockMappingValue;
+            return Ok(empty_scalar(mark));
+        }
+        if t.tok == Tok::BlockEnd {
+            self.pop_state();
+            self.marks.pop();
+            self.s.skip_token();
+            return Ok(Event {
+                ev: Ev::MappingEnd,
+                start: t.start,
+                end: t.end,
+            });
+        }
+        let ctx = self.marks.pop();
+        self.err(ctx, "did not find expected key", t.start)
+    }
+
+    fn block_mapping_value(&mut self) -> R<Event<'a>> {
+        let t = self.peek()?.clone();
+        if t.tok == Tok::Value {
+            let mark = t.end;
+            self.s.skip_token();
+            let t = self.peek()?;
+            if !matches!(t.tok, Tok::Key | Tok::Value | Tok::BlockEnd) {
+                self.states.push(State::BlockMappingKey);
+                return self.node(true, true);
+            }
+            self.state = State::BlockMappingKey;
+            return Ok(empty_scalar(mark));
+        }
+        self.state = State::BlockMappingKey;
+        Ok(empty_scalar(t.start))
+    }
+
+    fn flow_sequence_entry(&mut self, first: bool) -> R<Event<'a>> {
+        if first {
+            let m = self.peek()?.start;
+            self.marks.push(m);
+            self.s.skip_token();
+        }
+        let mut t = self.peek()?.clone();
+        if t.tok != Tok::FlowSequenceEnd {
+            if !first {
+                if t.tok == Tok::FlowEntry {
+                    self.s.skip_token();
+                    t = self.peek()?.clone();
+                } else {
+                    let ctx = self.marks.pop();
+                    return self.err(ctx, "did not find expected ',' or ']'", t.start);
+                }
+            }
+            if t.tok == Tok::Key {
+                self.state = State::FlowSequenceEntryMappingKey;
+                self.s.skip_token();
+                return Ok(Event {
+                    ev: Ev::MappingStart {
+                        anchor: None,
+                        tag: None,
+                        flow: true,
+                    },
+                    start: t.start,
+                    end: t.end,
+                });
+            } else if t.tok != Tok::FlowSequenceEnd {
+                self.states.push(State::FlowSequenceEntry);
+                return self.node(false, false);
+            }
+        }
+        self.pop_state();
+        self.marks.pop();
+        self.s.skip_token();
+        Ok(Event {
+            ev: Ev::SequenceEnd,
+            start: t.start,
+            end: t.end,
+        })
+    }
+
+    fn flow_sequence_entry_mapping_key(&mut self) -> R<Event<'a>> {
+        let t = self.peek()?.clone();
+        if !matches!(t.tok, Tok::Value | Tok::FlowEntry | Tok::FlowSequenceEnd) {
+            self.states.push(State::FlowSequenceEntryMappingValue);
+            return self.node(false, false);
+        }
+        let mark = t.end;
+        self.s.skip_token();
+        self.state = State::FlowSequenceEntryMappingValue;
+        Ok(empty_scalar(mark))
+    }
+
+    fn flow_sequence_entry_mapping_value(&mut self) -> R<Event<'a>> {
+        let mut t = self.peek()?.clone();
+        if t.tok == Tok::Value {
+            self.s.skip_token();
+            t = self.peek()?.clone();
+            if !matches!(t.tok, Tok::FlowEntry | Tok::FlowSequenceEnd) {
+                self.states.push(State::FlowSequenceEntryMappingEnd);
+                return self.node(false, false);
+            }
+        }
+        self.state = State::FlowSequenceEntryMappingEnd;
+        Ok(empty_scalar(t.start))
+    }
+
+    fn flow_sequence_entry_mapping_end(&mut self) -> R<Event<'a>> {
+        let t = self.peek()?.clone();
+        self.state = State::FlowSequenceEntry;
+        Ok(Event {
+            ev: Ev::MappingEnd,
+            start: t.start,
+            end: t.start,
+        })
+    }
+
+    fn flow_mapping_key(&mut self, first: bool) -> R<Event<'a>> {
+        if first {
+            let m = self.peek()?.start;
+            self.marks.push(m);
+            self.s.skip_token();
+        }
+        let mut t = self.peek()?.clone();
+        if t.tok != Tok::FlowMappingEnd {
+            if !first {
+                if t.tok == Tok::FlowEntry {
+                    self.s.skip_token();
+                    t = self.peek()?.clone();
+                } else {
+                    let ctx = self.marks.pop();
+                    return self.err(ctx, "did not find expected ',' or '}'", t.start);
+                }
+            }
+            if t.tok == Tok::Key {
+                self.s.skip_token();
+                let t = self.peek()?.clone();
+                if !matches!(t.tok, Tok::Value | Tok::FlowEntry | Tok::FlowMappingEnd) {
+                    self.states.push(State::FlowMappingValue);
+                    return self.node(false, false);
+                }
+                self.state = State::FlowMappingValue;
+                return Ok(empty_scalar(t.start));
+            } else if t.tok != Tok::FlowMappingEnd {
+                self.states.push(State::FlowMappingEmptyValue);
+                return self.node(false, false);
+            }
+        }
+        self.pop_state();
+        self.marks.pop();
+        self.s.skip_token();
+        Ok(Event {
+            ev: Ev::MappingEnd,
+            start: t.start,
+            end: t.end,
+        })
+    }
+
+    fn flow_mapping_value(&mut self, empty: bool) -> R<Event<'a>> {
+        let mut t = self.peek()?.clone();
+        if empty {
+            self.state = State::FlowMappingKey;
+            return Ok(empty_scalar(t.start));
+        }
+        if t.tok == Tok::Value {
+            self.s.skip_token();
+            t = self.peek()?.clone();
+            if !matches!(t.tok, Tok::FlowEntry | Tok::FlowMappingEnd) {
+                self.states.push(State::FlowMappingKey);
+                return self.node(false, false);
+            }
+        }
+        self.state = State::FlowMappingKey;
+        Ok(empty_scalar(t.start))
+    }
+
+    fn process_directives(&mut self) -> R<()> {
+        let mut version_seen = false;
+        loop {
+            let t = self.peek()?.clone();
+            match t.tok {
+                Tok::VersionDirective(major, minor) => {
+                    if version_seen {
+                        return self.err(None, "found duplicate %YAML directive", t.start);
+                    }
+                    if major != 1 || minor != 1 {
+                        return self.err(None, "found incompatible YAML document", t.start);
+                    }
+                    version_seen = true;
+                }
+                Tok::TagDirective(h, p) => {
+                    if self.tag_directives.iter().any(|(x, _)| *x == h) {
+                        return self.err(None, "found duplicate %TAG directive", t.start);
+                    }
+                    self.tag_directives.push((h, p));
+                }
+                _ => break,
+            }
+            self.s.skip_token();
+        }
+        for (h, p) in [("!", "!"), ("!!", "tag:yaml.org,2002:")] {
+            if !self.tag_directives.iter().any(|(x, _)| x == h) {
+                self.tag_directives.push((h.into(), p.into()));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn empty_scalar(mark: Mark) -> Event<'static> {
+    Event {
+        ev: Ev::Scalar {
+            anchor: None,
+            tag: None,
+            value: Cow::Borrowed(""),
+            style: ScalarStyle::Plain,
+        },
+        start: mark,
+        end: mark,
+    }
+}

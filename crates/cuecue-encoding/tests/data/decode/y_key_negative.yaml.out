@@ -1,0 +1,2 @@
+exit 1
+y_key_negative.yaml:1: invalid label -1

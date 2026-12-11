@@ -1,0 +1,662 @@
+//! YAML, as `cue` reads and writes it.
+//!
+//! Decoding is a port of the `go.yaml.in/yaml/v3` scanner and parser (itself a port of libyaml)
+//! followed by the rules of CUE's `internal/encoding/yaml` decoder: YAML 1.2 core schema tag
+//! resolution with go-yaml's quirks (`yes`/`no` stay strings, `0777` is octal, integers beyond
+//! 64 bits stay integers, `.inf`/`.nan` decode but are not CUE numbers), anchors and aliases
+//! (anchors persist across the documents of a stream), merge keys `<<`, `!!binary`, and the same
+//! error messages and line numbers.
+
+mod parser;
+mod resolve;
+mod scanner;
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+use cuecue_syntax::{FileId, Span};
+
+use crate::data::{Builder, Data, Kind, NodeId};
+use crate::error::{Error, Location};
+use crate::json::scanner::go_quote;
+use parser::{Ev, Event, Parser};
+use resolve::{BOOL, FLOAT, INT, MERGE, NULL, STR};
+use scanner::{ScalarStyle, YamlError};
+
+/// The limit on nodes produced by alias expansion (CUE's `yamlbase.MaxAliasNodes`).
+const MAX_ALIAS_NODES: usize = 50_000;
+
+/// Decodes a YAML stream: one [`Data::documents`] entry per document. An input without
+/// documents (empty, or only comments) yields a single [`Kind::Empty`] document, which `cue`
+/// reads as `*null | _`.
+///
+/// # Errors
+///
+/// Syntax errors and values CUE cannot represent, located by line like `cue` reports them
+/// ([`Location::FileLine`], or [`Location::FileName`] where go-yaml gives no line).
+pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
+    let src = crate::strip_bom(src);
+    let mut c = Composer {
+        p: Parser::new(src),
+        nodes: Vec::new(),
+        anchors: HashMap::new(),
+        file,
+        started: false,
+    };
+    let mut x = Extractor {
+        b: Builder::new(file),
+        file,
+        alias_nodes: 0,
+        extracting: Vec::new(),
+    };
+    let mut any = false;
+    while let Some(root) = c.document()? {
+        any = true;
+        let id = x.extract(&c.nodes, root)?;
+        x.b.document(id);
+    }
+    if !any {
+        let id = x.b.scalar(Kind::Empty, Span::new(0, 0));
+        x.b.document(id);
+    }
+    Ok(x.b.finish())
+}
+
+/// Decodes a single YAML document, like CUE's `yaml.Unmarshal`.
+///
+/// # Errors
+///
+/// As [`decode_stream`], and `expected a single YAML document` for streams.
+pub fn decode(src: &str, file: FileId) -> Result<Data<'_>, Error> {
+    let data = decode_stream(src, file)?;
+    if let Some(second) = data.documents().nth(1) {
+        let mut e = Error::at(
+            file,
+            second.span().start as usize,
+            "expected a single YAML document",
+        );
+        e.span = Some(second.span());
+        return Err(e);
+    }
+    Ok(data)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum YKind {
+    Scalar,
+    Seq,
+    Map,
+    Alias,
+}
+
+/// A composed node, like go-yaml's `yaml.Node`.
+#[derive(Debug)]
+struct YNode<'a> {
+    kind: YKind,
+    /// The short tag: explicit, or the default/resolved one.
+    tag: Cow<'a, str>,
+    tagged: bool,
+    style: ScalarStyle,
+    /// Scalar value, or the alias name.
+    value: Cow<'a, str>,
+    /// 1-based, for error messages.
+    line: usize,
+    span: Span,
+    children: Vec<usize>,
+    alias: usize,
+}
+
+fn span(start: usize, end: usize) -> Span {
+    Span::new(
+        u32::try_from(start).unwrap_or(u32::MAX),
+        u32::try_from(end).unwrap_or(u32::MAX),
+    )
+}
+
+fn line_error(file: FileId, line: usize, sp: Span, message: String) -> Error {
+    Error {
+        file,
+        span: Some(sp),
+        message,
+        location: match u32::try_from(line) {
+            Ok(l) if l > 0 => Location::FileLine(l),
+            _ => Location::FileName,
+        },
+    }
+}
+
+fn yaml_error(file: FileId, e: &YamlError) -> Error {
+    let at = e.problem_mark.byte;
+    line_error(file, e.line(), span(at, at), e.problem.clone())
+}
+
+struct Composer<'a> {
+    p: Parser<'a>,
+    nodes: Vec<YNode<'a>>,
+    anchors: HashMap<Cow<'a, str>, usize>,
+    file: FileId,
+    started: bool,
+}
+
+impl<'a> Composer<'a> {
+    fn next(&mut self) -> Result<Event<'a>, Error> {
+        self.p.next().map_err(|e| yaml_error(self.file, &e))
+    }
+
+    fn unexpected(&self, at: scanner::Mark, got: &Ev<'a>, what: &str) -> Error {
+        line_error(
+            self.file,
+            0,
+            span(at.byte, at.byte),
+            format!("expected {what} event but got {got:?}"),
+        )
+    }
+
+    /// Composes the next document, returning its root.
+    fn document(&mut self) -> Result<Option<usize>, Error> {
+        if !self.started {
+            let ev = self.next()?;
+            if ev.ev != Ev::StreamStart {
+                return Err(self.unexpected(ev.start, &ev.ev, "STREAM-START"));
+            }
+            self.started = true;
+        }
+        let ev = self.next()?;
+        match ev.ev {
+            Ev::StreamEnd => return Ok(None),
+            Ev::DocumentStart => {}
+            other => return Err(self.unexpected(ev.start, &other, "DOCUMENT-START")),
+        }
+        let mut stack: Vec<usize> = Vec::new();
+        let root = loop {
+            let ev = self.next()?;
+            let (start, end) = (ev.start, ev.end);
+            let new = match ev.ev {
+                Ev::Scalar {
+                    anchor,
+                    tag,
+                    value,
+                    style,
+                } => {
+                    let (tag, tagged) = match tag {
+                        Some(t) if t != "!" => (Cow::Owned(resolve::short_tag(&t)), true),
+                        _ if style != ScalarStyle::Plain => (Cow::Borrowed(STR), false),
+                        _ if value == "<<" => (Cow::Borrowed(MERGE), false),
+                        _ => (Cow::Borrowed(resolve::resolve(&value)), false),
+                    };
+                    self.push(YKind::Scalar, tag, tagged, style, value, anchor, start, end)
+                }
+                Ev::Alias(name) => {
+                    let Some(&target) = self.anchors.get(&name) else {
+                        return Err(line_error(
+                            self.file,
+                            0,
+                            span(start.byte, end.byte),
+                            format!("unknown anchor '{name}' referenced"),
+                        ));
+                    };
+                    let id = self.push(
+                        YKind::Alias,
+                        Cow::Borrowed(""),
+                        false,
+                        ScalarStyle::Plain,
+                        name,
+                        None,
+                        start,
+                        end,
+                    );
+                    self.nodes[id].alias = target;
+                    id
+                }
+                Ev::SequenceStart { anchor, tag, .. } => {
+                    self.collection(YKind::Seq, anchor, tag, start, end)
+                }
+                Ev::MappingStart { anchor, tag, .. } => {
+                    self.collection(YKind::Map, anchor, tag, start, end)
+                }
+                Ev::SequenceEnd | Ev::MappingEnd => {
+                    let Some(id) = stack.pop() else {
+                        return Err(self.unexpected(start, &Ev::SequenceEnd, "node"));
+                    };
+                    self.nodes[id].span = span(self.nodes[id].span.start as usize, end.byte);
+                    if stack.is_empty() {
+                        break id;
+                    }
+                    continue;
+                }
+                other => return Err(self.unexpected(start, &other, "node")),
+            };
+            if let Some(&parent) = stack.last() {
+                self.nodes[parent].children.push(new);
+            }
+            if matches!(self.nodes[new].kind, YKind::Seq | YKind::Map) {
+                stack.push(new);
+            } else if stack.is_empty() {
+                break new;
+            }
+        };
+        let ev = self.next()?;
+        if ev.ev != Ev::DocumentEnd {
+            return Err(self.unexpected(ev.start, &ev.ev, "DOCUMENT-END"));
+        }
+        Ok(Some(root))
+    }
+
+    fn collection(
+        &mut self,
+        kind: YKind,
+        anchor: Option<Cow<'a, str>>,
+        tag: Option<String>,
+        start: scanner::Mark,
+        end: scanner::Mark,
+    ) -> usize {
+        let (tag, tagged) = match tag {
+            Some(t) if t != "!" => (Cow::Owned(resolve::short_tag(&t)), true),
+            _ if kind == YKind::Seq => (Cow::Borrowed("!!seq"), false),
+            _ => (Cow::Borrowed("!!map"), false),
+        };
+        let plain = ScalarStyle::Plain;
+        self.push(
+            kind,
+            tag,
+            tagged,
+            plain,
+            Cow::Borrowed(""),
+            anchor,
+            start,
+            end,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        kind: YKind,
+        tag: Cow<'a, str>,
+        tagged: bool,
+        style: ScalarStyle,
+        value: Cow<'a, str>,
+        anchor: Option<Cow<'a, str>>,
+        start: scanner::Mark,
+        end: scanner::Mark,
+    ) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(YNode {
+            kind,
+            tag,
+            tagged,
+            style,
+            value,
+            line: start.line + 1,
+            span: span(start.byte, end.byte),
+            children: Vec::new(),
+            alias: 0,
+        });
+        if let Some(a) = anchor {
+            self.anchors.insert(a, id);
+        }
+        id
+    }
+}
+
+/// Turns composed nodes into [`Data`] with CUE's rules.
+struct Extractor<'a> {
+    b: Builder<'a>,
+    file: FileId,
+    alias_nodes: usize,
+    /// The aliases being expanded, innermost last.
+    extracting: Vec<usize>,
+}
+
+type Field<'a> = (Cow<'a, str>, NodeId, NodeId);
+
+enum Pending<'a> {
+    /// The value replaces that of `fields[i]` (after a merge key).
+    Replace(usize),
+    New(Cow<'a, str>, NodeId),
+}
+
+/// A container being extracted, or an alias being expanded.
+enum Frame<'a> {
+    Seq {
+        id: usize,
+        next: usize,
+        items: Vec<NodeId>,
+    },
+    Map {
+        id: usize,
+        next: usize,
+        fields: Vec<Field<'a>>,
+        merge_values: bool,
+        pending: Option<Pending<'a>>,
+        /// Whether to build a map node, or hand the fields back to a merge.
+        build: bool,
+    },
+    Alias,
+}
+
+impl<'a> Extractor<'a> {
+    fn err(&self, n: &YNode<'a>, message: String) -> Error {
+        line_error(self.file, n.line, n.span, message)
+    }
+
+    fn count(&mut self, n: &YNode<'a>) -> Result<(), Error> {
+        if !self.extracting.is_empty() {
+            self.alias_nodes += 1;
+            if self.alias_nodes > MAX_ALIAS_NODES {
+                return Err(self.err(
+                    n,
+                    format!("aliases expand to more than {MAX_ALIAS_NODES} nodes"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn enter(&mut self, nodes: &[YNode<'a>], id: usize) -> Result<(), Error> {
+        if self.extracting.contains(&id) {
+            let n = &nodes[id];
+            return Err(self.err(
+                n,
+                format!("anchor {} value contains itself", go_quote(&n.value)),
+            ));
+        }
+        self.extracting.push(id);
+        Ok(())
+    }
+
+    /// Extracts the node `id`. Iterative, so that deep nesting cannot overflow the stack; only
+    /// merge keys recurse.
+    fn extract(&mut self, nodes: &[YNode<'a>], id: usize) -> Result<NodeId, Error> {
+        let mut stack = Vec::new();
+        let ret = self.begin(nodes, id, &mut stack)?;
+        Ok(self
+            .run(nodes, stack, ret, &mut Vec::new())?
+            .unwrap_or(NodeId(0)))
+    }
+
+    /// go-yaml's `insertMap`: adds the fields of map `id` to `fields`.
+    fn insert_map(
+        &mut self,
+        nodes: &[YNode<'a>],
+        id: usize,
+        fields: &mut Vec<Field<'a>>,
+        merge_values: bool,
+    ) -> Result<(), Error> {
+        let stack = vec![Frame::Map {
+            id,
+            next: 0,
+            fields: std::mem::take(fields),
+            merge_values,
+            pending: None,
+            build: false,
+        }];
+        self.run(nodes, stack, None, fields)?;
+        Ok(())
+    }
+
+    /// Starts extracting `id`: a finished scalar, or a frame pushed on `stack`.
+    fn begin(
+        &mut self,
+        nodes: &[YNode<'a>],
+        id: usize,
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<Option<NodeId>, Error> {
+        let n = &nodes[id];
+        self.count(n)?;
+        match n.kind {
+            YKind::Scalar => {
+                let (kind, _) = self.scalar(n)?;
+                Ok(Some(self.b.scalar(kind, n.span)))
+            }
+            YKind::Seq => {
+                stack.push(Frame::Seq {
+                    id,
+                    next: 0,
+                    items: Vec::with_capacity(n.children.len()),
+                });
+                Ok(None)
+            }
+            YKind::Map => {
+                stack.push(Frame::Map {
+                    id,
+                    next: 0,
+                    fields: Vec::with_capacity(n.children.len() / 2),
+                    merge_values: false,
+                    pending: None,
+                    build: true,
+                });
+                Ok(None)
+            }
+            YKind::Alias => {
+                self.enter(nodes, id)?;
+                stack.push(Frame::Alias);
+                self.begin(nodes, n.alias, stack)
+            }
+        }
+    }
+
+    /// Runs `stack` to completion, starting by delivering `ret` to its top. A finished map
+    /// frame that does not build a node hands its fields to `out`.
+    fn run(
+        &mut self,
+        nodes: &[YNode<'a>],
+        mut stack: Vec<Frame<'a>>,
+        mut ret: Option<NodeId>,
+        out: &mut Vec<Field<'a>>,
+    ) -> Result<Option<NodeId>, Error> {
+        loop {
+            if let Some(v) = ret.take() {
+                match stack.last_mut() {
+                    None => return Ok(Some(v)),
+                    Some(Frame::Seq { items, .. }) => items.push(v),
+                    Some(Frame::Map {
+                        fields, pending, ..
+                    }) => match pending.take() {
+                        Some(Pending::Replace(i)) => fields[i].2 = v,
+                        Some(Pending::New(label, key)) => fields.push((label, key, v)),
+                        None => {}
+                    },
+                    Some(Frame::Alias) => {
+                        stack.pop();
+                        self.extracting.pop();
+                        ret = Some(v);
+                        continue;
+                    }
+                }
+            }
+            let Some(top) = stack.last_mut() else {
+                return Ok(None);
+            };
+            match top {
+                Frame::Seq { id, next, items } => {
+                    let n = &nodes[*id];
+                    if let Some(&c) = n.children.get(*next) {
+                        *next += 1;
+                        ret = self.begin(nodes, c, &mut stack)?;
+                    } else {
+                        let list = self.b.list(items, n.span);
+                        stack.pop();
+                        ret = Some(list);
+                    }
+                }
+                Frame::Map {
+                    id,
+                    next,
+                    fields,
+                    merge_values,
+                    pending,
+                    build,
+                } => {
+                    let n = &nodes[*id];
+                    let Some(pair) = n.children.get(*next..*next + 2) else {
+                        if *build {
+                            let mut entries = Vec::with_capacity(fields.len() * 2);
+                            for (_, k, v) in fields.iter() {
+                                entries.push(*k);
+                                entries.push(*v);
+                            }
+                            ret = Some(self.b.map(&entries, n.span));
+                        } else {
+                            *out = std::mem::take(fields);
+                        }
+                        stack.pop();
+                        continue;
+                    };
+                    *next += 2;
+                    let (k, v) = (pair[0], pair[1]);
+                    let kn = &nodes[k];
+                    if kn.kind == YKind::Scalar && kn.value == "<<" && kn.tag == MERGE {
+                        *merge_values = true;
+                        self.merge(nodes, v, fields)?;
+                        continue;
+                    }
+                    let label = self.label(nodes, k)?;
+                    let replace = if *merge_values {
+                        fields.iter().position(|f| f.0 == label)
+                    } else {
+                        None
+                    };
+                    *pending = Some(if let Some(i) = replace {
+                        Pending::Replace(i)
+                    } else {
+                        let key = self.b.string(label.clone(), kn.span);
+                        Pending::New(label, key)
+                    });
+                    ret = self.begin(nodes, v, &mut stack)?;
+                }
+                // Alias frames complete when their value is delivered.
+                Frame::Alias => {
+                    stack.pop();
+                    self.extracting.pop();
+                }
+            }
+        }
+    }
+
+    fn merge(
+        &mut self,
+        nodes: &[YNode<'a>],
+        id: usize,
+        fields: &mut Vec<Field<'a>>,
+    ) -> Result<(), Error> {
+        let n = &nodes[id];
+        self.count(n)?;
+        match n.kind {
+            YKind::Map => self.insert_map(nodes, id, fields, true),
+            YKind::Alias => {
+                self.enter(nodes, id)?;
+                self.merge(nodes, n.alias, fields)?;
+                self.extracting.pop();
+                Ok(())
+            }
+            YKind::Seq => {
+                for &c in n.children.iter().rev() {
+                    self.merge(nodes, c, fields)?;
+                }
+                Ok(())
+            }
+            YKind::Scalar => Err(self.err(
+                n,
+                "map merge requires map or sequence of maps as the value".into(),
+            )),
+        }
+    }
+
+    fn label(&mut self, nodes: &[YNode<'a>], id: usize) -> Result<Cow<'a, str>, Error> {
+        let n = &nodes[id];
+        let (target, kind, number_and) = match n.kind {
+            YKind::Scalar => {
+                let (kind, na) = self.scalar(n)?;
+                (n, kind, na)
+            }
+            YKind::Alias => {
+                let t = &nodes[n.alias];
+                if t.kind != YKind::Scalar {
+                    return Err(self.err(n, format!("invalid map key: {}", t.tag)));
+                }
+                self.enter(nodes, id)?;
+                self.count(t)?;
+                let (kind, na) = self.scalar(t)?;
+                self.extracting.pop();
+                (t, kind, na)
+            }
+            YKind::Seq | YKind::Map => {
+                return Err(self.err(n, format!("invalid map key: {}", n.tag)));
+            }
+        };
+        match kind {
+            Kind::String(_) | Kind::Bytes(_) => Ok(target.value.clone()),
+            Kind::Null => Ok(Cow::Borrowed("null")),
+            Kind::Bool(b) => Ok(Cow::Borrowed(if b { "true" } else { "false" })),
+            Kind::Int(v) | Kind::Float(v) if !number_and && !v.starts_with('-') => Ok(v),
+            _ => Err(self.err(n, format!("invalid label {}", target.value))),
+        }
+    }
+
+    /// CUE's `decoder.scalar`. The flag marks `!!float 1`, which CUE decodes as `number & 1`.
+    fn scalar(&self, n: &YNode<'a>) -> Result<(Kind<'a>, bool), Error> {
+        let mut tag: &str = &n.tag;
+        let plain = !n.tagged && n.style == ScalarStyle::Plain;
+        if plain && (tag == FLOAT || tag == STR) && resolve::is_big_int(&n.value) {
+            tag = INT;
+        } else if !n.tagged && tag == FLOAT && resolve::is_any_octal_yaml11(&n.value) {
+            tag = STR;
+        }
+        let number = |name: &str| -> Result<(Cow<'a, str>, bool), Error> {
+            let v = match resolve::yaml11_octal_to_cue(&n.value) {
+                Some(o) => Cow::Owned(o),
+                None => n.value.clone(),
+            };
+            match resolve::parse_num(&v) {
+                Ok(is_float) => Ok((v, is_float)),
+                Err(e) => {
+                    Err(self.err(n, format!("cannot decode {} as {name}: {e}", go_quote(&v))))
+                }
+            }
+        };
+        let kind = match tag {
+            "!!timestamp" | STR => Kind::String(n.value.clone()),
+            "!!binary" => match crate::base64::decode(&n.value) {
+                Some(b) => Kind::Bytes(Cow::Owned(b)),
+                None => {
+                    return Err(self.err(n, "!!binary value contains invalid base64 data".into()));
+                }
+            },
+            BOOL => Kind::Bool(matches!(&*n.value, "true" | "True" | "TRUE")),
+            NULL => Kind::Null,
+            INT => {
+                let (v, is_float) = number(INT)?;
+                if is_float {
+                    return Err(self.err(
+                        n,
+                        format!(
+                            "cannot decode {} as !!int: not a literal number",
+                            go_quote(&v)
+                        ),
+                    ));
+                }
+                Kind::Int(v)
+            }
+            FLOAT => {
+                let special = match &*n.value {
+                    ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => Some("+Inf"),
+                    "-.inf" | "-.Inf" | "-.INF" => Some("-Inf"),
+                    ".nan" | ".NaN" | ".NAN" => Some("NaN"),
+                    _ => None,
+                };
+                if let Some(s) = special {
+                    Kind::Float(Cow::Borrowed(s))
+                } else {
+                    let (v, _) = number(FLOAT)?;
+                    if n.tagged && !v.contains(['.', 'e', 'E', 'i', 'I', 'n', 'N']) {
+                        return Ok((Kind::Int(v), true));
+                    }
+                    Kind::Float(v)
+                }
+            }
+            _ => return Err(self.err(n, format!("cannot unmarshal tag {}", go_quote(tag)))),
+        };
+        Ok((kind, false))
+    }
+}

@@ -1,0 +1,2 @@
+exit 1
+mut_000.yaml:2: cannot decode "12\t3.456" as !!int: illegal number "12\t3.456"

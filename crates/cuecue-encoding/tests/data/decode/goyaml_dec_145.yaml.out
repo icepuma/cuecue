@@ -1,0 +1,2 @@
+exit 1
+goyaml_dec_145.yaml:1: cannot decode "error" as !!float: illegal number start "error"
