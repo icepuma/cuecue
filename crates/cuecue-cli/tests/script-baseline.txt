@@ -443,6 +443,7 @@ test_files
 toolonly
 trim
 trim_force
+trim_functions
 trim_package
 trim_stdin
 unknown_args

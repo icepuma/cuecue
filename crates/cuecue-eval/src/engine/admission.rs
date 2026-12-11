@@ -12,7 +12,7 @@ use crate::engine::func::match_params;
 use crate::engine::funcsig::{fail, func_param_name};
 use crate::error::Bottom;
 use crate::hash::{FxMap, FxSet};
-use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, FuncLit, Ir, ListElem};
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, FuncLit, Ir, ListElem, StructId};
 use crate::kind::Kind;
 use crate::label::Label;
 use crate::store::{ConjExpr, EnvId, Status, VertexId};
@@ -698,7 +698,7 @@ impl Engine {
                 match self.prog.ir(e).clone() {
                     Ir::Struct(id) => {
                         let env = self.new_env(Some(c.env), s);
-                        self.corr_decls(s, env, &self.prog.strukt(id).decls.clone(), &mut m);
+                        self.corr_decls(s, env, id, &mut m);
                     }
                     _ if self.is_resolver(e) => {
                         if let Ok(Some(r)) = self.resolve(e, c.env) {
@@ -723,8 +723,12 @@ impl Engine {
     }
 
     /// Go's `correlatedFields` `decls`.
-    fn corr_decls(&mut self, s: VertexId, env: EnvId, ds: &[Decl], m: &mut FxSet<Label>) {
-        for d in ds {
+    fn corr_decls(&mut self, s: VertexId, env: EnvId, sid: StructId, m: &mut FxSet<Label>) {
+        // The struct's `let` declarations are among its declarations in Go.
+        for (_, id) in self.prog.struct_lets(sid).to_vec() {
+            self.corr_walk(s, env, self.prog.let_expr(id), m);
+        }
+        for d in &self.prog.strukt(sid).decls.clone() {
             match d {
                 Decl::Field { value, .. } | Decl::Embed(value) => self.corr_walk(s, env, *value, m),
                 Decl::Dynamic { key, value, .. }
@@ -847,7 +851,7 @@ impl Engine {
             }
             Ir::Struct(id) => {
                 let inner = self.empty_scope(env);
-                self.corr_decls(s, inner, &self.prog.strukt(id).decls.clone(), m);
+                self.corr_decls(s, inner, id, m);
             }
             Ir::List { elems, rest } => {
                 let inner = self.empty_scope(env);
