@@ -274,6 +274,23 @@ impl Decoder<'_, '_, '_> {
         self.o.push(Node::BadExpr { from: Pos::NONE })
     }
 
+    /// Go's `seedBase`: adds [`Config::base`] to the empty builder.
+    fn seed_base(&mut self) -> bool {
+        let c = self.cfg.c;
+        let Some(base) = &c.base else {
+            return true;
+        };
+        let doc = self.doc;
+        let leaf = |o: &mut Out, v: V| crate::openapi::syntax(doc, o, v);
+        match self.builder.add_base(&mut self.o, base, &leaf) {
+            Ok(()) => true,
+            Err(e) => {
+                self.errf(None, format!("invalid Config.Base value: {e}"));
+                false
+            }
+        }
+    }
+
     fn decode(&mut self, v: V) -> Option<NodeId> {
         let mut v = v;
         let mut defs_root: Option<V> = None;
@@ -343,6 +360,9 @@ impl Decoder<'_, '_, '_> {
                 }
             }
         }
+        if !self.seed_base() {
+            return None;
+        }
         let mut root_info = SchemaInfo::default();
         let mut extra_schemas: Vec<V> = Vec::new();
         let mut base_pass = 0;
@@ -410,6 +430,9 @@ impl Decoder<'_, '_, '_> {
                 break;
             }
             self.builder = Builder::default();
+            if !self.seed_base() {
+                return None;
+            }
             for d in &mut self.def_store {
                 d.schema = None;
             }

@@ -41,7 +41,7 @@ pub(crate) struct Env {
 
 impl Env {
     pub(crate) fn new() -> Result<Env> {
-        let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+        let cwd = getwd().map_err(|e| Fail::new(e.to_string()))?;
         // The whole filesystem, so that `../data.json` outside the module loads too; the
         // loader finds the module root itself.
         let root = cwd.ancestors().last().unwrap_or(&cwd).to_path_buf();
@@ -51,6 +51,19 @@ impl Env {
         );
         Ok(Env { root, cwd: rel })
     }
+}
+
+/// Go's `os.Getwd`: `$PWD` when it names the working directory (keeping the symbolic links
+/// it was reached through, as `/var` for `/private/var`), else the resolved directory.
+pub(crate) fn getwd() -> std::io::Result<std::path::PathBuf> {
+    let cwd = std::env::current_dir()?;
+    if let Some(pwd) = std::env::var_os("PWD").map(std::path::PathBuf::from)
+        && pwd.is_absolute()
+        && std::fs::canonicalize(&pwd).ok() == std::fs::canonicalize(&cwd).ok()
+    {
+        return Ok(pwd);
+    }
+    Ok(cwd)
 }
 
 /// Reads the positional arguments with the loader: the data files, and whether there is CUE.
@@ -156,6 +169,8 @@ pub(crate) struct LoadOpts<'a> {
     pub language_version: Option<&'a str>,
     /// `-I` and `-p`, for `.proto` files read as CUE.
     pub proto: (&'a [String], Option<&'a str>),
+    /// Include `_tool.cue` files (`cue cmd`).
+    pub tools: bool,
 }
 
 /// A loaded set of instances with the selected values.
@@ -191,7 +206,7 @@ fn stat(args: &[String]) -> Result<()> {
         }
         let p = std::path::Path::new(name);
         if !p.exists() {
-            let abs = std::env::current_dir().map_or_else(|_| p.into(), |d| d.join(p));
+            let abs = getwd().map_or_else(|_| p.into(), |d| d.join(p));
             return Err(Fail::new(format!(
                 "stat {}: no such file or directory",
                 abs.display()
@@ -213,13 +228,12 @@ fn tag_vars(cfg: &mut LoadConfig, env: &Env) {
         "x86" => "386",
         a => a,
     };
-    let host = std::env::var("HOSTNAME").ok().or_else(|| {
-        std::process::Command::new("hostname")
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-    });
-    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
+    // Go's `os.Hostname` and `user.Current` ask the system, not the environment; without
+    // `unsafe` the system's own tools do that here.
+    let host = command_line("hostname", &[]).or_else(|| std::env::var("HOSTNAME").ok());
+    let user = command_line("id", &["-un"])
+        .or_else(|| std::env::var("USER").ok())
+        .or_else(|| std::env::var("USERNAME").ok());
     let rand = {
         use std::hash::{BuildHasher as _, Hasher as _};
         let h = |i: u64| {
@@ -242,7 +256,7 @@ fn tag_vars(cfg: &mut LoadConfig, env: &Env) {
     if let Some(h) = host {
         vars.push(("hostname", TagVar::String(h)));
     }
-    if let Ok(u) = user {
+    if let Some(u) = user {
         vars.push(("username", TagVar::String(u)));
     }
     for (k, v) in vars {
@@ -250,6 +264,14 @@ fn tag_vars(cfg: &mut LoadConfig, env: &Env) {
             .get_or_insert_with(Default::default)
             .insert(k.into(), v);
     }
+}
+
+/// The first line `cmd args` prints, if it succeeds.
+fn command_line(cmd: &str, args: &[&str]) -> Option<String> {
+    let o = std::process::Command::new(cmd).args(args).output().ok()?;
+    let s = String::from_utf8_lossy(&o.stdout);
+    let line = s.lines().next()?.trim();
+    (o.status.success() && !line.is_empty()).then(|| line.to_owned())
 }
 
 /// The current UTC time in RFC 3339 with nanoseconds (Go's `time.RFC3339Nano`).
@@ -351,30 +373,7 @@ fn parser_trace(debug: &str) -> bool {
 /// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
 /// `-e` expressions applied.
 pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
-    stat(args)?;
-    let mut cfg = LoadConfig::new(env.cwd.clone());
-    cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
-    cfg.tags = opts.tags.to_vec();
-    cfg.proto_paths = opts.proto.0.to_vec();
-    cfg.proto_package = opts.proto.1.map(str::to_owned);
-    if let Some(v) = opts.language_version.filter(|v| !v.is_empty()) {
-        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
-        cfg.language_version = Some(v.to_owned());
-    }
-    cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
-    if opts.tag_vars {
-        tag_vars(&mut cfg, env);
-    }
-    if args.iter().any(|a| a == "-") {
-        cfg.stdin = Some(read_stdin()?);
-    }
-    let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
-    let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
-    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
-    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
-    ctx.set_interpreter(cuecue_schema::interpreter());
-    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    let (insts, mut ctx) = instances(env, args, opts)?;
     let built = ctx.build_instances(insts, &opts.build)?;
     let mut l = Loaded {
         ctx,
@@ -403,6 +402,45 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     }
     l.instances = built.instances;
     Ok(l)
+}
+
+/// Loads the instances named by the positional arguments, and a context to build them in.
+pub(crate) fn instances(
+    env: &Env,
+    args: &[String],
+    opts: &LoadOpts<'_>,
+) -> Result<(Vec<cuecue::Instance>, cuecue::Context)> {
+    stat(args)?;
+    let mut cfg = LoadConfig::new(env.cwd.clone());
+    cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
+    cfg.tags = opts.tags.to_vec();
+    cfg.tools = opts.tools;
+    cfg.proto_paths = opts.proto.0.to_vec();
+    cfg.proto_package = opts.proto.1.map(str::to_owned);
+    if let Some(v) = opts.language_version.filter(|v| !v.is_empty()) {
+        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
+        cfg.language_version = Some(v.to_owned());
+    }
+    cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
+    if opts.tag_vars {
+        tag_vars(&mut cfg, env);
+    }
+    if args.iter().any(|a| a == "-") {
+        cfg.stdin = Some(read_stdin()?);
+    }
+    let fs = OsFs::new(&env.root);
+    let deps = crate::deps::Deps::new(&env.root, &env.root.join(&env.cwd)).map_err(Fail::new)?;
+    let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
+    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
+    Ok((insts, context(env)))
+}
+
+/// A context to build instances in.
+pub(crate) fn context(env: &Env) -> cuecue::Context {
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
+    ctx.set_interpreter(cuecue_schema::interpreter());
+    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    ctx
 }
 
 /// The `-l` labels of every document of the data files named by `args` (for `import`).

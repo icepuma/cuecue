@@ -291,7 +291,8 @@ fn len_of_list_being_evaluated() {
 
 #[test]
 fn selecting_into_error_fails() {
-    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "n: undefined field: c");
+    // As cue, the error keeps the path of `b`, where it arose.
+    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "b: undefined field: c");
 }
 
 #[test]
@@ -418,6 +419,14 @@ fn builtin_api_extras() {
     assert_eq!(
         run(&format!("{imp}a: [1] & list.MinItems(1)")).unwrap(),
         r#"{"a":[1]}"#
+    );
+    // A package reached through a let is a struct like the import itself.
+    assert_eq!(
+        run(&format!(
+            "{imp}let L = list\na: L.Base(\"x\")\nb: \"a\" & L.IsA"
+        ))
+        .unwrap(),
+        r#"{"a":"x/unix","b":"a"}"#
     );
 }
 
@@ -572,6 +581,29 @@ fn empty_comprehension_yields_leave_the_kind_open() {
     ok("a: {if false {1}}", r#"{"a":{}}"#);
 }
 
+/// A reference to an ancestor beside a conjunct with a value of its own is unified (Go's
+/// hasNonCycle), so it conflicts; alone, or beside cyclic conjuncts only, it is a structural
+/// cycle.
+#[test]
+fn ancestor_references_with_a_value_are_unified() {
+    let e = export("a: b: {v: a.b & 1}").unwrap_err();
+    assert!(e.starts_with("a.b.v: conflicting values 1 and {v:"), "{e}");
+    fails("a: b: {v: a.b}", "a.b.v: structural cycle");
+    fails("a: b: {v: a.b & {}}", "a.b.v.v: structural cycle");
+}
+
+/// The label alias of a dynamic field is the label within the field; outside it, Go's
+/// `LabelReference` finds no label and reads `string`.
+#[test]
+fn dynamic_label_alias_outside_its_field_is_string() {
+    let e = export("t: {k: \"c\", (k)~(K,V): {v: 2, w: V.v, n: K}, z: K}").unwrap_err();
+    assert!(e.starts_with("t.z: incomplete value string"), "{e}");
+    ok(
+        "t: {k: \"c\", (k)~(K,V): {v: 2, w: V.v, n: K}}",
+        r#"{"t":{"k":"c","c":{"v":2,"w":2,"n":"c"}}}"#,
+    );
+}
+
 #[test]
 fn repeat_counts_are_bounded_like_go() {
     fails(
@@ -671,5 +703,16 @@ fn close_all_and_reclose_close_like_go() {
     fails(
         "#D: {k: int, y?: int}\ns: close({#D, k: _, if k == 1 {y: 1}})\nd: s & {k: 1, z: 2}",
         "field not allowed",
+    );
+}
+
+#[test]
+fn ambiguous_nested_disjuncts_collapse_like_go() {
+    // Go's equalPartialNode compares fields by label: `script?` and `script!` are equal so
+    // far, so the nested disjunction comes down to its first term.
+    ok(
+        "#T: {cmd?: string, script?: string, ({cmd!: string} | {script!: string})}\n\
+         _n0: (#T | [...]) & {cmd: \"x\"}\ne: [#T] & [_n0]",
+        r#"{"e":[{"cmd":"x"}]}"#,
     );
 }

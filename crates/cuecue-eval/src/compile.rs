@@ -12,6 +12,7 @@
 
 mod decl;
 mod expr;
+pub(crate) use expr::builtin_range_name;
 
 use std::sync::Arc;
 
@@ -80,7 +81,7 @@ enum Binding {
     /// label expression, evaluated in the field's scope ([`Ir::Outer`]).
     Dynamic(AstExpr),
     /// The label of such a field (`(k)~(K,V)`'s `K`).
-    DynamicLabel(AstExpr),
+    DynamicLabel,
 }
 
 #[derive(Debug, Default)]
@@ -465,16 +466,19 @@ impl<'a> Compiler<'a> {
             Some(Binding::LabelAlias) => Ir::LabelRef { up },
             Some(Binding::ValueAlias) => Ir::ValueRef { up },
             Some(Binding::LabelString(l)) => Ir::Str(Arc::from(l.name(self.int).as_str())),
-            Some(Binding::Dynamic(key) | Binding::DynamicLabel(key)) => {
+            // Go's `LabelReference` for `K` outside the field's value (within it `K` is a
+            // [`Binding::LabelAlias`]): the field is not on the stack, so it counts up through
+            // every scope and reads the label of an environment that has none.
+            Some(Binding::DynamicLabel) => Ir::LabelRef {
+                up: self.frames.iter().map(|f| f.up).sum(),
+            },
+            Some(Binding::Dynamic(key)) => {
                 let start = self.ast[key].span.start;
                 if self.keys.iter().any(|&(f, s)| f == frame && start >= s) {
                     return self.err(pos, "cyclic reference in field alias");
                 }
                 let key = self.dynamic_key_in(key, frame);
                 let index = self.add(Ir::Outer { up, x: key }, pos);
-                if matches!(found, Some(Binding::DynamicLabel(_))) {
-                    return index;
-                }
                 // `up` reaches the struct holding the field, whose environment has no label.
                 let x = self.add(Ir::ValueRef { up }, pos);
                 self.prog.ref_names.insert(x, Arc::from(name));
@@ -575,7 +579,7 @@ mod tests {
             .map(|(i, n, b)| format!("{i} {n} {b}"))
             .collect();
         assert_eq!(attrs, ["0 b c", "0 jsonschema id=\"x\""]);
-        let mut texts: Vec<_> = prog.num_texts.values().map(|t| &**t).collect();
+        let mut texts: Vec<_> = prog.lit_texts.values().map(|t| &**t).collect();
         texts.sort_unstable();
         assert_eq!(texts, ["-1_000", "0x0F", "1_000"]);
         let docs: Vec<_> = prog

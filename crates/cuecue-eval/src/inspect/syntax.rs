@@ -30,6 +30,9 @@ pub enum Expr {
     NumText(Num, String),
     String(String),
     Bytes(Vec<u8>),
+    /// A string or bytes literal as written when not a plain `"…"` (`"a\n"`, `#"x"#`,
+    /// `'b'`), as Go's export keeps it.
+    LitText(String),
     /// A basic type: `int`, `string`, `int | string`.
     Kind(Kind),
     /// A predeclared sized type as written: `int32`, `uint8`, `float64`.
@@ -925,7 +928,7 @@ impl Syn<'_> {
                             .rt
                             .eng
                             .prog
-                            .num_text(e)
+                            .lit_text(e)
                             .map(|t| (n.clone(), t.to_owned())),
                         _ => None,
                     },
@@ -1026,11 +1029,21 @@ impl Syn<'_> {
         if m.ellipsis {
             decls.push(Decl::Ellipsis);
         }
-        let s = Expr::Struct(decls);
+        let elts = !decls.is_empty();
+        let mut s = Expr::Struct(decls);
+        // Go's `wrapCloseIfNecessary`: a struct closed by `close()` (`ClosedNonRecursive`)
+        // and without `...` prints wrapped in `close()`.
+        if !m.ellipsis
+            && let Some(v) = src
+            && (self.rt.eng.store.v(v).allowed().iter())
+                .any(|a| self.rt.eng.groups.closes_once(a.group))
+        {
+            s = Expr::Call(Box::new(Expr::Builtin("close".into())), vec![s]);
+        }
         if m.conjuncts.is_empty() {
             return s;
         }
-        if m.structs > 0 || matches!(&s, Expr::Struct(d) if !d.is_empty()) {
+        if m.structs > 0 || elts {
             m.conjuncts.push(s);
         }
         if m.conjuncts.len() == 1 {
@@ -1152,6 +1165,19 @@ impl Syn<'_> {
     fn value_syntax(&mut self, v: VertexId) -> Expr {
         let rt = &mut *self.rt;
         if let Some(l) = rt.literal(v) {
+            // Go's `extractBasic`: the first literal conjunct as written.
+            if let Literal::String(_) | Literal::Bytes(_) = l {
+                let cs = &rt.eng.store.v(v).conjuncts;
+                let text = cs.iter().find_map(|c| match c.expr {
+                    ConjExpr::Expr(e) if matches!(rt.eng.prog.ir(e), Ir::Str(_) | Ir::Bytes(_)) => {
+                        Some(rt.eng.prog.lit_text(e))
+                    }
+                    _ => None,
+                });
+                if let Some(Some(t)) = text {
+                    return Expr::LitText(t.to_owned());
+                }
+            }
             return lit_expr(l);
         }
         let k = rt.incomplete_kind(v);
@@ -1335,7 +1361,7 @@ impl Syn<'_> {
             )),
             Ir::Null => Expr::Null,
             Ir::Bool(x) => Expr::Bool(x),
-            Ir::Num(n) => match self.rt.eng.prog.num_text(e) {
+            Ir::Num(n) => match self.rt.eng.prog.lit_text(e) {
                 Some(t) => Expr::NumText(n, t.to_owned()),
                 None => Expr::Num(n),
             },

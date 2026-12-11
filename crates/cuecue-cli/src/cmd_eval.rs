@@ -49,6 +49,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
         proto: (&a.proto_path, a.package.as_deref()),
+        tools: false,
         language_version: a.language_version.as_deref(),
     }
 }
@@ -321,6 +322,9 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
 struct SchemaTarget {
     openapi: bool,
     enc: String,
+    /// The `allSchemas` tag: every top-level definition in `components.schemas` (`OpenAPI`
+    /// under `CUE_EXPERIMENT=openapiv2`).
+    all_schemas: bool,
     outfile: Option<String>,
 }
 
@@ -332,21 +336,31 @@ fn schema_target(a: &EvalArgs) -> Option<SchemaTarget> {
             "openapi" => true,
             _ => return None,
         };
-        let enc = parts.next().unwrap_or("json").to_owned();
-        Some((openapi, enc))
+        let mut enc = "json".to_owned();
+        let mut all_schemas = false;
+        for p in parts {
+            if p == "allSchemas" {
+                all_schemas = true;
+            } else {
+                p.clone_into(&mut enc);
+            }
+        }
+        Some((openapi, enc, all_schemas))
     };
-    if let Some((openapi, enc)) = a.out.as_deref().and_then(parse) {
+    if let Some((openapi, enc, all_schemas)) = a.out.as_deref().and_then(parse) {
         return Some(SchemaTarget {
             openapi,
             enc,
+            all_schemas,
             outfile: a.outfile.clone(),
         });
     }
     let (q, file) = a.outfile.as_deref()?.split_once(':')?;
-    let (openapi, enc) = parse(q)?;
+    let (openapi, enc, all_schemas) = parse(q)?;
     Some(SchemaTarget {
         openapi,
         enc,
+        all_schemas,
         outfile: Some(file.to_owned()),
     })
 }
@@ -372,7 +386,13 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     let ctx = std::cell::RefCell::new(lctx);
     // References of a `-e` value resolve in its instance.
     let cv = CueValue::new(&ctx, root, v);
-    let text = if t.openapi {
+    let text = if t.openapi && cuecue_schema::experiment("openapiv2") {
+        let cfg = openapi::v2::GenerateConfig {
+            all_schemas: t.all_schemas,
+            ..openapi::v2::GenerateConfig::default()
+        };
+        openapi::v2::generate(&cv, cfg)
+    } else if t.openapi {
         openapi::generate(&cv, &openapi::GenConfig::default())
     } else {
         generate::generate(&cv, &generate::GenerateConfig::default())

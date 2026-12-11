@@ -100,9 +100,22 @@ impl fmt::Display for Bottom {
     }
 }
 
-/// Combines two errors: the more severe one wins; equal severity keeps the first.
+/// Combines two errors: the more severe one wins. Incomplete errors of different conjuncts
+/// are both kept, as Go's `CombineErrors` appends them (`errors.Append`).
+// ponytail: fatal errors of the same code keep the first only. Go appends those too, but
+// it never processes the disjunctions of a node whose fields already failed (initArcs),
+// so appending them here reports disjunct errors Go never makes. Append them as well once
+// disjunction processing ports initArcs.
 pub(crate) fn combine(a: Arc<Bottom>, b: Arc<Bottom>) -> Arc<Bottom> {
-    if b.code > a.code { b } else { a }
+    if b.code != a.code || a.code != ErrCode::Incomplete {
+        return if b.code > a.code { b } else { a };
+    }
+    if Arc::ptr_eq(&a, &b) || *a == *b || a.children.iter().any(|c| **c == *b) {
+        return a;
+    }
+    let mut c = (*a).clone();
+    c.children.push(b);
+    c.arc()
 }
 
 /// Result alias used throughout the evaluator.

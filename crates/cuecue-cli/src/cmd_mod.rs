@@ -135,7 +135,7 @@ pub(crate) fn suggest(e: cuecue_registry::Error) -> Fail {
 
 /// The directory holding `cue.mod`, searching up from the working directory.
 fn module_root() -> Result<PathBuf> {
-    let cwd = std::env::current_dir().map_err(err)?;
+    let cwd = crate::input::getwd().map_err(err)?;
     // Inside `cue.mod`, except its `pkg`, `usr` and `gen` trees (Go `modpkgload.InsideCueMod`).
     let parts: Vec<_> = cwd
         .components()
@@ -384,7 +384,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
         ModCmd::Tidy { check, local_only } => {
             let local_only = local_only.unwrap_or(false);
             let root = module_root()?;
-            let cache = ModuleCache::from_env().map_err(err)?;
+            let cache = ModuleCache::lazy_from_env().map_err(err)?;
             if check.unwrap_or(false) {
                 return cuecue_registry::check_tidy(&cache, &root, local_only).map_err(suggest);
             }

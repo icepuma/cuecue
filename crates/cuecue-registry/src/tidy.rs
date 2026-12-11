@@ -107,7 +107,19 @@ fn resolve_module_version(
     rs: Option<&Requirements>,
     v: &str,
 ) -> Result<Version> {
-    let none = |m: String| Error::Resolve(format!("no versions found {m}"));
+    query_module_version(cache, rs, v)?.map_err(Error::Resolve)
+}
+
+/// [`resolve_module_version`], with Go's `errNoVersionsFound` as `Ok(Err(message))`.
+fn query_module_version(
+    cache: &ModuleCache,
+    rs: Option<&Requirements>,
+    v: &str,
+) -> Result<std::result::Result<Version, String>> {
+    if let Ok(mv) = Version::parse(v) {
+        return Ok(Ok(mv));
+    }
+    let none = |m: String| format!("no versions found {m}");
     let (mpath, mut vers) = if let Some((p, q)) = v.split_once('@') {
         (p, q.to_owned())
     } else {
@@ -118,7 +130,7 @@ fn resolve_module_version(
         (v, explicit.unwrap_or_else(|| "latest".into()))
     };
     if module::check_path_without_version(mpath).is_err() {
-        return Err(none(format!("(invalid module path in {v:?})")));
+        return Ok(Err(none(format!("(invalid module path in {v:?})"))));
     }
     let prefix = if vers == "latest" {
         String::new()
@@ -150,8 +162,78 @@ fn resolve_module_version(
     };
     let all = cache.module_versions(mpath)?;
     let possible: Vec<String> = all.into_iter().filter(|x| x.starts_with(&prefix)).collect();
-    let chosen = latest_version(&possible).ok_or_else(|| none(format!("for module {v}")))?;
-    Version::new(mpath, chosen)
+    let Some(chosen) = latest_version(&possible) else {
+        return Ok(Err(none(format!("for module {v}"))));
+    };
+    Version::new(mpath, chosen).map(Ok)
+}
+
+/// `modload.ResolveAbsolutePackage`: the module providing package `p`, a package path with a
+/// version query (`foo.com/bar@v1.2.3`, `@v1.latest`, `@latest`), and the module's root.
+/// The module cache is tried first for a canonical version.
+pub fn resolve_absolute_package(cache: &ModuleCache, p: &str) -> Result<(Version, PathBuf)> {
+    if p.starts_with('/') || Path::new(p).is_absolute() {
+        return Err(Error::Resolve(format!("{p:?} is not a package path")));
+    }
+    let ip = ImportPath::parse(p);
+    let mut bare = ip.clone();
+    bare.version.clear();
+    module::check_import_path(&bare.to_string())?;
+    // `Ok(None)`: no module provides the package (Go's `ImportMissingError`).
+    let try_resolve = |from_cache: bool| -> Result<Option<(Version, PathBuf)>> {
+        let mut locs: Vec<(Version, PathBuf, PathBuf)> = Vec::new();
+        for prefix in ancestors(&ip.path) {
+            let Ok(mv) = query_module_version(cache, None, &format!("{prefix}@{}", ip.version))?
+            else {
+                continue;
+            };
+            let fetched = if from_cache {
+                cache.fetch_from_cache(&mv)
+            } else {
+                cache.fetch(&mv).map(Some)
+            };
+            let root = match fetched {
+                Ok(Some(root)) => root,
+                Ok(None) => continue,
+                Err(e) if e.is_not_found() => continue,
+                Err(e) => {
+                    return Err(Error::Resolve(crate::mvs::wrap_module_error(
+                        "cannot fetch",
+                        &mv,
+                        &e,
+                    )));
+                }
+            };
+            let dir = if prefix == ip.path {
+                root.clone()
+            } else {
+                root.join(&ip.path[prefix.len() + 1..])
+            };
+            if has_cue_files(&dir) {
+                locs.push((mv, root, dir));
+            }
+        }
+        match locs.len() {
+            1 => {
+                let (mv, root, _) = locs.remove(0);
+                Ok(Some((mv, root)))
+            }
+            0 => Ok(None),
+            _ => Err(Error::Resolve(crate::mvs::ambiguous_import(
+                p,
+                locs.iter()
+                    .map(|(m, root, d)| (m.path(), m.version(), root.as_path(), d.as_path())),
+            ))),
+        }
+    };
+    if !ip.version.is_empty()
+        && semver::canonical(&ip.version) == ip.version
+        && let Some(found) = try_resolve(true)?
+    {
+        return Ok(found);
+    }
+    try_resolve(false)?
+        .ok_or_else(|| Error::Resolve(format!("cannot find module providing package {p}")))
 }
 
 fn read_module_file(root: &Path) -> Result<ModFile> {
