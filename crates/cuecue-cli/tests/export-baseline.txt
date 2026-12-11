@@ -556,7 +556,9 @@ cmd/vet_embed.2 msg
 cmd/vet_expr.1
 cmd/vet_expr.1 msg
 cmd/vet_file.1
+cmd/vet_file.1 msg
 cmd/vet_file.2
+cmd/vet_file.2 msg
 cmd/vet_func_contracts.1
 cmd/vet_hidden_import.1
 cmd/vet_hidden_import.1 msg

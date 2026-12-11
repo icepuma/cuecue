@@ -10,6 +10,7 @@ cmd_deppkg
 cmd_dir
 cmd_echo
 cmd_embed
+cmd_env
 cmd_errcode
 cmd_execenv
 cmd_execerr
@@ -340,6 +341,7 @@ modupgrade_unloadable
 modupgrade_unparseable
 modupgrade_version_args
 no_read_stdin
+numeric_ranges
 openapiv2
 openlists_export
 parser_trace
