@@ -27,3 +27,7 @@ workspace = true
 [[bench]]
 name = "stdlib"
 harness = false
+
+[[bench]]
+name = "text"
+harness = false
