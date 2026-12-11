@@ -744,7 +744,7 @@ fn go_type(n: &Node) -> &'static str {
 }
 
 /// Go's `n.Pos()`.
-fn start_pos(t: &Tree<'_>, id: NodeId) -> Pos {
+pub(crate) fn start_pos(t: &Tree<'_>, id: NodeId) -> Pos {
     match t.node(id) {
         Node::BadExpr { from: p, .. }
         | Node::BadDecl { from: p, .. }

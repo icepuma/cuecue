@@ -51,6 +51,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
         proto: (&a.proto_path, a.package.as_deref()),
         tools: false,
         language_version: a.language_version.as_deref(),
+        ..LoadOpts::default()
     }
 }
 
