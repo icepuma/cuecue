@@ -119,6 +119,12 @@ pub struct Engine {
     pub(crate) next_comp: u32,
     /// Reads of a comprehension evaluated on trial (see `run_comps`).
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
+    /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
+    /// waiting may yield into it.
+    pub(crate) comp_cycle: Option<(
+        crate::store::VertexId,
+        Vec<crate::engine::comprehension::Yields>,
+    )>,
     /// Vertices whose conjuncts are being unified into another (`add_vertex`), innermost
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
@@ -147,6 +153,7 @@ impl Engine {
             groups: Groups::default(),
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            comp_cycle: None,
             probe: None,
             copying: Vec::new(),
             cur_range: None,

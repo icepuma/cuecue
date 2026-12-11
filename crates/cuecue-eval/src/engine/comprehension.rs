@@ -25,8 +25,8 @@ impl Probe {
 }
 
 /// The fields a comprehension body may yield into, by label path.
-#[derive(Debug, Default)]
-struct Yields {
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Yields {
     fields: Vec<(Label, Yields)>,
     /// May yield anything below (embeddings, dynamic fields, non-literal values).
     any: bool,
@@ -91,19 +91,46 @@ impl Engine {
                 }
             }
             if waiting.len() == left.len() {
-                // ponytail: all wait on each other: source order, as before the scheduler.
-                if let Some(p) = comps[waiting.remove(0)].take() {
+                // All wait on each other: Go's `unblockTasks` runs them in the order their
+                // waits were registered (the order they were tried). In the first, a field
+                // that another may still yield is a pending arc whose parent task is waiting:
+                // `cyclic reference to field` (Go's `lookup`, `ArcPending`), which a test
+                // against `_|_` passes on.
+                let first = waiting.remove(0);
+                let others: Vec<Yields> = (waiting.iter())
+                    .filter_map(|&j| yields[j].clone())
+                    .collect();
+                if let Some(p) = comps[first].take() {
+                    let outer = self.comp_cycle.replace((ctx.v, others));
                     self.run_pending(ctx, p);
+                    self.comp_cycle = outer;
                 }
             }
             left = waiting;
         }
     }
 
+    /// Whether arc `label` of `p` is one that a comprehension waiting in the deadlock being
+    /// broken may still yield (see `run_comps`).
+    pub(crate) fn pending_comp_arc(&self, p: VertexId, label: Label) -> bool {
+        let Some((v, others)) = &self.comp_cycle else {
+            return false;
+        };
+        let Some(mut path) = self.rel_path(*v, p) else {
+            return false;
+        };
+        path.push(label);
+        others.iter().any(|y| y.reaches(&path))
+    }
+
     /// Whether `comp` reads something one of `others` may yield into.
     fn waits(&mut self, v: VertexId, comp: &Comprehension, env: EnvId, others: &[&Yields]) -> bool {
         let outer = self.probe.replace(Probe::default());
-        let ok = self.yield_envs(comp, env).is_ok();
+        // A clause that met a field still being evaluated (a cycle) waits too.
+        let ok = match self.yield_envs(comp, env) {
+            Ok(_) => true,
+            Err(b) => b.code == crate::error::ErrCode::Cycle,
+        };
         let probe = std::mem::replace(&mut self.probe, outer).unwrap_or_default();
         let reads = &probe.reads;
         let hit = ok
