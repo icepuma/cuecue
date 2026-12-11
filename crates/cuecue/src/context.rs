@@ -803,8 +803,13 @@ impl Context {
     ) -> Result<Value, Error> {
         let fi = self.add_file(display.into(), expr, vec![(0, 0)]);
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
-        // It must be one expression: a file of a single embedded declaration.
-        let p = cuecue_syntax::parse_file(expr, cuecue_syntax::FileId(file));
+        // It must be one expression: a file of a single embedded declaration, parsed at the
+        // language version the runtime compiles it at (Go's `parseExprFlags`).
+        let mut popts = cuecue_syntax::ParseOptions::default();
+        if !self.rt.language_version().is_empty() {
+            popts = popts.with_version(self.rt.language_version());
+        }
+        let p = cuecue_syntax::parse_file_with(expr, cuecue_syntax::FileId(file), &popts);
         let err = |this: &Self, msg: String, offset: u32| Error {
             diagnostics: vec![Diagnostic {
                 path: String::new(),
