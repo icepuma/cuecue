@@ -40,6 +40,9 @@ pub(crate) struct Validator {
     /// Where each argument's value is written (Go's `Pos(arg)`), for errors; may be
     /// shorter than `args`.
     pub pos: Vec<crate::Pos>,
+    /// Written as a call (`strings.MinRunes(3)`, `time.Time()`), not as the bare builtin
+    /// (`list.UniqueItems`): Go's `BuiltinValidator.Src`, the error's position.
+    pub call: bool,
 }
 
 impl Value {

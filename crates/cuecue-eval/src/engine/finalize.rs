@@ -32,7 +32,13 @@ impl Engine {
             let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
             self.validating.pop();
             if let Err(b) = r {
-                self.add_err(v, b.first_at(p).primary().arc());
+                // A bare validator (`list.UniqueItems`) has no call, so no position of its own.
+                let b = if vd.call {
+                    b.first_at(p).primary()
+                } else {
+                    b.at(p)
+                };
+                self.add_err(v, b.arc());
                 return;
             }
         }

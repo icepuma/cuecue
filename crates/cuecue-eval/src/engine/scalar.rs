@@ -38,7 +38,8 @@ impl Engine {
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
-                        let ps = self.store.v(v).pos.clone();
+                        let mut ps = self.store.v(v).pos.clone();
+                        self.checked_positions(v, &val, &mut ps);
                         self.add_err(v, bound_first(b, &val, pos, &ps).arc());
                     }
                     return;
@@ -71,7 +72,9 @@ impl Engine {
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
                     if let Err(b) = self.check_constraint(&concrete, c) {
-                        let b = bound_first(b, c, *cp, &[pos]);
+                        let mut ps = vec![pos];
+                        self.checked_positions(v, c, &mut ps);
+                        let b = bound_first(b, c, *cp, &ps);
                         self.add_err(v, b.arc());
                         return;
                     }
@@ -87,6 +90,14 @@ impl Engine {
                     vx.pos.push(pos);
                 }
             }
+        }
+    }
+
+    /// Go runs a validator on the vertex (`runChecks`' `Validate(check, n.node)`), so its
+    /// error is also where the vertex's conjuncts are written (`NewPosf` of `arg0`).
+    fn checked_positions(&self, v: VertexId, c: &Value, ps: &mut Vec<Pos>) {
+        if let Value::Validator(_) = c {
+            ps.extend(self.conjunct_positions(v));
         }
     }
 
@@ -529,7 +540,8 @@ impl Engine {
 /// as `validateWithBuiltin`'s `NewPosf(src, …)`), then the positions it wraps and the value.
 fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
     match c {
-        Value::Bound(..) | Value::Validator(_) => b.first_at(cp).at_all(rest).primary(),
+        Value::Bound(..) => b.first_at(cp).at_all(rest).primary(),
+        Value::Validator(vd) if vd.call => b.first_at(cp).at_all(rest).primary(),
         _ => b.at(cp).at_all(rest),
     }
 }

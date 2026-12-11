@@ -86,6 +86,7 @@ impl Engine {
                 func: f,
                 args: vals,
                 pos,
+                call: true,
             }));
         }
         if vals.len() != want {
@@ -317,6 +318,7 @@ impl Engine {
                         func: f,
                         args: Vec::new(),
                         pos: Vec::new(),
+                        call: false,
                     }))
                 }
                 other => other,

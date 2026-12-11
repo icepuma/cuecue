@@ -569,6 +569,7 @@ cmd/vet_hidden_import.1 msg
 cmd/vet_issue1319.1
 cmd/vet_issue1319.1 msg
 cmd/vet_issue1319.2
+cmd/vet_issue1319.2 msg
 cmd/vet_issue1319.3
 cmd/vet_issue1319.3 msg
 cmd/vet_issue1319.4
@@ -1630,6 +1631,7 @@ pkg/math/round msg
 pkg/net/compareip
 pkg/net/compareip msg
 pkg/net/gen
+pkg/net/gen msg
 pkg/net/incidr
 pkg/net/incidr msg
 pkg/net/parsecidr
@@ -1645,6 +1647,7 @@ pkg/path/join yaml
 pkg/path/os
 pkg/path/os yaml
 pkg/regexp/gen
+pkg/regexp/gen msg
 pkg/strconv/gen
 pkg/strconv/gen msg
 pkg/strings/gen
@@ -1663,4 +1666,6 @@ pkg/text/template/gen yaml
 pkg/time/duration
 pkg/time/duration yaml
 pkg/time/gen
+pkg/time/gen msg
 pkg/uuid/uuid
+pkg/uuid/uuid msg

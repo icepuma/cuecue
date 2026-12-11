@@ -868,6 +868,7 @@ impl Call<'_> {
             func: f,
             args: args.into_iter().map(|v| v.0).collect(),
             pos: Vec::new(),
+            call: true,
         }))))
     }
 
