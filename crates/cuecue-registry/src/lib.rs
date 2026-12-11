@@ -67,5 +67,5 @@ pub use module::{
 pub use mvs::{Imports, Located, ResolvedModules};
 pub use registry::{Registry, latest_version};
 pub use replace::{MainModule, check_replacement};
-pub use tidy::{Tidied, check_tidy, get, tidy};
+pub use tidy::{Tidied, check_tidy, get, resolve_absolute_package, tidy};
 pub use zip::{MAX_CUE_MOD, MAX_LICENSE, MAX_ZIP_FILE};

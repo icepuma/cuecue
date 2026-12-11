@@ -51,19 +51,13 @@ impl Env {
         if let Some(d) = self.get("CUE_CACHE_DIR") {
             return Ok(d.into());
         }
-        let base = if cfg!(windows) {
-            self.get("LocalAppData").map(PathBuf::from)
-        } else if cfg!(target_os = "macos") {
-            self.home().map(|h| h.join("Library/Caches"))
-        } else {
-            self.xdg("XDG_CACHE_HOME")
-                .or_else(|| self.home().map(|h| h.join(".cache")))
-        };
-        base.map(|b| b.join("cue")).ok_or_else(|| {
-            Error::Config(
-                "cannot determine system cache directory (consider setting $CUE_CACHE_DIR)".into(),
-            )
-        })
+        self.user_dir("LocalAppData", "Library/Caches", "XDG_CACHE_HOME", ".cache")
+            .map(|b| b.join("cue"))
+            .map_err(|e| {
+                Error::Config(format!(
+                    "cannot determine system cache directory (consider setting $CUE_CACHE_DIR): {e}"
+                ))
+            })
     }
 
     /// `$CUE_CONFIG_DIR`, else Go's `os.UserConfigDir()/cue`.
@@ -71,24 +65,48 @@ impl Env {
         if let Some(d) = self.get("CUE_CONFIG_DIR") {
             return Ok(d.into());
         }
-        let base = if cfg!(windows) {
-            self.get("AppData").map(PathBuf::from)
-        } else if cfg!(target_os = "macos") {
-            self.home().map(|h| h.join("Library/Application Support"))
-        } else {
-            self.xdg("XDG_CONFIG_HOME")
-                .or_else(|| self.home().map(|h| h.join(".config")))
-        };
-        base.map(|b| b.join("cue")).ok_or_else(|| {
-            Error::Config(
-                "cannot determine system config directory (consider setting $CUE_CONFIG_DIR)"
-                    .into(),
-            )
+        self.user_dir(
+            "AppData",
+            "Library/Application Support",
+            "XDG_CONFIG_HOME",
+            ".config",
+        )
+        .map(|b| b.join("cue"))
+        .map_err(|e| {
+            Error::Config(format!(
+                "cannot determine system config directory (consider setting $CUE_CONFIG_DIR): {e}"
+            ))
         })
     }
 
-    fn xdg(&self, key: &str) -> Option<PathBuf> {
-        self.get(key).map(PathBuf::from).filter(|p| p.is_absolute())
+    /// Go's `os.UserCacheDir` and `os.UserConfigDir`, with their errors.
+    fn user_dir(
+        &self,
+        windows: &str,
+        macos: &str,
+        xdg: &str,
+        unix: &str,
+    ) -> std::result::Result<PathBuf, String> {
+        if cfg!(windows) {
+            return self
+                .get(windows)
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("%{windows}% is not defined"));
+        }
+        if cfg!(target_os = "macos") {
+            return self
+                .home()
+                .map(|h| h.join(macos))
+                .ok_or_else(|| "$HOME is not defined".to_owned());
+        }
+        match self.get(xdg).map(PathBuf::from) {
+            Some(d) if d.is_absolute() => Ok(d),
+            Some(_) => Err(format!("path in ${xdg} is relative")),
+            None => self
+                .home()
+                .map(|h| h.join(unix))
+                .ok_or_else(|| format!("neither ${xdg} nor $HOME are defined")),
+        }
     }
 }
 

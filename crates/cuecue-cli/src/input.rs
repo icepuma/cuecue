@@ -78,7 +78,7 @@ pub(crate) struct Env {
 
 impl Env {
     pub(crate) fn new() -> Result<Env> {
-        let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+        let cwd = crate::getwd().map_err(|e| Fail::new(e.to_string()))?;
         // The whole filesystem, so that `../data.json` outside the module loads too; the
         // loader finds the module root itself.
         let root = cwd.ancestors().last().unwrap_or(&cwd).to_path_buf();
@@ -174,7 +174,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
         let (src, display, long_name) = if name == "-" {
             (read_stdin()?, "-".to_owned(), "-".to_owned())
         } else {
-            let abs = std::env::current_dir().map_or_else(|_| name.into(), |d| d.join(name));
+            let abs = crate::getwd().map_or_else(|_| name.into(), |d| d.join(name));
             let src = std::fs::read_to_string(name).map_err(|e| {
                 Fail::new(if e.kind() == io::ErrorKind::NotFound {
                     format!("stat {}: no such file or directory", abs.display())
@@ -332,7 +332,7 @@ fn stat(args: &[String]) -> Result<()> {
         }
         let p = std::path::Path::new(name);
         if !p.exists() {
-            let abs = std::env::current_dir().map_or_else(|_| p.into(), |d| d.join(p));
+            let abs = crate::getwd().map_or_else(|_| p.into(), |d| d.join(p));
             return Err(Fail::new(format!(
                 "stat {}: no such file or directory",
                 abs.display()
@@ -492,7 +492,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
+    let deps = crate::deps::Deps::new(&env.root, &env.root.join(&env.cwd)).map_err(Fail::new)?;
     let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     let mut ctx = cuecue::Context::new();

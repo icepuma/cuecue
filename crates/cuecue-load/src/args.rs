@@ -11,6 +11,7 @@ use crate::instance::{Content, DataFile, Instance, Interpretation, SchemaTags};
 use crate::loader::{Loader, SkipReason, SkippedDir};
 use crate::package::{Built, Loc, Mode, Request, multiple_packages};
 use crate::path::{ImportPath, base, is_local, join, rel, resolve, within};
+use crate::resolver::AbsolutePackage;
 
 impl Loader<'_> {
     fn local_display(arg_path: &str) -> String {
@@ -43,6 +44,48 @@ impl Loader<'_> {
         } else {
             r.to_owned()
         }
+    }
+
+    /// Go's `Instances` checks of package arguments with a version: a single one with an
+    /// absolute version (`foo.com/bar@v1.2.3`) is loaded from its module as the main module
+    /// (`loadAbsPackage`); a major version alone needs a main module to resolve it.
+    pub(crate) fn absolute_package(
+        &self,
+        pkgs: &[&str],
+    ) -> Result<Option<AbsolutePackage>, LoadError> {
+        let version = |p: &str| ImportPath::parse(p).version;
+        let is_abs = |p: &&str| {
+            let v = version(p);
+            !v.is_empty() && !is_major_version(&v)
+        };
+        let abs = pkgs.iter().any(is_abs);
+        if abs && pkgs.len() > 1 {
+            return Err(LoadError::new(
+                "only a single package with absolute version may be specified",
+            ));
+        }
+        if self.module.as_ref().is_none_or(|m| m.path.is_empty()) {
+            for p in pkgs {
+                let v = version(p);
+                if is_major_version(&v) {
+                    return Err(LoadError::new(format!(
+                        "package {p}: {v} is not a valid version to use as an argument; use a fully qualified version like {v}.0.0, {v}.latest, or @latest"
+                    )));
+                }
+            }
+        }
+        if !abs {
+            return Ok(None);
+        }
+        let Some(r) = self.resolver else {
+            return Err(LoadError::new(format!(
+                "cannot resolve {:?}: no module registry",
+                pkgs[0]
+            )));
+        };
+        r.absolute_package(pkgs[0])
+            .map(Some)
+            .map_err(LoadError::new)
     }
 
     /// The error for a wildcard pattern that is not a local path. Go's `cutModulePrefix`:
@@ -615,6 +658,13 @@ fn match_segments(name: &str, segs: &[&str]) -> bool {
         }
     }
     true
+}
+
+/// Whether `v` is a bare major version (`v0`, `v12`): Go's `semver.Major(v) == v`.
+fn is_major_version(v: &str) -> bool {
+    v.strip_prefix('v').is_some_and(|d| {
+        !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) && (d == "0" || !d.starts_with('0'))
+    })
 }
 
 /// Go's `filetypes.SplitArgs`: package arguments, then file arguments (everything from the

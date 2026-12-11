@@ -281,8 +281,23 @@ impl Script {
         }
     }
 
+    /// `p` against the script's directory, cleaned as Go's `filepath.Join` does (so that `cd ..`
+    /// leaves a `$PWD` without `..`).
     fn path(&self, p: &str) -> PathBuf {
-        self.cwd.join(p)
+        use std::path::Component;
+        let mut out = PathBuf::new();
+        for c in self.cwd.join(p).components() {
+            match c {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !out.pop() {
+                        out.push(c);
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+        out
     }
 
     fn read_bytes(&self, name: &str) -> Result<Vec<u8>, String> {

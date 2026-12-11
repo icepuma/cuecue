@@ -51,7 +51,7 @@ impl Fail {
 impl From<cuecue::Error> for Fail {
     /// Errors print sorted and deduplicated, as Go's `errors.Print` does.
     fn from(mut e: cuecue::Error) -> Fail {
-        if let Ok(cwd) = std::env::current_dir() {
+        if let Ok(cwd) = getwd() {
             e.sanitize(&cwd);
         }
         Fail::new(e.to_string())
@@ -62,6 +62,24 @@ pub(crate) type Result<T, E = Fail> = std::result::Result<T, E>;
 
 /// An OS error as Go prints it (`syscall.Errno.Error`: the C library's message starting
 /// lowercase, `permission denied`), else the error's own text.
+/// Go's `os.Getwd`: `$PWD` when it names the current directory (keeping a path through
+/// symlinks, as the shell shows it), else the operating system's answer.
+pub(crate) fn getwd() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if let Some(pwd) = std::env::var_os("PWD").map(std::path::PathBuf::from)
+            && pwd.is_absolute()
+            && let (Ok(a), Ok(b)) = (std::fs::metadata(&pwd), std::fs::metadata("."))
+            && a.dev() == b.dev()
+            && a.ino() == b.ino()
+        {
+            return Ok(pwd);
+        }
+    }
+    std::env::current_dir()
+}
+
 pub(crate) fn os_err(e: &std::io::Error) -> String {
     let s = e.to_string();
     let Some(code) = e.raw_os_error() else {
