@@ -476,7 +476,7 @@ impl Context {
     }
 
     /// The error of decoding data file `path` (file `fi`).
-    fn decode_error(&self, path: &str, fi: usize, e: &cuecue_encoding::Error) -> Error {
+    pub(crate) fn decode_error(&self, path: &str, fi: usize, e: &cuecue_encoding::Error) -> Error {
         let name = match &self.os_root {
             Some(r) => format!("{r}/{}", path.trim_start_matches("./")),
             None => path.to_owned(),
@@ -640,7 +640,7 @@ impl Context {
     }
 
     /// Registers a file the loader read from `path`; returns its index.
-    fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
+    pub(crate) fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         let fi = self.add_file(self.display(path), src, Vec::new());
         path.clone_into(&mut self.files[fi].key);
         self.files[fi].loaded = true;
