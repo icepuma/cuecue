@@ -199,19 +199,35 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     if let (Some(p), true) = (&a.package, l.heads.iter().any(|h| h == SCHEMA)) {
         let _ = write!(out, "package {p}\n\n");
     }
+    // Like Go's runEval, an invalid value is reported (under a `// expr` header when there
+    // are several expressions) and the others are still printed; the command then fails
+    // without writing an output file.
+    let mut failed = false;
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
-        if n > 1 {
-            out.push_str("// ");
-            out.push_str(&a.expression[i % n]);
-            out.push('\n');
+        let id = (n > 1).then(|| a.expression[i % n].as_str());
+        if !ignore && let Err(e) = l.ctx.validate(v, EvalArgs::on(a.concrete)) {
+            let mut msg = String::new();
+            if let Some(id) = id {
+                let _ = writeln!(msg, "// {id}");
+            }
+            let _ = writeln!(msg, "{}", Fail::from(e).msg);
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
+            failed = true;
+            continue;
+        }
+        if let Some(id) = id {
+            let _ = writeln!(out, "// {id}");
         } else if i > 0 && (n == 0 || i % n == 0) {
             out.push_str("// ---\n");
         }
-        if !ignore {
-            l.ctx.validate(v, EvalArgs::on(a.concrete))?;
-        }
         let labels = resolve(&mut l.ctx, v, &place)?;
         out.push_str(&place_text(l.ctx.print(v, &popts), &labels, "    "));
+    }
+    if failed {
+        if sink.file.is_none() {
+            crate::output::stdout(&out)?;
+        }
+        return Err(Fail::new(""));
     }
     sink.write(&out)
 }
