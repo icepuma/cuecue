@@ -277,7 +277,6 @@ pub(crate) enum Decl {
         key: ExprId,
         arc: ArcType,
         value: ExprId,
-        pos: Pos,
     },
     /// `[filter]: value`
     Pattern {

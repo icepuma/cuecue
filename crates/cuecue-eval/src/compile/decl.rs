@@ -341,12 +341,7 @@ impl Compiler<'_> {
                 let value = self.dynamic_value(f);
                 self.path.pop();
                 self.prog.label_pos.insert(value, pos);
-                Some(Decl::Dynamic {
-                    key,
-                    arc,
-                    value,
-                    pos,
-                })
+                Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Dynamic(e) => {
                 let key = self.dynamic_label(e);
@@ -354,12 +349,7 @@ impl Compiler<'_> {
                 let value = self.dynamic_value(f);
                 self.path.pop();
                 self.prog.label_pos.insert(value, pos);
-                Some(Decl::Dynamic {
-                    key,
-                    arc,
-                    value,
-                    pos,
-                })
+                Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Pattern(e) => {
                 let (filter_expr, alias) = match self.ast[e].kind {

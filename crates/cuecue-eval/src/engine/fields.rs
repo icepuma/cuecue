@@ -280,12 +280,7 @@ impl Engine {
         env: EnvId,
         close: CloseCtx,
     ) {
-        let Some(Decl::Dynamic {
-            key,
-            arc,
-            value,
-            pos: _,
-        }) = self.prog.strukt(sid).decls.get(idx).cloned()
+        let Some(Decl::Dynamic { key, arc, value }) = self.prog.strukt(sid).decls.get(idx).cloned()
         else {
             return;
         };
