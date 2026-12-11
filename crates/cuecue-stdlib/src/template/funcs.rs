@@ -179,22 +179,20 @@ fn slice(argv: Vec<Val<'_>>) -> Result<Val<'_>, String> {
     if indexes.len() > 3 {
         return Err(format!("too many slice indexes: {}", indexes.len()));
     }
-    let len = match &ind {
+    let (len, cap) = match &ind {
         Ind::Go(Go::Str(s)) => {
             if indexes.len() == 3 {
                 return Err("cannot 3-index slice a string".into());
             }
-            s.len()
+            (s.len(), s.len())
         }
-        // ponytail: Go allows slicing up to the slice's capacity, which depends on how
-        // `cue.Value.Decode` grew it; we use the length.
-        Ind::Go(Go::List(l)) => l.len(),
-        Ind::Go(Go::Bytes(b)) => b.len(),
+        Ind::Go(Go::List(l)) => (l.len(), l.cap()),
+        Ind::Go(Go::Bytes(b)) => (b.len(), b.cap()),
         other => return Err(format!("can't slice item of type {}", other.type_name())),
     };
-    let mut idx = [0, len, 0];
+    let mut idx = [0, len, cap];
     for (i, index) in indexes.iter().enumerate() {
-        idx[i] = index_arg(index, len)?;
+        idx[i] = index_arg(index, cap)?;
     }
     if idx[0] > idx[1] {
         return Err(format!("invalid slice index: {} > {}", idx[0], idx[1]));
@@ -202,11 +200,11 @@ fn slice(argv: Vec<Val<'_>>) -> Result<Val<'_>, String> {
     if indexes.len() == 3 && idx[1] > idx[2] {
         return Err(format!("invalid slice index: {} > {}", idx[1], idx[2]));
     }
-    let (i, j) = (idx[0], idx[1]);
+    let [i, j, k] = idx;
     Ok(Val::go(match ind {
         Ind::Go(Go::Str(s)) => Go::Str(sub(s, i, j)),
-        Ind::Go(Go::Bytes(b)) => Go::Bytes(sub(b, i, j)),
-        Ind::Go(Go::List(l)) => Go::List(&l[i..j]),
+        Ind::Go(Go::Bytes(b)) => Go::Bytes(b.slice(i, j, k)),
+        Ind::Go(Go::List(l)) => Go::List(l.slice(i, j, k)),
         _ => return Err("unreachable".into()),
     }))
 }
@@ -224,7 +222,8 @@ fn length(item: Val<'_>) -> Result<Val<'_>, String> {
         return Err("len of nil pointer".into());
     }
     match ind {
-        Ind::Go(Go::Str(s) | Go::Bytes(s)) => Ok(int(s.len())),
+        Ind::Go(Go::Str(s)) => Ok(int(s.len())),
+        Ind::Go(Go::Bytes(b)) => Ok(int(b.len())),
         Ind::Go(Go::List(l)) => Ok(int(l.len())),
         Ind::Go(Go::Map(m)) => Ok(int(m.len())),
         Ind::Invalid => Err("reflect: call of reflect.Value.Type on zero Value".into()),
