@@ -47,4 +47,5 @@ cuenv today calls a Go fork of CUE (`rawkode/cue`, ≈v0.18) through cgo. To rep
 cuenv-specific behaviour (`_name` injection, `projects`, meta/reference maps, presence/export paths,
 instance sources, module dependency version, cross-dir `unify`, error envelope) lives in
 `crates/cuecue-cuengine`: a drop-in for cuenv's `cuengine` crate with the same public Rust API,
-built on `cuecue`. cuenv's bridge tests are its acceptance suite. The unused frozen-snapshot API is out of scope.
+built on `cuecue`. cuenv's bridge tests are its acceptance suite. The frozen-snapshot API (`freeze_instance`, `evaluate/verify/prepare/validate/specialize_frozen`,
+`specialize_prepared`, with its worker) is included too, matching `crates/cuengine/src/frozen*` and the Go `frozen*.go`.
