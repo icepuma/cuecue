@@ -127,10 +127,15 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
         b.len()
     } else if k.overlaps(Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING) {
         let s = c.eng.fmt_value(&v.0);
-        return Err(CallError::incomplete(format!(
-            "incomplete argument {s} (type {})",
-            k.name()
-        )));
+        // Go's `NewErrf(.., v, ..)`: also where the argument's value is written.
+        let mut pos = c.positions(&v);
+        if pos.is_empty() && !c.arg_pos(0).is_none() {
+            pos = vec![c.arg_pos(0)];
+        }
+        return Err(CallError {
+            pos,
+            ..CallError::incomplete(format!("incomplete argument {s} (type {})", k.name()))
+        });
     } else {
         return Err(CallError::new(format!(
             "invalid argument type {}",

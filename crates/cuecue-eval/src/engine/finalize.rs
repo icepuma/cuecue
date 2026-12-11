@@ -21,6 +21,8 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        // Go's `runChecks` runs every check on the value, then adds each error.
+        let mut errs = Vec::new();
         for (vd, p) in vds {
             // A validator that unifies the value with a schema (`matchN(1, [#x])` embedded in
             // the value) meets itself on that copy: only the outer application checks.
@@ -34,9 +36,11 @@ impl Engine {
             if let Err(b) = r {
                 // Go names the validated vertex, so the error is at its positions.
                 let ps = self.node_positions(v);
-                self.add_err(v, b.at_all(&ps).arc());
-                return;
+                errs.push(b.at_all(&ps).arc());
             }
+        }
+        for b in errs {
+            self.add_err(v, b);
         }
     }
 

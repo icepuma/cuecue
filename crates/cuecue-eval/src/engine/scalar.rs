@@ -352,6 +352,8 @@ impl Engine {
         let existing = self.store.v(v).constraints().to_vec();
         for (i, (e, _)) in existing.iter().enumerate() {
             if Self::same_constraint(e, &c) {
+                // Go keeps the later of equal constraints: that is where the value is.
+                self.store.vm(v).extra().constraints[i].1 = pos;
                 return;
             }
             // Go's SimplifyBounds: `!=a` is implied by a bound of another kind that `a`
@@ -611,7 +613,9 @@ impl Engine {
 /// as `validateWithBuiltin`'s `NewPosf(src, …)`), then the positions it wraps and the value.
 fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
     match c {
-        Value::Bound(..) | Value::Validator(_) => b.first_at(cp).at_all(rest).primary(),
+        Value::Bound(..) => b.first_at(cp).at_all(rest).primary(),
+        // A bare validator (`uuid.Valid`) has no call, so no position of its own.
+        Value::Validator(vd) if !vd.src.is_none() => b.first_at(cp).at_all(rest).primary(),
         _ => b.at(cp).at_all(rest),
     }
 }

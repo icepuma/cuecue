@@ -204,13 +204,15 @@ impl Context {
         }
         let mut out = Vec::new();
         for e in exprs {
-            if is_path(e)
-                && let Some(x) = self.lookup(v, e)
-            {
-                out.push((e.clone(), x));
-                continue;
-            }
-            out.push((String::new(), self.compile_expr(v, e)?));
+            // Go builds every expression (`BuildExpr`, `adt.Resolve`): a path that reads an
+            // erroneous struct fails, as `x.a` does when `x` has a failing field.
+            let x = self.compile_expr(v, e)?;
+            let label = if is_path(e) && self.lookup(v, e).is_some() {
+                e.clone()
+            } else {
+                String::new()
+            };
+            out.push((label, x));
         }
         Ok(out)
     }
