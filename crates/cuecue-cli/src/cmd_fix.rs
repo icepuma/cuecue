@@ -89,7 +89,7 @@ fn fix_instances(args: &[String], lang: Option<String>, force: bool, opts: &Opti
         cfg.stdin = Some(s);
     }
     let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(env.root.join(&env.cwd));
+    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
     let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader
         .load_each(args)
