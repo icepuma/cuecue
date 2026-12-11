@@ -301,7 +301,7 @@ pub(crate) fn labels(t: &mut Tree<'_>, root: NodeId) {
 struct Scope {
     parent: Option<usize>,
     /// Unquotable string labels; `false` once something references the name.
-    scope: std::collections::HashMap<String, bool>,
+    names: std::collections::HashMap<String, bool>,
     bound: std::collections::HashSet<String>,
 }
 
@@ -369,7 +369,7 @@ impl Labels {
             }
             (Mark::Strings, Node::BasicLit { value, .. }) => match unquote_simple(t.text(*value)) {
                 Some(s) if !needs_quoting(&s) => {
-                    self.scopes[sc].scope.insert(s, true);
+                    self.scopes[sc].names.insert(s, true);
                     true
                 }
                 _ => false,
@@ -390,7 +390,7 @@ impl Labels {
         let mut c = Some(sc);
         while let Some(i) = c {
             let s = &mut self.scopes[i];
-            if let Some(v) = s.scope.get_mut(name) {
+            if let Some(v) = s.names.get_mut(name) {
                 *v = false;
             }
             if s.bound.contains(name) {
@@ -432,10 +432,8 @@ impl Labels {
                     if let Some(Node::Alias { expr, .. }) = label.map(|l| t.node(l)) {
                         label = Some(*expr);
                     }
-                    if let Some(l) = label {
-                        if !matches!(t.node(l), Node::Ident { .. }) {
-                            self.mark(t, l, sc, Mark::LabelReferences);
-                        }
+                    if let Some(l) = label.filter(|&l| !matches!(t.node(l), Node::Ident { .. })) {
+                        self.mark(t, l, sc, Mark::LabelReferences);
                     }
                     if let Some(v) = fd.value {
                         self.mark(t, v, sc, Mark::References);
@@ -455,7 +453,7 @@ impl Labels {
             let Some(s) = unquote_simple(t.text(*value)) else {
                 continue;
             };
-            if self.scopes[sc].scope.get(&s) != Some(&true) {
+            if self.scopes[sc].names.get(&s) != Some(&true) {
                 continue;
             }
             if file && (s == "import" || s == "package") {
