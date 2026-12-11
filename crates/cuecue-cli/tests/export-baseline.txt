@@ -1447,6 +1447,7 @@ cue/fulleval/048_dont_pass_incomplete_values_to_builtins msg
 cue/fulleval/049_alias_reuse_in_nested_scope
 cue/fulleval/049_alias_reuse_in_nested_scope yaml
 cue/fulleval/050_json_Marshaling_detects_incomplete
+cue/fulleval/050_json_Marshaling_detects_incomplete msg
 cue/fulleval/051_detectIncompleteYAML
 cue/fulleval/051_detectIncompleteYAML yaml
 cue/fulleval/052_detectIncompleteJSON
@@ -1661,6 +1662,7 @@ pkg/encoding/json/marshalerror
 pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
+pkg/encoding/openapi/marshalerror msg
 pkg/encoding/toml/marshal
 pkg/encoding/toml/marshal msg
 pkg/encoding/yaml/gen
@@ -1668,6 +1670,8 @@ pkg/encoding/yaml/gen msg
 pkg/encoding/yaml/issue2718
 pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate
+pkg/list/equal
+pkg/list/equal msg
 pkg/list/gen
 pkg/list/issue2569
 pkg/list/issue2569 msg
@@ -1692,6 +1696,9 @@ pkg/list/unique
 pkg/list/unique msg
 pkg/math/bits/gen
 pkg/math/bits/gen yaml
+pkg/math/bits/lsh_alloc
+pkg/math/bits/lsh_alloc msg
+pkg/math/bits/shift_large
 pkg/math/consts
 pkg/math/consts yaml
 pkg/math/gen
