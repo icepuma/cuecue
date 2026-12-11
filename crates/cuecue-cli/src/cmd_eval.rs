@@ -175,7 +175,10 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     }
     let mut msgs = Vec::new();
     let mut incomplete = false;
-    for e in errs {
+    let cwd = input::getwd().map_err(|e| Fail::new(e.to_string()))?;
+    for mut e in errs {
+        // Each value's errors print sorted and deduplicated (Go's `errors.Print`).
+        e.sanitize(&cwd);
         if concrete == Some(true) {
             msgs.push(e.to_string());
             continue;
