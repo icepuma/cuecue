@@ -135,6 +135,11 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The nodes of reference chains (Go's `RefNode`s), indexed by [`crate::store::RefId`];
+    /// index 0 is the empty chain.
+    pub(crate) refs: Vec<crate::store::RefNode>,
+    /// The conjunct being evaluated was reached through a cycle (Go's `OpContext.ci`).
+    pub(crate) ci_cyclic: bool,
     /// The predeclared range whose parts are being added (see [`Program::ranges`]).
     pub(crate) cur_range: Option<crate::ir::ExprId>,
     /// Validators running on a composite value, by function and position (see
@@ -181,6 +186,14 @@ impl Engine {
             comp_cycle: None,
             probe: None,
             copying: Vec::new(),
+            refs: vec![crate::store::RefNode {
+                x: crate::ir::ExprId(0),
+                arc: crate::store::VertexId(0),
+                node: crate::store::VertexId(0),
+                next: crate::store::RefId(0),
+                depth: 0,
+            }],
+            ci_cyclic: false,
             cur_range: None,
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),

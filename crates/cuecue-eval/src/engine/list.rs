@@ -73,8 +73,10 @@ impl Engine {
             Some(t) => {
                 self.store.vm(v).list_open = true;
                 if let Some(t) = t {
+                    let mut rc = close;
+                    rc.set_optional();
                     let ex = self.store.vm(v).extra();
-                    ex.list_rest.push((t, env2, close));
+                    ex.list_rest.push((t, env2, rc));
                     ex.list_rest_start.push(n);
                 }
             }

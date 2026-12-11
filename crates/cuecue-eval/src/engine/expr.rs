@@ -488,8 +488,8 @@ impl Engine {
                 group: g,
                 open: false,
                 via: None,
-                cyclic: false,
-                optional: false,
+                cycle: crate::store::CycleType::No,
+                refs: crate::store::RefId(0),
                 def: crate::store::DefId::default(),
             },
         });
@@ -516,8 +516,8 @@ impl Engine {
                     group: g,
                     open: false,
                     via: None,
-                    cyclic: false,
-                    optional: false,
+                    cycle: crate::store::CycleType::No,
+                    refs: crate::store::RefId(0),
                     def: crate::store::DefId::default(),
                 },
             });
@@ -529,8 +529,8 @@ impl Engine {
                         group: self.groups.nest(c.close.group, g),
                         open: c.close.open,
                         via: c.close.via,
-                        cyclic: c.close.cyclic,
-                        optional: c.close.optional,
+                        cycle: c.close.cycle,
+                        refs: c.close.refs,
                         def: c.close.def,
                     },
                     ..c

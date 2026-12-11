@@ -6,6 +6,7 @@ cmd_baddisplay
 cmd_concurrent
 cmd_debug
 cmd_dep
+cmd_dep_cycle
 cmd_depissue
 cmd_deppkg
 cmd_dir
@@ -113,6 +114,7 @@ eval_mixedfiletypes
 eval_newline
 eval_notexistfatal
 eval_notexistincomplete
+eval_rec
 eval_resolve
 eval_stdin
 eval_tags

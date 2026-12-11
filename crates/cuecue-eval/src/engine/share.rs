@@ -72,11 +72,11 @@ impl Engine {
         if ctx.share.take().is_none() {
             return;
         }
-        for (w, close, pos, cyclic, noncyclic) in std::mem::take(&mut ctx.shared) {
+        for (w, close, pos) in std::mem::take(&mut ctx.shared) {
             if self.unified_before(ctx, w, close) {
                 continue;
             }
-            self.copy_vertex(ctx, w, close, pos, cyclic, noncyclic);
+            self.copy_vertex(ctx, w, close, pos);
         }
     }
 
@@ -141,6 +141,12 @@ impl Engine {
         vx.forward = Some(w);
         vx.shared = true;
         vx.status = Status::Expanded;
+        // Go's `processRef` goes on to the vertex shared: a lookup counts for it too.
+        let looked_up = vx.extra.as_ref().is_some_and(|e| e.looked_up);
+        let t = self.store.deref(w);
+        if looked_up && self.store.v(t).status < Status::Expanded {
+            self.store.vm(t).extra().looked_up = true;
+        }
         self.expand(w);
         // `w` turned out to hold `v` (`x: y, y: a: x`).
         let t = self.store.deref(v);

@@ -70,14 +70,57 @@ pub(crate) struct CloseCtx {
     /// The first reference followed to reach this conjunct (Go's oldest `CycleInfo.Refs`),
     /// inherited by child fields. Field order places structs reached through it there.
     pub via: Option<ExprId>,
-    /// Reached through a reference cycle (Go's `CloseInfo.IsCyclic`), inherited by child
-    /// fields: such a conjunct does not make its vertex non-cyclic.
-    pub cyclic: bool,
-    /// Reached through a disjunction term (Go's `IsOptional` cycle type), inherited by child
+    /// The kind of cycle the conjunct is in (Go's `CycleInfo.CycleType`), inherited by child
     /// fields.
-    pub optional: bool,
+    pub cycle: CycleType,
+    /// The references followed to reach the conjunct, newest first (Go's `CycleInfo.Refs`),
+    /// inherited by child fields.
+    pub refs: RefId,
     /// Where the conjunct came from, for messages.
     pub def: DefId,
+}
+
+impl CloseCtx {
+    /// Go's `CycleInfo.IsCyclic`.
+    pub(crate) fn is_cyclic(&self) -> bool {
+        self.cycle == CycleType::Cyclic
+    }
+
+    /// Go's `setOptional`: an optional field, pattern constraint or disjunction term may go
+    /// round a cycle once more.
+    pub(crate) fn set_optional(&mut self) {
+        if self.cycle == CycleType::No {
+            self.cycle = CycleType::Optional;
+        }
+    }
+}
+
+/// Go's `CyclicType`: it may only increase for child conjuncts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub(crate) enum CycleType {
+    #[default]
+    No,
+    /// An optional conjunct (`setOptional`): a cycle makes it `Maybe` instead of `Cyclic`.
+    Optional,
+    /// An optional conjunct that went round a cycle once.
+    Maybe,
+    /// A structural cycle.
+    Cyclic,
+}
+
+/// A node of a reference chain (Go's `RefNode`) in [`crate::engine::Engine::refs`]; 0 ends
+/// the chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub(crate) struct RefId(pub u32);
+
+/// Go's `RefNode`: reference `x` resolved to `arc` while evaluating `node`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RefNode {
+    pub x: ExprId,
+    pub arc: VertexId,
+    pub node: VertexId,
+    pub next: RefId,
+    pub depth: u32,
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
@@ -190,9 +233,6 @@ pub(crate) enum KindExpr {
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
-    /// Vertices whose conjuncts were unified into this one through references (for
-    /// structural cycle detection).
-    pub followed: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
     /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
@@ -222,6 +262,9 @@ pub(crate) struct Extra {
     /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
     /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
     pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
+    /// An operand reference not reached through a cycle read the vertex while it was not yet
+    /// evaluated (Go's `processRef` setting `hasNonCycle`): a lookup counts as new structure.
+    pub looked_up: bool,
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,

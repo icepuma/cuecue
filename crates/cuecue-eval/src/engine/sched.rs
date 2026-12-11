@@ -16,6 +16,8 @@ pub(crate) enum Task {
     /// `handleResolver`: a resolved reference, unified in when run.
     Ref {
         w: VertexId,
+        /// The reference.
+        x: ExprId,
         close: CloseCtx,
         pos: Pos,
         chain: Vec<VertexId>,
@@ -75,12 +77,13 @@ impl Engine {
         match t {
             Task::Ref {
                 w,
+                x,
                 close,
                 pos,
                 chain,
             } => {
                 let outer = std::mem::replace(&mut self.copying, chain);
-                self.add_vertex(ctx, w, close, pos);
+                self.add_resolved(ctx, w, x, close, pos);
                 self.copying = outer;
             }
             Task::Expr {

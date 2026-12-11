@@ -528,6 +528,7 @@ cue/cycle/issue4430
 cue/cycle/issue4475
 cue/cycle/issue4495
 cue/cycle/issue494
+cue/cycle/issue502
 cue/cycle/issue990
 cue/cycle/patterns
 cue/cycle/pushdown_reclaim_inflight

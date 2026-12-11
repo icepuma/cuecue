@@ -163,7 +163,10 @@ impl Engine {
                 Decl::Field {
                     label, arc, value, ..
                 } => {
-                    let cc = self.child_ctx(close, label, v.0);
+                    let mut cc = self.child_ctx(close, label, v.0);
+                    if arc == ArcType::Optional {
+                        cc.set_optional();
+                    }
                     self.insert_field(
                         v,
                         label,
@@ -178,12 +181,14 @@ impl Engine {
                 }
                 Decl::Dynamic { .. } => self.add_dynamic(ctx, sid, idx, env2, close),
                 Decl::Pattern { filter, value } => {
+                    let mut pc = close;
+                    pc.set_optional();
                     let ex = self.store.vm(v).extra();
                     ex.patterns.push(Pattern {
                         filter,
                         value,
                         env: env2,
-                        close,
+                        close: pc,
                     });
                     let i = u32::try_from(ex.patterns.len() - 1).unwrap_or(u32::MAX);
                     if !close.group.is_none() {

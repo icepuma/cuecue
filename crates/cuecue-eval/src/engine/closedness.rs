@@ -217,8 +217,8 @@ impl Engine {
             group,
             open: ctx.open,
             via: ctx.via,
-            cyclic: ctx.cyclic,
-            optional: ctx.optional,
+            cycle: ctx.cycle,
+            refs: ctx.refs,
             // Go's `subField`.
             def: DefId {
                 from_embed: false,
@@ -277,8 +277,9 @@ impl Engine {
             group,
             open: inner.open,
             via: outer.via.or(inner.via),
-            cyclic: outer.cyclic,
-            optional: outer.optional,
+            // Go's `scheduleVertexConjuncts`: the conjuncts take the reference's cycle info.
+            cycle: outer.cycle,
+            refs: outer.refs,
             // Go: a conjunct reached through a resolver takes its `defID`.
             def: if outer.def.id != 0 {
                 outer.def
