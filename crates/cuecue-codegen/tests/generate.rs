@@ -123,11 +123,6 @@ fn strip_nulls(v: serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// Definitions whose round trip waits on evaluator fixes: `*[] | [...T]` collapses to `[]`
-/// (`User.tags`) and a recursive `null | #T` collapses to `null` (`Tree.next`). They must keep
-/// failing until then, so a fix shows up here and the entry can go.
-const KNOWN_EVAL_GAPS: &[&str] = &["#User", "#Page_User", "#Tree_int32"];
-
 /// Values that the derived types accept read into the generated types and serialize the same.
 #[test]
 fn roundtrip_values() {
@@ -168,12 +163,8 @@ fn roundtrip_values() {
             "#widget" => rt::<d::Widget, g::Widget>(&v),
             d => Err(format!("no generated type for {d}")),
         };
-        match (r, KNOWN_EVAL_GAPS.contains(&def)) {
-            (Err(e), false) => failures.push(e),
-            (Ok(()), true) => failures.push(format!(
-                "{def} round-trips now: drop it from KNOWN_EVAL_GAPS"
-            )),
-            _ => {}
+        if let Err(e) = r {
+            failures.push(e);
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
