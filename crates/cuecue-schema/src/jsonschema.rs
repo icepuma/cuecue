@@ -297,7 +297,8 @@ pub fn extract(
 /// Like [`extract`], plus a map from the generated CUE back to the schema: pairs of an
 /// offset in the CUE text (where a constraint starts) and the offset in `src` of the keyword
 /// value it was decoded from, ordered by CUE offset. An error at a CUE offset belongs to
-/// the last pair at or before it.
+/// the last pair at or before it; a source offset of `u32::MAX` means no position (text
+/// Go's decoder gives none, such as the `string` of `type: string`).
 pub fn extract_with_map(
     data: &Data<'_>,
     name: &str,

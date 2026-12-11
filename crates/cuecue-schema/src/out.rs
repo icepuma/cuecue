@@ -11,6 +11,9 @@ use cuecue_syntax::lexer::TokenKind as T;
 
 use crate::lit;
 
+/// The input offset of output text that has no position (Go's `token.NoPos`).
+pub(crate) const NOPOS: u32 = u32::MAX;
+
 /// Called for each identifier with the label scopes around it.
 type RefVisitor<'a> = dyn FnMut(&Out, NodeId, &[HashSet<String>]) + 'a;
 
@@ -537,7 +540,8 @@ impl Out {
 
     /// Like [`Out::print`], plus where the marked nodes are: pairs of an offset in the output
     /// (the node's first token) and the offset in the input it was decoded from, ordered by
-    /// output offset. Empty if the tokens of the output cannot be matched with the tree.
+    /// output offset; other text maps to [`NOPOS`]. Empty if the tokens of the output cannot
+    /// be matched with the tree.
     pub(crate) fn print_with_map(&mut self, root: NodeId) -> (String, Vec<(u32, u32)>) {
         let text = self.print(root);
         // The printer keeps the tree's leaves (identifiers, literals, attributes) in order,
@@ -586,8 +590,15 @@ impl Out {
                     .or_insert(input);
             }
         }
+        // Every other token has no position, as its node has none in Go: it must not take
+        // the position of the marked text before it.
+        for t in &tokens {
+            at.entry(t.span.start).or_insert(NOPOS);
+        }
         let mut map: Vec<(u32, u32)> = at.into_iter().collect();
         map.sort_unstable();
+        // Consecutive tokens without a position are one stretch.
+        map.dedup_by(|b, a| a.1 == NOPOS && b.1 == NOPOS);
         (text, map)
     }
 
