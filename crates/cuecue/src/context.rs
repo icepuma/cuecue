@@ -222,6 +222,10 @@ impl Context {
                     groups.len() - 1
                 };
                 let g = &mut groups[i].1;
+                if g.text.is_empty() {
+                    // The list `cue` builds has no position.
+                    g.map.push((0, crate::data::NOPOS));
+                }
                 g.text.push_str(if g.text.is_empty() { "[" } else { ", " });
                 g.append(&t);
             }
@@ -893,25 +897,15 @@ impl Context {
         Ok(tag)
     }
 
-    /// `v` in protocol buffers text format (Go's `textproto.Encoder`): its regular concrete
-    /// fields, with `@protobuf` names, enum names and map entries.
+    /// `v` in protocol buffers text format (Go's `textproto.Encoder`), placed at `labels`
+    /// (`cue`'s `-l`): its regular concrete fields, with `@protobuf` names, enum names and
+    /// map entries.
     ///
     /// # Errors
     ///
     /// A value with no textproto form, such as `null`.
-    pub fn textproto(&mut self, v: Value) -> Result<String, Error> {
-        crate::textproto::encode(self, v).map_err(|msgs| Error {
-            diagnostics: msgs
-                .into_iter()
-                .map(|msg| Diagnostic {
-                    path: String::new(),
-                    msg,
-                    positions: Vec::new(),
-                    primary: false,
-                    incomplete: false,
-                })
-                .collect(),
-        })
+    pub fn textproto(&mut self, v: Value, labels: &[String]) -> Result<String, Error> {
+        crate::textproto::encode(self, v, labels).map_err(|diagnostics| Error { diagnostics })
     }
 
     /// Exports a value as compact JSON (`cue export --out json`).

@@ -564,6 +564,14 @@ fn disjuncts_failing_alike_report_one_error() {
     );
 }
 
+/// A comprehension that yields nothing in one iteration does not make the literal a struct
+/// when another iteration yields a scalar (Go's validateValue marks it at the end).
+#[test]
+fn empty_comprehension_yields_leave_the_kind_open() {
+    ok("e: {for k in [1, 2] {if k == 2 {k}}}", r#"{"e":2}"#);
+    ok("a: {if false {1}}", r#"{"a":{}}"#);
+}
+
 #[test]
 fn repeat_counts_are_bounded_like_go() {
     fails(
@@ -623,7 +631,7 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
          tasks: [string]: ((#Task | #Group) & {_kind: \"task\"}) | [...#Node]\n\
          tasks: n0: cmd: \"x\"\n",
     );
-    for i in 1..7 {
+    for i in 1..25 {
         let p = i - 1;
         src += &[
             "tasks: n",
@@ -636,7 +644,7 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
     }
     let out = export(&src).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        out.contains(r#""n6":{"cmd":"x","deps":[{"cmd":"x","deps""#),
+        out.contains(r#""n24":{"cmd":"x","deps":[{"cmd":"x","deps""#),
         "{out}"
     );
 }

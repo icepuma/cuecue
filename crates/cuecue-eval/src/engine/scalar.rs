@@ -120,6 +120,7 @@ impl Engine {
             }
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
+            self.store.vm(v).extra().kind_conflict = true;
             return false;
         }
         self.store.vm(v).kind = new;
@@ -150,6 +151,7 @@ impl Engine {
             let mut ps = self.store.v(v).pos.clone();
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
+            self.store.vm(v).extra().kind_conflict = true;
             return;
         }
         self.store.vm(v).kind = new;
