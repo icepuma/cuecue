@@ -593,6 +593,7 @@ cue/export/031
 cue/export/032
 cue/export/issue2119
 cue/export/issue2244
+cue/export/issue854
 cue/fulleval/000_detect_conflicting_value
 cue/fulleval/001_conflicts_in_optional_fields_are_okay_
 cue/fulleval/002_resolve_all_disjunctions

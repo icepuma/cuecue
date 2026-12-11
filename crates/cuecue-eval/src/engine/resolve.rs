@@ -1,7 +1,7 @@
 //! Resolving references, selectors and index expressions to vertices.
 
 use crate::engine::Engine;
-use crate::error::{Bottom, EvalResult};
+use crate::error::{Bottom, ErrCode, EvalResult};
 use crate::ir::{ArcType, ExprId, Ir, Pos};
 use crate::kind::DefaultMode;
 use crate::label::Label;
@@ -141,8 +141,10 @@ impl Engine {
             }
         }
         let px = self.store.v(p);
+        // Selecting into an erroneous value fails with its error; a value still incomplete
+        // because of a reference cycle may yet resolve.
         if let Some(e) = &px.err
-            && !e.is_incomplete()
+            && (!e.is_incomplete() || (e.code != ErrCode::Cycle && px.status != Status::Expanding))
         {
             return Err(e.clone());
         }

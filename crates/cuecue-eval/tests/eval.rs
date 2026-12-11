@@ -213,6 +213,11 @@ fn len_of_list_being_evaluated() {
 }
 
 #[test]
+fn selecting_into_error_fails() {
+    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "n: undefined field: c");
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");
