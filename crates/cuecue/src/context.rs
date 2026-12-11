@@ -1117,10 +1117,10 @@ impl Context {
                 }
                 let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
-                // Go's token.Pos.Compare: by file name, then offset.
+                // Go's token.Pos.Compare: by file name, then offset in the source.
                 Some((
                     f.key.clone(),
-                    p.offset,
+                    off,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
             })
