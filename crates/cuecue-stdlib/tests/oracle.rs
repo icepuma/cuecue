@@ -7,11 +7,14 @@ use serde_json::{Value, json};
 
 #[path = "oracle/common.rs"]
 mod common;
+#[path = "oracle/crypto.rs"]
+mod crypto;
 #[path = "oracle/encoding.rs"]
 mod encoding;
 
 fn call(name: &str, a: &[Value]) -> Result<Value, StdError> {
     None.or_else(|| encoding::call(name, a))
+        .or_else(|| crypto::call(name, a))
         .unwrap_or_else(|| panic!("no dispatch for {name}"))
 }
 
@@ -77,6 +80,10 @@ fn encoding() {
     check("encoding");
 }
 
+#[test]
+fn crypto() {
+    check("crypto");
+}
 
 
 
