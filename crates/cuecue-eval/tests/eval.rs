@@ -623,7 +623,7 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
          tasks: [string]: ((#Task | #Group) & {_kind: \"task\"}) | [...#Node]\n\
          tasks: n0: cmd: \"x\"\n",
     );
-    for i in 1..7 {
+    for i in 1..25 {
         let p = i - 1;
         src += &[
             "tasks: n",
@@ -636,7 +636,7 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
     }
     let out = export(&src).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        out.contains(r#""n6":{"cmd":"x","deps":[{"cmd":"x","deps""#),
+        out.contains(r#""n24":{"cmd":"x","deps":[{"cmd":"x","deps""#),
         "{out}"
     );
 }
