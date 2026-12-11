@@ -816,6 +816,7 @@ cue/cycle/inline_non_recursive
 cue/cycle/issue1446
 cue/cycle/issue1446 msg
 cue/cycle/issue1960
+cue/cycle/issue1960 msg
 cue/cycle/issue241
 cue/cycle/issue242
 cue/cycle/issue242 yaml
