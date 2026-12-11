@@ -550,6 +550,14 @@ impl Runtime {
         self.eng.store.v(w).pos.clone()
     }
 
+    /// Where the bounds and validators constraining `v` were written, in order.
+    pub fn constraint_positions(&mut self, v: VertexId) -> Vec<Pos> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let x = self.eng.store.v(w);
+        x.constraints().iter().map(|&(_, p)| p).collect()
+    }
+
     /// Go's `Value.Path().String()`: the labels from the package root to `v` (`a.#B[0]."c-d"`).
     pub fn path_of(&self, v: VertexId) -> String {
         let mut out = String::new();
@@ -649,6 +657,16 @@ impl Runtime {
         self.eng.registry.package_source(idx as usize)
     }
 
+    /// The name and text of a source a builtin decoded values from (see
+    /// [`Call::source_file`](crate::builtin::Call::source_file)), for positions in it.
+    pub fn decoded_source(&self, file: u32) -> Option<(&str, &str)> {
+        let i = file.checked_sub(crate::engine::DECODED_FILES)?;
+        self.eng
+            .decoded
+            .get(i as usize)
+            .map(|(n, s)| (n.as_str(), &**s))
+    }
+
     /// The parent of field `v` (Go's `Vertex.Parent`).
     pub fn parent(&self, v: VertexId) -> Option<VertexId> {
         self.eng.store.v(v).parent
@@ -728,38 +746,19 @@ impl Runtime {
         x.scalar.is_some() && !matches!(x.scalar, Some(crate::value::Value::Vertex(_)))
     }
 
-    /// The error `v` evaluated to, if any.
+    /// The error `v` evaluated to, if any (Go's `BaseValue` bottom of the finalized value):
+    /// its own error, or the first fatal error of a field (`AddChildError`).
     pub fn bottom(&mut self, v: VertexId) -> Option<std::sync::Arc<crate::Bottom>> {
-        self.eng.expand(v);
-        let w = self.eng.store.deref(v);
-        self.eng.store.v(w).err.clone()
+        self.child_error(v).map(|(_, b)| b)
     }
 
-    /// Go's `Value.Err` of an evaluated value: its own error, else the first error that is
-    /// not incomplete of a field or element, recursively (Go's `AddChildError`, which makes
-    /// it the struct's error), with the vertex it came from.
+    /// Go's `Value.Err`: [`Runtime::bottom`] with the vertex the error arose in.
     pub fn child_error(
         &mut self,
         v: VertexId,
     ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
-        if let Some(b) = self.bottom(v) {
-            return Some((v, b));
-        }
-        for a in self.value_arcs(v) {
-            // `faultsParent`: fields and required fields, not optional ones.
-            if !matches!(
-                self.eng.store.v(a).arc_type,
-                crate::ir::ArcType::Member | crate::ir::ArcType::Required
-            ) {
-                continue;
-            }
-            if let Some((x, b)) = self.child_error(a)
-                && !b.is_incomplete()
-            {
-                return Some((x, b));
-            }
-        }
-        None
+        self.eng.finalize(v);
+        self.eng.fault(v)
     }
 
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).

@@ -10,11 +10,12 @@ use crate::value::Value;
 pub(super) fn package() -> Package {
     let int2 = [Kind::INT, Kind::INT];
     Package::new("")
-        .raw_func(
+        .func_with(
             "len",
             &[Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING],
             Kind::INT,
-            len,
+            super::Mode::Value,
+            super::Imp::Static(len),
         )
         .raw_func("close", &[Kind::TOP], Kind::TOP, close)
         .raw_func("__closeAll", &[Kind::TOP], Kind::TOP, close_all)
@@ -26,6 +27,7 @@ pub(super) fn package() -> Package {
         .func("quo", &int2, Kind::INT, quo)
         .func("rem", &int2, Kind::INT, rem)
         .raw_func("error", &[Kind::STRING], Kind::BOTTOM, error)
+        .added("v0.14.0")
         .raw_validator("matchN", &[Kind::TOP, Kind::TOP, Kind::LIST], match_n)
         .raw_validator(
             "matchIf",
@@ -107,14 +109,16 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
         return Ok(v);
     }
     let k = c.kind_of(&v);
+    // Go's lenBuiltin: a list or struct counts its elements or fields, a string or bytes
+    // value its bytes; anything else, such as `string`, is incomplete.
     let n = if k == Kind::LIST {
         c.as_list(&v)?.len()
     } else if k == Kind::STRUCT {
         c.as_fields(&v)?.len()
-    } else if k == Kind::STRING {
-        c.as_string(&v)?.len()
-    } else if k == Kind::BYTES {
-        c.as_bytes(&v)?.len()
+    } else if let crate::value::Value::Str(s) = &v.0 {
+        s.len()
+    } else if let crate::value::Value::Bytes(b) = &v.0 {
+        b.len()
     } else if k.overlaps(Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING) {
         let s = c.eng.fmt_value(&v.0);
         return Err(CallError::incomplete(format!(
@@ -235,7 +239,8 @@ fn int_op(
     let b = c.num(1)?;
     f(&a, &b)
         .map(Val::num)
-        .map_err(|e| CallError::raw(e.to_string()))
+        // Go's intDivOp returns a Bottom, which finishCall wraps as "error in call to".
+        .map_err(|e| CallError::new(e.to_string()))
 }
 
 fn div(c: &mut Call<'_>) -> Result<Val, CallError> {

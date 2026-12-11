@@ -13,7 +13,7 @@ use cuecue_syntax::SourceMap;
 use crate::error::{Diagnostic, Error};
 
 /// A value in a [`Context`] (a cheap handle).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Value(pub(crate) VertexId);
 
 impl Value {
@@ -28,6 +28,8 @@ struct SrcFile {
     /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
     /// loaded file, else `display`.
     key: String,
+    /// A file the loader read, whose `key` is a path.
+    loaded: bool,
     map: SourceMap,
     /// For generated text: `(text offset, source offset)` pairs mapping it back to `map`'s
     /// source.
@@ -53,6 +55,10 @@ pub struct DataOptions {
     /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
     /// defaults it to the instance's CUE value.
     pub instance: Option<Value>,
+    /// The data files follow the CUE files, whatever their names: `cue cmd` adds them to
+    /// the package after its files (Go's `mergeToolData`), where other commands unify the
+    /// files sorted by name.
+    pub after_files: bool,
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -237,6 +243,7 @@ impl Context {
             self.data(inst, opts)?
         };
         let at = match inst.files.first() {
+            _ if opts.after_files => 0,
             Some(f) if vs.len() == inst.data.len() => {
                 let k = key(&f.path);
                 inst.data.iter().filter(|d| key(&d.path) < k).count()
@@ -436,7 +443,7 @@ impl Context {
         if kind == cuecue_load::FileKind::Text {
             let mut t = crate::data::Text::default();
             t.map.push((0, 0));
-            crate::data::quote(&mut t.text, src, '"');
+            crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
         }
         if kind != cuecue_load::FileKind::Textproto {
@@ -636,6 +643,7 @@ impl Context {
     fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         let fi = self.add_file(self.display(path), src, Vec::new());
         path.clone_into(&mut self.files[fi].key);
+        self.files[fi].loaded = true;
         fi
     }
 
@@ -643,6 +651,7 @@ impl Context {
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
         self.files.push(SrcFile {
             key: display.clone(),
+            loaded: false,
             display,
             map: SourceMap::new(src),
             remap,
@@ -674,6 +683,7 @@ impl Context {
         self.files.push(SrcFile {
             display: f.display.clone(),
             key: f.key.clone(),
+            loaded: f.loaded,
             map: f.map.clone(),
             remap: t.map.clone(),
         });
@@ -1093,17 +1103,25 @@ impl Context {
     /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
     /// name and offset.
     pub(crate) fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
-        let mut v: Vec<(String, u32, String)> = ps
+        // Go's token.Pos.Compare: absolute file names first (the configuration's files are
+        // keyed so), then by file name and offset.
+        let mut v: Vec<(bool, String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
                 let Some(f) = self.files.get(p.file as usize) else {
-                    // Go names the file of a builtin package by its import path.
-                    let (path, src) = self.rt.builtin_source(p.file)?;
+                    // Go names the file of a builtin package by its import path, and that of
+                    // data a builtin decoded as the builtin does ("json", or none).
+                    let (path, src) = self
+                        .rt
+                        .builtin_source(p.file)
+                        .or_else(|| self.rt.decoded_source(p.file))?;
                     let lc = SourceMap::new(src).line_col(p.offset);
+                    let sep = if path.is_empty() { "" } else { ":" };
                     return Some((
+                        true,
                         path.to_owned(),
                         p.offset,
-                        format!("{path}:{}:{}", lc.line, lc.col),
+                        format!("{path}{sep}{}:{}", lc.line, lc.col),
                     ));
                 };
                 let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
@@ -1119,9 +1137,13 @@ impl Context {
                 }
                 let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
-                // Go's token.Pos.Compare: by file name, then offset in the source.
                 Some((
-                    f.key.clone(),
+                    false,
+                    if f.loaded {
+                        abs_key(&f.key)
+                    } else {
+                        f.key.clone()
+                    },
                     off,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
@@ -1130,7 +1152,7 @@ impl Context {
         let from = usize::from(primary && !v.is_empty());
         v[from..].sort();
         let mut out: Vec<String> = Vec::with_capacity(v.len());
-        for (_, _, s) in v {
+        for (_, _, _, s) in v {
             if !out.contains(&s) {
                 out.push(s);
             }
@@ -1230,6 +1252,7 @@ impl Context {
             self.files.push(SrcFile {
                 display: self.display(&f.path),
                 key: f.path.clone(),
+                loaded: true,
                 map: SourceMap::new(src),
                 remap,
             });
@@ -1299,8 +1322,9 @@ impl Context {
         use cuecue_load::{Content, FileKind, Injected};
         let (labels, file) = match &inj.value {
             Injected::Data { labels, file } => (labels, file),
+            // A `-t` value: Go's injected literals have no position.
             Injected::Cue(s) => {
-                let fi = self.add_loaded_file(&f.path, s);
+                let fi = self.add_file(self.display(&f.path), s, vec![(0, crate::data::NOPOS)]);
                 return Ok((fi, s.clone()));
             }
             _ => return Err(Error::msg("unsupported injected value")),
@@ -1334,12 +1358,17 @@ impl Context {
                 }
                 t.text.push('\'');
             }
-            // CUE source from the host's embed decoder.
-            (_, FileKind::Cue) => t.text.push_str(src),
+            // CUE source from the host's embed decoder: a file, built as a struct of its
+            // declarations (Go's `BuildFile`, `internal.ToExpr`).
+            (_, FileKind::Cue) => {
+                t.text.push('{');
+                t.text.push_str(src);
+                t.text.push_str("\n}");
+            }
             (_, FileKind::Text) => {
                 t.map
                     .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
-                crate::data::quote(&mut t.text, src, '"');
+                crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             }
             _ => {
                 let data = file
@@ -1465,6 +1494,17 @@ fn exported_cue(out: &mut String, e: &Exported) {
             }
             out.push('}');
         }
+    }
+}
+
+/// The name Go gives a file when sorting positions: the absolute path of a loaded file
+/// (the loader's paths are relative to the filesystem root, `var/x.cue`); standard input
+/// stays `-`.
+fn abs_key(path: &str) -> String {
+    if path.starts_with('/') || path == "-" {
+        path.to_owned()
+    } else {
+        format!("/{path}")
     }
 }
 

@@ -90,8 +90,27 @@ struct Frame {
     names: FxMap<Box<str>, Binding>,
     /// Lets declared in this frame and whether they were used: (name, pos, used).
     lets: Vec<(Box<str>, Pos, LetId)>,
+    /// Field aliases (`a~X`, `X=a`) declared in this frame: (name, pos, used). Go's
+    /// `insertAlias` entries, reported when unused as lets are.
+    aliases: Vec<(Box<str>, Pos, bool)>,
+    /// Aliases bound in this frame that another frame declares: (frame, index in its
+    /// `aliases`). The value of a dynamic field binds its field's aliases anew.
+    alias_ref: FxMap<Box<str>, (usize, usize)>,
+    /// References to the lets of this frame, in compile order.
+    let_refs: Vec<LetRefSite>,
     /// Imports of a file frame: (name, description for messages, position).
     imports: Vec<(Box<str>, String, Pos)>,
+}
+
+/// A reference to a let, for Go's cycle check of lets compiled on lookup.
+#[derive(Debug)]
+struct LetRefSite {
+    target: LetId,
+    /// The let of the same frame whose expression holds the reference.
+    owner: Option<LetId>,
+    pos: Pos,
+    /// The compile path at the reference (Go's `c.path()`).
+    path: String,
 }
 
 /// Compiles the files of one package.
@@ -118,6 +137,8 @@ pub(crate) struct Compiler<'a> {
     /// The field path being compiled, for messages.
     path: Vec<String>,
     used_lets: FxSet<LetId>,
+    /// The lets whose expressions are being compiled, with the index of their frame.
+    let_stack: Vec<(usize, LetId)>,
     used_imports: FxSet<Box<str>>,
     /// Dynamic label expressions being compiled: (frame index, label start). Like Go's label
     /// pass, a label expression may only use dynamic aliases of earlier fields.
@@ -158,6 +179,7 @@ impl<'a> Compiler<'a> {
             file_scope: FxSet::default(),
             path: Vec::new(),
             used_lets: FxSet::default(),
+            let_stack: Vec::new(),
             used_imports: FxSet::default(),
             keys: Vec::new(),
             dyn_keys: FxMap::default(),
@@ -430,8 +452,46 @@ impl<'a> Compiler<'a> {
         });
     }
 
+    /// Go compiles a let on its first lookup, marked while it compiles; a lookup that meets
+    /// a marked let is "cyclic references in let clause or alias" (`lookupAlias`). cuecue
+    /// compiles each let once, so this replays those lookups over the references of a
+    /// frame: in compile order, and those within a let when the let is looked up.
+    fn let_cycles(&mut self, refs: &[LetRefSite]) {
+        fn lookup(
+            refs: &[LetRefSite],
+            r: &LetRefSite,
+            state: &mut FxMap<LetId, bool>,
+            errs: &mut Vec<CompileError>,
+        ) {
+            match state.get(&r.target) {
+                Some(true) => {}
+                Some(false) => errs.push(CompileError {
+                    path: r.path.clone(),
+                    prev: None,
+                    msg: "cyclic references in let clause or alias".into(),
+                    pos: r.pos,
+                }),
+                None => {
+                    state.insert(r.target, false);
+                    for r2 in refs.iter().filter(|x| x.owner == Some(r.target)) {
+                        lookup(refs, r2, state, errs);
+                    }
+                    state.insert(r.target, true);
+                }
+            }
+        }
+        // done: true; being compiled: false.
+        let mut state = FxMap::default();
+        let mut errs = Vec::new();
+        for r in refs {
+            lookup(refs, r, &mut state, &mut errs);
+        }
+        self.errors.extend(errs);
+    }
+
     fn pop_frame(&mut self) {
         if let Some(f) = self.frames.pop() {
+            self.let_cycles(&f.let_refs);
             for (name, what, pos) in f.imports {
                 if !self.used_imports.contains(&name) {
                     self.errors.push(CompileError {
@@ -442,16 +502,27 @@ impl<'a> Compiler<'a> {
                     });
                 }
             }
-            for (name, pos, id) in f.lets {
-                if !self.used_lets.contains(&id) {
-                    // Go reports it at the struct whose scope is closed (`c.path()`).
-                    self.errors.push(CompileError {
-                        path: self.path.join("."),
-                        prev: None,
-                        msg: format!("unreferenced alias or let clause {name}"),
-                        pos,
-                    });
-                }
+            // Go's popScope: the unused aliases and lets, in source order.
+            let mut unused: Vec<(Pos, Box<str>)> = f
+                .lets
+                .into_iter()
+                .filter(|(_, _, id)| !self.used_lets.contains(id))
+                .map(|(name, pos, _)| (pos, name))
+                .chain(
+                    (f.aliases.into_iter())
+                        .filter(|a| !a.2)
+                        .map(|(name, pos, _)| (pos, name)),
+                )
+                .collect();
+            unused.sort_by(|a, b| (a.0.file, a.0.offset, &a.1).cmp(&(b.0.file, b.0.offset, &b.1)));
+            for (pos, name) in unused {
+                // Go reports it at the struct whose scope is closed (`c.path()`).
+                self.errors.push(CompileError {
+                    path: self.path.join("."),
+                    prev: None,
+                    msg: format!("unreferenced alias or let clause {name}"),
+                    pos,
+                });
             }
         }
     }
@@ -478,10 +549,32 @@ impl<'a> Compiler<'a> {
             }
             up += f.up;
         }
+        // Go's lookupAlias marks the alias used.
+        if found.is_some() {
+            let f = &self.frames[frame];
+            let slot = match f.aliases.iter().position(|a| &*a.0 == name) {
+                Some(j) => Some((frame, j)),
+                None => f.alias_ref.get(name).copied(),
+            };
+            if let Some((fi, j)) = slot {
+                self.frames[fi].aliases[j].2 = true;
+            }
+        }
         let ir = match found {
             Some(Binding::Field(label) | Binding::Var(label)) => Ir::FieldRef { up, label },
             Some(Binding::Let(id)) => {
                 self.used_lets.insert(id);
+                // The let of this frame whose expression holds the reference, if any.
+                let owner = (self.let_stack.iter().rev())
+                    .find(|(fi, _)| *fi == frame)
+                    .map(|&(_, l)| l);
+                let path = self.path.join(".");
+                self.frames[frame].let_refs.push(LetRefSite {
+                    target: id,
+                    owner,
+                    pos,
+                    path,
+                });
                 Ir::LetRef { up, id }
             }
             Some(Binding::LabelAlias) => Ir::LabelRef { up },

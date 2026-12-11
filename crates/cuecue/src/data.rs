@@ -208,3 +208,9 @@ pub(crate) fn is_ident(s: &str) -> bool {
         .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$' || c == '#')
         && cs.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
+
+/// Text read like `cue`'s decoders, through `unicode.BOMOverride`: a leading UTF-8 byte
+/// order mark is dropped.
+pub(crate) fn strip_bom(src: &str) -> &str {
+    src.strip_prefix('\u{feff}').unwrap_or(src)
+}

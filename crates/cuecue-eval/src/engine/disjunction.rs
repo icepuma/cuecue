@@ -479,7 +479,10 @@ impl Engine {
         }
         let ca = self.is_concrete_deep(a);
         let cb = self.is_concrete_deep(b);
-        if ca && cb {
+        // Go's `Equal` with `CheckStructural` compares the fields of nested structs too, so
+        // concrete structs are compared field by field below, not as data.
+        let structs = matches!((a, b), (Value::Vertex(_), Value::Vertex(_)));
+        if ca && cb && !structs {
             return self.values_equal(a, b);
         }
         if ca != cb {

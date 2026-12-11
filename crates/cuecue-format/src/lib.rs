@@ -41,6 +41,7 @@ mod simplify;
 mod style;
 pub mod tree;
 
+pub use simplify::doc_comments;
 pub use tree::{Comment, Constraint, FieldData, Node, NodeId, Pos, RelPos, Str, Tree};
 
 use cuecue_syntax::{Ast, ExprId, ExprKind, ParseOptions};

@@ -9,7 +9,7 @@ use cuecue::flow::{self, Runner, TaskError};
 use cuecue::{Context, Kind, Value};
 
 use crate::input::{self, Env, LoadOpts};
-use crate::{EvalArgs, Fail, Result};
+use crate::{Fail, Result};
 
 const COMMAND_SECTION: &str = "command";
 
@@ -53,10 +53,12 @@ fn build_tools(env: &Env, a: &CmdArgs, args: &[String]) -> Result<Option<(Contex
     let opts = LoadOpts {
         build: cuecue::ArgOptions::default(),
         tags: &a.inject,
-        tag_vars: EvalArgs::on(a.inject_vars),
+        // `-T` defaults to true for `cue cmd` (Go's `addInjectionFlags`).
+        tag_vars: a.inject_vars.unwrap_or(true),
         proto: (&[], None),
         language_version: a.language_version.as_deref(),
         tools: true,
+        ..LoadOpts::default()
     };
     let (mut insts, mut ctx) = input::instances(env, args, &opts)?;
     let Some(first) = insts.first() else {
@@ -76,7 +78,9 @@ fn build_tools(env: &Env, a: &CmdArgs, args: &[String]) -> Result<Option<(Contex
         }
     }
     // Go's `buildToolInstances`: the instances without their tool files must be valid.
-    let built = ctx.build_instances(insts, &cuecue::ArgOptions::default())?;
+    let mut placing = cuecue::ArgOptions::default();
+    placing.data.after_files = true;
+    let built = ctx.build_instances(insts, &placing)?;
     let values: Vec<Value> = built.values.iter().map(|s| s.value).collect();
     for &v in &values {
         ctx.validate(v, false)?;

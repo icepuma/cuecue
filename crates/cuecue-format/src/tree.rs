@@ -601,7 +601,8 @@ impl<'a> Tree<'a> {
         }
     }
 
-    pub(crate) fn cg_doc(&self, cg: NodeId) -> bool {
+    /// Whether comment group `cg` is a doc comment (Go's `CommentGroup.Doc`).
+    pub fn cg_doc(&self, cg: NodeId) -> bool {
         matches!(self.node(cg), Node::CommentGroup { doc: true, .. })
     }
 
@@ -833,6 +834,13 @@ impl<'a> Tree<'a> {
             Node::If { cond, .. } => out.push(*cond),
             Node::Fallback { body, .. } => out.push(*body),
             _ => {}
+        }
+    }
+
+    /// Removes `child` from the declarations of file or struct `id`.
+    pub fn remove_child(&mut self, id: NodeId, child: NodeId) {
+        if let Node::File { decls: elts } | Node::Struct { elts, .. } = self.node_mut(id) {
+            elts.retain(|&e| e != child);
         }
     }
 

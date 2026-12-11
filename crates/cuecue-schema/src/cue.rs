@@ -385,6 +385,14 @@ impl SchemaValue for CueValue<'_> {
         v
     }
 
+    fn unify(&self, other: &Self) -> Option<Self> {
+        let (a, b) = (self.value()?, other.value()?);
+        let u = self.ctx.borrow_mut().unify_at(a, b);
+        let mut v = self.with(N::Value(u));
+        v.evaluated = false;
+        Some(v)
+    }
+
     fn package(&self) -> String {
         self.pkg.as_deref().unwrap_or("").to_owned()
     }

@@ -302,6 +302,8 @@ pub(crate) enum Clause {
         key: Option<Label>,
         value: Label,
         src: ExprId,
+        /// Where the clause is written.
+        pos: Pos,
     },
     If(ExprId),
     Let {

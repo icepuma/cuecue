@@ -17,9 +17,12 @@
 
 pub mod astinternal;
 pub mod astutil;
+pub mod diff;
 mod error;
 pub mod fix;
+pub mod gotypes;
 mod source;
+pub mod trim;
 
 pub use error::Error;
 pub use source::SourceFile;

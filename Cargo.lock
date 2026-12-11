@@ -379,9 +379,11 @@ dependencies = [
 name = "cuecue-tools"
 version = "0.1.0"
 dependencies = [
+ "cuecue",
  "cuecue-encoding",
  "cuecue-eval",
  "cuecue-format",
+ "cuecue-load",
  "cuecue-pkg",
  "cuecue-syntax",
 ]

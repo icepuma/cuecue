@@ -90,6 +90,9 @@ pub(crate) struct StructRec {
     pub comp: u32,
     /// How many more times it was unified in.
     pub repeats: u32,
+    /// Added through a definition (Go's `StructInfo.fromDef`).
+    // ponytail: any closedness group counts, close() included; Go marks definitions only.
+    pub from_def: bool,
 }
 
 /// What a conjunct holds.
@@ -210,9 +213,6 @@ pub(crate) struct Extra {
     pub attempt_only: bool,
     /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
     pub kind_conflict: bool,
-    /// Set on finalizing: the first error, not incomplete, of a regular or required field
-    /// (Go's `AddChildError`, which makes it the struct's `BaseValue`).
-    pub child_err: Option<std::sync::Arc<crate::error::Bottom>>,
     /// The bound or validator that is the [`Vertex::kind_expr`].
     pub kind_constraint: Option<Value>,
     /// Struct literals unified in, in order.
@@ -231,6 +231,14 @@ pub(crate) struct Extra {
     pub literal: Option<ExprId>,
     /// `...T` element constraints with the index they start at.
     pub list_rest_start: Vec<u32>,
+    /// Where the positions of the scalar start in `Vertex::pos`: those before are of the
+    /// types noted earlier, which are no part of the scalar (Go's `n.scalar`).
+    pub scalar_from: u32,
+    /// For the vertex of a `let`: its label in error paths (Go's let arc label).
+    pub let_label: Option<Label>,
+    /// Go's `AddChildError` (a `ChildError` `BaseValue`): the first fatal error of a field
+    /// that `faultsParent`, with the vertex it arose in. Set when the vertex is finalized.
+    pub child_err: Option<(VertexId, Arc<Bottom>)>,
 }
 
 /// Identifies a disjunction within a vertex's conjuncts, so disjunct vertices can pick one of
