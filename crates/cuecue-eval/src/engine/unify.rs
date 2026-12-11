@@ -1055,7 +1055,10 @@ impl Engine {
             self.add_err(v, e);
         }
         if let Some(s) = wx.scalar {
-            self.meet(v, s, Pos::NONE, close.def.id);
+            // Go's `insertValueConjunct` of the vertex's value: where that is written.
+            let from = wx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
+            let p = wx.pos.get(from).copied().unwrap_or(Pos::NONE);
+            self.meet(v, s, p, close.def.id);
         } else if wx.kind != crate::kind::Kind::TOP && !wx.is_struct && !wx.is_list {
             self.meet(v, Value::Basic(wx.kind), Pos::NONE, close.def.id);
         }

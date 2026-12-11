@@ -1613,6 +1613,7 @@ cue/resolve/046_predefined_ranges_error
 cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
 cue/resolve/048_builtins
+cue/resolve/048_builtins msg
 cue/scalars/embed
 cue/scalars/embed msg
 cue/scalars/embed_bound
