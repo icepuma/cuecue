@@ -57,6 +57,7 @@ fn build_tools(env: &Env, a: &CmdArgs, args: &[String]) -> Result<Option<(Contex
         proto: (&[], None),
         language_version: a.language_version.as_deref(),
         tools: true,
+        ..LoadOpts::default()
     };
     let (mut insts, mut ctx) = input::instances(env, args, &opts)?;
     let Some(first) = insts.first() else {
