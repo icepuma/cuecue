@@ -12,8 +12,9 @@ use crate::engine::func::match_params;
 use crate::engine::funcsig::{fail, func_param_name};
 use crate::error::Bottom;
 use crate::hash::{FxMap, FxSet};
-use crate::ir::{ArcType, Decl, ExprId, FuncLit, Ir};
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, FuncLit, Ir, ListElem};
 use crate::kind::Kind;
+use crate::label::Label;
 use crate::store::{ConjExpr, EnvId, Status, VertexId};
 use crate::value::{FuncType, FuncValue, Value};
 
@@ -229,10 +230,11 @@ impl Engine {
     }
 
     /// Go's `evalConstraint`: `x` in `env` as a complete value, or `None` when it is in
-    /// error. Go first skips a constraint referring to a value that may still be refined
-    /// (`pendingConstraint`); here such a value is still being evaluated, and evaluating
-    /// the constraint fails with a cycle, which leaves the check undone the same way.
+    /// error or refers to a value that may still be refined (`pendingConstraint`).
     pub(crate) fn eval_constraint(&mut self, env: EnvId, x: ExprId) -> Option<A> {
+        if self.pending_at(env, x, &mut FxSet::default()) {
+            return None;
+        }
         let v = self.inline_vertex(env, &[(x, env)]);
         self.finalize(v);
         let v = self.store.deref(v);
@@ -240,6 +242,144 @@ impl Engine {
             return None;
         }
         Some(self.unwrap_vertex(v))
+    }
+
+    /// Go's `pendingAt` (`pendingConstraint`): whether `x` in `env` refers to a value that
+    /// may still be refined, such as by a comprehension whose condition depends on the
+    /// function value being formed. The expressions of a struct or list literal, or of a
+    /// function body, are inspected in a scope of an empty vertex, so that only references
+    /// escaping it resolve; a comprehension in a literal counts as pending.
+    fn pending_at(&mut self, env: EnvId, x: ExprId, seen: &mut FxSet<VertexId>) -> bool {
+        match self.prog.ir(x).clone() {
+            Ir::LetRef { up, id } => {
+                // Go resolves the let to its vertex and inspects its conjunct: the let's
+                // expression in its scope.
+                let env = self.env_up(env, up);
+                self.pending_at(env, self.prog.let_expr(id), seen)
+            }
+            Ir::FieldRef { .. }
+            | Ir::ValueRef { .. }
+            | Ir::SelfRef
+            | Ir::Import(_)
+            | Ir::Selector { .. }
+            | Ir::Index { .. } => match self.resolve(x, env) {
+                Ok(Some(v)) => self.unsettled(v, seen),
+                _ => false,
+            },
+            Ir::Binary { x, y, .. } | Ir::Unify(x, y) => {
+                self.pending_at(env, x, seen) || self.pending_at(env, y, seen)
+            }
+            Ir::Unary { x, .. } | Ir::Bound { x, .. } | Ir::Open(x) => {
+                self.pending_at(env, x, seen)
+            }
+            Ir::Interpolation { exprs, .. } => exprs.iter().any(|&e| self.pending_at(env, e, seen)),
+            Ir::Slice { x, lo, hi } => [Some(x), lo, hi]
+                .into_iter()
+                .flatten()
+                .any(|e| self.pending_at(env, e, seen)),
+            Ir::Disjunction { elems, .. } => {
+                elems.iter().any(|&(e, _)| self.pending_at(env, e, seen))
+            }
+            Ir::Call { func, args, .. } => {
+                self.pending_at(env, func, seen)
+                    || args.iter().any(|&a| self.pending_at(env, a, seen))
+            }
+            Ir::Struct(id) => {
+                let inner = self.empty_scope(env);
+                for d in self.prog.strukt(id).decls.clone() {
+                    let es = match d {
+                        Decl::Field { value, .. } => vec![value],
+                        Decl::Dynamic { key, value, .. } => vec![key, value],
+                        Decl::Pattern { filter, value } => vec![filter, value],
+                        Decl::Embed(e) => vec![e],
+                        Decl::Ellipsis => Vec::new(),
+                        Decl::Comprehension(_) => return true,
+                    };
+                    if es.into_iter().any(|e| self.pending_at(inner, e, seen)) {
+                        return true;
+                    }
+                }
+                false
+            }
+            Ir::List { elems, rest } => {
+                let inner = self.empty_scope(env);
+                for el in elems {
+                    match el {
+                        ListElem::Comprehension(_) => return true,
+                        ListElem::Expr(e) => {
+                            if self.pending_at(inner, e, seen) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                rest.flatten()
+                    .is_some_and(|e| self.pending_at(inner, e, seen))
+            }
+            Ir::Func(f) => {
+                for p in &f.params {
+                    if [p.value, p.default]
+                        .into_iter()
+                        .flatten()
+                        .any(|e| self.pending_at(env, e, seen))
+                    {
+                        return true;
+                    }
+                }
+                if f.ret.is_some_and(|r| self.pending_at(env, r, seen)) {
+                    return true;
+                }
+                f.body.is_some_and(|b| {
+                    let inner = self.empty_scope(env);
+                    self.pending_at(inner, b, seen)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// A scope below `env` whose vertex is empty (Go's `&Environment{Up: env, Vertex:
+    /// &Vertex{}}`).
+    fn empty_scope(&mut self, env: EnvId) -> EnvId {
+        let v = self.store.new_vertex(crate::label::Label::index(0), None);
+        let vx = self.store.vm(v);
+        vx.arc_type = ArcType::Member;
+        vx.status = Status::Final;
+        self.new_env(Some(env), v)
+    }
+
+    /// Go's `unsettled`: whether the value of `v` may still be refined: it is not final, and
+    /// conjuncts may still be added to it (`conjunctsKnown`) or one of its conjuncts refers
+    /// to such a value.
+    fn unsettled(&mut self, v: VertexId, seen: &mut FxSet<VertexId>) -> bool {
+        let v = self.store.deref(v);
+        if self.store.v(v).status == Status::Final || !seen.insert(v) {
+            return false;
+        }
+        if !self.conjuncts_known(v) {
+            return true;
+        }
+        let cs: Vec<(ExprId, EnvId)> = (self.store.v(v).conjuncts.iter())
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) => Some((e, c.env)),
+                ConjExpr::Value(_) => None,
+            })
+            .collect();
+        cs.into_iter().any(|(e, env)| self.pending_at(env, e, seen))
+    }
+
+    /// Go's `conjunctsKnown`: no comprehension of an ancestor of `v` still being evaluated
+    /// may add conjuncts to it (Go's parent tasks, and its parent's `fieldConjunctsKnown`).
+    fn conjuncts_known(&self, v: VertexId) -> bool {
+        let mut w = self.store.v(v).parent;
+        while let Some(x) = w {
+            let vx = self.store.v(x);
+            if vx.status != Status::Final && vx.extra.as_ref().is_some_and(|e| e.comps_active > 0) {
+                return false;
+            }
+            w = vx.parent;
+        }
+        true
     }
 
     /// Go's `Unwrap` of a finalized vertex, as the comparison sees it.
@@ -541,91 +681,184 @@ impl Engine {
         false
     }
 
-    /// Go's `correlatedFields`: the fields of struct `s` that another part of it refers to.
+    /// Go's `correlatedFields`: the fields of struct `s` that an expression within `s`
+    /// refers to, found in the values of its fields, resolved in their own environments, and
+    /// in the literals `s` was built from, directly or through the references among its
+    /// conjuncts, whose declarations resolve in an environment holding `s`. Nested scopes
+    /// resolve in an environment with an empty vertex, so that only references to `s` or
+    /// beyond resolve.
     fn correlated_fields(&mut self, s: VertexId) -> FxSet<crate::label::Label> {
         let mut m = FxSet::default();
-        let mark = |this: &Engine, v: VertexId, m: &mut FxSet<crate::label::Label>| {
-            let mut w = Some(v);
-            while let Some(c) = w {
-                let p = this.store.v(c).parent;
-                if p == Some(s) {
-                    m.insert(this.store.v(c).label);
-                    return;
+        let mut seen = FxSet::default();
+        seen.insert(s);
+        let mut todo = vec![s];
+        while let Some(v) = todo.pop() {
+            for c in self.store.v(v).conjuncts.clone() {
+                let ConjExpr::Expr(e) = c.expr else { continue };
+                match self.prog.ir(e).clone() {
+                    Ir::Struct(id) => {
+                        let env = self.new_env(Some(c.env), s);
+                        self.corr_decls(s, env, &self.prog.strukt(id).decls.clone(), &mut m);
+                    }
+                    _ if self.is_resolver(e) => {
+                        if let Ok(Some(r)) = self.resolve(e, c.env) {
+                            let r = self.store.deref(r);
+                            if seen.insert(r) {
+                                todo.push(r);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                w = p;
             }
-        };
-        let mut refs: Vec<(ExprId, EnvId)> = Vec::new();
-        // The fields' own values, resolved in their environments.
+        }
         for a in self.store.v(s).arcs.clone() {
             for c in self.store.v(a).conjuncts.clone() {
                 if let ConjExpr::Expr(e) = c.expr {
-                    self.escaping_refs(e, c.env, 0, &mut refs);
+                    self.corr_walk(s, c.env, e, &mut m);
                 }
-            }
-        }
-        // The literals `s` was built from declare their fields in `s`.
-        for c in self.store.v(s).conjuncts.clone() {
-            if let ConjExpr::Expr(e) = c.expr
-                && let Ir::Struct(id) = *self.prog.ir(e)
-            {
-                let env = self.new_env(Some(c.env), s);
-                for d in self.prog.strukt(id).decls.clone() {
-                    let es: Vec<ExprId> = match d {
-                        Decl::Field { value, .. } | Decl::Embed(value) => vec![value],
-                        Decl::Dynamic { key, value, .. }
-                        | Decl::Pattern {
-                            filter: key, value, ..
-                        } => vec![key, value],
-                        Decl::Ellipsis | Decl::Comprehension(_) => Vec::new(),
-                    };
-                    for e in es {
-                        self.escaping_refs(e, env, 0, &mut refs);
-                    }
-                }
-            }
-        }
-        for (r, env) in refs {
-            if let Ok(Some(w)) = self.resolve(r, env) {
-                mark(self, w, &mut m);
             }
         }
         m
     }
 
-    /// The references in `x` at scope depth 0 (Go's `correlatedFields` walk; references from
-    /// nested scopes resolve there only if they escape them, which `walk_escapes` decides).
-    fn escaping_refs(&self, x: ExprId, env: EnvId, depth: u32, out: &mut Vec<(ExprId, EnvId)>) {
-        if depth == 0 && self.is_resolver(x) {
-            out.push((x, env));
-            return;
+    /// Go's `correlatedFields` `decls`.
+    fn corr_decls(&mut self, s: VertexId, env: EnvId, ds: &[Decl], m: &mut FxSet<Label>) {
+        for d in ds {
+            match d {
+                Decl::Field { value, .. } | Decl::Embed(value) => self.corr_walk(s, env, *value, m),
+                Decl::Dynamic { key, value, .. }
+                | Decl::Pattern {
+                    filter: key, value, ..
+                } => {
+                    self.corr_walk(s, env, *key, m);
+                    self.corr_walk(s, env, *value, m);
+                }
+                Decl::Ellipsis => {}
+                Decl::Comprehension(c) => self.corr_comprehension(s, env, c, m),
+            }
         }
-        match self.prog.ir(x) {
+    }
+
+    /// Go's `correlatedFields` `comprehension`.
+    fn corr_comprehension(
+        &mut self,
+        s: VertexId,
+        mut env: EnvId,
+        c: &Comprehension,
+        m: &mut FxSet<Label>,
+    ) {
+        for cl in &c.clauses {
+            match cl {
+                Clause::For { src, .. } => {
+                    self.corr_walk(s, env, *src, m);
+                    env = self.empty_scope(env);
+                }
+                Clause::Let { expr, .. } => {
+                    self.corr_walk(s, env, *expr, m);
+                    env = self.empty_scope(env);
+                }
+                Clause::If(x) => self.corr_walk(s, env, *x, m),
+            }
+        }
+        self.corr_walk(s, env, c.body, m);
+    }
+
+    /// Go's `correlatedFields` `resolve`: marks the field of `s` that the reference `r`
+    /// resolves into, reporting whether it resolved.
+    fn corr_resolve(&mut self, s: VertexId, env: EnvId, r: ExprId, m: &mut FxSet<Label>) -> bool {
+        let Ok(Some(v)) = self.resolve(r, env) else {
+            return false;
+        };
+        let mut w = Some(v);
+        while let Some(x) = w {
+            let p = self.store.v(x).parent;
+            if p == Some(s) {
+                m.insert(self.store.v(x).label);
+                break;
+            }
+            w = p;
+        }
+        true
+    }
+
+    /// Go's `correlatedFields` `walk`.
+    fn corr_walk(&mut self, s: VertexId, env: EnvId, x: ExprId, m: &mut FxSet<Label>) {
+        match self.prog.ir(x).clone() {
+            Ir::Selector { x: y, .. } => {
+                if !self.corr_resolve(s, env, x, m) {
+                    self.corr_walk(s, env, y, m);
+                }
+            }
+            Ir::Index { x: y, index } => {
+                if !self.corr_resolve(s, env, x, m) {
+                    self.corr_walk(s, env, y, m);
+                    self.corr_walk(s, env, index, m);
+                }
+            }
+            Ir::LetRef { up, id } => {
+                // Go resolves the let and walks its declaration among the literal's: the
+                // let's expression in its scope.
+                let env = self.env_up(env, up);
+                self.corr_walk(s, env, self.prog.let_expr(id), m);
+            }
+            _ if self.is_resolver(x) => {
+                self.corr_resolve(s, env, x, m);
+            }
+            Ir::Slice { x, lo, hi } => {
+                for e in [Some(x), lo, hi].into_iter().flatten() {
+                    self.corr_walk(s, env, e, m);
+                }
+            }
+            Ir::Bound { x, .. } | Ir::Unary { x, .. } | Ir::Open(x) => self.corr_walk(s, env, x, m),
             Ir::Binary { x, y, .. } | Ir::Unify(x, y) => {
-                self.escaping_refs(*x, env, depth, out);
-                self.escaping_refs(*y, env, depth, out);
-            }
-            Ir::Unary { x, .. } | Ir::Bound { x, .. } | Ir::Selector { x, .. } => {
-                self.escaping_refs(*x, env, depth, out);
-            }
-            Ir::Index { x, index } => {
-                self.escaping_refs(*x, env, depth, out);
-                self.escaping_refs(*index, env, depth, out);
+                self.corr_walk(s, env, x, m);
+                self.corr_walk(s, env, y, m);
             }
             Ir::Interpolation { exprs, .. } => {
                 for e in exprs {
-                    self.escaping_refs(*e, env, depth, out);
+                    self.corr_walk(s, env, e, m);
                 }
             }
             Ir::Disjunction { elems, .. } => {
                 for (e, _) in elems {
-                    self.escaping_refs(*e, env, depth, out);
+                    self.corr_walk(s, env, e, m);
                 }
             }
             Ir::Call { func, args, .. } => {
-                self.escaping_refs(*func, env, depth, out);
+                self.corr_walk(s, env, func, m);
                 for e in args {
-                    self.escaping_refs(*e, env, depth, out);
+                    self.corr_walk(s, env, e, m);
+                }
+            }
+            Ir::Func(f) => {
+                for p in &f.params {
+                    for e in [p.value, p.default].into_iter().flatten() {
+                        self.corr_walk(s, env, e, m);
+                    }
+                }
+                if let Some(r) = f.ret {
+                    self.corr_walk(s, env, r, m);
+                }
+                if let Some(b) = f.body {
+                    let inner = self.empty_scope(env);
+                    self.corr_walk(s, inner, b, m);
+                }
+            }
+            Ir::Struct(id) => {
+                let inner = self.empty_scope(env);
+                self.corr_decls(s, inner, &self.prog.strukt(id).decls.clone(), m);
+            }
+            Ir::List { elems, rest } => {
+                let inner = self.empty_scope(env);
+                for el in elems {
+                    match el {
+                        ListElem::Expr(e) => self.corr_walk(s, inner, e, m),
+                        ListElem::Comprehension(c) => self.corr_comprehension(s, inner, &c, m),
+                    }
+                }
+                if let Some(Some(e)) = rest {
+                    self.corr_walk(s, inner, e, m);
                 }
             }
             _ => {}

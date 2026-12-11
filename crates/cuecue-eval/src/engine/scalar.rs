@@ -138,7 +138,7 @@ impl Engine {
         };
         let merged = match (&s, &val) {
             (Value::Fn(y), Value::Fn(x)) => self
-                .merge_func_values(y, x)
+                .merge_func_values(y, x, &[self.store.v(v).scalar_def, def])
                 .map(|z| z.map(|z| Value::Fn(Arc::new(z)))),
             (Value::Func(b, tb), Value::Fn(x)) | (Value::Fn(x), Value::Func(b, tb)) => self
                 .merge_builtin_func(*b, tb, x)
@@ -173,21 +173,19 @@ impl Engine {
                 self.def_positions(def, &mut ps);
                 self.add_err(v, (*b).clone().at_all(&ps).arc());
             }
-            Err(b) if matches!((&s, &val), (Value::Fn(_), Value::Fn(_))) => {
-                let mut ps = self.scalar_positions(v);
-                ps.push(pos);
-                self.add_err(v, (*b).clone().at_all(&ps).arc());
-            }
             Err(b) => {
-                // Go's `NewErrf` with a builtin: at the conjunct being added (`c.src`), then
-                // `AddPosition` of the value there and of the one added; a builtin has none.
+                // Go's `NewErrf`: at the conjunct being added (`c.src`), then `AddPosition`
+                // of the value there and of the one added; a builtin has none. An error placed
+                // already (Go's `NewPosf`) has no `c.src`.
                 let mut src = vec![pos];
                 if pos.is_none() {
                     src.clear();
                     self.def_positions(def, &mut src);
                 }
                 let mut b = (*b).clone();
-                if let Some(&p) = src.first() {
+                if let Some(&p) = src.first()
+                    && !b.primary
+                {
                     b = b.at(p).primary();
                 }
                 for x in [&s, &val] {

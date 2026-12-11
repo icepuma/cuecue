@@ -205,6 +205,10 @@ pub(crate) struct Extra {
     pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
+    /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running
+    /// or deferred: they may still add conjuncts. Each is counted from when its struct
+    /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
+    pub comps_active: u32,
     pub patterns: Vec<Pattern>,
     pub allowed: Vec<Allowed>,
     /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
