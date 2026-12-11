@@ -729,3 +729,18 @@ fn a_failed_field_stops_the_disjunctions_like_go_init_arcs() {
     assert!(e.contains("conflicting values"), "{e}");
     assert!(!e.contains("empty disjunction"), "{e}");
 }
+
+#[test]
+fn a_disjunct_does_not_share_past_a_disjunction() {
+    // Go decides sharing where the disjunction is scheduled, before its disjuncts exist: the
+    // element's disjunct must not take `tasks.n0`'s finished disjuncts, or the nested
+    // ambiguity is not collapsed.
+    ok(
+        "#T: {cmd?: string, script?: string, ({cmd!: string} | {script!: string}), deps?: [...#N]}\n\
+         #N: #T | [...#N]\n\
+         _tasks: [string]: (#T & {_kind: \"task\"}) | [...#N]\n\
+         _tasks: n0: cmd: \"x\"\n\
+         out: [...#N] & [_tasks.n0]",
+        r#"{"out":[{"cmd":"x"}]}"#,
+    );
+}
