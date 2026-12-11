@@ -70,11 +70,8 @@ enum Binding {
     LabelString(Label),
     /// An import; whether its name was written in the spec and differs from the default one.
     Import(PkgId, bool),
-    /// The value of a field with a dynamic or interpolated label (`(k)~X`), looked up by
-    /// recompiling the label expression where it is referenced.
-    // ponytail: the key is recompiled at the reference, so a name the key uses that is
-    // shadowed between the field and the reference resolves differently; a DynamicRef IR
-    // node in the engine would fix that.
+    /// The value of a field with a dynamic or interpolated label (`(k)~X`): the field's
+    /// label expression, evaluated in the field's scope ([`Ir::Outer`]).
     Dynamic(AstExpr),
     /// The label of such a field (`(k)~(K,V)`'s `K`).
     DynamicLabel(AstExpr),
@@ -111,6 +108,9 @@ pub(crate) struct Compiler<'a> {
     /// Dynamic label expressions being compiled: (frame index, label start). Like Go's label
     /// pass, a label expression may only use dynamic aliases of earlier fields.
     keys: Vec<(usize, u32)>,
+    /// Compiled label expressions of dynamic fields, by file and expression: compiled once,
+    /// in the field's scope, for the field and every reference to its aliases.
+    dyn_keys: FxMap<(u32, AstExpr), ExprId>,
     /// Host values to inject ([`Injection`]).
     pub(crate) injections: &'a [Injection<'a>],
     file: u32,
@@ -141,6 +141,7 @@ impl<'a> Compiler<'a> {
             used_lets: FxSet::default(),
             used_imports: FxSet::default(),
             keys: Vec::new(),
+            dyn_keys: FxMap::default(),
             injections: &[],
             file: 0,
             ast: empty,
@@ -401,9 +402,8 @@ impl<'a> Compiler<'a> {
                 if self.keys.iter().any(|&(f, s)| f == frame && start >= s) {
                     return self.err(pos, "cyclic reference in field alias");
                 }
-                self.keys.push((frame, start));
-                let index = self.expr(key);
-                self.keys.pop();
+                let key = self.dynamic_key_in(key, frame);
+                let index = self.add(Ir::Outer { up, x: key }, pos);
                 if matches!(found, Some(Binding::DynamicLabel(_))) {
                     return index;
                 }

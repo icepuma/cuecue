@@ -296,6 +296,7 @@ impl Engine {
             }
             Ir::LetRef { id, .. } => self.write_expr(s, self.prog.let_expr(*id), d),
             Ir::SelfRef => s.push_str("self"),
+            Ir::Outer { x, .. } => self.write_expr(s, *x, d),
             Ir::Import(p) => {
                 let path = self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str());
                 s.push_str(path);

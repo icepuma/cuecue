@@ -29,7 +29,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 |---|---|---|---|
 | `cuecue-eval/src/engine/unify.rs:49` | re-unify cap on `seen` (heuristic) | compare closedness group chains, as Go does | perf |
 | `cuecue-eval/src/engine/comprehension.rs:94` | mutually waiting comprehensions run in source order | Go's task scheduler semantics | evaluator |
-| `cuecue-eval/src/compile.rs:75` | dynamic labels recompiled at the reference | `DynamicRef` IR node | evaluator |
 | `cuecue-schema/src/generate.rs:1153` | depth guard on `list_validators` (a1649b1) | remove once `expr` is fixed | schema |
 | `cuecue-schema/src/generate.rs:532` | `make_item` stops at `MAX_DEPTH` 200 (Go: none) | track references in progress, as Go's generator | schema |
 | `cuecue-schema/src/openapi/build.rs:365` | `schema` stops at `MAX_DEPTH` 100 (Go: none) | Go's `checkCycle` (needs `dependencies`) | schema |
