@@ -393,6 +393,7 @@ impl Engine {
         )
         .at_all(&extra);
         b.children = disjuncts;
+        b.sorted_children = true;
         b.arc()
     }
 
