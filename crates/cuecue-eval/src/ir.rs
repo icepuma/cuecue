@@ -337,6 +337,8 @@ pub(crate) struct Program {
     pub(crate) ref_names: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Declaration attributes of struct literals: (index in `decls` they precede, name, body).
     pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
+    /// Where each of [`Program::struct_attrs`] is written, in the same order.
+    pub(crate) struct_attr_pos: crate::hash::FxMap<StructId, Vec<Pos>>,
     /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
     /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
     pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
@@ -357,6 +359,8 @@ pub(crate) struct FieldMeta {
     pub doc: Option<Arc<str>>,
     /// `(name, body)` of each `@name(body)`.
     pub attrs: Vec<(Arc<str>, Arc<str>)>,
+    /// Where each of `attrs` is written.
+    pub attr_pos: Vec<Pos>,
     /// Written after a blank line (Go's `token.NewSection`), measured at the doc comment if
     /// there is one; never for the first declaration of a struct.
     #[allow(dead_code)]

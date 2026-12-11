@@ -62,10 +62,22 @@ pub(crate) fn output_format(s: &str) -> Result<Option<Format>> {
     }
 }
 
-/// `--out ini`: the value written in the flavor, or the error `cue` reports.
-pub(crate) fn encode_ini(root: cuecue_encoding::NodeRef<'_, '_>, flavor: &str) -> Result<String> {
+/// `--out ini`: the value written in the flavor, or the error `cue` reports, with the
+/// position `pos` gives for the offending path.
+pub(crate) fn encode_ini(
+    root: cuecue_encoding::NodeRef<'_, '_>,
+    flavor: &str,
+    pos: &mut dyn FnMut(&str) -> Option<String>,
+) -> Result<String> {
     let cfg = ini::Config::flavor(flavor).unwrap_or_default();
-    ini::encode(root, &cfg).map_err(|e| Fail::new(format!("{}:", e.message)))
+    ini::encode(root, &cfg).map_err(|e| {
+        let mut m = format!("{}:", e.message);
+        if let Some(p) = pos(&e.path) {
+            m.push_str("\n    ");
+            m.push_str(&p);
+        }
+        Fail::new(m)
+    })
 }
 
 /// `cue import binary [--ext e]... <files or dirs>`: each file becomes a bytes literal in

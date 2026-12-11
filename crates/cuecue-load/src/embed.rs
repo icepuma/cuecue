@@ -267,6 +267,7 @@ fn read(
             path,
             kind: FileKind::Cue,
             content: Content::Text((dec.0)(t, &bytes, file)?),
+            protobuf: false,
         });
     }
     read_known(fs, &path, file, typ).map_err(LoadError::new)
@@ -306,6 +307,7 @@ fn read_known(
         path: path.to_owned(),
         kind,
         content,
+        protobuf: false,
     };
     match kind {
         FileKind::Cue => return Err("encoding \"cue\" not (yet) supported".into()),

@@ -261,6 +261,8 @@ pub(crate) struct LoadOpts<'a> {
     pub split: bool,
     /// `-p` without `--force`: data merged into a package of another name is an error.
     pub package: Option<&'a str>,
+    /// `-I` and `-p`, for `.proto` files read as CUE.
+    pub proto: (&'a [String], Option<&'a str>),
 }
 
 /// A loaded set of instances with the selected values.
@@ -483,6 +485,8 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     let mut cfg = LoadConfig::new(env.cwd.clone());
     cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
     cfg.tags = opts.tags.to_vec();
+    cfg.proto_paths = opts.proto.0.to_vec();
+    cfg.proto_package = opts.proto.1.map(str::to_owned);
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }
@@ -552,7 +556,9 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
                 // `cue` takes the documents of separate files in path order.
                 inst.data.sort_by(|a, b| a.path.cmp(&b.path));
             }
-            let docs = l.ctx.data(&inst, &opts.data)?;
+            let mut data = opts.data.clone();
+            data.schema = Some(schema);
+            let docs = l.ctx.data(&inst, &data)?;
             if opts.split {
                 docs.into_iter()
                     .map(|d| l.ctx.unify(&[schema, d]))

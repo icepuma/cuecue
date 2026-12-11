@@ -300,6 +300,30 @@ impl<'a> Loader<'a> {
         Ok(f)
     }
 
+    /// A `.proto` file read as CUE (Go's `protobuf.Extract`), with the imports it names found
+    /// through [`LoadConfig::proto_paths`]; `arg` is the path as given, for messages.
+    pub(crate) fn parse_proto(
+        &self,
+        loc: &Loc<'_>,
+        path: &str,
+        arg: &str,
+    ) -> Result<Arc<File>, LoadError> {
+        use cuecue_encoding::proto;
+        let cfg = proto::Config {
+            paths: self.cfg.proto_paths.clone(),
+            pkg_name: self.cfg.proto_package.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let mut read = |p: &str| {
+            let p = resolve(&self.dir, p)?;
+            self.read_text(loc.fs, &p).ok()
+        };
+        let src = proto::Extractor::new(cfg, &mut read)
+            .extract(arg)
+            .map_err(LoadError::new)?;
+        Ok(self.parse_src(path.to_owned(), src, loc.version.clone()))
+    }
+
     /// Reads a file; `-` is the configured stdin, if any.
     pub(crate) fn read_text(&self, fs: &dyn FileSystem, path: &str) -> std::io::Result<String> {
         match &self.cfg.stdin {

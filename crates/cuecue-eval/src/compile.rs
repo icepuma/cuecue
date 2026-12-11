@@ -200,6 +200,7 @@ impl<'a> Compiler<'a> {
             let decls = f.ast.file.decls;
             let span = Span::new(0, 0);
             let e = self.struct_lit(decls, false, span, true);
+            self.leading_attrs(f, e);
             if let Some(doc) = self.file_doc() {
                 let attrs = Vec::new();
                 self.prog.meta.insert(
@@ -207,6 +208,7 @@ impl<'a> Compiler<'a> {
                     crate::ir::FieldMeta {
                         doc: Some(doc),
                         attrs,
+                        attr_pos: Vec::new(),
                         section: false,
                     },
                 );
@@ -215,6 +217,41 @@ impl<'a> Compiler<'a> {
             out.push(e);
         }
         out
+    }
+
+    /// Attributes leading a file without a package clause or imports are declaration
+    /// attributes of the file's struct: Go's `File.Preamble` ends at the last package clause
+    /// or import declaration. The `@version` attribute declares the file's language version,
+    /// not something of its value (`internal.VersionAttr`, the first `@version`).
+    fn leading_attrs(&mut self, f: &SourceFile<'_>, e: ExprId) {
+        if f.ast.file.package.is_some() || !f.ast[f.ast.file.imports].is_empty() {
+            return;
+        }
+        let Ir::Struct(sid) = *self.prog.ir(e) else {
+            return;
+        };
+        let mut attrs = Vec::new();
+        let mut pos = Vec::new();
+        let mut version = false;
+        for a in &f.ast[f.ast.file.attrs] {
+            let name = a.name(self.src);
+            // Go's `internal.VersionAttr`: the first one.
+            if name == "version" && !version {
+                version = true;
+                continue;
+            }
+            attrs.push((0, Arc::from(name), Arc::from(a.body(self.src))));
+            pos.push(self.pos(a.span));
+        }
+        if attrs.is_empty() {
+            return;
+        }
+        let old = self.prog.struct_attrs.remove(&sid).unwrap_or_default();
+        let old_pos = self.prog.struct_attr_pos.remove(&sid).unwrap_or_default();
+        attrs.extend(old);
+        pos.extend(old_pos);
+        self.prog.struct_attrs.insert(sid, attrs);
+        self.prog.struct_attr_pos.insert(sid, pos);
     }
 
     fn add_import(&mut self, frame: &mut Frame, spec: &cuecue_syntax::ImportSpec) {

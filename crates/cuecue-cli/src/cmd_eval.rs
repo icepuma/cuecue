@@ -38,6 +38,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
         tag_vars: EvalArgs::on(a.inject_vars),
         split: a.merge == Some(false),
         package: a.package.as_deref().filter(|_| !EvalArgs::on(a.force)),
+        proto: (&a.proto_path, a.package.as_deref()),
     }
 }
 
@@ -58,10 +59,19 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     let mut docs = Vec::new();
     for (label, v) in l.values.clone() {
         let mut e = l.ctx.export(v)?;
+        let mut tags = if sink.format == Format::Yaml {
+            l.ctx.yaml_tags(v, &e)?
+        } else {
+            Vec::new()
+        };
         for p in resolve(&mut l.ctx, v, &place)?.into_iter().rev() {
             e = cuecue::Exported::Struct(vec![(p, e)]);
+            for (path, _) in &mut tags {
+                path.insert(0, 0);
+            }
         }
         docs.push((label, e));
+        sink.yaml_tags.push(tags);
     }
     if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();
@@ -79,8 +89,18 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     if EvalArgs::on(a.list) && !has_data(&a.args) {
         let all = docs.into_iter().map(|(_, e)| e).collect();
         docs = vec![(String::new(), cuecue::Exported::List(all))];
+        let tags = std::mem::take(&mut sink.yaml_tags).into_iter().enumerate();
+        let tags = tags.flat_map(|(i, ts)| {
+            ts.into_iter().map(move |(mut p, t)| {
+                p.insert(0, i);
+                (p, t)
+            })
+        });
+        sink.yaml_tags = vec![tags.collect()];
     }
-    sink.write(&sink.encode(&docs)?)
+    let values: Vec<_> = l.values.iter().map(|(_, v)| *v).collect();
+    let text = sink.encode_with(&docs, &mut |i, p| l.ctx.position(*values.get(i)?, p))?;
+    sink.write(&text)
 }
 
 /// Whether the arguments name data files (`--list` then lists their documents).
