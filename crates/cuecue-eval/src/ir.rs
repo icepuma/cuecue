@@ -443,6 +443,9 @@ pub(crate) struct FieldMeta {
     /// there is one; never for the first declaration of a struct.
     #[allow(dead_code)]
     pub section: bool,
+    /// A doc comment right before the closing brace of the struct whose last declaration
+    /// this field is, and whether it follows a blank line.
+    pub trailing: Option<(Arc<str>, bool)>,
 }
 
 impl Program {

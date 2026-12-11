@@ -25,6 +25,9 @@ pub struct Field {
     pub section: bool,
     /// Field attributes in source order.
     pub attrs: Vec<Attr>,
+    /// Doc comments right before the closing brace of a struct this field ends, each with
+    /// whether it follows a blank line (Go's export keeps them after the field).
+    pub trailing: Vec<(String, bool)>,
 }
 
 impl Field {
@@ -65,6 +68,7 @@ impl Context {
                 doc: f.doc,
                 section: f.section,
                 attrs: f.attrs,
+                trailing: f.trailing,
             })
             .collect()
     }
@@ -671,6 +675,23 @@ mod recursion_tests {
         assert_eq!(fs[0].doc.as_deref(), Some("One.\n\nTwo."));
         let a = ctx.lookup(root, "a").unwrap();
         assert_eq!(ctx.doc(a).as_deref(), Some("One.\nTwo."));
+    }
+
+    #[test]
+    fn struct_end_comment_trails_its_last_field() {
+        // Go's parser: a group ending on the line before `}` is a doc comment kept after the
+        // last field; one followed by a blank line, or on a code line, is not.
+        let mut ctx = Context::new();
+        let src = "s: {\n\ta: 1\n\t// between\n\n\tb: 2\n\n\t// end\n}\nt: {\n\tc: 1 // line\n}\nu: {\n\td: 1\n\t// gap\n\n}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let fs = ctx.fields(root);
+        let inner = |ctx: &mut Context, i: usize| ctx.fields(fs[i].value);
+        let s = inner(&mut ctx, 0);
+        let none: [(String, bool); 0] = [];
+        assert_eq!(s[0].trailing, none);
+        assert_eq!(s[1].trailing, [("end".to_owned(), true)]);
+        assert_eq!(inner(&mut ctx, 1)[0].trailing, none);
+        assert_eq!(inner(&mut ctx, 2)[0].trailing, none);
     }
 
     #[test]
