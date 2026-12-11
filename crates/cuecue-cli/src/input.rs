@@ -543,7 +543,9 @@ fn expand(
         ));
     }
     if !others.is_empty() {
-        let insts = loader.load_args(&others).map_err(|e| Fail::new(e.to_string()))?;
+        let insts = loader
+            .load_args(&others)
+            .map_err(|e| Fail::new(e.to_string()))?;
         for i in insts {
             out.extend(i.files.into_iter().map(|f| f.path));
         }
