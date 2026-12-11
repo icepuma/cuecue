@@ -180,7 +180,6 @@ fn let_bound_to_self() {
 }
 
 #[test]
-#[ignore = "until process_disjunctions calls enter_disjunct/leave_disjunct"]
 fn references_into_own_disjunct() {
     ok(
         "A: b: (A.c & {}).x\nA: null | {c: x: 1}",

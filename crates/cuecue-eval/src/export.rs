@@ -143,6 +143,10 @@ impl Exporter<'_> {
 
     fn incomplete(&mut self, path: &[Label], v: &Value, w: Option<VertexId>) {
         let s = self.eng.fmt_value(v);
+        self.incomplete_msg(path, &s, w);
+    }
+
+    fn incomplete_msg(&mut self, path: &[Label], s: &str, w: Option<VertexId>) {
         let mut b = Bottom::incomplete(format!("incomplete value {s}"));
         if let Some(w) = w {
             let w = self.eng.store.deref(w);
@@ -168,6 +172,15 @@ impl Exporter<'_> {
             if defaults.len() == 1 {
                 let d = defaults[0].value.clone();
                 return self.value(&d, path);
+            }
+            if defaults.len() > 1 {
+                // Go reports the default: the disjunction of the defaults, unmarked.
+                let s: Vec<String> = defaults
+                    .iter()
+                    .map(|d| self.eng.fmt_value(&d.value))
+                    .collect();
+                self.incomplete_msg(path, &s.join(" | "), Some(w));
+                return Exported::Null;
             }
             self.incomplete(path, &Value::Vertex(w), Some(w));
             return Exported::Null;

@@ -99,6 +99,9 @@ pub struct Engine {
     pub(crate) next_comp: u32,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
+    /// Disjunctions of the vertices whose disjuncts are being evaluated that come after the
+    /// one being expanded (see `process_disjunctions`).
+    pub(crate) disj_siblings: Vec<crate::store::DisjKey>,
 }
 
 impl Engine {
@@ -119,6 +122,7 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
+            disj_siblings: Vec::new(),
         }
     }
 
@@ -180,15 +184,11 @@ impl Engine {
 
     /// Starts expanding disjunct `d` of vertex `v`: until [`Engine::leave_disjunct`],
     /// references to `v` denote `d` (`A: b: A.c, A: null | {c: 1}`).
-    // Called from `process_disjunctions` once it registers disjuncts.
-    #[allow(dead_code)]
     pub(crate) fn enter_disjunct(&mut self, v: VertexId, d: VertexId) {
         self.disjunct_of.entry(v).or_default().push(d);
     }
 
     /// Ends the innermost [`Engine::enter_disjunct`] of `v`.
-    // Called from `process_disjunctions` once it registers disjuncts.
-    #[allow(dead_code)]
     pub(crate) fn leave_disjunct(&mut self, v: VertexId) {
         if let Some(s) = self.disjunct_of.get_mut(&v) {
             s.pop();

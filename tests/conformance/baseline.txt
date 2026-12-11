@@ -289,6 +289,7 @@ cue/builtins/reclose
 cue/builtins/validators
 cue/builtins/versionchk
 cue/choosedefault/000_pick_first
+cue/choosedefault/001_simple_disambiguation_conflict
 cue/choosedefault/002_associativity_of_defaults
 cue/compile/alias
 cue/compile/err_top
@@ -352,6 +353,7 @@ cue/cycle/021_delayed_constraint_failure
 cue/cycle/023_reentrance
 cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
 cue/cycle/049_self-reference_cycles_conflicts_with_strings
+cue/cycle/050_resolved_self-reference_cycles_with_disjunctions
 cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
@@ -381,6 +383,8 @@ cue/cycle/issue3393
 cue/cycle/issue3527
 cue/cycle/issue3570
 cue/cycle/issue3571
+cue/cycle/issue3827
+cue/cycle/issue4149
 cue/cycle/issue4161
 cue/cycle/issue4203
 cue/cycle/issue4210
@@ -396,6 +400,7 @@ cue/cycle/issue4367
 cue/cycle/issue4367b
 cue/cycle/issue4367c
 cue/cycle/issue4373
+cue/cycle/issue4374
 cue/cycle/issue4377
 cue/cycle/issue4430
 cue/cycle/issue4475
@@ -471,6 +476,7 @@ cue/disjunctions/elimination
 cue/disjunctions/embed
 cue/disjunctions/errors
 cue/disjunctions/incomplete
+cue/disjunctions/issue1445
 cue/disjunctions/issue2912
 cue/disjunctions/issue3850
 cue/disjunctions/issue3857
@@ -519,6 +525,7 @@ cue/eval/issue295
 cue/eval/issue3301
 cue/eval/issue3330
 cue/eval/issue349
+cue/eval/issue353
 cue/eval/issue3672
 cue/eval/issue3688
 cue/eval/issue3709
@@ -529,6 +536,7 @@ cue/eval/issue3813
 cue/eval/issue3905
 cue/eval/issue4392
 cue/eval/issue4512
+cue/eval/issue4526
 cue/eval/issue494
 cue/eval/issue500
 cue/eval/issue545
@@ -565,6 +573,7 @@ cue/export/011
 cue/export/012
 cue/export/013
 cue/export/014
+cue/export/015
 cue/export/016
 cue/export/017
 cue/export/018
@@ -598,6 +607,7 @@ cue/fulleval/010_field_comprehensions_with_multiple_keys
 cue/fulleval/011_field_comprehensions_with_templates
 cue/fulleval/012_disjunctions_of_lists
 cue/fulleval/013_normalization
+cue/fulleval/014_default_disambiguation_and_elimination
 cue/fulleval/016_struct_comprehension_with_template
 cue/fulleval/017_resolutions_in_struct_comprehension_keys
 cue/fulleval/018_recursive_evaluation_within_list
@@ -722,6 +732,7 @@ cue/scalars/emptystruct
 cue/scalars/yield
 cuenv/accept/env-identifiers
 cuenv/accept/file-references
+cuenv/accept/free-form-values
 cuenv/accept/infrastructure-data
 cuenv/accept/infrastructure-ephemeral
 cuenv/accept/infrastructure-expressions
@@ -738,6 +749,7 @@ cuenv/examples/ci-gcp-secret
 cuenv/examples/ci-github-generator
 cuenv/examples/ci-infisical
 cuenv/examples/ci-inline-task
+cuenv/examples/codegen-hello
 cuenv/examples/container-image
 cuenv/examples/contrib-rust-task
 cuenv/examples/contributor-tests/auto-associate
@@ -756,6 +768,7 @@ cuenv/examples/infrastructure-random
 cuenv/examples/reusable-task-refs
 cuenv/examples/task-basic
 cuenv/examples/task-captures
+cuenv/examples/task-output-ref
 cuenv/examples/task-references/app
 cuenv/examples/task-references/content
 cuenv/examples/test-fail
