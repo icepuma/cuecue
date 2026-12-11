@@ -42,6 +42,11 @@ fn format(loc: &Location, sec: i64, millis: Option<u32>) -> String {
     out
 }
 
+/// The local zone's offset east of UTC at Unix time `sec`.
+pub(crate) fn offset(sec: i64) -> i32 {
+    local().offset(sec)
+}
+
 fn local() -> &'static Location {
     static LOCAL: OnceLock<Location> = OnceLock::new();
     LOCAL.get_or_init(|| {
