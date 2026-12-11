@@ -212,7 +212,13 @@ impl Engine {
             self.write_value(s, sc, depth);
             return;
         }
-        let cs = x.constraints().to_vec();
+        let mut cs = x.constraints().to_vec();
+        // Go's getValidators: the lower bound, the upper bound, then the other checks.
+        cs.sort_by_key(|(c, _)| match c {
+            Value::Bound(crate::ir::BoundOp::Gt | crate::ir::BoundOp::Ge, _) => 0,
+            Value::Bound(crate::ir::BoundOp::Lt | crate::ir::BoundOp::Le, _) => 1,
+            _ => 2,
+        });
         let mut implied = Kind::TOP;
         for (c, _) in &cs {
             // A validator restricts the kind to that of its first parameter.
