@@ -9,6 +9,7 @@
 mod args;
 mod context;
 mod data;
+mod debug;
 mod error;
 pub mod flow;
 mod head;
@@ -31,6 +32,7 @@ pub use cuecue_load::{
     Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,
     Loader, MemFs, ModuleResolver, OsFs, ParseCache, SchemaTags,
 };
+pub use debug::DebugFlags;
 pub use error::{Diagnostic, Error};
 pub use inspect::{ConjunctInfo, Disjunction, Field, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};
