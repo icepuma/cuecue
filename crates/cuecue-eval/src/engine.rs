@@ -92,6 +92,9 @@ pub struct Engine {
     depth: u32,
     /// How often a vertex that failed with a reference cycle was evaluated again.
     pub(crate) cycle_retries: FxMap<VertexId, u8>,
+    /// The disjuncts being expanded, per vertex whose disjunction they belong to (innermost
+    /// last): references to the vertex from inside resolve to its current disjunct.
+    pub(crate) disjunct_of: FxMap<VertexId, Vec<VertexId>>,
     /// Last comprehension firing id handed out.
     pub(crate) next_comp: u32,
     /// Set when the budget is exhausted; evaluation then fails fast.
@@ -109,6 +112,7 @@ impl Engine {
             groups: Groups::default(),
             next_comp: 0,
             cycle_retries: FxMap::default(),
+            disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
@@ -172,6 +176,54 @@ impl Engine {
 
     pub(crate) fn leave(&mut self) {
         self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Starts expanding disjunct `d` of vertex `v`: until [`Engine::leave_disjunct`],
+    /// references to `v` denote `d` (`A: b: A.c, A: null | {c: 1}`).
+    // Called from `process_disjunctions` once it registers disjuncts.
+    #[allow(dead_code)]
+    pub(crate) fn enter_disjunct(&mut self, v: VertexId, d: VertexId) {
+        self.disjunct_of.entry(v).or_default().push(d);
+    }
+
+    /// Ends the innermost [`Engine::enter_disjunct`] of `v`.
+    // Called from `process_disjunctions` once it registers disjuncts.
+    #[allow(dead_code)]
+    pub(crate) fn leave_disjunct(&mut self, v: VertexId) {
+        if let Some(s) = self.disjunct_of.get_mut(&v) {
+            s.pop();
+            if s.is_empty() {
+                self.disjunct_of.remove(&v);
+            }
+        }
+    }
+
+    /// What a reference to `v` from inside `site` denotes: the innermost disjunct of `v`
+    /// being expanded that `site` belongs to, or `v`. Disjuncts not enclosing `site` are
+    /// still in progress and must not be read from outside.
+    pub(crate) fn current_disjunct(&self, v: VertexId, site: VertexId) -> VertexId {
+        let mut cur = v;
+        while let Some(&d) = self.disjunct_of.get(&cur).and_then(|s| s.last()) {
+            if d == cur || !self.encloses(d, site) {
+                break;
+            }
+            cur = d;
+        }
+        cur
+    }
+
+    /// Whether `w` is `d` or below it.
+    fn encloses(&self, d: VertexId, mut w: VertexId) -> bool {
+        for _ in 0..100_000 {
+            if w == d {
+                return true;
+            }
+            match self.store.v(w).parent {
+                Some(p) => w = p,
+                None => return false,
+            }
+        }
+        false
     }
 
     /// Walks `up` environments up from `env`.

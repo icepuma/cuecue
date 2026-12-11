@@ -397,6 +397,8 @@ impl Engine {
 
     /// Unifies the conjuncts of `w` into the vertex being expanded.
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
+        // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
+        let w = self.current_disjunct(w, ctx.v);
         if w == ctx.v || ctx.seen.contains(&(w, close)) {
             ctx.progress += 1;
             return;

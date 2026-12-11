@@ -12,6 +12,15 @@ impl Engine {
     /// Resolves a reference-like expression to the vertex it denotes. `Ok(None)` means the
     /// expression is not a reference and must be evaluated as a value.
     pub(crate) fn resolve(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
+        let w = self.resolve_ref(e, env)?;
+        if self.disjunct_of.is_empty() {
+            return Ok(w);
+        }
+        let site = self.store.env(env).vertex;
+        Ok(w.map(|w| self.current_disjunct(self.store.deref(w), site)))
+    }
+
+    fn resolve_ref(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
         let pos = self.prog.pos(e);
         match self.prog.ir(e).clone() {
             Ir::FieldRef { up, label } => {

@@ -180,6 +180,16 @@ fn let_bound_to_self() {
 }
 
 #[test]
+#[ignore = "until process_disjunctions calls enter_disjunct/leave_disjunct"]
+fn references_into_own_disjunct() {
+    ok(
+        "A: b: (A.c & {}).x\nA: null | {c: x: 1}",
+        r#"{"A":{"b":1,"c":{"x":1}}}"#,
+    );
+    fails("c: c & {y: 3} | {z: 3}", "incomplete value {y:3} | {z:3}");
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");
