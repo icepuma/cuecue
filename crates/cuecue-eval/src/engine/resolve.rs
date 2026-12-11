@@ -446,7 +446,13 @@ impl Engine {
     /// Whether `p` is closed and does not accept `label` (Go's `!v.IsOpenStruct() &&
     /// !v.Accept(f)`).
     fn rejects(&mut self, p: VertexId, label: Label) -> bool {
-        label.is_regular() && !self.store.v(p).allowed().is_empty() && !self.allows(p, label)
+        !self.is_open_struct(p) && !self.accepts(p, label)
+    }
+
+    /// Go's `Vertex.IsOpenStruct`: open with an ellipsis, closed by closedness that applies.
+    fn is_open_struct(&self, p: VertexId) -> bool {
+        let allowed = self.store.v(p).allowed();
+        allowed.is_empty() || allowed.iter().any(|a| a.open)
     }
 
     /// Go's `OpContext.node` and `value` on a `nil` lookup (see `lookup_arc`) inside an
