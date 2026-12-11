@@ -3,6 +3,7 @@
 //! `CUECUE_BLESS=1` rewrites the baseline.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 
 use cuecue_conformance::{Case, Runner, corpus_dir, load_corpus, run_corpus};
@@ -78,7 +79,7 @@ fn corpus() -> Result<(), String> {
     if let Some(path) = std::env::var_os("CUECUE_FAILURES") {
         let mut text = String::new();
         for (id, why) in &report.failures {
-            text.push_str(&format!("=== {id}\n{why}\n"));
+            let _ = writeln!(text, "=== {id}\n{why}");
         }
         fs::write(path, text).map_err(|e| format!("failures: {e}"))?;
     }
