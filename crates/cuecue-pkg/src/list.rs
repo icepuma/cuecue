@@ -358,24 +358,24 @@ impl Sorter {
 }
 
 /// The `less` field as a bool, with Go's messages.
+/// Go reads it as a `cue.Value`, so an error about it is at the value too.
 fn as_less(c: &mut Call<'_>, v: &Val) -> Result<bool, CallError> {
     let k = c.kind_of(v);
     let concrete = c.is_concrete(v);
-    match c.as_bool(v) {
-        Ok(b) => Ok(b),
-        Err(e) if k.is_bottom() => Err(CallError { raw: false, ..e }),
-        Err(_) if !concrete => Err(CallError::incomplete(format!(
-            "incomplete bool: {}",
-            k.name()
-        ))),
+    let mut e = match c.as_bool(v) {
+        Ok(b) => return Ok(b),
+        Err(e) if k.is_bottom() => return Err(CallError { raw: false, ..e }),
+        Err(_) if !concrete => CallError::incomplete(format!("incomplete bool: {}", k.name())),
         Err(_) => {
             let text = scalar_text(c, v, k).unwrap_or_else(|| k.name());
-            Err(CallError::new(format!(
+            CallError::new(format!(
                 "cannot use {text} (type {}) as type bool",
                 k.name()
-            )))
+            ))
         }
-    }
+    };
+    e.at_all(&c.positions(v));
+    Err(e)
 }
 
 fn sort(c: &mut Call<'_>) -> R {
