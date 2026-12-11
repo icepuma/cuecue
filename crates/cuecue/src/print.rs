@@ -283,6 +283,18 @@ impl Printer<'_> {
             if !f.optional && self.written(v, depth) {
                 continue;
             }
+            // Go's export (`vertex`): an optional field in error, such as a structural cycle
+            // (`foo?: Foo` in `Foo`), is shown as its conjuncts.
+            if f.optional && !self.opts.schema && self.ctx.incomplete_kind(v) == Kind::BOTTOM {
+                let mut es = self.ctx.syntax(v);
+                let e = if es.len() == 1 {
+                    es.remove(0)
+                } else {
+                    Expr::And(es)
+                };
+                self.expr(&e, depth, 0);
+                continue;
+            }
             if !attrs && self.is_struct(v) {
                 let inner = self.shown(v);
                 if let [g] = inner.as_slice()
@@ -1037,4 +1049,26 @@ fn bytes(b: &[u8]) -> String {
     }
     o.push('\'');
     o
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    fn eval(src: &str) -> String {
+        let mut ctx = crate::Context::new();
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            optional: true,
+            ..crate::PrintOptions::default()
+        };
+        ctx.print(v, &opts)
+    }
+
+    #[test]
+    fn optional_fields_in_error_print_their_conjuncts() {
+        let out = eval("Foo: {foo?: Foo, bar: string}\n");
+        assert!(out.contains("foo?: Foo"), "{out}");
+        let out = eval("a: {b?: int & string, c: 1}\n");
+        assert!(out.contains("b?: int & string"), "{out}");
+    }
 }
