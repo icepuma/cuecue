@@ -1,0 +1,1383 @@
+//! CUE to JSON Schema (Go's `jsonschema.Generate`, `cue def --out jsonschema`).
+//!
+//! The generator reads values through [`SchemaValue`], a small view of an evaluated CUE
+//! value shaped like the parts of Go's `cue.Value` that `Generate` uses (`Expr`,
+//! `ReferencePath`, `Fields`, ...), so that it does not depend on the evaluator's types.
+//! Like Go it builds an interned item tree, collects referenced definitions, optimizes
+//! (`allOf` flattening, `enum` from constants) and renders the schema as CUE syntax.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+use cuecue_format::{Constraint, NodeId};
+use cuecue_syntax::lexer::TokenKind as T;
+
+use crate::jsonschema::Version;
+use crate::lit::is_valid_ident;
+use crate::out::Out;
+use crate::path::{CuePath, Selector};
+
+/// A set of CUE kinds (Go's `cue.Kind`; the bits of `cuecue::Kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Kind(pub u16);
+
+impl Kind {
+    pub const BOTTOM: Kind = Kind(0);
+    pub const NULL: Kind = Kind(1);
+    pub const BOOL: Kind = Kind(2);
+    pub const INT: Kind = Kind(4);
+    pub const FLOAT: Kind = Kind(8);
+    pub const STRING: Kind = Kind(16);
+    pub const BYTES: Kind = Kind(32);
+    pub const LIST: Kind = Kind(128);
+    pub const STRUCT: Kind = Kind(256);
+    pub const NUMBER: Kind = Kind(4 | 8);
+    pub const TOP: Kind = Kind(511);
+
+    #[must_use]
+    pub fn has(self, k: Kind) -> bool {
+        self.0 & k.0 != 0
+    }
+}
+
+/// The operator of a value's expression (Go's `cue.Op`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Op {
+    /// A plain value; its one argument, if any, is the value to describe.
+    None,
+    And,
+    Or,
+    Selector,
+    Spread,
+    RegexMatch,
+    NotRegexMatch,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    /// A call; the first argument is the function (see [`SchemaValue::func_name`]).
+    Call,
+    /// Anything else (arithmetic, interpolation, ...).
+    Other,
+}
+
+/// How a field is declared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Regular,
+    Optional,
+    Required,
+}
+
+/// A regular, optional or required field (definitions and hidden fields are not listed).
+#[derive(Debug, Clone)]
+pub struct Field<V> {
+    /// The unquoted name.
+    pub name: String,
+    pub kind: FieldKind,
+    pub value: V,
+}
+
+/// A concrete value, as Go's `Value.Syntax` renders it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Literal {
+    Null,
+    Bool(bool),
+    /// An integer or decimal number, as CUE source.
+    Int(String),
+    Float(String),
+    String(String),
+    List(Vec<Literal>),
+    Struct(Vec<(String, Literal)>),
+}
+
+/// What [`generate`] needs to know about an evaluated CUE value.
+pub trait SchemaValue: Clone {
+    /// Go's `Value.Expr`: the top-level operator and its operands.
+    fn expr(&self) -> (Op, Vec<Self>);
+    /// Go's `Value.ReferencePath`: if the value is a reference, the root it is relative to
+    /// and the path.
+    fn reference(&self) -> Option<(Self, CuePath)>;
+    /// Go's `Value.LookupPath` from a root returned by [`SchemaValue::reference`].
+    fn lookup(&self, path: &CuePath) -> Option<Self>;
+    /// Go's `Value.Kind` (bottom unless concrete).
+    fn kind(&self) -> Kind;
+    /// Go's `Value.IncompleteKind`.
+    fn incomplete_kind(&self) -> Kind;
+    /// The concrete value, if any (default applied).
+    fn literal(&self) -> Option<Literal>;
+    /// Go's `fmt.Sprint` of the function operand of a call or of a builtin reference, such
+    /// as `strings.MinRunes` or `list.UniqueItems()`.
+    fn func_name(&self) -> Option<String>;
+    /// Regular, optional and required fields, in order.
+    fn fields(&self) -> Vec<Field<Self>>;
+    /// Pattern constraints `[p]: v` as (pattern, value).
+    fn patterns(&self) -> Vec<(Self, Self)>;
+    /// Go's `LookupPath(MakePath(AnyString))`: what `...` or a universal pattern allows.
+    fn any_field(&self) -> Option<Self>;
+    /// The elements of a list, and what elements past them must be (`[...T]`).
+    fn list(&self) -> (Vec<Self>, Option<Self>);
+    fn is_closed(&self) -> bool;
+    fn is_closed_recursively(&self) -> bool;
+    /// Whether the value is concrete through and through (Go's `Validate(Concrete(true))`).
+    fn is_fully_concrete(&self) -> bool;
+    /// The doc comments of the value, trimmed.
+    fn doc(&self) -> Vec<String>;
+}
+
+/// Names the definition for a reference path.
+pub type NameFn = dyn Fn(&CuePath) -> String;
+/// The description of a value from its doc comments.
+pub type DescriptionFn = dyn Fn(&[String]) -> String;
+
+/// Options for [`generate`] (Go's `GenerateConfig`).
+#[derive(Default)]
+#[non_exhaustive]
+pub struct GenerateConfig {
+    /// [`Version::Draft2020_12`] (the default), [`Version::Draft7`] or [`Version::OpenApi`].
+    pub version: Version,
+    /// Never add `additionalProperties: false` to closed structs.
+    pub explicit_open: bool,
+    /// Names the definition of a reference; Go's `DefaultNameFunc` (selectors joined by `.`,
+    /// without `#`) if unset.
+    pub name_func: Option<Box<NameFn>>,
+    /// The description of a value; its doc comments joined by blank lines if unset.
+    pub description_func: Option<Box<DescriptionFn>>,
+}
+
+impl std::fmt::Debug for GenerateConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GenerateConfig")
+            .field("version", &self.version)
+            .field("explicit_open", &self.explicit_open)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Open,
+    Closed,
+    ClosedRecursively,
+}
+
+impl Mode {
+    fn descend(self) -> Mode {
+        if self == Mode::ClosedRecursively {
+            self
+        } else {
+            Mode::Open
+        }
+    }
+}
+
+type I = usize;
+
+/// How deeply values may nest (a cycle the reference tracking misses ends here).
+const MAX_DEPTH: usize = 200;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Item {
+    True,
+    False,
+    AllOf(Vec<I>),
+    AnyOf(Vec<I>),
+    Not(I),
+    Const(Literal),
+    Enum(Vec<Literal>),
+    Ref(usize),
+    Description(String, I),
+    Type(Vec<&'static str>),
+    Bytes,
+    Pattern(String),
+    Bounds(Op, String, bool),
+    MultipleOf(String),
+    LengthBounds(Op, i64),
+    ItemsBounds(Op, i64),
+    PropertyBounds(Op, i64),
+    Items(Vec<I>, Option<I>),
+    UniqueItems,
+    Properties {
+        properties: BTreeMap<String, I>,
+        required: Vec<String>,
+        additional: Option<I>,
+        patterns: BTreeMap<String, I>,
+    },
+}
+
+struct Dialect {
+    schema_keyword: bool,
+    ref_prefix: &'static [&'static str],
+    type_array: bool,
+    nullable: bool,
+    numeric_exclusive: bool,
+    supports_const: bool,
+    tuples: Tuples,
+    pattern_properties: bool,
+    ref_siblings: bool,
+    bytes_content_encoding: bool,
+}
+
+#[derive(PartialEq)]
+enum Tuples {
+    PrefixItems,
+    ItemsArray,
+    Widen,
+}
+
+fn dialect(v: Version) -> Result<Dialect, String> {
+    Ok(match v {
+        Version::Draft2020_12 | Version::Unknown => Dialect {
+            schema_keyword: true,
+            ref_prefix: &["$defs"],
+            type_array: true,
+            nullable: false,
+            numeric_exclusive: true,
+            supports_const: true,
+            tuples: Tuples::PrefixItems,
+            pattern_properties: true,
+            ref_siblings: true,
+            bytes_content_encoding: true,
+        },
+        Version::Draft7 => Dialect {
+            schema_keyword: true,
+            ref_prefix: &["definitions"],
+            type_array: true,
+            nullable: false,
+            numeric_exclusive: true,
+            supports_const: true,
+            tuples: Tuples::ItemsArray,
+            pattern_properties: true,
+            ref_siblings: false,
+            bytes_content_encoding: true,
+        },
+        Version::OpenApi => Dialect {
+            schema_keyword: false,
+            ref_prefix: &["components", "schemas"],
+            type_array: false,
+            nullable: true,
+            numeric_exclusive: false,
+            supports_const: false,
+            tuples: Tuples::Widen,
+            pattern_properties: false,
+            ref_siblings: false,
+            bytes_content_encoding: false,
+        },
+        v => {
+            return Err(format!(
+                "version {} is not supported for generating JSON Schema",
+                v.as_str()
+            ));
+        }
+    })
+}
+
+struct Gen<'c, V> {
+    cfg: &'c GenerateConfig,
+    d: Dialect,
+    items: Vec<Item>,
+    interned: HashMap<Item, I>,
+    /// Referenced paths and their definitions (`None` while being built).
+    defs: Vec<(CuePath, Option<I>)>,
+    errs: Vec<String>,
+    depth: usize,
+    _v: std::marker::PhantomData<V>,
+}
+
+/// Generates the JSON Schema for `v` as CUE syntax (Go's `Generate` followed by
+/// `format.Node`).
+pub fn generate<V: SchemaValue>(v: &V, cfg: &GenerateConfig) -> Result<String, String> {
+    let mut version = cfg.version;
+    if version == Version::Unknown {
+        version = Version::Draft2020_12;
+    }
+    let mut g = Gen {
+        cfg,
+        d: dialect(version)?,
+        items: Vec::new(),
+        interned: HashMap::new(),
+        defs: Vec::new(),
+        errs: Vec::new(),
+        depth: 0,
+        _v: std::marker::PhantomData,
+    };
+    let mode = if v.is_closed_recursively() {
+        Mode::ClosedRecursively
+    } else if v.is_closed() {
+        Mode::Closed
+    } else {
+        Mode::Open
+    };
+    let root = g.make_item(v, mode);
+    let names = g.assign_names()?;
+    let root = g.optimize(root);
+    let mut o = Out::default();
+    let expr = g.render(&mut o, root);
+    if let Some(e) = g.errs.first() {
+        return Err(e.clone());
+    }
+    let mut fields = match expr {
+        R::False => return Err("schema cannot be satisfied".into()),
+        R::True => Vec::new(),
+        R::Struct(f) => f,
+    };
+    if g.d.schema_keyword {
+        let s = o.string(version_uri(version));
+        fields.push(("$schema".into(), s));
+    }
+    if !names.is_empty() {
+        let mut defs = Vec::new();
+        for (name, i) in names {
+            let def = g.optimize(i);
+            let r = g.render(&mut o, def);
+            let e = lit_of(&mut o, r);
+            defs.push((name, e));
+        }
+        let mut value = build_struct(&mut o, defs, false);
+        for k in g.d.ref_prefix[1..].iter().rev() {
+            value = build_struct(&mut o, vec![((*k).to_owned(), value)], false);
+        }
+        fields.push((g.d.ref_prefix[0].to_owned(), value));
+    }
+    let fields = g.isolate_ref(&mut o, fields);
+    let st = schema_struct(&mut o, fields, true);
+    if let Some(e) = g.errs.first() {
+        return Err(e.clone());
+    }
+    Ok(o.print(st))
+}
+
+fn version_uri(v: Version) -> &'static str {
+    match v {
+        Version::Draft7 => "http://json-schema.org/draft-07/schema#",
+        Version::OpenApi => "",
+        _ => "https://json-schema.org/draft/2020-12/schema",
+    }
+}
+
+/// A rendered schema: `true`, `false`, or the fields of a schema object.
+enum R {
+    True,
+    False,
+    Struct(Vec<(String, NodeId)>),
+}
+
+impl<V: SchemaValue> Gen<'_, V> {
+    fn intern(&mut self, it: Item) -> I {
+        if let Some(&i) = self.interned.get(&it) {
+            return i;
+        }
+        let i = self.items.len();
+        self.items.push(it.clone());
+        self.interned.insert(it, i);
+        i
+    }
+
+    fn item(&self, i: I) -> &Item {
+        &self.items[i]
+    }
+
+    fn make_item(&mut self, v: &V, mode: Mode) -> I {
+        if self.depth > MAX_DEPTH {
+            self.errs.push("value nested too deeply".into());
+            return self.intern(Item::False);
+        }
+        self.depth += 1;
+        let it = self.make_item0(v, mode);
+        self.depth -= 1;
+        let mut i = self.intern(it);
+        let docs = v.doc();
+        let desc = match &self.cfg.description_func {
+            Some(f) => f(&docs),
+            None => docs.join("\n\n"),
+        };
+        if !desc.is_empty() {
+            i = self.intern(Item::Description(desc, i));
+        }
+        i
+    }
+
+    fn all_of(&mut self, elems: Vec<Item>) -> Item {
+        Item::AllOf(elems.into_iter().map(|e| self.intern(e)).collect())
+    }
+
+    fn make_item0(&mut self, v: &V, mode: Mode) -> Item {
+        let (op, args) = v.expr();
+        let mut v = v.clone();
+        match op {
+            Op::None | Op::Selector => {
+                if op == Op::None && args.len() == 1 {
+                    v = args[0].clone();
+                }
+                if let Some((root, path)) = v.reference() {
+                    if let Some(it) = self.make_call_item(&[v.clone()], mode) {
+                        return it;
+                    }
+                    if !path.0.is_empty() {
+                        return self.make_ref(&root, path);
+                    }
+                }
+            }
+            Op::And => {
+                if v.kind() == Kind::STRUCT {
+                    let st = self.make_struct_item(&v, mode);
+                    return self.all_of(vec![st, Item::Type(vec!["object"])]);
+                }
+                let elems = args.iter().map(|a| self.make_item(a, Mode::Open)).collect();
+                return Item::AllOf(elems);
+            }
+            Op::Or => {
+                let elems = args.iter().map(|a| self.make_item(a, mode)).collect();
+                return Item::AnyOf(elems);
+            }
+            Op::Spread => {}
+            Op::RegexMatch | Op::NotRegexMatch => {
+                let Some(Literal::String(re)) = args.first().and_then(SchemaValue::literal) else {
+                    self.errs.push("regular expression is not a string".into());
+                    return Item::False;
+                };
+                let mut m = Item::Pattern(re);
+                if op == Op::NotRegexMatch {
+                    let i = self.intern(m);
+                    m = Item::Not(i);
+                }
+                return self.all_of(vec![Item::Type(vec!["string"]), m]);
+            }
+            Op::Equal | Op::NotEqual if args.len() == 1 => {
+                let Some(lit) = args[0].literal() else {
+                    return Item::True;
+                };
+                if op == Op::Equal {
+                    return Item::Const(lit);
+                }
+                let i = self.intern(Item::Const(lit));
+                return Item::Not(i);
+            }
+            Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual if args.len() == 1 => {
+                match args[0].literal() {
+                    None => return Item::True,
+                    Some(Literal::Int(n)) => {
+                        return self
+                            .all_of(vec![Item::Bounds(op, n, true), Item::Type(vec!["number"])]);
+                    }
+                    Some(Literal::Float(n)) => {
+                        return self
+                            .all_of(vec![Item::Bounds(op, n, false), Item::Type(vec!["number"])]);
+                    }
+                    Some(Literal::String(_)) => return Item::Type(vec!["string"]),
+                    Some(_) => {
+                        self.errs.push("bad argument to unary comparison".into());
+                        return Item::False;
+                    }
+                }
+            }
+            Op::Call => {
+                if let Some(it) = self.make_call_item(&args, mode) {
+                    return it;
+                }
+                if v.literal().is_none() {
+                    return Item::True;
+                }
+            }
+            _ => {}
+        }
+        if let Some(lit) = v.literal()
+            && lit != Literal::Null
+        {
+            return Item::Const(lit);
+        }
+        let kind = v.incomplete_kind();
+        if kind == Kind::TOP {
+            return Item::True;
+        }
+        let extra = if kind == Kind::STRUCT {
+            Some(self.make_struct_item(&v, mode))
+        } else if kind == Kind::LIST {
+            Some(self.make_list_item(&v, mode))
+        } else if kind == Kind::BYTES {
+            Some(Item::Bytes)
+        } else {
+            None
+        };
+        let mut elems = Vec::new();
+        let kinds = kind_to_types(kind);
+        if !kinds.is_empty() {
+            elems.push(Item::Type(kinds));
+        }
+        elems.extend(extra);
+        match elems.len() {
+            0 => Item::True,
+            1 => elems.pop().unwrap_or(Item::True),
+            _ => self.all_of(elems),
+        }
+    }
+
+    fn make_ref(&mut self, root: &V, path: CuePath) -> Item {
+        if let Some(i) = self.defs.iter().position(|(p, _)| *p == path) {
+            return Item::Ref(i);
+        }
+        let Some(target) = root.lookup(&path) else {
+            self.errs.push(format!("reference {path} not found"));
+            return Item::False;
+        };
+        let i = self.defs.len();
+        let def_mode = if is_definition(&path) {
+            Mode::ClosedRecursively
+        } else {
+            Mode::Open
+        };
+        self.defs.push((path, None));
+        let item = self.make_item(&target, def_mode);
+        self.defs[i].1 = Some(item);
+        Item::Ref(i)
+    }
+
+    fn make_call_item(&mut self, args: &[V], mode: Mode) -> Option<Item> {
+        let name = args.first()?.func_name()?;
+        let int_arg = |g: &mut Self| match args.get(1).and_then(SchemaValue::literal) {
+            Some(Literal::Int(n)) => n.parse::<i64>().ok(),
+            _ => {
+                g.errs.push(format!("{name} expects an integer argument"));
+                None
+            }
+        };
+        let bound = |name: &str| {
+            if name.ends_with("Min") || name.contains(".Min") {
+                Op::GreaterEqual
+            } else {
+                Op::LessEqual
+            }
+        };
+        Some(match name.as_str() {
+            "error()" | "error" => Item::False,
+            "close" => {
+                let mode = if mode == Mode::Open {
+                    Mode::Closed
+                } else {
+                    mode
+                };
+                let i = self.make_item(args.get(1)?, mode);
+                self.item(i).clone()
+            }
+            "strings.MinRunes" | "strings.MaxRunes" => {
+                let Some(n) = int_arg(self) else {
+                    return Some(Item::False);
+                };
+                self.all_of(vec![
+                    Item::Type(vec!["string"]),
+                    Item::LengthBounds(bound(&name), n),
+                ])
+            }
+            "math.MultipleOf" => {
+                let Some(Literal::Int(n) | Literal::Float(n)) =
+                    args.get(1).and_then(SchemaValue::literal)
+                else {
+                    return Some(Item::False);
+                };
+                self.all_of(vec![Item::Type(vec!["number"]), Item::MultipleOf(n)])
+            }
+            "list.UniqueItems" | "list.UniqueItems()" => {
+                self.all_of(vec![Item::Type(vec!["array"]), Item::UniqueItems])
+            }
+            "list.MinItems" | "list.MaxItems" => {
+                let Some(n) = int_arg(self) else {
+                    return Some(Item::False);
+                };
+                self.all_of(vec![
+                    Item::Type(vec!["array"]),
+                    Item::ItemsBounds(bound(&name), n),
+                ])
+            }
+            "struct.MinFields" | "struct.MaxFields" => {
+                let Some(n) = int_arg(self) else {
+                    return Some(Item::False);
+                };
+                self.all_of(vec![
+                    Item::Type(vec!["object"]),
+                    Item::PropertyBounds(bound(&name), n),
+                ])
+            }
+            _ => return None,
+        })
+    }
+
+    fn make_struct_item(&mut self, v: &V, mode: Mode) -> Item {
+        let mut properties: BTreeMap<String, I> = BTreeMap::new();
+        let mut patterns: BTreeMap<String, I> = BTreeMap::new();
+        let mut required = BTreeSet::new();
+        let mut all_of = Vec::new();
+        let mut universal = false;
+        let mut conj = Vec::new();
+        conjuncts(v, &mut conj);
+        for mut c in conj {
+            if let Some((root, path)) = c.reference() {
+                if mode != Mode::Open && !is_definition(&path) && c.kind() == Kind::STRUCT {
+                    match root.lookup(&path) {
+                        Some(t) => c = t,
+                        None => continue,
+                    }
+                } else {
+                    all_of.push(self.make_item(&c, Mode::Open));
+                    continue;
+                }
+            } else if c.kind() != Kind::STRUCT {
+                all_of.push(self.make_item(&c, Mode::Open));
+                continue;
+            }
+            for (pat, val) in c.patterns() {
+                let re = match pat.literal() {
+                    Some(Literal::String(s)) => Some(format!("^{}$", regex_quote(&s))),
+                    _ => match pat.expr() {
+                        (Op::RegexMatch, a) => match a.first().and_then(SchemaValue::literal) {
+                            Some(Literal::String(s)) => Some(s),
+                            _ => None,
+                        },
+                        _ if pat.incomplete_kind() == Kind::STRING => Some(String::new()),
+                        _ => None,
+                    },
+                };
+                if let Some(re) = re {
+                    if re.is_empty() {
+                        universal = true;
+                    }
+                    let it = self.make_item(&val, mode.descend());
+                    let j = join(self, patterns.get(&re).copied(), Some(it));
+                    patterns.insert(re, j);
+                } else {
+                    let t = self.intern(Item::True);
+                    let j = join(self, patterns.get("").copied(), Some(t));
+                    patterns.insert(String::new(), j);
+                }
+            }
+            for f in c.fields() {
+                match f.kind {
+                    FieldKind::Optional => {}
+                    FieldKind::Required => {
+                        required.insert(f.name.clone());
+                    }
+                    FieldKind::Regular => {
+                        if !f.value.is_fully_concrete() {
+                            required.insert(f.name.clone());
+                        }
+                    }
+                }
+                let it = self.make_item(&f.value, mode.descend());
+                let j = join(self, properties.get(&f.name).copied(), Some(it));
+                properties.insert(f.name, j);
+            }
+        }
+        let mut additional = None;
+        if let Some(e) = v.any_field()
+            && !universal
+        {
+            let c = self.make_item(&e, mode.descend());
+            if self.is_true(c) {
+                let j = join(self, patterns.get("").copied(), Some(c));
+                patterns.insert(String::new(), j);
+            } else {
+                additional = Some(c);
+            }
+        }
+        if (patterns.get("").is_some_and(|&c| self.is_true(c)) || properties.is_empty())
+            && let Some(c) = patterns.remove("")
+        {
+            additional = Some(join(self, additional, Some(c)));
+        }
+        if mode != Mode::Open
+            && !self.cfg.explicit_open
+            && additional.is_none()
+            && (!properties.is_empty() || all_of.is_empty())
+        {
+            additional = Some(self.intern(Item::False));
+        }
+        let has = !properties.is_empty()
+            || !required.is_empty()
+            || !patterns.is_empty()
+            || additional.is_some();
+        let props = Item::Properties {
+            properties,
+            required: required.into_iter().collect(),
+            additional,
+            patterns,
+        };
+        if !all_of.is_empty() {
+            if has {
+                let p = self.intern(props);
+                all_of.push(p);
+            }
+            return Item::AllOf(all_of);
+        }
+        if has { props } else { Item::True }
+    }
+
+    fn make_list_item(&mut self, v: &V, mode: Mode) -> Item {
+        let (elems, rest) = v.list();
+        let closed = rest.is_none();
+        let n = elems.len();
+        let prefix: Vec<I> = elems.iter().map(|e| self.make_item(e, mode)).collect();
+        let mut a = vec![self.intern(Item::Type(vec!["array"]))];
+        if n > 0 {
+            a.push(self.intern(Item::ItemsBounds(
+                Op::GreaterEqual,
+                i64::try_from(n).unwrap_or(i64::MAX),
+            )));
+        }
+        let mut rest_item = None;
+        if closed {
+            a.push(self.intern(Item::ItemsBounds(
+                Op::LessEqual,
+                i64::try_from(n).unwrap_or(i64::MAX),
+            )));
+        } else if let Some(r) = rest {
+            let r = self.make_item(&r, mode);
+            if !self.is_true(r) {
+                rest_item = Some(r);
+            }
+        }
+        if rest_item.is_some() || !prefix.is_empty() {
+            a.push(self.intern(Item::Items(prefix, rest_item)));
+        }
+        Item::AllOf(a)
+    }
+
+    fn is_true(&self, i: I) -> bool {
+        matches!(self.item(i), Item::True)
+    }
+
+    fn assign_names(&mut self) -> Result<Vec<(String, I)>, String> {
+        let mut out: Vec<(String, I)> = Vec::new();
+        for (path, item) in &self.defs {
+            let name = match &self.cfg.name_func {
+                Some(f) => f(path),
+                None => default_name(path),
+            };
+            if name.is_empty() {
+                return Err("NamesFunc did not set Name field in all *CUERef values".into());
+            }
+            out.push((name, item.unwrap_or(0)));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        if let Some(w) = out.windows(2).find(|w| w[0].0 == w[1].0) {
+            return Err(format!("NamesFunc returned non-unique name {:?}", w[0].0));
+        }
+        Ok(out)
+    }
+
+    fn ref_name(&self, i: usize) -> String {
+        let path = &self.defs[i].0;
+        match &self.cfg.name_func {
+            Some(f) => f(path),
+            None => default_name(path),
+        }
+    }
+
+    // --- optimization ---
+
+    fn optimize(&mut self, i: I) -> I {
+        let i = self.merge_all_of(i);
+        self.enum_from_const(i)
+    }
+
+    fn map_children(&mut self, i: I, f: fn(&mut Self, I) -> I) -> I {
+        let it = self.item(i).clone();
+        let new = match it {
+            Item::AllOf(e) => Item::AllOf(e.into_iter().map(|x| f(self, x)).collect()),
+            Item::AnyOf(e) => Item::AnyOf(e.into_iter().map(|x| f(self, x)).collect()),
+            Item::Not(x) => Item::Not(f(self, x)),
+            Item::Description(d, x) => Item::Description(d, f(self, x)),
+            Item::Items(p, r) => Item::Items(
+                p.into_iter().map(|x| f(self, x)).collect(),
+                r.map(|x| f(self, x)),
+            ),
+            Item::Properties {
+                properties,
+                required,
+                additional,
+                patterns,
+            } => Item::Properties {
+                properties: properties
+                    .into_iter()
+                    .map(|(k, x)| (k, f(self, x)))
+                    .collect(),
+                required,
+                additional: additional.map(|x| f(self, x)),
+                patterns: patterns.into_iter().map(|(k, x)| (k, f(self, x))).collect(),
+            },
+            other => return self.intern(other),
+        };
+        self.intern(new)
+    }
+
+    fn flatten(&self, i: I, out: &mut Vec<I>) {
+        match self.item(i) {
+            Item::AllOf(e) => {
+                for &x in e {
+                    self.flatten(x, out);
+                }
+            }
+            _ => out.push(i),
+        }
+    }
+
+    fn merge_all_of(&mut self, i: I) -> I {
+        if !matches!(self.item(i), Item::AllOf(_)) {
+            return self.map_children(i, Self::merge_all_of);
+        }
+        let mut flat = Vec::new();
+        self.flatten(i, &mut flat);
+        let mut elems: Vec<I> = Vec::new();
+        let mut type_at: Option<(usize, Kind)> = None;
+        for e in flat {
+            let e = self.merge_all_of(e);
+            if elems.contains(&e) {
+                continue;
+            }
+            if let Item::Type(t) = self.item(e) {
+                let kind = types_to_kind(t);
+                match type_at {
+                    None => type_at = Some((elems.len(), kind)),
+                    Some((at, k)) if k.0 & kind.0 != 0 => {
+                        let k = Kind(k.0 & kind.0);
+                        type_at = Some((at, k));
+                        elems[at] = self.intern(Item::Type(kind_to_types(k)));
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+            }
+            elems.push(e);
+        }
+        if elems.len() == 1 {
+            return elems[0];
+        }
+        self.intern(Item::AllOf(elems))
+    }
+
+    fn enum_from_const(&mut self, i: I) -> I {
+        if let Item::AnyOf(e) = self.item(i) {
+            let mut values = Vec::new();
+            for &x in e {
+                match self.item(x) {
+                    Item::Const(l) => values.push(l.clone()),
+                    _ => return i,
+                }
+            }
+            return self.intern(Item::Enum(values));
+        }
+        self.map_children(i, Self::enum_from_const)
+    }
+
+    // --- rendering ---
+
+    fn render_value(&mut self, o: &mut Out, i: I) -> NodeId {
+        let r = self.render(o, i);
+        lit_of(o, r)
+    }
+
+    fn render(&mut self, o: &mut Out, i: I) -> R {
+        let it = self.item(i).clone();
+        let one = |k: &str, v: NodeId| R::Struct(vec![(k.to_owned(), v)]);
+        match it {
+            Item::True => R::True,
+            Item::False => R::False,
+            Item::AllOf(elems) => self.render_all_of(o, &elems),
+            Item::AnyOf(elems) => {
+                if self.d.nullable
+                    && let Some(r) = self.render_nullable(o, &elems)
+                {
+                    return r;
+                }
+                let l = self.render_list(o, &elems);
+                one("anyOf", l)
+            }
+            Item::Not(x) => {
+                let v = self.render_value(o, x);
+                one("not", v)
+            }
+            Item::Const(l) => {
+                let v = literal(o, &l);
+                if self.d.supports_const {
+                    one("const", v)
+                } else {
+                    let l = o.list(vec![v]);
+                    one("enum", l)
+                }
+            }
+            Item::Enum(ls) => {
+                let vs = ls.iter().map(|l| literal(o, l)).collect();
+                let l = o.list(vs);
+                one("enum", l)
+            }
+            Item::Ref(d) => {
+                let mut uri = String::from("#");
+                for t in self.d.ref_prefix {
+                    uri.push('/');
+                    uri.push_str(t);
+                }
+                uri.push('/');
+                uri.push_str(&escape_fragment(&self.ref_name(d)));
+                let s = o.string(&uri);
+                one("$ref", s)
+            }
+            Item::Description(desc, x) => match self.render(o, x) {
+                R::Struct(mut f) => {
+                    let s = o.string(&desc);
+                    f.push(("description".into(), s));
+                    R::Struct(self.isolate_ref(o, f))
+                }
+                R::True => {
+                    let s = o.string(&desc);
+                    one("description", s)
+                }
+                R::False => R::False,
+            },
+            Item::Type(kinds) => self.render_type(o, &kinds),
+            Item::Bytes => {
+                let t = o.string("string");
+                let mut f = vec![("type".to_owned(), t)];
+                if self.d.bytes_content_encoding {
+                    let s = o.string("base64");
+                    f.push(("contentEncoding".into(), s));
+                } else {
+                    let s = o.string("byte");
+                    f.push(("format".into(), s));
+                }
+                R::Struct(f)
+            }
+            Item::Pattern(re) => {
+                let s = o.string(&re);
+                one("pattern", s)
+            }
+            Item::Bounds(op, n, int) => {
+                let num = o.lit(if int { T::Int } else { T::Float }, &n);
+                if !self.d.numeric_exclusive && matches!(op, Op::Less | Op::Greater) {
+                    let k = if op == Op::Less { "maximum" } else { "minimum" };
+                    let t = o.lit(T::True, "true");
+                    let ex = if op == Op::Less {
+                        "exclusiveMaximum"
+                    } else {
+                        "exclusiveMinimum"
+                    };
+                    return R::Struct(vec![(k.into(), num), (ex.into(), t)]);
+                }
+                let k = match op {
+                    Op::Less => "exclusiveMaximum",
+                    Op::LessEqual => "maximum",
+                    Op::Greater => "exclusiveMinimum",
+                    _ => "minimum",
+                };
+                one(k, num)
+            }
+            Item::MultipleOf(n) => {
+                let v = o.lit(T::Float, &n);
+                one("multipleOf", v)
+            }
+            Item::LengthBounds(op, n) => {
+                let v = o.int(n);
+                one(min_max(op, "Length"), v)
+            }
+            Item::ItemsBounds(op, n) => {
+                let v = o.int(n);
+                one(min_max(op, "Items"), v)
+            }
+            Item::PropertyBounds(op, n) => {
+                let v = o.int(n);
+                one(min_max(op, "Properties"), v)
+            }
+            Item::UniqueItems => {
+                let t = o.lit(T::True, "true");
+                one("uniqueItems", t)
+            }
+            Item::Items(prefix, rest) => self.render_items(o, &prefix, rest),
+            Item::Properties {
+                properties,
+                required,
+                additional,
+                patterns,
+            } => {
+                let mut f = Vec::new();
+                if !properties.is_empty() {
+                    let mut ps = Vec::new();
+                    for (k, x) in properties {
+                        let v = self.render_value(o, x);
+                        ps.push((k, v));
+                    }
+                    f.push(("properties".to_owned(), build_struct(o, ps, false)));
+                }
+                if !required.is_empty() {
+                    let rs = required.iter().map(|r| o.string(r)).collect();
+                    let l = o.list(rs);
+                    f.push(("required".into(), l));
+                }
+                if let Some(a) = additional {
+                    let v = self.render_value(o, a);
+                    f.push(("additionalProperties".into(), v));
+                }
+                if !patterns.is_empty() && self.d.pattern_properties {
+                    let mut ps = Vec::new();
+                    for (k, x) in patterns {
+                        let v = self.render_value(o, x);
+                        ps.push((k, v));
+                    }
+                    f.push(("patternProperties".into(), build_struct(o, ps, false)));
+                }
+                R::Struct(f)
+            }
+        }
+    }
+
+    fn render_list(&mut self, o: &mut Out, elems: &[I]) -> NodeId {
+        let vs = elems.iter().map(|&e| self.render_value(o, e)).collect();
+        o.list(vs)
+    }
+
+    fn render_all_of(&mut self, o: &mut Out, elems: &[I]) -> R {
+        let mut unmerged: Vec<Vec<(String, NodeId)>> = Vec::new();
+        let mut merged: Vec<(String, NodeId)> = Vec::new();
+        for &e in elems {
+            let f = match self.render(o, e) {
+                R::True => continue,
+                R::False => return R::False,
+                R::Struct(f) => f,
+            };
+            let mut avoid = !self.d.ref_siblings && f.iter().any(|(k, _)| k == "$ref");
+            if !avoid {
+                avoid = f
+                    .iter()
+                    .any(|(k, _)| merged.iter().any(|(m, _)| m == k || interacts(k, m)));
+            }
+            if avoid {
+                unmerged.push(f);
+            } else {
+                merged.extend(f);
+            }
+        }
+        if unmerged.is_empty() {
+            return R::Struct(merged);
+        }
+        if !merged.is_empty() {
+            unmerged.push(merged);
+        }
+        if unmerged.len() == 1 {
+            return R::Struct(unmerged.pop().unwrap_or_default());
+        }
+        let vs = unmerged
+            .into_iter()
+            .map(|f| schema_struct(o, f, false))
+            .collect();
+        let l = o.list(vs);
+        R::Struct(vec![("allOf".into(), l)])
+    }
+
+    fn render_nullable(&mut self, o: &mut Out, elems: &[I]) -> Option<R> {
+        let mut rest = None;
+        let mut null = false;
+        for &e in elems {
+            if matches!(self.item(e), Item::Type(t) if t.as_slice() == ["null"]) {
+                null = true;
+                continue;
+            }
+            if rest.is_some() {
+                return None;
+            }
+            rest = Some(e);
+        }
+        let rest = rest.filter(|_| null)?;
+        let R::Struct(mut f) = self.render(o, rest) else {
+            return None;
+        };
+        let t = o.lit(T::True, "true");
+        f.push(("nullable".into(), t));
+        Some(R::Struct(self.isolate_ref(o, f)))
+    }
+
+    fn render_type(&mut self, o: &mut Out, kinds: &[&'static str]) -> R {
+        let mut kinds = kinds.to_vec();
+        let mut nullable = false;
+        if self.d.nullable
+            && let Some(j) = kinds.iter().position(|k| *k == "null")
+        {
+            nullable = true;
+            kinds.remove(j);
+        }
+        if nullable && kinds.is_empty() {
+            let n = o.null();
+            let l = o.list(vec![n]);
+            return R::Struct(vec![("enum".into(), l)]);
+        }
+        let mut f = Vec::new();
+        if kinds.len() == 1 {
+            let s = o.string(kinds[0]);
+            f.push(("type".to_owned(), s));
+        } else if self.d.type_array {
+            let vs = kinds.iter().map(|k| o.string(k)).collect();
+            let l = o.list(vs);
+            f.push(("type".into(), l));
+        } else {
+            let vs = kinds
+                .iter()
+                .map(|k| {
+                    let s = o.string(k);
+                    schema_struct(o, vec![("type".into(), s)], false)
+                })
+                .collect();
+            let l = o.list(vs);
+            f.push(("anyOf".into(), l));
+        }
+        if nullable {
+            let t = o.lit(T::True, "true");
+            f.push(("nullable".into(), t));
+        }
+        R::Struct(f)
+    }
+
+    fn render_items(&mut self, o: &mut Out, prefix: &[I], rest: Option<I>) -> R {
+        let mut ps: Vec<NodeId> = prefix.iter().map(|&p| self.render_value(o, p)).collect();
+        let rest = rest.map(|r| self.render_value(o, r));
+        let mut f = Vec::new();
+        match self.d.tuples {
+            Tuples::PrefixItems => {
+                if !ps.is_empty() {
+                    f.push(("prefixItems".to_owned(), o.list(ps)));
+                }
+                if let Some(r) = rest {
+                    f.push(("items".into(), r));
+                }
+            }
+            Tuples::ItemsArray => {
+                if ps.is_empty() {
+                    if let Some(r) = rest {
+                        f.push(("items".into(), r));
+                    }
+                } else {
+                    f.push(("items".into(), o.list(ps)));
+                    if let Some(r) = rest {
+                        f.push(("additionalItems".into(), r));
+                    }
+                }
+            }
+            Tuples::Widen => {
+                ps.extend(rest);
+                match ps.len() {
+                    0 => {}
+                    1 => f.push(("items".into(), ps[0])),
+                    _ => {
+                        let l = o.list(ps);
+                        let any = schema_struct(o, vec![("anyOf".into(), l)], false);
+                        f.push(("items".into(), any));
+                    }
+                }
+            }
+        }
+        R::Struct(f)
+    }
+
+    /// Go's `isolateRef`: for dialects that ignore keywords next to `$ref`, wraps it in
+    /// `allOf`.
+    fn isolate_ref(&self, o: &mut Out, mut f: Vec<(String, NodeId)>) -> Vec<(String, NodeId)> {
+        if self.d.ref_siblings || f.len() < 2 {
+            return f;
+        }
+        for e in &mut f {
+            if e.0 == "$ref" {
+                let r = schema_struct(o, vec![("$ref".into(), e.1)], false);
+                *e = ("allOf".into(), o.list(vec![r]));
+            }
+        }
+        f
+    }
+}
+
+fn lit_of(o: &mut Out, r: R) -> NodeId {
+    match r {
+        R::True => o.lit(T::True, "true"),
+        R::False => o.lit(T::False, "false"),
+        R::Struct(f) => schema_struct(o, f, false),
+    }
+}
+
+fn interacts(a: &str, b: &str) -> bool {
+    const GROUPS: [&[&str]; 4] = [
+        &["properties", "patternProperties", "additionalProperties"],
+        &["contains", "maxContains", "minContains"],
+        &["items", "additionalItems", "prefixItems"],
+        &["if", "then", "else"],
+    ];
+    GROUPS.iter().any(|g| g.contains(&a) && g.contains(&b))
+}
+
+fn label_priority(s: &str) -> usize {
+    match s {
+        "$schema" => 0,
+        "$defs" | "definitions" | "components" => 1,
+        "type" | "nullable" => 2,
+        "description" => 3,
+        "properties" | "patternProperties" | "additionalProperties" => 8,
+        "contains" | "maxContains" | "minContains" => 9,
+        "items" | "additionalItems" | "prefixItems" => 10,
+        "if" | "then" | "else" => 11,
+        _ => 1000,
+    }
+}
+
+/// Go's `makeSchemaStructLit`: fields sorted by keyword priority, then name.
+fn schema_struct(o: &mut Out, mut f: Vec<(String, NodeId)>, braces: bool) -> NodeId {
+    f.sort_by(|a, b| {
+        label_priority(&a.0)
+            .cmp(&label_priority(&b.0))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    build_struct(o, f, braces)
+}
+
+fn build_struct(o: &mut Out, f: Vec<(String, NodeId)>, braces: bool) -> NodeId {
+    let elts = f
+        .into_iter()
+        .map(|(k, v)| {
+            let label = if is_valid_ident(&k) && !k.starts_with('#') && !k.starts_with('_') {
+                o.ident(&k)
+            } else {
+                o.string(&k)
+            };
+            o.field(label, Constraint::None, v)
+        })
+        .collect();
+    if braces {
+        o.struct_(elts)
+    } else {
+        o.struct_raw(elts)
+    }
+}
+
+fn literal(o: &mut Out, l: &Literal) -> NodeId {
+    match l {
+        Literal::Null => o.null(),
+        Literal::Bool(true) => o.lit(T::True, "true"),
+        Literal::Bool(false) => o.lit(T::False, "false"),
+        Literal::Int(n) => o.lit(T::Int, n),
+        Literal::Float(n) => o.lit(T::Float, n),
+        Literal::String(s) => o.string(s),
+        Literal::List(xs) => {
+            let vs = xs.iter().map(|x| literal(o, x)).collect();
+            o.list(vs)
+        }
+        Literal::Struct(fs) => {
+            let fs = fs.iter().map(|(k, x)| (k.clone(), literal(o, x))).collect();
+            build_struct(o, fs, true)
+        }
+    }
+}
+
+fn min_max(op: Op, what: &str) -> &'static str {
+    match (op == Op::GreaterEqual, what) {
+        (true, "Length") => "minLength",
+        (false, "Length") => "maxLength",
+        (true, "Items") => "minItems",
+        (false, "Items") => "maxItems",
+        (true, _) => "minProperties",
+        (false, _) => "maxProperties",
+    }
+}
+
+fn join<V: SchemaValue>(g: &mut Gen<'_, V>, a: Option<I>, b: Option<I>) -> I {
+    match (a, b) {
+        (None, Some(b)) => b,
+        (Some(a), None) => a,
+        (Some(a), Some(b)) if g.is_true(a) => b,
+        (Some(a), Some(b)) if g.is_true(b) => a,
+        (Some(a), Some(b)) => g.intern(Item::AllOf(vec![a, b])),
+        (None, None) => g.intern(Item::True),
+    }
+}
+
+/// Go's `valueConjuncts`: the operands of nested `&`.
+fn conjuncts<V: SchemaValue>(v: &V, out: &mut Vec<V>) {
+    match v.expr() {
+        (Op::And, args) => {
+            for a in &args {
+                conjuncts(a, out);
+            }
+        }
+        _ => out.push(v.clone()),
+    }
+}
+
+fn is_definition(p: &CuePath) -> bool {
+    matches!(p.0.last(), Some(Selector::Def(_) | Selector::HiddenDef(_)))
+}
+
+/// Go's `DefaultNameFunc` for unambiguous names: the last selector, without `#`.
+fn default_name(p: &CuePath) -> String {
+    match p.0.last() {
+        Some(Selector::Def(n) | Selector::HiddenDef(n)) => {
+            n.trim_start_matches('_').trim_start_matches('#').to_owned()
+        }
+        Some(Selector::Str(n) | Selector::Hidden(n)) => n.clone(),
+        Some(Selector::Index(i)) => i.to_string(),
+        None => String::new(),
+    }
+}
+
+fn escape_fragment(s: &str) -> String {
+    let tok = s.replace('~', "~0").replace('/', "~1");
+    let mut out = String::new();
+    for b in tok.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?".contains(&b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+fn regex_quote(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if "\\.+*?()|[]{}^$".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn types_to_kind(t: &[&str]) -> Kind {
+    let mut k = 0;
+    for t in t {
+        k |= match *t {
+            "null" => Kind::NULL.0,
+            "boolean" => Kind::BOOL.0,
+            "string" => Kind::STRING.0,
+            "number" => Kind::NUMBER.0,
+            "integer" => Kind::INT.0,
+            "object" => Kind::STRUCT.0,
+            "array" => Kind::LIST.0,
+            _ => 0,
+        };
+    }
+    Kind(k)
+}
+
+fn kind_to_types(mut k: Kind) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if k.has(Kind::FLOAT) {
+        k.0 &= !Kind::NUMBER.0;
+        out.push("number");
+    }
+    for (bit, name) in [
+        (Kind::NULL, "null"),
+        (Kind::BOOL, "boolean"),
+        (Kind::INT, "integer"),
+        (Kind::STRING, "string"),
+        (Kind::LIST, "array"),
+        (Kind::STRUCT, "object"),
+    ] {
+        if k.has(bit) {
+            out.push(name);
+        }
+    }
+    out
+}

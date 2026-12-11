@@ -17,6 +17,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]
 
 pub mod crd;
+pub mod cue;
+pub mod generate;
 pub mod jsonschema;
 mod lit;
 pub mod openapi;
