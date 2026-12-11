@@ -1,0 +1,3 @@
+exit 1
+a: incompatible list lengths (1 and 2):
+    ./dup_list_len.json:1:17

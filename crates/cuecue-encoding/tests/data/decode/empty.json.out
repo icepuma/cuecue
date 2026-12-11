@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: unexpected end of JSON input:
+    ./empty.json:1:1

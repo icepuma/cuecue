@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character ']' in numeric literal:
+    ./bad_exp.json:1:4

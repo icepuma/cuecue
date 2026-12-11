@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '{' after top-level value:
+    ./two_values.json:2:1

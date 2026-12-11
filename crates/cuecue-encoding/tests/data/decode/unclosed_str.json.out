@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: unexpected end of JSON input:
+    ./unclosed_str.json:1:4

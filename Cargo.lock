@@ -60,6 +60,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuecue-encoding"
+version = "0.1.0"
+dependencies = [
+ "cuecue-syntax",
+ "divan",
+]
+
+[[package]]
 name = "cuecue-num"
 version = "0.1.0"
 dependencies = [

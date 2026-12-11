@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character 'a' looking for beginning of object key string:
+    ./bad_key.json:1:2

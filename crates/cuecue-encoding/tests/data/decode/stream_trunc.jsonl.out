@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: unexpected EOF:
+    ./stream_trunc.jsonl:1:8

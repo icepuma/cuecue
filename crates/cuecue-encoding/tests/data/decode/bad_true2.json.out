@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character 'x' in literal true (expecting 'e'):
+    ./bad_true2.json:1:5
