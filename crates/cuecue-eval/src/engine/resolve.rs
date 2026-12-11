@@ -313,8 +313,19 @@ impl Engine {
         // disjunctions, so a lookup reads its fields so far.
         let let_errs_pending =
             self.let_vertices.contains(&p) && px.status != Status::Final && !px.is_disjunction;
+        // The error of comprehensions blocked when it was expanded becomes the value only
+        // when it is finalized (Go's `nodeContext.errs`).
+        let blocked = px.status != Status::Final
+            && px
+                .extra
+                .as_ref()
+                .and_then(|x| x.blocked_err.as_ref())
+                .map(std::sync::Arc::as_ptr)
+                == px.err.as_ref().map(std::sync::Arc::as_ptr)
+            && px.err.is_some();
         if let Some(e) = &px.err
             && !let_errs_pending
+            && !blocked
             && (!e.is_incomplete() || (e.code != ErrCode::Cycle && px.status != Status::Expanding))
         {
             return Err(e.clone());

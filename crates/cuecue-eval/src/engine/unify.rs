@@ -393,7 +393,16 @@ impl Engine {
             {
                 continue;
             }
+            let comp = matches!(p, Pending::Comp { .. }) && b.is_incomplete();
+            let first = self.store.v(ctx.v).err.is_none()
+                || self.store.v(ctx.v).extra.as_ref().is_some_and(|e| {
+                    e.blocked_err.is_some()
+                        && e.blocked_err.as_ref().map(Arc::as_ptr)
+                            == self.store.v(ctx.v).err.as_ref().map(Arc::as_ptr)
+                });
             self.add_err(ctx.v, b);
+            let err = self.store.v(ctx.v).err.clone();
+            self.store.vm(ctx.v).extra().blocked_err = if comp && first { err } else { None };
         }
     }
 
