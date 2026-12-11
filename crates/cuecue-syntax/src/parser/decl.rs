@@ -1,0 +1,517 @@
+//! Declarations: fields, labels, embeddings, `let` and comprehensions.
+
+use super::{Parser, expr::is_label_kind};
+use crate::Span;
+use crate::ast::{
+    Attribute, Clause, Comprehension, Constraint, Decl, ExprId, ExprKind, Field, Ident, Label,
+    PostfixAlias, Slice,
+};
+use crate::lexer::TokenKind as T;
+
+/// Result of `parse_label`.
+struct LabelRes {
+    label: Option<ExprId>,
+    expr: Option<ExprId>,
+    decl: Option<Decl>,
+}
+
+/// A field in a chain `a: b: c: value`, before its value is known.
+struct PendingField {
+    label: Label,
+    alias: Option<Ident>,
+    postfix_alias: Option<PostfixAlias>,
+    constraint: Constraint,
+    start: u32,
+}
+impl Parser<'_> {
+    pub(super) fn consume_decl_comma(&mut self) {
+        if self.at_comma("struct literal", &[T::RBrace, T::Eof]) {
+            self.next();
+        }
+    }
+
+    pub(super) fn parse_field_list(&mut self) -> Slice<Decl> {
+        let base = self.scratch_decls.len();
+        while self.tok.kind != T::RBrace && self.tok.kind != T::Eof {
+            let d = match self.tok.kind {
+                T::Attribute => {
+                    let a = self.parse_attribute(false);
+                    self.consume_decl_comma();
+                    Decl::Attribute(a)
+                }
+                T::Ellipsis => {
+                    let span = self.tok.span;
+                    self.next();
+                    self.consume_decl_comma();
+                    Decl::Ellipsis(span)
+                }
+                _ => self.parse_field(),
+            };
+            self.scratch_decls.push(d);
+        }
+        commit!(self, scratch_decls, decls, base)
+    }
+
+    /// `Err` carries the `let` keyword as an identifier when it is used as a label.
+    pub(super) fn parse_let_decl(&mut self) -> Result<Decl, ExprId> {
+        let start = self.pos();
+        self.expect(T::Let);
+        if self.tok.kind != T::Ident {
+            return Err(self.keyword_ident(T::Let, start));
+        }
+        let ident = self.parse_ident_decl();
+        self.expect(T::Bind);
+        let expr = self.parse_rhs();
+        let span = Span::new(start, self.prev_end);
+        self.consume_decl_comma();
+        Ok(Decl::Let { ident, expr, span })
+    }
+
+    pub(super) fn parse_comprehension(&mut self) -> Result<Decl, ExprId> {
+        let tok = self.tok.kind;
+        let start = self.pos();
+        let Some(clauses) = self.parse_comprehension_clauses() else {
+            return Err(self.keyword_ident(tok, start));
+        };
+        let value = self.parse_struct();
+        let fallback = self.parse_opt_fallback(clauses);
+        let id = self.node(
+            ExprKind::Comprehension(Comprehension {
+                clauses,
+                value,
+                fallback,
+            }),
+            start,
+        );
+        if self.at_comma("struct literal", &[T::RBrace]) {
+            self.next();
+        }
+        Ok(Decl::Comprehension(id))
+    }
+
+    pub(super) fn parse_opt_fallback(&mut self, clauses: Slice<Clause>) -> Option<ExprId> {
+        matches!(self.tok.kind, T::Else | T::Fallback | T::Otherwise)
+            .then(|| self.parse_fallback_clause(clauses))
+    }
+
+    pub(super) fn label_of(&mut self, id: ExprId) -> (Label, Option<Ident>) {
+        let span = self.span_of(id);
+        let label = match self.kind(id) {
+            ExprKind::Alias { ident, expr } => return (self.label_of(expr).0, Some(ident)),
+            ExprKind::Ident(name) => Label::Ident(Ident { name, span }),
+            ExprKind::Null | ExprKind::Bool(_) => Label::Ident(Ident {
+                name: self.intern(span.text(self.src)),
+                span,
+            }),
+            ExprKind::String | ExprKind::Interpolation { .. } => Label::String(id),
+            ExprKind::Paren(inner) => Label::Dynamic(inner),
+            ExprKind::List { elems, .. } if !elems.is_empty() => Label::Pattern(self.ast[elems][0]),
+            _ => Label::Bad(span),
+        };
+        (label, None)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn parse_field(&mut self) -> Decl {
+        let start = self.pos();
+        let tok0 = self.tok.kind;
+
+        let r = self.parse_label(false);
+        if let Some(d) = r.decl {
+            return d;
+        }
+        let Some(label_id) = r.label else {
+            let expr = match r.expr {
+                Some(e) => e,
+                None => self.parse_rhs(),
+            };
+            if matches!(self.kind(expr), ExprKind::Alias { .. }) {
+                self.error_expected(self.pos(), "label or ':'");
+                self.consume_decl_comma();
+                return Decl::Bad(Span::new(start, self.pos()));
+            }
+            self.consume_decl_comma();
+            return Decl::Embed(expr);
+        };
+        let expr = r.expr.unwrap_or(label_id);
+
+        let (label, alias) = self.label_of(label_id);
+        let mut first = PendingField {
+            label,
+            alias,
+            postfix_alias: self.parse_postfix_alias(false),
+            constraint: Constraint::Regular,
+            start,
+        };
+        if matches!(self.tok.kind, T::Option | T::Not) {
+            self.reject_pattern_constraint_marker(label_id);
+            first.constraint = if self.tok.kind == T::Option {
+                Constraint::Optional
+            } else {
+                Constraint::Required
+            };
+            self.next();
+        }
+
+        match self.tok.kind {
+            T::Colon => {
+                if let Label::Ident(id) = first.label
+                    && first.alias.is_none()
+                {
+                    self.check_decl_ident(id);
+                }
+            }
+            T::Comma | T::RBrace | T::Eof => {
+                if self.tok.kind == T::Comma {
+                    self.expect_comma();
+                }
+                if !matches!(self.kind(expr), ExprKind::Alias { .. })
+                    && matches!(
+                        tok0,
+                        T::Ident
+                            | T::LBrack
+                            | T::LParen
+                            | T::String
+                            | T::Interpolation
+                            | T::Null
+                            | T::True
+                            | T::False
+                            | T::For
+                            | T::If
+                            | T::Let
+                            | T::In
+                            | T::Try
+                            | T::Else
+                            | T::Fallback
+                            | T::Otherwise
+                    )
+                {
+                    return Decl::Embed(expr);
+                }
+                self.error_expected(self.pos(), "label or ':'");
+                return Decl::Bad(Span::new(start, self.pos()));
+            }
+            _ => {
+                self.error_expected(self.pos(), "label or ':'");
+                return Decl::Bad(Span::new(start, self.pos()));
+            }
+        }
+        self.expect(T::Colon);
+
+        let mut chain: Vec<PendingField> = Vec::new();
+        let mut cur_label = label_id;
+        let value = loop {
+            if let ExprKind::List { elems, closed } = self.kind(cur_label) {
+                let pos = self.span_of(cur_label).start;
+                if closed {
+                    self.errf(pos, "a closed list literal cannot be a label");
+                } else if elems.len != 1 {
+                    self.errf(pos, "square bracket must have exactly one element");
+                }
+            }
+            let fstart = self.pos();
+            let r = self.parse_label(true);
+            let Some(lid) = r
+                .label
+                .filter(|_| matches!(self.tok.kind, T::Colon | T::Option | T::Not | T::Tilde))
+            else {
+                break match r.expr {
+                    Some(e) => e,
+                    None => self.parse_rhs(),
+                };
+            };
+            cur_label = lid;
+            let (label, alias) = self.label_of(lid);
+            let mut f = PendingField {
+                label,
+                alias,
+                postfix_alias: self.parse_postfix_alias(false),
+                constraint: Constraint::Regular,
+                start: fstart,
+            };
+            if matches!(self.tok.kind, T::Option | T::Not) {
+                self.reject_pattern_constraint_marker(lid);
+                f.constraint = if self.tok.kind == T::Option {
+                    Constraint::Optional
+                } else {
+                    Constraint::Required
+                };
+                self.next();
+            }
+            self.expect(T::Colon);
+            chain.push(f);
+        };
+
+        let attrs = self.parse_attributes();
+        let end = self.prev_end;
+        let mut value = value;
+        let mut attrs = attrs;
+        for f in chain.into_iter().rev() {
+            let field = Field {
+                label: f.label,
+                alias: f.alias,
+                postfix_alias: f.postfix_alias,
+                constraint: f.constraint,
+                value,
+                attrs,
+                span: Span::new(f.start, end),
+            };
+            attrs = Slice::EMPTY;
+            #[allow(clippy::cast_possible_truncation)]
+            let decls = Slice::new(self.ast.decls.len() as u32, 1);
+            self.ast.decls.push(Decl::Field(field));
+            value = self.alloc(
+                ExprKind::Struct {
+                    decls,
+                    closed: false,
+                },
+                Span::new(f.start, end),
+            );
+        }
+        let field = Field {
+            label: first.label,
+            alias: first.alias,
+            postfix_alias: first.postfix_alias,
+            constraint: first.constraint,
+            value,
+            attrs,
+            span: Span::new(first.start, end),
+        };
+        self.consume_decl_comma();
+        Decl::Field(field)
+    }
+
+    pub(super) fn reject_pattern_constraint_marker(&mut self, label: ExprId) {
+        if !matches!(self.kind(label), ExprKind::List { .. }) {
+            return;
+        }
+        match self.tok.kind {
+            T::Option => self.errf(self.pos(), "pattern constraint cannot be marked optional"),
+            T::Not => self.errf(self.pos(), "pattern constraint cannot be marked required"),
+            _ => {}
+        }
+    }
+
+    pub(super) fn parse_attributes(&mut self) -> Slice<Attribute> {
+        #[allow(clippy::cast_possible_truncation)]
+        let start = self.ast.attrs.len() as u32;
+        while self.tok.kind == T::Attribute {
+            let a = self.parse_attribute(false);
+            self.ast.attrs.push(a);
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        Slice::new(start, self.ast.attrs.len() as u32 - start)
+    }
+
+    pub(super) fn parse_attribute(&mut self, in_preamble: bool) -> Attribute {
+        let a = Attribute {
+            span: self.tok.span,
+        };
+        if in_preamble {
+            self.add_file_attribute(a, true);
+        }
+        self.next();
+        a
+    }
+
+    /// Returns the label (if the expression is a valid label), the parsed expression, or a
+    /// declaration (comprehension or let clause).
+    fn parse_label(&mut self, rhs: bool) -> LabelRes {
+        let mut expr = None;
+        let mut label = None;
+        match self.tok.kind {
+            T::For | T::If | T::Try => {
+                if rhs {
+                    expr = Some(self.parse_expr());
+                } else {
+                    match self.parse_comprehension() {
+                        Ok(d) => {
+                            return LabelRes {
+                                label: None,
+                                expr: None,
+                                decl: Some(d),
+                            };
+                        }
+                        Err(id) => expr = Some(id),
+                    }
+                }
+            }
+            T::Let => match self.parse_let_decl() {
+                Ok(d) => {
+                    return LabelRes {
+                        label: None,
+                        expr: None,
+                        decl: Some(d),
+                    };
+                }
+                Err(id) => expr = Some(id),
+            },
+            T::Else
+            | T::Fallback
+            | T::Otherwise
+            | T::Ident
+            | T::String
+            | T::Interpolation
+            | T::LParen
+            | T::Null
+            | T::True
+            | T::False
+            | T::In
+            | T::Func => expr = Some(self.parse_expr()),
+            T::LBrack => {
+                let x = self.parse_rhs();
+                expr = Some(x);
+            }
+            _ => {}
+        }
+        if let Some(x) = expr {
+            match self.kind(x) {
+                ExprKind::String
+                | ExprKind::Null
+                | ExprKind::Bool(_)
+                | ExprKind::Interpolation { .. }
+                | ExprKind::List { .. }
+                | ExprKind::Paren(_) => label = Some(x),
+                ExprKind::Ident(_) => {
+                    let e = self.parse_alias(x);
+                    expr = Some(e);
+                    if let ExprKind::Alias { expr: inner, .. } = self.kind(e) {
+                        if is_label_kind(self.kind(inner)) {
+                            label = Some(e);
+                        }
+                    } else {
+                        label = Some(x);
+                    }
+                }
+                _ => {}
+            }
+        }
+        LabelRes {
+            label,
+            expr,
+            decl: None,
+        }
+    }
+
+    /// Returns `None` if the first keyword turned out to be a label (`for: x`).
+    pub(super) fn parse_comprehension_clauses(&mut self) -> Option<Slice<Clause>> {
+        let base = self.scratch_clauses.len();
+        let mut first = true;
+        loop {
+            let start = self.pos();
+            let clause = match self.tok.kind {
+                T::For => {
+                    self.expect(T::For);
+                    if first
+                        && matches!(
+                            self.tok.kind,
+                            T::Colon | T::Bind | T::Option | T::Not | T::Comma | T::Eof
+                        )
+                    {
+                        self.scratch_clauses.truncate(base);
+                        return None;
+                    }
+                    let mut value = self.parse_ident_decl();
+                    let mut key = None;
+                    if self.tok.kind == T::Comma {
+                        self.expect(T::Comma);
+                        key = Some(value);
+                        value = self.parse_ident_decl();
+                    }
+                    self.expect(T::In);
+                    let source = self.parse_rhs();
+                    Clause::For {
+                        key,
+                        value,
+                        source,
+                        span: Span::new(start, self.prev_end),
+                    }
+                }
+                T::If => {
+                    self.expect(T::If);
+                    if first {
+                        let bail = match self.tok.kind {
+                            T::Colon | T::Bind | T::Option | T::Comma | T::Eof => true,
+                            T::Not => self.peek().kind == T::Colon,
+                            _ => false,
+                        };
+                        if bail {
+                            self.scratch_clauses.truncate(base);
+                            return None;
+                        }
+                    }
+                    let condition = self.parse_rhs();
+                    Clause::If {
+                        condition,
+                        span: Span::new(start, self.prev_end),
+                    }
+                }
+                T::Let => {
+                    self.expect(T::Let);
+                    let ident = self.parse_ident_decl();
+                    self.expect(T::Bind);
+                    let expr = self.parse_rhs();
+                    Clause::Let {
+                        ident,
+                        expr,
+                        span: Span::new(start, self.prev_end),
+                    }
+                }
+                T::Try => {
+                    self.expect(T::Try);
+                    if first
+                        && matches!(
+                            self.tok.kind,
+                            T::Colon | T::Bind | T::Option | T::Not | T::Comma | T::Eof
+                        )
+                    {
+                        self.scratch_clauses.truncate(base);
+                        return None;
+                    }
+                    let mut binding = None;
+                    if self.tok.kind == T::Ident {
+                        let id = self.parse_ident();
+                        self.expect(T::Bind);
+                        binding = Some((id, self.parse_rhs()));
+                    }
+                    Clause::Try {
+                        binding,
+                        span: Span::new(start, self.prev_end),
+                    }
+                }
+                _ => return Some(commit!(self, scratch_clauses, clauses, base)),
+            };
+            self.scratch_clauses.push(clause);
+            if self.tok.kind == T::Comma {
+                self.next();
+            }
+            first = false;
+        }
+    }
+
+    pub(super) fn parse_fallback_clause(&mut self, clauses: Slice<Clause>) -> ExprId {
+        if !self.exp.try_ {
+            let msg = format!("{} requires @experiment(try)", self.tok.kind);
+            self.errf(self.pos(), msg);
+        }
+        let single_guard = clauses.len == 1
+            && matches!(self.ast[clauses][0], Clause::If { .. } | Clause::Try { .. });
+        if single_guard {
+            if matches!(self.tok.kind, T::Fallback | T::Otherwise) {
+                self.errf(self.pos(), "use 'else' with single 'if' or 'try' clause");
+                self.next();
+            } else {
+                self.expect(T::Else);
+            }
+        } else {
+            if self.tok.kind == T::Else {
+                self.errf(
+                    self.pos(),
+                    "use 'otherwise' for comprehensions with multiple clauses or 'for' clauses",
+                );
+            }
+            self.next();
+        }
+        self.parse_struct()
+    }
+}

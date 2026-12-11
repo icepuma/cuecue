@@ -1,0 +1,491 @@
+//! Recursive-descent parser, a port of `cuelang.org/go/cue/parser` (v0.18.0).
+//!
+//! Function names follow the Go parser so the two can be compared side by side. Differences:
+//! comments are attached afterwards (see `comments`); expression nesting is limited to [`MAX_NEST`] (Go:
+//! 10 000) to bound native stack use; like Go, parsing stops after 11 errors.
+
+use crate::ast::{Arg, Ast, Clause, Decl, Expr, ExprId, ExprKind, Ident, Param, Symbol};
+use crate::lexer::{Scanner, Token, TokenKind as T};
+use crate::version::{self, Experiments};
+use crate::{Diagnostic, FileId, SourceMap, Span};
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Maximum expression nesting depth. Deeper input is rejected with a diagnostic.
+pub(crate) const MAX_NEST: u32 = 500;
+/// Like Go: give up after this many (deduplicated) errors.
+const MAX_ERRORS: usize = 11;
+/// Hard cap on error reports, deduplicated or not, as a termination guarantee.
+const MAX_ERROR_CALLS: u32 = 10_000;
+
+/// The result of [`parse_file`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ParseResult {
+    /// The (best-effort, if there are diagnostics) syntax tree.
+    pub ast: Ast,
+    /// Syntax errors, in source order of detection. Empty iff the file is valid CUE.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl ParseResult {
+    pub fn is_ok(&self) -> bool {
+        self.diagnostics.is_empty()
+    }
+}
+
+/// Options for [`parse_file_with`].
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct ParseOptions {
+    /// The language version (e.g. `"v0.17.0"`) applying to files without a `@version`
+    /// attribute; `None` means the latest, v0.18.0.
+    pub version: Option<String>,
+}
+
+impl ParseOptions {
+    #[must_use]
+    pub fn with_version(mut self, v: impl Into<String>) -> Self {
+        self.version = Some(v.into());
+        self
+    }
+}
+
+/// Parses a CUE file with default options.
+pub fn parse_file(src: &str, file: FileId) -> ParseResult {
+    parse_file_with(src, file, &ParseOptions::default())
+}
+
+/// Parses a CUE file.
+pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseResult {
+    if u32::try_from(src.len()).is_err() {
+        return ParseResult {
+            ast: Ast::default(),
+            diagnostics: vec![Diagnostic {
+                file,
+                span: Span::default(),
+                message: "file too large (max 4 GiB)".into(),
+            }],
+        };
+    }
+    let mut p = Parser::new(src, file, opts);
+    p.parse_file();
+    comments::attach(&mut p.ast, src, &p.comments);
+    ParseResult {
+        ast: p.ast,
+        diagnostics: p.diags,
+    }
+}
+
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut buf = [0u8; 8];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(buf));
+        }
+    }
+    fn write_u8(&mut self, i: u8) {
+        self.write_u64(u64::from(i));
+    }
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+
+fn is_def(name: &str) -> bool {
+    name.starts_with('#') || name.starts_with("_#")
+}
+
+struct Parser<'a> {
+    src: &'a str,
+    file: FileId,
+    scanner: Scanner<'a>,
+    tok: Token,
+    peeked: Option<Token>,
+    prev_end: u32,
+
+    ast: Ast,
+    interner: FxMap<&'a str, Symbol>,
+    diags: Vec<Diagnostic>,
+    comments: Vec<Span>,
+    line_map: Option<SourceMap>,
+    last_err_line: Option<u32>,
+    err_calls: u32,
+    bail: bool,
+
+    closers: Vec<T>,
+    sync_pos: i64,
+    sync_cnt: u32,
+    nest: u32,
+    no_func_syntax_before: u32,
+
+    exp: Experiments,
+    /// Effective language version; empty means latest.
+    version: String,
+    cfg_version: String,
+    exp_list: Vec<&'a str>,
+    file_version: Option<String>,
+    version_attr: Option<Span>,
+    file_attrs: u32,
+
+    scratch_decls: Vec<Decl>,
+    scratch_ids: Vec<ExprId>,
+    scratch_clauses: Vec<Clause>,
+    scratch_args: Vec<Arg>,
+    scratch_params: Vec<Param>,
+    scratch_spans: Vec<Span>,
+}
+
+macro_rules! commit {
+    ($self:ident, $scratch:ident, $arena:ident, $base:expr) => {{
+        let start = $self.ast.$arena.len();
+        $self.ast.$arena.extend($self.$scratch.drain($base..));
+        #[allow(clippy::cast_possible_truncation)]
+        Slice::new(start as u32, ($self.ast.$arena.len() - start) as u32)
+    }};
+}
+
+mod comments;
+mod decl;
+mod expr;
+mod file;
+mod func;
+#[cfg(test)]
+mod tests;
+
+impl<'a> Parser<'a> {
+    fn new(src: &'a str, file: FileId, opts: &ParseOptions) -> Self {
+        let cfg_version = opts.version.clone().unwrap_or_default();
+        let mut p = Self {
+            src,
+            file,
+            scanner: Scanner::new(src, file),
+            tok: Token {
+                kind: T::Illegal,
+                span: Span::default(),
+            },
+            peeked: None,
+            prev_end: 0,
+            ast: Ast::default(),
+            interner: FxMap::default(),
+            diags: Vec::new(),
+            comments: Vec::new(),
+            line_map: None,
+            last_err_line: None,
+            err_calls: 0,
+            bail: false,
+            closers: Vec::new(),
+            sync_pos: -1,
+            sync_cnt: 0,
+            nest: 0,
+            no_func_syntax_before: 0,
+            exp: Experiments::new(&cfg_version, &[]).unwrap_or_default(),
+            version: cfg_version.clone(),
+            cfg_version,
+            exp_list: Vec::new(),
+            file_version: None,
+            version_attr: None,
+            file_attrs: 0,
+            scratch_decls: Vec::new(),
+            scratch_ids: Vec::new(),
+            scratch_clauses: Vec::new(),
+            scratch_args: Vec::new(),
+            scratch_params: Vec::new(),
+            scratch_spans: Vec::new(),
+        };
+        p.ast.exprs.reserve(src.len() / 8);
+        p.next();
+        p
+    }
+
+    // ------------------------------------------------------------------
+    // Errors
+
+    fn errf(&mut self, pos: u32, msg: impl Into<String>) {
+        if self.bail {
+            return;
+        }
+        self.err_calls += 1;
+        if self.err_calls > MAX_ERROR_CALLS {
+            self.bail = true;
+            return;
+        }
+        let map = self
+            .line_map
+            .get_or_insert_with(|| SourceMap::new(self.src));
+        let line = map.line_col(pos).line;
+        if self.last_err_line == Some(line) {
+            return; // discard - likely a spurious error
+        }
+        self.last_err_line = Some(line);
+        self.diags.push(Diagnostic {
+            file: self.file,
+            span: Span::new(pos, pos),
+            message: msg.into(),
+        });
+        if self.diags.len() >= MAX_ERRORS {
+            self.bail = true;
+        }
+    }
+
+    fn pos(&self) -> u32 {
+        self.tok.span.start
+    }
+
+    fn lit(&self) -> &'a str {
+        self.tok.span.text(self.src)
+    }
+
+    fn error_expected(&mut self, pos: u32, obj: &str) {
+        if pos != self.pos() {
+            self.errf(pos, format!("expected {obj}"));
+            return;
+        }
+        let msg = if self.tok.is_inserted_comma() {
+            format!("expected {obj}, found newline")
+        } else if self.tok.kind.is_literal() {
+            format!("expected {obj}, found '{}' {}", self.tok.kind, self.lit())
+        } else {
+            format!("expected {obj}, found '{}'", self.tok.kind)
+        };
+        self.errf(pos, msg);
+    }
+
+    // ------------------------------------------------------------------
+    // Tokens
+
+    fn scan(&mut self) -> Token {
+        let t = self.scanner.scan();
+        if self.scanner.has_errors() {
+            for d in self.scanner.take_errors() {
+                self.errf(d.span.start, d.message);
+            }
+        }
+        t
+    }
+
+    fn eof_token(&self) -> Token {
+        #[allow(clippy::cast_possible_truncation)]
+        let n = self.src.len() as u32;
+        Token {
+            kind: T::Eof,
+            span: Span::new(n, n),
+        }
+    }
+
+    fn next0(&mut self) {
+        if self.bail {
+            self.tok = self.eof_token();
+            return;
+        }
+        self.tok = match self.peeked.take() {
+            Some(t) => t,
+            None => self.scan(),
+        };
+        if self.bail {
+            self.tok = self.eof_token();
+        }
+    }
+
+    fn next(&mut self) {
+        if self.tok.kind != T::Comma || !self.tok.span.is_empty() {
+            self.prev_end = self.tok.span.end;
+        }
+        self.next0();
+        while self.tok.kind == T::Comment {
+            self.comments.push(self.tok.span);
+            self.next0();
+        }
+    }
+
+    /// Scans one token of lookahead (comments included, like Go).
+    fn peek(&mut self) -> Token {
+        if let Some(t) = self.peeked {
+            return t;
+        }
+        let t = if self.bail {
+            self.eof_token()
+        } else {
+            self.scan()
+        };
+        self.peeked = Some(t);
+        t
+    }
+
+    fn expect(&mut self, tok: T) -> Option<u32> {
+        let pos = self.pos();
+        let ok = self.tok.kind == tok;
+        if !ok {
+            self.error_expected(pos, &format!("'{tok}'"));
+        }
+        self.next();
+        ok.then_some(pos)
+    }
+
+    fn expect_closing(&mut self, tok: T, context: &str) -> Option<u32> {
+        if self.tok.kind != tok && self.tok.is_inserted_comma() {
+            self.errf(
+                self.pos(),
+                format!("missing ',' before newline in {context}"),
+            );
+            self.next();
+        }
+        self.expect(tok)
+    }
+
+    fn expect_comma(&mut self) {
+        match self.tok.kind {
+            T::Comma => self.next(),
+            T::RParen | T::RBrace | T::Eof => {}
+            _ => {
+                self.error_expected(self.pos(), "','");
+                self.sync_expr();
+            }
+        }
+    }
+
+    fn at_comma(&mut self, context: &str, follow: &[T]) -> bool {
+        if self.tok.kind == T::Comma {
+            return true;
+        }
+        if follow.contains(&self.tok.kind) {
+            return false;
+        }
+        self.errf(self.pos(), format!("missing ',' in {context}"));
+        true
+    }
+
+    fn sync_expr(&mut self) {
+        loop {
+            match self.tok.kind {
+                T::Comma => {
+                    let pos = i64::from(self.pos());
+                    if pos == self.sync_pos && self.sync_cnt < 10 {
+                        self.sync_cnt += 1;
+                        return;
+                    }
+                    if self.sync_pos < pos {
+                        self.sync_pos = pos;
+                        self.sync_cnt = 0;
+                        return;
+                    }
+                }
+                T::Eof => return,
+                _ => {}
+            }
+            self.next();
+        }
+    }
+
+    fn at_closer(&self) -> bool {
+        self.closers.last() == Some(&self.tok.kind)
+    }
+
+    // ------------------------------------------------------------------
+    // Arena helpers
+
+    fn alloc(&mut self, kind: ExprKind, span: Span) -> ExprId {
+        #[allow(clippy::cast_possible_truncation)]
+        let id = ExprId(self.ast.exprs.len() as u32);
+        self.ast.exprs.push(Expr { kind, span });
+        id
+    }
+
+    /// Allocates a node spanning from `start` to the end of the last consumed token.
+    fn node(&mut self, kind: ExprKind, start: u32) -> ExprId {
+        let end = self.prev_end.max(start);
+        self.alloc(kind, Span::new(start, end))
+    }
+
+    fn kind(&self, id: ExprId) -> ExprKind {
+        self.ast[id].kind
+    }
+
+    fn span_of(&self, id: ExprId) -> Span {
+        self.ast[id].span
+    }
+
+    fn intern(&mut self, s: &'a str) -> Symbol {
+        if let Some(&sym) = self.interner.get(s) {
+            return sym;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let sym = Symbol(self.ast.symbols.len() as u32);
+        self.ast.symbols.push(s.into());
+        self.interner.insert(s, sym);
+        sym
+    }
+
+    fn ident_expr(&mut self, id: Ident) -> ExprId {
+        self.alloc(ExprKind::Ident(id.name), id.span)
+    }
+
+    fn name(&self, sym: Symbol) -> &str {
+        self.ast.name(sym)
+    }
+
+    // ------------------------------------------------------------------
+    // Identifiers
+
+    fn parse_ident(&mut self) -> Ident {
+        let span = self.tok.span;
+        let lit = self.lit();
+        if self.expect(T::Ident).is_some() {
+            Ident {
+                name: self.intern(lit),
+                span,
+            }
+        } else {
+            Ident {
+                name: self.intern("_"),
+                span: Span::new(span.start, span.start),
+            }
+        }
+    }
+
+    fn check_decl_ident(&mut self, id: Ident) {
+        if self.name(id.name).starts_with("__") {
+            self.errf(id.span.start, "identifiers starting with '__' are reserved");
+        }
+    }
+
+    fn parse_ident_decl(&mut self) -> Ident {
+        let id = self.parse_ident();
+        self.check_decl_ident(id);
+        id
+    }
+
+    fn parse_key_ident(&mut self) -> Ident {
+        let span = self.tok.span;
+        let name = self.intern(self.tok.kind.as_str());
+        self.next();
+        Ident { name, span }
+    }
+
+    /// An identifier named after keyword `tok` at `pos` (already consumed).
+    fn keyword_ident(&mut self, tok: T, pos: u32) -> ExprId {
+        let name = self.intern(tok.as_str());
+        #[allow(clippy::cast_possible_truncation)]
+        let span = Span::new(pos, pos + tok.as_str().len() as u32);
+        self.alloc(ExprKind::Ident(name), span)
+    }
+
+    // ------------------------------------------------------------------
+    // Expressions
+
+    fn version_at_least(&self, v: &str) -> bool {
+        self.version.is_empty() || version::compare(&self.version, v).is_ge()
+    }
+
+    // ------------------------------------------------------------------
+    // Declarations
+}
