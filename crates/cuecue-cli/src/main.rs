@@ -12,6 +12,7 @@
 )]
 
 mod cmd_eval;
+mod cmd_exp;
 mod cmd_fix;
 mod cmd_fmt;
 mod cmd_get;
@@ -105,6 +106,11 @@ enum Cmd {
     Vet(EvalArgs),
     /// print consolidated definitions
     Def(EvalArgs),
+    /// experimental commands
+    Exp {
+        #[command(subcommand)]
+        cmd: cmd_exp::ExpCmd,
+    },
     /// rewrite packages to latest standards
     Fix(cmd_fix::FixArgs),
     /// formats CUE configuration files
@@ -233,6 +239,7 @@ fn main() -> ExitCode {
         Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
         Some(Cmd::Def(a)) => cmd_eval::def(&a),
         Some(Cmd::Import(a)) => cmd_import::import(&a),
+        Some(Cmd::Exp { cmd }) => cmd_exp::run(&cmd),
         Some(Cmd::Fix(a)) => cmd_fix::fix(&a),
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),

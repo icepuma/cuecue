@@ -57,7 +57,6 @@ const OUT_OF_SCOPE: &[&str] = &[
     "trim",
     "login",
     "lsp",
-    "exp",
     "completion",
     "add",
     "refactor",
@@ -619,6 +618,9 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
                 && MOD_OUT_OF_SCOPE.contains(&m)
             {
                 return Outcome::Unsupported(format!("cue mod {m}"));
+            }
+            if sub == "exp" && ws.clone().next() != Some("ast") {
+                return Outcome::Unsupported(format!("cue exp {}", ws.next().unwrap_or_default()));
             }
             if sub == "get" && ws.next() == Some("go") {
                 return Outcome::Unsupported("cue get go".to_owned());
