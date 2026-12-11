@@ -947,6 +947,15 @@ fn main() {
     if std::env::var_os(programs::PROGRAM_ENV).is_some_and(|p| p == programs::CUECTX_EXPORT) {
         programs::cuectx_export();
     }
+    // libtest's listing protocol, which cargo-nextest uses to discover tests: one test,
+    // `scripts`, and no ignored ones.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--list") {
+        if !args.iter().any(|a| a == "--ignored") {
+            println!("scripts: test");
+        }
+        return;
+    }
     if let Err(e) = scripts() {
         eprintln!("{e}");
         std::process::exit(1);
