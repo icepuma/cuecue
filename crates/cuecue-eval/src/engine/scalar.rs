@@ -38,14 +38,15 @@ impl Engine {
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
-                        let mut ps = self.store.v(v).pos.clone();
-                        ps.extend(self.check_positions(v, &val));
-                        self.add_err(v, bound_first(b, &val, pos, &ps).arc());
+                        let ps = self.store.v(v).pos.clone();
+                        let b = self.constraint_error(v, b, &val, pos, &ps);
+                        self.add_err(v, b.arc());
                     }
                     return;
                 }
                 self.add_constraint(v, val, pos);
             }
+            Value::Fn(f) => self.meet_fn(v, &f, pos, def),
             concrete => {
                 let k = concrete.scalar_kind();
                 if !self.meet_kind(v, k, &concrete, pos, def) {
@@ -72,9 +73,7 @@ impl Engine {
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
                     if let Err(b) = self.check_constraint(&concrete, c) {
-                        let mut rest = vec![pos];
-                        rest.extend(self.check_positions(v, c));
-                        let b = bound_first(b, c, *cp, &rest);
+                        let b = self.constraint_error(v, b, c, *cp, &[pos]);
                         self.add_err(v, b.arc());
                         return;
                     }
@@ -85,6 +84,7 @@ impl Engine {
                 }
                 let vx = self.store.vm(v);
                 vx.scalar = Some(concrete);
+                vx.scalar_pos = pos;
                 vx.scalar_def = def;
                 if !pos.is_none() {
                     vx.pos.push(pos);
@@ -93,14 +93,77 @@ impl Engine {
         }
     }
 
-    /// The further positions of a failed check `c` of `v`. Go validates `=~`, `!~`, `!=`,
-    /// `==` and validators against the node in `runChecks`, and `NewPosf` adds the node's
-    /// leaf conjuncts (`appendNodePositions`); a lower or upper bound is checked against the
+    /// Go's `nodeContext.addValueConjunct` for a function value: merged with a function or
+    /// builtin already there (`mergeFuncValues`, `mergeBuiltinFunc`), else conflicting.
+    fn meet_fn(&mut self, v: VertexId, f: &Arc<crate::value::FuncValue>, pos: Pos, def: u32) {
+        let val = Value::Fn(f.clone());
+        if !self.meet_kind(v, Kind::FUNC, &val, pos, def) {
+            return;
+        }
+        self.schedule_default_check(f.head, v);
+        let Some(s) = self.store.v(v).scalar.clone() else {
+            let vx = self.store.vm(v);
+            vx.scalar = Some(val);
+            vx.scalar_pos = pos;
+            if !pos.is_none() {
+                vx.pos.push(pos);
+            }
+            return;
+        };
+        let merged = match &s {
+            Value::Fn(y) => self.merge_func_values(y, f),
+            _ => Ok(None),
+        };
+        match merged {
+            Ok(Some(z)) => {
+                self.store.vm(v).scalar = Some(Value::Fn(Arc::new(z)));
+                self.note_pos(v, pos);
+            }
+            Ok(None) => {
+                let msg = format!(
+                    "conflicting values {} and {}",
+                    self.fmt_value(&val),
+                    self.fmt_value(&s)
+                );
+                let mut ps = self.store.v(v).pos.clone();
+                ps.push(pos);
+                self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
+            }
+            Err(b) => {
+                let mut ps = self.store.v(v).pos.clone();
+                ps.push(pos);
+                self.add_err(v, (*b).clone().at_all(&ps).arc());
+            }
+        }
+    }
+
+    /// The error of constraint `c` at `cp` failing for the value of `v` at `vals`. A failed
+    /// validator names the vertex it validates (Go validates the node, not its scalar), so it is
+    /// reported at the vertex's positions instead of the validator's.
+    fn constraint_error(&self, v: VertexId, b: Bottom, c: &Value, cp: Pos, vals: &[Pos]) -> Bottom {
+        if let Value::Validator(_) = c {
+            // The scalar's own position: the one set, else the one being set.
+            let b = if self.store.v(v).scalar_pos.is_none() {
+                b.at_all(vals)
+            } else {
+                b
+            };
+            b.at_all(&self.node_positions(v))
+        } else {
+            let mut rest = vals.to_vec();
+            rest.extend(self.check_positions(v, c));
+            bound_first(b, c, cp, &rest)
+        }
+    }
+
+    /// The further positions of a failed check `c` of `v`. Go validates `=~`, `!~`, `!=`
+    /// and `==` against the node in `runChecks`, and `NewPosf` adds the node's leaf
+    /// conjuncts (`appendNodePositions`); a lower or upper bound is checked against the
     /// scalar in `validateValue` and adds none.
     fn check_positions(&self, v: VertexId, c: &Value) -> Vec<Pos> {
         match c {
             Value::Bound(BoundOp::Lt | BoundOp::Le | BoundOp::Gt | BoundOp::Ge, _) => Vec::new(),
-            Value::Bound(..) | Value::Validator(_) => self
+            Value::Bound(..) => self
                 .conjunct_positions(v)
                 .into_iter()
                 .filter(|p| !p.is_none())
@@ -552,7 +615,7 @@ fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]
     match c {
         Value::Bound(..) => b.first_at(cp).at_all(rest).primary(),
         // A bare validator (`uuid.Valid`) has no call, so no position of its own.
-        Value::Validator(vd) if vd.call => b.first_at(cp).at_all(rest).primary(),
+        Value::Validator(vd) if !vd.src.is_none() => b.first_at(cp).at_all(rest).primary(),
         _ => b.at(cp).at_all(rest),
     }
 }

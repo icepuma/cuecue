@@ -233,6 +233,24 @@ impl Runtime {
         self.eng.path_string(path)
     }
 
+    /// [`Runtime::compile_expr`] as `cue -e` evaluates it (Go's `BuildExpr` on a built
+    /// instance): the package `scope` belongs to is finalized first, so a value whose field
+    /// failed is that error when the expression reads it (`x.a` of `x: {a: 1, _b: 1 & 2}`),
+    /// while one read before it was finalized keeps what it read then.
+    pub fn resolve_expr(
+        &mut self,
+        scope: VertexId,
+        file: u32,
+        expr: &str,
+    ) -> (u32, Result<VertexId, Vec<CompileError>>) {
+        let mut root = scope;
+        while let Some(p) = self.eng.store.v(root).parent {
+            root = p;
+        }
+        self.eng.finalize(root);
+        self.compile_expr(scope, file, expr)
+    }
+
     /// Compiles expression `expr` in the scope of `scope` (a package value or a struct of it):
     /// its identifiers refer to `scope`'s fields, and names such as `strings` that nothing
     /// declares to standard library packages (Go's `cue.InferBuiltins`). Positions are in

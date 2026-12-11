@@ -59,8 +59,81 @@ impl Engine {
                     .map_or_else(String::new, |f| f.name.clone());
                 s.push_str(&name);
             }
+            Value::Fn(f) => self.write_func_value(s, f, true),
             Value::Bottom(b) => self.write_bottom(s, b, None),
             Value::Vertex(w) => self.write_vertex(s, *w, depth),
+        }
+    }
+
+    /// Go's `printer.funcValue`: the function and the types it was unified with, as a
+    /// conjunction. `compact` elides bodies (Go's message form).
+    pub(crate) fn write_func_value(
+        &self,
+        s: &mut String,
+        f: &crate::value::FuncValue,
+        compact: bool,
+    ) {
+        self.write_fn(s, f.head.lit, compact);
+        for t in &f.types {
+            s.push_str(" & ");
+            self.write_fn(s, t.lit, compact);
+        }
+    }
+
+    /// Go's `printer.fn`.
+    pub(crate) fn write_fn(&self, s: &mut String, e: ExprId, compact: bool) {
+        let Ir::Func(lit) = self.prog.ir(e) else {
+            s.push_str("func");
+            return;
+        };
+        let node = |this: &Engine, s: &mut String, x: ExprId| {
+            if compact {
+                this.write_expr(s, x, 1);
+            } else {
+                this.write_debug_expr(s, x);
+            }
+        };
+        s.push_str("func(");
+        for (i, p) in lit.params.iter().enumerate() {
+            if i > 0 {
+                s.push_str(", ");
+            }
+            if let Some(l) = p.label {
+                s.push_str(&l.selector(&self.int));
+                match p.arc {
+                    ArcType::Required => s.push('!'),
+                    ArcType::Optional => s.push('?'),
+                    _ => {}
+                }
+                s.push_str(": ");
+            }
+            match p.value {
+                Some(v) => node(self, s, v),
+                None => s.push('_'),
+            }
+            if let Some(d) = p.default {
+                s.push_str(" = ");
+                node(self, s, d);
+            }
+        }
+        if lit.open {
+            if !lit.params.is_empty() {
+                s.push_str(", ");
+            }
+            s.push_str("...");
+        }
+        s.push(')');
+        if let Some(r) = lit.ret {
+            s.push_str(" -> ");
+            node(self, s, r);
+        }
+        if let Some(b) = lit.body {
+            if compact {
+                s.push_str(": ...");
+            } else {
+                s.push_str(": ");
+                node(self, s, b);
+            }
         }
     }
 
@@ -364,17 +437,24 @@ impl Engine {
                 }
                 s.push(']');
             }
-            Ir::Call { func, args } => {
+            Ir::Call {
+                func, args, labels, ..
+            } => {
                 self.write_expr(s, *func, d);
                 s.push('(');
                 for (i, a) in args.iter().enumerate() {
                     if i > 0 {
                         s.push_str(", ");
                     }
+                    if let Some(Some(l)) = labels.get(i) {
+                        s.push_str(&l.selector(&self.int));
+                        s.push_str(": ");
+                    }
                     self.write_expr(s, *a, d);
                 }
                 s.push(')');
             }
+            Ir::Func(_) => self.write_fn(s, e, true),
             Ir::Unary { op, x } => {
                 s.push_str(match op {
                     UnOp::Neg => "-",

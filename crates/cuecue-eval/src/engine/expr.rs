@@ -74,6 +74,8 @@ impl Engine {
             | Ir::ValueRef { .. }
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
+                // Go's `unifyNode`: a finalized value whose field failed is that error.
+                Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
                 Ok(Some(w)) => match self.value_of(w) {
                     // Go's `lookup`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to.
@@ -112,10 +114,11 @@ impl Engine {
                 let (op, x, y) = (*op, *x, *y);
                 self.binary(op, x, y, env, pos)
             }
-            Ir::Call { func, args } => {
+            Ir::Call { func, args, .. } => {
                 let (func, args) = (*func, args.clone());
-                self.call(func, &args, env, pos)
+                self.call(e, func, &args, env, pos)
             }
+            Ir::Func(_) => self.func_value(e, env),
             Ir::Slice { x, lo, hi } => {
                 let (x, lo, hi) = (*x, *lo, *hi);
                 self.slice(x, lo, hi, env, pos)
@@ -341,6 +344,26 @@ impl Engine {
             }
         }
         Some(out)
+    }
+
+    /// Go's `pkg.Struct.Len`: the number of regular fields of struct `v` that are not
+    /// constraints (optional or required).
+    pub(crate) fn struct_len(&mut self, v: &Value) -> Option<usize> {
+        let Value::Vertex(w) = v else { return None };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        if !self.store.v(w).is_struct {
+            return None;
+        }
+        let arcs = self.field_order(w);
+        Some(
+            arcs.into_iter()
+                .filter(|&a| {
+                    let ax = self.store.v(a);
+                    ax.label.is_regular() && ax.arc_type == ArcType::Member
+                })
+                .count(),
+        )
     }
 
     /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,

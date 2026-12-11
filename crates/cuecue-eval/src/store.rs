@@ -160,6 +160,13 @@ pub(crate) struct Allowed {
     pub open: bool,
 }
 
+/// See [`Extra::call_part`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallPart {
+    Result,
+    Args,
+}
+
 /// What last changed the kind of a vertex (Go's `nodeContext.kindExpr`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum KindExpr {
@@ -188,6 +195,10 @@ pub(crate) struct Extra {
     pub followed: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
+    /// the result take the path of the call site followed by their path within the
+    /// result; errors at or under the arguments take the path of the call site.
+    pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
     pub patterns: Vec<Pattern>,
@@ -208,6 +219,9 @@ pub(crate) struct Extra {
     /// For disjunct vertices entered with no default mode: the mode their own disjunctions
     /// gave them on coming down to one result (Go sets the disjunct node's `defaultMode`).
     pub own_mode: Option<crate::kind::DefaultMode>,
+    /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
+    /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
+    pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,
@@ -217,6 +231,9 @@ pub(crate) struct Extra {
     pub kind_constraint: Option<Value>,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
+    /// The `let` clauses of those literals, as Go's let arcs: (let, how many arcs there
+    /// were when its first conjunct came, the reference the literal came through).
+    pub let_arcs: Vec<(crate::ir::LetId, u32, Option<ExprId>)>,
     /// The length of a closed list.
     pub list_len: Option<u32>,
     /// Where a computed list (a builtin result) set `list_len`: Go reports length conflicts
@@ -262,6 +279,8 @@ pub(crate) struct Vertex {
     pub kind: Kind,
     /// The concrete scalar, if any.
     pub scalar: Option<Value>,
+    /// Where the scalar came from (Go's `Pos` of the scalar value).
+    pub scalar_pos: Pos,
     /// The error, if the vertex evaluated to bottom.
     pub err: Option<Arc<Bottom>>,
     /// Set when the vertex was replaced by another (structure sharing, single disjunct).
@@ -301,6 +320,7 @@ impl Vertex {
             arcs: Vec::new(),
             kind: Kind::TOP,
             scalar: None,
+            scalar_pos: Pos::NONE,
             err: None,
             forward: None,
             shared: false,

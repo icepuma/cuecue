@@ -385,6 +385,7 @@ impl Engine {
             return;
         }
         let arcs = self.store.v(v).arcs.clone();
+        let mut errs = Vec::new();
         for a in arcs {
             let label = self.store.v(a).label;
             // Integer labels are checked too (Go's `allowedInClosed`): only lists closed like
@@ -395,7 +396,17 @@ impl Engine {
             if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent {
                 continue;
             }
-            if !self.allows(v, label) {
+            let disallowing = self.disallowing(v, label);
+            if !disallowing.is_empty() {
+                // The field keeps the requirements of the groups that do not allow it, so
+                // its own fields are not allowed either (Go's `getReqSets` starts from the
+                // parent's recursive sets); a group closing once has no child group.
+                for g in disallowing {
+                    let c = self.groups.child(g, label);
+                    if !c.is_none() {
+                        self.ensure_groups(a, c);
+                    }
+                }
                 // Go reports the field's label.
                 let pos: Vec<_> = (self.store.v(a).conjuncts.iter())
                     .filter_map(|c| match c.expr {
@@ -403,17 +414,32 @@ impl Engine {
                         crate::store::ConjExpr::Value(_) => None,
                     })
                     .collect();
-                let b = Bottom::eval("field not allowed").at_all(&pos).arc();
+                let mut b = Bottom::eval("field not allowed").at_all(&pos);
+                b.close_check = true;
+                let b = b.arc();
                 self.unshare(a);
                 let ax = self.store.vm(a);
-                ax.err = Some(b);
+                ax.err = Some(b.clone());
+                // Go: `a.ArcType <= ArcRequired`.
+                if ax.arc_type <= crate::ir::ArcType::Required {
+                    errs.push((a, b));
+                }
             }
+        }
+        if !errs.is_empty() || self.store.v(v).extra.is_some() {
+            self.store.vm(v).extra().close_errs = errs;
         }
     }
 
     /// Whether every closedness group of `v` allows `label`.
     pub(crate) fn allows(&mut self, v: VertexId, label: Label) -> bool {
+        self.disallowing(v, label).is_empty()
+    }
+
+    /// The closedness groups of `v` that do not allow `label`.
+    fn disallowing(&mut self, v: VertexId, label: Label) -> Vec<GroupId> {
         let allowed = self.store.v(v).allowed().to_vec();
+        let mut out = Vec::new();
         'groups: for a in &allowed {
             if a.open || a.labels.contains(&label) {
                 continue;
@@ -423,8 +449,8 @@ impl Engine {
                     continue 'groups;
                 }
             }
-            return false;
+            out.push(a.group);
         }
-        true
+        out
     }
 }

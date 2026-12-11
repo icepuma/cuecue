@@ -185,6 +185,7 @@ cmd/eval_import_unused.4
 cmd/eval_import_unused.4 msg
 cmd/eval_incomplete.1
 cmd/eval_incomplete.2
+cmd/eval_incomplete.2 msg
 cmd/eval_incomplete.3
 cmd/eval_incomplete.4
 cmd/eval_incomplete.4 msg
@@ -566,6 +567,7 @@ cmd/vet_file.1 msg
 cmd/vet_file.2
 cmd/vet_file.2 msg
 cmd/vet_func_contracts.1
+cmd/vet_func_contracts.1 msg
 cmd/vet_hidden_import.1
 cmd/vet_hidden_import.1 msg
 cmd/vet_issue1319.1
@@ -577,6 +579,7 @@ cmd/vet_issue1319.3 msg
 cmd/vet_issue1319.4
 cmd/vet_issue1319.5
 cmd/vet_issue1395.1
+cmd/vet_issue1395.1 msg
 cmd/vet_issue1926.1
 cmd/vet_issue1926.1 yaml
 cmd/vet_issue1926.2
@@ -697,6 +700,7 @@ cue/benchmarks/disjunctelim
 cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
 cue/benchmarks/functions
+cue/benchmarks/functions msg
 cue/benchmarks/inlinedisjunction
 cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
@@ -733,6 +737,7 @@ cue/builtins/056_issue314 yaml
 cue/builtins/all
 cue/builtins/all msg
 cue/builtins/and
+cue/builtins/and msg
 cue/builtins/args
 cue/builtins/args yaml
 cue/builtins/closeall
@@ -746,6 +751,7 @@ cue/builtins/explicitopen_gate msg
 cue/builtins/export
 cue/builtins/export yaml
 cue/builtins/incomplete
+cue/builtins/incomplete msg
 cue/builtins/intdiv
 cue/builtins/intdiv msg
 cue/builtins/issue2571
@@ -757,11 +763,13 @@ cue/builtins/issue4208 msg
 cue/builtins/issue490
 cue/builtins/issue490 msg
 cue/builtins/issue_3567
+cue/builtins/issue_3567 msg
 cue/builtins/list/issue332
 cue/builtins/list/issue332 yaml
 cue/builtins/list/sort
 cue/builtins/list/sort yaml
 cue/builtins/matchif
+cue/builtins/matchif msg
 cue/builtins/matchn
 cue/builtins/or
 cue/builtins/or msg
@@ -870,6 +878,7 @@ cue/comprehensions/issue837
 cue/comprehensions/issue843
 cue/comprehensions/issue843 yaml
 cue/comprehensions/lists
+cue/comprehensions/lists msg
 cue/comprehensions/multi
 cue/comprehensions/multi yaml
 cue/comprehensions/nested
@@ -1163,6 +1172,7 @@ cue/eval/dynamic_field
 cue/eval/dynamic_field msg
 cue/eval/embed
 cue/eval/errunifiy
+cue/eval/errunifiy msg
 cue/eval/expressions
 cue/eval/expressions yaml
 cue/eval/fields
@@ -1170,6 +1180,8 @@ cue/eval/fields msg
 cue/eval/incomplete
 cue/eval/incompleteperm
 cue/eval/incompleteperm msg
+cue/eval/insertion
+cue/eval/insertion yaml
 cue/eval/issue1640
 cue/eval/issue1640 yaml
 cue/eval/issue1886
@@ -1212,6 +1224,8 @@ cue/eval/issue3813
 cue/eval/issue3813 msg
 cue/eval/issue3905
 cue/eval/issue3905 yaml
+cue/eval/issue3919
+cue/eval/issue3919 yaml
 cue/eval/issue4392
 cue/eval/issue4392 yaml
 cue/eval/issue4512
@@ -1422,10 +1436,14 @@ cue/fulleval/055_issue318 msg
 cue/functions/builtin_kind_only_stats
 cue/functions/builtins
 cue/functions/disabled
+cue/functions/disabled msg
 cue/functions/errors
+cue/functions/errors msg
 cue/functions/native
 cue/functions/recursive_types_stats
+cue/functions/recursive_types_stats msg
 cue/functions/shared_structs_stats
+cue/functions/shared_structs_stats msg
 cue/functions/tighten
 cue/inlinetest/closedness
 cue/inlinetest/closedness yaml
@@ -1491,6 +1509,7 @@ cue/references/alias_err_old msg
 cue/references/embed_self
 cue/references/embed_self yaml
 cue/references/errors
+cue/references/errors msg
 cue/references/incomplete
 cue/references/index
 cue/references/index msg
@@ -1611,7 +1630,9 @@ pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
+pkg/encoding/toml/marshal msg
 pkg/encoding/yaml/gen
+pkg/encoding/yaml/gen msg
 pkg/encoding/yaml/issue2718
 pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate
@@ -1619,7 +1640,9 @@ pkg/list/gen
 pkg/list/issue2569
 pkg/list/issue2569 msg
 pkg/list/issue4171
+pkg/list/issue4171 msg
 pkg/list/issues
+pkg/list/issues msg
 pkg/list/list
 pkg/list/list msg
 pkg/list/matchn

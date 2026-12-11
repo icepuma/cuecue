@@ -34,7 +34,7 @@ impl Engine {
     /// other than `&`, `Evaluator` and non-reference `Resolver` cases) instead of inserting it.
     pub(crate) fn is_task(&self, e: ExprId) -> bool {
         match self.prog.ir(e) {
-            Ir::Call { func, args } => !self.closes_literal(*func, args),
+            Ir::Call { func, args, .. } => !self.closes_literal(*func, args),
             Ir::Interpolation { .. }
             | Ir::LabelRef { .. }
             | Ir::Outer { .. }
@@ -59,7 +59,7 @@ impl Engine {
         match args {
             [a] if closing => match self.prog.ir(*a) {
                 Ir::Struct(_) => true,
-                Ir::Call { func, args } => self.closes_literal(*func, args),
+                Ir::Call { func, args, .. } => self.closes_literal(*func, args),
                 _ => false,
             },
             _ => false,

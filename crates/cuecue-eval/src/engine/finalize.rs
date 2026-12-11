@@ -34,13 +34,9 @@ impl Engine {
             let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
             self.validating.pop();
             if let Err(b) = r {
-                // A bare validator (`list.UniqueItems`) has no call, so no position of its own.
-                let b = if vd.call {
-                    b.first_at(p).primary()
-                } else {
-                    b.at(p)
-                };
-                errs.push(b.arc());
+                // Go names the validated vertex, so the error is at its positions.
+                let ps = self.node_positions(v);
+                errs.push(b.at_all(&ps).arc());
             }
         }
         for b in errs {
@@ -76,6 +72,19 @@ impl Engine {
             Some(e) => Some((v, e.clone())),
             None => x.extra.as_ref().and_then(|e| e.child_err.clone()),
         }
+    }
+
+    /// Go's `unifyNode` check: a finalized vertex whose field failed reads as that error
+    /// (`AddChildError` made it its `BaseValue`); none before finalization.
+    pub(crate) fn finalized_fault(&self, v: VertexId) -> Option<std::sync::Arc<Bottom>> {
+        let x = self.store.v(self.store.deref(v));
+        if x.status != Status::Final || x.err.is_some() {
+            return None;
+        }
+        x.extra
+            .as_ref()
+            .and_then(|e| e.child_err.as_ref())
+            .map(|(_, b)| b.clone())
     }
 
     fn finalize_inner(&mut self, v: VertexId) {
@@ -147,6 +156,7 @@ impl Engine {
             }
         }
         self.check_composite_validators(v);
+        self.run_default_checks(v);
         self.store.vm(v).status = Status::Final;
         self.leave();
     }

@@ -139,7 +139,7 @@ fn repeat(c: &mut Call<'_>) -> R {
 
 /// The elements of a list, with Go's `cue.Value.List` error message.
 fn list_of(c: &mut Call<'_>, v: &Val) -> Result<Vec<Val>, CallError> {
-    let pos = c.node_positions(v);
+    let pos = c.positions(v);
     c.as_list(v).map_err(|mut e| {
         if let Some(rest) = e.msg.strip_prefix("cannot use ") {
             e.msg = format!("cannot use value {rest}");
@@ -232,11 +232,14 @@ fn match_n(c: &mut Call<'_>) -> R {
     if !c.kind_of(&u).is_bottom() {
         return Ok(Val::bool(true));
     }
-    // Go's `NewPosf(.., matchVertex, ..)`: the error is where the matched value is written.
-    let pos = c.node_positions(&m);
+    // Go: `c.NewPosf(token.NoPos, "%v matches ...", matchVertex, ...)` adds the positions
+    // of the match vertex's conjuncts.
+    let at = c.positions(&m);
     let (m, n) = (c.format(&m), c.format(&n));
-    fail(c, || format!("{m} matches {count} list items, want {n}"))
-        .map_err(|e| CallError { pos, ..e })
+    fail(c, || format!("{m} matches {count} list items, want {n}")).map_err(|mut e| {
+        e.at_all(&at);
+        e
+    })
 }
 
 fn sum(c: &mut Call<'_>) -> Result<Num, CallError> {
@@ -364,24 +367,24 @@ impl Sorter {
 }
 
 /// The `less` field as a bool, with Go's messages.
+/// Go reads it as a `cue.Value`, so an error about it is at the value too.
 fn as_less(c: &mut Call<'_>, v: &Val) -> Result<bool, CallError> {
     let k = c.kind_of(v);
     let concrete = c.is_concrete(v);
-    match c.as_bool(v) {
-        Ok(b) => Ok(b),
-        Err(e) if k.is_bottom() => Err(CallError { raw: false, ..e }),
-        Err(_) if !concrete => Err(CallError::incomplete(format!(
-            "incomplete bool: {}",
-            k.name()
-        ))),
+    let mut e = match c.as_bool(v) {
+        Ok(b) => return Ok(b),
+        Err(e) if k.is_bottom() => return Err(CallError { raw: false, ..e }),
+        Err(_) if !concrete => CallError::incomplete(format!("incomplete bool: {}", k.name())),
         Err(_) => {
             let text = scalar_text(c, v, k).unwrap_or_else(|| k.name());
-            Err(CallError::new(format!(
+            CallError::new(format!(
                 "cannot use {text} (type {}) as type bool",
                 k.name()
-            )))
+            ))
         }
-    }
+    };
+    e.at_all(&c.positions(v));
+    Err(e)
 }
 
 fn sort(c: &mut Call<'_>) -> R {

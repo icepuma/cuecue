@@ -5,15 +5,54 @@ use std::sync::Arc;
 use crate::builtin::{Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ExprId, Pos};
+use crate::ir::{ExprId, Ir, Pos};
 use crate::kind::Kind;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{Validator, Value};
 
 impl Engine {
-    pub(crate) fn call(&mut self, func: ExprId, args: &[ExprId], env: EnvId, pos: Pos) -> Value {
+    /// Evaluates the call `call`, `func(args)`, at `src`.
+    pub(crate) fn call(
+        &mut self,
+        call: ExprId,
+        func: ExprId,
+        args: &[ExprId],
+        env: EnvId,
+        src: Pos,
+    ) -> Value {
         let fv = self.eval_expr(func, env);
+        // ponytail: labeled builtin arguments bind positionally until the builtins carry
+        // Go's `func(...)` signatures (step 4 of the functions port).
+        let partial = matches!(self.prog.ir(call), Ir::Call { partial: true, .. });
+        // Go's `unresolvedDisjunction`: it is not known which disjunct to call; further
+        // unification may still resolve it.
+        if let Value::Vertex(w) = fv {
+            let w = self.store.deref(w);
+            if self.store.v(w).is_disjunction && self.default_vertex(w).is_none() {
+                let s = self.fmt_expr(func);
+                let d = self.fmt_value(&Value::Vertex(w));
+                let k = self.kind_of(&Value::Vertex(w));
+                return Value::bottom(
+                    Bottom::incomplete(format!(
+                        "cannot call {s}: unresolved disjunction {d} (type {})",
+                        k.name()
+                    ))
+                    .at(self.prog.pos(func))
+                    .primary(),
+                );
+            }
+        }
         let f = match self.concrete(&fv) {
+            Value::Fn(fv) => return self.call_fn(&fv, call, env, src),
+            Value::Func(_) if partial => {
+                let s = self.fmt_expr(func);
+                return Value::bottom(
+                    Bottom::eval(format!(
+                        "partial application of builtin {s} is not supported"
+                    ))
+                    .primary(),
+                );
+            }
             Value::Func(f) => f,
             // A one-parameter validator (`net.IPv4`) can also be called directly.
             Value::Validator(vd) if vd.args.is_empty() => vd.func,
@@ -22,7 +61,8 @@ impl Engine {
             }
             b @ Value::Bottom(_) => return b,
             other => {
-                // Go prints the callee expression and the kind of its value.
+                // Go names the callee expression and the kind of its value; a value that
+                // may still become a function (`_`) is incomplete.
                 let s = self.fmt_expr(func);
                 let k = self.kind_of(&other);
                 let b = if k.overlaps(Kind::FUNC) {
@@ -30,6 +70,8 @@ impl Engine {
                         "cannot call non-concrete value {s} (type {})",
                         k.name()
                     ))
+                    .at(self.prog.pos(func))
+                    .primary()
                 } else {
                     Bottom::eval(format!("cannot call non-function {s} (type {})", k.name()))
                 };
@@ -37,7 +79,15 @@ impl Engine {
             }
         };
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
-        self.call_func_as(f, vals, false, args, env, pos)
+        let arg_pos: Vec<Pos> = (vals.iter().zip(args))
+            .map(|(v, &a)| {
+                self.arg_pos(v, Some((a, env)))
+                    .first()
+                    .copied()
+                    .unwrap_or(Pos::NONE)
+            })
+            .collect();
+        self.call_func_as(f, vals, &arg_pos, false, (args, env), src)
     }
 
     /// The function of a vertex holding just a one-parameter validator (a package member).
@@ -50,13 +100,16 @@ impl Engine {
         }
     }
 
+    /// Calls builtin `f` with arguments `vals`, whose values come from `arg_pos` (Go's
+    /// `Pos(arg)`), or makes a validator of it when one argument is missing. `pos` is the
+    /// call's position and `exprs` its argument expressions in `env`, if called from CUE.
     fn call_func_as(
         &mut self,
         f: FuncId,
         mut vals: Vec<Value>,
+        arg_pos: &[Pos],
         validating: bool,
-        exprs: &[ExprId],
-        env: EnvId,
+        (exprs, env): (&[ExprId], EnvId),
         pos: Pos,
     ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
@@ -80,14 +133,11 @@ impl Engine {
                     return v.clone();
                 }
             }
-            let pos = (exprs.iter().zip(&vals))
-                .flat_map(|(&e, v)| self.arg_pos(v, Some((e, env))))
-                .collect();
             return Value::Validator(Arc::new(Validator {
                 func: f,
                 args: vals,
-                pos,
-                call: true,
+                src: pos,
+                arg_pos: arg_pos.to_vec(),
             }));
         }
         if vals.len() != want {
@@ -96,16 +146,13 @@ impl Engine {
             } else {
                 "too many"
             };
-            // Go's `checkArgs`: `addErrf(0, Pos(call), ..)`.
-            return Value::bottom(
-                Bottom::eval(format!(
-                    "{which} arguments in call to {} (have {}, want {want})",
-                    func.name,
-                    vals.len()
-                ))
-                .at(pos)
-                .primary(),
-            );
+            // Go's `checkArgs`: `addErrf(0, p, ...)` at the call.
+            let b = Bottom::eval(format!(
+                "{which} arguments in call to {} (have {}, want {want})",
+                func.name,
+                vals.len()
+            ));
+            return Value::bottom(b.at(pos).primary_if_placed());
         }
         let mut args = Vec::with_capacity(vals.len());
         // A non-concrete argument is found by the builtin reading it, where each failed read
@@ -134,6 +181,7 @@ impl Engine {
         let mut call = Call {
             eng: self,
             args,
+            arg_pos: arg_pos.to_vec(),
             name,
             validating,
             exprs: exprs.to_vec(),
@@ -141,15 +189,8 @@ impl Engine {
         };
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
-            Err(mut e) => {
-                // Go wraps the builtin's error at the call (`finishCall`'s
-                // `NewPosf(Pos(callCtx.call), "error in call to %s")`): that is its position.
-                // A validator's error is wrapped by `validateWithBuiltin` instead.
-                e.raw |= validating;
-                let mut b = Engine::call_error(&func, e);
-                if !validating {
-                    b = at_call(b, pos);
-                }
+            Err(e) => {
+                let mut b = Engine::call_error(&func, e, pos, validating);
                 if func.name == "error" {
                     b.code = ErrCode::User;
                 }
@@ -178,13 +219,13 @@ impl Engine {
             && self.store.v(self.store.deref(w)).is_disjunction
         {
             let s = self.fmt_value(&c);
-            return Err((
-                Value::bottom(Bottom::incomplete(format!(
-                    "unresolved disjunction {s} (type {})",
-                    k.name()
-                ))),
-                false,
-            ));
+            // Go's `getDefault`: `addErrf(IncompleteError, c.pos(), ...)`, at the call.
+            let mut b =
+                Bottom::incomplete(format!("unresolved disjunction {s} (type {})", k.name()));
+            if let Some(p) = call_pos {
+                b = b.at(p).primary();
+            }
+            return Err((Value::bottom(b), false));
         }
         // A string is accepted where bytes are (Go declares those `bytes | string`).
         let pk = match func.params[i] {
@@ -209,7 +250,13 @@ impl Engine {
                 false,
             ));
         }
-        if !func.value_args && !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
+        // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
+        // which reports a value that is not a list yet.
+        if !func.value_args
+            && pk != Kind::LIST
+            && !k.leq(Kind::COMPOSITE)
+            && !self.is_concrete_deep(&c)
+        {
             // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
             let what = if pk == Kind::TOP {
                 format!("argument {i}")
@@ -264,11 +311,10 @@ impl Engine {
         Ok(c)
     }
 
-    /// Go's `Pos(a)` of an argument value, the position of its errors in `Builtin.call`
-    /// and of a validator's arguments (`call.AddPositions`): that of the value of the vertex
-    /// it is or refers to, otherwise the argument expression's. A struct or list has none:
-    /// Go's `StructMarker` has no source, and a `ListMarker`'s is only that of an ellipsis.
-    pub(crate) fn arg_pos(&mut self, v: &Value, arg: Option<(ExprId, EnvId)>) -> Vec<Pos> {
+    /// Go's `Pos(a)` of an argument value, the position of its errors in `Builtin.call`:
+    /// that of the value of the vertex it is or refers to, otherwise the argument
+    /// expression's.
+    fn arg_pos(&mut self, v: &Value, arg: Option<(ExprId, EnvId)>) -> Vec<Pos> {
         let w = match (v, arg) {
             (Value::Vertex(w), _) => Some(*w),
             (_, Some((e, env))) => self.resolve(e, env).ok().flatten(),
@@ -277,52 +323,51 @@ impl Engine {
         match (w, arg) {
             (Some(w), _) => {
                 let w = self.store.deref(w);
-                // ponytail: a list with `...` has the ellipsis' position in Go; not tracked.
-                if self.store.v(w).is_struct || self.store.v(w).is_list {
+                // A struct or list value has none: Go's `StructMarker` has no source and a
+                // `ListMarker`'s is only that of an ellipsis.
+                // ponytail: the ellipsis position of an open list is not tracked.
+                let x = self.store.v(w);
+                if x.is_struct || x.is_list {
                     return Vec::new();
                 }
-                let p = self.value_pos(w);
-                if p.is_empty() {
-                    self.conjunct_positions(w).into_iter().take(1).collect()
-                } else {
-                    p
-                }
+                self.value_pos(w)
             }
             (None, Some((e, _))) => vec![self.prog.pos(e)],
             (None, None) => Vec::new(),
         }
     }
 
-    /// Checks a concrete value against a validator. A failure is positioned as Go's
-    /// `validateWithBuiltin`: the positions of the validated value (`NewPosf` of `arg0`, a
-    /// vertex's conjuncts) and of the arguments (`call.AddPositions`); the caller puts the
-    /// validator's own position first.
+    /// Checks a concrete value against a validator.
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
-        self.run_validator0(vd, val).map_err(|mut b| {
-            let mut ps = match val {
-                Value::Vertex(w) => {
-                    let w = self.store.deref(*w);
-                    self.conjunct_positions(w)
+        self.run_validator_inner(vd, val).map_err(|b| {
+            let b = if vd.src.is_none() {
+                b
+            } else {
+                let inner = b.pos.clone();
+                Bottom {
+                    pos: Vec::new(),
+                    ..b
                 }
-                _ => Vec::new(),
+                .at(vd.src)
+                .primary()
+                .at_all(&inner)
             };
-            ps.extend(vd.pos.iter().copied());
-            // The builtin's own error is wrapped: its positions follow.
-            let child = std::mem::take(&mut b.pos);
-            b.at_all(&ps).at_all(&child)
+            b.at_all(&vd.arg_pos)
         })
     }
 
-    fn run_validator0(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
+    fn run_validator_inner(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
+        let mut arg_pos = vec![Pos::NONE];
+        arg_pos.extend(&vd.arg_pos);
         // Validators over arbitrary values (`matchN`, `list.MatchN`) and those without
         // arguments (`time.Time`) print by name only.
         let shown = match self.registry.func(vd.func) {
             Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, true, &[], EnvId(0), Pos::NONE) {
+        match self.call_func_as(vd.func, args, &arg_pos, true, (&[], EnvId(0)), Pos::NONE) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",
@@ -360,12 +405,7 @@ impl Engine {
                         .func(f)
                         .is_some_and(|x| x.validator && x.params.len() == 1) =>
                 {
-                    Value::Validator(Arc::new(Validator {
-                        func: f,
-                        args: Vec::new(),
-                        pos: Vec::new(),
-                        call: false,
-                    }))
+                    Value::Validator(Arc::new(Validator::bare(f, Vec::new())))
                 }
                 other => other,
             };
@@ -376,13 +416,4 @@ impl Engine {
             });
         }
     }
-}
-
-/// Go's `errors.Wrap(NewPosf(Pos(call), "error in call to %s"), err)`: the call is the
-/// position of the error and of each error wrapped in it, before their own.
-fn at_call(mut b: Bottom, at: Pos) -> Bottom {
-    b.children = (b.children.iter())
-        .map(|c| Arc::new(at_call((**c).clone(), at)))
-        .collect();
-    b.first_at(at).primary()
 }

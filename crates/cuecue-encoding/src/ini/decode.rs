@@ -115,6 +115,7 @@ impl Dec<'_> {
             span: Some(span(at)),
             message: msg,
             location: Location::Span,
+            context: None,
         }
     }
 

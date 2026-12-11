@@ -19,6 +19,8 @@ pub struct ArgOptions {
     pub exprs: Vec<String>,
     /// Each data document is its own value, unified with the schema (`vet`, `--merge=false`).
     pub split: bool,
+    /// Data files must have a schema to be checked against (`vet`'s `vetFiles`).
+    pub require_schema: bool,
     /// `-p` (without `--force`): data placed into a package of another name is an error.
     pub package: Option<String>,
     /// `-p`: the package clause of schemas converted from data files.
@@ -88,6 +90,15 @@ impl Context {
         let place = !insts.iter().any(|i| !i.data.is_empty());
         for inst in &mut insts {
             self.interpret(inst, opts.schema_package.as_deref())?;
+            // Go's schema is the package, or the CUE and schema files named next to the data.
+            // A `-d` schema reports its own errors first.
+            if opts.require_schema
+                && opts.schema.is_empty()
+                && inst.files.is_empty()
+                && !inst.data.is_empty()
+            {
+                return Err(Error::msg("data files specified without a schema"));
+            }
         }
         let mut values = Vec::new();
         for (n, inst) in insts.iter().enumerate() {
@@ -193,13 +204,15 @@ impl Context {
         }
         let mut out = Vec::new();
         for e in exprs {
-            if is_path(e)
-                && let Some(x) = self.lookup(v, e)
-            {
-                out.push((e.clone(), x));
-                continue;
-            }
-            out.push((String::new(), self.compile_expr(v, e)?));
+            // Go builds every expression (`BuildExpr`, `adt.Resolve`): a path that reads an
+            // erroneous struct fails, as `x.a` does when `x` has a failing field.
+            let x = self.compile_expr(v, e)?;
+            let label = if is_path(e) && self.lookup(v, e).is_some() {
+                e.clone()
+            } else {
+                String::new()
+            };
+            out.push((label, x));
         }
         Ok(out)
     }
