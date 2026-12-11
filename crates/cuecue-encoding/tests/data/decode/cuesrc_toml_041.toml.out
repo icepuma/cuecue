@@ -1,0 +1,15 @@
+exit 0
+{
+    "foo": [
+        {
+            "subtable": {
+                "name": "bar"
+            }
+        },
+        {
+            "subtable": {
+                "name": "bar"
+            }
+        }
+    ]
+}

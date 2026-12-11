@@ -1,0 +1,3 @@
+exit 1
+basic strings cannot have new lines:
+    ./t_unterminated.toml:1:9

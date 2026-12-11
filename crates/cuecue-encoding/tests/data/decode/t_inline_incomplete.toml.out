@@ -1,0 +1,3 @@
+exit 1
+inline table is incomplete:
+    ./t_inline_incomplete.toml:1:10

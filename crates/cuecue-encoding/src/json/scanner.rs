@@ -505,7 +505,7 @@ impl Scanner {
 }
 
 /// Approximates Go's `unicode.IsPrint` (exact for ASCII and Latin-1).
-fn is_print(c: char) -> bool {
+pub(crate) fn is_print(c: char) -> bool {
     c == ' '
         || !(c.is_control()
             || c.is_whitespace()

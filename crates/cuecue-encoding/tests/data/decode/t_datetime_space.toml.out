@@ -1,0 +1,4 @@
+exit 1
+a: invalid value "1979-05-27 07:32:00Z" (does not satisfy time.Format("2006-01-02T15:04:05Z07:00")): invalid time "1979-05-27 07:32:00Z":
+    ./t_datetime_space.toml:1:5
+    <builtin:RFC3339>:1:1

@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use cuecue_encoding::{FileId, Kind, NodeRef, json, yaml};
+use cuecue_encoding::{FileId, Kind, NodeRef, json, toml, yaml};
 
 struct Rng(u64);
 
@@ -85,6 +85,26 @@ fn yaml_never_panics() {
     run(&["yaml"], |s| {
         let _ = yaml::decode_stream(s, FileId(0));
     });
+}
+
+#[test]
+fn toml_never_panics() {
+    run(&["toml"], |s| {
+        let _ = toml::decode(s, FileId(0));
+    });
+}
+
+#[test]
+fn toml_deep_nesting() {
+    let ok = format!("a = {}1{}\n", "[".repeat(10_000), "]".repeat(10_000));
+    assert!(toml::decode(&ok, FileId(0)).is_ok());
+    let deep = format!("a = {}{}\n", "[{x=".repeat(6_000), "1}]".repeat(6_000));
+    let e = toml::decode(&deep, FileId(0)).unwrap_err();
+    assert!(
+        e.message.contains("maximum of 10000 levels"),
+        "{}",
+        e.message
+    );
 }
 
 #[test]

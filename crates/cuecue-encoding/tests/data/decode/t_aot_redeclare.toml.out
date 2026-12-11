@@ -1,0 +1,3 @@
+exit 1
+cannot redeclare table array "a" as a table:
+    ./t_aot_redeclare.toml:2:2

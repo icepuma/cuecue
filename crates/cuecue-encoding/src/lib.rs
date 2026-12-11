@@ -26,6 +26,7 @@ mod base64;
 mod data;
 mod error;
 pub mod json;
+pub mod toml;
 pub mod yaml;
 
 pub use cuecue_syntax::{FileId, LineCol, Span};

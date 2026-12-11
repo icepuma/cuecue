@@ -1,0 +1,5 @@
+exit 0
+{
+    "escapes": "foo \"bar\" \n\t\\ baz",
+    "unicode": "foo é"
+}

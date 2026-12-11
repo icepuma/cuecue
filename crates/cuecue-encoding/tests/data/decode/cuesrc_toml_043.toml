@@ -1,0 +1,16 @@
+
+			[[foo]]
+			foo1 = "foo1 value"
+			[[foo.nested1]]
+			nest1a = "nest1a value"
+			[[foo.nested1]]
+			nest1b = "nest1b value"
+			[[foo.nested2]]
+			nest2 = "nest2 value"
+			[[foo.nested2.deeper]]
+			nest2d = "nest2d value"
+			[[foo.nested3.directly.deeper]]
+			nest3d = "nest3d value"
+			[[foo]]
+			foo2 = "foo2 value"
+			

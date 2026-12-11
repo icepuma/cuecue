@@ -1,0 +1,10 @@
+
+			zero        = 0
+			positive    = 123
+			plus        = +40
+			minus       = -40
+			underscores = 1_002_003
+			hexadecimal = 0xdeadBEEF
+			octal       = 0o755
+			binary      = 0b11010110
+			

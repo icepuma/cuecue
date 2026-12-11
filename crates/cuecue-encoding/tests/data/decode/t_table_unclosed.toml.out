@@ -1,0 +1,3 @@
+exit 1
+expected ']' to close table name:
+    ./t_table_unclosed.toml:1:3

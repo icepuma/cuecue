@@ -1,0 +1,3 @@
+exit 1
+duplicate key: a:
+    ./t_redeclare_value_table.toml:2:2

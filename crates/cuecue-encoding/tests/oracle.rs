@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use cuecue_encoding::{Data, Error, FileId, Location, json, line_col, yaml};
+use cuecue_encoding::{Data, Error, FileId, Location, json, line_col, toml, yaml};
 
 fn decode<'a>(ext: &str, src: &'a str) -> Result<Data<'a>, Error> {
     match ext {
         "json" => json::decode(src, FileId(0)),
         "jsonl" => json::decode_stream(src, FileId(0)),
         "yaml" | "yml" => yaml::decode_stream(src, FileId(0)),
+        "toml" => toml::decode(src, FileId(0)),
         _ => unreachable!("no decoder for .{ext}"),
     }
 }

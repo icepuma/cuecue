@@ -1,0 +1,3 @@
+exit 1
+basic strings cannot have control characters:
+    ./t_ctrl_in_string.toml:1:7

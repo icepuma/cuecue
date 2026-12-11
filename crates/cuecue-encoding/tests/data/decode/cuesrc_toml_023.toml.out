@@ -1,0 +1,52 @@
+exit 0
+{
+    "integers": [
+        1,
+        2,
+        3
+    ],
+    "colors": [
+        "red",
+        "yellow",
+        "green"
+    ],
+    "nested_ints": [
+        [
+            1,
+            2
+        ],
+        [
+            3,
+            4,
+            5
+        ]
+    ],
+    "nested_mixed": [
+        [
+            1,
+            2
+        ],
+        [
+            "a",
+            "b",
+            "c"
+        ],
+        {
+            "extra": "keys"
+        }
+    ],
+    "strings": [
+        "all",
+        "strings",
+        "are the same",
+        "type"
+    ],
+    "mixed_numbers": [
+        0.1,
+        0.2,
+        0.5,
+        1,
+        2,
+        5
+    ]
+}

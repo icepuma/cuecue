@@ -1,0 +1,27 @@
+exit 0
+{
+    "fruits": [
+        {
+            "name": "apple",
+            "physical": {
+                "color": "red"
+            },
+            "varieties": [
+                {
+                    "name": "red delicious"
+                },
+                {
+                    "name": "granny smith"
+                }
+            ]
+        },
+        {
+            "name": "banana",
+            "varieties": [
+                {
+                    "name": "plantain"
+                }
+            ]
+        }
+    ]
+}

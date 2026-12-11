@@ -1,0 +1,3 @@
+exit 1
+invalid character at start of key: U+003D '=':
+    ./t_bad_key.toml:1:1

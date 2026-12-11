@@ -1,0 +1,3 @@
+exit 1
+escape sequence is not a valid unicode code point:
+    ./t_bad_unicode2.toml:1:6

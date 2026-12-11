@@ -1,0 +1,3 @@
+exit 1
+expected newline but got U+0062 'b':
+    ./t_two_on_line.toml:1:7

@@ -1,0 +1,3 @@
+exit 1
+expected value but got U+002C ',':
+    ./t_array_leading_comma.toml:1:6

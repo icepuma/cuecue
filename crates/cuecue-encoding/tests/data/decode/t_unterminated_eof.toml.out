@@ -1,0 +1,3 @@
+exit 1
+unterminated basic string:
+    ./t_unterminated_eof.toml:1:8
