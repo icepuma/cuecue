@@ -27,6 +27,7 @@ pub(super) fn package() -> Package {
         .func("quo", &int2, Kind::INT, quo)
         .func("rem", &int2, Kind::INT, rem)
         .raw_func("error", &[Kind::STRING], Kind::BOTTOM, error)
+        .added("v0.14.0")
         .raw_validator("matchN", &[Kind::TOP, Kind::TOP, Kind::LIST], match_n)
         .raw_validator(
             "matchIf",

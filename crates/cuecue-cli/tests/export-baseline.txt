@@ -760,6 +760,7 @@ cue/builtins/or msg
 cue/builtins/reclose
 cue/builtins/validators
 cue/builtins/versionchk
+cue/builtins/versionchk msg
 cue/choosedefault/000_pick_first
 cue/choosedefault/000_pick_first yaml
 cue/choosedefault/001_simple_disambiguation_conflict

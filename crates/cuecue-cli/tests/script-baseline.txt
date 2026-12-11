@@ -2,6 +2,7 @@
 chdir
 cl-1204137
 cmd_after
+cmd_baddisplay
 cmd_concurrent
 cmd_debug
 cmd_dep
@@ -26,6 +27,7 @@ cmd_inferred
 cmd_issue1405
 cmd_issue1595
 cmd_issue2060
+cmd_issue3108
 cmd_issue4194
 cmd_issue4195
 cmd_issue4275
@@ -50,6 +52,7 @@ cmd_textproto
 cmd_textproto_required_optional
 cmd_typocheck
 cmd_undefined
+cross_module_builtin_versions
 cyclecomp
 def_basic
 def_force
@@ -429,4 +432,3 @@ vet_opt
 vet_req
 vet_trailing
 vet_yaml
-cmd_issue3108

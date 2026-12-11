@@ -108,6 +108,8 @@ pub struct Func {
     pub defaults: Vec<Const>,
     /// The strings the last parameter accepts, if restricted (`path`'s `os`).
     pub choices: Vec<&'static str>,
+    /// The language version that added it, if later than the first (Go's `Builtin.Added`).
+    pub added: Option<&'static str>,
     pub imp: Imp,
 }
 
@@ -194,6 +196,7 @@ impl Package {
             value_args: mode == Mode::Value,
             defaults: Vec::new(),
             choices: Vec::new(),
+            added: None,
             imp,
         };
         self.members.push((name.to_owned(), Member::Func(f)));
@@ -241,6 +244,16 @@ impl Package {
     pub fn choices(mut self, choices: &[&'static str]) -> Self {
         if let Some((_, Member::Func(f))) = self.members.last_mut() {
             f.choices = choices.to_vec();
+        }
+        self
+    }
+
+    /// Marks the function added last as added in language version `v`: files at an earlier
+    /// version cannot refer to it.
+    #[must_use]
+    pub fn added(mut self, v: &'static str) -> Self {
+        if let Some((_, Member::Func(f))) = self.members.last_mut() {
+            f.added = Some(v);
         }
         self
     }
