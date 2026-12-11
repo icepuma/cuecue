@@ -576,3 +576,15 @@ fn long_reference_chains_do_not_overflow() {
     want.push_str(",\"out\":20001}");
     ok(&src, &want);
 }
+
+#[test]
+fn disjunctions_fold_left_and_dedup_each_step() {
+    // 40 copies of the same disjunction stay at two results (2^40 without dedup).
+    let mut src = String::from("x: string\n");
+    for _ in 0..40 {
+        src.push_str("x: *\"d\" | string\n");
+    }
+    ok(&src, r#"{"x":"d"}"#);
+    fails("a: *1 | 2\na: 1 | *2", "incomplete value 1 | 2");
+    ok("r: string | *null\nr: string | *\"x\"", r#"{"r":"x"}"#);
+}

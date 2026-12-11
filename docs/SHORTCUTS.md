@@ -28,7 +28,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 |---|---|---|---|
 | `cuecue-eval/src/engine/unify.rs:49` | re-unify cap on `seen` (heuristic) | compare closedness group chains, as Go does | perf |
 | `cuecue-eval/src/engine/fields.rs:419` | `reembed` stops after 16 rounds | worklist until fixpoint, as Go's scheduler | evaluator |
-| `cuecue-eval/src/engine/disjunction.rs:73` | A × (B × C) instead of Go's left fold | fold left like Go | evaluator |
 | `cuecue-eval/src/engine/comprehension.rs:94` | mutually waiting comprehensions run in source order | Go's task scheduler semantics | evaluator |
 | `cuecue-eval/src/compile.rs:75` | dynamic labels recompiled at the reference | `DynamicRef` IR node | evaluator |
 | `cuecue-eval/src/engine/print.rs:288` | identifier names not kept for messages | keep names in the IR | evaluator |

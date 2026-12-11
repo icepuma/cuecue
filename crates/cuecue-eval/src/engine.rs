@@ -67,15 +67,13 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// No depth limit, as Go has none: the stack grows (see [`grow_stack`]). Hosts evaluating
-    /// untrusted input opt in to limits.
-    // ponytail: the step and vertex budgets stay on by default until disjunctions fold left
-    // like Go's (`cue/benchmarks/mergeddisjunction` explodes without it); then all are off.
+    /// No limits, as Go has none: evaluation runs as long as it needs, and the stack grows
+    /// (see [`grow_stack`]). Hosts evaluating untrusted input opt in to budgets.
     fn default() -> Self {
         Limits {
-            max_steps: 5_000_000,
+            max_steps: u64::MAX,
             max_depth: u32::MAX,
-            max_vertices: 4_000_000,
+            max_vertices: usize::MAX,
         }
     }
 }
@@ -119,9 +117,6 @@ pub struct Engine {
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
-    /// Disjunctions of the vertices whose disjuncts are being evaluated that come after the
-    /// one being expanded (see `process_disjunctions`).
-    pub(crate) disj_siblings: Vec<crate::store::DisjKey>,
 }
 
 impl Engine {
@@ -145,7 +140,6 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
-            disj_siblings: Vec::new(),
         }
     }
 

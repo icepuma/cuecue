@@ -122,9 +122,10 @@ impl BitOr for Kind {
 }
 
 /// How a disjunct relates to its defaults (spec "Default values"; Go `adt.defaultMode`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum DefaultMode {
     /// From a disjunction without defaults.
+    #[default]
     Maybe,
     /// In the default set.
     Is,

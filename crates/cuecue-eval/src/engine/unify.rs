@@ -272,6 +272,9 @@ impl Engine {
                     }
                     return;
                 }
+                if self.deferred(ctx.v, key) {
+                    return;
+                }
                 let terms = elems
                     .iter()
                     .map(|&(x, m)| {
@@ -368,6 +371,15 @@ impl Engine {
             0
         };
         DisjKey::Expr(e, n)
+    }
+
+    /// Whether the disjunction `key` is left to a later step of `v`'s cross product.
+    fn deferred(&self, v: VertexId, key: DisjKey) -> bool {
+        self.store
+            .v(v)
+            .extra
+            .as_ref()
+            .is_some_and(|e| e.deferred.contains(&key))
     }
 
     /// The disjunct chosen for `key` in `v` or one of its disjunct ancestors.
@@ -608,6 +620,9 @@ impl Engine {
                         if let Some((c, _)) = terms.into_iter().nth(i) {
                             self.add_conjunct(ctx, c);
                         }
+                        return;
+                    }
+                    if self.deferred(ctx.v, key) {
                         return;
                     }
                     ctx.disjunctions.push(Disj {
