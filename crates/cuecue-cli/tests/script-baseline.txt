@@ -1,4 +1,5 @@
 # Passing CLI scripts. Rewrite with CUECUE_BLESS=1.
+add_langversion
 chdir
 cl-1204137
 cmd_after
@@ -62,6 +63,7 @@ cross_module_builtin_versions
 cyclecomp
 def_basic
 def_force
+def_functions
 def_inline
 def_issue2251
 def_issue2252
@@ -276,6 +278,7 @@ language_version_eval
 language_version_fix
 language_version_generate
 language_version_module
+language_version_other
 load_module_context
 load_pkg
 load_underscore
@@ -442,6 +445,7 @@ test_files
 toolonly
 trim
 trim_force
+trim_functions
 trim_package
 trim_stdin
 unknown_args

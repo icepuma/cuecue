@@ -61,7 +61,7 @@ mod walk;
 
 pub use cache::ParseCache;
 pub use config::{EmbedDecoder, LoadConfig, TagVar};
-pub use error::{ErrorPos, LoadError};
+pub use error::{ErrorKind, ErrorPos, LoadError};
 pub use filetype::FileKind;
 pub use fs::{DirEntry, FileSystem, MemFs, OsFs};
 pub use instance::{

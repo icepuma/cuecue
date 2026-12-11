@@ -44,6 +44,7 @@ impl Compiler<'_> {
         let mut attr_pos = Vec::new();
         let mut attr_docs = Vec::new();
         let mut sections = Vec::new();
+        let mut first_section = false;
         // The end of the last declaration and, for a field, its value.
         let mut last: Option<(u32, Option<ExprId>)> = None;
         for (id, ad) in decls_ids.zip(decls) {
@@ -85,6 +86,8 @@ impl Compiler<'_> {
                 }
                 if section {
                     sections.push(u32::try_from(out.len()).unwrap_or(u32::MAX));
+                } else if out.is_empty() {
+                    first_section = self.new_section(id, ad);
                 }
                 out.push(d);
             }
@@ -110,6 +113,9 @@ impl Compiler<'_> {
         }
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
+        }
+        if first_section {
+            self.prog.first_sections.insert(id);
         }
         self.add(Ir::Struct(id), pos)
     }
@@ -676,6 +682,7 @@ impl Compiler<'_> {
                     let n = self.ast.name(value.name).to_owned();
                     let vl = self.ident_label(&n);
                     self.bind(&n, Binding::Var(vl));
+                    self.prog.for_vars.extend(key.into_iter().chain([vl]));
                     // Go's forScope: errors below carry `for[]` in their path.
                     self.path.push("for[]".into());
                     clauses.push(Clause::For {

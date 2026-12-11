@@ -47,5 +47,5 @@ pub mod version;
 
 pub use ast::*;
 pub use diagnostic::Diagnostic;
-pub use parser::{ParseOptions, ParseResult, parse_file, parse_file_with};
+pub use parser::{ParseOptions, ParseResult, Stop, parse_file, parse_file_with};
 pub use source::{FileId, LineCol, RelPos, SourceMap, Span};

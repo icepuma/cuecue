@@ -11,6 +11,7 @@
     clippy::naive_bytecount
 )]
 
+mod cmd_add;
 mod cmd_cmd;
 mod cmd_eval;
 mod cmd_exp;
@@ -125,6 +126,9 @@ enum Cmd {
     Fix(cmd_fix::FixArgs),
     /// remove superfluous fields
     Trim(cmd_trim::TrimArgs),
+    /// bulk append to CUE files
+    #[command(hide = true)]
+    Add(cmd_add::AddArgs),
     /// refactor and rewrite CUE code
     #[command(hide = true)]
     Refactor {
@@ -342,6 +346,7 @@ fn run_cmd(cli: Cli) -> Result<()> {
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Trim(a)) => cmd_trim::trim(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Refactor { cmd }) => cmd_refactor::run(&cmd),
+        Some(Cmd::Add(a)) => cmd_add::add(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
         Some(Cmd::Login(a)) => cmd_login::login(&a),
