@@ -1,0 +1,18 @@
+# source: cue-src/testdata/resolve/005_JSON.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+"a"~(a): 3
+@test(eq, at=a, 3)
+b: a           @test(eq, 3)
+o: {"a\nb": 2} @test(eq, {"a\nb": 2})
+c: o["a\nb"]   @test(eq, 2)
+-- expect/export.json --
+{
+    "a": 3,
+    "b": 3,
+    "o": {
+        "a\nb": 2
+    },
+    "c": 2
+}

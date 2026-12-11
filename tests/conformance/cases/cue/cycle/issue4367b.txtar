@@ -1,0 +1,63 @@
+# source: cue-src/testdata/cycle/issue4367b.txtar
+cmd: export
+arg: main.cue
+-- in/cue.mod/module.cue --
+module: "example.com/m@v0"
+language: version: "v0.12.0"
+-- in/main.cue --
+import "strings"
+
+OUT: TEMPLATE & {
+	IMPORTS: [{
+		export: TEMPLATE & {
+			OBJECTS: objects
+			GENERATORS: [{
+				IN: {}
+				OUT: [if IN.spec != "" {}]
+			}]
+		}
+
+		cfg: string | *""
+		cfg: "sub-"
+
+		objects: [string]: [string]: {
+			spec: _
+			metadata: name: cfg + {strings.ToUpper(spec)}
+		}
+		objects: plain: a: spec: objects.plain.b.metadata.name
+		objects: plain: b: spec: "hashed"
+	}]
+}
+
+TEMPLATE: {
+	OBJECTS: {...}
+	IMPORTS: [...]
+	GENERATORS: [...]
+
+	_localObjects: [
+		for _, objs in OBJECTS
+		for _, obj in objs {obj},
+	]
+	_generatedObjects: [
+		for _, obj in _localObjects
+		for _, gen in GENERATORS
+		for _, o in (gen & {IN: obj}).OUT {o},
+	]
+	_importedObjects: [
+		for _, imp in IMPORTS
+		for _, obj in ({cfg: _} & imp).export.objects {obj},
+	]
+	objects: [
+		for _, obj in _localObjects {obj},
+		for _, obj in _generatedObjects {obj},
+		for _, obj in _importedObjects {obj},
+	]
+}
+
+// Before the fix these reported `cfg: conflicting values "" and "sub-"`.
+checkCfg: OUT.IMPORTS[0].cfg @test(eq, "sub-")
+checkName: OUT.IMPORTS[0].objects.plain.b.metadata.name @test(eq, "sub-HASHED")
+-- expect/error --
+OUT.IMPORTS.0.export.GENERATORS.0.OUT: undefined field: spec:
+    ./main.cue:9:17
+    ./main.cue:8:5

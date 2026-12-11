@@ -1,0 +1,391 @@
+# source: cuenv/examples/task-captures
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "task-captures"
+
+tasks~(ProjectTasks): {
+	// A build task that emits structured output.
+	// Two named captures pull specific values from stdout.
+	build: schema.#Task & {
+		command: "echo"
+		args: ["Build complete. version=1.2.3-abc1234 size=4.2MB"]
+		captures: {
+			version: {
+				pattern: "version=([^ ]+)"
+				source:  "stdout"
+			}
+			size: {
+				pattern: "size=([^ ]+)"
+				source:  "stdout"
+			}
+		}
+	}
+
+	// A task whose output references a sibling capture is not currently
+	// supported — captures are resolved after execution and are surfaced
+	// through CI annotations, not as inter-task output refs.
+	// Use #TaskOutput (tasks.build.stdout) for whole-stream cross-task deps.
+	report: schema.#Task & {
+		command: "echo"
+		args: ["reporting"]
+		dependsOn: [build]
+	}
+}
+
+ci: {
+	providers: ["github"]
+
+	pipelines: {
+		default: {
+			// `tasks` here is the pipeline's own field, so refer to the project's
+			// tasks through the `ProjectTasks` alias.
+			tasks: [ProjectTasks.build, ProjectTasks.report]
+
+			// Captures from tasks can be surfaced as CI step annotations.
+			// The resolved values appear in the GitHub job summary table.
+			annotations: {
+				"Build version": ProjectTasks.build.captures.version
+				"Bundle size":   ProjectTasks.build.captures.size
+			}
+		}
+	}
+}
+-- expect/export.json --
+{
+    "name": "task-captures",
+    "ci": {
+        "providers": [
+            "github"
+        ],
+        "pipelines": {
+            "default": {
+                "tasks": [
+                    {
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "task-captures",
+                            "name": "build"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "stdout"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "stderr"
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "build"
+                        },
+                        "command": "echo",
+                        "args": [
+                            "Build complete. version=1.2.3-abc1234 size=4.2MB"
+                        ],
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "captures": {
+                            "version": {
+                                "pattern": "version=([^ ]+)",
+                                "source": "stdout",
+                                "cuenvCaptureRef": true,
+                                "cuenvTask": "build",
+                                "cuenvCapture": "version"
+                            },
+                            "size": {
+                                "pattern": "size=([^ ]+)",
+                                "source": "stdout",
+                                "cuenvCaptureRef": true,
+                                "cuenvTask": "build",
+                                "cuenvCapture": "size"
+                            }
+                        }
+                    },
+                    {
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "task-captures",
+                            "name": "report"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "report",
+                            "cuenvOutput": "stdout"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "report",
+                            "cuenvOutput": "stderr"
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "report",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "task-captures",
+                            "cuenvTask": "report"
+                        },
+                        "command": "echo",
+                        "args": [
+                            "reporting"
+                        ],
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "dependsOn": [
+                            {
+                                "cuenvRef": {
+                                    "kind": "task",
+                                    "project": "task-captures",
+                                    "name": "build"
+                                },
+                                "stdout": {
+                                    "cuenvOutputRef": true,
+                                    "cuenvProject": "task-captures",
+                                    "cuenvTask": "build",
+                                    "cuenvOutput": "stdout"
+                                },
+                                "stderr": {
+                                    "cuenvOutputRef": true,
+                                    "cuenvProject": "task-captures",
+                                    "cuenvTask": "build",
+                                    "cuenvOutput": "stderr"
+                                },
+                                "exitCode": {
+                                    "cuenvOutputRef": true,
+                                    "cuenvProject": "task-captures",
+                                    "cuenvTask": "build",
+                                    "cuenvOutput": "exitCode"
+                                },
+                                "outputFiles": {
+                                    "cuenvOutputFilesRef": true,
+                                    "cuenvProject": "task-captures",
+                                    "cuenvTask": "build"
+                                },
+                                "command": "echo",
+                                "args": [
+                                    "Build complete. version=1.2.3-abc1234 size=4.2MB"
+                                ],
+                                "dir": {
+                                    "from": "definition",
+                                    "path": "."
+                                },
+                                "captures": {
+                                    "version": {
+                                        "pattern": "version=([^ ]+)",
+                                        "source": "stdout",
+                                        "cuenvCaptureRef": true,
+                                        "cuenvTask": "build",
+                                        "cuenvCapture": "version"
+                                    },
+                                    "size": {
+                                        "pattern": "size=([^ ]+)",
+                                        "source": "stdout",
+                                        "cuenvCaptureRef": true,
+                                        "cuenvTask": "build",
+                                        "cuenvCapture": "size"
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "annotations": {
+                    "Build version": {
+                        "pattern": "version=([^ ]+)",
+                        "source": "stdout",
+                        "cuenvCaptureRef": true,
+                        "cuenvTask": "build",
+                        "cuenvCapture": "version"
+                    },
+                    "Bundle size": {
+                        "pattern": "size=([^ ]+)",
+                        "source": "stdout",
+                        "cuenvCaptureRef": true,
+                        "cuenvTask": "build",
+                        "cuenvCapture": "size"
+                    }
+                }
+            }
+        }
+    },
+    "tasks": {
+        "build": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-captures",
+                "name": "build"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "build",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "build",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "build",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "build"
+            },
+            "command": "echo",
+            "args": [
+                "Build complete. version=1.2.3-abc1234 size=4.2MB"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "captures": {
+                "version": {
+                    "pattern": "version=([^ ]+)",
+                    "source": "stdout",
+                    "cuenvCaptureRef": true,
+                    "cuenvTask": "build",
+                    "cuenvCapture": "version"
+                },
+                "size": {
+                    "pattern": "size=([^ ]+)",
+                    "source": "stdout",
+                    "cuenvCaptureRef": true,
+                    "cuenvTask": "build",
+                    "cuenvCapture": "size"
+                }
+            }
+        },
+        "report": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-captures",
+                "name": "report"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "report",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "report",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "report",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-captures",
+                "cuenvTask": "report"
+            },
+            "command": "echo",
+            "args": [
+                "reporting"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "dependsOn": [
+                {
+                    "cuenvRef": {
+                        "kind": "task",
+                        "project": "task-captures",
+                        "name": "build"
+                    },
+                    "stdout": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "task-captures",
+                        "cuenvTask": "build",
+                        "cuenvOutput": "stdout"
+                    },
+                    "stderr": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "task-captures",
+                        "cuenvTask": "build",
+                        "cuenvOutput": "stderr"
+                    },
+                    "exitCode": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "task-captures",
+                        "cuenvTask": "build",
+                        "cuenvOutput": "exitCode"
+                    },
+                    "outputFiles": {
+                        "cuenvOutputFilesRef": true,
+                        "cuenvProject": "task-captures",
+                        "cuenvTask": "build"
+                    },
+                    "command": "echo",
+                    "args": [
+                        "Build complete. version=1.2.3-abc1234 size=4.2MB"
+                    ],
+                    "dir": {
+                        "from": "definition",
+                        "path": "."
+                    },
+                    "captures": {
+                        "version": {
+                            "pattern": "version=([^ ]+)",
+                            "source": "stdout",
+                            "cuenvCaptureRef": true,
+                            "cuenvTask": "build",
+                            "cuenvCapture": "version"
+                        },
+                        "size": {
+                            "pattern": "size=([^ ]+)",
+                            "source": "stdout",
+                            "cuenvCaptureRef": true,
+                            "cuenvTask": "build",
+                            "cuenvCapture": "size"
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}

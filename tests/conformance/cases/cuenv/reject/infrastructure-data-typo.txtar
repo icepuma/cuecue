@@ -1,0 +1,24 @@
+# source: cuenv/tests/schema-compat/testdata/reject/infrastructure-data-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: configurations: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+infrastructure: {
+	state: turso: url: "http://127.0.0.1:8080"
+	providers: fake: {source: "example/fake", version: "1.0.0"}
+	data: lookup: {type: "fake_lookup", configurations: {}}
+}
+-- expect/error --
+infrastructure.data.lookup.configurations: field not allowed:
+    ./env.cue:13:38

@@ -1,0 +1,242 @@
+# source: cuenv/examples/imported-task-dirs
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	shared "github.com/cuenv/cuenv/examples/imported-task-dirs/shared"
+)
+
+schema.#Project & {
+	name: "imported-task-dirs"
+
+	tasks: {
+		// Defaults to the imported task definition directory:
+		// examples/imported-task-dirs/shared
+		definition: shared.tasks.pwd
+
+		// Runs from the directory of this importing env.cue:
+		// examples/imported-task-dirs
+		caller: shared.tasks.pwd & {
+			dir: from: "caller"
+		}
+
+		// Runs from a path relative to the imported task definition:
+		// examples/imported-task-dirs/shared/fixtures
+		definitionSubdir: shared.tasks.pwd & {
+			dir: {
+				from: "definition"
+				path: "fixtures"
+			}
+		}
+
+		// Runs from a path relative to the importing env.cue:
+		// examples/imported-task-dirs/fixtures
+		callerSubdir: shared.tasks.pwd & {
+			dir: {
+				from: "caller"
+				path: "fixtures"
+			}
+		}
+
+		// Runs from a path relative to the CUE module root:
+		// examples/imported-task-dirs
+		moduleRelative: shared.tasks.pwd & {
+			dir: {
+				from: "module"
+				path: "examples/imported-task-dirs"
+			}
+		}
+	}
+}
+-- expect/export.json --
+{
+    "name": "imported-task-dirs",
+    "tasks": {
+        "definition": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "imported-task-dirs",
+                "name": "definition"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definition",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definition",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definition",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definition"
+            },
+            "command": "pwd",
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "hermetic": false
+        },
+        "caller": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "imported-task-dirs",
+                "name": "caller"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "caller",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "caller",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "caller",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "caller"
+            },
+            "command": "pwd",
+            "dir": {
+                "from": "caller",
+                "path": "."
+            },
+            "hermetic": false
+        },
+        "definitionSubdir": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "imported-task-dirs",
+                "name": "definitionSubdir"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definitionSubdir",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definitionSubdir",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definitionSubdir",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "definitionSubdir"
+            },
+            "command": "pwd",
+            "dir": {
+                "from": "definition",
+                "path": "fixtures"
+            },
+            "hermetic": false
+        },
+        "callerSubdir": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "imported-task-dirs",
+                "name": "callerSubdir"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "callerSubdir",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "callerSubdir",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "callerSubdir",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "callerSubdir"
+            },
+            "command": "pwd",
+            "dir": {
+                "from": "caller",
+                "path": "fixtures"
+            },
+            "hermetic": false
+        },
+        "moduleRelative": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "imported-task-dirs",
+                "name": "moduleRelative"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "moduleRelative",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "moduleRelative",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "moduleRelative",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "imported-task-dirs",
+                "cuenvTask": "moduleRelative"
+            },
+            "command": "pwd",
+            "dir": {
+                "from": "module",
+                "path": "examples/imported-task-dirs"
+            },
+            "hermetic": false
+        }
+    }
+}

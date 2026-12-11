@@ -1,0 +1,26 @@
+# source: cue-src/testdata/resolve/030_definitions_with_disjunctions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Foo: {
+	field: int
+
+	{a: 1} |
+	{b: 2}
+} @test(eq, {field: int, a: 1} | {field: int, b: 2})
+
+foo: #Foo
+foo: {a: 1} @test(eq, {a: 1, field: int})
+
+bar: #Foo
+bar: {c: 2} @test(err, code=eval, contains="field not allowed", pos=[0:7])
+
+baz: #Foo
+baz: {b: 2} @test(eq, {b: 2, field: int})
+-- expect/error --
+bar.c: field not allowed:
+    ./in.cue:12:7
+baz.field: incomplete value int:
+    ./in.cue:2:9
+foo.field: incomplete value int:
+    ./in.cue:2:9

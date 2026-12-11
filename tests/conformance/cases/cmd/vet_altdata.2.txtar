@@ -1,0 +1,20 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_altdata.txtar
+cmd: export
+arg: schema.cue
+arg: json:
+arg: foo.data
+-- in/schema.cue --
+[string]: string
+
+-- in/foo.data --
+{ "a": "b" }
+{ "c": "d" }
+
+-- in/export-stdout --
+{
+    "a": "b",
+    "c": "d"
+}
+-- expect/error --
+invalid JSON: invalid character '{' after top-level value:
+    ./foo.data:2:1

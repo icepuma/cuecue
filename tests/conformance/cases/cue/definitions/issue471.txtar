@@ -1,0 +1,36 @@
+# source: cue-src/testdata/definitions/issue471.txtar
+cmd: export
+-- in/in.cue --
+package x
+
+#a: (#c | #d) & {
+	name: string
+}
+
+#a1: #c & {
+	name: string
+}
+
+#a2: #d & {
+	name: string
+}
+
+#c: {
+	name: string
+	age:  int
+}
+
+#d: {
+	name:    string
+	address: string
+}
+
+@test(eq, {
+	#a: {name: string, age: int} | {name: string, address: string}
+	#a1: {name: string, age: int}
+	#a2: {name: string, address: string}
+	#c: {name: string, age: int}
+	#d: {name: string, address: string}
+})
+-- expect/export.json --
+{}

@@ -1,0 +1,35 @@
+# source: cue-src/pkg/list/testdata/issue2569.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+open: {
+	xs: [...int]
+	max:     list.Max(xs)
+	min:     list.Min(xs)
+	avg:     list.Avg(xs)
+	sum:     list.Sum(xs)
+	product: list.Product(xs)
+}
+openNonEmpty: {
+	xs: [1, 2, ...int]
+	max:     list.Max(xs)
+	min:     list.Min(xs)
+	avg:     list.Avg(xs)
+	sum:     list.Sum(xs)
+	product: list.Product(xs)
+}
+closed: {
+	xs: []
+	max: list.Max(xs)
+}
+-- expect/error --
+open.max: error in call to list.Max: empty list:
+    ./in.cue:5:11
+open.min: error in call to list.Min: empty list:
+    ./in.cue:6:11
+open.avg: error in call to list.Avg: empty list:
+    ./in.cue:7:11
+closed.max: error in call to list.Max: empty list:
+    ./in.cue:21:7

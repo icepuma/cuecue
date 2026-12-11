@@ -1,0 +1,35 @@
+# source: cuenv/tests/schema-compat/testdata/accept/env-identifiers
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "accept"
+
+env: {
+	FOO:        "x"
+	FOO_1:      "y"
+	"_LEADING": "z"
+	environment: production: BAR_2: "z"
+}
+-- expect/export.json --
+{
+    "name": "accept",
+    "env": {
+        "environment": {
+            "production": {
+                "BAR_2": "z"
+            }
+        },
+        "FOO": "x",
+        "FOO_1": "y",
+        "_LEADING": "z"
+    }
+}

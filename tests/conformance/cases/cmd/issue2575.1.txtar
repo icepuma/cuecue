@@ -1,0 +1,17 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue2575.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Def: {
+	_in: string
+	result: string | *null
+	result: string | *_in
+}
+
+out: #Def & {_in: "must-print"}
+-- expect/export.json --
+{
+    "out": {
+        "result": "must-print"
+    }
+}

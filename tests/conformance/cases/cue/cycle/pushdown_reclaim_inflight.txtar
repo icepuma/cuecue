@@ -1,0 +1,27 @@
+# source: cue-src/testdata/cycle/pushdown_reclaim_inflight.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/json"
+
+r: {
+	h: out: ""
+	_in: x: (h & {j: json.Marshal(_in)}).out
+	e: [if _in.x != _|_ {_in.x}]
+}
+
+x: ({} & r).e
+-- expect/export.json --
+{
+    "r": {
+        "h": {
+            "out": ""
+        },
+        "e": [
+            ""
+        ]
+    },
+    "x": [
+        ""
+    ]
+}

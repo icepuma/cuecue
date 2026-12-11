@@ -1,0 +1,89 @@
+# source: cuenv/tests/schema-compat/testdata/modules/file-references
+cmd: export
+arg: ./services
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/app/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	content "example.com/consumer/content:cuenv"
+)
+
+schema.#Project
+
+name: "app"
+
+// The three places a path can start from. A reference kept in a `let`
+// keeps its anchor.
+let _articles = content.#Files & {paths: ["articles/**"]}
+let _tasks = tasks
+
+// A pipeline lists the task that reads them.
+ci: pipelines: default: tasks: [_tasks.build]
+
+tasks: build: {
+	command: "true"
+	inputs: [
+		"src/**",
+		_articles,
+		schema.#ModuleFiles & {paths: ["bun.lock", "services/shared/**"]},
+	]
+}
+-- in/content/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "content"
+
+tasks: count: {
+	command: "wc"
+	args: ["-l", "articles/one.md"]
+	inputs: ["articles/**"]
+}
+-- in/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+// A base at language v0.18.0 is written open: embedding schema.#Base closes
+// the package, and every project below would fail on its `name`.
+schema.#Base...
+
+env: SHARED: "root"
+-- in/services/api/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "api"
+
+tasks: build: {
+	command: "true"
+	inputs: ["src/**", schema.#ModuleFiles & {paths: ["services/shared/**"]}]
+}
+-- in/services/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+// A nested base, merged into every project below `services/`. A base has no
+// #Files: files beside it are module files.
+schema.#Base...
+
+env: TIER: "services"
+-- expect/export.json --
+{
+    "env": {
+        "TIER": "services",
+        "SHARED": "root"
+    }
+}

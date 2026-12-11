@@ -1,0 +1,44 @@
+# source: cue-src/testdata/comprehensions/issue507.txtar
+cmd: export
+-- in/in.cue --
+package x
+
+somelist: [...string] | *[]
+// Works just fine
+foo: [
+	for e in somelist {
+		"hello foo: \(e)"
+	},
+] @test(eq, [])
+
+otherlist: ["something"] @test(eq, ["something"])
+// Works fine as well
+z: [
+	for e in otherlist {
+		"hello z: \(e)"
+	},
+] @test(eq, ["hello z: something"])
+
+extlist: [...string] | *["something"]
+bar: [
+	for e in extlist {
+		"hello bar: \(e)"
+	},
+] @test(eq, ["hello bar: something"])
+-- expect/export.json --
+{
+    "somelist": [],
+    "foo": [],
+    "otherlist": [
+        "something"
+    ],
+    "z": [
+        "hello z: something"
+    ],
+    "extlist": [
+        "something"
+    ],
+    "bar": [
+        "hello bar: something"
+    ]
+}

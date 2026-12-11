@@ -1,0 +1,17 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/stdin_read_once.txtar
+cmd: export
+arg: cue:
+arg: other
+-- in/cue.mod/module.cue --
+module: "foo.test"
+language: version: "v0.13.0"
+-- in/other --
+foo: "bar"
+-- in/export.stdout --
+{
+    "foo": "bar"
+}
+-- expect/export.json --
+{
+    "foo": "bar"
+}

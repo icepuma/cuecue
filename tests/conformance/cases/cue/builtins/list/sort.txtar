@@ -1,0 +1,16 @@
+# source: cue-src/testdata/builtins/list/sort.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+a: list.Sort([2, 3, 1, 4], {x: _, y: _, less: x < y}) @test(eq, [1, 2, 3, 4])
+-- expect/export.json --
+{
+    "a": [
+        1,
+        2,
+        3,
+        4
+    ]
+}

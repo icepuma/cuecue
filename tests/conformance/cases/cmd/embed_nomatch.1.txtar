@@ -1,0 +1,17 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/embed_nomatch.txtar
+cmd: export
+-- in/cue.mod/module.cue --
+module: "cue.example"
+language: version: "v0.11.0"
+
+-- in/test.cue --
+@extern(embed)
+
+package foo
+
+a: _ @embed(glob="*.json")
+-- in/.foo.json --
+true
+-- expect/error --
+@embed: no matches for glob pattern "*.json":
+    ./test.cue:5:6

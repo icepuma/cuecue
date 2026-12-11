@@ -1,0 +1,22 @@
+# source: cuenv/tests/schema-compat/testdata/reject/context-constraint
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: incomplete value
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+// A filter is data. A CUE constraint is not, and `cue export` refuses it.
+contexts: deploy: schema.#TaskFilter & {name: =~"^deploy"}
+-- expect/error --
+contexts.deploy.name: incomplete value =~"^deploy":
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/context.cue:70:9
+    ./env.cue:11:47

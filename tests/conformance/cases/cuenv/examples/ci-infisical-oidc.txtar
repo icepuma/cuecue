@@ -1,0 +1,239 @@
+# source: cuenv/examples/ci-infisical-oidc
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	xContributors "github.com/cuenv/cuenv/contrib/contributors"
+)
+
+schema.#Project
+
+let _t = tasks
+
+name: "ci-infisical-oidc"
+
+// Pattern A: cuenv resolves the Infisical references itself and logs in with
+// GitHub Actions OIDC, so no Infisical credential is stored in GitHub. The
+// machine identity ID comes from the INFISICAL_MACHINE_IDENTITY_ID repository
+// secret by default.
+env: {
+	environment: production: {
+		API_TOKEN: schema.#InfisicalSecret & {
+			projectId:   "00000000-0000-0000-0000-000000000000"
+			environment: "prod"
+			secretName:  "API_TOKEN"
+		}
+	}
+}
+
+tasks: deploy: schema.#Task & {
+	command: "echo"
+	args: ["Deploying with secrets from Infisical (OIDC)"]
+	inputs: ["env.cue"]
+}
+
+ci: {
+	providers: ["github"]
+	contributors: [
+		xContributors.#Cuenv,
+		xContributors.#Infisical,
+		xContributors.#InfisicalOidc & {#audience: "https://github.com/cuenv"},
+	]
+	pipelines: deploy: {
+		environment: "production"
+		tasks: [_t.deploy]
+		when: branch: "main"
+	}
+}
+-- expect/export.json --
+{
+    "name": "ci-infisical-oidc",
+    "env": {
+        "environment": {
+            "production": {
+                "API_TOKEN": {
+                    "resolver": "infisical",
+                    "projectId": "00000000-0000-0000-0000-000000000000",
+                    "environment": "prod",
+                    "secretName": "API_TOKEN"
+                }
+            }
+        }
+    },
+    "ci": {
+        "providers": [
+            "github"
+        ],
+        "pipelines": {
+            "deploy": {
+                "environment": "production",
+                "when": {
+                    "branch": "main"
+                },
+                "tasks": [
+                    {
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "ci-infisical-oidc",
+                            "name": "deploy"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-infisical-oidc",
+                            "cuenvTask": "deploy",
+                            "cuenvOutput": "stdout"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-infisical-oidc",
+                            "cuenvTask": "deploy",
+                            "cuenvOutput": "stderr"
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-infisical-oidc",
+                            "cuenvTask": "deploy",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "ci-infisical-oidc",
+                            "cuenvTask": "deploy"
+                        },
+                        "command": "echo",
+                        "args": [
+                            "Deploying with secrets from Infisical (OIDC)"
+                        ],
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "inputs": [
+                            "env.cue"
+                        ]
+                    }
+                ]
+            }
+        },
+        "contributors": [
+            {
+                "id": "cuenv",
+                "when": {
+                    "always": true
+                },
+                "tasks": [
+                    {
+                        "id": "cuenv.setup",
+                        "script": "platform=\"$(uname -s)-$(uname -m)\"\ncase \"$platform\" in\n  Linux-x86_64|Linux-amd64) cuenv_asset=\"cuenv-linux-x64\" ;;\n  Linux-aarch64|Linux-arm64) cuenv_asset=\"cuenv-linux-arm64\" ;;\n  Darwin-arm64) cuenv_asset=\"cuenv-darwin-arm64\" ;;\n  *) echo \"Unsupported platform: $platform\" >&2; exit 1 ;;\nesac\ncuenv_version=\"${CUENV_VERSION}\"\nif [ -z \"$cuenv_version\" ]; then\n  cuenv_version=\"latest\"\nfi\nif [ \"$cuenv_version\" = \"latest\" ]; then\n  cuenv_url=\"https://github.com/cuenv/cuenv/releases/latest/download/${cuenv_asset}\"\nelse\n  cuenv_url=\"https://github.com/cuenv/cuenv/releases/download/${cuenv_version}/${cuenv_asset}\"\nfi\ncurl -fsSL -o /usr/local/bin/cuenv \"$cuenv_url\" && chmod +x /usr/local/bin/cuenv && /usr/local/bin/cuenv sync ci",
+                        "env": {
+                            "GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+                        },
+                        "label": "Setup cuenv",
+                        "priority": 10
+                    }
+                ]
+            },
+            {
+                "id": "infisical",
+                "when": {
+                    "secretsProvider": [
+                        "infisical"
+                    ]
+                },
+                "tasks": [
+                    {
+                        "id": "infisical.setup",
+                        "command": "cuenv secrets setup infisical",
+                        "shell": false,
+                        "env": {
+                            "INFISICAL_CLIENT_ID": "${INFISICAL_CLIENT_ID}",
+                            "INFISICAL_CLIENT_SECRET": "${INFISICAL_CLIENT_SECRET}",
+                            "INFISICAL_TOKEN": "${INFISICAL_TOKEN}",
+                            "INFISICAL_ORGANIZATION_SLUG": "${INFISICAL_ORGANIZATION_SLUG}"
+                        },
+                        "dependsOn": [
+                            "cuenv.setup"
+                        ],
+                        "label": "Setup Infisical",
+                        "priority": 20
+                    }
+                ]
+            },
+            {
+                "id": "infisical-oidc",
+                "tasks": [
+                    {
+                        "ci": {
+                            "github": {
+                                "permissions": {
+                                    "id-token": "write"
+                                }
+                            }
+                        },
+                        "id": "infisical.oidc",
+                        "script": "set -eu\nif [ -z \"${ACTIONS_ID_TOKEN_REQUEST_URL:-}\" ] || [ -z \"${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}\" ]; then\n  echo \"::error::No GitHub Actions OIDC token endpoint: the job needs 'id-token: write' and must run on GitHub Actions\" >&2\n  exit 1\nfi\nif [ -z \"${INFISICAL_MACHINE_IDENTITY_ID:-}\" ]; then\n  echo \"::error::INFISICAL_MACHINE_IDENTITY_ID is empty: add the repository secret or set #identityId on #InfisicalOidc\" >&2\n  exit 1\nfi\nrequest_url=\"$ACTIONS_ID_TOKEN_REQUEST_URL\"\naudience='https://github.com/cuenv'\nif [ -n \"$audience\" ]; then\n  request_url=\"${request_url}&audience=$(jq -rn --arg value \"$audience\" '$value|@uri')\"\nfi\njwt=\"$(curl -fsS -H \"Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}\" \"$request_url\" | jq -r '.value // empty')\"\nif [ -z \"$jwt\" ]; then\n  echo \"::error::GitHub Actions returned no OIDC token\" >&2\n  exit 1\nfi\n# A line break in a value would let it set other variables (and break\n# ::add-mask::), so refuse it without printing the value.\nhas_line_break() { [ \"$(printf '%s' \"$1\" | tr -d '\\r\\n')\" != \"$1\" ]; }\nif has_line_break \"$INFISICAL_MACHINE_IDENTITY_ID\"; then\n  echo \"::error::INFISICAL_MACHINE_IDENTITY_ID contains a line break; check the secret or #identityId\" >&2\n  exit 1\nfi\nif has_line_break \"$jwt\"; then\n  echo \"::error::GitHub Actions returned an OIDC token containing a line break\" >&2\n  exit 1\nfi\necho \"::add-mask::${jwt}\"\necho \"::add-mask::${INFISICAL_MACHINE_IDENTITY_ID}\"\ndelimiter=\"ghadelimiter_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')\"\n{\n  printf 'INFISICAL_AUTH_JWT<<%s\\n%s\\n%s\\n' \"$delimiter\" \"$jwt\" \"$delimiter\"\n  printf 'INFISICAL_MACHINE_IDENTITY_ID<<%s\\n%s\\n%s\\n' \"$delimiter\" \"$INFISICAL_MACHINE_IDENTITY_ID\" \"$delimiter\"\n} >> \"$GITHUB_ENV\"",
+                        "env": {
+                            "INFISICAL_MACHINE_IDENTITY_ID": "${INFISICAL_MACHINE_IDENTITY_ID}"
+                        },
+                        "label": "Get GitHub OIDC token for Infisical",
+                        "priority": 15
+                    }
+                ],
+                "when": {
+                    "secretsProvider": [
+                        "infisical"
+                    ]
+                }
+            }
+        ]
+    },
+    "tasks": {
+        "deploy": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "ci-infisical-oidc",
+                "name": "deploy"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-infisical-oidc",
+                "cuenvTask": "deploy",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-infisical-oidc",
+                "cuenvTask": "deploy",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-infisical-oidc",
+                "cuenvTask": "deploy",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "ci-infisical-oidc",
+                "cuenvTask": "deploy"
+            },
+            "command": "echo",
+            "args": [
+                "Deploying with secrets from Infisical (OIDC)"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "inputs": [
+                "env.cue"
+            ]
+        }
+    }
+}

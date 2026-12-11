@@ -1,0 +1,76 @@
+# source: cuenv/examples/task-references/content
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import "github.com/cuenv/cuenv/schema"
+
+// A project whose task builds a file another project reads. It declares the
+// file in `outputs`; it says nothing about who reads it.
+schema.#Project
+
+name: "task-references-content"
+
+tasks: {
+	build: schema.#Task & {
+		command: "sh"
+		args: ["-c", "mkdir -p dist && cp articles/hello.md dist/hello.txt"]
+		inputs: ["articles/**"]
+		outputs: ["dist/hello.txt"]
+	}
+}
+-- expect/export.json --
+{
+    "name": "task-references-content",
+    "tasks": {
+        "build": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-references-content",
+                "name": "build"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-references-content",
+                "cuenvTask": "build",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-references-content",
+                "cuenvTask": "build",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-references-content",
+                "cuenvTask": "build",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-references-content",
+                "cuenvTask": "build"
+            },
+            "command": "sh",
+            "args": [
+                "-c",
+                "mkdir -p dist && cp articles/hello.md dist/hello.txt"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "inputs": [
+                "articles/**"
+            ],
+            "outputs": [
+                "dist/hello.txt"
+            ]
+        }
+    }
+}

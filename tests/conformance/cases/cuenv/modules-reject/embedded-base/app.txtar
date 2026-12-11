@@ -1,0 +1,30 @@
+# source: cuenv/tests/schema-compat/testdata/modules-reject/embedded-base
+cmd: export
+arg: ./app
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/app/app.cue --
+// want: field not allowed
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "app"
+-- in/base.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+// At language v0.18.0 an embedded schema.#Base closes the package, so the
+// project below cannot add its `name`. Write `schema.#Base...` instead.
+schema.#Base
+
+env: SHARED: "root"
+-- expect/error --
+name: field not allowed:
+    ./app/app.cue:8:1
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:29:2

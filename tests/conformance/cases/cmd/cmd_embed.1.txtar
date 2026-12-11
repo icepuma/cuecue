@@ -1,0 +1,82 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/cmd_embed.txtar
+cmd: export
+-- in/expect/concrete.json --
+{
+    "command": {
+        "hello": {
+            "task": {
+                "hello": {
+                    "$id": "tool/cli.Print",
+                    "text": "hello, world"
+                }
+            }
+        },
+        "hello1": {
+            "task": {
+                "hello": {
+                    "$id": "tool/cli.Print",
+                    "text": "hello, world"
+                }
+            }
+        }
+    }
+}
+-- in/cue.mod/module.cue --
+module: "test.example"
+language: version: "v0.9.0"
+-- in/cue.mod/pkg/mod.test/hello/cue.mod/module.cue --
+module: "mod.test/hello"
+-- in/cue.mod/pkg/mod.test/hello/hello.cue --
+package hello
+
+import "tool/cli"
+
+command: hello: task: hello: cli.Print & {
+	text: "hello, world"
+}
+-- in/m.cue --
+package x
+import (
+	"tool/cli"
+	"mod.test/hello"
+)
+
+hello
+
+command: hello1: task: hello: cli.Print & {
+	text: "hello, world"
+}
+-- in/x_tool.cue --
+package x
+import (
+	"tool/cli"
+	"mod.test/hello"
+)
+
+// This should pull in the hello task.
+hello
+
+command: hello1: task: hello: cli.Print & {
+	text: "hello, world"
+}
+-- expect/export.json --
+{
+    "command": {
+        "hello": {
+            "task": {
+                "hello": {
+                    "$id": "tool/cli.Print",
+                    "text": "hello, world"
+                }
+            }
+        },
+        "hello1": {
+            "task": {
+                "hello": {
+                    "$id": "tool/cli.Print",
+                    "text": "hello, world"
+                }
+            }
+        }
+    }
+}

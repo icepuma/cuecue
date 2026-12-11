@@ -1,0 +1,39 @@
+# source: cuenv/tests/schema-compat/testdata/reject/task-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: comand: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+tasks: build: {command: "cargo", comand: "build"}
+-- expect/error --
+tasks.build: 4 errors in empty disjunction:
+tasks.build: 6 errors in empty disjunction:
+tasks.build: conflicting values {command:"cargo",comand:"build"} and [...({_cuenvProject(github.com/cuenv/cuenv/schema):name,...}|[...])] (mismatched types struct and list):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:49:24
+    ./env.cue:6:1
+    ./env.cue:10:15
+tasks.build.comand: field not allowed:
+    ./env.cue:10:34
+tasks.build.command: 2 errors in empty disjunction:
+tasks.build.command: conflicting values "cargo" and [...({_cuenvProject(github.com/cuenv/cuenv/schema):_groupProject,...}|[...])] (mismatched types string and list):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:45:43
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:403:27
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:407:2
+    ./env.cue:6:1
+    ./env.cue:10:25
+tasks.build.command: conflicting values "cargo" and {_cuenvPrefix(github.com/cuenv/cuenv/schema):(_name(github.com/cuenv/cuenv/schema) + "."),_cuenvSelf(github.com/cuenv/cuenv/schema):childName,_cuenvProject(github.com/cuenv/cuenv/schema):_groupProject} (mismatched types string and struct):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:45:43
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:399:105
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:407:2
+    ./env.cue:6:1
+    ./env.cue:10:25

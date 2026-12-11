@@ -1,0 +1,14 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue2704.txtar
+cmd: export
+arg: schema.cue
+arg: data.json
+-- in/schema.cue --
+#schema: [...=~"^[0-9]+$" | string]
+#schema
+-- in/data.json --
+["5", "value"]
+-- expect/export.json --
+[
+    "5",
+    "value"
+]

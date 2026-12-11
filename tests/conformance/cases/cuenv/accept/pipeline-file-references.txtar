@@ -1,0 +1,351 @@
+# source: cuenv/tests/schema-compat/testdata/accept/pipeline-file-references
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "accept"
+
+// A pipeline entry and a `dependsOn` entry are unified with #TaskNode. A
+// task whose inputs hold a file reference must cost there what a task with
+// plain path inputs costs. A schema that spelled the members of a group's
+// sequence out as a fresh disjunction made this export take minutes.
+// The compatibility check enforces an evaluation timeout.
+//
+// `_content` stands for an imported project: its #Files is the same value
+// whether the project is reached through an import or not.
+let _content = schema.#Project & {name: "content"}
+let _tasks = tasks
+
+ci: pipelines: default: tasks: [_tasks.project, _tasks.module]
+
+tasks: {
+	project: {command: "true", inputs: ["src/**", _content.#Files & {paths: ["articles/**"]}]}
+	module: {command: "true", inputs: ["src/**", schema.#ModuleFiles & {paths: ["bun.lock"]}]}
+	publish: {command: "true", dependsOn: [_tasks.project, _tasks.module]}
+}
+-- expect/export.json --
+{
+    "name": "accept",
+    "ci": {
+        "pipelines": {
+            "default": {
+                "tasks": [
+                    {
+                        "command": "true",
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "accept",
+                            "name": "project"
+                        },
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "project",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "inputs": [
+                            "src/**",
+                            {
+                                "cuenvFiles": "project",
+                                "cuenvProject": "content",
+                                "paths": [
+                                    "articles/**"
+                                ]
+                            }
+                        ],
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "project"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "project",
+                            "cuenvOutput": "stderr"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "project",
+                            "cuenvOutput": "stdout"
+                        }
+                    },
+                    {
+                        "command": "true",
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "accept",
+                            "name": "module"
+                        },
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "module",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "inputs": [
+                            "src/**",
+                            {
+                                "cuenvFiles": "module",
+                                "paths": [
+                                    "bun.lock"
+                                ]
+                            }
+                        ],
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "module"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "module",
+                            "cuenvOutput": "stderr"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "accept",
+                            "cuenvTask": "module",
+                            "cuenvOutput": "stdout"
+                        }
+                    }
+                ]
+            }
+        }
+    },
+    "tasks": {
+        "project": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "accept",
+                "name": "project"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "project",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "project",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "project",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "project"
+            },
+            "command": "true",
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "inputs": [
+                "src/**",
+                {
+                    "cuenvFiles": "project",
+                    "cuenvProject": "content",
+                    "paths": [
+                        "articles/**"
+                    ]
+                }
+            ]
+        },
+        "module": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "accept",
+                "name": "module"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "module",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "module",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "module",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "module"
+            },
+            "command": "true",
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "inputs": [
+                "src/**",
+                {
+                    "cuenvFiles": "module",
+                    "paths": [
+                        "bun.lock"
+                    ]
+                }
+            ]
+        },
+        "publish": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "accept",
+                "name": "publish"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "publish",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "publish",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "publish",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "accept",
+                "cuenvTask": "publish"
+            },
+            "command": "true",
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "dependsOn": [
+                {
+                    "cuenvRef": {
+                        "kind": "task",
+                        "project": "accept",
+                        "name": "project"
+                    },
+                    "stdout": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "project",
+                        "cuenvOutput": "stdout"
+                    },
+                    "stderr": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "project",
+                        "cuenvOutput": "stderr"
+                    },
+                    "exitCode": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "project",
+                        "cuenvOutput": "exitCode"
+                    },
+                    "outputFiles": {
+                        "cuenvOutputFilesRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "project"
+                    },
+                    "command": "true",
+                    "dir": {
+                        "from": "definition",
+                        "path": "."
+                    },
+                    "inputs": [
+                        "src/**",
+                        {
+                            "cuenvFiles": "project",
+                            "cuenvProject": "content",
+                            "paths": [
+                                "articles/**"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "cuenvRef": {
+                        "kind": "task",
+                        "project": "accept",
+                        "name": "module"
+                    },
+                    "stdout": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "module",
+                        "cuenvOutput": "stdout"
+                    },
+                    "stderr": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "module",
+                        "cuenvOutput": "stderr"
+                    },
+                    "exitCode": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "module",
+                        "cuenvOutput": "exitCode"
+                    },
+                    "outputFiles": {
+                        "cuenvOutputFilesRef": true,
+                        "cuenvProject": "accept",
+                        "cuenvTask": "module"
+                    },
+                    "command": "true",
+                    "dir": {
+                        "from": "definition",
+                        "path": "."
+                    },
+                    "inputs": [
+                        "src/**",
+                        {
+                            "cuenvFiles": "module",
+                            "paths": [
+                                "bun.lock"
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+}

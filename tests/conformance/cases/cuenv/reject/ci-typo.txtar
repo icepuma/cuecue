@@ -1,0 +1,20 @@
+# source: cuenv/tests/schema-compat/testdata/reject/ci-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: pipelnes: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+ci: pipelnes: {}
+-- expect/error --
+ci.pipelnes: field not allowed:
+    ./env.cue:10:5

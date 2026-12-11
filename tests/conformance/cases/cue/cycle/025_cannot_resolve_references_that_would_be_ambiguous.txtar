@@ -1,0 +1,30 @@
+# source: cue-src/testdata/cycle/025_cannot_resolve_references_that_would_be_ambiguous.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a1: *0 | 1
+a1: a3 - a2 @test(err, code=cycle, pos=[2:10])
+a2: *0 | 1
+a2: a3 - a1 @test(err, code=cycle, pos=[0:10])
+a3: 1 @test(eq, 1)
+
+b1: (*0 | 1) & b2 @test(eq, 0|1)
+b2: (0 | *1) & b1 @test(eq, 0|1)
+
+c1: (*{a: 1} | {b: 1}) & c2 @test(eq, {a: 1, b: 2} | {b: 1, a: 2})
+c2: (*{a: 2} | {b: 2}) & c1 @test(eq, {a: 2, b: 1} | {b: 2, a: 1})
+-- expect/error --
+b1: incomplete value 0 | 1:
+    ./in.cue:7:5
+b2: incomplete value 0 | 1:
+    ./in.cue:8:5
+c1: incomplete value {a:1,b:2} | {b:1,a:2}:
+    ./in.cue:10:5
+c2: incomplete value {a:2,b:1} | {b:2,a:1}:
+    ./in.cue:11:5
+a1: cycle with field: a2:
+    ./in.cue:2:10
+a1: 2 errors in empty disjunction::
+    ./in.cue:4:10
+a2: unresolved disjunction: a1:
+    ./in.cue:4:10

@@ -1,0 +1,18 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export.txtar
+cmd: export
+arg: ./hello
+-- in/hello/data.cue --
+package hello
+
+#who: "World"
+-- in/hello/hello.cue --
+package hello
+
+$type:   "demo"
+message: "Hello \(#who)!" // who declared in data.cue
+-- in/hello/cue.mod/module.cue --
+-- expect/export.json --
+{
+    "$type": "demo",
+    "message": "Hello World!"
+}

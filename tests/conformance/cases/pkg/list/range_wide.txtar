@@ -1,0 +1,11 @@
+# source: cue-src/pkg/list/testdata/range_wide.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+wide:    list.Range(10000000000000000000000000000000000000000, 10000000000000000000000000000000000000002, 1)
+rounded: list.Range(1e40, 2e40, 1)
+-- expect/error --
+rounded: error in call to list.Range: step 1 is too small to advance from 1E+40:
+    ./in.cue:4:10

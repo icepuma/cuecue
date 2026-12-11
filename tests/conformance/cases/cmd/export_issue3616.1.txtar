@@ -1,0 +1,34 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_issue3616.txtar
+cmd: export
+arg: --with-context
+arg: -l
+arg: _input:
+arg: -l
+arg: filename
+arg: x.cue
+arg: data.json
+-- in/x.cue --
+#schema: aField!: bool
+
+_parameters & #schema
+_parameters: #template
+
+#template: {
+    #in: _input
+    for _name, _content in #in {
+        _content.parameters
+    }
+}
+
+_input: {}
+
+-- in/data.json --
+{
+    "parameters": {
+        "aField": true,
+        "notAllowed": true
+    }
+}
+-- expect/error --
+notAllowed: field not allowed:
+    ./data.json:4:10

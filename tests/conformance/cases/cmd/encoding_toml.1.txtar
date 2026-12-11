@@ -1,0 +1,46 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/encoding_toml.txtar
+cmd: export
+arg: export.toml
+-- in/export.toml --
+message = 'Hello World!'
+
+[nested]
+a1 = 'one level'
+
+[nested.a2]
+b = 'two levels'
+-- in/export.json --
+{
+    "message": "Hello World!",
+    "nested": {
+        "a1": "one level",
+        "a2": {
+            "b": "two levels"
+        }
+    }
+}
+-- in/import.cue --
+message: "Hello World!"
+nested: a1: "one level"
+nested: a2: b: "two levels"
+-- in/data.cue --
+package hello
+
+_who: "World"
+-- in/hello.cue --
+package hello
+
+message: "Hello \(_who)!" // who declared in data.cue
+
+nested: a1: "one level"
+nested: a2: b: "two levels"
+-- expect/export.json --
+{
+    "message": "Hello World!",
+    "nested": {
+        "a1": "one level",
+        "a2": {
+            "b": "two levels"
+        }
+    }
+}

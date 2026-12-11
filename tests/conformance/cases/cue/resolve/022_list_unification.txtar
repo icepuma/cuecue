@@ -1,0 +1,12 @@
+# source: cue-src/testdata/resolve/022_list_unification.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {l: ["foo", v], v: l[1]}   @test(eq, {l: ["foo", _], v: _})
+b: a & {l: [_, "bar"]}   @test(eq, {l: ["foo", "bar"], v: "bar"})
+-- expect/error --
+a.l.1: incomplete value _:
+    ./in.cue:1:16
+    ./in.cue:1:23
+a.v: incomplete value _:
+    ./in.cue:1:23

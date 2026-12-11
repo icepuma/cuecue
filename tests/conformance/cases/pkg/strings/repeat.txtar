@@ -1,0 +1,12 @@
+# source: cue-src/pkg/strings/testdata/repeat.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+
+ok:      strings.Repeat("ab", 3)
+atLimit: len(strings.Repeat("a", 1000000))
+tooBig:  len(strings.Repeat("a", 200000000))
+-- expect/error --
+tooBig: error in call to strings.Repeat: count 200000000 exceeds limit of 1000000:
+    ./in.cue:5:14

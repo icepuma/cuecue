@@ -1,0 +1,19 @@
+# source: cue-src/testdata/lists/closeslice.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+x: [1, 2, 3]
+y: close(x[0:1])
+ok:  y & [1]    @test(eq, [1])
+err: y & [1, 2] @test(err, contains="incompatible list lengths")
+
+d: close([for i in [1, 2, 3] {i}][0:1])
+dOk:  d & [1]    @test(eq, [1])
+dErr: d & [1, 2] @test(err, contains="incompatible list lengths")
+
+// Slicing a list of structs keeps the elements.
+s: [{a: 1}, {a: 2}]
+t: close(s[1:]) & [{b: 2}] @test(eq, [{a: 2, b: 2}])
+-- expect/error --
+dErr: incompatible list lengths (1 and 2)
+err: incompatible list lengths (1 and 2)

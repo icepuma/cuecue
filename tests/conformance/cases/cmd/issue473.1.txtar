@@ -1,0 +1,54 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue473.txtar
+cmd: export
+arg: x.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.9.0"
+-- in/x.cue --
+package x
+
+#Guide: {
+        Terminals: [string]: #Terminal
+
+        Steps: [string]: #Step
+
+        #TerminalName: or([for k, _ in Terminals {k}])
+
+        #Step: {
+                Terminal: #TerminalName
+                Cmd:      string
+        }
+
+        #Terminal: {
+                Image: string
+        }
+}
+
+g: #Guide & {
+        Terminals: client: {
+                Image: "golang"
+        }
+
+        Steps: {
+                list: {
+                        Terminal: "client"
+                        Cmd:      "ls"
+                }
+        }
+}
+-- expect/export.json --
+{
+    "g": {
+        "Terminals": {
+            "client": {
+                "Image": "golang"
+            }
+        },
+        "Steps": {
+            "list": {
+                "Terminal": "client",
+                "Cmd": "ls"
+            }
+        }
+    }
+}

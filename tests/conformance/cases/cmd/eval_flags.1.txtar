@@ -1,0 +1,27 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_flags.txtar
+cmd: export
+arg: test.json
+arg: -d
+arg: #D2
+-- in/test.json --
+{
+  "X": 1,
+  "Y": 2,
+  "Z": 3
+}
+-- in/vector.cue --
+package Vector
+
+#D2: {
+    X: float
+    Y: float
+}
+
+#D3: {
+    X: float
+    Y: float
+    Z: float
+}
+
+-- expect/error --
+-d/--schema flag specified without a schema

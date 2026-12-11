@@ -1,0 +1,110 @@
+# source: cue-src/testdata/eval/issue3905.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+issue3905: reduced: {
+	#Schema: {
+		params: name: string | *"foo"
+
+		result: (params.name): "bar"
+	}
+
+	(#Schema).result
+	@test(eq, {
+		#Schema: {
+			params: {name: *"foo" | string}
+			result: {foo: "bar"}
+		}
+		foo: "bar"
+	})
+}
+issue3905: full: {
+	#ReferenceGrantBuilder: {
+		parameters: {
+			namespace:        string
+			gatewayNamespace: string | *"foo"
+		}
+
+		referenceGrant: (parameters.gatewayNamespace): #ReferenceGrant & {
+			metadata: name:      parameters.gatewayNamespace
+			metadata: namespace: parameters.namespace
+		}
+	}
+
+	(#ReferenceGrantBuilder & {
+		parameters: namespace: "foo"
+	}).referenceGrant
+
+	#ReferenceGrant: {
+		apiVersion: "gateway.networking.k8s.io/v1beta1"
+		kind: "ReferenceGrant"
+		metadata!: {
+			name!: string
+			namespace!: string
+			labels?: {
+				[string]: string
+			}
+			annotations?: {
+				[string]: string
+			}
+		}
+	}
+	@test(eq, {
+		#ReferenceGrantBuilder: {
+			parameters: {
+				namespace: string
+				gatewayNamespace: *"foo" | string
+			}
+			referenceGrant: {
+				foo: {
+					metadata: {
+						name: *"foo" | string
+						namespace: string
+						labels?: {}
+						annotations?: {}
+					}
+					apiVersion: "gateway.networking.k8s.io/v1beta1"
+					kind: "ReferenceGrant"
+				}
+			}
+		}
+		#ReferenceGrant: {
+			apiVersion: "gateway.networking.k8s.io/v1beta1"
+			kind: "ReferenceGrant"
+			metadata!: {
+				name!: string
+				namespace!: string
+				labels?: {}
+				annotations?: {}
+			}
+		}
+		foo: {
+			metadata: {
+				name: *"foo" | string
+				namespace: "foo"
+				labels?: {}
+				annotations?: {}
+			}
+			apiVersion: "gateway.networking.k8s.io/v1beta1"
+			kind: "ReferenceGrant"
+		}
+	})
+}
+-- expect/export.json --
+{
+    "issue3905": {
+        "reduced": {
+            "foo": "bar"
+        },
+        "full": {
+            "foo": {
+                "apiVersion": "gateway.networking.k8s.io/v1beta1",
+                "kind": "ReferenceGrant",
+                "metadata": {
+                    "name": "foo",
+                    "namespace": "foo"
+                }
+            }
+        }
+    }
+}

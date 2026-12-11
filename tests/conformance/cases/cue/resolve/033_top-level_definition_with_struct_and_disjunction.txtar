@@ -1,0 +1,19 @@
+# source: cue-src/testdata/resolve/033_top-level_definition_with_struct_and_disjunction.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#def: {
+	Type: string
+	Text: string
+	Size: int
+}
+
+#def: {
+	Type: "B"
+	Size: 0
+} | {
+	Type: "A"
+	Size: 1
+} @test(eq, {Type: "B", Text: string, Size: 0} | {Type: "A", Text: string, Size: 1})
+-- expect/export.json --
+{}

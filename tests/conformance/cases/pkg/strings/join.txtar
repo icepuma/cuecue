@@ -1,0 +1,11 @@
+# source: cue-src/pkg/strings/testdata/join.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+
+disjunctDefault:  strings.Join(*["Hello", "World!"] | int, " ")
+-- expect/export.json --
+{
+    "disjunctDefault": "Hello World!"
+}

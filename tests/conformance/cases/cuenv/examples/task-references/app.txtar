@@ -1,0 +1,128 @@
+# source: cuenv/examples/task-references/app
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	content "github.com/cuenv/cuenv/examples/task-references/content:examples"
+)
+
+// A task of another project is reached through its import: depend on it,
+// and read the files it declares in `outputs` through its `outputFiles`
+// (which also depends on it). It runs first, in its own project.
+schema.#Project
+
+name: "task-references-app"
+
+tasks: {
+	show: schema.#Task & {
+		command: "cat"
+		args: ["../content/dist/hello.txt"]
+		dependsOn: [content.tasks.build]
+		inputs: ["env.cue", content.tasks.build.outputFiles]
+	}
+}
+-- expect/export.json --
+{
+    "name": "task-references-app",
+    "tasks": {
+        "show": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-references-app",
+                "name": "show"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-references-app",
+                "cuenvTask": "show",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-references-app",
+                "cuenvTask": "show",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-references-app",
+                "cuenvTask": "show",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-references-app",
+                "cuenvTask": "show"
+            },
+            "command": "cat",
+            "args": [
+                "../content/dist/hello.txt"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "dependsOn": [
+                {
+                    "cuenvRef": {
+                        "kind": "task",
+                        "project": "task-references-content",
+                        "name": "build"
+                    },
+                    "stdout": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "task-references-content",
+                        "cuenvTask": "build",
+                        "cuenvOutput": "stdout"
+                    },
+                    "stderr": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "task-references-content",
+                        "cuenvTask": "build",
+                        "cuenvOutput": "stderr"
+                    },
+                    "exitCode": {
+                        "cuenvOutputRef": true,
+                        "cuenvProject": "task-references-content",
+                        "cuenvTask": "build",
+                        "cuenvOutput": "exitCode"
+                    },
+                    "outputFiles": {
+                        "cuenvOutputFilesRef": true,
+                        "cuenvProject": "task-references-content",
+                        "cuenvTask": "build"
+                    },
+                    "command": "sh",
+                    "args": [
+                        "-c",
+                        "mkdir -p dist && cp articles/hello.md dist/hello.txt"
+                    ],
+                    "dir": {
+                        "from": "definition",
+                        "path": "."
+                    },
+                    "inputs": [
+                        "articles/**"
+                    ],
+                    "outputs": [
+                        "dist/hello.txt"
+                    ]
+                }
+            ],
+            "inputs": [
+                "env.cue",
+                {
+                    "cuenvOutputFilesRef": true,
+                    "cuenvProject": "task-references-content",
+                    "cuenvTask": "build"
+                }
+            ]
+        }
+    }
+}

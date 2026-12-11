@@ -1,0 +1,32 @@
+# source: cue-src/testdata/fulleval/049_alias_reuse_in_nested_scope.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Foo: {
+	let X = or([for k, _ in {} {k}])
+	connection: [X]: X @test(err, code=incomplete, pos=[0:11], contains="in call", args=[or])
+	@test(eq, {
+		connection: _|_ @test(err, code=incomplete, contains="#Foo.X: error in call to or: empty list in call to or", pos=[1:10])
+	})
+}
+#A: {
+	foo: "key"
+	let X = foo
+	a: foo: [X]: X
+	@test(eq, {foo: "key", a: {foo: {["key"]: "key"}}})
+}
+#B: {
+	foo: string
+	let X = foo
+	a: foo: [X]: X
+}
+b: #B & {foo: "key"} @test(eq, {foo: "key", a: {foo: {}}})
+-- expect/export.json --
+{
+    "b": {
+        "foo": "key",
+        "a": {
+            "foo": {}
+        }
+    }
+}

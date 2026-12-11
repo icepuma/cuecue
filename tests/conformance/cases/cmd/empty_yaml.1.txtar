@@ -1,0 +1,17 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/empty_yaml.txtar
+cmd: export
+arg: empty.yaml
+-- in/export-empty.stdout --
+null
+-- in/export-all.stdout --
+{
+    "one": "one text",
+    "two": "two text"
+}
+-- in/one.yaml --
+one: "one text"
+-- in/empty.yaml --
+-- in/two.yaml --
+two: "two text"
+-- expect/export.json --
+null

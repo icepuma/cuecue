@@ -1,0 +1,45 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/embed_missing_extern.txtar
+cmd: export
+arg: ./withextern
+-- in/cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.11.0"
+
+-- in/withoutextern/x.cue --
+package withoutextern
+
+obj: a: txt: string
+obj: a: {
+	txt: _ @embed(file=b.txt, type=text)
+}
+-- in/withoutextern/b.txt --
+hello
+-- in/withextern/x.cue --
+@extern(embed)
+package withextern
+
+obj: a: txt: string
+obj: a: {
+	txt: _ @embed(file=b.txt, type=text)
+}
+-- in/withextern/b.txt --
+hello
+-- in/out/err --
+@embed attribute requires a file-level @extern(embed) declaration:
+    ./withoutextern/x.cue:5:9
+-- in/out/withextern --
+{
+    "obj": {
+        "a": {
+            "txt": "hello\n"
+        }
+    }
+}
+-- expect/export.json --
+{
+    "obj": {
+        "a": {
+            "txt": "hello\n"
+        }
+    }
+}

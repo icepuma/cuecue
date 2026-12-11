@@ -1,0 +1,32 @@
+# source: cue-src/testdata/cycle/issue4230.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#transform: {
+	_input: {...}
+	_output: [
+		if _input.app != _|_ {
+			_input.app.region
+		},
+	]
+}
+
+x: {
+	let X = self
+	regions: (#transform & {_input: X})._output
+	app: region: or(["west", "east"]) & "west"
+} @test(eq, {
+	regions: ["west"]
+	app: {region: "west"}
+})
+-- expect/export.json --
+{
+    "x": {
+        "regions": [
+            "west"
+        ],
+        "app": {
+            "region": "west"
+        }
+    }
+}

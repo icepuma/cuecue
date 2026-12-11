@@ -1,0 +1,72 @@
+# source: cue-src/testdata/cycle/issue4475.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+wrapped: {
+	out: (#T & {t: "r1"}).out
+
+	#T: {
+		{t!: "leaf", out: {}} |
+		{t!: "r1", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r2", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r3", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r4", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r5", out: next: (#T & {t: "leaf"}).out}
+	}
+}
+
+declaredFirst: {
+	#T:
+		{t!: "leaf", out: {}} |
+		{t!: "r1", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r2", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r3", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r4", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r5", out: next: (#T & {t: "leaf"}).out}
+
+	out: (#T & {t: "r1"}).out
+}
+
+unified: {
+	out: (#T & {t: "r1"}).out
+
+	#T: {x: 1} & (
+		{t!: "leaf", out: {}} |
+		{t!: "r1", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r2", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r3", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r4", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r5", out: next: (#T & {t: "leaf"}).out})
+}
+
+undeclared: {
+	#T: {
+		{t!: "leaf", out: {}} |
+		{t!: "r1", out: next: (#T & {t: "leaf"}).out} |
+		{t!: "r2", out: next: (#T & {t: "leaf"}).nope}
+	}
+	out: (#T & {t: "r1"}).out
+}
+-- expect/export.json --
+{
+    "wrapped": {
+        "out": {
+            "next": {}
+        }
+    },
+    "declaredFirst": {
+        "out": {
+            "next": {}
+        }
+    },
+    "unified": {
+        "out": {
+            "next": {}
+        }
+    },
+    "undeclared": {
+        "out": {
+            "next": {}
+        }
+    }
+}

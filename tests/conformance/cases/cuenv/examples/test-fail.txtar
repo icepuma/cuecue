@@ -1,0 +1,43 @@
+# source: cuenv/examples/test-fail
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "test-fail"
+
+env: {
+    SHOULD_NOT_LOAD: "this_should_not_be_set"
+}
+
+hooks: {
+    onEnter: fail: {
+        command: "sh"
+        args: ["-c", "exit 1"]
+    }
+}
+-- expect/export.json --
+{
+    "name": "test-fail",
+    "env": {
+        "SHOULD_NOT_LOAD": "this_should_not_be_set"
+    },
+    "hooks": {
+        "onEnter": {
+            "fail": {
+                "command": "sh",
+                "args": [
+                    "-c",
+                    "exit 1"
+                ]
+            }
+        }
+    }
+}

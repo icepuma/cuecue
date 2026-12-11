@@ -1,0 +1,35 @@
+# source: cuenv/tests/schema-compat/testdata/reject/task-typo-typed
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: comand: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+tasks: build: schema.#Task & {command: "cargo", comand: "build"}
+-- expect/error --
+tasks.build: 3 errors in empty disjunction:
+tasks.build: 5 errors in empty disjunction:
+tasks.build: conflicting values {command:"cargo",comand:"build"} and [...({_cuenvProject(github.com/cuenv/cuenv/schema):name,...}|[...])] (mismatched types struct and list):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:49:24
+    ./env.cue:6:1
+    ./env.cue:10:15
+    ./env.cue:10:30
+tasks.build.comand: field not allowed:
+    ./env.cue:10:49
+tasks.build.cuenvRef.kind: conflicting values "group" and "task":
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:45:43
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:244:19
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:366:19
+    ./env.cue:6:1
+    ./env.cue:10:15
+explicit error (_|_ literal) in source:
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:247:9

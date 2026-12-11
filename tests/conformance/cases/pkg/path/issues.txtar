@@ -1,0 +1,17 @@
+# source: cue-src/pkg/path/testdata/issues.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "path"
+
+issues1025: {
+	p: *"hello" | string
+	q: path.Join([p], path.Unix)
+}
+-- expect/export.json --
+{
+    "issues1025": {
+        "p": "hello",
+        "q": "hello"
+    }
+}

@@ -1,0 +1,40 @@
+# source: cuenv/tests/schema-compat/testdata/reject/file-reference-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: pths: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+tasks: build: schema.#Task & {
+	command: "cargo"
+	inputs: [schema.#ModuleFiles & {pths: ["bun.lock"]}]
+}
+-- expect/error --
+tasks.build: 4 errors in empty disjunction:
+tasks.build: 6 errors in empty disjunction:
+tasks.build: conflicting values {command:"cargo",inputs:[("github.com/cuenv/cuenv/schema".#ModuleFiles & {pths:["bun.lock"]})]} and [...({_cuenvProject(github.com/cuenv/cuenv/schema):name,...}|[...])] (mismatched types struct and list):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:49:24
+    ./env.cue:6:1
+    ./env.cue:10:15
+    ./env.cue:10:30
+tasks.build.inputs.0: 2 errors in empty disjunction:
+tasks.build.inputs.0: conflicting values {pths:["bun.lock"]} and string (mismatched types struct and string):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:317:15
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:450:9
+    ./env.cue:6:1
+    ./env.cue:10:15
+    ./env.cue:12:11
+    ./env.cue:12:33
+tasks.build.inputs.0.pths: field not allowed:
+    ./env.cue:12:34
+explicit error (_|_ literal) in source:
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:247:9

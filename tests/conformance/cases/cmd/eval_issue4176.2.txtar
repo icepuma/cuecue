@@ -1,0 +1,33 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_issue4176.txtar
+cmd: export
+arg: alias.cue
+-- in/plain.cue --
+#Def: {
+	_,
+	_out: {
+		if (#Def & string) != _|_ {
+			str: true
+		},
+	}
+}
+out: #Def & "foo"
+-- in/plain.golden --
+#Def: _
+out:  "foo"
+-- in/alias.cue --
+#Def~(_,z): {
+	_,
+	_out: {
+		if (z & string) != _|_ {
+			str: true
+		},
+	}
+}
+out: #Def & "foo"
+-- in/alias.golden --
+#Def: _
+out:  "foo"
+-- expect/export.json --
+{
+    "out": "foo"
+}

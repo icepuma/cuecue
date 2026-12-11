@@ -1,0 +1,9 @@
+# source: cue-src/testdata/resolve/000_convert___to_top.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {[_]: _}   @test(eq, {})
+-- expect/export.json --
+{
+    "a": {}
+}

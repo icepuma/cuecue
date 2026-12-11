@@ -1,0 +1,20 @@
+# source: cuenv/tests/schema-compat/testdata/reject/context-task-filter-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: comand: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+contexts: bun: schema.#TaskFilter & {comand: "bun"}
+-- expect/error --
+contexts.bun.comand: field not allowed:
+    ./env.cue:10:38

@@ -1,0 +1,140 @@
+# source: cuenv/examples/ci-cuenv-nix
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+let _t = tasks
+
+name: "ci-cuenv-nix"
+
+// Build cuenv from the checked-out repository flake in CI.
+config: ci: cuenv: {
+	source:  "nix"
+	version: "self"
+}
+
+ci: pipelines: {
+	build: {
+		tasks: [_t.build]
+	}
+}
+
+tasks: {
+	build: schema.#Task & {
+		command: "echo"
+		args: ["Building with cuenv installed via Nix flake"]
+		inputs: ["env.cue"]
+	}
+}
+-- expect/export.json --
+{
+    "name": "ci-cuenv-nix",
+    "config": {
+        "ci": {
+            "cuenv": {
+                "source": "nix",
+                "version": "self"
+            }
+        }
+    },
+    "ci": {
+        "pipelines": {
+            "build": {
+                "tasks": [
+                    {
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "ci-cuenv-nix",
+                            "name": "build"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-cuenv-nix",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "stdout"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-cuenv-nix",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "stderr"
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-cuenv-nix",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "ci-cuenv-nix",
+                            "cuenvTask": "build"
+                        },
+                        "command": "echo",
+                        "args": [
+                            "Building with cuenv installed via Nix flake"
+                        ],
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "inputs": [
+                            "env.cue"
+                        ]
+                    }
+                ]
+            }
+        }
+    },
+    "tasks": {
+        "build": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "ci-cuenv-nix",
+                "name": "build"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-cuenv-nix",
+                "cuenvTask": "build",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-cuenv-nix",
+                "cuenvTask": "build",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-cuenv-nix",
+                "cuenvTask": "build",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "ci-cuenv-nix",
+                "cuenvTask": "build"
+            },
+            "command": "echo",
+            "args": [
+                "Building with cuenv installed via Nix flake"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "inputs": [
+                "env.cue"
+            ]
+        }
+    }
+}

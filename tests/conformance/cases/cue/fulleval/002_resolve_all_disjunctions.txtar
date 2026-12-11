@@ -1,0 +1,37 @@
+# source: cue-src/testdata/fulleval/002_resolve_all_disjunctions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+service: [string]~(Name,_): {
+	name: string | *Name
+	port: int | *7080
+}
+service: foo: _                @test(eq, {
+    name: *"foo" | string
+    port: *7080 | int
+})
+service: bar: {port: 8000}     @test(eq, {
+    port: 8000
+    name: *"bar" | string
+})
+service: baz: {name: "foobar"} @test(eq, {
+    name: "foobar"
+    port: *7080 | int
+})
+-- expect/export.json --
+{
+    "service": {
+        "foo": {
+            "name": "foo",
+            "port": 7080
+        },
+        "bar": {
+            "name": "bar",
+            "port": 8000
+        },
+        "baz": {
+            "name": "foobar",
+            "port": 7080
+        }
+    }
+}

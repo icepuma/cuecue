@@ -1,0 +1,431 @@
+# source: cue-src/testdata/definitions/fields.txtar
+cmd: export
+arg: in.cue
+arg: validators.cue
+arg: issue1830.cue
+arg: issue3491.cue
+-- in/in.cue --
+// TODO: reorganize ordered on what is tested by name. E.g.
+// insertion: longPath: ok: p1: {
+//     a: .... @fail()
+// }
+
+ok: t1: {
+	c: #R
+	c: [{b: int}] @test(allows=false, int)
+	#R: [...]     @test(allows, int)
+
+	@test(eq, {
+		c: [{b: int}]
+		#R: []
+	})
+}
+
+ok: t2: {
+	#A: _
+	l: #A
+	l: f: "hi"
+
+	@test(eq, {
+		#A: _
+		l: f: "hi"
+	})
+}
+
+ok: t3: {
+	#A: f: {...}
+	#A1: { #A }
+	s: [string]: #A1
+	s: foo: f: d: foo: 1
+
+	@test(eq, {
+		#A: f: {}
+		#A1: f: {}
+		s: foo: f: d: foo: 1
+	})
+}
+
+ok: t4: {
+	#T: { a: b: 1 }
+	W: {
+		// #T is spread, as b is not one of its fields.
+		{#T...}
+		b: c: 2
+	}
+
+	@test(eq, {
+		#T: a: b: 1
+		W: {
+			a: b: 1
+			b: c: 2
+		}
+	})
+}
+
+ok: t5: {
+	// TODO: move to err
+	#A: {
+		Common
+		_
+	}
+	Common: { }
+	x: #A
+	x: c: int @test(err, code=eval,
+		hint="not sure if this is actually correct",
+		contains="field not allowed", pos=[0:5])
+}
+
+ok: t6: {
+	#A: {
+		Common
+		...
+	}
+	Common: { }
+	x: #A  @test(allows, string)
+	x: c: int
+
+	@test(eq, {
+		#A: {}
+		Common: {}
+		x: c: int
+	})
+}
+
+ok: t7: {
+	// Both embeddings are spread, as each definition would otherwise close
+	// a to its own fields and deny the other's.
+	a: {#A..., #B...}
+	#A: b: f: 1
+	#B: b: g: 1
+
+	@test(eq, {
+		a: b: {
+			f: 1
+			g: 1
+		}
+		#A: b: f: 1
+		#B: b: g: 1
+	})
+}
+
+ok: t8: {
+	foo: #X @test(shareID=ok_t8_foox)
+	#X: {
+		@test(shareID=ok_t8_foox)
+
+		a: b: c: C: 1
+		for k, _ in a {
+			// dynamic field causes insertion one level higher. This causes
+			// b to be inserted in a, after it has been referenced.
+			a: (k): c: D: 2
+		}
+	}
+
+	@test(eq, {
+		foo: a: b: c: {
+			C: 1
+			D: 2
+		}
+		#X: a: b: c: {
+			C: 1
+			D: 2
+		}
+	})
+}
+
+ok: t9: {
+	c: #R
+	c: [{b: int}]
+	#R: [...]
+
+	@test(eq, {
+		c: [{
+			b: int
+		}]
+		#R: []
+	})
+}
+
+ok: t10: {
+	#A: _ // top should allow everything
+	l: #A
+	l: f: "hi"
+
+	@test(eq, {
+		#A: _
+		l: f: "hi"
+	})
+}
+
+ok: t11: {
+	// indirections
+	#A: f: {...}
+	#A1: { #A }
+	s: [string]: #A1
+	s: foo: f: d: foo: "bar" // should pass
+
+	@test(eq, {
+		#A: f: {}
+		#A1: f: {}
+		s: foo: f: d: foo: "bar"
+	})
+}
+
+ok: t12: {
+	// nested embedding
+	#T: { a: b: 1 }
+	W: {
+		// #T is spread, as b is not one of its fields.
+		{#T...}
+		b: c: 2
+	}
+
+	@test(eq, {
+		#T: { a: b: 1 }
+		W: {
+			a: b: 1
+			b: c: 2
+		}
+	})
+}
+
+ok: t13: {
+	// TODO: move to err
+
+	// top DOES NOT open up
+	#A: {
+		Common
+		_
+	}
+	Common: { }
+	x: #A
+	x: c: int @test(err, code=eval, contains="field not allowed", pos=[0:5])
+
+	@test(eq, {
+		#A: {}
+		Common: {}
+		x: c: _|_
+	})
+}
+
+ok: t14: {
+	// ellipsis opens up
+	#A: {
+		Common
+		...
+	}
+	Common: { }
+	x: #A
+	x: c: int
+
+	@test(eq, {
+		#A: {}
+		Common: {}
+		x: c: int
+	})
+}
+
+// Unifying with _ does not open a definition: only pattern constraints,
+// an ellipsis, or a spread do.
+err: t1: {
+	@test(permute, count=6)
+	#D: _ & {a: 2}
+	a: #D
+	a: disallowed: 1 @test(err, code=eval, contains="field not allowed", pos=[0:5])
+}
+
+err: t2: {
+	@test(permute)
+	#S: { { c: d: 1 } }
+	V: #S
+	V: { c: e: 1 @test(err, code=eval, contains="field not allowed", pos=[0:10]) }
+}
+
+err: t3: {
+	@test(permute)
+	#D: {}
+	a: #D
+	a: c: "C" @test(err, code=eval, contains="field not allowed", pos=[0:5])
+}
+
+err: t4: {
+	@test(permute)
+	a: #A
+	#A: b: f: 1
+	a: b: h: 1 @test(err, code=eval, contains="field not allowed", pos=[0:8])
+}
+
+err: t5: {
+	@test(permute)
+	// Since v0.18.0 a itself fails, not only the field asserted below:
+	// each embedded definition closes a.b to its own field.
+	a: {#A, #B}
+	#A: b: f: 1
+	#B: b: g: 1
+	b: a
+	b: b: h: 1 @test(err, code=eval, contains="field not allowed", pos=[0:8])
+}
+
+err: t6: {
+	@test(permute)
+	// Since v0.18.0 a itself fails, not only the field asserted below:
+	// each embedded definition closes a.b.c.d.e to its own field.
+	a: {#A, #B}
+	#A: b: c: d: e: f: 1
+	#B: b: c: d: e: g: 1
+	b: a
+	b: b: c: d: e: h: 1 @test(err, code=eval, contains="field not allowed", pos=[0:17])
+}
+
+err: t7: {
+	@test(permute)
+	#D: _ & {a: 2}
+	a: #D
+	a: b: 1 @test(err, code=eval, contains="field not allowed", pos=[0:5])
+}
+
+err: t8: {
+	@test(permute)
+	// nested embedding
+	#S: { { c: d: 1 } }
+	V: #S
+	V: { c: e: 1 @test(err, code=eval, contains="field not allowed", pos=[0:10]) }
+}
+-- in/validators.cue --
+import "struct"
+
+// Validators represent top, but in the case of some validators, we should not
+// allow a struct to "close" it. Basically, we any validator that takes a
+// schema as argument (is marked as NonConcrete) will open up the struct.
+//
+// TODO: eliminate this discrepancy.
+validator: open: {
+	#Schema: {
+		matchN(1, [#x])
+		#x: trailingComma?: "all"
+	}
+	data: trailingComma: "all"
+	data: #Schema
+
+	@test(eq, {
+		#Schema: {
+			matchN(1, [{trailingComma: "all"}])
+			#x: trailingComma?: "all"
+		}
+		data: {
+			// TODO: why is the matchN dropped here?
+			trailingComma: "all"
+			#x: trailingComma?: "all"
+		}
+	})
+}
+
+validator: keepClosed: {
+	#X: {
+		struct.MaxFields(1)
+		a?: int
+		b?: int
+	}
+	x: #X
+	x: c: 1 @test(err, code=eval, contains="field not allowed", pos=[-5:3, 0:5])
+}
+-- in/issue1830.cue --
+// Closedness was not applied when accessing optional fields through a selector;
+// extra fields should still be rejected by the definition.
+// https://cuelang.org/issue/1830
+// A selection from the inline unification is open; the question of closing
+// it is https://cuelang.org/issue/4501.
+issue1830: {
+	#x: {
+		y: {
+			z?: {
+				name: string
+			}
+		}
+	}
+
+	egs: {
+		x1: (#x & {y: z: _}).y.z & {
+			name: "blah"
+			age1: 5
+		} @test(closed) @test(eq, { name: "blah", age1: 5 }, incorrect)
+		x2: (#x.y & {z: _}).z & {
+			name: "blah"
+			age2: 5
+		} @test(closed) @test(eq, { name: "blah", age2: 5 }, incorrect)
+
+		@test(err:todo, at=x1.age1, code=eval, contains="field not allowed")
+		@test(err:todo, at=x2.age2, code=eval, contains="field not allowed")
+	}
+}
+-- in/issue3491.cue --
+// evalv3 regression: "field not allowed" when unifying a definition with an
+// optional field against a value that adds a regular field of the same name.
+// https://cuelang.org/issue/3491
+issue3491: {
+	#Schema: field?: {}
+
+	a: #Schema & {
+	  field: {}
+	}
+
+	a: b
+	b: #Extra: {}
+
+	@test(eq, {
+		#Schema: field?: {}
+		a: {
+			field: {}
+			#Extra: {}
+		}
+		b: #Extra: {}
+	})
+}
+-- expect/error --
+err.t1.a.disallowed: field not allowed:
+    ./in.cue:227:5
+err.t2.V.c.e: field not allowed:
+    ./in.cue:234:10
+err.t3.a.c: field not allowed:
+    ./in.cue:241:5
+err.t4.a.b.h: field not allowed:
+    ./in.cue:248:8
+err.t5.a.b.f: field not allowed:
+    ./in.cue:256:9
+err.t5.a.b.g: field not allowed:
+    ./in.cue:257:9
+err.t5.b.b.f: field not allowed:
+    ./in.cue:256:9
+err.t5.b.b.g: field not allowed:
+    ./in.cue:257:9
+err.t5.b.b.h: field not allowed:
+    ./in.cue:259:8
+err.t6.a.b.c.d.e.f: field not allowed:
+    ./in.cue:267:18
+err.t6.a.b.c.d.e.g: field not allowed:
+    ./in.cue:268:18
+err.t6.b.b.c.d.e.f: field not allowed:
+    ./in.cue:267:18
+err.t6.b.b.c.d.e.g: field not allowed:
+    ./in.cue:268:18
+err.t6.b.b.c.d.e.h: field not allowed:
+    ./in.cue:270:17
+err.t7.a.b: field not allowed:
+    ./in.cue:277:5
+err.t8.V.c.e: field not allowed:
+    ./in.cue:285:10
+ok.t1.c.0.b: incomplete value int:
+    ./in.cue:8:10
+ok.t13.x.c: field not allowed:
+    ./in.cue:195:5
+ok.t14.x.c: incomplete value int:
+    ./in.cue:212:8
+ok.t5.x.c: field not allowed:
+    ./in.cue:66:5
+ok.t6.x.c: incomplete value int:
+    ./in.cue:78:8
+ok.t9.c.0.b: incomplete value int:
+    ./in.cue:131:10
+validator.keepClosed.x.c: field not allowed:
+    ./validators.cue:31:3
+    ./validators.cue:36:5

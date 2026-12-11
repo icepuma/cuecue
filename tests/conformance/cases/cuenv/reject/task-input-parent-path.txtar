@@ -1,0 +1,43 @@
+# source: cuenv/tests/schema-compat/testdata/reject/task-input-parent-path
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: an input cannot leave the project directory
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+tasks: build: schema.#Task & {
+	command: "cargo"
+	inputs: ["src/**", "../content/articles/**"]
+}
+-- expect/error --
+tasks.build: 3 errors in empty disjunction:
+tasks.build: 5 errors in empty disjunction:
+tasks.build: conflicting values {command:"cargo",inputs:["src/**","../content/articles/**"]} and [...({_cuenvProject(github.com/cuenv/cuenv/schema):name,...}|[...])] (mismatched types struct and list):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:49:24
+    ./env.cue:6:1
+    ./env.cue:10:15
+    ./env.cue:10:30
+tasks.build.command: field not allowed:
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:268:2
+    ./env.cue:11:2
+tasks.build.inputs: field not allowed:
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:317:2
+    ./env.cue:12:2
+tasks.build._cuenvInputCheck."../content/articles/**": an input cannot leave the project directory: import the project that holds these files and use `<pkg>.#Files & {paths: [...]}` (or `<pkg>.tasks.<name>.outputFiles` for files a task builds); for files outside every project use `schema.#ModuleFiles & {paths: [...]}` with paths from the module root (see https://cuenv.dev/how-to/run-tasks/#files-of-another-project):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:324:22
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:317:15
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:324:18
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:450:18
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:488:14
+    ./env.cue:6:1
+    ./env.cue:10:15
+    ./env.cue:12:21

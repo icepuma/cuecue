@@ -1,0 +1,16 @@
+# source: cue-src/testdata/fulleval/000_detect_conflicting_value.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: 8000.9
+a: 7080 | int @test(err, code=eval,
+	suberr=(code=eval, contains="conflicting values", args=[8000.9, 7080], pos=[in.cue:1:4, in.cue:2:4]),
+	suberr=(code=eval, contains="conflicting values", args=[8000.9, int], pos=[in.cue:1:4, in.cue:2:11]))
+-- expect/error --
+a: 2 errors in empty disjunction:
+a: conflicting values 8000.9 and 7080 (mismatched types float and int):
+    ./in.cue:1:4
+    ./in.cue:2:4
+a: conflicting values 8000.9 and int (mismatched types float and int):
+    ./in.cue:1:4
+    ./in.cue:2:11

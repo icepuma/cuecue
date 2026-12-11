@@ -1,0 +1,11 @@
+# source: cue-src/testdata/eval/structs.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "struct"
+
+v: {a: struct.MaxFields(2) & {}}.a @test(eq, {}) @test(eq:todo, struct.MaxFields(2) & {})
+-- expect/export.json --
+{
+    "v": {}
+}

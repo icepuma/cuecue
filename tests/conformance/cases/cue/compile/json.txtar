@@ -1,0 +1,43 @@
+# source: cue-src/testdata/compile/json.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// allow front-style commas
+a
+: { "key": "value"
+, "key2"
+: "value2"
+}
+
+, b: [
+    0
+,   1
+,       2
+        ,3,
+    4
+
+    , 5
+]
+
+@test(eq, {
+	a: {
+		key:  "value"
+		key2: "value2"
+	}
+	b: [0, 1, 2, 3, 4, 5]
+})
+-- expect/export.json --
+{
+    "a": {
+        "key": "value",
+        "key2": "value2"
+    },
+    "b": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+    ]
+}

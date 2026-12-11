@@ -1,0 +1,26 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue2273.txtar
+cmd: export
+arg: cue.test:schema
+arg: pass.yml
+-- in/cue.mod/module.cue --
+module: "cue.test"
+language: version: "v0.9.0"
+-- in/schema.cue --
+package schema
+
+a: int
+b: string
+-- in/pass.yml --
+a: 123
+b: "a string"
+-- in/pass2.yml --
+a: 123
+b: "a string"
+-- in/noext --
+a: 123
+b: "a string"
+-- expect/export.json --
+{
+    "a": 123,
+    "b": "a string"
+}

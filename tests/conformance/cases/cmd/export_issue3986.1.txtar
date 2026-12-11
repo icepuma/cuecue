@@ -1,0 +1,22 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_issue3986.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/yaml"
+
+#OneOf: matchN(1, [#Foo, #Bar])
+
+#Foo: foo: fooField: string
+#Bar: bar: barField: string
+
+_templates: #Foo: fooField: "template for foo"
+
+out: yaml.Marshal(#OneOf & {
+	foo: _templates.#Foo_typo
+})
+-- expect/error --
+out: error in call to encoding/yaml.Marshal: invalid value {foo:_|_(foo: undefined field: #Foo_typo)} (does not satisfy matchN): 0 matched, expected 1:
+    ./in.cue:10:6
+    ./in.cue:3:9
+    ./in.cue:3:16
+    ./in.cue:10:19

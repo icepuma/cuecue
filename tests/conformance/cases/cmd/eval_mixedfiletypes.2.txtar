@@ -1,0 +1,55 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_mixedfiletypes.txtar
+cmd: export
+arg: x.cue
+arg: data.json
+-- in/data.json --
+{
+	"team": {
+		"alice": [
+			"EM"
+		],
+		"bob": [
+			"TL"
+		]
+	}
+}
+-- in/x.cue --
+import (
+	"list"
+)
+
+#Team: [string]: [...("EM" | "IC" | "TL")]
+
+team: #Team
+
+checks: {
+	enoughMembers: {
+		ok: len(team) >= 1
+	}
+
+	hasManager: {
+		ok: len([for m in team if list.Contains(m, "EM") {m}]) >= 1
+	}
+}
+-- in/y.cue --
+checks: [string]: ok: true
+
+-- expect/export.json --
+{
+    "team": {
+        "alice": [
+            "EM"
+        ],
+        "bob": [
+            "TL"
+        ]
+    },
+    "checks": {
+        "enoughMembers": {
+            "ok": true
+        },
+        "hasManager": {
+            "ok": true
+        }
+    }
+}

@@ -1,0 +1,12 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/dotfile.txtar
+cmd: export
+arg: ./.foo
+-- in/.foo/x.cue --
+package foo
+
+x: 1
+
+-- expect/export.json --
+{
+    "x": 1
+}

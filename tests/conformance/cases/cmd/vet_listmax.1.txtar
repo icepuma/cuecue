@@ -1,0 +1,38 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_listmax.txtar
+cmd: export
+arg: x.cue
+-- in/foo.json --
+{
+    "ports": [
+        2,
+        5,
+        7,
+        2,
+        76,
+        98,
+        3
+    ],
+    "newPort": 99
+}
+-- in/x.cue --
+import "list"
+
+ports: [... int]
+newPort: list.Max(ports) + 1
+
+-- in/out/x.json --
+{
+    "ports": [
+        2,
+        5,
+        7,
+        2,
+        76,
+        98,
+        3
+    ],
+    "newPort": 99
+}
+-- expect/error --
+newPort: error in call to list.Max: empty list:
+    ./x.cue:4:10

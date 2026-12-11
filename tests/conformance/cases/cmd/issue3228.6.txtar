@@ -1,0 +1,24 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue3228.txtar
+cmd: export
+arg: -t
+arg: A
+arg: -t
+arg: B
+arg: -t
+arg: C
+-- in/example.cue --
+@if( A && B || C )
+package example
+
+x: 1
+-- in/out --
+{
+    "x": 1
+}
+-- in/error --
+build constraints exclude all CUE files in .:
+    ./example.cue: @if( A && B || C ) did not match
+-- expect/export.json --
+{
+    "x": 1
+}

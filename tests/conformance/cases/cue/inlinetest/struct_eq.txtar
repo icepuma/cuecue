@@ -1,0 +1,16 @@
+# source: cue-src/testdata/inlinetest/struct_eq.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+myStruct: {
+    @test(eq, {a: 1, b: 2})
+    a: 1
+    b: a + 1
+}
+-- expect/export.json --
+{
+    "myStruct": {
+        "a": 1,
+        "b": 2
+    }
+}

@@ -1,0 +1,513 @@
+# source: cue-src/testdata/cycle/builtins.txtar
+cmd: export
+arg: in.cue
+arg: matchn.cue
+arg: cycle.cue
+arg: yamlcycle.cue
+arg: jsoncycle.cue
+arg: listmatchncycle.cue
+arg: issue3634.cue
+arg: issue3743.cue
+-- in/in.cue --
+import "regexp"
+
+// Issue #655
+// When evaluating a value into a struct, and then back into a value, the
+// evaluation mode flips from Partial to AllConjunctsDone to Back. This is
+// typically not an issue, but if a referred field is within a struct generated
+// by a builtin, effectively the entire struct needs to be evaluated and special
+// care should be taking to not evaluate too early.
+builtinCyclePerm: {
+	@test(permute, count=6)
+	X: "mod.test"
+
+	Y: {
+		#components: regexp.FindNamedSubmatch(#"^(?P<host>[[:alnum:].]+)$"#, X)
+		host:        #components.host
+	}
+
+	X: Y.host
+
+	@test(eq, {
+		X: "mod.test"
+		Y: {
+			#components: {host: "mod.test"}
+			host: "mod.test"
+		}
+	})
+}
+-- in/matchn.cue --
+// This should not be a structural cycle, as the list type is "optional".
+issue3410: {
+	_s
+	_s: {
+		#x: matchN(1, [_s, [..._s]])
+	}
+	// TODO(inline): inline test outputs references in calls. This was crafted
+	// by hand.
+	@test(eq, {
+		_s: {#x: matchN(1, [_|_, []])}
+		#x: matchN(1, [_|_, []])
+	})
+}
+issue3420: {
+	matches1: {
+		#S: matchN(1, [_, _|_])
+		s: 2
+	}
+	@test(eq, {
+		matches1: {#S: matchN(1, [_, _|_]), s: 2}
+	})
+}
+issue3443: {
+	matchIf: {
+		#S: matchIf({x?: "b"}, {n?: #S & (int | {})}, _)
+	}
+	noCycle: {
+		// This is not a structural cycle, and should not hang, as n? is optional.
+		#S: matchN(1, [{n?: #S & (int | {})}])
+
+		noHang: {
+			s: #S
+			s: n: n: _
+		}
+	}
+
+	noCycle2: {
+		#S: matchN(1, [{n?: (int | #S)}])
+	}
+
+	cycle1: {
+		// This correct CUE, as matchN allows for schema to be errors. We should
+		// probably have a vet rule to catch this,though.
+		#S: matchN(1, [{n: #S}])
+
+		// This is not an error as the result is structure shared. Not sure if
+		// this should be accepted.
+		ok: {
+			s: #S
+			s: _
+		}
+
+		// This unifies deep enough to cause a structural cycle. It probably
+		// should not.
+		cycle: {
+			s: #S
+			s: n: n: _
+		}
+	}
+
+	cycle2: {
+		fail: #S: matchN(1, [{n: #S}]) & {n: n: n: _}
+	}
+	@test(err, pos=[2:7])
+}
+selfRefConcrete: {
+	// A matchN whose schema list refers back to the hidden field being
+	// validated makes no progress when that field is also unified with a
+	// concrete value. This must be reported as a structural cycle rather
+	// than causing the evaluator to loop forever.
+	_x1: matchN(2, [_x1, _x1])
+	x:   3 & _x1 @test(err, pos=[-1:7, -1:14, 0:7])
+
+	// matchIf is subject to the same kind of self-referential cycle.
+	_y1: matchIf(_y1, _y1, _y1)
+	y:   3 & _y1 @test(err, pos=[-1:7, -1:25, 0:7])
+}
+issue3633: final: {
+	// With nested matchNs as below, the schema will become an incomplete error
+	// as a value of the root vertex. Make sure this edge case is properly
+	// handled.
+	data: {} & #s @test(err, code=incomplete, pos=[1:6, 0:8, 1:13])
+	#s: matchN(1, [matchN(1, [{a!: _}])])
+}
+issue3842: reduced: {
+	#recursive: [...matchIf({
+		source?: "multi"
+	}, #recursive, _) & {
+		source?: string
+	}]
+	@test(eq, {#recursive: []})
+}
+-- in/cycle.cue --
+import "strconv"
+
+noCycle: t1: {
+	_s
+	_s: {
+		#x: matchN(1, [_s])
+		#x: {} // insert concrete value to trigger application of validator.
+	}
+	@test(err, pos=[3:7, 3:14, 4:7])
+}
+issue3649: noCycle: t1: {
+	data: #c
+	data: a: b: "foo"
+	#c: {
+		// There should be no cycle because of these optional fields.
+		b?: string
+		a?: matchN(1, [#c])
+	}
+
+	// Cannot use @test(eq) with self-referential #c in expected value.
+	@test(eq, "foo", at=data.a.b)
+	@test(debug, """
+		(struct){
+		  data: (#struct){
+		    a: (#struct){
+		      b: (string){ "foo" }
+		    }
+		    b?: (string){ string }
+		  }
+		  #c: (#struct){
+		    b?: (string){ string }
+		    a?: (_){ matchN(1, (#list){
+		        0: (_|_){// 〈2;#c〉
+		        }
+		      }) }
+		  }
+		}
+		""")
+}
+// Same as above, but with longer paths.
+issue3649: noCycle: t2: {
+	x: c
+	x: y: a: d: b: "foo"
+	c: {
+		b?: string
+		y: a?: matchN(1, [{d: c}])
+	}
+	// Cannot use @test(eq) with self-referential c in expected value.
+	@test(eq, {a: {d: {b: "foo"}}}, at=x.y)
+	@test(debug, """
+		(struct){
+		  x: (struct){
+		    y: (struct){
+		      a: (struct){
+		        d: (struct){
+		          b: (string){ "foo" }
+		        }
+		      }
+		    }
+		    b?: (string){ string }
+		  }
+		  c: (struct){
+		    b?: (string){ string }
+		    y: (struct){
+		      a?: (_){ matchN(1, (#list){
+		          0: (_|_){// {
+		            //   d: 〈4;c〉
+		            // }
+		          }
+		        }) }
+		    }
+		  }
+		}
+		""")
+}
+issue3649: cycle: t1: {
+	data: #c
+	data: a: b: "foo"
+	#c: {
+		b: string
+		a: matchN(1, [#c])
+	}
+	@test(err, pos=[5:6, 2:11, 5:13])
+}
+
+// This used to cause a stack overflow. The original reproducer bound a value
+// alias to the validator call; "let x = self" needs a struct to live in, so
+// the value being validated is now that struct, and the failure is reported
+// as a plain type conflict rather than from inside strconv.Atoi.
+issue4037: cycle: {
+	_intlike: {let x = self, matchN(1, [strconv.Atoi(x)])}
+	f:        "1233" & _intlike
+	@test(err, pos=[1:27, 1:34, 2:12])
+}
+-- in/yamlcycle.cue --
+import "encoding/yaml"
+
+yamlNoCycle: {
+	// the validator is invoked recursively and also unifies with a concrete
+	// value. This should nonetheless not result in a cycle error.
+    #c: {
+        b?: string
+        a?: yaml.Validate(#c)
+    }
+    data: #c
+    data: a: #"{a: "b: foo"}"#
+	@test(eq, {
+		#c: {
+			b?: string
+			a?: yaml.Validate({
+		b?: string
+		a?: _
+	})
+		}
+		data: {a: "{a: \"b: foo\"}", b?: string}
+	})
+}
+selfCycle: t1: {
+	c: matchN(1, [{d: c}])
+	c: d: {}
+	@test(err, pos=[1:5, 1:12, 2:5])
+}
+selfCycle: t2: {
+	// Even though only part of the path is unified with concrete data, this
+	// should still result in a cycle error.
+	c: matchN(1, [{d: c}])
+	c: {}
+	@test(eq, {c: {}})
+}
+selfCycle: yamlVal: t1: {
+	x: y: yaml.Validate(x)
+	x: y: "{}"
+	@test(err, pos=[1:8, 2:8])
+}
+selfCycle: yamlVal: t2: {
+	// Duplicating validators can cause some tricky code paths, like finalizing
+	// a node while still in the middle of validation.
+	x: y: yaml.Validate(x)
+	x: y: "{}"
+	x: y: yaml.Validate(x)
+	x: y: "{}"
+	@test(err, pos=[3:8, 4:8, 5:8, 6:8])
+}
+selfCycle: yamlFun: t1:{
+	x: y?: yaml.Validate("{}", x)
+	@test(eq, {x: {y?: true}})
+}
+selfCycle: yamlFun: t2: {
+	z: x & __no_sharing
+	z: y: "{}"
+	x: y: yaml.Validate("{}", x)
+	@test(err, pos=[3:8])
+}
+selfCycle: yamlValidatePartial: {
+	x: y: yaml.ValidatePartial(x)
+	x: y: "{}"
+	@test(err, pos=[1:8, 2:8])
+}
+-- in/jsoncycle.cue --
+import "encoding/json"
+
+jsonCycle: t1: {
+	x: y: json.Validate(x)
+	x: y: "{}"
+	@test(err, pos=[1:8, 2:8])
+}
+-- in/listmatchncycle.cue --
+import "list"
+
+listMatchN: structCycle: {
+	x: y: list.MatchN(1, x)
+	x: y: [{}]
+	@test(err, pos=[1:8, 1:5, 1:20, 2:5, 2:8])
+}
+listMatchN: ok: {
+	x: y?: list.MatchN(1, x)
+    z: x
+	z: y: [{}]
+	// x.y? is non-concrete (list.MatchN validator); only check z.y which is concrete.
+	@test(eq, [{}], at=z.y)
+	@test(debug, """
+		(struct){
+		  x: (struct){
+		    y?: (list){ list.MatchN(1, listMatchN.ok.x) }
+		  }
+		  z: (struct){
+		    y: (#list){
+		      0: (struct){
+		      }
+		    }
+		  }
+		}
+		""")
+}
+-- in/issue3634.cue --
+// evalv3 structural cycle regression: using `len(...)` with a `#Schema`
+// embedding inside `list.Repeat` caused a spurious structural cycle error
+// that did not occur in evalv2.
+// https://cuelang.org/issue/3634
+import "list"
+
+issue3634: full: {
+	#Schema: {
+		required?: [...string]
+		properties?: [string]: null | #Schema
+	}
+
+	out: len([...#Schema] & list.Repeat([{
+		#Schema // removing this fixes the bug!
+		properties: foo: required: ["bar", "baz"]
+	}], 3))
+
+	@test(eq, {
+		#Schema: {required?: [], properties?: {}}
+		out: 3
+	})
+}
+issue3634: reduced: {
+	#D: {
+		b?: int
+		a?: #D
+	}
+	out: len(#D & list.Repeat([#D & { a: b: 1 }], 1)[0])
+
+	@test(eq, {
+		#D: {
+			b?: int
+			a?: _|_ @test(err, code=structural_cycle, contains="issue3634.reduced.#D.a: structural cycle", pos=[])
+		}
+		out: 1
+	})
+}
+-- in/issue3743.cue --
+// Passing a cyclic value to `yaml.MarshalStream` caused a stack overflow
+// instead of a clean structural cycle error.
+// https://cuelang.org/issue/3743
+import "encoding/yaml"
+
+issue3743: {
+	#transform: {
+	    in: _
+	    out: [
+	        if false {out}, // note that this is a cycle
+	        in,
+	    ]
+	}
+
+	docs: [ (#transform & {in: "x"}).out ]
+	out: yaml.MarshalStream(docs)
+
+	@test(eq, {
+		#transform: {in: _, out: [_]}
+		docs: [["x"]]
+		out: "- x\n"
+	})
+}
+-- expect/error --
+issue3443.cycle1.ok.s: incomplete value matchN(1, [{n:#S}]):
+    ./matchn.cue:44:7
+    ./matchn.cue:50:7
+issue3443.noCycle.noHang.s.n.n: incomplete value _:
+    ./matchn.cue:33:13
+issue3649.cycle.t1.data.b: incomplete value string:
+    ./cycle.cue:80:6
+issue4037.cycle.f: conflicting values "1233" and 1233 (mismatched types string and int):
+    ./cycle.cue:91:38
+    ./cycle.cue:92:12
+    ./cycle.cue:92:21
+noCycle.t1.#x: invalid value {} (does not satisfy matchN): 0 matched, expected 1:
+    ./cycle.cue:6:7
+    ./cycle.cue:6:14
+    ./cycle.cue:7:7
+noCycle.t1.#x.#x: structural cycle:
+    ./cycle.cue:6:7
+noCycle.t1._s.#x: invalid value {} (does not satisfy matchN): 0 matched, expected 1:
+    ./cycle.cue:6:7
+    ./cycle.cue:6:14
+    ./cycle.cue:7:7
+noCycle.t1._s.#x: structural cycle:
+    ./cycle.cue:6:7
+issue3649.cycle.t1.data.a: invalid value {b:"foo"} (does not satisfy matchN): 0 matched, expected 1:
+    ./cycle.cue:81:6
+    ./cycle.cue:78:11
+    ./cycle.cue:81:13
+issue3649.cycle.t1.data.a.a: structural cycle:
+    ./cycle.cue:81:6
+issue4037.cycle.f: invalid value "1233" (does not satisfy matchN): 0 matched, expected 1:
+    ./cycle.cue:91:27
+    ./cycle.cue:91:34
+    ./cycle.cue:92:12
+jsonCycle.t1.x.y: invalid value "{}" (does not satisfy encoding/json.Validate): structural cycle:
+    ./jsoncycle.cue:4:8
+    ./jsoncycle.cue:5:8
+listMatchN.structCycle.x.y: invalid value [{}] (does not satisfy list.MatchN): {y:_|_} matches 0 list items, want 1:
+    ./listmatchncycle.cue:4:8
+    ./listmatchncycle.cue:4:5
+    ./listmatchncycle.cue:4:20
+    ./listmatchncycle.cue:5:5
+    ./listmatchncycle.cue:5:8
+issue3443.matchIf.#S: cannot call non-function matchIf (type struct):
+    ./matchn.cue:25:7
+issue3443.cycle1.cycle.s: invalid value {n:{n:_}} (does not satisfy matchN): 0 matched, expected 1:
+    ./matchn.cue:44:7
+    ./matchn.cue:44:14
+    ./matchn.cue:56:7
+    ./matchn.cue:57:7
+issue3443.cycle1.cycle.s.n: invalid value {n:_} (does not satisfy matchN): structural cycle:
+    ./matchn.cue:44:7
+    ./matchn.cue:44:14
+    ./matchn.cue:44:22
+    ./matchn.cue:57:10
+issue3443.cycle2.fail.#S: invalid value {n:{n:{n:_}}} (does not satisfy matchN): 0 matched, expected 1:
+    ./matchn.cue:62:13
+    ./matchn.cue:62:20
+issue3443.cycle2.fail.#S.n: invalid value {n:{n:{n:_}}} (does not satisfy matchN): 0 matched, expected 1:
+    ./matchn.cue:62:13
+    ./matchn.cue:62:20
+    ./matchn.cue:62:28
+    ./matchn.cue:62:40
+issue3443.cycle2.fail.#S.n.n: invalid value {n:{n:{n:_}}} (does not satisfy matchN): structural cycle:
+    ./matchn.cue:62:13
+    ./matchn.cue:62:20
+    ./matchn.cue:62:28
+    ./matchn.cue:62:40
+    ./matchn.cue:62:43
+selfRefConcrete.x: invalid value 3 (does not satisfy matchN): 0 matched, expected 2:
+    ./matchn.cue:71:7
+    ./matchn.cue:71:14
+    ./matchn.cue:71:18
+    ./matchn.cue:72:7
+selfRefConcrete.x: invalid value 3 (does not satisfy matchN): structural cycle:
+    ./matchn.cue:71:7
+    ./matchn.cue:71:14
+    ./matchn.cue:71:18
+    ./matchn.cue:71:23
+    ./matchn.cue:72:7
+selfRefConcrete.y: invalid value 3 (does not satisfy matchIf): invalid value 3 (does not satisfy matchIf): invalid value 3 (does not satisfy matchIf): structural cycle:
+    ./matchn.cue:75:7
+    ./matchn.cue:75:25
+    ./matchn.cue:76:7
+issue3633.final.data: invalid value {} (does not satisfy matchN): 0 matched, expected 1:
+    ./matchn.cue:83:6
+    ./matchn.cue:82:8
+    ./matchn.cue:83:13
+issue3633.final.data: invalid value {} (does not satisfy matchN): 0 matched, expected 1:
+    ./matchn.cue:83:17
+    ./matchn.cue:82:8
+    ./matchn.cue:83:24
+issue3633.final.data.a: field is required but not present:
+    ./matchn.cue:83:17
+    ./matchn.cue:82:8
+    ./matchn.cue:83:29
+selfCycle.t1.c: invalid value {d:{}} (does not satisfy matchN): 0 matched, expected 1:
+    ./yamlcycle.cue:24:5
+    ./yamlcycle.cue:24:12
+    ./yamlcycle.cue:25:5
+selfCycle.t1.c.d: invalid value {d:{}} (does not satisfy matchN): 0 matched, expected 1:
+    ./yamlcycle.cue:24:5
+    ./yamlcycle.cue:24:12
+    ./yamlcycle.cue:24:20
+    ./yamlcycle.cue:25:8
+selfCycle.t1.c.d.d: invalid value {d:{}} (does not satisfy matchN): structural cycle:
+    ./yamlcycle.cue:24:5
+    ./yamlcycle.cue:24:12
+    ./yamlcycle.cue:24:20
+    ./yamlcycle.cue:25:8
+selfCycle.yamlVal.t1.x.y: invalid value "{}" (does not satisfy encoding/yaml.Validate): structural cycle:
+    ./yamlcycle.cue:36:8
+    ./yamlcycle.cue:37:8
+selfCycle.yamlVal.t2.x.y: invalid value "{}" (does not satisfy encoding/yaml.Validate): structural cycle:
+    ./yamlcycle.cue:43:8
+    ./yamlcycle.cue:44:8
+    ./yamlcycle.cue:45:8
+    ./yamlcycle.cue:46:8
+selfCycle.yamlFun.t2.x.y: error in call to encoding/yaml.Validate: structural cycle:
+    ./yamlcycle.cue:56:8
+selfCycle.yamlFun.t2.z.y: error in call to encoding/yaml.Validate: error in call to encoding/yaml.Validate: structural cycle:
+    ./yamlcycle.cue:56:8
+selfCycle.yamlValidatePartial.x.y: invalid value "{}" (does not satisfy encoding/yaml.ValidatePartial): structural cycle:
+    ./yamlcycle.cue:60:8
+    ./yamlcycle.cue:61:8

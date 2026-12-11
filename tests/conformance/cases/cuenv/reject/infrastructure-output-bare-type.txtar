@@ -1,0 +1,30 @@
+# source: cuenv/tests/schema-compat/testdata/reject/infrastructure-output-bare-type
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: conflicting values
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+// Before concrete references, an untyped output was declared as `id: string`.
+infrastructure: {
+	state: turso: url: "http://127.0.0.1:8080"
+	providers: fake:   {source: "example/fake", version: "1.0.0"}
+	resources: bucket: {type: "fake_bucket", outputs: id: string}
+}
+-- expect/error --
+infrastructure.resources.bucket.outputs.id: conflicting values string and {cuenvOutput:{namespace:#address.namespace,name:#address.name,environment:#address.environment,path:[output]},type:#OutputType} (mismatched types string and struct):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:78:20
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/infrastructure.cue:129:2
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/infrastructure.cue:203:3
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/infrastructure.cue:540:33
+    ./env.cue:6:1
+    ./env.cue:14:56

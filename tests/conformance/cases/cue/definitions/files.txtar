@@ -1,0 +1,51 @@
+# source: cue-src/testdata/definitions/files.txtar
+cmd: export
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+package foo
+
+#theme: {
+	color:   string
+	ctermbg: string
+}
+dark: #theme & {
+	color:   "dark"
+	ctermbg: "239"
+} @test(eq, {color: "dark", ctermbg: "239"})
+
+light: #theme & {
+	color:   "light"
+	ctermbg: "254"
+} @test(eq, {color: "light", ctermbg: "254"})
+
+#Config: {
+	console: dark | *light
+} @test(eq, {
+	console: *{color: "light", ctermbg: "254"} | {color: "dark", ctermbg: "239"}
+})
+-- in/box.cue --
+package foo
+
+#Config & {
+	console: dark
+}
+
+@test(eq, {color: "dark", ctermbg: "239"}, at=console)
+
+-- expect/export.json --
+{
+    "console": {
+        "color": "dark",
+        "ctermbg": "239"
+    },
+    "dark": {
+        "color": "dark",
+        "ctermbg": "239"
+    },
+    "light": {
+        "color": "light",
+        "ctermbg": "254"
+    }
+}

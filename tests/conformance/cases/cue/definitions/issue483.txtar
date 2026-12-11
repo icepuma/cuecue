@@ -1,0 +1,33 @@
+# source: cue-src/testdata/definitions/issue483.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+out: {
+	instance
+} @test(eq, {alpha: bravo: charlie: true})
+
+instance: #Type & {
+	alpha: bravo: charlie: true
+} @test(eq, {alpha: bravo: charlie: true})
+
+#Type: #Root & {
+	alpha?: bravo?: charlie?: bool
+}
+#Root: {...}
+-- expect/export.json --
+{
+    "out": {
+        "alpha": {
+            "bravo": {
+                "charlie": true
+            }
+        }
+    },
+    "instance": {
+        "alpha": {
+            "bravo": {
+                "charlie": true
+            }
+        }
+    }
+}

@@ -1,0 +1,205 @@
+# source: cuenv/tests/schema-compat/testdata/accept/task-comprehensions
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "task-comprehensions"
+
+// A reusable script task: the mode is chosen where it is used.
+#Script: schema.#Task & {
+	args: ["--strict"]
+	if (_flag) {
+		env: STRICT: "1"
+	}
+	_flag: *true | bool
+}
+
+tasks: {
+	// An `if` that sets fields of a command task.
+	conditional: schema.#Task & {
+		command: "echo"
+		if true {env: A: "1"}
+	}
+	// A `for` that sets fields of a command task.
+	looped: schema.#Task & {
+		command: "echo"
+		for key, value in {B: "2", C: "3"} {env: (key): value}
+	}
+	// A comprehension in a script task.
+	scripted: schema.#Task & {
+		script: "echo hi"
+		if true {env: D: "4"}
+	}
+	// A task built from a definition that was written before its mode.
+	reused: #Script & {command: "lint"}
+}
+-- expect/export.json --
+{
+    "name": "task-comprehensions",
+    "tasks": {
+        "conditional": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-comprehensions",
+                "name": "conditional"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "conditional",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "conditional",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "conditional",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "conditional"
+            },
+            "command": "echo",
+            "env": {
+                "A": "1"
+            },
+            "dir": {
+                "from": "definition",
+                "path": "."
+            }
+        },
+        "looped": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-comprehensions",
+                "name": "looped"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "looped",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "looped",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "looped",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "looped"
+            },
+            "command": "echo",
+            "env": {
+                "B": "2",
+                "C": "3"
+            },
+            "dir": {
+                "from": "definition",
+                "path": "."
+            }
+        },
+        "scripted": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-comprehensions",
+                "name": "scripted"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "scripted",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "scripted",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "scripted",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "scripted"
+            },
+            "script": "echo hi",
+            "env": {
+                "D": "4"
+            },
+            "dir": {
+                "from": "definition",
+                "path": "."
+            }
+        },
+        "reused": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "task-comprehensions",
+                "name": "reused"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "reused",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "reused",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "reused",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "task-comprehensions",
+                "cuenvTask": "reused"
+            },
+            "command": "lint",
+            "args": [
+                "--strict"
+            ],
+            "env": {
+                "STRICT": "1"
+            },
+            "dir": {
+                "from": "definition",
+                "path": "."
+            }
+        }
+    }
+}

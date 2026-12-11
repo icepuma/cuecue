@@ -1,0 +1,153 @@
+# source: cue-src/testdata/cycle/issue502.txtar
+cmd: export
+arg: in.cue
+arg: reduced.cue
+-- in/in.cue --
+#T: {
+	config: _
+	body:   _
+	mas: [string]: {
+		cfg:   _
+		_link: #T
+		link:  _link & {config: cfg}
+	}
+}
+
+#a: #T & {
+	config: a: int
+	body: config.a
+	mas: one: {
+		cfg: b: config.a
+		_link: {
+			config: b: int
+			body: config.b
+			mas: two: {
+				cfg: c: config.b
+				_link: {
+					config: c: int
+					body: config.c
+				}
+			}
+		}
+	}
+}
+
+a: #a & {config: a: 34} @test(eq, {
+	config: {a: 34}
+	body: 34
+	mas: one: {
+		cfg: {b: 34}
+		_link: {
+			config: {b: int}
+			body: int
+			mas: two: {
+				cfg: {c: int}
+				_link: {config: {c: int}, body: int, mas: {}}
+				link: {config: {c: int}, body: int, mas: {}}
+			}
+		}
+		link: {
+			config: {b: 34}
+			body: 34
+			mas: two: {
+				cfg: {c: 34}
+				_link: {config: {c: int}, body: int, mas: {}}
+				link: {config: {c: 34}, body: 34, mas: {}}
+			}
+		}
+	}
+})
+-- in/reduced.cue --
+reduced: t1: {
+	#T: x: y?: {
+		V: _
+		z: #T & V & {}
+	}
+	a: #T
+	a: x: y: V: x: y: V: {}
+
+	@test(eq, {
+		#T: x: y?: {
+			V: _
+			z: x: y?: {
+				_|_
+				V: _
+				z: _|_ @test(err, code=structural_cycle, contains="reduced.t1.#T.x.y.z.x.y.z: structural cycle", pos=[])
+			}
+		}
+		a: x: y: {
+			V: x: y: V: {}
+			z: x: y: {
+				V: {}
+				z: x: y?: {
+					_|_
+					V: _
+					z: _|_ @test(err, code=structural_cycle, contains="reduced.t1.a.x.y.z.x.y.z.x.y.z: structural cycle", pos=[])
+				}
+			}
+		}
+	})
+}
+-- expect/export.json --
+{
+    "a": {
+        "config": {
+            "a": 34
+        },
+        "body": 34,
+        "mas": {
+            "one": {
+                "cfg": {
+                    "b": 34
+                },
+                "link": {
+                    "body": 34,
+                    "config": {
+                        "b": 34
+                    },
+                    "mas": {
+                        "two": {
+                            "cfg": {
+                                "c": 34
+                            },
+                            "link": {
+                                "config": {
+                                    "c": 34
+                                },
+                                "body": 34,
+                                "mas": {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "reduced": {
+        "t1": {
+            "a": {
+                "x": {
+                    "y": {
+                        "V": {
+                            "x": {
+                                "y": {
+                                    "V": {}
+                                }
+                            }
+                        },
+                        "z": {
+                            "x": {
+                                "y": {
+                                    "V": {},
+                                    "z": {
+                                        "x": {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

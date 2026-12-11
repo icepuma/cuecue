@@ -1,0 +1,15 @@
+# source: cue-src/pkg/crypto/sha256/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "crypto/sha256"
+
+t1: sha256.Sum256("hash me")
+t2: len(sha256.Sum256("hash me"))
+t3: len(sha256.Sum224("hash me"))
+-- expect/export.json --
+{
+    "t1": "6yAa9arw1gYp09KmHkZs/A/ttRet2DHsrFI14dqpY9Y=",
+    "t2": 32,
+    "t3": 28
+}

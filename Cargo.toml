@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/icepuma/cuecue"
 
 [workspace.dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

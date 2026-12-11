@@ -1,0 +1,45 @@
+# source: cuenv/tests/schema-compat/testdata/reject/project-reference-removed
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: {project:"content",task:"articles"
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+// The removed cross-project reference. Import the project and read
+// `<pkg>.tasks.articles.outputFiles` instead.
+tasks: build: schema.#Task & {
+	command: "cargo"
+	inputs: [{project: "content", task: "articles", map: [{from: "out/one.md", to: "vendor/one.md"}]}]
+}
+-- expect/error --
+tasks.build: 6 errors in empty disjunction:
+tasks.build: 8 errors in empty disjunction:
+tasks.build: conflicting values {command:"cargo",inputs:[{project:"content",task:"articles",map:[{from:"out/one.md",to:"vendor/one.md"}]}]} and [...({_cuenvProject(github.com/cuenv/cuenv/schema):name,...}|[...])] (mismatched types struct and list):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:49:24
+    ./env.cue:6:1
+    ./env.cue:12:15
+    ./env.cue:12:30
+tasks.build.inputs.0: 4 errors in empty disjunction:
+tasks.build.inputs.0: conflicting values {project:"content",task:"articles",map:[{from:"out/one.md",to:"vendor/one.md"}]} and string (mismatched types struct and string):
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:317:15
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:450:9
+    ./env.cue:6:1
+    ./env.cue:12:15
+    ./env.cue:14:11
+tasks.build.inputs.0.map: field not allowed:
+    ./env.cue:14:50
+tasks.build.inputs.0.project: field not allowed:
+    ./env.cue:14:12
+tasks.build.inputs.0.task: field not allowed:
+    ./env.cue:14:32
+explicit error (_|_ literal) in source:
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tasks.cue:247:9

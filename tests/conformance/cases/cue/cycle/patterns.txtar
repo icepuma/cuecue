@@ -1,0 +1,45 @@
+# source: cue-src/testdata/cycle/patterns.txtar
+cmd: export
+arg: in.cue
+arg: issue3326.cue
+-- in/in.cue --
+[!~"^[.]"]: c
+a:          b
+b: [string]: int
+c: a:        int
+[string]: c
+a:        b      @test(eq, {a: int})
+b: [string]: int
+c: a:        int @test(eq, int)
+
+-- in/issue3326.cue --
+// https://cuelang.org/issue/3326
+issue3326: {
+	// This issue triggered a cyclic evaluation in pattern constraints.
+	//
+	// It seems like there is still an issue as the evaluation of `x` in
+	// `and` may trigger a cyclic evaluation of `and`. However, `and` only
+	// does a shallow evaluation, and inserting `x`'s conjuncts into itself
+	// is identified as idempotent and thus further evaluation is skipped.
+	_self: x: [...and(x)]
+	_self
+	x: [1]
+	@test(eq, {_self: {x: []}, x: [1], a: int})
+}
+-- expect/error --
+a.a: incomplete value int:
+    ./in.cue:3:14
+    ./in.cue:4:14
+    ./in.cue:7:14
+    ./in.cue:8:14
+b.a: incomplete value int:
+    ./in.cue:3:14
+    ./in.cue:4:14
+    ./in.cue:7:14
+    ./in.cue:8:14
+c.a: incomplete value int:
+    ./in.cue:4:14
+    ./in.cue:8:14
+issue3326.a: incomplete value int:
+    ./in.cue:4:14
+    ./in.cue:8:14

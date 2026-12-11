@@ -1,0 +1,49 @@
+# source: cuenv/tests/schema-compat/testdata/reject/runtime-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: flakee: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "reject"
+
+runtime: {type: "nix", flakee: "."}
+-- expect/error --
+runtime: 5 errors in empty disjunction:
+runtime.flakee: field not allowed:
+    ./env.cue:10:24
+runtime.type: conflicting values "container" and "nix":
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:18:12
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:28:2
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/runtime.cue:15:47
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/runtime.cue:36:8
+    ./env.cue:6:1
+    ./env.cue:10:17
+runtime.type: conflicting values "devenv" and "nix":
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:18:12
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:28:2
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/runtime.cue:15:28
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/runtime.cue:28:8
+    ./env.cue:6:1
+    ./env.cue:10:17
+runtime.type: conflicting values "oci" and "nix":
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:18:12
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:28:2
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/runtime.cue:15:69
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/runtime.cue:55:8
+    ./env.cue:6:1
+    ./env.cue:10:17
+runtime.type: conflicting values "tools" and "nix":
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:18:12
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/core.cue:28:2
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/runtime.cue:15:85
+    ./cue.mod/pkg/github.com/cuenv/cuenv/schema/tools.cue:29:8
+    ./env.cue:6:1
+    ./env.cue:10:17

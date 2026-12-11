@@ -1,0 +1,23 @@
+# source: cue-src/testdata/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Workflow: {
+	jobs: {
+		[string]~(jobID,_): {}
+	}
+	#JobID: or([for k, _ in jobs {k}]) @test(err, code=incomplete, contains="empty list in call to or", pos=[0:10])
+	// #JobID is incomplete when jobs has no entries — or([]) is not allowed.
+}
+
+foo: #Workflow & {
+	jobs: foo: {}
+} @test(eq, {jobs: {foo: {}}, #JobID: "foo"})
+-- expect/export.json --
+{
+    "foo": {
+        "jobs": {
+            "foo": {}
+        }
+    }
+}

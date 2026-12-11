@@ -1,0 +1,19 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_required.txtar
+cmd: export
+arg: x.cue
+-- in/x.cue --
+#Person: {
+	name!: string
+	age?:  int
+}
+-- in/y.cue --
+a: x!: 5
+a: x?: int // do not include this position
+
+#Def: {
+	x!: int
+}
+
+b: #Def
+-- expect/export.json --
+{}

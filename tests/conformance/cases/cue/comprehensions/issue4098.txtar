@@ -1,0 +1,166 @@
+# source: cue-src/testdata/comprehensions/issue4098.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// The embedded x contributes a field to m, the source of the for
+// comprehension. With the embedding declared first, evalv3 iterated m before
+// the embedding was resolved, so the for comprehension never embedded y.
+embedBeforeFor: {
+	x: {
+		m: "from-x": true
+		result: "res-x": true
+	}
+	y: {
+		result: "res-y": true
+	}
+
+	x
+	m: [string]: bool
+	for k, v in m {y}
+
+	@test(eq, {
+		x: {m: {"from-x": true}, result: {"res-x": true}}
+		y: {result: {"res-y": true}}
+		m: {"from-x": true}
+		result: {"res-x": true, "res-y": true}
+	})
+}
+
+// The same with the embedding declared last always worked.
+embedAfterFor: {
+	x: {
+		m: "from-x": true
+		result: "res-x": true
+	}
+	y: {
+		result: "res-y": true
+	}
+
+	m: [string]: bool
+	for k, v in m {y}
+	x
+
+	@test(eq, {
+		x: {m: {"from-x": true}, result: {"res-x": true}}
+		y: {result: {"res-y": true}}
+		m: {"from-x": true}
+		result: {"res-x": true, "res-y": true}
+	})
+}
+
+// An if comprehension contributes a field to the source of a sibling for
+// comprehension. With the if declared first, evalv3 iterated a.items while
+// the if guard was still being evaluated, so a.results remained empty.
+ifBeforeFor: {
+	a: {
+		flag: bool | *false
+		items: [string]:   string
+		results: [string]: int
+	}
+
+	a: flag: true
+
+	if a.flag == true {
+		a: items: item1: "data1"
+	}
+
+	for k, v in a.items {
+		a: results: (k): 2
+	}
+
+	@test(eq, {
+		a: {flag: true, items: {item1: "data1"}, results: {item1: 2}}
+	})
+}
+
+// The same with the for comprehension declared first always worked.
+forBeforeIf: {
+	a: {
+		flag: bool | *false
+		items: [string]:   string
+		results: [string]: int
+	}
+
+	a: flag: true
+
+	for k, v in a.items {
+		a: results: (k): 2
+	}
+
+	if a.flag == true {
+		a: items: item1: "data1"
+	}
+
+	@test(eq, {
+		a: {flag: true, items: {item1: "data1"}, results: {item1: 2}}
+	})
+}
+-- expect/export.json --
+{
+    "embedBeforeFor": {
+        "x": {
+            "m": {
+                "from-x": true
+            },
+            "result": {
+                "res-x": true
+            }
+        },
+        "y": {
+            "result": {
+                "res-y": true
+            }
+        },
+        "m": {
+            "from-x": true
+        },
+        "result": {
+            "res-x": true,
+            "res-y": true
+        }
+    },
+    "embedAfterFor": {
+        "x": {
+            "m": {
+                "from-x": true
+            },
+            "result": {
+                "res-x": true
+            }
+        },
+        "y": {
+            "result": {
+                "res-y": true
+            }
+        },
+        "m": {
+            "from-x": true
+        },
+        "result": {
+            "res-y": true,
+            "res-x": true
+        }
+    },
+    "ifBeforeFor": {
+        "a": {
+            "flag": true,
+            "items": {
+                "item1": "data1"
+            },
+            "results": {
+                "item1": 2
+            }
+        }
+    },
+    "forBeforeIf": {
+        "a": {
+            "flag": true,
+            "items": {
+                "item1": "data1"
+            },
+            "results": {
+                "item1": 2
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+# source: cue-src/testdata/fulleval/048_dont_pass_incomplete_values_to_builtins.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/json"
+
+input: string              @test(kind=string)
+foo:   json.Marshal(input) @test(err, code=incomplete)
+-- expect/error --
+input: incomplete value string:
+    ./in.cue:3:8
+foo: error in call to encoding/json.Marshal: non-concrete argument 0:
+    ./in.cue:4:8

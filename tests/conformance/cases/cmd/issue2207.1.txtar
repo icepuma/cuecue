@@ -1,0 +1,26 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue2207.txtar
+cmd: export
+arg: data.yaml
+arg: schema.cue
+-- in/data.yaml --
+a: 200
+-- in/schema.cue --
+a: int
+if a > 100 {
+	b: true
+}
+-- in/data2.yaml --
+x:
+  a: 200
+-- in/schema2.cue --
+x: {
+	a: int
+	if a > 100 {
+		b: true
+	}
+}
+-- expect/export.json --
+{
+    "a": 200,
+    "b": true
+}

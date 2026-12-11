@@ -1,0 +1,72 @@
+# source: cue-src/testdata/disjunctions/specdeviation.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+Q: *1 | int    @test(eq, *1 | int)
+q: *Q | int    @test(eq, *1 | int) // 1 as expected
+
+P: *1 | int
+P: 2
+p: *P | int    @test(eq, *2 | int) // now 2, but should be (2 | int), according to the spec:
+
+// Here the inner default may not be used as it is masked by the outer default.
+r: (*3 | (*1 | 2)) & (1 | 2)   @test(eq, 1 | 2)
+
+// Here the inner default is used, as there are no defaults marked in the
+// outer disjunction.
+s: (3 | (*1 | 2)) & (1 | 2)    @test(eq, *1 | 2)
+
+s1: #Size & {min: 5}            @test(eq, {
+	min: 5
+	max: *5 | >5
+	res: *0 | >=0 & int
+})
+
+#Size: {
+	max: >min | *min
+	res: uint | *0
+	min: >res | *(1 + res)
+	@test(eq, {
+		max: *1 | >0 | >1
+		res: *0 | >=0 & int
+		min: *1 | >0
+	})
+}
+
+staged: {
+	c: ("a" | "b") & (*(*"a" | string) | string)
+	d: (*(*"a" | string) | string) & ("a" | "b")
+	@test(eq, {c: *"a" | *"b", d: *"a" | "b"})
+}
+
+issue763a: {
+	#A: {
+		v: "a" | "b" | "c" // change to string to fix
+	}
+
+	h: [string]: #A
+
+	h: [=~"^b"]: #A & {
+		v: *h.a.v | string
+	}
+
+	h: a: {
+		v: *"a" | string
+	}
+
+	h: baa: _
+	h: boo: _
+	@test(eq, {
+		#A: {v: "a" | "b" | "c"}
+		h: {
+			a: {v: *"a" | "b" | "c"}
+			baa: {v: *"a" | "b" | "c"}
+			boo: {v: *"a" | "b" | "c"}
+		}
+	})
+}
+-- expect/error --
+r: incomplete value 1 | 2:
+    ./in.cue:9:4
+staged.c: incomplete value "a" | "b":
+    ./in.cue:33:5

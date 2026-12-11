@@ -1,0 +1,12 @@
+# source: cue-src/testdata/export/031.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	A: [uint]
+	B: A & ([10] | [192])
+}
+-- expect/error --
+A.0: incomplete value uint
+B: incomplete value [10] | [192]:
+    ./in.cue:3:5

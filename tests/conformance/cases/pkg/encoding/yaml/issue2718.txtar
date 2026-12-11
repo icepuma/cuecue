@@ -1,0 +1,16 @@
+# source: cue-src/pkg/encoding/yaml/testdata/issue2718.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/yaml"
+
+out: yaml.Marshal({a: 1 & 2, b: 3 & 4})
+-- expect/error --
+out: error in call to encoding/yaml.Marshal: conflicting values 2 and 1:
+    ./in.cue:3:6
+    ./in.cue:3:23
+    ./in.cue:3:27
+out: error in call to encoding/yaml.Marshal: conflicting values 4 and 3:
+    ./in.cue:3:6
+    ./in.cue:3:33
+    ./in.cue:3:37

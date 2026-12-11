@@ -1,0 +1,38 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/inject.txtar
+cmd: export
+arg: test.cue
+arg: -t
+arg: env=prod
+-- in/test.cue --
+{
+    environment: "prod" | "staging" @tag(env,short=prod|staging)
+}
+
+-- in/vars.cue --
+import "path"
+
+_os: string @tag(os,var=os)
+_dir: string @tag(dir,var=cwd)
+
+base: path.Base(_dir, _os)
+
+-- in/err.cue --
+dir: string @tag(dir,var=userz)
+
+-- in/vars_tool.cue --
+import (
+    "path"
+    "tool/cli"
+)
+
+wd: string @tag(wd,var=cwd)
+_os: string @tag(os,var=os)
+
+command: user: {
+    base: cli.Print & { text: path.Base(wd, _os) }
+}
+
+-- expect/export.json --
+{
+    "environment": "prod"
+}

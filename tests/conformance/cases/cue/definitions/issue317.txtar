@@ -1,0 +1,63 @@
+# source: cue-src/testdata/definitions/issue317.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#T: {
+	#Schema: [_]: #D
+	concrete: #Schema
+}
+#D: {
+	fieldWithDefault: *0 | int
+	...
+}
+s: #T & {
+	#Schema: {
+		foo: otherField: string
+	}
+	concrete: foo: otherField: "hello"
+} @test(closed) @test(eq, {
+	#Schema: foo: {
+		fieldWithDefault: *0 | int
+		otherField:       string
+	}
+	concrete: foo: {
+		fieldWithDefault: *0 | int
+		otherField:       "hello"
+	}
+})
+#Container: {
+	Env: [string]~(Name,_): {
+		name:  string
+		value: string
+	}
+}
+#Deployment: {
+	#Containers: [string]~(Name,_): #Container
+	containers: [for c in #Containers {c}] // Problem is here.
+}
+Something: {
+	#Deployment
+	#Containers: {
+		// Does not allow entries other than value. Either add ... or embed
+		"a thing": Env: foobar: value: "foo"
+	}
+}
+x: Something & #Deployment @test(closed) @test(eq, {
+	#Containers: {
+		"a thing": Env: foobar: {
+			value: "foo"
+			name:  string
+		}
+	}
+	containers: [{
+		Env: foobar: {
+			name:  string
+			value: "foo"
+		}
+	}]
+})
+-- expect/error --
+Something.containers.0.Env.foobar.name: incomplete value string:
+    ./in.cue:26:10
+x.containers.0.Env.foobar.name: incomplete value string:
+    ./in.cue:26:10

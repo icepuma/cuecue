@@ -1,0 +1,65 @@
+# source: cuenv/examples/contributor-tests/npm-workspace
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+name: "npm-workspace-test"
+
+tasks: {
+	build: schema.#Task & {
+		command: "echo"
+		args: ["build"]
+	}
+}
+-- expect/export.json --
+{
+    "name": "npm-workspace-test",
+    "tasks": {
+        "build": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "npm-workspace-test",
+                "name": "build"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "npm-workspace-test",
+                "cuenvTask": "build",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "npm-workspace-test",
+                "cuenvTask": "build",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "npm-workspace-test",
+                "cuenvTask": "build",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "npm-workspace-test",
+                "cuenvTask": "build"
+            },
+            "command": "echo",
+            "args": [
+                "build"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            }
+        }
+    }
+}

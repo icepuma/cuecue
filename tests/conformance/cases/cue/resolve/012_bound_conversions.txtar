@@ -1,0 +1,40 @@
+# source: cue-src/testdata/resolve/012_bound_conversions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+r0: int & >0.1 & <=1.9    @test(eq, >0.1 & <=1.9 & int)
+r1: int & >0.1 & <1.9     @test(eq, >0.1 & <1.9 & int)
+r2: int & >=0.1 & <1.9    @test(eq, >=0.1 & <1.9 & int)
+r3: int & >=-1.9 & <=-0.1 @test(eq, >=-1.9 & <=-0.1 & int)
+r4: int & >-1.9 & <=-0.1  @test(eq, >-1.9 & <=-0.1 & int)
+
+r5: >=1.1 & <=1.1 @test(eq, >=1.1 & <=1.1) @test(eq:todo, ==1.1)
+r6: r5 & 1.1 @test(eq, 1.1)
+
+c1: (1.2 & >1.3) & <2 @test(err, code=eval, contains="invalid value 1.2", pos=[0:12, 0:6])
+c2: 1.2 & (>1.3 & <2) @test(err, code=eval, contains="invalid value 1.2", pos=[0:12, 0:5])
+
+c3: 1.2 & (>=1 & <2) @test(eq, 1.2)
+c4: 1.2 & (>=1 & <2 & int) @test(err, code=eval, contains="conflicting values 1.2 and int", pos=[0:5, 0:23])
+-- expect/error --
+c4: conflicting values 1.2 and int (mismatched types float and int):
+    ./in.cue:14:5
+    ./in.cue:14:23
+r0: incomplete value >0.1 & <=1.9 & int:
+    ./in.cue:1:5
+r1: incomplete value >0.1 & <1.9 & int:
+    ./in.cue:2:5
+r2: incomplete value >=0.1 & <1.9 & int:
+    ./in.cue:3:5
+r3: incomplete value >=-1.9 & <=-0.1 & int:
+    ./in.cue:4:5
+r4: incomplete value >-1.9 & <=-0.1 & int:
+    ./in.cue:5:5
+r5: incomplete value >=1.1 & <=1.1:
+    ./in.cue:7:5
+c1: invalid value 1.2 (out of bound >1.3):
+    ./in.cue:10:12
+    ./in.cue:10:6
+c2: invalid value 1.2 (out of bound >1.3):
+    ./in.cue:11:12
+    ./in.cue:11:5

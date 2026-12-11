@@ -1,0 +1,11 @@
+# source: cue-src/testdata/export/026.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	if false {
+		{a: 1} | {b: 1}
+	}
+}
+-- expect/export.json --
+{}

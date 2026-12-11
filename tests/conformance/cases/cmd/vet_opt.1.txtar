@@ -1,0 +1,12 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_opt.txtar
+cmd: export
+arg: vet.cue
+-- in/vet.cue --
+#Schema1: {
+  a?: int
+}
+instance1: #Schema1
+-- expect/export.json --
+{
+    "instance1": {}
+}

@@ -1,0 +1,25 @@
+# source: cue-src/testdata/builtins/list/issue332.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+#d: {
+	#x:     string
+	result: [#x]
+}
+#foo: {
+	#x~(X): _
+	y:      list.FlattenN((#d & {#x: X}).result, 1)
+}
+r: #foo & {
+	#x: "hello"
+} @test(eq, {#x: "hello", y: ["hello"]})
+-- expect/export.json --
+{
+    "r": {
+        "y": [
+            "hello"
+        ]
+    }
+}

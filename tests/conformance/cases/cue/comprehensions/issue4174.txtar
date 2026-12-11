@@ -1,0 +1,20 @@
+# source: cue-src/testdata/comprehensions/issue4174.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+if true {
+	a: [_]: {
+		_embed
+	}
+	_embed: {}
+}
+
+if false {
+	a: neverAdded: {}
+}
+
+a: _ @test(eq, {})
+-- expect/export.json --
+{
+    "a": {}
+}

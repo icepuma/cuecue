@@ -1,0 +1,136 @@
+# source: cuenv/examples/ci-cuenv-homebrew
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
+
+let _t = tasks
+
+name: "ci-cuenv-homebrew"
+
+// Use Homebrew to install cuenv in CI - no Nix required
+config: ci: cuenv: source: "homebrew"
+
+ci: pipelines: {
+	build: {
+		tasks: [_t.build]
+	}
+}
+
+tasks: {
+	build: schema.#Task & {
+		command: "echo"
+		args: ["Building with cuenv installed via Homebrew"]
+		inputs: ["env.cue"]
+	}
+}
+-- expect/export.json --
+{
+    "name": "ci-cuenv-homebrew",
+    "config": {
+        "ci": {
+            "cuenv": {
+                "source": "homebrew"
+            }
+        }
+    },
+    "ci": {
+        "pipelines": {
+            "build": {
+                "tasks": [
+                    {
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "ci-cuenv-homebrew",
+                            "name": "build"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-cuenv-homebrew",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "stdout"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-cuenv-homebrew",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "stderr"
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-cuenv-homebrew",
+                            "cuenvTask": "build",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "ci-cuenv-homebrew",
+                            "cuenvTask": "build"
+                        },
+                        "command": "echo",
+                        "args": [
+                            "Building with cuenv installed via Homebrew"
+                        ],
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "inputs": [
+                            "env.cue"
+                        ]
+                    }
+                ]
+            }
+        }
+    },
+    "tasks": {
+        "build": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "ci-cuenv-homebrew",
+                "name": "build"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-cuenv-homebrew",
+                "cuenvTask": "build",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-cuenv-homebrew",
+                "cuenvTask": "build",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-cuenv-homebrew",
+                "cuenvTask": "build",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "ci-cuenv-homebrew",
+                "cuenvTask": "build"
+            },
+            "command": "echo",
+            "args": [
+                "Building with cuenv installed via Homebrew"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "inputs": [
+                "env.cue"
+            ]
+        }
+    }
+}

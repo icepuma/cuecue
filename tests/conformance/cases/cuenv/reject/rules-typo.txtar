@@ -1,0 +1,20 @@
+# source: cuenv/tests/schema-compat/testdata/reject/rules-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: ignoree: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema/rules"
+
+rules.#DirectoryRules
+
+ignore: git: ["target/"]
+
+ignoree: git: ["target/"]
+-- expect/error --
+ignoree: field not allowed:
+    ./env.cue:10:1

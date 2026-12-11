@@ -1,0 +1,44 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/encoding_jsonl.txtar
+cmd: export
+arg: ndjson:
+arg: input-none.none
+-- in/input-none.none --
+{"a": "one"}
+{"b": "two"}
+{"c1": "three", "c2": "four"}
+-- in/input-jsonl.jsonl --
+{"a": "one"}
+{"b": "two"}
+{"c1": "three", "c2": "four"}
+-- in/input-ndjson.ndjson --
+{"a": "one"}
+{"b": "two"}
+{"c1": "three", "c2": "four"}
+-- in/input-ldjson.ldjson --
+{"a": "one"}
+{"b": "two"}
+{"c1": "three", "c2": "four"}
+-- in/export.stdout --
+{
+    "a": "one",
+    "b": "two",
+    "c1": "three",
+    "c2": "four"
+}
+-- in/input-one.json --
+{"a": "json one"}
+-- in/export-one.stdout --
+{
+    "a": "json one"
+}
+-- in/input-many.json --
+{"a": "json one"}
+{"b": "json two"}
+{"c1": "json three", "c2": "json four"}
+-- in/import.stderr --
+importing into input-jsonl.cue
+importing into input-ldjson.cue
+importing into input-ndjson.cue
+importing into input-one.cue
+-- expect/error --
+unknown filetype ndjson

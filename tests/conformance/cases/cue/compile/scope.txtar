@@ -1,0 +1,53 @@
+# source: cue-src/testdata/compile/scope.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {
+	{{
+		b
+		c
+		d: b
+		e: c
+	}}
+	c: {}
+} @test(eq, {d: {}, e: {}, c: {}})
+b: {}    @test(eq, {})
+s: "foo" @test(eq, "foo")
+c: s     @test(eq, "foo")
+
+// s is technically in a new struct here so it will have a one higher count than
+// the one before.
+d: [s]: 3 @test(eq, {["foo"]: 3})
+
+e: {} @test(eq, {}, hint="not the worst if this is not allowed")
+
+e & {
+	e: {}
+}
+
+p: {
+	{["foo"]~(X): b: X | null}
+	{["bar"]~(Y,_): b: Y}
+
+	@test(eq, {
+		["foo"]: b: null @test(final)
+		["bar"]: b: string
+	}, incorrect)
+	@test(eq:todo, {
+		["foo"]: b: null @test(final)
+		["bar"]: b: "bar"
+	})
+}
+
+let B = {open: int}
+f: B @test(eq, {open: int})
+
+schema: {
+	next: _schema_1 @test(err, code=structural_cycle)
+}
+
+let _schema_1 = schema
+-- expect/error --
+f.open: incomplete value int:
+    ./in.cue:38:16
+schema.next: structural cycle

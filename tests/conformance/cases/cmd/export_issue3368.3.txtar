@@ -1,0 +1,17 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_issue3368.txtar
+cmd: export
+arg: f.yml
+arg: --path
+arg: foo:bar:baz:
+-- in/f.yml --
+data: true
+-- expect/export.json --
+{
+    "foo": {
+        "bar": {
+            "baz": {
+                "data": true
+            }
+        }
+    }
+}

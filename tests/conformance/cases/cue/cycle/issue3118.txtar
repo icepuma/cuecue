@@ -1,0 +1,62 @@
+# source: cue-src/testdata/cycle/issue3118.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#TimeSpan: {
+	start:    float
+	duration: float
+	end:      float
+
+	start:    end - duration
+	duration: end - start
+	end:      start + duration
+
+	start: <=end
+}
+
+examples: [string]: #TimeSpan
+
+examples: eg1: {
+    start: 10.0
+    duration: 2.1
+    @test(eq, {start: 10.0, duration: 2.1, end: 12.1})
+}
+
+examples: eg2: {
+    start: 10.0
+    @test(eq, {
+	start: _|_    @test(err, code=incomplete, pos=[-15:12, -17:12, -13:12])
+	duration: _|_ @test(err, code=incomplete, pos=[-14:12, -17:12, -13:12])
+	end: _|_      @test(err, code=incomplete, pos=[-14:12, -17:12, -13:12])
+})
+}
+
+examples: eg3: {
+    end: 10.0
+    @test(eq, {
+	end: _|_      @test(err, code=incomplete, pos=[-22:12, -28:12, -24:12, -20:9])
+	start: _|_    @test(err, code=incomplete, pos=[-23:12, -28:12, -24:12, -20:9])
+	duration: _|_ @test(err, code=incomplete, pos=[-23:12, -28:12, -24:12, -20:9])
+})
+}
+-- expect/error --
+examples.eg2.start: non-concrete value end for bound <=:
+    ./in.cue:10:11
+examples.eg2.start: non-concrete value float in operand to -:
+    ./in.cue:6:12
+    ./in.cue:4:12
+    ./in.cue:8:12
+examples.eg2.duration: non-concrete value float in operand to -:
+    ./in.cue:7:12
+    ./in.cue:4:12
+    ./in.cue:8:12
+examples.eg3.duration: non-concrete value <=10.0 & float in operand to -:
+    ./in.cue:7:12
+    ./in.cue:2:12
+    ./in.cue:6:12
+    ./in.cue:10:9
+examples.eg3.end: non-concrete value <=10.0 & float in operand to +:
+    ./in.cue:8:12
+    ./in.cue:2:12
+    ./in.cue:6:12
+    ./in.cue:10:9

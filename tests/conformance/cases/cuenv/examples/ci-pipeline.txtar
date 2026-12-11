@@ -1,0 +1,297 @@
+# source: cuenv/examples/ci-pipeline
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	c "github.com/cuenv/cuenv/contrib/contributors"
+	xCodecov "github.com/cuenv/cuenv/contrib/codecov"
+)
+
+schema.#Project
+
+let _t = tasks
+
+name: "ci-pipeline"
+
+ci: {
+	providers: ["github"]
+	contributors: [
+		c.#Cuenv,
+		// These conditional contributors stay inactive without matching configuration.
+		c.#Cachix, c.#OnePassword, c.#GhModels, c.#Hestia, xCodecov.#Codecov,
+	]
+	pipelines: {
+		default: {
+			tasks: [_t.test]
+		}
+	}
+}
+
+tasks: {
+	test: schema.#Task & {
+		command: "echo"
+		args: ["Running test task"]
+		inputs: ["env.cue"]
+	}
+}
+-- expect/export.json --
+{
+    "name": "ci-pipeline",
+    "ci": {
+        "providers": [
+            "github"
+        ],
+        "pipelines": {
+            "default": {
+                "tasks": [
+                    {
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "ci-pipeline",
+                            "name": "test"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-pipeline",
+                            "cuenvTask": "test",
+                            "cuenvOutput": "stdout"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-pipeline",
+                            "cuenvTask": "test",
+                            "cuenvOutput": "stderr"
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-pipeline",
+                            "cuenvTask": "test",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "ci-pipeline",
+                            "cuenvTask": "test"
+                        },
+                        "command": "echo",
+                        "args": [
+                            "Running test task"
+                        ],
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        },
+                        "inputs": [
+                            "env.cue"
+                        ]
+                    }
+                ]
+            }
+        },
+        "contributors": [
+            {
+                "id": "cuenv",
+                "when": {
+                    "always": true
+                },
+                "tasks": [
+                    {
+                        "id": "cuenv.setup",
+                        "script": "platform=\"$(uname -s)-$(uname -m)\"\ncase \"$platform\" in\n  Linux-x86_64|Linux-amd64) cuenv_asset=\"cuenv-linux-x64\" ;;\n  Linux-aarch64|Linux-arm64) cuenv_asset=\"cuenv-linux-arm64\" ;;\n  Darwin-arm64) cuenv_asset=\"cuenv-darwin-arm64\" ;;\n  *) echo \"Unsupported platform: $platform\" >&2; exit 1 ;;\nesac\ncuenv_version=\"${CUENV_VERSION}\"\nif [ -z \"$cuenv_version\" ]; then\n  cuenv_version=\"latest\"\nfi\nif [ \"$cuenv_version\" = \"latest\" ]; then\n  cuenv_url=\"https://github.com/cuenv/cuenv/releases/latest/download/${cuenv_asset}\"\nelse\n  cuenv_url=\"https://github.com/cuenv/cuenv/releases/download/${cuenv_version}/${cuenv_asset}\"\nfi\ncurl -fsSL -o /usr/local/bin/cuenv \"$cuenv_url\" && chmod +x /usr/local/bin/cuenv && /usr/local/bin/cuenv sync ci",
+                        "env": {
+                            "GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+                        },
+                        "label": "Setup cuenv",
+                        "priority": 10
+                    }
+                ]
+            },
+            {
+                "id": "cachix",
+                "when": {
+                    "providerConfig": [
+                        "github.cachix"
+                    ]
+                },
+                "tasks": [
+                    {
+                        "id": "cachix.setup",
+                        "dependsOn": [
+                            "nix.install"
+                        ],
+                        "label": "Setup Cachix",
+                        "priority": 9,
+                        "provider": {
+                            "github": {
+                                "uses": "cachix/cachix-action@v17",
+                                "with": {
+                                    "name": "${CACHIX_CACHE_NAME}",
+                                    "authToken": "${CACHIX_AUTH_TOKEN}"
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "1password",
+                "when": {
+                    "secretsProvider": [
+                        "onepassword"
+                    ]
+                },
+                "tasks": [
+                    {
+                        "id": "1password.setup",
+                        "command": "cuenv",
+                        "args": [
+                            "secrets",
+                            "setup",
+                            "onepassword"
+                        ],
+                        "shell": false,
+                        "env": {
+                            "OP_SERVICE_ACCOUNT_TOKEN": "${OP_SERVICE_ACCOUNT_TOKEN}"
+                        },
+                        "dependsOn": [
+                            "cuenv.setup"
+                        ],
+                        "label": "Setup 1Password",
+                        "priority": 20
+                    }
+                ]
+            },
+            {
+                "id": "gh-models",
+                "when": {
+                    "taskCommand": [
+                        "gh",
+                        "models"
+                    ]
+                },
+                "tasks": [
+                    {
+                        "id": "gh-models.setup",
+                        "command": "gh extension install github/gh-models",
+                        "shell": false,
+                        "label": "Setup GitHub Models CLI",
+                        "priority": 25
+                    }
+                ]
+            },
+            {
+                "id": "hestia",
+                "when": {
+                    "providerConfig": [
+                        "github.hestia"
+                    ]
+                },
+                "tasks": [
+                    {
+                        "id": "hestia.setup",
+                        "dependsOn": [
+                            "nix.install"
+                        ],
+                        "label": "Setup Hestia Nix Cache",
+                        "priority": 4,
+                        "provider": {
+                            "github": {
+                                "uses": "Mic92/hestia@fb239a2f72d4b6e26eec5425f289dea23b27a527",
+                                "with": {
+                                    "version": "v2.0.0",
+                                    "upstream-cache-filter": "true",
+                                    "drain-timeout": "900"
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "codecov",
+                "when": {
+                    "taskLabels": [
+                        "test",
+                        "coverage"
+                    ]
+                },
+                "tasks": [
+                    {
+                        "id": "codecov-upload",
+                        "command": "codecov",
+                        "args": [
+                            "upload-process",
+                            "--auto-detect"
+                        ],
+                        "shell": false,
+                        "env": {
+                            "CODECOV_TOKEN": "${CODECOV_TOKEN}"
+                        },
+                        "label": "Upload coverage to Codecov",
+                        "priority": 50,
+                        "condition": "on_success",
+                        "provider": {
+                            "github": {
+                                "uses": "codecov/codecov-action@v7",
+                                "with": {
+                                    "token": "${CODECOV_TOKEN}",
+                                    "fail_ci_if_error": "false",
+                                    "verbose": "true"
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    },
+    "tasks": {
+        "test": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "ci-pipeline",
+                "name": "test"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-pipeline",
+                "cuenvTask": "test",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-pipeline",
+                "cuenvTask": "test",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-pipeline",
+                "cuenvTask": "test",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "ci-pipeline",
+                "cuenvTask": "test"
+            },
+            "command": "echo",
+            "args": [
+                "Running test task"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            },
+            "inputs": [
+                "env.cue"
+            ]
+        }
+    }
+}

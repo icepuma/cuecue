@@ -1,0 +1,46 @@
+# source: cue-src/testdata/fulleval/003_field_templates.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {
+	{[_]~(name,_): int}
+	k: 1
+	@test(eq, {k: 1})
+}
+b: {
+	{[_]~(X,_): {x: 0, y: *1 | int}}
+	v: {}     @test(eq, {x: 0, y: *1 | int})
+	w: {y: 0} @test(eq, {y: 0, x: 0})
+}
+b: {[_]~(y,_): {}}
+c: {
+	{[_]~(Name,_): {name: Name, y: 1}}
+	foo: {} @test(eq, {name: "foo", y: 1})
+	bar: _  @test(eq, {name: "bar", y: 1})
+}
+-- expect/export.json --
+{
+    "a": {
+        "k": 1
+    },
+    "b": {
+        "v": {
+            "x": 0,
+            "y": 1
+        },
+        "w": {
+            "x": 0,
+            "y": 0
+        }
+    },
+    "c": {
+        "foo": {
+            "name": "foo",
+            "y": 1
+        },
+        "bar": {
+            "name": "bar",
+            "y": 1
+        }
+    }
+}

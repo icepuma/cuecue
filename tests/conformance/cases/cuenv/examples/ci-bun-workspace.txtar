@@ -1,0 +1,266 @@
+# source: cuenv/examples/ci-bun-workspace
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+package examples
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	xBun "github.com/cuenv/cuenv/contrib/bun"
+	c "github.com/cuenv/cuenv/contrib/contributors"
+)
+
+schema.#Project
+
+let _t = tasks
+
+name: "ci-bun-workspace"
+
+runtime: schema.#ToolsRuntime & {
+	platforms: ["linux-x86_64", "darwin-arm64"]
+	tools: {
+		bun: xBun.#Bun & {version: "1.1.0"}
+	}
+}
+
+ci: {
+	contributors: [c.#Cuenv, c.#BunWorkspace]
+	pipelines: {
+		default: {
+			tasks: [_t.version]
+			when: branch: "main"
+		}
+	}
+}
+
+env: {}
+
+tasks: {
+	version: schema.#Task & {
+		command: "bun"
+		args: ["--version"]
+	}
+}
+-- expect/export.json --
+{
+    "name": "ci-bun-workspace",
+    "ci": {
+        "pipelines": {
+            "default": {
+                "when": {
+                    "branch": "main"
+                },
+                "tasks": [
+                    {
+                        "cuenvRef": {
+                            "kind": "task",
+                            "project": "ci-bun-workspace",
+                            "name": "version"
+                        },
+                        "stdout": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-bun-workspace",
+                            "cuenvTask": "version",
+                            "cuenvOutput": "stdout"
+                        },
+                        "stderr": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-bun-workspace",
+                            "cuenvTask": "version",
+                            "cuenvOutput": "stderr"
+                        },
+                        "exitCode": {
+                            "cuenvOutputRef": true,
+                            "cuenvProject": "ci-bun-workspace",
+                            "cuenvTask": "version",
+                            "cuenvOutput": "exitCode"
+                        },
+                        "outputFiles": {
+                            "cuenvOutputFilesRef": true,
+                            "cuenvProject": "ci-bun-workspace",
+                            "cuenvTask": "version"
+                        },
+                        "command": "bun",
+                        "args": [
+                            "--version"
+                        ],
+                        "dir": {
+                            "from": "definition",
+                            "path": "."
+                        }
+                    }
+                ]
+            }
+        },
+        "contributors": [
+            {
+                "id": "cuenv",
+                "when": {
+                    "always": true
+                },
+                "tasks": [
+                    {
+                        "id": "cuenv.setup",
+                        "script": "platform=\"$(uname -s)-$(uname -m)\"\ncase \"$platform\" in\n  Linux-x86_64|Linux-amd64) cuenv_asset=\"cuenv-linux-x64\" ;;\n  Linux-aarch64|Linux-arm64) cuenv_asset=\"cuenv-linux-arm64\" ;;\n  Darwin-arm64) cuenv_asset=\"cuenv-darwin-arm64\" ;;\n  *) echo \"Unsupported platform: $platform\" >&2; exit 1 ;;\nesac\ncuenv_version=\"${CUENV_VERSION}\"\nif [ -z \"$cuenv_version\" ]; then\n  cuenv_version=\"latest\"\nfi\nif [ \"$cuenv_version\" = \"latest\" ]; then\n  cuenv_url=\"https://github.com/cuenv/cuenv/releases/latest/download/${cuenv_asset}\"\nelse\n  cuenv_url=\"https://github.com/cuenv/cuenv/releases/download/${cuenv_version}/${cuenv_asset}\"\nfi\ncurl -fsSL -o /usr/local/bin/cuenv \"$cuenv_url\" && chmod +x /usr/local/bin/cuenv && /usr/local/bin/cuenv sync ci",
+                        "env": {
+                            "GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+                        },
+                        "label": "Setup cuenv",
+                        "priority": 10
+                    }
+                ]
+            },
+            {
+                "id": "bun.workspace",
+                "when": {
+                    "workspaceMember": [
+                        "bun"
+                    ]
+                },
+                "tasks": [
+                    {
+                        "id": "bun.workspace.install",
+                        "command": "bun",
+                        "args": [
+                            "install",
+                            "--frozen-lockfile"
+                        ],
+                        "inputs": [
+                            "package.json",
+                            "bun.lock"
+                        ],
+                        "outputs": [
+                            "node_modules"
+                        ],
+                        "hermetic": false,
+                        "description": "Install Bun dependencies from bun.lock",
+                        "label": "Install Bun dependencies",
+                        "priority": 20
+                    },
+                    {
+                        "id": "bun.workspace.setup",
+                        "script": "true",
+                        "hermetic": false,
+                        "dependsOn": [
+                            "bun.workspace.install"
+                        ],
+                        "description": "Bun workspace setup complete"
+                    }
+                ],
+                "autoAssociate": {
+                    "command": [
+                        "bun",
+                        "bunx"
+                    ],
+                    "injectDependency": "cuenv:contributor:bun.workspace.setup"
+                }
+            }
+        ]
+    },
+    "env": {},
+    "runtime": {
+        "type": "tools",
+        "platforms": [
+            "linux-x86_64",
+            "darwin-arm64"
+        ],
+        "tools": {
+            "bun": {
+                "version": "1.1.0",
+                "overrides": [
+                    {
+                        "os": "darwin",
+                        "arch": "arm64",
+                        "source": {
+                            "type": "github",
+                            "repo": "oven-sh/bun",
+                            "tagPrefix": "",
+                            "tag": "bun-v{version}",
+                            "asset": "bun-darwin-aarch64.zip",
+                            "path": "bun-darwin-aarch64/bun"
+                        }
+                    },
+                    {
+                        "os": "darwin",
+                        "arch": "x86_64",
+                        "source": {
+                            "type": "github",
+                            "repo": "oven-sh/bun",
+                            "tagPrefix": "",
+                            "tag": "bun-v{version}",
+                            "asset": "bun-darwin-x64.zip",
+                            "path": "bun-darwin-x64/bun"
+                        }
+                    },
+                    {
+                        "os": "linux",
+                        "arch": "x86_64",
+                        "source": {
+                            "type": "github",
+                            "repo": "oven-sh/bun",
+                            "tagPrefix": "",
+                            "tag": "bun-v{version}",
+                            "asset": "bun-linux-x64.zip",
+                            "path": "bun-linux-x64/bun"
+                        }
+                    },
+                    {
+                        "os": "linux",
+                        "arch": "arm64",
+                        "source": {
+                            "type": "github",
+                            "repo": "oven-sh/bun",
+                            "tagPrefix": "",
+                            "tag": "bun-v{version}",
+                            "asset": "bun-linux-aarch64.zip",
+                            "path": "bun-linux-aarch64/bun"
+                        }
+                    }
+                ]
+            }
+        }
+    },
+    "tasks": {
+        "version": {
+            "cuenvRef": {
+                "kind": "task",
+                "project": "ci-bun-workspace",
+                "name": "version"
+            },
+            "stdout": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-bun-workspace",
+                "cuenvTask": "version",
+                "cuenvOutput": "stdout"
+            },
+            "stderr": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-bun-workspace",
+                "cuenvTask": "version",
+                "cuenvOutput": "stderr"
+            },
+            "exitCode": {
+                "cuenvOutputRef": true,
+                "cuenvProject": "ci-bun-workspace",
+                "cuenvTask": "version",
+                "cuenvOutput": "exitCode"
+            },
+            "outputFiles": {
+                "cuenvOutputFilesRef": true,
+                "cuenvProject": "ci-bun-workspace",
+                "cuenvTask": "version"
+            },
+            "command": "bun",
+            "args": [
+                "--version"
+            ],
+            "dir": {
+                "from": "definition",
+                "path": "."
+            }
+        }
+    }
+}

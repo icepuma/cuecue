@@ -1,0 +1,20 @@
+# source: cuenv/tests/schema-compat/testdata/reject/infrastructure-locator-typo
+cmd: export
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/env.cue --
+// want: typo: field not allowed
+package compat
+
+import "github.com/cuenv/cuenv/schema"
+
+locator: schema.#InfrastructureLocator & {
+	directory: "infra"
+	"package": "infrastructure"
+	typo: true
+}
+-- expect/error --
+locator.typo: field not allowed:
+    ./env.cue:9:2
