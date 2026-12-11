@@ -176,7 +176,14 @@ impl Engine {
                         close.group,
                     );
                 }
-                Decl::Dynamic { .. } => self.add_dynamic(ctx, sid, idx, env2, close),
+                // Go's `scheduleStruct`: a dynamic field is a task (`handleDynamic`).
+                Decl::Dynamic { .. } => ctx.queue.push_back(crate::engine::sched::Task::Dynamic {
+                    sid,
+                    idx,
+                    env: env2,
+                    close,
+                    chain: self.copying.clone(),
+                }),
                 Decl::Pattern { filter, value } => {
                     let ex = self.store.vm(v).extra();
                     ex.patterns.push(Pattern {
@@ -321,7 +328,15 @@ impl Engine {
         else {
             return;
         };
-        let raw = self.eval_expr(key, env);
+        self.nil_lookup = None;
+        let raw = self.parked(ctx, |s| s.eval_expr(key, env));
+        // Go's `processDynamic`: a key that is no value yet, without an error (a lookup in
+        // `attemptOnly` mode of a field its vertex may still declare), drops the field.
+        if let (Value::Bottom(b), Some(n)) = (&raw, self.nil_lookup.take())
+            && std::sync::Arc::ptr_eq(b, &n)
+        {
+            return;
+        }
         let kv = self.concrete(&raw);
         // Go's dynamic field task (tasks.go): errors at the key.
         let kpos = self.prog.pos(key);

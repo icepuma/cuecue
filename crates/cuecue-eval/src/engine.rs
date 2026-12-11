@@ -135,6 +135,14 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The state of vertices one of whose tasks is evaluating, innermost last (see
+    /// `sched.rs`): Go's `nodeContext` is shared, so a lookup can run the tasks not started.
+    pub(crate) parked: Vec<crate::engine::unify::NodeCtx>,
+    /// Tasks run in Go's `attemptOnly` mode: by a lookup, ahead of their turn.
+    pub(crate) attempt_only: bool,
+    /// The last lookup that found nothing yet without an error (Go's `nil` arc in
+    /// `attemptOnly` mode, see `lookup_arc`).
+    pub(crate) nil_lookup: Option<Arc<crate::error::Bottom>>,
     /// The predeclared range whose parts are being added (see [`Program::ranges`]).
     pub(crate) cur_range: Option<crate::ir::ExprId>,
     /// Validators running on a composite value, by function and position (see
@@ -181,6 +189,9 @@ impl Engine {
             comp_cycle: None,
             probe: None,
             copying: Vec::new(),
+            parked: Vec::new(),
+            attempt_only: false,
+            nil_lookup: None,
             cur_range: None,
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),
