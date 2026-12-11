@@ -102,3 +102,19 @@ of it. Design rules:
 - **Stability:** a small public surface. Public enums and structs are `#[non_exhaustive]`, internals are
   `pub(crate)`, a pinned MSRV, a documented semver policy, and `docs.rs` examples for every entry point.
 - **Targets:** builds for `wasm32-unknown-unknown` (no threads or fs needed in core).
+
+## Code organisation
+
+- **Crate graph is a DAG:** `syntax` and `kernels` are leaves → `eval` → `load` → `cuecue` → `cli`.
+  Lower crates never know about higher ones. A new crate needs a reason: a separate dependency set,
+  a separate public API, or separate verification.
+- **Modules by concept, not by kind:** `eval/unify.rs`, `eval/disjunction.rs`, `eval/closedness.rs`, not
+  `types.rs`/`utils.rs`/`helpers.rs`. Keep files small: one concept each, and split before ~800 lines.
+- **2018+ module layout:** `foo.rs` + `foo/bar.rs`, no `mod.rs`.
+- **Private by default:** `pub(crate)` for cross-module internals, and `pub` only for the crate's
+  deliberate API, re-exported from `lib.rs`. `lib.rs` is a table of contents (module declarations,
+  re-exports, crate docs), not logic.
+- **Tests:** unit tests in `#[cfg(test)] mod tests` beside the code, cross-module behaviour in
+  `crates/<crate>/tests/`, and the differential corpus in `cuecue-conformance`.
+- **Dependencies** are declared once in `[workspace.dependencies]`, and crates use `{ workspace = true }`.
+  Optional integrations (serde, yaml, rayon) sit behind features.
