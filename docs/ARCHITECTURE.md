@@ -37,6 +37,7 @@ anneal result is a bug. Within that constraint, every design choice is judged on
 | `cuecue-registry` | OCI module registry client implementing `ModuleResolver` (network I/O lives only here). |
 | `cuecue` | public embedding API: load, lookup, decode, export JSON/YAML, errors with positions. |
 | `cuecue-cli` | `cuecue eval/export/vet` binary, used for differential testing against `cue`. |
+| `cuecue-bench` | benchmarks over `tests/bench` (divan wall clock and allocations, gungraun instruction counts). Not published. |
 
 ## Correctness strategy
 
@@ -136,7 +137,9 @@ of it. Design rules:
   - macOS only runs on `main`.
 - **Slow jobs are path-filtered or scheduled:**
   - `anneal.yml` runs only when `crates/cuecue-kernels/**` changes.
-  - Planned: a nightly fuzz smoke job and a weekly re-check of oracle expectations against `cue` v0.18.
-- **Planned perf gate:** instruction counts via `gungraun` (formerly iai-callgrind) on Linux, not wall time,
-  because wall time is too noisy on shared runners. It will fail when a benchmark regresses by more than 5% against `main`.
-  Wall-clock comparisons with `cue` run nightly and are reported, not gated.
+  - `nightly.yml`: each cargo-fuzz target (`fuzz/`, its own nightly-only workspace) for 10 minutes, then
+    `fuzz/diff_oracle.sh` over the eval corpus; wall clock of `cue` against cuecue on `tests/bench` as a job
+    summary; on Sundays, a re-check of oracle expectations against `cue` v0.18.
+- **Perf gate (`perf.yml`):** instruction counts via `gungraun` (formerly iai-callgrind) on Linux, not wall time,
+  because wall time is too noisy on shared runners. It fails when a benchmark of `crates/cuecue-bench` regresses
+  by more than 5% against the PR's base. Wall-clock comparisons with `cue` run nightly and are reported, not gated.

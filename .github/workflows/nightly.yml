@@ -1,0 +1,153 @@
+name: nightly
+
+# Slow checks that never block a PR:
+# - fuzz: each cargo-fuzz target for FUZZ_MINUTES, corpus kept in the cache;
+#   then fuzz/diff_oracle.sh over the eval corpus against `cue`.
+# - wallclock: `cue` against cuecue on the bench corpus, as a job summary.
+# - oracle: weekly, regenerate conformance expectations with the pinned `cue`
+#   and fail if any changed.
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily: fuzz, wallclock
+    - cron: "17 4 * * 0" # Sundays: also the oracle re-check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CUE_VERSION: v0.18.0
+  FUZZ_MINUTES: 10
+
+jobs:
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Add eval, export_roundtrip and format_idempotent once their features are wired
+        # (fuzz/Cargo.toml); until then they are no-ops.
+        target: [parse]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+          shared-key: fuzz
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - run: python3 fuzz/seed.py ${{ matrix.target }}
+      - name: cargo fuzz run ${{ matrix.target }}
+        working-directory: fuzz
+        run: >
+          cargo +nightly fuzz run ${{ matrix.target }} --
+          -max_total_time=$((FUZZ_MINUTES * 60)) -timeout=10 -rss_limit_mb=2048 -jobs=1 -print_final_stats=1
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+
+  # Differential check of the eval fuzzer's corpus against `cue` (no-op until
+  # the cuecue CLI exists).
+  diff-oracle:
+    needs: fuzz
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: nightly-release
+          save-if: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: fuzz/corpus/eval
+          key: fuzz-corpus-eval-${{ github.run_id }}
+          restore-keys: fuzz-corpus-eval-
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
+      - run: if [ -d crates/cuecue-cli ]; then cargo build --release --locked -p cuecue-cli; fi
+      - run: python3 fuzz/seed.py eval && fuzz/diff_oracle.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diff-oracle
+          path: fuzz/artifacts/diff_oracle
+
+  wallclock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: nightly-release
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: hyperfine
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends time
+      - name: Time cue on the bench corpus
+        env:
+          BENCH_OUT: ${{ runner.temp }}/oracle-timings.json
+          BENCH_MAX_RSS_MIB: "4096"
+        run: scripts/bench-oracle.sh
+      - name: Compare with cuecue
+        run: |
+          {
+            echo "## Wall clock: cue ${CUE_VERSION} vs cuecue"
+            echo
+            echo "Runner: $(nproc) CPUs, $(awk '/MemTotal/ { print int($2 / 1048576) }' /proc/meminfo) GiB."
+            echo
+            cargo run --release --locked -p cuecue-bench -- "${{ runner.temp }}/oracle-timings.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oracle-timings
+          path: ${{ runner.temp }}/oracle-timings.json
+
+  oracle:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 4 * * 0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
+      - run: scripts/oracle.sh
+      - name: Expectations unchanged
+        run: |
+          if ! git diff --quiet -- tests/conformance/cases; then
+            {
+              echo "## Oracle expectations changed"
+              echo
+              echo '```'
+              git diff --stat -- tests/conformance/cases
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            git diff -- tests/conformance/cases | head -200
+            exit 1
+          fi
