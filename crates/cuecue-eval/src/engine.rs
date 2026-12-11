@@ -16,6 +16,7 @@
 
 mod admission;
 mod arith;
+mod builtinsig;
 mod call;
 mod closedness;
 mod comprehension;
@@ -148,6 +149,8 @@ pub struct Engine {
     exhausted: bool,
     /// The id of the last call started.
     pub(crate) next_call: u32,
+    /// Whether a vertex was made part of a call ([`crate::store::CallPart`]).
+    pub(crate) call_parts: bool,
     /// The calls each environment created for a call belongs to, innermost last (see
     /// `func.rs`). It grows for the whole evaluation, a few entries per call.
     pub(crate) env_chains: FxMap<EnvId, std::sync::Arc<[func::CallFrame]>>,
@@ -195,6 +198,7 @@ impl Engine {
             depth: 0,
             exhausted: false,
             next_call: 0,
+            call_parts: false,
             env_chains: FxMap::default(),
             default_checks: FxMap::default(),
             defaults_checked: crate::hash::FxSet::default(),
@@ -257,6 +261,9 @@ impl Engine {
                 });
             }
             self.pkgs[idx].root = Some(root);
+            if entry.builtin.is_some() {
+                self.seal_builtin_pkg(root);
+            }
         }
         root
     }
@@ -456,7 +463,7 @@ impl Engine {
     /// For `v` at or under a part of a function call: the path of an error there relative
     /// to the call site (see [`crate::store::CallPart`]).
     pub(crate) fn call_rel_path(&self, v: VertexId) -> Option<Vec<Label>> {
-        if self.next_call == 0 {
+        if !self.call_parts {
             return None;
         }
         let mut out = Vec::new();

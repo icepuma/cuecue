@@ -292,6 +292,7 @@ impl Engine {
             ax.status = crate::store::Status::Final;
             ax.extra().call_part = Some(CallPart::Args);
         }
+        self.call_parts = true;
         // What the call evaluates carries the call on its chain (Go's anchored `CloseInfo`):
         // the body's environment, and copies of the closure environments its constraints,
         // defaults and result types are evaluated in, are registered with it. A conjunct
@@ -380,6 +381,7 @@ impl Engine {
             rx.conjuncts = result_conj;
             rx.extra().call_part = Some(CallPart::Result);
         }
+        self.call_parts = true;
         self.finalize(result);
         let failed = self.fn_call_error(result, &arcs, &param_arc);
         let _ = src;

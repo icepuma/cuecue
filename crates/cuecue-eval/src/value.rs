@@ -26,8 +26,10 @@ pub(crate) enum Value {
     Bound(BoundOp, Arc<Value>),
     /// A builtin used as a validator, with its extra arguments: `strings.MinRunes(3)`.
     Validator(Arc<Validator>),
-    /// A builtin function value.
-    Func(FuncId),
+    /// A builtin function value, with the function types it was unified with (Go's
+    /// `Builtin.Types`): those of its signature in the package text, and any it was tightened
+    /// by.
+    Func(FuncId, Option<Arc<Vec<FuncType>>>),
     /// A function value or type (experiment `functions`).
     Fn(Arc<FuncValue>),
     Vertex(VertexId),
@@ -111,7 +113,7 @@ impl Value {
             Value::Basic(k) => *k,
             Value::Bound(op, v) => bound_kind(*op, v),
             Value::Validator(_) => Kind::TOP,
-            Value::Func(_) | Value::Fn(_) => Kind::FUNC,
+            Value::Func(..) | Value::Fn(_) => Kind::FUNC,
             Value::Vertex(_) => Kind::TOP,
             Value::Bottom(_) => Kind::BOTTOM,
         }
@@ -126,7 +128,7 @@ impl Value {
                 | Value::Num(..)
                 | Value::Str(_)
                 | Value::Bytes(_)
-                | Value::Func(_)
+                | Value::Func(..)
                 | Value::Fn(_)
         )
     }
@@ -159,7 +161,9 @@ pub(crate) fn scalar_eq(a: &Value, b: &Value) -> bool {
         (Value::Num(x), Value::Num(y)) => x.compare(y).is_eq(),
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Bytes(x), Value::Bytes(y)) => x == y,
-        (Value::Func(x), Value::Func(y)) => x == y,
+        (Value::Func(x, tx), Value::Func(y, ty)) => {
+            x == y && equal_builtin_types(tx.as_deref(), ty.as_deref())
+        }
         (Value::Fn(x), Value::Fn(y)) => {
             x.head == y.head
                 && x.types.len() == y.types.len()
@@ -174,4 +178,13 @@ pub(crate) fn scalar_eq(a: &Value, b: &Value) -> bool {
 /// expression and environment; a missing entry is an unbound parameter.
 pub(crate) fn equal_args(a: &[Option<(ExprId, EnvId)>], b: &[Option<(ExprId, EnvId)>]) -> bool {
     (0..a.len().max(b.len())).all(|i| a.get(i).copied().flatten() == b.get(i).copied().flatten())
+}
+
+/// Go's `equalFuncTypes` of the types of two builtins (`Builtin.Types`): the same set.
+pub(crate) fn equal_builtin_types(a: Option<&Vec<FuncType>>, b: Option<&Vec<FuncType>>) -> bool {
+    let (a, b) = (
+        a.map_or(&[][..], Vec::as_slice),
+        b.map_or(&[][..], Vec::as_slice),
+    );
+    a.len() == b.len() && a.iter().all(|t| b.contains(t))
 }

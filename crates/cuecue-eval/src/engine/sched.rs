@@ -41,6 +41,8 @@ impl Engine {
             | Ir::Slice { .. }
             | Ir::Unary { .. }
             | Ir::Bound { .. }
+            // A `*Function` is an `Evaluator`, not a `Value`.
+            | Ir::Func(_)
             | Ir::Binary { .. } => true,
             _ => false,
         }

@@ -70,6 +70,51 @@ pub fn packages() -> Vec<Package> {
         tool::os(),
         uuid::package(),
     ]
+    .into_iter()
+    .map(|p| match cue_text(p.path()) {
+        Some(src) => p.cue_source(src),
+        None => p,
+    })
+    .collect()
+}
+
+/// The CUE source Go declares package `path` with (its `pkg.go`'s `CUE`), verbatim: function
+/// signatures and the package's other declarations.
+fn cue_text(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "crypto/ed25519" => include_str!("cue/crypto/ed25519.cue"),
+        "crypto/hmac" => include_str!("cue/crypto/hmac.cue"),
+        "crypto/md5" => include_str!("cue/crypto/md5.cue"),
+        "crypto/sha1" => include_str!("cue/crypto/sha1.cue"),
+        "crypto/sha256" => include_str!("cue/crypto/sha256.cue"),
+        "crypto/sha512" => include_str!("cue/crypto/sha512.cue"),
+        "encoding/base64" => include_str!("cue/encoding/base64.cue"),
+        "encoding/csv" => include_str!("cue/encoding/csv.cue"),
+        "encoding/hex" => include_str!("cue/encoding/hex.cue"),
+        "encoding/json" => include_str!("cue/encoding/json.cue"),
+        "encoding/toml" => include_str!("cue/encoding/toml.cue"),
+        "encoding/yaml" => include_str!("cue/encoding/yaml.cue"),
+        "html" => include_str!("cue/html.cue"),
+        "list" => include_str!("cue/list.cue"),
+        "math" => include_str!("cue/math.cue"),
+        "math/bits" => include_str!("cue/math/bits.cue"),
+        "net" => include_str!("cue/net.cue"),
+        "path" => include_str!("cue/path.cue"),
+        "regexp" => include_str!("cue/regexp.cue"),
+        "strconv" => include_str!("cue/strconv.cue"),
+        "strings" => include_str!("cue/strings.cue"),
+        "struct" => include_str!("cue/struct.cue"),
+        "text/tabwriter" => include_str!("cue/text/tabwriter.cue"),
+        "text/template" => include_str!("cue/text/template.cue"),
+        "time" => include_str!("cue/time.cue"),
+        "tool/cli" => include_str!("cue/tool/cli.cue"),
+        "tool/exec" => include_str!("cue/tool/exec.cue"),
+        "tool/file" => include_str!("cue/tool/file.cue"),
+        "tool/http" => include_str!("cue/tool/http.cue"),
+        "tool/os" => include_str!("cue/tool/os.cue"),
+        "uuid" => include_str!("cue/uuid.cue"),
+        _ => return None,
+    })
 }
 
 /// Registers every builtin package.

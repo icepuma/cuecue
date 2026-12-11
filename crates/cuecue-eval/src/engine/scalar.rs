@@ -38,7 +38,11 @@ impl Engine {
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
-                        let ps = self.store.v(v).pos.clone();
+                        // The scalar's positions: a type noted before it adds none (Go's
+                        // `BasicType` has no place in the conflict).
+                        let vx = self.store.v(v);
+                        let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
+                        let ps = vx.pos.get(from..).unwrap_or_default().to_vec();
                         let b = self.constraint_error(v, b, &val, pos, &ps);
                         self.add_err(v, b.arc());
                     }
@@ -46,7 +50,7 @@ impl Engine {
                 }
                 self.add_constraint(v, val, pos);
             }
-            Value::Fn(f) => self.meet_fn(v, &f, pos, def),
+            Value::Fn(_) | Value::Func(..) => self.meet_func(v, val, pos, def),
             concrete => {
                 let k = concrete.scalar_kind();
                 if !self.meet_kind(v, k, &concrete, pos, def) {
@@ -93,30 +97,41 @@ impl Engine {
         }
     }
 
-    /// Go's `nodeContext.addValueConjunct` for a function value: merged with a function or
-    /// builtin already there (`mergeFuncValues`, `mergeBuiltinFunc`), else conflicting.
-    fn meet_fn(&mut self, v: VertexId, f: &Arc<crate::value::FuncValue>, pos: Pos, def: u32) {
-        let val = Value::Fn(f.clone());
+    /// Go's `nodeContext.addValueConjunct` for a function value or builtin: merged with a
+    /// function or builtin already there (`mergeFuncValues`, `mergeBuiltinFunc`,
+    /// `mergeBuiltins`), else conflicting.
+    fn meet_func(&mut self, v: VertexId, val: Value, pos: Pos, def: u32) {
         if !self.meet_kind(v, Kind::FUNC, &val, pos, def) {
             return;
         }
-        self.schedule_default_check(f.head, v);
+        if let Value::Fn(f) = &val {
+            self.schedule_default_check(f.head, v);
+        }
         let Some(s) = self.store.v(v).scalar.clone() else {
             let vx = self.store.vm(v);
             vx.scalar = Some(val);
             vx.scalar_pos = pos;
+            vx.scalar_def = def;
             if !pos.is_none() {
                 vx.pos.push(pos);
             }
             return;
         };
-        let merged = match &s {
-            Value::Fn(y) => self.merge_func_values(y, f),
+        let merged = match (&s, &val) {
+            (Value::Fn(y), Value::Fn(x)) => self
+                .merge_func_values(y, x)
+                .map(|z| z.map(|z| Value::Fn(Arc::new(z)))),
+            (Value::Func(b, tb), Value::Fn(x)) | (Value::Fn(x), Value::Func(b, tb)) => self
+                .merge_builtin_func(*b, tb, x)
+                .map(|z| z.map(|z| Value::Func(*b, z))),
+            (Value::Func(b, tb), Value::Func(a, ta)) => self
+                .merge_builtins((*a, ta), (*b, tb))
+                .map(|z| z.map(|z| Value::Func(*a, z))),
             _ => Ok(None),
         };
         match merged {
             Ok(Some(z)) => {
-                self.store.vm(v).scalar = Some(Value::Fn(Arc::new(z)));
+                self.store.vm(v).scalar = Some(z);
                 self.note_pos(v, pos);
             }
             Ok(None) => {
@@ -125,14 +140,45 @@ impl Engine {
                     self.fmt_value(&val),
                     self.fmt_value(&s)
                 );
+                // Go's reportConflict(x, n.scalar): the positions of the two values.
                 let mut ps = self.store.v(v).pos.clone();
                 ps.push(pos);
+                self.def_positions(self.store.v(v).scalar_def, &mut ps);
+                self.def_positions(def, &mut ps);
                 self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             }
-            Err(b) => {
+            // Invariant: the merge helpers return path-less errors, except `wrap_err`'s,
+            // whose path is set (empty); a path here marks a wrapped error.
+            Err(b) if b.path.is_some() => {
+                // An error wrapping another (Go's `errors.Wrapf`, such as conflicting
+                // defaults) keeps its positions; only where the value was added is noted.
+                let mut ps = Vec::new();
+                self.def_positions(def, &mut ps);
+                self.add_err(v, (*b).clone().at_all(&ps).arc());
+            }
+            Err(b) if matches!((&s, &val), (Value::Fn(_), Value::Fn(_))) => {
                 let mut ps = self.store.v(v).pos.clone();
                 ps.push(pos);
                 self.add_err(v, (*b).clone().at_all(&ps).arc());
+            }
+            Err(b) => {
+                // Go's `NewErrf` with a builtin: at the conjunct being added (`c.src`), then
+                // `AddPosition` of the value there and of the one added; a builtin has none.
+                let mut src = vec![pos];
+                if pos.is_none() {
+                    src.clear();
+                    self.def_positions(def, &mut src);
+                }
+                let mut b = (*b).clone();
+                if let Some(&p) = src.first() {
+                    b = b.at(p).primary();
+                }
+                for x in [&s, &val] {
+                    if let Value::Fn(f) = x {
+                        b = b.at(self.prog.pos(f.head.lit));
+                    }
+                }
+                self.add_err(v, b.arc());
             }
         }
     }
