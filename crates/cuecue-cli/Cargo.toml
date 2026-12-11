@@ -21,6 +21,7 @@ cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-format = { path = "../cuecue-format" }
 cuecue-load = { path = "../cuecue-load" }
 cuecue-registry = { path = "../cuecue-registry" }
+cuecue-schema = { path = "../cuecue-schema" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 regex = { workspace = true }
 

@@ -177,9 +177,14 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let mut texts = Vec::new();
-    for (_, v) in l.values.clone() {
+    for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
-        texts.push(l.ctx.print(v, &popts));
+        // `-p` names the package; else each instance keeps its own clause and file comments.
+        let head = match &a.package {
+            Some(p) => format!("package {p}\n\n"),
+            None => l.heads[i].clone(),
+        };
+        texts.push(head + &l.ctx.print(v, &popts));
     }
     sink.write(&sink.cue(&texts))
 }

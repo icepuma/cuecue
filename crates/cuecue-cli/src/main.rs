@@ -13,6 +13,7 @@
 
 mod cmd_eval;
 mod cmd_fmt;
+mod cmd_get;
 mod cmd_import;
 mod cmd_mod;
 mod cuetext;
@@ -87,6 +88,11 @@ enum Cmd {
     Fmt(cmd_fmt::FmtArgs),
     /// convert other formats to CUE files
     Import(EvalArgs),
+    /// download packages or modules for non-CUE languages
+    Get {
+        #[command(subcommand)]
+        cmd: cmd_get::GetCmd,
+    },
     /// module maintenance
     Mod {
         #[command(subcommand)]
@@ -210,6 +216,7 @@ fn main() -> ExitCode {
         Some(Cmd::Def(a)) => cmd_eval::def(&a),
         Some(Cmd::Import(a)) => cmd_import::import(&a),
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
+        Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => {

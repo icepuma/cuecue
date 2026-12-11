@@ -1,14 +1,18 @@
 //! `cue import`: data files (JSON, JSON Lines, YAML, TOML) to CUE files.
 
+use std::fmt::Write as _;
 use std::io::Write as _;
 
 use crate::cuetext::{self, Gen};
-use crate::input::{self, Env};
+use crate::input::{self, DataFile, Env, Interp};
 use crate::{EvalArgs, Fail, Result, output};
 
 pub(crate) fn import(a: &EvalArgs) -> Result<()> {
-    if EvalArgs::on(a.recursive) || !a.schema.is_empty() {
-        return Err(Fail::unsupported("import -R/-d"));
+    if !a.schema.is_empty() {
+        // `cue` has the flag, but importing always conflicts with it.
+        return Err(Fail::new(
+            "cannot combine --schema flag with flag \"path\", \"list\", or \"files\"",
+        ));
     }
     let name = match &a.name {
         Some(n) => {
@@ -18,20 +22,32 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     };
     let env = Env::new()?;
     let args = expand_dirs(&a.args, a.package.is_some(), name.as_ref())?;
-    let inp = input::classify(&env, &args)?;
+    let mut inp = input::classify(&env, &args)?;
+    // `cue` imports the files of the instance, which it sorts by name.
+    inp.data.sort_by(|x, y| x.display.cmp(&y.display));
+    let single = inp.data.len() == 1;
     if !inp.cue.is_empty() || inp.stdin_cue.is_some() {
-        return Err(Fail::unsupported(
-            "import of schemas (jsonschema, openapi) and directories",
-        ));
+        return Err(Fail::unsupported("import of CUE files"));
     }
     let list = EvalArgs::on(a.list);
     let mut opts = cuecue::DataOptions::default();
     opts.path.clone_from(&a.path);
     opts.with_context = EvalArgs::on(a.with_context);
     let mut stdout = String::new();
+    let lang = language_version(&env, a.language_version.as_deref());
     for d in &inp.data {
         let data = d.decode()?;
         let docs: Vec<_> = data.documents().collect();
+        let detected = d.interp.is_none().then(|| detect(&data)).flatten();
+        if detected.is_some() && !single {
+            // `cue` drops automatically detected schemas imported with other files.
+            continue;
+        }
+        if let Some(interp) = d.interp.or(detected) {
+            let text = schema(&env, a, &opts, d, &data, interp, &lang)?;
+            out(a, d, &text, &mut stdout)?;
+            continue;
+        }
         let labels = if a.path.is_empty() {
             vec![Vec::new(); docs.len()]
         } else {
@@ -40,6 +56,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         };
         let mut g = Gen {
             src: Some(&d.src),
+            hoist: EvalArgs::on(a.recursive).then(cuetext::Hoist::default),
             ..Gen::default()
         };
         let body = if EvalArgs::on(a.files) {
@@ -74,6 +91,15 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                 g.out.push('\n');
             }
             cuetext::format(&g.out)
+        } else if let ([doc], Some(_)) = (docs.as_slice(), &g.hoist) {
+            g.hoist = Some(cuetext::Hoist::new(*doc));
+            if doc.entries().len() > 0 {
+                g.fields(*doc, 0);
+            } else {
+                g.value(*doc, 0);
+            }
+            g.out.push('\n');
+            cuetext::format(&g.out)
         } else if let [doc] = docs.as_slice() {
             cuetext::document(*doc, Some(&d.src))
         } else {
@@ -82,24 +108,201 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                 d.display
             )));
         };
-        let text = match &a.package {
-            Some(p) => format!("package {p}\n\n{body}"),
-            None => body,
-        };
-        match a.outfile.as_deref() {
-            Some("-") => stdout.push_str(&text),
-            Some(f) => write(f, &text, EvalArgs::on(a.force))?,
-            None if d.display == "-" => stdout.push_str(&text),
-            None => {
-                let stem = d
-                    .long_name
-                    .rsplit_once('.')
-                    .map_or(d.long_name.as_str(), |(s, _)| s);
-                write(&format!("{stem}.cue"), &text, EvalArgs::on(a.force))?;
-            }
+        let mut text = String::new();
+        if let Some(p) = &a.package {
+            let _ = write!(text, "package {p}\n\n");
         }
+        match g.hoist.as_ref().map(|h| &h.imports) {
+            Some(i) if i.len() == 1 => {
+                let _ = write!(
+                    text,
+                    "import \"encoding/{}\"\n\n",
+                    i.iter().next().unwrap_or(&"")
+                );
+            }
+            Some(i) if i.len() > 1 => {
+                text.push_str("import (\n");
+                for e in i {
+                    let _ = writeln!(text, "\t\"encoding/{e}\"");
+                }
+                text.push_str(")\n\n");
+            }
+            _ => {}
+        }
+        text.push_str(&body);
+        out(a, d, &text, &mut stdout)?;
     }
     output::stdout(&stdout)
+}
+
+/// Writes an imported file: to stdout (collected in `stdout`) or next to the input.
+fn out(a: &EvalArgs, d: &DataFile, text: &str, stdout: &mut String) -> Result<()> {
+    match a.outfile.as_deref() {
+        Some("-") => stdout.push_str(text),
+        Some(f) => write(f, text, EvalArgs::on(a.force))?,
+        None if d.display == "-" => stdout.push_str(text),
+        None => {
+            let stem = d
+                .long_name
+                .rsplit_once('.')
+                .map_or(d.long_name.as_str(), |(s, _)| s);
+            write(&format!("{stem}.cue"), text, EvalArgs::on(a.force))?;
+        }
+    }
+    Ok(())
+}
+
+/// The module's language version (else `--language-version`), which schema conversion
+/// targets.
+pub(crate) fn language_version(env: &Env, flag: Option<&str>) -> String {
+    let fs = cuecue::OsFs::new(&env.root);
+    let loader = cuecue::Loader::new(&fs, &env.cwd);
+    loader
+        .module()
+        .and_then(|m| m.language_version.clone())
+        .or_else(|| flag.map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// `cue`'s automatic interpretation of data: JSON Schema by a `json-schema.org` `$schema`,
+/// `OpenAPI` by an `openapi: "3.…"` field.
+fn detect(data: &cuecue_encoding::Data<'_>) -> Option<Interp> {
+    let root = data.root()?;
+    let field = |k: &str| {
+        root.entries()
+            .find(|(n, _)| n.as_str() == Some(k))
+            .and_then(|(_, v)| v.as_str())
+    };
+    if field("$schema").is_some_and(|s| {
+        s.starts_with("http://json-schema.org/") || s.starts_with("https://json-schema.org/")
+    }) {
+        Some(Interp::JsonSchema)
+    } else if field("openapi").is_some_and(|s| s.starts_with("3.")) {
+        Some(Interp::OpenApi)
+    } else {
+        None
+    }
+}
+
+/// Converts a JSON Schema or `OpenAPI` file to CUE, placed under `-l` labels if any.
+fn schema(
+    env: &Env,
+    a: &EvalArgs,
+    opts: &cuecue::DataOptions,
+    d: &DataFile,
+    data: &cuecue_encoding::Data<'_>,
+    interp: Interp,
+    lang: &str,
+) -> Result<String> {
+    use cuecue_schema::{jsonschema, openapi};
+    let format = match d.fmt {
+        input::DataFmt::Yaml => jsonschema::Format::Yaml,
+        _ => jsonschema::Format::Json,
+    };
+    let pkg = if a.path.is_empty() {
+        a.package.clone().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let extracted = match interp {
+        Interp::JsonSchema => {
+            let mut cfg = jsonschema::Config::default();
+            cfg.pkg_name = pkg;
+            lang.clone_into(&mut cfg.target_language_version);
+            jsonschema::extract(data, &d.display, &d.src, format, &cfg)
+        }
+        Interp::OpenApi => {
+            let cfg = openapi::Config {
+                pkg_name: pkg,
+                ..openapi::Config::default()
+            };
+            openapi::extract(data, &d.display, &d.src, format, &cfg)
+        }
+    };
+    let text = extracted.map_err(|e| Fail::new(e.details().trim_end()))?;
+    if a.path.is_empty() {
+        return Ok(text);
+    }
+    // Labels are evaluated in the converted schema, or with --with-context in the source.
+    let labels = if opts.with_context {
+        let arg = format!("{}:", fmt_name(d.fmt));
+        input::data_labels(env, &[arg, d.display.clone()], opts)?
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    } else {
+        let mut ctx = cuecue::Context::new();
+        let root = ctx.compile_str("schema.cue", &text)?;
+        let first = |e: &cuecue::Error| {
+            e.diagnostics
+                .first()
+                .map_or(String::new(), |diag| diag.msg.clone())
+        };
+        let mut ls = Vec::new();
+        for label in &a.path {
+            let fail = |m: &str| Fail::new(format!("error evaluating label {label}: {m}"));
+            let value = ctx
+                .compile_expr(root, label)
+                .map_err(|e| fail(&first(&e)))?;
+            match ctx.export(value) {
+                Ok(cuecue::Exported::String(name)) => ls.push(name),
+                Ok(other) => return Err(fail(&other.to_json())),
+                Err(e) => return Err(fail(&first(&e))),
+            }
+        }
+        ls
+    };
+    Ok(place(&text, &labels, a.package.as_deref()))
+}
+
+/// `labels: { file body }`, with the file's imports and leading comments kept outside.
+// ponytail: line-based split of the generated file; enough for extractor output, which
+// starts with comments, then imports.
+fn place(text: &str, labels: &[String], pkg: Option<&str>) -> String {
+    let mut head = String::new();
+    let mut imports = String::new();
+    let mut body = String::new();
+    let mut in_import = false;
+    let mut leading = true;
+    for line in text.lines() {
+        if in_import {
+            imports.push_str(line);
+            imports.push('\n');
+            in_import = line != ")";
+        } else if line.starts_with("import ") {
+            imports.push_str(line);
+            imports.push('\n');
+            in_import = line.ends_with('(');
+        } else if leading && (line.starts_with("//") || line.is_empty()) {
+            if line.starts_with("//") {
+                head.push_str(line);
+                head.push('\n');
+            }
+        } else {
+            leading = false;
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    let mut out = String::new();
+    if let Some(p) = pkg {
+        out.push_str("package ");
+        out.push_str(p);
+        out.push_str("\n\n");
+    }
+    if !imports.is_empty() {
+        out.push_str(&imports);
+        out.push('\n');
+    }
+    out.push_str(&head);
+    for l in labels {
+        out.push_str(&cuetext::label(l));
+        out.push_str(": ");
+    }
+    out.push_str("{\n");
+    out.push_str(&body);
+    out.push_str("}\n");
+    cuetext::format(&out)
 }
 
 /// `labels: ` before a document.

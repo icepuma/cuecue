@@ -1,5 +1,8 @@
 # Passing CLI scripts. Rewrite with CUECUE_BLESS=1.
 chdir
+cyclecomp
+def_basic
+def_force
 def_issue2251
 def_issue3646
 dotfile
@@ -47,6 +50,9 @@ hidden
 import_context
 import_dir
 import_files
+import_hoiststr
+import_jsonschema_context
+import_jsonschema_langversion
 import_list
 import_match
 import_merge

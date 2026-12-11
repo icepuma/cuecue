@@ -37,7 +37,6 @@ const OUT_OF_SCOPE: &[&str] = &[
     "cmd",
     "trim",
     "fix",
-    "get",
     "login",
     "lsp",
     "exp",
@@ -336,6 +335,9 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             let sub = ws.next().unwrap_or_default();
             if OUT_OF_SCOPE.contains(&sub) {
                 return Outcome::Unsupported(format!("cue {sub}"));
+            }
+            if sub == "get" && ws.next() == Some("go") {
+                return Outcome::Unsupported("cue get go".to_owned());
             }
         }
     }

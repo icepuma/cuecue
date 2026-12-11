@@ -14,6 +14,74 @@ pub(crate) struct Gen<'s> {
     /// The data's source, for `cue import`: list elements on separate source lines stay on
     /// separate lines.
     pub src: Option<&'s str>,
+    /// `cue import -R`: string fields holding JSON or YAML become `json.Marshal(_cue_x)`
+    /// with `let _cue_x = data`.
+    pub hoist: Option<Hoist>,
+}
+
+/// The state of `cue import -R` hoisting (Go's `hoister`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Hoist {
+    /// Names in use: all field labels of the document, then generated lets.
+    names: std::collections::HashSet<String>,
+    /// `json` and/or `yaml`, sorted.
+    pub imports: std::collections::BTreeSet<&'static str>,
+}
+
+impl Hoist {
+    /// Starts with all labels of `n` in use.
+    pub(crate) fn new(n: NodeRef<'_, '_>) -> Hoist {
+        fn walk(h: &mut Hoist, n: NodeRef<'_, '_>) {
+            for (k, v) in n.entries() {
+                h.names.insert(k.as_str().unwrap_or_default().to_owned());
+                walk(h, v);
+            }
+            for it in n.items() {
+                walk(h, it);
+            }
+        }
+        let mut h = Hoist::default();
+        walk(&mut h, n);
+        h
+    }
+
+    /// Go's `uniqueName(base, "_", "cue_")`.
+    fn name(&mut self, base: &str) -> String {
+        let base: String = base
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '_' })
+            .collect();
+        let mut typ = String::from("cue_");
+        loop {
+            let name = format!("_{typ}{base}");
+            if self.names.insert(name.clone()) {
+                return name;
+            }
+            typ.push('x');
+        }
+    }
+
+    /// Go's `tryParse`: JSON, or YAML with a newline, that holds a struct or list.
+    fn parse(s: &str) -> Option<(cuecue_encoding::Data<'_>, &'static str)> {
+        use cuecue_encoding::{FileId, json, yaml};
+        let compound = |d: &cuecue_encoding::Data<'_>| {
+            let mut docs = d.documents();
+            matches!(
+                (docs.next().map(NodeRef::kind), docs.next()),
+                (Some(Kind::Map(_) | Kind::List(_)), None)
+            )
+        };
+        if let Ok(d) = json::decode(s, FileId(0))
+            && d.documents().count() == 1
+        {
+            return compound(&d).then_some((d, "json"));
+        }
+        if !s.contains('\n') {
+            return None;
+        }
+        let d = yaml::decode(s, FileId(0)).ok()?;
+        compound(&d).then_some((d, "yaml"))
+    }
 }
 
 impl Gen<'_> {
@@ -40,15 +108,57 @@ impl Gen<'_> {
                 indent(&mut self.out, depth);
             }
             self.mark(k);
-            self.out.push_str(&label(k.as_str().unwrap_or_default()));
+            let name = k.as_str().unwrap_or_default();
+            self.out.push_str(&label(name));
             self.out.push_str(": ");
-            self.field_value(v, depth);
+            if !self.hoisted(name, v, depth) {
+                self.field_value(v, depth);
+            }
         }
+    }
+
+    /// With hoisting on and a JSON or YAML string `v`: `enc.Marshal(_cue_name)` and the
+    /// `let` after it.
+    fn hoisted(&mut self, name: &str, v: NodeRef<'_, '_>, depth: usize) -> bool {
+        let (Some(_), Kind::String(s)) = (&self.hoist, v.kind()) else {
+            return false;
+        };
+        let Some((data, enc)) = Hoist::parse(s) else {
+            return false;
+        };
+        let Some(doc) = data.root() else {
+            return false;
+        };
+        let Some(h) = self.hoist.as_mut() else {
+            return false;
+        };
+        let let_name = h.name(name);
+        h.imports.insert(enc);
+        let _ = writeln!(self.out, "{enc}.Marshal({let_name})");
+        indent(&mut self.out, depth);
+        let _ = write!(self.out, "let {let_name} = ");
+        // The hoisted data is laid out after its own source, and hoisted in turn.
+        let mut g = Gen {
+            src: Some(s),
+            hoist: self.hoist.take(),
+            ..Gen::default()
+        };
+        g.value(doc, depth);
+        self.out.push_str(&g.out);
+        self.hoist = g.hoist;
+        self.mark(v);
+        true
     }
 
     /// A field's value: single-field structs fold into `a: b: c`.
     pub(crate) fn field_value(&mut self, v: NodeRef<'_, '_>, depth: usize) {
-        if v.entries().len() == 1 {
+        // A struct with a hoisted field holds a `let` too, so it does not fold.
+        let hoists = self.hoist.is_some()
+            && v.entries().next().is_some_and(|(_, x)| match x.kind() {
+                Kind::String(s) => Hoist::parse(s).is_some(),
+                _ => false,
+            });
+        if v.entries().len() == 1 && !hoists {
             self.fields(v, depth);
         } else {
             self.value(v, depth);
@@ -105,6 +215,7 @@ impl Gen<'_> {
                 if len == 1 {
                     let mark = self.out.len();
                     let map_len = self.map.as_ref().map(Vec::len);
+                    let hoist = self.hoist.clone();
                     self.out.push('{');
                     self.fields(n, depth + 1);
                     self.out.push('}');
@@ -112,6 +223,7 @@ impl Gen<'_> {
                         return;
                     }
                     self.out.truncate(mark);
+                    self.hoist = hoist;
                     if let (Some(m), Some(l)) = (&mut self.map, map_len) {
                         m.truncate(l);
                     }

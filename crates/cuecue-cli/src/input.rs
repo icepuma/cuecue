@@ -2,6 +2,7 @@
 //! `.jsonl`, qualified `json: f`, stdin `-`) and `-e` expressions, loaded into one
 //! [`cuecue::Context`].
 
+use std::fmt::Write as _;
 use std::io::{self, Read as _};
 
 use cuecue::{DataOptions, LoadConfig, Loader, OsFs};
@@ -28,6 +29,15 @@ pub(crate) struct DataFile {
     pub long_name: String,
     pub fmt: DataFmt,
     pub src: String,
+    /// `jsonschema:` or `openapi:`: the data is a schema to convert.
+    pub interp: Option<Interp>,
+}
+
+/// How a data file is interpreted (`cue`'s `jsonschema:` and `openapi:` qualifiers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Interp {
+    JsonSchema,
+    OpenApi,
 }
 
 /// The classified positional arguments.
@@ -62,15 +72,9 @@ pub(crate) struct Env {
 impl Env {
     pub(crate) fn new() -> Result<Env> {
         let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
-        let mut root = cwd.clone();
-        let mut d = Some(cwd.as_path());
-        while let Some(p) = d {
-            if p.join("cue.mod").exists() {
-                root = p.to_path_buf();
-                break;
-            }
-            d = p.parent();
-        }
+        // The whole filesystem, so that `../data.json` outside the module loads too; the
+        // loader finds the module root itself.
+        let root = cwd.ancestors().last().unwrap_or(&cwd).to_path_buf();
         let rel = cwd.strip_prefix(&root).map_or_else(
             |_| String::new(),
             |p| p.to_string_lossy().replace('\\', "/"),
@@ -101,7 +105,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             Some((q, n))
                 if !q.is_empty()
                     && !q.contains(['/', '.'])
-                    && q.chars().all(|c| c.is_ascii_alphanumeric()) =>
+                    && q.chars().all(|c| c.is_ascii_alphanumeric() || c == '+') =>
             {
                 (Some(q.to_owned()), n)
             }
@@ -111,13 +115,28 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             qual = q;
             continue;
         }
-        let q = q.or_else(|| qual.take());
+        // A standalone qualifier applies to all files after it.
+        let q = q.or_else(|| qual.clone());
         let ext = name
             .rsplit_once('.')
             .map(|(_, e)| e)
             .filter(|_| !name.ends_with('/'));
+        // `interp+enc`: `openapi+yaml:` reads YAML whatever the extension.
+        let (q, enc) = match q.as_deref().and_then(|q| q.split_once('+')) {
+            Some((i, e)) => (Some(i.to_owned()), Some(e)),
+            None => (q.clone(), None),
+        };
+        let interp = match q.as_deref() {
+            Some("jsonschema") => Some(Interp::JsonSchema),
+            Some("openapi") => Some(Interp::OpenApi),
+            _ => None,
+        };
         let fmt = match q.as_deref() {
             Some("cue") => None,
+            Some(_) if interp.is_some() => Some(match enc.or(ext) {
+                Some("yaml" | "yml") => DataFmt::Yaml,
+                _ => DataFmt::Json,
+            }),
             Some(q) => Some(data_fmt(q).ok_or_else(|| Fail::new(format!("unknown filetype {q}")))?),
             None => ext.and_then(data_fmt),
         };
@@ -156,6 +175,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             long_name,
             fmt,
             src,
+            interp,
         });
     }
     Ok(inp)
@@ -212,6 +232,56 @@ pub(crate) struct Loaded {
     pub ctx: cuecue::Context,
     /// Per value: its label in messages (a `-e` path, or empty) and the value.
     pub values: Vec<(String, cuecue::Value)>,
+    /// Per value: the file comments and `package` clause of its instance (`cue def`), or
+    /// empty for `-e` values and files without a package.
+    pub heads: Vec<String>,
+}
+
+/// The comments before the package clauses of `inst`'s files and the clause itself, as
+/// `cue def` prints them: other comment groups first, then the clause's doc comments
+/// joined with `//`.
+fn head(inst: &cuecue::Instance) -> String {
+    // With data files merged in, `cue def` prints no clause.
+    if inst.package.is_empty() || inst.package == "_" || !inst.data.is_empty() {
+        return String::new();
+    }
+    let (mut groups, mut docs) = (Vec::new(), Vec::new());
+    for f in &inst.files {
+        if f.package.is_none() {
+            continue;
+        }
+        let mut gs: Vec<String> = vec![String::new()];
+        for line in f.src.lines() {
+            let t = line.trim();
+            if t.starts_with("package ") || t == "package" {
+                break;
+            }
+            if t.is_empty() {
+                gs.push(String::new());
+            } else if t.starts_with("//") {
+                if let Some(g) = gs.last_mut() {
+                    g.push_str(t);
+                    g.push('\n');
+                }
+            } else {
+                // A file attribute or other text: no package doc.
+                gs.push(String::new());
+            }
+        }
+        gs.retain(|g| !g.is_empty());
+        if let Some(d) = gs.pop() {
+            docs.push(d);
+        }
+        groups.extend(gs);
+    }
+    let mut out = String::new();
+    for g in groups {
+        out.push_str(&g);
+        out.push('\n');
+    }
+    out.push_str(&docs.join("//\n"));
+    let _ = write!(out, "package {}\n\n", inst.package);
+    out
 }
 
 /// Fails like `cue` for file arguments that do not exist.
@@ -352,6 +422,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     let mut l = Loaded {
         ctx,
         values: Vec::new(),
+        heads: Vec::new(),
     };
     for inst in &insts {
         let vs = if inst.data.is_empty() || (opts.schema.is_empty() && !opts.split) {
@@ -388,16 +459,19 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         for v in vs {
             if opts.exprs.is_empty() {
                 l.values.push((String::new(), v));
+                l.heads.push(head(inst));
             }
             for e in opts.exprs {
                 if is_path(e)
                     && let Some(x) = l.ctx.lookup(v, e)
                 {
                     l.values.push((e.clone(), x));
+                    l.heads.push(String::new());
                     continue;
                 }
                 let x = l.ctx.compile_expr(v, e)?;
                 l.values.push((String::new(), x));
+                l.heads.push(String::new());
             }
         }
     }
