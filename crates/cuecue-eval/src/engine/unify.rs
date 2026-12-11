@@ -218,7 +218,7 @@ impl Engine {
             && !(x.is_struct || x.is_list || x.is_disjunction)
             && x.kind.overlaps(Kind::STRUCT)
         {
-            self.mark_struct(ctx.v, Pos::NONE, None);
+            self.mark_struct(ctx.v, Pos::NONE, None, 0);
         }
     }
 
@@ -393,8 +393,10 @@ impl Engine {
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env) {
                 Ok(Some(w)) => {
+                    // Go's `addResolver`: the reference is where what it brings in came from.
                     let close = CloseCtx {
                         via: close.via.or(Some(e)),
+                        def: self.new_def(close.def, pos),
                         ..close
                     };
                     ctx.progress += 1;
@@ -859,7 +861,7 @@ impl Engine {
                 {
                     self.declare_open(ctx.v, close.group);
                 }
-                self.meet(ctx.v, other, pos);
+                self.meet(ctx.v, other, pos, close.def.id);
             }
         }
     }
@@ -872,13 +874,13 @@ impl Engine {
             self.add_err(v, e);
         }
         if let Some(s) = wx.scalar {
-            self.meet(v, s, Pos::NONE);
+            self.meet(v, s, Pos::NONE, close.def.id);
         } else if wx.kind != crate::kind::Kind::TOP && !wx.is_struct && !wx.is_list {
-            self.meet(v, Value::Basic(wx.kind), Pos::NONE);
+            self.meet(v, Value::Basic(wx.kind), Pos::NONE, close.def.id);
         }
         if let Some(ex) = &wx.extra {
             for (c, p) in ex.constraints.clone() {
-                self.meet(v, c, p);
+                self.meet(v, c, p, close.def.id);
             }
             for a in &ex.allowed {
                 self.ensure_groups(v, a.group);
@@ -892,10 +894,10 @@ impl Engine {
         }
         let lit = wx.extra.as_ref().and_then(|e| e.literal);
         if wx.is_struct {
-            self.mark_struct(v, Pos::NONE, lit);
+            self.mark_struct(v, Pos::NONE, lit, close.def.id);
         }
         if wx.is_list {
-            self.mark_list(v, Pos::NONE, lit);
+            self.mark_list(v, Pos::NONE, lit, close.def.id);
             let n = wx.arcs.len();
             // A list created open (`@experiment(openlists)` data, Go's `ListMarker.IsOpen`)
             // has no length to copy.

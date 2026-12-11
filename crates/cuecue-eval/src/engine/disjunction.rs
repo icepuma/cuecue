@@ -174,7 +174,7 @@ impl Engine {
                         let vx = self.store.vm(v);
                         vx.forward = Some(x);
                     }
-                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE),
+                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE, 0),
                     None => {}
                 }
             }

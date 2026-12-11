@@ -12,7 +12,8 @@ use crate::value::{Value, scalar_eq};
 
 impl Engine {
     /// Unifies a non-vertex value into `v`'s scalar state.
-    pub(crate) fn meet(&mut self, v: VertexId, val: Value, pos: Pos) {
+    /// `def` is where the value came from (see `DefId`).
+    pub(crate) fn meet(&mut self, v: VertexId, val: Value, pos: Pos, def: u32) {
         match val {
             Value::Top => {}
             Value::Bottom(b) => {
@@ -26,13 +27,13 @@ impl Engine {
             Value::Vertex(_) => {}
             Value::Basic(k) => {
                 // A type adds nothing to the provenance of a concrete value already there.
-                if self.meet_kind(v, k, &val, pos) && self.store.v(v).scalar.is_none() {
+                if self.meet_kind(v, k, &val, pos, def) && self.store.v(v).scalar.is_none() {
                     self.note_pos(v, pos);
                 }
             }
             Value::Bound(..) | Value::Validator(_) => {
                 let k = self.constraint_kind(&val);
-                if !self.meet_kind(v, k, &val, pos) {
+                if !self.meet_kind(v, k, &val, pos, def) {
                     return;
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
@@ -46,7 +47,7 @@ impl Engine {
             }
             concrete => {
                 let k = concrete.scalar_kind();
-                if !self.meet_kind(v, k, &concrete, pos) {
+                if !self.meet_kind(v, k, &concrete, pos, def) {
                     return;
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
@@ -58,6 +59,8 @@ impl Engine {
                         );
                         let mut ps = self.store.v(v).pos.clone();
                         ps.push(pos);
+                        self.def_positions(self.store.v(v).scalar_def, &mut ps);
+                        self.def_positions(def, &mut ps);
                         self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
                     }
                     return;
@@ -72,6 +75,7 @@ impl Engine {
                 }
                 let vx = self.store.vm(v);
                 vx.scalar = Some(concrete);
+                vx.scalar_def = def;
                 if !pos.is_none() {
                     vx.pos.push(pos);
                 }
@@ -101,7 +105,7 @@ impl Engine {
     }
 
     /// Restricts the kind of `v`; reports a conflict and returns false if nothing is left.
-    fn meet_kind(&mut self, v: VertexId, k: Kind, val: &Value, pos: Pos) -> bool {
+    fn meet_kind(&mut self, v: VertexId, k: Kind, val: &Value, pos: Pos, def: u32) -> bool {
         let old = self.store.v(v).kind;
         let new = old.meet(k);
         if new.is_bottom() {
@@ -119,11 +123,15 @@ impl Engine {
                 ps.push(self.prog.pos(e));
             }
             ps.push(pos);
+            self.def_positions(self.store.v(v).kind_def, &mut ps);
+            self.def_positions(def, &mut ps);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             self.store.vm(v).extra().kind_conflict = true;
             return false;
         }
-        self.store.vm(v).kind = new;
+        let vx = self.store.vm(v);
+        vx.kind = new;
+        vx.kind_def = def;
         true
     }
 
@@ -137,7 +145,14 @@ impl Engine {
     }
 
     /// Kind restriction from a struct or list literal.
-    pub(crate) fn meet_kind_only(&mut self, v: VertexId, k: Kind, lit: Option<ExprId>, pos: Pos) {
+    pub(crate) fn meet_kind_only(
+        &mut self,
+        v: VertexId,
+        k: Kind,
+        lit: Option<ExprId>,
+        pos: Pos,
+        def: u32,
+    ) {
         let old = self.store.v(v).kind;
         let new = old.meet(k);
         if new.is_bottom() {
@@ -150,11 +165,15 @@ impl Engine {
             );
             let mut ps = self.store.v(v).pos.clone();
             ps.push(pos);
+            self.def_positions(self.store.v(v).kind_def, &mut ps);
+            self.def_positions(def, &mut ps);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
             self.store.vm(v).extra().kind_conflict = true;
             return;
         }
-        self.store.vm(v).kind = new;
+        let vx = self.store.vm(v);
+        vx.kind = new;
+        vx.kind_def = def;
         if let Some(e) = lit {
             self.store.vm(v).extra().literal.get_or_insert(e);
         }
@@ -267,7 +286,8 @@ impl Engine {
                 let val = Value::Num(crate::num::Num::new(kind, ln.value().clone()));
                 let ex = self.store.vm(v).extra();
                 ex.constraints.retain(|(c, _)| !matches!(c, Value::Bound(o, _) if matches!(o, BoundOp::Ge | BoundOp::Le)));
-                self.meet(v, val, lp);
+                let def = self.store.v(v).kind_def;
+                self.meet(v, val, lp, def);
                 return;
             }
             Ordering::Equal => {}

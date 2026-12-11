@@ -47,7 +47,7 @@ impl Engine {
             }
         }
         ctx.progress += 1;
-        self.mark_list(v, pos, Some(e));
+        self.mark_list(v, pos, Some(e), close.def.id);
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
         // Go's `processListLit`: a trailing `..._|_` limits the length like a list without an
         // ellipsis. Under the OpenLists experiment only that and a closed literal (`#[...]`)

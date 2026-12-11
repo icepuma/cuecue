@@ -430,6 +430,7 @@ impl Engine {
                 via: None,
                 cyclic: false,
                 optional: false,
+                def: crate::store::DefId::default(),
             },
         });
         self.ensure_groups(t, g);
@@ -457,6 +458,7 @@ impl Engine {
                     via: None,
                     cyclic: false,
                     optional: false,
+                    def: crate::store::DefId::default(),
                 },
             });
         } else {
@@ -469,6 +471,7 @@ impl Engine {
                         via: c.close.via,
                         cyclic: c.close.cyclic,
                         optional: c.close.optional,
+                        def: c.close.def,
                     },
                     ..c
                 })

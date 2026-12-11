@@ -13,8 +13,9 @@
 use crate::engine::Engine;
 use crate::error::Bottom;
 use crate::hash::FxMap;
+use crate::ir::Pos;
 use crate::label::Label;
-use crate::store::{Allowed, CloseCtx, GroupId, VertexId};
+use crate::store::{Allowed, CloseCtx, DefId, GroupId, VertexId};
 
 #[derive(Debug, Clone, Copy)]
 struct Node {
@@ -213,6 +214,34 @@ impl Engine {
             via: ctx.via,
             cyclic: ctx.cyclic,
             optional: ctx.optional,
+            // Go's `subField`.
+            def: DefId {
+                from_embed: false,
+                ..ctx.def
+            },
+        }
+    }
+
+    /// A new `DefId` below `parent`, at `pos` (Go's `getNextDefID` with the parent link of
+    /// `addReplacement`).
+    pub(crate) fn new_def(&mut self, parent: DefId, pos: Pos) -> DefId {
+        let id = u32::try_from(self.defs.len()).unwrap_or(0);
+        if id != 0 {
+            self.defs.push((parent.id, pos));
+        }
+        DefId { id, ..parent }
+    }
+
+    /// The positions along the chain of `def`, innermost first (Go's
+    /// `posInfo.AncestorPositions`).
+    pub(crate) fn def_positions(&self, def: u32, out: &mut Vec<Pos>) {
+        let mut d = def;
+        while d != 0 {
+            let (parent, pos) = self.defs[d as usize];
+            if !pos.is_none() && !out.contains(&pos) {
+                out.push(pos);
+            }
+            d = parent;
         }
     }
 
@@ -221,6 +250,11 @@ impl Engine {
         if outer.open {
             return CloseCtx {
                 via: outer.via.or(inner.via),
+                def: if outer.def.id != 0 {
+                    outer.def
+                } else {
+                    inner.def
+                },
                 ..outer
             };
         }
@@ -240,6 +274,12 @@ impl Engine {
             via: outer.via.or(inner.via),
             cyclic: outer.cyclic,
             optional: outer.optional,
+            // Go: a conjunct reached through a resolver takes its `defID`.
+            def: if outer.def.id != 0 {
+                outer.def
+            } else {
+                inner.def
+            },
         }
     }
 
