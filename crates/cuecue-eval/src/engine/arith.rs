@@ -107,7 +107,13 @@ impl Engine {
             (BinOp::Mul, Value::Num(x), Value::Num(y)) => return num(x.mul(y)),
             (BinOp::Div, Value::Num(x), Value::Num(y)) => {
                 if y.value().is_zero() {
-                    return Value::bottom(Bottom::eval("failed arithmetic: division by zero"));
+                    // apd's Quo: 0/0 raises DivisionUndefined, x/0 DivisionByZero.
+                    let what = if x.value().is_zero() {
+                        "division undefined"
+                    } else {
+                        "division by zero"
+                    };
+                    return Value::bottom(Bottom::eval(format!("failed arithmetic: {what}")));
                 }
                 return num(x.quo(y));
             }
