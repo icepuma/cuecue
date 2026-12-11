@@ -582,7 +582,7 @@ impl Compiler<'_> {
         };
         let n = self.ast.name(ident.name).to_owned();
         let b = match self.static_label(f.label) {
-            Some(l) if !matches!(f.label, AstLabel::Pattern(_)) => Binding::Field(l),
+            Some(l) if !matches!(f.label, AstLabel::Pattern(_)) => Binding::FieldValue(l),
             _ => Binding::ValueAlias,
         };
         self.frames.push(Frame::default());
