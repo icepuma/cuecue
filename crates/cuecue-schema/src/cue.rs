@@ -305,6 +305,11 @@ impl SchemaValue for CueValue<'_> {
         }
     }
 
+    fn is_incomplete(&self) -> bool {
+        self.value()
+            .is_some_and(|v| self.ctx.borrow_mut().is_incomplete(v))
+    }
+
     fn fields(&self) -> Vec<Field<Self>> {
         let Some(v) = self.value() else {
             return Vec::new();
