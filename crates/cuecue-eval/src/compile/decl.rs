@@ -366,6 +366,9 @@ impl Compiler<'_> {
                     let value = self.field_value(f);
                     self.path.pop();
                     self.prog.label_pos.insert(value, pos);
+                    if arc == ArcType::Required {
+                        self.prog.required.insert(value);
+                    }
                     return Some(Decl::Field { label, arc, value });
                 }
                 // Interpolated string label.
@@ -377,6 +380,9 @@ impl Compiler<'_> {
                 let value = self.dynamic_value(f);
                 self.path.pop();
                 self.prog.label_pos.insert(value, pos);
+                if arc == ArcType::Required {
+                    self.prog.required.insert(value);
+                }
                 Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Dynamic(e) => {
@@ -385,6 +391,9 @@ impl Compiler<'_> {
                 let value = self.dynamic_value(f);
                 self.path.pop();
                 self.prog.label_pos.insert(value, pos);
+                if arc == ArcType::Required {
+                    self.prog.required.insert(value);
+                }
                 Some(Decl::Dynamic { key, arc, value })
             }
             AstLabel::Pattern(e) => {

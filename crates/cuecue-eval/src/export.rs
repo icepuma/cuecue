@@ -192,7 +192,23 @@ impl Exporter<'_> {
                 match at {
                     ArcType::Member => {}
                     ArcType::Required => {
-                        let pos = self.eng.conjunct_positions(a);
+                        // Go's NewRequiredNotPresentError: the conjuncts declaring the
+                        // field required, at their label.
+                        let pos: Vec<_> = self
+                            .eng
+                            .store
+                            .v(a)
+                            .conjuncts
+                            .iter()
+                            .filter_map(|c| match c.expr {
+                                crate::store::ConjExpr::Expr(e)
+                                    if self.eng.prog.required.contains(&e) =>
+                                {
+                                    Some(self.eng.prog.label_pos(e))
+                                }
+                                _ => None,
+                            })
+                            .collect();
                         let b =
                             Bottom::incomplete("field is required but not present").at_all(&pos);
                         self.err(&p, b.arc());

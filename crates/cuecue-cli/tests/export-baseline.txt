@@ -604,6 +604,7 @@ cmd/vet_matchn.1 yaml
 cmd/vet_opt.1
 cmd/vet_opt.1 yaml
 cmd/vet_req.1
+cmd/vet_req.1 msg
 cmd/vet_req.2
 cmd/vet_req.3
 cmd/vet_req.4
