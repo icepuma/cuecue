@@ -175,7 +175,7 @@ impl Runtime {
                 .get(&e)?
                 .doc
                 .as_ref()
-                .map(|d| d.to_string())
+                .map(ToString::to_string)
         })
     }
 

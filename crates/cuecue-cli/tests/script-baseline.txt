@@ -133,6 +133,8 @@ get_crd_basic
 get_crd_complex
 get_crd_errors
 help
+help_cmd
+help_cmd_flags
 help_doc
 help_lsp
 help_registryconfig

@@ -71,23 +71,24 @@ fn print_cmd(args: &[String], flag: bool) -> Result<()> {
         text.push_str("\n\n");
     }
     let globals = help.find("Global Flags:").map_or("", |i| &help[i..]);
-    text.push_str(&format!(
-        "Usage:\n  cue cmd {} [flags]\n\n{globals}",
-        c.usage
-    ));
+    text.push_str("Usage:\n  cue cmd ");
+    text.push_str(&c.usage);
+    text.push_str(" [flags]\n\n");
+    text.push_str(globals);
     crate::output::stdout(&text)
 }
 
 /// Cobra's help or usage of `cue cmd` once the workflow commands are its subcommands.
 fn with_commands(text: &str, cmds: &[crate::cmd_cmd::Command]) -> String {
+    use std::fmt::Write as _;
     if cmds.is_empty() {
         return text.to_owned();
     }
     let pad = cmds.iter().map(|c| c.name.len()).max().unwrap_or(0).max(11);
-    let list: String = cmds
-        .iter()
-        .map(|c| format!("  {:pad$} {}\n", c.name, c.short))
-        .collect();
+    let mut list = String::new();
+    for c in cmds {
+        let _ = writeln!(list, "  {:pad$} {}", c.name, c.short);
+    }
     let line = "  cue cmd [flags] <name> [inputs]\n";
     text.replacen(line, &format!("{line}  cue cmd [command]\n"), 1)
         .replacen(
