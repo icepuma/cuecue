@@ -1,37 +1,47 @@
 //! `tool/http.Serve` (Go's `pkg/tool/http/serve.go`): HTTP handlers declared as tasks.
 //!
 //! A `Serve` task is a service: it listens on its address (one server per address), adds its
-//! route and completes. Once the command's tasks are done the servers accept requests until
-//! the command is interrupted. Each request is served by a run loop forked from the
-//! command's configuration with the request filled in at the task (Go's `ForkRunLoop`): it
-//! runs the tasks the response needs, then writes the response the task describes.
+//! route and completes. A server accepts requests once no service task is ready to run or
+//! running (Go's `StartBackgroundWhenReady`), so that all the routes that can be added are
+//! in place; it serves them until the command is interrupted. Each request is served by a
+//! run loop forked from the configuration with the request filled in at the task (Go's
+//! `ForkRunLoop`): it runs the tasks the response needs, then writes the response the task
+//! describes.
 //!
-//! The configuration lives on the command's thread, so requests are served there, one at a
-//! time, as the server threads hand them over.
+//! The configuration lives on the command's thread, so the server threads hand the requests
+//! to it: the run loop waiting there, which a [`flow::Waker`] wakes, serves them while its
+//! tasks run, as do the forked run loops; once the command's tasks are done, [`serve`]
+//! does.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use cuecue::flow::{self, Data, Job, Runner, TaskError};
+use cuecue::flow::{self, Controller, Data, Job, Runner, TaskError};
 use cuecue::{Context, Value};
 use cuecue_registry::server::{Request, Response, Server};
 
 use super::mux::{self, Mux, Route};
 use super::{canonical_key, parse_headers};
 
-/// A request handed to the command's thread: the server it came to, and where its response
-/// goes.
+/// Where Go's `listenCmd.Run` adds a route, as a conflict between routes reports it (the
+/// `cue` binary is built with `-trimpath`).
+const HANDLE_LOC: &str = "cuelang.org/go/pkg/tool/http/serve.go:137";
+
+/// What the command's thread is handed.
+#[derive(Clone)]
 enum Event {
+    /// A request to a server, and where its response goes.
     Request(usize, Request, Sender<Response>),
+    /// SIGINT.
     Interrupt,
 }
 
 /// A server and its routes to `Serve` tasks.
 struct Listener {
     addr: String,
-    _server: Server,
+    server: Server,
     mux: Mux<Value>,
 }
 
@@ -39,50 +49,81 @@ struct Listener {
 pub(crate) struct Services {
     listeners: Vec<Listener>,
     events: Sender<Event>,
-    queue: Option<Receiver<Event>>,
+    queue: Receiver<Event>,
+    waker: flow::Waker,
+    interrupted: bool,
+    /// The tasks of a forked run loop, other than the served one.
+    fork_tasks: ForkTasksFn,
 }
+
+/// Makes the task function of a forked run loop.
+pub(crate) type ForkTasksFn = Box<dyn Fn(&Shared) -> Box<dyn flow::TaskFunc>>;
 
 /// The services of a command, shared by its `Serve` tasks.
 pub(crate) type Shared = Rc<RefCell<Services>>;
 
-/// No servers yet.
-pub(crate) fn services() -> Shared {
+/// No servers yet; `fork_tasks` finds the tasks of the run loops that serve requests.
+pub(crate) fn services(fork_tasks: ForkTasksFn) -> Shared {
     let (events, queue) = mpsc::channel();
     Rc::new(RefCell::new(Services {
         listeners: Vec::new(),
         events,
-        queue: Some(queue),
+        queue,
+        waker: flow::Waker::default(),
+        interrupted: false,
+        fork_tasks,
     }))
 }
 
-/// Go's `log.Printf`: the message on stderr after the date and time.
-// The time is UTC: Go's `log` uses the local zone, which needs a zoneinfo reader.
-fn log(msg: &str) {
-    let d = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = d.as_secs();
-    let (y, mo, da) = civil_from_days(i64::try_from(secs / 86400).unwrap_or(0));
-    let rem = secs % 86400;
-    eprintln!(
-        "{y:04}/{mo:02}/{da:02} {:02}:{:02}:{:02} {msg}",
-        rem / 3600,
-        rem / 60 % 60,
-        rem % 60
-    );
+/// The host of the run loops of a command with services ([`flow::Config::events`]).
+pub(crate) fn events(services: &Shared) -> flow::Events {
+    let waker = services.borrow().waker.clone();
+    flow::Events::new(Rc::new(Host(services.clone())), waker)
 }
 
-/// Howard Hinnant's `civil_from_days`: year, month and day of a day since 1970-01-01.
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(month <= 2), month, day)
+/// Go's `StartBackgroundWhenReady`, and the requests to serve meanwhile.
+struct Host(Shared);
+
+impl flow::Host for Host {
+    fn update(&self, ctx: &mut Context, c: &Controller) {
+        if !c.services_busy() {
+            start_background(&self.0);
+        }
+        loop {
+            let ev = self.0.borrow().queue.try_recv();
+            let Ok(ev) = ev else { break };
+            dispatch(ctx, &self.0, ev);
+        }
+    }
+}
+
+/// Go's `StartBackground`: the servers accept requests.
+fn start_background(services: &Shared) {
+    for l in &mut services.borrow_mut().listeners {
+        l.server.start();
+    }
+}
+
+fn dispatch(ctx: &mut Context, services: &Shared, ev: Event) {
+    match ev {
+        Event::Request(i, req, reply) => {
+            let resp = handle(ctx, services, i, &req);
+            let _ = reply.send(resp);
+        }
+        Event::Interrupt => services.borrow_mut().interrupted = true,
+    }
+}
+
+/// Go's `log.Printf`: the message on stderr, with no date or time, as `cue` clears the
+/// standard logger's flags (in `internal/core/adt`).
+fn log(msg: &str) {
+    eprintln!("{msg}");
+}
+
+/// Go's `panic` with an error: the process ends at once, with status 2.
+fn panic_exit(msg: &str) -> ! {
+    eprint!("panic: {}\n\n", msg.replace('\n', "\n\t"));
+    std::process::exit(2)
 }
 
 /// `http.Serve` (Go's `listenCmd`).
@@ -103,8 +144,9 @@ impl Runner for Serve {
             i
         } else {
             let tx = Mutex::new(s.events.clone());
+            let waker = s.waker.clone();
             let index = s.listeners.len();
-            let server = Server::listen(
+            let server = Server::bind(
                 &addr,
                 Arc::new(move |req: &Request| {
                     let (reply, resp) = mpsc::channel();
@@ -112,6 +154,7 @@ impl Runner for Serve {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .send(Event::Request(index, req.clone(), reply));
+                    waker.wake();
                     match sent.ok().and_then(|()| resp.recv().ok()) {
                         Some(r) => r,
                         None => Response::text(503, "Service Unavailable"),
@@ -127,7 +170,7 @@ impl Runner for Serve {
             log(&format!("listening on {}", server.addr()));
             s.listeners.push(Listener {
                 addr: addr.clone(),
-                _server: server,
+                server,
                 mux: Mux::default(),
             });
             s.listeners.len() - 1
@@ -141,54 +184,41 @@ impl Runner for Serve {
             url = format!("{} {url}", ctx.value_string(m)?);
         }
         log(&format!("adding handler for {url}"));
-        let pattern = mux::parse(&url)
-            .map_err(|e| TaskError::new(format!("parsing {}: {e}", crate::tool::go_quote(&url))))?;
-        s.listeners[i].mux.add(pattern, task);
+        // Go's `ServeMux.HandleFunc` panics on a pattern it cannot add.
+        let added = mux::parse(&url)
+            .map_err(|e| format!("parsing {}: {e}", crate::tool::go_quote(&url)))
+            .and_then(|p| s.listeners[i].mux.add(p, task, HANDLE_LOC));
+        if let Err(e) = added {
+            panic_exit(&e);
+        }
         Ok(Box::new(|| Ok(None)))
     }
 }
 
-/// Serves requests until the command is interrupted (Go's `StartBackground` and the wait
-/// for `os.Interrupt` in `doTasks`). `root` is the command's configuration; `task_func`
-/// finds the tasks of a forked run loop.
-pub(crate) fn serve(
-    ctx: &mut Context,
-    services: &Shared,
-    root: Value,
-    task_func: &dyn Fn() -> Box<dyn flow::TaskFunc>,
-) -> Result<(), TaskError> {
-    let (queue, events) = {
-        let mut s = services.borrow_mut();
-        (s.queue.take(), s.events.clone())
-    };
-    let Some(queue) = queue else {
+/// Serves requests until the command is interrupted, if a `Serve` task started a server
+/// (Go's `StartBackground` and the wait for `os.Interrupt` in `doTasks`).
+pub(crate) fn serve(ctx: &mut Context, services: &Shared) -> Result<(), TaskError> {
+    start_background(services);
+    if services.borrow().listeners.is_empty() {
         return Ok(());
-    };
-    ctrlc::set_handler(move || {
-        let _ = events.send(Event::Interrupt);
-    })
-    .map_err(|e| TaskError::new(e.to_string()))?;
-    while let Ok(Event::Request(i, req, reply)) = queue.recv() {
-        let resp = handle(ctx, services, root, i, &req, task_func);
-        let _ = reply.send(resp);
+    }
+    let events = services.borrow().events.clone();
+    crate::signal::notify(&[crate::signal::SIGINT], events, Event::Interrupt)
+        .map_err(|e| TaskError::new(e.to_string()))?;
+    while !services.borrow().interrupted {
+        let ev = services.borrow().queue.recv();
+        match ev {
+            Ok(Event::Request(i, req, reply)) => {
+                dispatch(ctx, services, Event::Request(i, req, reply));
+            }
+            Ok(Event::Interrupt) | Err(_) => break,
+        }
     }
     Ok(())
 }
 
-/// Whether a `Serve` task started a server.
-pub(crate) fn running(services: &Shared) -> bool {
-    !services.borrow().listeners.is_empty()
-}
-
 /// The handler `listenCmd.Run` adds, behind the `ServeMux`.
-fn handle(
-    ctx: &mut Context,
-    services: &Shared,
-    root: Value,
-    i: usize,
-    req: &Request,
-    task_func: &dyn Fn() -> Box<dyn flow::TaskFunc>,
-) -> Response {
+fn handle(ctx: &mut Context, services: &Shared, i: usize, req: &Request) -> Response {
     let (escaped, query) = req.target.split_once('?').unwrap_or((&req.target, ""));
     let routed = {
         let s = services.borrow();
@@ -211,16 +241,18 @@ fn handle(
     };
     let data = request_data(req, form, vars);
     let respond = Rc::new(RefCell::new(None));
-    let result = flow::fill_task(ctx, root, task, "request", &data).and_then(|root| {
+    let result = flow::fill_task(ctx, task, "request", &data).and_then(|root| {
         let mut cfg = flow::Config::default();
         cfg.root = flow::field_path(ctx, task);
         cfg.infer_tasks = true;
         cfg.ignore_concrete = true;
         cfg.run_inferred_tasks = true;
+        cfg.events = Some(events(services));
+        let inner = (services.borrow().fork_tasks)(services);
         let f = Box::new(ForkTasks {
             path: ctx.path_string(task),
             respond: respond.clone(),
-            inner: task_func(),
+            inner,
         });
         let mut c = flow::Controller::new(ctx, cfg, root, f);
         c.run(ctx).map_err(TaskError::from_error)

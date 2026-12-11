@@ -44,6 +44,17 @@ impl Runtime {
         self.eng
     }
 
+    /// Compiles data (JSON, YAML, ...) from now on: Go builds a data document as a file of
+    /// fields (`astutil.ToFile`), never an embedding, so no language version's embedding rule
+    /// applies to it. Off again restores the language version's rule.
+    pub fn set_data_mode(&mut self, on: bool) {
+        if on {
+            self.legacy_embed = false;
+        } else {
+            self.set_language_version(&self.language_version.clone());
+        }
+    }
+
     /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
     /// compiled from now on. Versions before v0.18.0 use the old embedding rule: fields next to
     /// an embedded definition are allowed. Unparsable versions count as current.
@@ -368,13 +379,17 @@ impl Runtime {
                 }]),
             );
         };
-        let x = self.eng.store.new_vertex(Label::index(0), None);
-        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         let env = self.eng.store.new_env(crate::store::Env {
             up: None,
             vertex: scope,
             label: None,
         });
+        // Go's `BuildExpr` (`adt.Resolve`): a reference is the vertex it resolves to.
+        if let Ok(Some(w)) = self.eng.resolve(e, env) {
+            return (prefix, Ok(self.eng.store.deref(w)));
+        }
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
             expr: crate::store::ConjExpr::Expr(e),
             env,
@@ -515,6 +530,14 @@ impl Runtime {
         self.eng.expand(v);
         let w = self.eng.store.deref(v);
         self.eng.store.v(w).pos.clone()
+    }
+
+    /// Where the bounds and validators constraining `v` were written, in order.
+    pub fn constraint_positions(&mut self, v: VertexId) -> Vec<Pos> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let x = self.eng.store.v(w);
+        x.constraints().iter().map(|&(_, p)| p).collect()
     }
 
     /// Go's `Value.Path().String()`: the labels from the package root to `v` (`a.#B[0]."c-d"`).
@@ -695,38 +718,19 @@ impl Runtime {
         x.scalar.is_some() && !matches!(x.scalar, Some(crate::value::Value::Vertex(_)))
     }
 
-    /// The error `v` evaluated to, if any.
+    /// The error `v` evaluated to, if any (Go's `BaseValue` bottom of the finalized value):
+    /// its own error, or the first fatal error of a field (`AddChildError`).
     pub fn bottom(&mut self, v: VertexId) -> Option<std::sync::Arc<crate::Bottom>> {
-        self.eng.expand(v);
-        let w = self.eng.store.deref(v);
-        self.eng.store.v(w).err.clone()
+        self.child_error(v).map(|(_, b)| b)
     }
 
-    /// Go's `Value.Err` of an evaluated value: its own error, else the first error that is
-    /// not incomplete of a field or element, recursively (Go's `AddChildError`, which makes
-    /// it the struct's error), with the vertex it came from.
+    /// Go's `Value.Err`: [`Runtime::bottom`] with the vertex the error arose in.
     pub fn child_error(
         &mut self,
         v: VertexId,
     ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
-        if let Some(b) = self.bottom(v) {
-            return Some((v, b));
-        }
-        for a in self.value_arcs(v) {
-            // `faultsParent`: fields and required fields, not optional ones.
-            if !matches!(
-                self.eng.store.v(a).arc_type,
-                crate::ir::ArcType::Member | crate::ir::ArcType::Required
-            ) {
-                continue;
-            }
-            if let Some((x, b)) = self.child_error(a)
-                && !b.is_incomplete()
-            {
-                return Some((x, b));
-            }
-        }
-        None
+        self.eng.finalize(v);
+        self.eng.fault(v)
     }
 
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).
