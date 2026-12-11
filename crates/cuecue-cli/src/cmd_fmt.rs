@@ -41,11 +41,30 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
     } else {
         a.args.clone()
     };
+    let mut forced_cue = false;
     for arg in &args {
+        // `cue:` makes the files after it CUE whatever their extension.
+        if arg == "cue:" {
+            forced_cue = true;
+            continue;
+        }
         if arg == "-" {
             stdin = true;
             paths.push(None);
             continue;
+        }
+        let ext = Path::new(arg)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.rsplit_once('.'))
+            .map(|(_, e)| e);
+        if !forced_cue && !arg.ends_with("...") && !Path::new(arg).is_dir() {
+            match ext {
+                None | Some("cue") => {}
+                // Data files are left alone.
+                Some("json" | "jsonl" | "ldjson" | "ndjson" | "yaml" | "yml" | "toml") => continue,
+                Some(e) => return Err(Fail::new(format!("unknown file extension .{e}"))),
+            }
         }
         if files_mode && arg.contains("...") {
             return Err(Fail::new("cannot use \"...\" in --files mode"));
@@ -53,6 +72,15 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
         collect(arg, files_mode, &mut paths)?;
     }
     let _ = stdin;
+    // Files named together form an instance: `cue` orders them by depth, then name.
+    if !files_mode && args.iter().all(|x| x != "-" && Path::new(x).is_file()) {
+        paths.sort_by_key(|p| {
+            p.as_ref().map(|p| {
+                let p = p.strip_prefix(".").unwrap_or(p);
+                (p.components().count(), p.file_name().map(ToOwned::to_owned))
+            })
+        });
+    }
     let mut out = String::new();
     let mut unformatted = false;
     for p in paths {
@@ -118,8 +146,16 @@ fn syntax_error(name: &str, src: &str) -> Fail {
         .diagnostics
         .iter()
         .map(|d| {
-            let lc = map.line_col(d.span.start);
-            format!("{}:\n    {shown}:{}:{}", d.message, lc.line, lc.col)
+            // Like Go's token.File, a line starting at the very end is no line.
+            let at = d.span.start as usize;
+            let (line, col) = if at > 0 && at == src.len() && src.ends_with('\n') {
+                let lc = map.line_col(d.span.start - 1);
+                (lc.line, lc.col + 1)
+            } else {
+                let lc = map.line_col(d.span.start);
+                (lc.line, lc.col)
+            };
+            format!("{}:\n    {shown}:{line}:{col}", d.message)
         })
         .collect();
     Fail::new(msgs.join("\n"))

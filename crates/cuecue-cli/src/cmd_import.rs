@@ -21,7 +21,26 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         None => None,
     };
     let env = Env::new()?;
-    let args = expand_dirs(&a.args, a.package.is_some(), name.as_ref())?;
+    // `cue import [mode] [inputs]`: a leading mode keeps only files of that encoding.
+    let (mode, rest) = match a.args.split_first() {
+        Some((m, rest))
+            if ["json", "jsonl", "yaml", "toml"].contains(&m.as_str())
+                && !std::path::Path::new(m).exists() =>
+        {
+            (Some(m.as_str()), rest)
+        }
+        _ => (None, a.args.as_slice()),
+    };
+    let mut args = expand_dirs(rest, a.package.is_some(), name.as_ref())?;
+    if let Some(m) = mode {
+        let exts: &[&str] = match m {
+            "yaml" => &[".yaml", ".yml"],
+            "jsonl" => &[".jsonl", ".ldjson", ".ndjson"],
+            "json" => &[".json"],
+            _ => &[".toml"],
+        };
+        args.retain(|f| exts.iter().any(|e| f.ends_with(e)));
+    }
     let mut inp = input::classify(&env, &args)?;
     // `cue` imports the files of the instance, which it sorts by name.
     inp.data.sort_by(|x, y| x.display.cmp(&y.display));
@@ -44,16 +63,22 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             continue;
         }
         if let Some(interp) = d.interp.or(detected) {
-            let text = schema(&env, a, &opts, d, &data, interp, &lang)?;
+            let (text, _) = schema(&env, a, &opts, d, &data, interp, &lang)?;
             out(a, d, &text, &mut stdout)?;
             continue;
         }
         let labels = if a.path.is_empty() {
-            vec![Vec::new(); docs.len()]
+            vec![Some(Vec::new()); docs.len()]
         } else {
             let arg = format!("{}:", fmt_name(d.fmt));
             input::data_labels(&env, &[arg, d.display.clone()], &opts)?
         };
+        // Null documents the labels could not be taken from are left out.
+        let (docs, labels): (Vec<_>, Vec<_>) = docs
+            .into_iter()
+            .zip(labels)
+            .filter_map(|(doc, ls)| Some((doc, ls?)))
+            .unzip();
         let mut g = Gen {
             src: Some(&d.src),
             hoist: EvalArgs::on(a.recursive).then(cuetext::Hoist::default),
@@ -140,44 +165,81 @@ pub(crate) struct SchemaInput {
     pub display: String,
     /// The converted file.
     pub text: String,
+    /// Offsets in `text` paired with offsets in `src`, for positions.
+    pub map: Vec<(u32, u32)>,
+    /// The schema source.
+    pub src: String,
     /// `OpenAPI` (whose title is the package doc comment) rather than JSON Schema (whose
     /// title is a file comment).
     pub openapi: bool,
 }
 
-/// The schema inputs among `def`/`eval` arguments: `jsonschema:`/`openapi:` files, or a
-/// lone data file that `cue` detects as a schema. `None` if the arguments are anything else.
+/// The schema inputs among `def`/`eval` arguments when all of them are: `jsonschema:`/
+/// `openapi:` files, or data files that `cue` detects as schemas. `None` otherwise.
 pub(crate) fn schema_inputs(a: &EvalArgs) -> Result<Option<Vec<SchemaInput>>> {
-    let qualified = a
-        .args
-        .iter()
-        .any(|x| x.starts_with("jsonschema") || x.starts_with("openapi"));
-    let lone_data = matches!(a.args.as_slice(), [f] if [".json", ".yaml", ".yml"].iter().any(|e| f.ends_with(e)));
-    if !qualified && !lone_data {
-        return Ok(None);
+    let (schemas, rest) = split_schemas(a)?;
+    Ok((rest.is_empty() && !schemas.is_empty()).then_some(schemas))
+}
+
+/// Splits the arguments into schema inputs (converted to CUE) and the rest: files after a
+/// `jsonschema:`/`openapi:` qualifier, and JSON/YAML files with a JSON Schema `$schema` or an
+/// `OpenAPI` version, as `cue` interprets them.
+pub(crate) fn split_schemas(a: &EvalArgs) -> Result<(Vec<SchemaInput>, Vec<String>)> {
+    let is_schema_q = |q: &str| q.starts_with("jsonschema") || q.starts_with("openapi");
+    let candidate = |x: &str| [".json", ".yaml", ".yml"].iter().any(|e| x.ends_with(e));
+    if !a.args.iter().any(|x| is_schema_q(x) || candidate(x)) {
+        return Ok((Vec::new(), a.args.clone()));
     }
     let env = Env::new()?;
-    let inp = input::classify(&env, &a.args)?;
-    if !inp.cue.is_empty() || inp.stdin_cue.is_some() {
-        return Ok(None);
-    }
     let mut opts = cuecue::DataOptions::default();
     opts.path.clone_from(&a.path);
     opts.with_context = EvalArgs::on(a.with_context);
     let lang = language_version(&env, a.language_version.as_deref());
-    let mut out = Vec::new();
-    for d in &inp.data {
+    let (mut schemas, mut rest) = (Vec::new(), Vec::new());
+    // A standalone qualifier applies to the files after it.
+    let mut qual: Option<&str> = None;
+    for x in &a.args {
+        if let Some(q) = x.strip_suffix(':').filter(|q| !q.contains(['/', '.'])) {
+            qual = Some(q);
+            if !is_schema_q(q) {
+                rest.push(x.clone());
+            }
+            continue;
+        }
+        let combined = x.split_once(':').filter(|(q, _)| is_schema_q(q));
+        let (q, file) = match (combined, qual) {
+            (Some((q, f)), _) => (Some(q), f),
+            (None, Some(q)) if is_schema_q(q) => (Some(q), x.as_str()),
+            (None, None) if candidate(x) => (None, x.as_str()),
+            _ => {
+                rest.push(x.clone());
+                continue;
+            }
+        };
+        let args = match q {
+            Some(q) => vec![format!("{q}:"), file.to_owned()],
+            None => vec![file.to_owned()],
+        };
+        let inp = input::classify(&env, &args)?;
+        let Some(d) = inp.data.first() else {
+            rest.push(x.clone());
+            continue;
+        };
         let data = d.decode()?;
         let Some(interp) = d.interp.or_else(|| detect(&data)) else {
-            return Ok(None);
+            rest.push(x.clone());
+            continue;
         };
-        out.push(SchemaInput {
+        let (text, map) = schema(&env, a, &opts, d, &data, interp, &lang)?;
+        schemas.push(SchemaInput {
             display: d.display.clone(),
-            text: schema(&env, a, &opts, d, &data, interp, &lang)?,
+            text,
+            map,
+            src: d.src.clone(),
             openapi: interp == Interp::OpenApi,
         });
     }
-    Ok(Some(out))
+    Ok((schemas, rest))
 }
 
 /// Writes an imported file: to stdout (collected in `stdout`) or next to the input.
@@ -229,7 +291,8 @@ fn detect(data: &cuecue_encoding::Data<'_>) -> Option<Interp> {
     }
 }
 
-/// Converts a JSON Schema or `OpenAPI` file to CUE, placed under `-l` labels if any.
+/// Converts a JSON Schema or `OpenAPI` file to CUE, placed under `-l` labels if any, with
+/// the map of its offsets back to the source (empty when placed).
 fn schema(
     env: &Env,
     a: &EvalArgs,
@@ -238,7 +301,7 @@ fn schema(
     data: &cuecue_encoding::Data<'_>,
     interp: Interp,
     lang: &str,
-) -> Result<String> {
+) -> Result<(String, Vec<(u32, u32)>)> {
     use cuecue_schema::{jsonschema, openapi};
     let format = match d.fmt {
         input::DataFmt::Yaml => jsonschema::Format::Yaml,
@@ -263,7 +326,7 @@ fn schema(
                     _ => {}
                 }
             }
-            jsonschema::extract(data, &d.display, &d.src, format, &cfg)
+            jsonschema::extract_with_map(data, &d.display, &d.src, format, &cfg)
         }
         Interp::OpenApi => {
             let opt = |k: &str| d.interp_opts.iter().find(|(n, _)| n == k).map(|o| o.1);
@@ -273,12 +336,12 @@ fn schema(
                 strict_features: opt("strictFeatures").unwrap_or(strict),
                 strict_keywords: opt("strictKeywords").unwrap_or(strict),
             };
-            openapi::extract(data, &d.display, &d.src, format, &cfg)
+            openapi::extract_with_map(data, &d.display, &d.src, format, &cfg)
         }
     };
-    let text = extracted.map_err(|e| Fail::new(e.details().trim_end()))?;
+    let (text, map) = extracted.map_err(|e| Fail::new(e.details().trim_end()))?;
     if a.path.is_empty() {
-        return Ok(text);
+        return Ok((text, map));
     }
     // Labels are evaluated in the converted schema, or with --with-context in the source.
     let labels = if opts.with_context {
@@ -286,6 +349,7 @@ fn schema(
         input::data_labels(env, &[arg, d.display.clone()], opts)?
             .into_iter()
             .next()
+            .flatten()
             .unwrap_or_default()
     } else {
         let mut ctx = cuecue::Context::new();
@@ -324,7 +388,7 @@ fn schema(
         }
         ls
     };
-    Ok(place(&text, &labels, a.package.as_deref()))
+    Ok((place(&text, &labels, a.package.as_deref()), Vec::new()))
 }
 
 /// `labels: { file body }`, with the file's imports and leading comments kept outside.

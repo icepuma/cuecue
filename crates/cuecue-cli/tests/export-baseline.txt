@@ -50,6 +50,7 @@ cmd/encoding_empty.15
 cmd/encoding_empty.15 yaml
 cmd/encoding_empty.2
 cmd/encoding_empty.2 msg
+cmd/encoding_empty.3
 cmd/encoding_empty.4
 cmd/encoding_empty.4 yaml
 cmd/encoding_empty.5
@@ -58,6 +59,7 @@ cmd/encoding_empty.6
 cmd/encoding_empty.6 yaml
 cmd/encoding_empty.7
 cmd/encoding_empty.7 msg
+cmd/encoding_empty.8
 cmd/encoding_empty.9
 cmd/encoding_empty.9 yaml
 cmd/encoding_jsonl.1
@@ -102,7 +104,9 @@ cmd/eval_e_hidden.3 yaml
 cmd/eval_errs.1
 cmd/eval_expr.1
 cmd/eval_flags.1
+cmd/eval_flags.1 msg
 cmd/eval_flags.2
+cmd/eval_flags.2 msg
 cmd/eval_flags.3
 cmd/eval_hidden.1
 cmd/eval_hidden.1 yaml
@@ -172,9 +176,16 @@ cmd/export_issue2391.2
 cmd/export_issue2391.3
 cmd/export_issue3341.1
 cmd/export_issue3341.1 yaml
+cmd/export_issue3341.2
+cmd/export_issue3341.2 yaml
+cmd/export_issue3341.3
+cmd/export_issue3341.3 yaml
 cmd/export_issue3341.4
+cmd/export_issue3341.5
+cmd/export_issue3341.5 yaml
 cmd/export_issue3341.6
 cmd/export_issue3368.1
+cmd/export_issue3368.1 msg
 cmd/export_issue3368.2
 cmd/export_issue3368.2 msg
 cmd/export_issue3368.3
@@ -214,6 +225,8 @@ cmd/filetypes_matrix.6
 cmd/filetypes_matrix.6 yaml
 cmd/filetypes_matrix.7
 cmd/filetypes_matrix.7 yaml
+cmd/filetypes_matrix.8
+cmd/filetypes_matrix.8 yaml
 cmd/filetypes_pb.3
 cmd/import_yaml_numbers.1
 cmd/import_yaml_numbers.1 yaml
@@ -355,6 +368,8 @@ cmd/modupgrade_unparseable.1
 cmd/modupgrade_unparseable.1 yaml
 cmd/no_read_stdin.1
 cmd/no_read_stdin.1 msg
+cmd/path_flag.1
+cmd/path_flag.1 yaml
 cmd/pkg_resolution_multiple_packages_build_attr.1
 cmd/pkg_resolution_multiple_packages_build_attr.1 yaml
 cmd/pkg_resolution_multiple_packages_build_attr.2
@@ -465,6 +480,8 @@ cmd/vet_issue2511.2
 cmd/vet_issue2704.1
 cmd/vet_issue2704.1 yaml
 cmd/vet_issue2778.1
+cmd/vet_issue3706.1
+cmd/vet_issue3706.1 yaml
 cmd/vet_issue3726.1
 cmd/vet_issue3726.1 msg
 cmd/vet_issue3726.2
@@ -552,6 +569,8 @@ cue/benchmarks/issue3514 yaml
 cue/benchmarks/issue3517
 cue/benchmarks/issue3633
 cue/benchmarks/issue3633 yaml
+cue/benchmarks/issue4513
+cue/benchmarks/issue4513 yaml
 cue/benchmarks/issue572
 cue/benchmarks/issue572 yaml
 cue/benchmarks/listdedup
@@ -646,6 +665,8 @@ cue/comprehensions/issue3762
 cue/comprehensions/issue3762 yaml
 cue/comprehensions/issue3763
 cue/comprehensions/issue3763 yaml
+cue/comprehensions/issue3929
+cue/comprehensions/issue3929 yaml
 cue/comprehensions/issue3996
 cue/comprehensions/issue3996 yaml
 cue/comprehensions/issue4091
@@ -684,6 +705,8 @@ cue/comprehensions/open_iter_writeback
 cue/comprehensions/open_iter_writeback yaml
 cue/comprehensions/optional_ref_yield
 cue/comprehensions/pushdown
+cue/comprehensions/pushdown_inline_cyclic
+cue/comprehensions/pushdown_inline_cyclic yaml
 cue/comprehensions/try
 cue/comprehensions/try_compile_errors
 cue/cycle/015_reference_across_tuples_and_back
@@ -698,6 +721,8 @@ cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
 cue/cycle/chain
+cue/cycle/compbottom
+cue/cycle/compbottom yaml
 cue/cycle/compbottom2
 cue/cycle/compbottomnofinal
 cue/cycle/comprehension
@@ -739,6 +764,8 @@ cue/cycle/issue4203
 cue/cycle/issue4203 yaml
 cue/cycle/issue4210
 cue/cycle/issue4228
+cue/cycle/issue4230
+cue/cycle/issue4230 yaml
 cue/cycle/issue4231
 cue/cycle/issue4244
 cue/cycle/issue4244 yaml
@@ -811,6 +838,8 @@ cue/definitions/issue367
 cue/definitions/issue367 yaml
 cue/definitions/issue370
 cue/definitions/issue370 yaml
+cue/definitions/issue3834
+cue/definitions/issue3834 yaml
 cue/definitions/issue3851
 cue/definitions/issue3851 yaml
 cue/definitions/issue4000
@@ -1152,6 +1181,8 @@ cue/interpolation/incomplete
 cue/interpolation/issue2201
 cue/interpolation/issue487
 cue/interpolation/issue487 yaml
+cue/interpolation/scalars
+cue/interpolation/scalars yaml
 cue/lists/019_list_types
 cue/lists/020_list_compilefail
 cue/lists/021_list_equality

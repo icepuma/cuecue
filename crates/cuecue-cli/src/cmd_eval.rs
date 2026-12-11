@@ -8,6 +8,15 @@ use crate::{EvalArgs, Fail, Result};
 
 /// Flags the embedding API cannot honour yet.
 fn reject_unsupported(a: &EvalArgs) -> Result<()> {
+    // `-n/--name` only exists for `import`.
+    if a.name.is_some() {
+        let long = std::env::args().any(|x| x == "--name" || x.starts_with("--name="));
+        return Err(Fail::new(if long {
+            "unknown flag: --name".to_owned()
+        } else {
+            "unknown shorthand flag: 'n' in -n".to_owned()
+        }));
+    }
     if EvalArgs::on(a.with_context) && a.path.is_empty() && !EvalArgs::on(a.list) {
         return Err(Fail::new(
             "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
@@ -28,6 +37,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
         split: a.merge == Some(false),
+        package: a.package.as_deref().filter(|_| !EvalArgs::on(a.force)),
     }
 }
 
@@ -41,10 +51,16 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     )?;
     sink.package.clone_from(&a.package);
     let env = Env::new()?;
-    let mut l = load(&env, a)?;
+    let mut l = load(&env, a, &opts(a))?;
+    // `-l a: b:` without data files places the whole value.
+    let place = place_labels(a);
     let mut docs = Vec::new();
     for (label, v) in l.values.clone() {
-        docs.push((label, l.ctx.export(v)?));
+        let mut e = l.ctx.export(v)?;
+        for p in resolve(&mut l.ctx, v, &place)?.into_iter().rev() {
+            e = cuecue::Exported::Struct(vec![(p, e)]);
+        }
+        docs.push((label, e));
     }
     if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();
@@ -53,7 +69,8 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         popts.indent = "\t".into();
         let mut texts: Vec<String> = Vec::new();
         for (_, v) in l.values.clone() {
-            texts.push(l.ctx.print(v, &popts));
+            let labels = resolve(&mut l.ctx, v, &place)?;
+            texts.push(place_text(l.ctx.print(v, &popts), &labels, "\t"));
         }
         return sink.write(&sink.cue(&texts));
     }
@@ -86,7 +103,7 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     let mut o = opts(a);
     // Every data document is validated on its own; errors of all of them are reported.
     o.split |= data;
-    let mut l = input::load(&env, &a.args, &o)?;
+    let mut l = load(&env, a, &o)?;
     let concrete = if data {
         Some(a.concrete.unwrap_or(true))
     } else {
@@ -142,7 +159,8 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.definitions = !EvalArgs::on(a.concrete);
     popts.errors = ignore;
     let env = Env::new()?;
-    let mut l = load(&env, a)?;
+    let mut l = load(&env, a, &opts(a))?;
+    let place = place_labels(a);
     let n = a.expression.len();
     let mut out = String::new();
     // Converted schemas are their own package, named by -p.
@@ -160,7 +178,8 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
         if !ignore {
             l.ctx.validate(v, EvalArgs::on(a.concrete))?;
         }
-        out.push_str(&l.ctx.print(v, &popts));
+        let labels = resolve(&mut l.ctx, v, &place)?;
+        out.push_str(&place_text(l.ctx.print(v, &popts), &labels, "    "));
     }
     sink.write(&out)
 }
@@ -183,20 +202,25 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.docs = true;
     popts.schema = true;
     popts.indent = "\t".into();
+    popts.inline_imports = EvalArgs::on(a.inline_imports);
     if let Some(schemas) = crate::cmd_import::schema_inputs(a)? {
         return def_schemas(a, &sink, &popts, &schemas);
     }
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
+    let place = place_labels(a);
     let mut texts = Vec::new();
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
         // `-p` names the package; else each instance keeps its own clause and file comments.
         let head = match &a.package {
             Some(p) => format!("package {p}\n\n"),
+            // A value placed with -l is no longer the package.
+            None if !place.is_empty() => String::new(),
             None => l.heads[i].clone(),
         };
-        texts.push(head + &l.ctx.print(v, &popts));
+        let labels = resolve(&mut l.ctx, v, &place)?;
+        texts.push(head + &place_text(l.ctx.print(v, &popts), &labels, "\t"));
     }
     sink.write(&sink.cue(&texts))
 }
@@ -215,29 +239,23 @@ fn def_schemas(
     let (mut docs, mut package, mut vs) = (Vec::new(), None, Vec::new());
     let mut openapi = false;
     for s in schemas {
-        // The leading comments and package clause are printed here; the rest compiles.
+        // The leading comments and package clause are printed here.
         let mut doc = String::new();
-        let mut body = String::new();
-        let mut leading = true;
         for line in s.text.lines() {
-            if leading && line.starts_with("//") {
+            if line.starts_with("//") {
                 doc.push_str(line);
                 doc.push('\n');
-            } else if leading && let Some(p) = line.strip_prefix("package ") {
+            } else if let Some(p) = line.strip_prefix("package ") {
                 package = Some(p.to_owned());
-            } else {
-                if !line.is_empty() {
-                    leading = false;
-                }
-                body.push_str(line);
-                body.push('\n');
+            } else if !line.is_empty() {
+                break;
             }
         }
         if !doc.is_empty() {
             docs.push(doc);
         }
         openapi |= s.openapi;
-        vs.push(ctx.compile_source(&s.display, &body)?);
+        vs.push(ctx.compile_source_mapped(&s.display, &s.text, &s.src, &s.map)?);
     }
     let v = ctx.unify(&vs);
     ctx.validate(v, false)?;
@@ -337,15 +355,34 @@ const SCHEMA: &str = "\0schema";
 
 /// Loads the arguments: JSON Schema and `OpenAPI` inputs converted and unified, else
 /// [`input::load`].
-fn load(env: &Env, a: &EvalArgs) -> Result<input::Loaded> {
-    let Some(schemas) = crate::cmd_import::schema_inputs(a)? else {
-        return input::load(env, &a.args, &opts(a));
-    };
+fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> {
+    let (schemas, rest) = crate::cmd_import::split_schemas(a)?;
+    if schemas.is_empty() {
+        return input::load(env, &a.args, lopts);
+    }
+    if !rest.is_empty() {
+        // Schema files constrain the values of the other inputs.
+        let mut loaded = input::load(env, &rest, lopts)?;
+        let mut vs = Vec::new();
+        for s in &schemas {
+            vs.push(
+                loaded
+                    .ctx
+                    .compile_source_mapped(&s.display, &s.text, &s.src, &s.map)?,
+            );
+        }
+        for i in 0..loaded.values.len() {
+            let mut all = vs.clone();
+            all.push(loaded.values[i].1);
+            loaded.values[i].1 = loaded.ctx.unify(&all);
+        }
+        return Ok(loaded);
+    }
     let mut ctx = cuecue::Context::new();
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let mut vs = Vec::new();
     for s in &schemas {
-        vs.push(ctx.compile_source(&s.display, &s.text)?);
+        vs.push(ctx.compile_source_mapped(&s.display, &s.text, &s.src, &s.map)?);
     }
     let v = ctx.unify(&vs);
     let mut l = input::Loaded {
@@ -365,4 +402,63 @@ fn load(env: &Env, a: &EvalArgs) -> Result<input::Loaded> {
     }
     l.heads = vec![SCHEMA.to_owned(); l.values.len()];
     Ok(l)
+}
+
+/// The labels of `-l a: b:` without data files, which place the whole value.
+fn place_labels(a: &EvalArgs) -> Vec<String> {
+    if has_data(&a.args) {
+        return Vec::new();
+    }
+    a.path
+        .iter()
+        .flat_map(|p| p.trim_end().trim_end_matches(':').split(':'))
+        .map(|x| x.trim().trim_matches('"').to_owned())
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
+/// The `-l` labels for value `v`: an expression label is evaluated within `v`.
+fn resolve(ctx: &mut cuecue::Context, v: cuecue::Value, labels: &[String]) -> Result<Vec<String>> {
+    labels
+        .iter()
+        .map(|p| {
+            if p.chars()
+                .all(|c| c == '_' || c == '#' || c == '$' || c.is_alphanumeric())
+            {
+                return Ok(p.clone());
+            }
+            let x = ctx.compile_expr(v, p)?;
+            Ok(match ctx.export(x)? {
+                cuecue::Exported::String(s) => s,
+                _ => p.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Printed CUE `text` placed under `labels`; a single field folds into the path
+/// (`a: b: {...}`). `indent` is the printer's indent unit.
+fn place_text(text: String, labels: &[String], indent: &str) -> String {
+    if labels.is_empty() {
+        return text;
+    }
+    let mut t = String::new();
+    for p in labels {
+        t.push_str(&crate::cuetext::label(p));
+        t.push_str(": ");
+    }
+    let parsed = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(0));
+    if matches!(
+        &parsed.ast[parsed.ast.file.decls],
+        [cuecue_syntax::Decl::Field(_)]
+    ) {
+        t.push_str(&text);
+    } else {
+        let _ = write!(t, "{{\n{text}}}\n");
+    }
+    let opts = cuecue_format::FormatOptions {
+        indent: indent.to_owned(),
+        ..cuecue_format::FormatOptions::default()
+    };
+    cuecue_format::format_source(&t, &opts).unwrap_or(t)
 }

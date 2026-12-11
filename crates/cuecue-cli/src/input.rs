@@ -246,6 +246,8 @@ pub(crate) struct LoadOpts<'a> {
     pub tag_vars: bool,
     /// Each data document is its own value (`vet`).
     pub split: bool,
+    /// `-p` without `--force`: data merged into a package of another name is an error.
+    pub package: Option<&'a str>,
 }
 
 /// A loaded set of instances with the selected values.
@@ -447,6 +449,24 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         heads: Vec::new(),
     };
     for inst in &insts {
+        if let Some(p) = opts.package
+            && !inst.data.is_empty()
+            && !inst.files.is_empty()
+            && inst.package != "_"
+            && inst.package != p
+        {
+            return Err(Fail::new(format!(
+                "\"package\" flag clashes with existing package name ({p} vs {})",
+                inst.package
+            )));
+        }
+        // Data alone that holds no documents (an empty JSON Lines file) is no value.
+        if inst.files.is_empty()
+            && !inst.data.is_empty()
+            && l.ctx.data(inst, &opts.data)?.is_empty()
+        {
+            continue;
+        }
         let vs = if inst.data.is_empty() || (opts.schema.is_empty() && !opts.split) {
             vec![l.ctx.build_with(inst, &opts.data)?]
         } else {
@@ -457,8 +477,11 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
                 root
             } else {
                 let mut ss = Vec::new();
+                if inst.files.is_empty() {
+                    return Err(Fail::new("-d/--schema flag specified without a schema"));
+                }
                 for d in opts.schema {
-                    ss.push(l.ctx.compile_expr(root, d)?);
+                    ss.push(l.ctx.compile_expr_as(root, d, "--schema")?);
                 }
                 l.ctx.unify(&ss)
             };
@@ -519,7 +542,7 @@ pub(crate) fn data_labels(
     env: &Env,
     args: &[String],
     opts: &DataOptions,
-) -> Result<Vec<Vec<String>>> {
+) -> Result<Vec<Option<Vec<String>>>> {
     let fs = OsFs::new(&env.root);
     let loader = Loader::with_config(&fs, LoadConfig::new(env.cwd.clone()));
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;

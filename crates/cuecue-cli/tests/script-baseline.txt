@@ -3,7 +3,9 @@ chdir
 cyclecomp
 def_basic
 def_force
+def_inline
 def_issue2251
+def_issue3484
 def_issue3646
 def_jsonschema_from_cue
 def_openapi
@@ -12,6 +14,8 @@ def_openapi_strict
 def_package
 dotfile
 empty_yaml
+encoding_empty
+encoding_toml
 eval_concrete
 eval_datapkg
 eval_e_hidden
@@ -31,8 +35,10 @@ eval_stdin
 eval_tags
 eval_tool
 export
+export_cue
 export_defaulterr
 export_escape
+export_issue3368
 export_issue3371
 export_issue3999
 export_let_nested
@@ -45,11 +51,15 @@ fmt_check
 fmt_diff
 fmt_err
 fmt_files
+fmt_filetypes
 fmt_import_no_module
 fmt_issue1553
 fmt_issue2672
 fmt_issue3329
+fmt_multi
+fmt_parent
 fmt_simplify
+fmt_stdin
 help_doc
 hidden
 import_context
@@ -69,6 +79,7 @@ issue116
 issue174
 issue2207
 issue269
+issue289
 issue2966
 issue304
 issue312
@@ -79,6 +90,7 @@ issue3228
 issue324
 issue3250
 issue3281
+issue3464
 issue3819
 issue398
 issue4025

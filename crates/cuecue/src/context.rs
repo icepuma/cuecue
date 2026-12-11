@@ -165,7 +165,12 @@ impl Context {
     /// The documents of the instance's data files, each its own value (placed by
     /// [`DataOptions::path`]); with [`DataOptions::list`], one list of all of them.
     pub fn data(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Vec<Value>, Error> {
-        let docs = self.documents(inst, opts)?;
+        // Documents left out by their labels are not data.
+        let docs: Vec<_> = self
+            .documents(inst, opts)?
+            .into_iter()
+            .filter_map(|(ls, fi, t)| Some((ls?, fi, t)))
+            .collect();
         if opts.list {
             // One list per placement path, in order of first appearance.
             let mut groups: Vec<(Vec<String>, crate::data::Text)> = Vec::new();
@@ -199,12 +204,13 @@ impl Context {
     }
 
     /// The placement labels ([`DataOptions::path`]) of every document of the instance's data
-    /// files, in order (for `cue import -l`).
+    /// files, in order (for `cue import -l`); `None` for a null document the labels cannot be
+    /// taken from, which `cue` leaves out.
     pub fn data_labels(
         &mut self,
         inst: &Instance,
         opts: &DataOptions,
-    ) -> Result<Vec<Vec<String>>, Error> {
+    ) -> Result<Vec<Option<Vec<String>>>, Error> {
         Ok(self
             .documents(inst, opts)?
             .into_iter()
@@ -218,12 +224,20 @@ impl Context {
         &mut self,
         inst: &Instance,
         opts: &DataOptions,
-    ) -> Result<Vec<(Vec<String>, usize, crate::data::Text)>, Error> {
-        let mut docs: Vec<(Vec<String>, usize, crate::data::Text)> = Vec::new();
+    ) -> Result<Vec<(Option<Vec<String>>, usize, crate::data::Text)>, Error> {
+        let mut docs: Vec<(Option<Vec<String>>, usize, crate::data::Text)> = Vec::new();
         for df in &inst.data {
             let src = df.text().unwrap_or_default();
             let fi = self.add_file(self.display(&df.path), src, Vec::new());
             let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
+            // Text files (`.txt`, `text:`) are one string.
+            if df.kind == cuecue_load::FileKind::Text {
+                let mut t = crate::data::Text::default();
+                t.map.push((0, 0));
+                crate::data::quote(&mut t.text, src, '"');
+                docs.push((opts.path.is_empty().then(Vec::new), fi, t));
+                continue;
+            }
             let data = df.decode(fid).map_err(|e| {
                 let name = match &self.os_root {
                     Some(r) => format!("{r}/{}", df.path.trim_start_matches("./")),
@@ -256,7 +270,7 @@ impl Context {
                 let mut t = crate::data::Text::default();
                 t.node(doc, src, json);
                 let labels = if opts.path.is_empty() {
-                    Vec::new()
+                    Some(Vec::new())
                 } else {
                     let scope = if opts.with_context {
                         let mut c = crate::data::Text::default();
@@ -279,10 +293,29 @@ impl Context {
                     };
                     let v = self.compile_text(fi, &scope)?;
                     let mut ls = Vec::new();
+                    let mut failed = None;
                     for l in &opts.path {
-                        ls.extend(self.label(v, l)?);
+                        match self.label(v, l) {
+                            Ok(x) => ls.extend(x),
+                            Err(e) => {
+                                failed = Some(e);
+                                break;
+                            }
+                        }
                     }
-                    ls
+                    match failed {
+                        // `cue` leaves out null documents that labels cannot be taken from.
+                        Some(_)
+                            if matches!(
+                                doc.kind(),
+                                cuecue_encoding::Kind::Null | cuecue_encoding::Kind::Empty
+                            ) =>
+                        {
+                            None
+                        }
+                        Some(e) => return Err(e),
+                        None => Some(ls),
+                    }
                 };
                 docs.push((labels, fi, t));
             }
@@ -306,9 +339,20 @@ impl Context {
             return Ok(out);
         }
         let fail = |m: String| Error::msg(format!("error evaluating label {l}: {m}"));
+        // Text that is not one expression is taken for a full path missing its colon.
+        let parsed = cuecue_syntax::parse_file(l, cuecue_syntax::FileId(0));
+        let is_expr = parsed.diagnostics.is_empty()
+            && matches!(
+                &parsed.ast[parsed.ast.file.decls],
+                [cuecue_syntax::Decl::Embed(_)]
+            );
         let v = self.compile_expr(scope, l).map_err(|e| {
-            if e.diagnostics.first().is_some_and(|d| d.positions.iter().all(|p| !p.starts_with("--"))) {
-                fail(e.diagnostics[0].msg.clone())
+            if is_expr {
+                fail(
+                    e.diagnostics
+                        .first()
+                        .map_or_else(String::new, |d| d.msg.clone()),
+                )
             } else {
                 Error::msg(format!(
                     "labels must be expressions (-l foo -l 'strings.ToLower(bar)') or full paths (-l '\"foo\": \"\\(strings.ToLower(bar))\":) : path {l:?} must end with a colon"
@@ -355,6 +399,23 @@ impl Context {
     /// resolve; other imports do not.
     pub fn compile_source(&mut self, display: &str, src: &str) -> Result<Value, Error> {
         let fi = self.add_file(display.to_owned(), src, vec![(0, 0)]);
+        self.compile_file(fi, src)
+    }
+
+    /// [`Context::compile_source`] for CUE generated from `orig` (such as a JSON Schema):
+    /// `map` pairs offsets in `src` with offsets in `orig`, sorted, and positions show in
+    /// `orig`. An empty map shows positions in `src`.
+    pub fn compile_source_mapped(
+        &mut self,
+        display: &str,
+        src: &str,
+        orig: &str,
+        map: &[(u32, u32)],
+    ) -> Result<Value, Error> {
+        if map.is_empty() {
+            return self.compile_source(display, src);
+        }
+        let fi = self.add_file(display.to_owned(), orig, map.to_vec());
         self.compile_file(fi, src)
     }
 
@@ -406,7 +467,18 @@ impl Context {
     /// fields, unresolved names such as `strings` to standard library packages (like
     /// `cue eval -e`). Positions in it show as `--expression`.
     pub fn compile_expr(&mut self, scope: Value, expr: &str) -> Result<Value, Error> {
-        let fi = self.add_file("--expression".into(), expr, vec![(0, 0)]);
+        self.compile_expr_as(scope, expr, "--expression")
+    }
+
+    /// [`Context::compile_expr`] with positions in `expr` shown as `display` (`cue vet -d`
+    /// shows `--schema`).
+    pub fn compile_expr_as(
+        &mut self,
+        scope: Value,
+        expr: &str,
+        display: &str,
+    ) -> Result<Value, Error> {
+        let fi = self.add_file(display.into(), expr, vec![(0, 0)]);
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
         // It must be one expression: a file of a single embedded declaration.
         let p = cuecue_syntax::parse_file(expr, cuecue_syntax::FileId(file));
