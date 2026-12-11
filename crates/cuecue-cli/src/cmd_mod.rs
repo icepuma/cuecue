@@ -173,7 +173,17 @@ fn read(root: &Path) -> Result<ModFile> {
 }
 
 fn write(root: &Path, mf: &ModFile) -> Result<()> {
-    std::fs::write(module_file(root), mf.format()).map_err(err)
+    write_if_changed(&module_file(root), &mf.format())
+}
+
+/// Go's `writeFileIfChanged`: a file whose content would not change is left alone, so its
+/// modification time stays.
+fn write_if_changed(path: &Path, data: &str) -> Result<()> {
+    match std::fs::read(path) {
+        Ok(old) if old == data.as_bytes() => Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+        _ => std::fs::write(path, data).map_err(err),
+    }
 }
 
 /// Resolves and checks a `--language-version` value.
@@ -407,7 +417,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
                         Some(m) => m,
                         None => read(&root)?,
                     };
-                    std::fs::write(&local_path, local.format_local(&base)).map_err(err)
+                    write_if_changed(&local_path, &local.format_local(&base))
                 }
                 // No module replaces remain: the file serves no purpose.
                 None => match std::fs::remove_file(&local_path) {
@@ -550,5 +560,5 @@ fn edit_local(root: &Path, base: &ModFile, edits: &[ReplaceEdit]) -> Result<()> 
             _ => Ok(()),
         };
     }
-    std::fs::write(&path, local.format_local(base)).map_err(err)
+    write_if_changed(&path, &local.format_local(base))
 }
