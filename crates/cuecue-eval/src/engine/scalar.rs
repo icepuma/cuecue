@@ -38,7 +38,8 @@ impl Engine {
                 }
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
-                        let ps = self.store.v(v).pos.clone();
+                        let mut ps = self.store.v(v).pos.clone();
+                        ps.extend(self.check_positions(v, &val));
                         self.add_err(v, bound_first(b, &val, pos, &ps).arc());
                     }
                     return;
@@ -71,7 +72,9 @@ impl Engine {
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
                     if let Err(b) = self.check_constraint(&concrete, c) {
-                        let b = bound_first(b, c, *cp, &[pos]);
+                        let mut rest = vec![pos];
+                        rest.extend(self.check_positions(v, c));
+                        let b = bound_first(b, c, *cp, &rest);
                         self.add_err(v, b.arc());
                         return;
                     }
@@ -87,6 +90,22 @@ impl Engine {
                     vx.pos.push(pos);
                 }
             }
+        }
+    }
+
+    /// The further positions of a failed check `c` of `v`. Go validates `=~`, `!~`, `!=`,
+    /// `==` and validators against the node in `runChecks`, and `NewPosf` adds the node's
+    /// leaf conjuncts (`appendNodePositions`); a lower or upper bound is checked against the
+    /// scalar in `validateValue` and adds none.
+    fn check_positions(&self, v: VertexId, c: &Value) -> Vec<Pos> {
+        match c {
+            Value::Bound(BoundOp::Lt | BoundOp::Le | BoundOp::Gt | BoundOp::Ge, _) => Vec::new(),
+            Value::Bound(..) | Value::Validator(_) => self
+                .conjunct_positions(v)
+                .into_iter()
+                .filter(|p| !p.is_none())
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
