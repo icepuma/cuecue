@@ -46,6 +46,8 @@ pub(crate) struct DefId {
     pub outer: bool,
     /// An embedding of a struct literal (Go's `FromEmbed`).
     pub from_embed: bool,
+    /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).
+    pub stat: u32,
 }
 
 impl PartialEq for DefId {
@@ -437,13 +439,8 @@ impl Store {
 
     /// Follows forwarding to the vertex that holds the value.
     pub(crate) fn deref(&self, mut id: VertexId) -> VertexId {
-        let mut n = 0;
         while let Some(f) = self.v(id).forward {
             id = f;
-            n += 1;
-            if n > 1000 {
-                break;
-            }
         }
         id
     }

@@ -94,6 +94,24 @@ impl std::fmt::Debug for Context {
     }
 }
 
+/// Go's `adt.counts`: the evaluation statistics of every context dropped so far.
+static TOTAL_STATS: std::sync::Mutex<Option<cuecue_eval::Stats>> = std::sync::Mutex::new(None);
+
+/// The evaluation statistics of every [`Context`] dropped so far (Go's `adt.TotalStats`).
+pub fn total_stats() -> cuecue_eval::Stats {
+    TOTAL_STATS.lock().ok().and_then(|s| *s).unwrap_or_default()
+}
+
+/// A context adds its statistics to [`total_stats`] when it is done (Go's `adt.AddStats`).
+impl Drop for Context {
+    fn drop(&mut self) {
+        let s = self.stats();
+        if let Ok(mut t) = TOTAL_STATS.lock() {
+            t.get_or_insert_default().add(&s);
+        }
+    }
+}
+
 impl Default for Context {
     fn default() -> Self {
         Context::new()
@@ -132,6 +150,11 @@ impl Context {
         })
     }
 
+    /// The evaluation statistics of this context so far.
+    pub fn stats(&self) -> cuecue_eval::Stats {
+        self.rt.stats()
+    }
+
     /// The package or file value `v` is part of, which references within it are relative to.
     pub fn root_of(&self, v: Value) -> Value {
         Value(self.rt.root_of(v.0))
@@ -139,8 +162,11 @@ impl Context {
 
     /// A context with the given builtin packages (stdlib, host packages).
     pub fn with_registry(registry: Registry) -> Context {
+        // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).
+        let mut rt = Runtime::new(registry);
+        rt.set_sort_fields(crate::DebugFlags::from_env().sort_fields);
         Context {
-            rt: Runtime::new(registry),
+            rt,
             files: Vec::new(),
             pkgs: HashMap::new(),
             import_paths: HashMap::new(),

@@ -7,6 +7,8 @@
 pub struct DebugFlags {
     pub tools_flow: bool,
     pub parser_trace: bool,
+    /// Fields in a struct are sorted by name instead of in source order.
+    pub sort_fields: bool,
 }
 
 /// Go's `cuedebug.Config` fields, lower-cased, and whether each is an int.
@@ -65,6 +67,7 @@ impl DebugFlags {
             match name {
                 "toolsflow" => flags.tools_flow = on,
                 "parsertrace" => flags.parser_trace = on,
+                "sortfields" => flags.sort_fields = on,
                 _ => {}
             }
         }
@@ -106,10 +109,11 @@ mod tests {
     #[test]
     fn parses_like_cuedebug() {
         assert_eq!(
-            DebugFlags::parse("toolsflow,parsertrace=1,logeval=2,sharing=false"),
+            DebugFlags::parse("toolsflow,parsertrace=1,logeval=2,sharing=false,sortfields"),
             Ok(DebugFlags {
                 tools_flow: true,
-                parser_trace: true
+                parser_trace: true,
+                sort_fields: true,
             })
         );
         assert_eq!(

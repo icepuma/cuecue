@@ -20,13 +20,13 @@ mod print;
 mod textproto;
 
 pub use args::{ArgOptions, Built, Selected};
-pub use context::{Context, DataOptions, Value, registry};
+pub use context::{Context, DataOptions, Value, registry, total_stats};
 /// The builtin interface, for host packages (see [`Context::in_call`]).
 pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
     Attr, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Literal,
-    Num, NumKind, Op, Reference, SrcKind,
+    Num, NumKind, Op, Reference, SrcKind, Stats,
 };
 pub use cuecue_load::{
     Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,

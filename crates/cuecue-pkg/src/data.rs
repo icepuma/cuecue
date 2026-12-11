@@ -15,6 +15,10 @@ pub(crate) fn to_data(c: &mut Call<'_>, v: &Val) -> Result<Data<'static>, CallEr
 }
 
 fn node(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<NodeId, CallError> {
+    cuecue_eval::grow_stack(|| node_inner(c, v, b))
+}
+
+fn node_inner(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<NodeId, CallError> {
     let sp = Span::new(0, 0);
     let k = c.kind_of(v);
     if k == Kind::LIST {

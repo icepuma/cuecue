@@ -50,6 +50,7 @@ cmd_run
 cmd_run_list
 cmd_serve
 cmd_short
+cmd_stdin
 cmd_tags
 cmd_tags_vars
 cmd_task_failed_path
@@ -426,6 +427,8 @@ registry_with_pkg
 registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
+sortfields
+stats
 stdin_read_once
 symlink
 test_files

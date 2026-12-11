@@ -277,6 +277,58 @@ def main():
             print(f"\n### {cause} ({owner}, {len(cases)})\n")
             for case, diff in sorted(cases):
                 print(f"- `{case}`: {diff}")
+    print(STATS_GAPS, end="")
+
+
+# Evaluation statistics (`CUE_STATS_FILE`) no suite measures yet: counter values differing
+# from `cue` v0.18.0 (Go/cuecue), found by comparing against Go by hand. Delete an entry
+# when it matches.
+STATS_GAPS = """
+## Evaluation statistics (`CUE_STATS_FILE`)
+
+`stats.txtar` passes. Counter values are parity too; these differ (Go/cuecue). Delete an
+entry when it matches.
+
+### counter differs: evaluation order or laziness (eval, 7 runs)
+
+- `x: {for k, v in {p: 1, q: 2} {(k): v}}` (`export`): Unifications 7/5, Conjuncts 11/9,
+  ConjunctInfos 7/5. Go's `ForClause.yield` runs each source arc to `arcTypeKnown`
+  (`a.getState(c).process`), which unifies `p` and `q`; cuecue reads the source arcs'
+  conjuncts without evaluating them.
+- same (`def`): Unifications 9/5, Conjuncts 13/9, ConjunctInfos 9/5, Freed 6/4, Reused 1/0,
+  Allocs 8/7. As above, plus Go's `export.Def` finalizes two value vertices
+  (`mergeValues`) that cuecue does not build.
+- `a?: 1, b!: int, c: 2, _h: 3, #D: {x: int}` (`export`): Unifications 7/5, Conjuncts 7/5,
+  ConjunctInfos 7/5, OrderEdges 0/4. Go's `cue export` validates before encoding
+  (`Validate(Concrete)` finalizes the optional and required fields too) and stops at
+  `b: field is required` before any toposort; cuecue leaves optional/required fields
+  unevaluated and sorts fields while exporting.
+- `#A: {a: int, b?: string}, x: #A & {a: 1}, y: x.a + 1` (`export`): Unifications 8/6,
+  Conjuncts 11/9, ConjunctInfos 10/8. Go finalizes the optional `b` of `#A` and of `x`;
+  cuecue leaves optional fields unevaluated.
+- `let X = {a: 1}, b: X.a, c: [for v in [1,2] {v * 2}]` (`export`): Unifications 10/9,
+  NumCloseIDs 0/1, ConjunctInfos 10/9, Freed 7/5, Reused 2/0, Allocs 8/10. Go evaluates the
+  let as an arc of the root and `X.a` through it, frees the let at its own finalization
+  (`reclaimTempBuffers`), and evaluates the list source as an inline vertex reusing those
+  node contexts; cuecue's let vertex is never finalized, `X.a` resolves without evaluating
+  the arc (and takes a closedness ID Go's shared reference does not), and the source
+  elements are evaluated later.
+- `a: {x: 1} | {x: 2}, a: x: 1` (`export`): Unifications 3/4, Conjuncts 8/9,
+  ConjunctInfos 3/4; (`def`): Unifications 6/5, Conjuncts 11/10, ConjunctInfos 6/5,
+  Freed 8/6, Reused 2/0. Not traced yet; Go also counts 3 GenerationMismatch here (see
+  below), so its disjunct overlay likely evaluates the struct disjuncts differently.
+
+### counter not ported (eval)
+
+- MaxReqSets: Go's `getReqSets` (`typocheck.go`) counts the largest set of typo-check
+  requirement sets a node gets (`#D: {x: int}, v: #D & {x: 1}`: 1/0 under `export` and
+  `def`; also `#A: {a: int, b?: string}, x: #A & {a: 1}, y: x.a + 1` and
+  `#A: {a: int}, x: #A, x: a: 1`). Needs Go's requirement sets (`reqDefIDs`, `filterTop`,
+  `markIgnored`) beside our closedness model.
+- GenerationMismatch: Go counts a disjunct overlay found on a node of an older generation
+  (`unify.go`; `a: int | string, a: 1, b: *"x" | string`: 1/0, and the `{x: 1} | {x: 2}`
+  case above: 3/0). cuecue's disjuncts are fresh vertices with no overlay generations.
+"""
 
 
 main()

@@ -13,15 +13,15 @@ goroutine stack must not overflow ours.
 |---|---|---|
 | parser `maxNestLevel` | 10,000 | 10,000 |
 | parser `maxChainLevel` | 100,000 | 100,000 |
-| `adt.MaxRepeatCount` (list/string repeat) | 1,000,000 | check |
-| `adt.maxFuncTypeDepth`, `maxWitnesses` | 8, 48 | check |
-| `convert.maxNestingDepth` | 10,000 | check |
+| `adt.MaxRepeatCount` (list/string repeat) | 1,000,000 | 1,000,000 |
+| `adt.maxFuncTypeDepth`, `maxWitnesses` | 8, 48 | 8, 48 |
+| `convert.maxNestingDepth` | 10,000 | 10,000 (flow task data) |
 | YAML `MaxAliasNodes` | 50,000 | 50,000 |
 | go-yaml flow level / indents | 10,000 | 10,000 |
 | JSON nesting (Go `encoding/json`) | 10,000 | 10,000 |
 | go-toml `maxValueNesting` | 10,000 | 10,000 |
-| evaluation steps | none | 5,000,000 default: make opt-in |
-| evaluation depth | none (1 GB goroutine stack) | 2,000 default: make opt-in, grow the stack |
+| evaluation steps | none | none (opt-in `Limits::max_steps`) |
+| evaluation depth | none (1 GB goroutine stack) | none (opt-in `Limits::max_depth`); the stack grows |
 
 Every entry below is a known shortcut. Delete the entry when it is fixed.
 
@@ -29,6 +29,7 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 |---|---|---|---|
 | `cuecue-eval/src/engine/share.rs` `finish_sharing` | a reference target that already failed is copied (unified in), not shared, so its parent's eager closedness errors are not inherited | lazy closedness checks as in Go (checked when the parent finalizes); then share failed targets like `finalizeSharing` | evaluator |
 | `cuecue-eval/src/engine/comprehension.rs` `run_comps` | a comprehension deadlock is only seen among the comprehensions of one vertex, through trial reads; `for` over a field set still being evaluated is a `cycle with field` error. Go reports `cyclic reference to field` across vertices too (`t: {x: {if t.y.q == _\|_ {p: 1}}, y: {if t.x.p == _\|_ {q: 1}}}`), and in `{for k, _ in t {...}, if t.c == _\|_ {b: 1}}` the `for` does not wait | Go's blocked tasks (`addBlocking`, `unblockTasks`) and `ArcPending` arcs with parent tasks | evaluator |
+| `cuecue-cli/src/stats.rs` `fetch` | `CUE_TEST_MEMSTATS` and `CUE_TEST_SYSUSAGE` replace the allocation and process counters in every run; Go's `fetchStats` honours them only under `testing.Testing()`, i.e. in its test binary | honour them only in the test build of the CLI: a test-only build flag (feature or `cfg`) set by the script harness, which then must run that build instead of the release binary | cli |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call

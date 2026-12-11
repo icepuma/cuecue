@@ -185,6 +185,9 @@ pub(crate) enum Ir {
     /// The value of the field a pattern constraint is applied to (`[string]~(K,V)`).
     ValueRef {
         up: u32,
+        /// A postfix field alias of a pattern or dynamic field (Go's `DynamicReference`),
+        /// not a value alias `f: X=v` (Go's `ValueReference`).
+        field_alias: bool,
     },
     /// `x` evaluated in the `up`-th enclosing scope: the label expression of a dynamic field,
     /// shared by the field and the references to its aliases (`(k)~(K,V)`).
