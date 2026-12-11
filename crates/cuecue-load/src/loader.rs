@@ -274,6 +274,7 @@ impl<'a> Loader<'a> {
             display_root: None,
             module: self.module.clone(),
             version: self.version(),
+            dep: None,
         }
     }
 
@@ -523,14 +524,25 @@ impl<'a> Loader<'a> {
         }
         if found.len() > 1 {
             let mut s = format!("ambiguous import: found package {unq} in multiple locations:");
-            for (m, d, _) in found.iter().rev() {
+            // Go finds modules from the longest candidate module path to the shortest, after
+            // `cue.mod/{gen,usr,pkg}`, and reports them in reverse.
+            let mut shown: Vec<_> = found.iter().collect();
+            shown.sort_by_key(|(m, _, _)| {
+                (
+                    m != "local",
+                    std::cmp::Reverse(m.split('@').next().map_or(0, str::len)),
+                )
+            });
+            shown.reverse();
+            for (m, d, _) in shown {
                 let _ = write!(s, "\n\t{m} ({d})");
             }
             return Err(not_found(s));
         }
         let Some((_, _, dirs)) = found.pop() else {
+            let hint = self.resolver.map_or_default(|r| r.missing_hint(path));
             return Err(not_found(format!(
-                "cannot find module providing package {unq}"
+                "cannot find module providing package {unq}{hint}"
             )));
         };
         let mode = Mode::Named(ip.qualifier.clone());
@@ -545,6 +557,7 @@ impl<'a> Loader<'a> {
                 display_root: Some(&p.display_root),
                 version: module.as_ref().and_then(|m| m.language_version.clone()),
                 module: module.map(Arc::new),
+                dep: Some(&p.module),
             };
             let req = Request {
                 loc: &loc,
@@ -553,6 +566,21 @@ impl<'a> Loader<'a> {
                 ancestors: true,
                 rel_dir: p.dir.clone(),
             };
+            // Go reads the imports of every CUE file in the directory first
+            // (`modimports.AllImports`).
+            for e in ext_fs.read_dir(&p.dir).unwrap_or_default() {
+                if e.is_dir || !e.name.ends_with(".cue") {
+                    continue;
+                }
+                let f = join(&p.dir, &e.name);
+                if let Err(err) = ext_fs.read_file(&f) {
+                    let shown = rel(&f, &p.module_root);
+                    return Err(not_found(format!(
+                        "cannot get imports: open {shown}: {}",
+                        crate::error::go_io_error(&err)
+                    )));
+                }
+            }
             let builts = self.import_pkg(&req)?;
             return self.import_instance(&loc, builts, &p.dir, path, &ip, &not_found);
         }
@@ -711,13 +739,27 @@ impl<'a> Loader<'a> {
                     ])
                     .unwrap_or_else(|| LoadError::new(msg)));
                 }
-                match self.import(&p) {
+                // A dependency's package names its imports by its own default major
+                // versions and replaces (Go's `Package.CanonicalImportPath`).
+                let canonical = match (loc.dep, self.resolver) {
+                    (Some(dep), Some(r)) => r.canonical_import(dep, &p).map_err(LoadError::new),
+                    _ => Ok(p.clone()),
+                };
+                match canonical.and_then(|c| self.import(&c)) {
                     Ok(i) => {
                         imports.insert(p, i);
                     }
-                    Err(e) if !e.1.is_empty() => return Err(e),
+                    // A list of errors ([`LoadError::join`]) stays as it is; a message's own
+                    // continuation lines are tab-indented.
+                    Err(e) if e.0.lines().skip(1).any(|l| !l.starts_with('\t')) => {
+                        return Err(e);
+                    }
+                    // `cue/build` wraps a failed import at the import's position, ahead of the
+                    // positions of the failure itself (`errors.Wrapf`).
                     Err(e) => {
-                        return Err(LoadError::at(format!("import failed: {}", e.0), pos));
+                        let mut at: Vec<ErrorPos> = pos.into_iter().collect();
+                        at.extend(e.1);
+                        return Err(LoadError(format!("import failed: {}", e.0), at));
                     }
                 }
             }

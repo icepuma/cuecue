@@ -9,7 +9,9 @@ use crate::module::{self, Version, split_path_version};
 use crate::semver;
 use cuecue_syntax::{Ast, Constraint, Decl, ExprId, ExprKind, FileId, Label, UnaryOp, parse_file};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+
+mod format;
+use format::{emit_field, quote_label, render_inline, render_lines, sorted};
 
 /// The CUE language version this crate implements (`cueversion.LanguageVersion`).
 pub const LANGUAGE_VERSION: &str = "v0.18.0";
@@ -231,7 +233,7 @@ impl ModFile {
     }
 
     /// Validates derived invariants (`File.init`).
-    fn init(&self, strict: bool) -> Result<(), String> {
+    pub(crate) fn init(&self, strict: bool) -> Result<(), String> {
         match split_path_version(&self.module) {
             (_, major, true) => {
                 if semver::major(major) != major {
@@ -278,8 +280,21 @@ impl ModFile {
 }
 
 fn parse(data: &[u8], filename: &str, strict: bool) -> Result<ModFile> {
-    let err = |reason: String| Error::ModFile {
+    let mf = parse_raw(data, None)?;
+    mf.init(strict).map_err(|reason| Error::ModFile {
         file: filename.to_owned(),
+        reason,
+    })?;
+    Ok(mf)
+}
+
+/// Go's `parse`: syntax and schema checks, without `File.Init`. A file without
+/// `language.version` takes `default_lang` (a `local-module.cue` inherits module.cue's).
+///
+/// Like Go's, these errors do not name the file (only `File.Init` errors do).
+pub(crate) fn parse_raw(data: &[u8], default_lang: Option<&str>) -> Result<ModFile> {
+    let err = |reason: String| Error::ModFile {
+        file: String::new(),
         reason,
     };
     let src = std::str::from_utf8(data)
@@ -293,7 +308,10 @@ fn parse(data: &[u8], filename: &str, strict: bool) -> Result<ModFile> {
                 other.kind()
             )));
         }
-        None => return Err(err("no language version declared in module.cue".into())),
+        None => match default_lang {
+            Some(v) => v.to_owned(),
+            None => return Err(err("no language version declared in module.cue".into())),
+        },
     };
     if !semver::is_valid(&lang) {
         return Err(err(format!(
@@ -314,8 +332,11 @@ fn parse(data: &[u8], filename: &str, strict: bool) -> Result<ModFile> {
             "cannot find schema suitable for reading module file with language version {lang:?}"
         )));
     };
-    let mf = decode(&value, schema).map_err(|e| err(format!("invalid module file value: {e}")))?;
-    mf.init(strict).map_err(err)?;
+    let mut mf =
+        decode(&value, schema).map_err(|e| err(format!("invalid module file value: {e}")))?;
+    if mf.language.is_none() {
+        mf.language = Some(lang);
+    }
     Ok(mf)
 }
 
@@ -439,8 +460,8 @@ fn decode_dep(path: &str, d: &Lit, has_replace: bool) -> Result<Dep, String> {
 pub(crate) fn read_data_file(src: &str) -> Result<Lit, String> {
     let res = parse_file(src, FileId(0));
     if let Some(d) = res.diagnostics.first() {
-        let lc = cuecue_syntax::SourceMap::new(src).line_col(d.span.start);
-        return Err(format!("{}:{}: {}", lc.line, lc.col, d.message));
+        // Like Go's `errors.Error()`: the message without its position.
+        return Err(d.message.clone());
     }
     let ast = &res.ast;
     if !ast.file.imports.is_empty() {
@@ -526,156 +547,6 @@ fn read_expr(ast: &Ast, src: &str, id: ExprId) -> Result<Lit, String> {
             ));
         }
     })
-}
-
-// ---- formatting ----
-
-enum Line {
-    /// `key value`, aligned with neighbours of the same indent and label depth.
-    Field {
-        indent: usize,
-        key: String,
-        depth: usize,
-        value: String,
-    },
-    Raw(String),
-}
-
-fn emit_field(out: &mut Vec<Line>, indent: usize, key: String, depth: usize, v: &Lit) {
-    match v {
-        Lit::Struct(f) if f.len() == 1 => {
-            let (k, v) = &f[0];
-            emit_field(
-                out,
-                indent,
-                format!("{key} {}", quote_label(k)),
-                depth + 1,
-                v,
-            );
-        }
-        Lit::Struct(f) if !f.is_empty() => {
-            out.push(Line::Raw(format!("{}{key} {{", "\t".repeat(indent))));
-            for (k, v) in f {
-                emit_field(out, indent + 1, quote_label(k), 1, v);
-            }
-            out.push(Line::Raw(format!("{}}}", "\t".repeat(indent))));
-        }
-        Lit::Struct(_) | Lit::List(_) => out.push(Line::Raw(format!(
-            "{}{key} {}",
-            "\t".repeat(indent),
-            render_inline(v)
-        ))),
-        _ => out.push(Line::Field {
-            indent,
-            key,
-            depth,
-            value: render_inline(v),
-        }),
-    }
-}
-
-fn render_lines(lines: &[Line]) -> String {
-    let mut s = String::new();
-    let mut i = 0;
-    while i < lines.len() {
-        match &lines[i] {
-            Line::Raw(r) => {
-                s.push_str(r);
-                s.push('\n');
-                i += 1;
-            }
-            Line::Field { indent, depth, .. } => {
-                let group = lines[i..]
-                    .iter()
-                    .take_while(|l| matches!(l, Line::Field { indent: n, depth: d, .. } if n == indent && d == depth))
-                    .count();
-                let width = lines[i..i + group]
-                    .iter()
-                    .map(|l| {
-                        if let Line::Field { key, .. } = l {
-                            key.chars().count()
-                        } else {
-                            0
-                        }
-                    })
-                    .max()
-                    .unwrap_or(0);
-                for l in &lines[i..i + group] {
-                    if let Line::Field {
-                        indent, key, value, ..
-                    } = l
-                    {
-                        let pad = width + 1 - key.chars().count();
-                        let _ =
-                            writeln!(s, "{}{key}{}{value}", "\t".repeat(*indent), " ".repeat(pad));
-                    }
-                }
-                i += group;
-            }
-        }
-    }
-    s
-}
-
-fn render_inline(v: &Lit) -> String {
-    match v {
-        Lit::Null => "null".into(),
-        Lit::Bool(b) => b.to_string(),
-        Lit::Number(n) => n.clone(),
-        Lit::String(s) => quote(s),
-        Lit::List(l) => format!(
-            "[{}]",
-            l.iter().map(render_inline).collect::<Vec<_>>().join(", ")
-        ),
-        Lit::Struct(f) => format!(
-            "{{{}}}",
-            f.iter()
-                .map(|(k, v)| format!("{} {}", quote_label(k), render_inline(v)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
-/// Struct fields sorted by key, recursively, as Go's map encoding does.
-fn sorted(v: &Lit) -> Lit {
-    match v {
-        Lit::Struct(f) => {
-            let mut f: Vec<_> = f.iter().map(|(k, v)| (k.clone(), sorted(v))).collect();
-            f.sort_by(|a, b| a.0.cmp(&b.0));
-            Lit::Struct(f)
-        }
-        Lit::List(l) => Lit::List(l.iter().map(sorted).collect()),
-        other => other.clone(),
-    }
-}
-
-fn quote_label(k: &str) -> String {
-    if module::is_ident(k) && !k.starts_with('#') && !k.starts_with('_') {
-        format!("{k}:")
-    } else {
-        format!("{}:", quote(k))
-    }
-}
-
-fn quote(s: &str) -> String {
-    let mut q = String::with_capacity(s.len() + 2);
-    q.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => q.push_str("\\\""),
-            '\\' => q.push_str("\\\\"),
-            '\n' => q.push_str("\\n"),
-            '\t' => q.push_str("\\t"),
-            '\r' => q.push_str("\\r"),
-            c if c.is_control() => {
-                let _ = write!(q, "\\u{:04x}", c as u32);
-            }
-            c => q.push(c),
-        }
-    }
-    q.push('"');
-    q
 }
 
 #[cfg(test)]

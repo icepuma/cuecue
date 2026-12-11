@@ -254,7 +254,10 @@ fn bearer_token_from_docker_basic_credentials() {
     // Without credentials the token endpoint refuses.
     let home2 = tempdir("auth-none");
     let cache = ModuleCache::with_env(env(&srv, &home2, &[]), false).unwrap();
-    assert!(matches!(cache.fetch(&mv), Err(Error::Auth { .. })));
+    assert!(matches!(
+        cache.fetch(&mv),
+        Err(Error::Registry { ref message, .. }) if message.starts_with("cannot do HTTP request")
+    ));
 }
 
 #[test]

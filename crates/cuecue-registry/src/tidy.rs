@@ -189,7 +189,7 @@ fn start<'a>(cache: &'a ModuleCache, root: &Path) -> Result<(ModFile, Loader<'a>
     let main = Version::new(&base.qualified_module(), "")
         .map_err(|e| Error::Resolve(format!("cue.mod/module.cue: invalid module path: {e}")))?;
     let mut imports = BTreeSet::new();
-    all_module_imports(root, true, &mut imports)?;
+    all_module_imports(root, root, true, &mut imports)?;
     Ok((
         base,
         Loader {
@@ -677,7 +677,7 @@ impl Pass<'_, '_> {
     }
 }
 
-fn nested_module_between(root: &Path, dir: &Path) -> bool {
+pub(crate) fn nested_module_between(root: &Path, dir: &Path) -> bool {
     let mut d = dir;
     while d != root {
         if d.join("cue.mod/module.cue").exists() {
@@ -716,8 +716,8 @@ fn is_hidden(name: &str) -> bool {
     name.is_empty() || name.starts_with('.') || name.starts_with('_')
 }
 
-fn read_cue_file(path: &Path) -> Option<CueFile> {
-    let src = fs::read_to_string(path).ok()?;
+fn read_cue_file(path: &Path) -> std::io::Result<CueFile> {
+    let src = fs::read_to_string(path)?;
     let res = parse_file(&src, FileId(0));
     let ast = &res.ast;
     let imports = ast[ast.file.imports]
@@ -739,8 +739,10 @@ fn read_cue_file(path: &Path) -> Option<CueFile> {
             _ => {}
         }
     }
-    Some(CueFile {
-        name: path.file_name()?.to_string_lossy().into_owned(),
+    Ok(CueFile {
+        name: path
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned()),
         package: ast
             .file
             .package
@@ -839,7 +841,7 @@ fn package_files(dir: &Path, qualifier: &str) -> Vec<CueFile> {
             {
                 continue;
             }
-            if let Some(f) = read_cue_file(&e.path())
+            if let Ok(f) = read_cue_file(&e.path())
                 && select.contains(&f.package)
             {
                 matched.insert(f.package.clone());
@@ -859,7 +861,12 @@ fn package_files(dir: &Path, qualifier: &str) -> Vec<CueFile> {
 
 /// `modimports.AllModuleFiles` + `AllImports`: imports of every non-ignored `.cue` file in the
 /// module, skipping hidden directories, `cue.mod` and nested modules.
-fn all_module_imports(dir: &Path, top: bool, out: &mut BTreeSet<String>) -> Result<()> {
+fn all_module_imports(
+    root: &Path,
+    dir: &Path,
+    top: bool,
+    out: &mut BTreeSet<String>,
+) -> Result<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .map_err(|e| Error::io(dir, e))?
         .flatten()
@@ -881,16 +888,29 @@ fn all_module_imports(dir: &Path, top: bool, out: &mut BTreeSet<String>) -> Resu
         if name == "cue.mod" || is_hidden(&name) || !name.ends_with(".cue") {
             continue;
         }
-        if let Some(f) = read_cue_file(&e.path())
-            && !f.ignore
-        {
+        let path = e.path();
+        let f = read_cue_file(&path).map_err(|err| {
+            let shown = path.strip_prefix(root).unwrap_or(&path);
+            Error::Resolve(format!("open {}: {}", shown.display(), go_io_error(&err)))
+        })?;
+        if !f.ignore {
             out.extend(f.imports);
         }
     }
     for d in dirs {
-        all_module_imports(&d, false, out)?;
+        all_module_imports(root, &d, false, out)?;
     }
     Ok(())
+}
+
+/// An I/O error as Go's `syscall.Errno` reads: the OS message in lower case, without Rust's
+/// ` (os error N)` suffix.
+fn go_io_error(e: &std::io::Error) -> String {
+    let s = e.to_string();
+    let s = s.split(" (os error ").next().unwrap_or(&s);
+    let mut c = s.chars();
+    c.next()
+        .map_or_default(|f| f.to_lowercase().chain(c).collect())
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use crate::cache::ModuleCache;
 use crate::error::{Error, Result};
 use crate::modfile::ModFile;
 use crate::module::{ImportPath, Version};
+use crate::replace::MainModule;
 use crate::semver;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -165,7 +166,9 @@ impl Requirements {
         let mut todo: Vec<&Version> = self
             .roots
             .iter()
-            .filter(|r| r.version() != "none" && !r.version().is_empty())
+            // Go's `readModGraph` skips only `none` (and `local`) roots: a replace-only root
+            // has no version and its module file comes from the replacement.
+            .filter(|r| r.version() != "none" && r.base_path() != "local")
             .collect();
         todo.dedup();
         let results: Vec<Result<Arc<ModFile>>> = std::thread::scope(|s| {
@@ -185,11 +188,18 @@ impl Requirements {
         for (m, r) in todo.iter().zip(results) {
             match r {
                 Ok(mf) => g.require(m, mf.dep_versions()),
-                // Go's `mvs.BuildListError` over the path main -> m: the unversioned main module
-                // is not shown, nor is m when the error already names it (a `ModuleError`).
-                Err(e @ (Error::NotFound { .. } | Error::Registry { .. } | Error::Zip { .. })) => {
+                // Go's `mvs.BuildListError` over the path main -> m: unversioned modules
+                // (the main module, a replace-only root) are not shown, nor is m when the error
+                // already names it (a `ModuleError`).
+                Err(
+                    e @ (Error::NotFound { .. }
+                    | Error::Registry { .. }
+                    | Error::Zip { .. }
+                    | Error::Module { .. }),
+                ) => {
                     return Err(e);
                 }
+                Err(e) if m.version().is_empty() => return Err(e),
                 Err(e) => return Err(Error::Resolve(format!("{m}: {e}"))),
             }
         }
@@ -343,33 +353,73 @@ pub(crate) fn ambiguous_import<'a>(
     s
 }
 
+/// Where an imported package was found.
+#[derive(Clone, Debug)]
+pub struct Located {
+    /// The module providing it (the original module, even when replaced).
+    pub module: Version,
+    /// The module's root directory: in the cache, or a replacement directory.
+    pub root: PathBuf,
+    /// The package directory.
+    pub dir: PathBuf,
+}
+
 /// The dependency packages of a main module, found the way `cue` loads imports (Go's
 /// `modpkgload.importFromModules`): first among the root requirements alone, and only if that
 /// finds nothing, among the full module graph, which is loaded then. Nothing is fetched until
-/// an import needs it.
+/// an import needs it. Module replaces apply throughout.
 #[derive(Debug)]
 pub struct Imports {
     rs: Requirements,
     graph: std::sync::OnceLock<std::result::Result<Graph, String>>,
+    main: Option<MainModule>,
+}
+
+/// The module files of an [`Imports`], with replaces applied (Go's `replacingRegistry`).
+struct Replacing<'a> {
+    cache: &'a ModuleCache,
+    main: Option<&'a MainModule>,
+}
+
+impl ModFiles for Replacing<'_> {
+    fn mod_file(&self, mv: &Version) -> Result<Arc<ModFile>> {
+        match self.main {
+            Some(m) => m.mod_file(self.cache, mv),
+            None => self.cache.mod_file(mv),
+        }
+    }
 }
 
 impl Imports {
+    fn files<'a>(&'a self, cache: &'a ModuleCache) -> Replacing<'a> {
+        Replacing {
+            cache,
+            main: self.main.as_ref(),
+        }
+    }
+
     /// The module providing a package and its directory; `Ok(None)` if no dependency provides
-    /// it (the main module's own packages are the loader's). Errors read like `cue`'s.
+    /// it (the main module's own packages are the loader's). Unversioned import paths take
+    /// their major version from the importing module: `importer`, a dependency, or else the
+    /// main module (Go's `DependencyDefaultMajorVersion`). Errors read like `cue`'s.
     pub fn locate_package(
         &self,
         cache: &ModuleCache,
+        importer: Option<&Version>,
         import_path: &str,
-    ) -> std::result::Result<Option<(Version, PathBuf)>, String> {
+    ) -> std::result::Result<Option<Located>, String> {
         let ip = ImportPath::parse(import_path);
         let mut use_graph = false;
         loop {
             let mut found = Vec::new();
             for prefix in ancestors(&ip.path) {
-                let major = if ip.version.is_empty() {
-                    self.rs.default_major_version(prefix).0.to_owned()
-                } else {
+                let major = if !ip.version.is_empty() {
                     ip.version.clone()
+                } else if let Some(dep) = importer {
+                    self.dependency_default_major(cache, dep, prefix)
+                        .map_err(|e| e.to_string())?
+                } else {
+                    self.rs.default_major_version(prefix).0.to_owned()
                 };
                 if major.is_empty() {
                     continue;
@@ -393,40 +443,116 @@ impl Imports {
                 let Ok(m) = Version::new(&mpath, &v) else {
                     continue;
                 };
-                let root = cache
-                    .fetch(&m)
+                let (root, local) = self
+                    .fetch(cache, &m)
                     .map_err(|e| wrap_module_error("cannot fetch", &m, &e))?;
                 let dir = if prefix == ip.path {
                     root.clone()
                 } else {
                     root.join(&ip.path[prefix.len() + 1..])
                 };
+                // Only local trees can hold other modules in the way.
+                if local && crate::tidy::nested_module_between(&root, &dir) {
+                    continue;
+                }
                 if crate::tidy::has_cue_files(&dir) {
-                    found.push((m, root, dir));
+                    found.push(Located {
+                        module: m,
+                        root,
+                        dir,
+                    });
                 }
             }
             match found.len() {
                 0 if !use_graph => use_graph = true,
                 0 => return Ok(None),
-                1 => return Ok(found.pop().map(|(m, _, d)| (m, d))),
+                1 => return Ok(found.pop()),
                 _ => {
                     found.reverse();
                     return Err(ambiguous_import(
                         import_path,
-                        found
-                            .iter()
-                            .map(|(m, r, d)| (m.path(), m.version(), r.as_path(), d.as_path())),
+                        found.iter().map(|l| {
+                            (
+                                l.module.path(),
+                                l.module.version(),
+                                l.root.as_path(),
+                                l.dir.as_path(),
+                            )
+                        }),
                     ));
                 }
             }
         }
     }
 
+    /// How a package of dependency `importer` refers to `import_path` (Go's
+    /// `Package.CanonicalImportPath`): within a replaced module, paths under the replacement's
+    /// namespace become the original module's; an unversioned path gains the major version of
+    /// the module that provides it, by the importer's defaults.
+    pub fn canonical_import(
+        &self,
+        cache: &ModuleCache,
+        importer: &Version,
+        import_path: &str,
+    ) -> std::result::Result<String, String> {
+        let mut path = ImportPath::parse(import_path).canonical().to_string();
+        if let Some(r) = self.main.as_ref().and_then(MainModule::replacements)
+            && r.lookup(importer.path()).is_some()
+        {
+            path = r.canonical_import_path(&path);
+        }
+        let mut ip = ImportPath::parse(&path);
+        if !ip.version.is_empty() {
+            return Ok(path);
+        }
+        let Some(l) = self.locate_package(cache, Some(importer), &path)? else {
+            return Ok(path);
+        };
+        semver::major(l.module.version()).clone_into(&mut ip.version);
+        Ok(ip.canonical().to_string())
+    }
+
+    /// The root of module `m` and whether it is a local directory.
+    fn fetch(&self, cache: &ModuleCache, m: &Version) -> Result<(PathBuf, bool)> {
+        match &self.main {
+            Some(main) => main.fetch(cache, m),
+            None => Ok((cache.fetch(m)?, false)),
+        }
+    }
+
+    /// `DependencyDefaultMajorVersion`: the major version dependency `m` uses for imports of
+    /// `prefix` without one, from its explicit defaults, else its only required major version.
+    fn dependency_default_major(
+        &self,
+        cache: &ModuleCache,
+        m: &Version,
+        prefix: &str,
+    ) -> Result<String> {
+        if m.base_path() == "local" {
+            return Ok(String::new());
+        }
+        let mf = self.files(cache).mod_file(m)?;
+        if let Some(v) = mf.default_major_versions().get(prefix) {
+            return Ok(v.clone());
+        }
+        let deps = mf.dep_versions();
+        let mut found = "";
+        for req in deps.iter().filter(|r| r.base_path() == prefix) {
+            let mv = semver::major(req.version());
+            if found.is_empty() {
+                found = mv;
+            } else if found != mv {
+                return Ok(String::new());
+            }
+        }
+        Ok(found.to_owned())
+    }
+
     fn graph(&self, cache: &ModuleCache) -> std::result::Result<&Graph, String> {
         self.graph
             .get_or_init(|| {
                 self.rs
-                    .graph(cache)
+                    .graph(&self.files(cache))
                     .map_err(|e| format!("cannot expand module graph: {e}"))
             })
             .as_ref()
@@ -437,7 +563,10 @@ impl Imports {
 /// `modregistry.WrapModuleError`: `<op> <m>: <err>`, unless the error already names the module.
 pub(crate) fn wrap_module_error(op: &str, m: &Version, e: &Error) -> String {
     match e {
-        Error::NotFound { .. } | Error::Registry { .. } | Error::Zip { .. } => e.to_string(),
+        Error::NotFound { .. }
+        | Error::Registry { .. }
+        | Error::Zip { .. }
+        | Error::Module { .. } => e.to_string(),
         _ => format!("{op} {m}: {e}"),
     }
 }
@@ -454,7 +583,16 @@ impl ModuleCache {
         Ok(Imports {
             rs: Requirements::new(main_v, main.dep_versions(), main.default_major_versions()),
             graph: std::sync::OnceLock::new(),
+            main: None,
         })
+    }
+
+    /// The import resolution of a main module set up with [`MainModule::load`]: its effective
+    /// dependencies, with its module replaces.
+    pub fn main_imports(&self, main: &MainModule) -> Result<Imports> {
+        let mut imports = self.imports(main.file())?;
+        imports.main = Some(main.clone());
+        Ok(imports)
     }
 
     /// Runs minimal version selection for a main module file: loads the module files of its
