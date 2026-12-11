@@ -97,6 +97,17 @@ impl Engine {
         }
         match results.len() {
             0 => {
+                // Go's `errors.Sanitize` (`disjunctError`): errors sharing a position, path
+                // and message count once.
+                let mut seen = Vec::new();
+                errs.retain(|e| {
+                    let k = (e.position(), e.path.clone(), e.msg.clone());
+                    let new = !seen.contains(&k);
+                    if new {
+                        seen.push(k);
+                    }
+                    new
+                });
                 let b = if errs.len() == 1 {
                     errs.pop()
                         .unwrap_or_else(|| Bottom::eval("empty disjunction").arc())
@@ -105,6 +116,7 @@ impl Engine {
                     let mut b =
                         Bottom::new(code, format!("{} errors in empty disjunction:", errs.len()));
                     b.children = errs;
+                    b.sorted_children = true;
                     b.arc()
                 };
                 self.add_err(v, b);

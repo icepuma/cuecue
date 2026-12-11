@@ -602,7 +602,21 @@ impl Context {
             positions: self.positions_from(&b.pos, b.primary),
             incomplete: b.is_incomplete(),
         });
-        for c in &b.children {
+        let mut children: Vec<&Bottom> = b.children.iter().map(|c| &**c).collect();
+        if b.sorted_children {
+            // Go's `errors.Sanitize`: by position (none first: file name, then offset), then
+            // path, then message.
+            let key = |c: &Bottom| {
+                let pos = c.position().and_then(|p| {
+                    let f = self.files.get(p.file as usize)?;
+                    Some((f.display.clone(), p.offset))
+                });
+                let path = c.path.as_deref().map(|p| self.rt.path_string(p));
+                (pos, path, c.msg.clone())
+            };
+            children.sort_by_cached_key(|c| key(c));
+        }
+        for c in children {
             self.push_bottom(out, path, c);
         }
     }
