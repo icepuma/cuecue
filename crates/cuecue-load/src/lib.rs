@@ -45,6 +45,7 @@ mod config;
 mod embed;
 mod error;
 mod filetype;
+mod form;
 mod fs;
 mod instance;
 mod loader;

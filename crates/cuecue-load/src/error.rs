@@ -36,6 +36,17 @@ impl LoadError {
         LoadError(msg.into(), pos.into_iter().collect())
     }
 
+    /// Several errors as one, rendered one after another like `cue` prints a list. `None`
+    /// for none.
+    pub(crate) fn join(errs: Vec<LoadError>) -> Option<LoadError> {
+        let mut it = errs.into_iter();
+        let mut out = it.next()?;
+        for e in it {
+            out = LoadError(format!("{out}\n{}", e.0), e.1);
+        }
+        Some(out)
+    }
+
     /// The message without positions.
     pub fn message(&self) -> &str {
         &self.0

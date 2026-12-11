@@ -216,6 +216,11 @@ pub(crate) fn rewrite(src: &str, injections: &[(Span, String)]) -> (String, Vec<
     // (offset, is_close, order, text)
     let mut events: Vec<(u32, bool, usize, String)> = Vec::new();
     for (i, (span, x)) in injections.iter().enumerate() {
+        // An empty span inserts a declaration (an `@embed` declaration attribute).
+        if span.start == span.end {
+            events.push((span.start, true, i, format!("{x}, ")));
+            continue;
+        }
         events.push((span.start, false, i, "(".into()));
         events.push((span.end, true, i, format!(") & {x}")));
     }
@@ -258,29 +263,31 @@ impl Loader<'_> {
         // (file path, tag), each file once.
         let mut found: Vec<(File, Tag)> = Vec::new();
         let mut seen = BTreeSet::new();
-        let mut find_err: Option<LoadError> = None;
+        let mut find_errs: Vec<LoadError> = Vec::new();
         for inst in out.iter() {
             for f in &inst.files {
                 if !seen.insert(f.path.clone()) {
                     continue;
                 }
                 let (ts, errs) = find_tags(&f.parsed.ast, &f.src);
-                if let Some((m, off)) = errs.into_iter().next() {
-                    find_err.get_or_insert_with(|| LoadError::at(m, self.pos(&loc, f, off)));
-                }
+                find_errs.extend(
+                    errs.into_iter()
+                        .map(|(m, off)| LoadError::at(m, self.pos(&loc, f, off))),
+                );
                 found.extend(ts.into_iter().map(|t| (f.clone(), t)));
             }
         }
         // Like `cue`, report injection errors before misplaced tags.
-        let inj = match (self.injections(&found), find_err) {
-            (Err(mut e), Some(f)) => {
-                e.0 = format!("{}\n{}", e.0, f.0);
-                e.1 = f.1;
-                return Err(e);
+        let inj = match self.injections(&found) {
+            Err(e) => {
+                find_errs.insert(0, e);
+                return Err(LoadError::join(find_errs).unwrap_or_else(|| LoadError::new("")));
             }
-            (Err(e), None) | (Ok(_), Some(e)) => return Err(e),
-            (Ok(inj), None) => inj,
+            Ok(inj) => inj,
         };
+        if let Some(e) = LoadError::join(find_errs) {
+            return Err(e);
+        }
         if inj.is_empty() {
             return Ok(());
         }

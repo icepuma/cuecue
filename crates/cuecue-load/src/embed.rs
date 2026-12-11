@@ -17,8 +17,9 @@ pub(crate) struct Spec {
     pub(crate) allow_empty: bool,
 }
 
-/// An `@embed` attribute: its span and its validated arguments or the error.
-pub(crate) type Site = (Span, Result<Spec, String>);
+/// An `@embed` attribute: its span, its validated arguments or the error, and the value of
+/// its field (`None` for a declaration attribute, which embeds into the enclosing struct).
+pub(crate) type Site = (Span, Result<Spec, String>, Option<Span>);
 
 /// Go's `path.Clean`.
 pub(crate) fn clean_path(p: &str) -> String {
@@ -114,9 +115,9 @@ struct Finder<'a> {
 }
 
 impl Finder<'_> {
-    fn attr(&mut self, a: Attribute) {
+    fn attr(&mut self, a: Attribute, value: Option<Span>) {
         if a.name(self.src) == "embed" {
-            self.sites.push((a.span, validate(a.body(self.src))));
+            self.sites.push((a.span, validate(a.body(self.src)), value));
         }
     }
 }
@@ -124,12 +125,12 @@ impl Finder<'_> {
 impl Visitor for Finder<'_> {
     fn field(&mut self, f: &Field, _: Ctx) {
         for &a in &self.ast[f.attrs] {
-            self.attr(a);
+            self.attr(a, Some(self.ast[f.value].span));
         }
     }
 
     fn decl_attr(&mut self, a: Attribute, _: Ctx) {
-        self.attr(a);
+        self.attr(a, None);
     }
 }
 
@@ -154,22 +155,29 @@ pub(crate) fn find(ast: &Ast, src: &str) -> Result<Vec<Site>, (String, u32)> {
         }
         kinds.push(k);
     }
-    if !kinds.iter().any(|k| k == "embed") {
-        return Ok(Vec::new());
-    }
-    // Leading attribute declarations belong to the preamble.
-    let ds = &ast[ast.file.decls];
-    let skip = ds
-        .iter()
-        .take_while(|d| matches!(d, cuecue_syntax::Decl::Attribute(_)))
-        .count();
+    let enabled = kinds.iter().any(|k| k == "embed");
     let mut f = Finder {
         ast,
         src,
         sites: Vec::new(),
     };
-    walk::decls(ast, &ds[skip..], Ctx::default(), &mut f);
+    // Attributes after the package clause embed into the file.
+    if let Some(pkg) = ast.file.package {
+        for &a in &ast[ast.file.attrs] {
+            if a.span.start > pkg.span.start {
+                f.attr(a, None);
+            }
+        }
+    }
+    walk::decls(ast, &ast[ast.file.decls], Ctx::default(), &mut f);
     f.sites.sort_by_key(|s| s.0.start);
+    f.sites.dedup_by_key(|s| s.0.start);
+    if !enabled && let Some(s) = f.sites.first() {
+        return Err((
+            "@embed attribute requires a file-level @extern(embed) declaration".into(),
+            s.0.start,
+        ));
+    }
     Ok(f.sites)
 }
 
@@ -280,6 +288,113 @@ fn read(fs: &dyn FileSystem, dir: &str, file: &str, typ: Option<&str>) -> Result
         FileKind::Text | FileKind::Binary => {}
     }
     Ok(d)
+}
+
+/// The embedded value as CUE source on one line (so that the rewritten file keeps its line
+/// numbers): a glob gives a struct keyed by the matched paths.
+pub(crate) fn to_cue(v: &EmbedValue) -> Result<String, String> {
+    let mut out = String::new();
+    match v {
+        EmbedValue::File(d) => file_cue(&mut out, d)?,
+        EmbedValue::Glob(ms) => {
+            out.push('{');
+            for (i, (m, d)) in ms.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&crate::tags::quote(m));
+                out.push_str(": ");
+                file_cue(&mut out, d)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(out)
+}
+
+fn file_cue(out: &mut String, d: &DataFile) -> Result<(), String> {
+    match &d.content {
+        Content::Bytes(b) => bytes_cue(out, b),
+        Content::Text(t) if d.kind == FileKind::Text => out.push_str(&crate::tags::quote(t)),
+        Content::Text(_) => {
+            let data = d
+                .decode(cuecue_encoding::FileId(0))
+                .map_err(|e| e.cue_message(&d.path))?;
+            match data.documents().next() {
+                Some(n) => node_cue(out, n, 0)?,
+                // An empty YAML file.
+                None => out.push_str("*null | _"),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bytes_cue(out: &mut String, b: &[u8]) {
+    out.push('\'');
+    for &c in b {
+        match c {
+            b'\'' | b'\\' => {
+                out.push('\\');
+                out.push(char::from(c));
+            }
+            0x20..=0x7e => out.push(char::from(c)),
+            _ => {
+                let _ = std::fmt::Write::write_fmt(out, format_args!("\\x{c:02x}"));
+            }
+        }
+    }
+    out.push('\'');
+}
+
+fn node_cue(
+    out: &mut String,
+    n: cuecue_encoding::NodeRef<'_, '_>,
+    depth: u32,
+) -> Result<(), String> {
+    use cuecue_encoding::Kind;
+    if depth > 1000 {
+        return Err("embedded value nested too deeply".into());
+    }
+    match n.kind() {
+        Kind::Null => out.push_str("null"),
+        Kind::Empty => out.push_str("*null | _"),
+        Kind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Kind::Int(s) => out.push_str(s),
+        Kind::Float(s) => {
+            // A float written like an integer (YAML `!!float 1`) keeps its type.
+            if !s.contains(['.', 'e', 'E']) && !s.starts_with(['+', '-', 'N', 'I']) {
+                out.push_str("number & ");
+            }
+            out.push_str(s);
+        }
+        Kind::String(s) | Kind::DateTime(s, _) => out.push_str(&crate::tags::quote(s)),
+        Kind::Bytes(b) => bytes_cue(out, b),
+        Kind::List(_) => {
+            out.push('[');
+            for (i, it) in n.items().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                node_cue(out, it, depth + 1)?;
+            }
+            out.push(']');
+        }
+        Kind::Map(_) => {
+            out.push('{');
+            for (i, (k, v)) in n.entries().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&crate::tags::quote(k.as_str().unwrap_or_default()));
+                out.push_str(": ");
+                node_cue(out, v, depth + 1)?;
+            }
+            out.push('}');
+        }
+        _ => out.push('_'),
+    }
+    Ok(())
 }
 
 /// Go's `fs.Glob` relative to `dir`, then the hidden-file filter of `filterFsGlobResults`.

@@ -172,6 +172,11 @@ impl<'a> Loader<'a> {
         if let Some(e) = &self.module_err {
             return Err(e.clone());
         }
+        if inside_cue_mod(&self.dir) {
+            return Err(LoadError::new(
+                "cannot load packages inside the cue.mod directory",
+            ));
+        }
         let dot = [".".to_owned()];
         let args = if args.is_empty() { &dot[..] } else { args };
         let (pkgs, files) = crate::args::split_args(args);
@@ -404,6 +409,16 @@ impl<'a> Loader<'a> {
                 "_ is not a valid import path qualifier in {path:?}"
             )));
         }
+        // Go's `isStdlibPackage`: no dot in the first element.
+        if !unq
+            .split('/')
+            .next()
+            .is_some_and(|e| e.is_empty() || e.contains('.'))
+        {
+            return Err(LoadError::new(format!(
+                "standard library import path {unq:?} cannot be imported as a CUE package"
+            )));
+        }
         let (Some(root), Some(module)) = (&self.root, &self.module) else {
             return Err(LoadError::new(
                 "imports are unavailable because there is no cue.mod/module.cue file",
@@ -547,7 +562,8 @@ impl<'a> Loader<'a> {
                 && e.0.starts_with("import failed")
                 && let Some(p) = self.canonical(inst)
             {
-                e.0 = format!("{p}: {}", e.0);
+                e.0 = format!("{p}: {}", e.0)
+                    .replace("\nimport failed", &format!("\n{p}: import failed"));
             }
             e
         })
@@ -579,7 +595,7 @@ impl<'a> Loader<'a> {
         for (i, f) in inst.files.iter().enumerate() {
             let sites = embed::find(&f.parsed.ast, &f.src)
                 .map_err(|(m, off)| LoadError::at(m, self.pos(loc, f, off)))?;
-            for (attr, spec) in sites {
+            for (attr, spec, target) in sites {
                 let fs_path = match loc.display_root {
                     Some(r) => f
                         .path
@@ -602,15 +618,19 @@ impl<'a> Loader<'a> {
                     }
                     embed::resolve(loc.fs, dir, &s)
                 });
-                embeds.push(Embed {
-                    file: i,
-                    attr,
-                    pattern: spec.ok().map(|s| s.pattern),
-                    value: value.map_err(|m| LoadError::at(m, self.pos(loc, f, attr.start))),
-                });
+                embeds.push((
+                    Embed {
+                        file: i,
+                        attr,
+                        pattern: spec.ok().map(|s| s.pattern),
+                        value: value.map_err(|m| LoadError::at(m, self.pos(loc, f, attr.start))),
+                    },
+                    target,
+                ));
             }
         }
-        inst.embeds = embeds;
+        self.inject_embeds(loc, inst, &embeds)?;
+        inst.embeds = embeds.into_iter().map(|(e, _)| e).collect();
         // Imports.
         let mut imports: BTreeMap<String, Arc<Instance>> = BTreeMap::new();
         for f in &inst.files {
@@ -625,16 +645,29 @@ impl<'a> Loader<'a> {
                 if is_builtin(&p) || imports.contains_key(&p) {
                     continue;
                 }
+                // Go's `ImportSpec.Pos`: the name if there is one, else the path.
+                let pos = self.pos(loc, f, spec.span.start);
+                let ip = ImportPath::parse(&p);
+                if ip.explicit && ip.qualifier == "_" {
+                    // `cue/load` and the module loader both report it.
+                    let msg = format!("_ is not a valid import path qualifier in {p:?}");
+                    let unq = ip.unqualified();
+                    return Err(LoadError::join(vec![
+                        LoadError::at(format!("import failed: {msg}"), pos.clone()),
+                        LoadError::at(
+                            format!("import failed: cannot find package {unq:?}: {msg}"),
+                            pos,
+                        ),
+                    ])
+                    .unwrap_or_else(|| LoadError::new(msg)));
+                }
                 match self.import(&p) {
                     Ok(i) => {
                         imports.insert(p, i);
                     }
                     Err(e) if !e.1.is_empty() => return Err(e),
                     Err(e) => {
-                        return Err(LoadError::at(
-                            format!("import failed: {}", e.0),
-                            self.pos(loc, f, spec.path.start),
-                        ));
+                        return Err(LoadError::at(format!("import failed: {}", e.0), pos));
                     }
                 }
             }
@@ -643,6 +676,59 @@ impl<'a> Loader<'a> {
         inst.compute_fingerprint();
         Ok(())
     }
+}
+
+impl Loader<'_> {
+    /// Unifies each embedded value into its field (or, for a declaration attribute, embeds it
+    /// in the enclosing struct) by rewriting the file like `@tag` injection does. Failed embeds
+    /// are reported together, like `cue` reports them.
+    fn inject_embeds(
+        &self,
+        loc: &Loc<'_>,
+        inst: &mut Instance,
+        embeds: &[(Embed, Option<cuecue_syntax::Span>)],
+    ) -> Result<(), LoadError> {
+        let mut errs = Vec::new();
+        let mut by_file: BTreeMap<usize, Vec<(cuecue_syntax::Span, String)>> = BTreeMap::new();
+        for (e, target) in embeds {
+            let text = match &e.value {
+                Ok(v) => embed::to_cue(v).map_err(|m| {
+                    LoadError::at(
+                        format!("@embed: {m}"),
+                        self.pos(loc, &inst.files[e.file], e.attr.start),
+                    )
+                }),
+                Err(err) => Err(LoadError(format!("@embed: {}", err.0), err.1.clone())),
+            };
+            match text {
+                Ok(t) => by_file.entry(e.file).or_default().push((
+                    target.unwrap_or(cuecue_syntax::Span::new(e.attr.start, e.attr.start)),
+                    t,
+                )),
+                Err(e) => errs.push(e),
+            }
+        }
+        if let Some(e) = LoadError::join(errs) {
+            return Err(e);
+        }
+        for (i, list) in by_file {
+            let f = &inst.files[i];
+            let (src, spans) = crate::tags::rewrite(&f.src, &list);
+            let nf = self.parse_src(f.path.clone(), src, f.language_version.clone(), spans);
+            inst.files[i] = (*nf).clone();
+        }
+        Ok(())
+    }
+}
+
+/// Go's `insideCueMod`: `dir` is in a `cue.mod` directory, but not under its `pkg`, `usr` or
+/// `gen` (the old way to add dependencies).
+fn inside_cue_mod(dir: &str) -> bool {
+    let parts: Vec<&str> = dir.split('/').collect();
+    parts
+        .iter()
+        .rposition(|p| *p == "cue.mod")
+        .is_some_and(|i| !matches!(parts.get(i + 1), Some(&("pkg" | "usr" | "gen"))))
 }
 
 /// Rewrites a root-relative path argument (`./x`, `./x:pkg`, `x/y.cue`) relative to `dir`.

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::error::LoadError;
 use crate::filetype::{FileKind, extension};
+use crate::form::Form;
 use crate::fs::FileSystem;
 use crate::instance::{Content, DataFile, Instance};
 use crate::loader::{Loader, SkipReason, SkippedDir};
@@ -45,6 +46,7 @@ impl Loader<'_> {
     }
 
     pub(crate) fn load_pkg_arg(&self, a: &str) -> Result<Vec<Instance>, LoadError> {
+        let a = &clean_pattern(a);
         let ip = ImportPath::parse(a);
         if ip.explicit && ip.qualifier == "_" {
             return Err(LoadError::new(format!(
@@ -91,6 +93,30 @@ impl Loader<'_> {
         };
         if !self.fs.is_dir(&dir) {
             return Err(LoadError::new(format!("cannot find package {display:?}")));
+        }
+        if let (Some(root), true) = (&self.root, self.module.is_some())
+            && !within(&dir, &join(root, "cue.mod"))
+        {
+            // A directory of a nested module (its own `cue.mod/module.cue`) is not ours.
+            let mut d = dir.as_str();
+            while d != root.as_str() && within(d, root) {
+                if self.fs.read_file(&join(d, "cue.mod/module.cue")).is_ok() {
+                    return Err(LoadError::new(format!(
+                        "cannot determine import path for {path:?} (directory is in a nested module)"
+                    )));
+                }
+                d = d.rsplit_once('/').map_or("", |(p, _)| p);
+            }
+        }
+        // Go drops a package without any file, so the pattern matches nothing.
+        if !self
+            .fs
+            .read_dir(&dir)
+            .is_ok_and(|es| es.iter().any(|e| !e.is_dir))
+        {
+            return Err(LoadError::new(format!(
+                "cue: {display:?} matched no packages"
+            )));
         }
         let req = Request {
             loc: &loc,
@@ -270,6 +296,7 @@ impl Loader<'_> {
     pub(crate) fn load_files(&self, args: &[&str]) -> Result<Instance, LoadError> {
         let loc = self.main_loc();
         let mut scope: Option<FileKind> = None;
+        let mut form: Option<Form> = None;
         let mut b = Built::default();
         let mut data = Vec::new();
         let mut first_file = String::new();
@@ -280,10 +307,7 @@ impl Loader<'_> {
                         "scoped qualifier {a:?} without file"
                     )));
                 }
-                scope = Some(
-                    FileKind::from_qualifier(q)
-                        .ok_or_else(|| LoadError::new(format!("unknown filetype {q}")))?,
-                );
+                (scope, form) = qualifier(q)?;
                 continue;
             }
             let kind = match scope {
@@ -325,6 +349,15 @@ impl Loader<'_> {
                 continue;
             }
             let file = self.parse_file(&loc, &path)?;
+            if let Some(f) = form {
+                let errs = crate::form::validate(&file.parsed.ast, &file.src, f)
+                    .into_iter()
+                    .map(|(m, off)| LoadError::at(m, self.pos(&loc, &file, off)))
+                    .collect();
+                if let Some(e) = LoadError::join(errs) {
+                    return Err(e);
+                }
+            }
             let display = self.display(&loc, &path);
             let mut set = |t: &str| self.tag_is_set(t);
             match crate::attr::should_build(&file.parsed.ast, &file.src, &mut set) {
@@ -382,6 +415,60 @@ impl Loader<'_> {
         inst.data = data;
         Ok(inst)
     }
+}
+
+/// A `qualifier:` scope: `+`-separated encoding and form tags (`json`, `data`, `cue+graph`).
+fn qualifier(q: &str) -> Result<(Option<FileKind>, Option<Form>), LoadError> {
+    let (mut kind, mut form) = (None, None);
+    for t in q.split('+') {
+        let dup = if let Some(k) = FileKind::from_qualifier(t) {
+            kind.replace(k).is_some()
+        } else if let Some(f) = Form::from_qualifier(t) {
+            form.replace(f).is_some()
+        } else {
+            return Err(LoadError::new(format!("unknown filetype {t}")));
+        };
+        if dup {
+            return Err(LoadError::new("invalid tag combination"));
+        }
+    }
+    Ok((kind, form))
+}
+
+/// Go's `cleanPatterns`: a cleaned path, keeping a leading `./` and the `:qualifier`.
+fn clean_pattern(a: &str) -> String {
+    let (p, suffix) = match a.rfind(['/', ':']) {
+        Some(i) if a.as_bytes()[i] == b':' => a.split_at(i),
+        _ => (a, ""),
+    };
+    if p.is_empty() {
+        return a.to_owned();
+    }
+    let mut out: Vec<&str> = Vec::new();
+    for s in p.split('/') {
+        match s {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|l| *l != "..") => {
+                out.pop();
+            }
+            s => out.push(s),
+        }
+    }
+    let c = out.join("/");
+    let c = if p.starts_with('/') {
+        format!("/{c}")
+    } else if p.starts_with("./") || p == "." {
+        if c.is_empty() {
+            ".".into()
+        } else {
+            format!("./{c}")
+        }
+    } else if c.is_empty() {
+        ".".into()
+    } else {
+        c
+    };
+    format!("{c}{suffix}")
 }
 
 /// Go's `matchSegments` for `...` patterns.
