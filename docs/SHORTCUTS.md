@@ -32,10 +32,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-eval/src/engine/comprehension.rs:94` | mutually waiting comprehensions run in source order | Go's task scheduler semantics | evaluator |
 | `cuecue-eval/src/compile.rs:75` | dynamic labels recompiled at the reference | `DynamicRef` IR node | evaluator |
 | `cuecue-eval/src/engine/print.rs:288` | identifier names not kept for messages | keep names in the IR | evaluator |
-| `cuecue-eval/src/inspect/subsume.rs:12` | recursion past depth 32 "assumed to agree" | cycle detection on vertex pairs, as Go's subsumer | inspect |
-| `cuecue-eval/src/inspect/syntax.rs:304,308` | `MAX_DEPTH` 64 and `MAX_INLINE` 256 | track values in progress (Go's export cycle handling) | inspect |
-| `cuecue-eval/src/inspect` `expr` | fresh `And` forever on index-pattern-only structs | fix `expr` | inspect |
-| blank lines in the printer | heuristic | source line breaks (`struct_sections`, 30b0c63) | inspect |
 | `cuecue-schema/src/generate.rs:1153` | depth guard on `list_validators` (a1649b1) | remove once `expr` is fixed | schema |
 | `cuecue-schema/src/generate.rs:532` | `make_item` stops at `MAX_DEPTH` 200 (Go: none) | track references in progress, as Go's generator | schema |
 | `cuecue-schema/src/openapi/build.rs:365` | `schema` stops at `MAX_DEPTH` 100 (Go: none) | Go's `checkCycle` (needs `dependencies`) | schema |

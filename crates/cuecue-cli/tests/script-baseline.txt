@@ -46,6 +46,7 @@ eval_notexistfatal
 eval_stdin
 eval_tags
 eval_tool
+eval_toplevel_layout
 export
 export_compact
 export_cue

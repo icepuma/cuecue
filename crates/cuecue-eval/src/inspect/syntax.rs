@@ -50,6 +50,9 @@ pub enum Expr {
     Ident(String),
     /// An imported package, by import path (`strings`, `mod.test/a/pkg:x`).
     Import(String),
+    /// An imported package with the name written in its import spec (`import _s "strings"`):
+    /// import path, name.
+    ImportAs(String, String),
     /// A builtin function, qualified with its import path (`len`, `encoding/json.Marshal`).
     Builtin(String),
     Selector(Box<Expr>, String),
@@ -109,6 +112,9 @@ pub enum Decl {
     },
     /// A declaration attribute: `@name(body)`.
     Attr(Attr),
+    /// A blank line before the next declaration, kept from the source like Go does: before
+    /// a commented field or a comprehension written after one.
+    Blank,
 }
 
 /// A list literal element.
@@ -198,7 +204,7 @@ impl Decl {
                 }
                 body.walk(f);
             }
-            Decl::Ellipsis | Decl::Attr(_) => {}
+            Decl::Ellipsis | Decl::Attr(_) | Decl::Blank => {}
         }
     }
 }
@@ -294,12 +300,15 @@ fn builtin_range(cs: &[Constraint], int: bool, number: bool) -> Option<&'static 
         .map(|(n, ..)| *n)
 }
 
-/// How deep syntax conversion follows lets and nested literals.
-const MAX_DEPTH: u32 = 64;
-
-/// How many referenced values [`Runtime::def_file`] inlines at most, so that recursive
-/// values cannot expand without bound.
-const MAX_INLINE: u32 = 256;
+/// The identity of a value for self-contained export: where its path starts (a package
+/// root, or the source expressions of a computed value) and the labels from there. Go's
+/// exporter tracks vertices; with structure sharing a computed value is one vertex there,
+/// while resolving it here makes a new one each time, so the path stands in for it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Origin {
+    Vertex(VertexId),
+    Exprs(Vec<ExprId>),
+}
 
 /// A field of merged literals: label, arc type, and the value expressions with the
 /// environment of their literal, in declaration order.
@@ -360,8 +369,12 @@ struct Pivot {
     hoisted: Vec<Hoist>,
     /// The hoisted value being printed (Go's `exporting`).
     exporting: Option<VertexId>,
-    /// Values inlined so far; past [`MAX_INLINE`] references are hoisted instead.
-    inlined: u32,
+    /// The first vertex seen for each value identity ([`Origin`] and labels).
+    canon: HashMap<(Origin, Vec<Label>), VertexId>,
+
+    /// Labels of the exported value and the hoisted ones, which hoisted names avoid (Go's
+    /// `markUsedFeatures`).
+    used: HashSet<String>,
     in_def: u32,
     in_expr: u32,
     /// The vertex of the environments of literal frames, which have no vertex here.
@@ -372,6 +385,9 @@ struct Pivot {
 struct Syn<'r> {
     rt: &'r mut Runtime,
     piv: Option<Pivot>,
+    /// Vertices being merged into the output, to report a structural cycle rather than
+    /// expand it.
+    merging: HashSet<VertexId>,
 }
 
 impl Runtime {
@@ -383,13 +399,14 @@ impl Runtime {
         let mut s = Syn {
             rt: self,
             piv: None,
+            merging: HashSet::new(),
         };
         cs.into_iter()
             .map(|c| match c.expr {
                 ConjExpr::Expr(e) => s.ir_syntax(e, c.env, 0),
                 ConjExpr::Value(_) => {
                     let t = s.rt.remake_conjunct(c);
-                    s.value_syntax(t, 0)
+                    s.value_syntax(t)
                 }
             })
             .collect()
@@ -412,6 +429,7 @@ impl Runtime {
         Syn {
             rt: self,
             piv: None,
+            merging: HashSet::new(),
         }
         .merge(cs, Some(v), 0)
     }
@@ -441,11 +459,14 @@ impl Runtime {
                     scopes: vec![root],
                     hoisted: Vec::new(),
                     exporting: None,
-                    inlined: 0,
+                    canon: HashMap::new(),
+
+                    used: HashSet::new(),
                     in_def: u32::from(closed),
                     in_expr: 0,
                     dummy,
                 }),
+                merging: HashSet::new(),
             };
             s.merge(cs.clone(), Some(root), 0);
             if let Some(p) = &mut s.piv {
@@ -654,13 +675,14 @@ impl Syn<'_> {
                 }
                 Some(entry.path.clone())
             }
-            // ponytail: a selection from a computed value (`(#b & {x: _}).x`) stays as
-            // written; resolving it evaluates a new value each time, which defeats the
-            // recursion guard below.
+            // A selection from a computed value: `(#b & {x: _}).x`.
+            _ if base != e && p.nested => None,
             _ => return None,
         };
         let t = self.rt.eng.resolve(e, env).ok()??;
         let t = self.rt.resolved(t);
+        let t = self.canonical(t);
+        let p = self.piv.as_ref()?;
         // References into the values being exported stay; one to an inlined value itself
         // is hoisted instead (Go's `inlining` guard for recursive definitions).
         let (root, rest) = p.scopes.split_first()?;
@@ -675,7 +697,7 @@ impl Syn<'_> {
             if p.counted.insert(e) {
                 let n = p.counts.entry(t).or_default();
                 *n += 1;
-                if *n == 1 && depth < MAX_DEPTH {
+                if *n == 1 && !recursive {
                     // Count the references of the value too (Go's `Recurse`).
                     p.scopes.push(t);
                     let cs = self.rt.eng.store.v(t).conjuncts.clone();
@@ -688,7 +710,7 @@ impl Syn<'_> {
             return Some(Expr::Top);
         }
         let (n, in_def, in_expr) = (p.counts.get(&t).copied().unwrap_or(1), p.in_def, p.in_expr);
-        let (exporting, inlined) = (p.exporting, p.inlined);
+        let exporting = p.exporting;
         let closed = self.rt.rec_closed(t);
         let concrete = self.rt.literal(t).is_some() || {
             let x = self.rt.eng.store.v(t);
@@ -701,16 +723,13 @@ impl Syn<'_> {
             return Some(Expr::Ident("#x".into()));
         }
         let inline = !recursive
-            && inlined < MAX_INLINE
             && (in_def > 0 || !closed)
             && !err
             && (concrete || in_expr == 0)
-            && depth < MAX_DEPTH
             && ((n == 1 && in_expr == 0) || (concrete && no_arcs));
         if inline {
             if let Some(p) = &mut self.piv {
                 p.scopes.push(t);
-                p.inlined += 1;
             }
             let cs = self.rt.eng.store.v(t).conjuncts.clone();
             let r = self.merge(cs, Some(t), depth + 1);
@@ -727,9 +746,49 @@ impl Syn<'_> {
         })
     }
 
-    /// The name of the `let` holding `t` (Go's `makeParentPath`): its label, upper case.
-    // ponytail: names do not avoid field names of the output (Go's `uniqueFeature`); only
-    // other hoisted lets.
+    /// The name of the `let` holding `t` (Go's `makeParentPath`): its label, upper case,
+    /// made unique against the labels of the output (Go's `uniqueFeature`).
+    /// The first vertex seen with the identity of `t` ([`Origin`]).
+    fn canonical(&mut self, t: VertexId) -> VertexId {
+        let mut labels = Vec::new();
+        let mut x = t;
+        // Up to the root, or to a computed value (not an arc of its parent).
+        while let Some(p) = self.rt.eng.store.v(x).parent
+            && self
+                .rt
+                .eng
+                .store
+                .v(self.rt.eng.store.deref(p))
+                .arcs
+                .contains(&x)
+        {
+            labels.push(self.rt.eng.store.v(x).label);
+            x = p;
+        }
+        labels.reverse();
+        let origin = if self.rt.eng.store.v(x).parent.is_none()
+            && self.rt.eng.pkgs.iter().any(|p| p.root == Some(x))
+        {
+            Origin::Vertex(x)
+        } else {
+            Origin::Exprs(
+                self.rt
+                    .eng
+                    .store
+                    .v(x)
+                    .conjuncts
+                    .iter()
+                    .filter_map(|c| match c.expr {
+                        ConjExpr::Expr(e) => Some(e),
+                        ConjExpr::Value(_) => None,
+                    })
+                    .collect(),
+            )
+        };
+        let Some(p) = &mut self.piv else { return t };
+        *p.canon.entry((origin, labels)).or_insert(t)
+    }
+
     fn hoist(&mut self, t: VertexId, def: bool, pkg: Option<String>) -> String {
         let p = self.piv.as_ref();
         if let Some(h) = p.and_then(|p| p.hoisted.iter().find(|h| h.v == t)) {
@@ -764,7 +823,25 @@ impl Syn<'_> {
                 format!("X{s}")
             }
         };
-        let taken = |n: &str| p.is_some_and(|p| p.hoisted.iter().any(|h| h.name == n));
+        if p.is_some_and(|p| p.used.is_empty()) {
+            let root = p.and_then(|p| p.scopes.first().copied());
+            let mut used = HashSet::new();
+            if let Some(r) = root {
+                self.labels_into(r, &mut used);
+            }
+            used.insert(String::new());
+            if let Some(p) = &mut self.piv {
+                p.used = used;
+            }
+        }
+        let mut used = self
+            .piv
+            .as_mut()
+            .map_or_default(|p| std::mem::take(&mut p.used));
+        self.labels_into(t, &mut used);
+        let p = self.piv.as_ref();
+        let taken =
+            |n: &str| used.contains(n) || p.is_some_and(|p| p.hoisted.iter().any(|h| h.name == n));
         let mut name = base.clone();
         let mut i = 0;
         while taken(&name) {
@@ -772,6 +849,7 @@ impl Syn<'_> {
             name = format!("{base}_{i}");
         }
         if let Some(p) = &mut self.piv {
+            p.used = used;
             p.hoisted.push(Hoist {
                 v: t,
                 name: name.clone(),
@@ -782,10 +860,39 @@ impl Syn<'_> {
         name
     }
 
-    fn merge(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
-        if depth > MAX_DEPTH {
-            return Expr::Top;
+    /// Adds the labels of the fields under `v` to `out`.
+    fn labels_into(&mut self, v: VertexId, out: &mut HashSet<String>) {
+        let mut seen = HashSet::new();
+        let mut stack = vec![v];
+        while let Some(x) = stack.pop() {
+            let x = self.rt.resolved(x);
+            if !seen.insert(x) {
+                continue;
+            }
+            for &a in &self.rt.eng.store.v(x).arcs {
+                out.insert(self.rt.eng.store.v(a).label.name(&self.rt.eng.int));
+                stack.push(a);
+            }
         }
+    }
+
+    fn merge(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
+        // A value that contains itself is a structural cycle, as Go's evaluator reports.
+        let key = src.map(|v| self.rt.resolved(v));
+        if let Some(k) = key {
+            if self.merging.contains(&k) {
+                return Expr::Error("structural cycle".into());
+            }
+            self.merging.insert(k);
+        }
+        let r = self.merge_conjuncts(cs, src, depth);
+        if let Some(k) = key {
+            self.merging.remove(&k);
+        }
+        r
+    }
+
+    fn merge_conjuncts(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
         let mut m = Merge::default();
         let mut seen = Vec::new();
         for c in cs {
@@ -822,7 +929,7 @@ impl Syn<'_> {
             let tx = self.rt.eng.store.vm(t);
             tx.arc_type = ArcType::Member;
             tx.conjuncts = std::mem::take(&mut m.values);
-            let mut e = self.value_syntax(t, depth);
+            let mut e = self.value_syntax(t);
             if let Expr::Num(n) = &e
                 && let Some((_, text)) = texts
                     .into_iter()
@@ -864,9 +971,11 @@ impl Syn<'_> {
         for (label, arc, exprs) in m.fields {
             let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
             let (mut doc, mut attrs) = (None::<String>, Vec::new());
+            let mut section = false;
             for (e, _) in &exprs {
                 if let Some(meta) = self.rt.eng.prog.meta.get(e) {
                     if let Some(d) = &meta.doc {
+                        section |= doc.is_none() && meta.section;
                         match &mut doc {
                             Some(s) => {
                                 s.push('\n');
@@ -895,6 +1004,9 @@ impl Syn<'_> {
                 })
                 .collect();
             let value = self.with_def(label.is_def(), |s| s.merge(cs, arc_v, depth + 1));
+            if section && !decls.is_empty() {
+                decls.push(Decl::Blank);
+            }
             decls.push(Decl::Field {
                 label: label.selector(&self.rt.eng.int),
                 optional: arc == ArcType::Optional,
@@ -1022,7 +1134,7 @@ impl Syn<'_> {
 
     /// An evaluated scalar value as syntax: its literal, or its kind and constraints
     /// (`int & >=0`, `>=0` when the bound implies the kind).
-    fn value_syntax(&mut self, v: VertexId, depth: u32) -> Expr {
+    fn value_syntax(&mut self, v: VertexId) -> Expr {
         let rt = &mut *self.rt;
         if let Some(l) = rt.literal(v) {
             return lit_expr(l);
@@ -1090,8 +1202,7 @@ impl Syn<'_> {
                         .into_iter()
                         .map(|a| match rt.literal(a) {
                             Some(l) => lit_expr(l),
-                            None if depth < MAX_DEPTH => rt.def_syntax(a),
-                            None => Expr::Top,
+                            None => rt.def_syntax(a),
                         })
                         .collect();
                     Expr::Call(Box::new(Expr::Builtin(name)), args)
@@ -1199,9 +1310,6 @@ impl Syn<'_> {
     /// An IR expression evaluated in `env` as syntax.
     #[allow(clippy::too_many_lines)] // one arm per kind of expression
     fn ir_syntax(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
-        if depth > MAX_DEPTH {
-            return Expr::Top;
-        }
         let d = depth + 1;
         let b = |s: &mut Self, x: ExprId| Box::new(s.inner(x, env, d));
         match self.rt.eng.prog.ir(e).clone() {
@@ -1240,6 +1348,7 @@ impl Syn<'_> {
                         body: b.to_string(),
                     })
                 };
+                let sections = self.rt.eng.prog.struct_sections(sid).to_vec();
                 let mut out = Vec::with_capacity(lit.decls.len() + lets.len());
                 let mut tail = Vec::new();
                 let n = lit.decls.len();
@@ -1247,6 +1356,23 @@ impl Syn<'_> {
                     out.extend(attrs.iter().filter(|a| a.0 as usize == i).map(attr));
                     for &(_, id) in lets.iter().filter(|(at, _)| *at as usize == i) {
                         out.push(self.let_decl(id, f, d));
+                    }
+                    let commented = |x: &ExprId| {
+                        self.rt
+                            .eng
+                            .prog
+                            .meta
+                            .get(x)
+                            .is_some_and(|m| m.doc.is_some())
+                    };
+                    if u32::try_from(i).is_ok_and(|i| sections.contains(&i))
+                        && match &decl {
+                            IrDecl::Field { value, .. } => commented(value),
+                            IrDecl::Comprehension(_) => true,
+                            _ => false,
+                        }
+                    {
+                        out.push(Decl::Blank);
                     }
                     out.push(match decl {
                         IrDecl::Field { label, arc, value } => {
@@ -1331,13 +1457,16 @@ impl Syn<'_> {
             Ir::SelfRef => Expr::Ident("self".into()),
             Ir::LetRef { id, .. } => Expr::Ident(self.rt.eng.prog.let_name(id).to_owned()),
             Ir::Import(p) => self.pivot_ref(e, env, depth).unwrap_or_else(|| {
-                Expr::Import(
-                    self.rt
-                        .eng
-                        .pkgs
-                        .get(p.0 as usize)
-                        .map_or_else(String::new, |p| p.path.clone()),
-                )
+                let path = self
+                    .rt
+                    .eng
+                    .pkgs
+                    .get(p.0 as usize)
+                    .map_or_else(String::new, |p| p.path.clone());
+                match self.rt.eng.prog.import_alias(e) {
+                    Some(a) => Expr::ImportAs(path, a.to_owned()),
+                    None => Expr::Import(path),
+                }
             }),
             Ir::Builtin(f) => Expr::Builtin(
                 self.rt

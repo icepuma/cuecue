@@ -1,6 +1,8 @@
 //! Introspection of evaluated values, for schema export and code generation (Go's
 //! `cue.Value.Fields`, `Expr`, `Default`, `IncompleteKind`, `ReferencePath`, `Attribute`, ...).
 
+mod dep;
+mod equal;
 mod expr;
 mod subsume;
 mod syntax;
@@ -31,6 +33,8 @@ pub struct FieldInfo {
     pub required: bool,
     pub value: VertexId,
     pub doc: Option<String>,
+    /// The doc comment was written after a blank line.
+    pub section: bool,
     pub attrs: Vec<Attr>,
 }
 
@@ -111,7 +115,7 @@ impl Runtime {
             if at == ArcType::NotPresent {
                 continue;
             }
-            let (doc, attrs) = self.meta(a);
+            let (doc, attrs, section) = self.meta(a);
             out.push(FieldInfo {
                 label,
                 name: label.name(&self.eng.int),
@@ -120,6 +124,7 @@ impl Runtime {
                 required: at == ArcType::Required,
                 value: a,
                 doc,
+                section,
                 attrs,
             });
         }
@@ -127,8 +132,9 @@ impl Runtime {
     }
 
     /// The doc comment and attributes declared with the field `v`.
-    fn meta(&self, v: VertexId) -> (Option<String>, Vec<Attr>) {
+    fn meta(&self, v: VertexId) -> (Option<String>, Vec<Attr>, bool) {
         let mut doc: Option<String> = None;
+        let mut section = false;
         let mut attrs = Vec::new();
         for c in &self.eng.store.v(v).conjuncts {
             let ConjExpr::Expr(e) = c.expr else { continue };
@@ -136,6 +142,7 @@ impl Runtime {
                 continue;
             };
             if let Some(d) = &m.doc {
+                section |= doc.is_none() && m.section;
                 match &mut doc {
                     Some(s) => {
                         s.push('\n');
@@ -151,7 +158,7 @@ impl Runtime {
                 });
             }
         }
-        (doc, attrs)
+        (doc, attrs, section)
     }
 
     /// The doc comments of the declarations of field `v`, joined.
@@ -172,9 +179,16 @@ impl Runtime {
     /// unresolved comprehension or a non-concrete operand): Go's printers then show its
     /// conjuncts as written.
     pub fn is_incomplete(&mut self, v: VertexId) -> bool {
+        self.incomplete_error(v).is_some()
+    }
+
+    /// The message of the incomplete error [`is_incomplete`](Self::is_incomplete) finds
+    /// (`required field missing: a`).
+    pub fn incomplete_error(&mut self, v: VertexId) -> Option<String> {
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
-        !x.conjuncts.is_empty() && x.err.as_ref().is_some_and(|e| e.is_incomplete())
+        let e = x.err.as_ref().filter(|e| e.is_incomplete())?;
+        (!x.conjuncts.is_empty()).then(|| e.msg.clone())
     }
 
     /// The kinds `v` can still take (Go `IncompleteKind`).

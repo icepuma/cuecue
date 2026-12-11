@@ -94,7 +94,9 @@ impl Context {
             p.file(v);
         } else {
             let v = p.resolve(v);
-            if p.ctx.is_incomplete(v) {
+            if let Some(m) = p.missing(v) {
+                let _ = write!(p.out, "_|_ // {m}");
+            } else if p.ctx.is_incomplete(v) {
                 p.file(v);
             } else if p.is_struct(v) {
                 p.fields(v, 0);
@@ -115,14 +117,14 @@ impl Context {
             1 => {
                 let _ = writeln!(
                     src,
-                    "import {:?}\n",
+                    "import {}\n",
                     p.imports.first().map_or("", String::as_str)
                 );
             }
             _ => {
                 src.push_str("import (\n");
                 for i in &p.imports {
-                    let _ = writeln!(src, "\t{i:?}");
+                    let _ = writeln!(src, "\t{i}");
                 }
                 src.push_str(")\n\n");
             }
@@ -176,7 +178,9 @@ impl Printer<'_> {
 
     /// In `cue eval`, an incomplete value as written (Go's fallback to expressions).
     fn written(&mut self, v: Value, depth: usize) -> bool {
-        if self.opts.schema || !self.ctx.is_incomplete(v) {
+        // Go exports the conjuncts of an incomplete value (an `adt.Bottom` base); an
+        // unresolved disjunction is a value (`{x: 1} | {x: 2, y: 3}`), printed arm by arm.
+        if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
             return false;
         }
         let e = self.ctx.def_syntax(v);
@@ -210,6 +214,14 @@ impl Printer<'_> {
         } else {
             format!("{}: {}", d.path, d.msg)
         })
+    }
+
+    /// The error of a value that refers to a required field that has no value
+    /// (`cue eval -e a` for `a!: int`): Go prints it rather than the expression.
+    fn missing(&mut self, v: Value) -> Option<String> {
+        self.ctx
+            .incomplete_error(v)
+            .filter(|m| m.starts_with("required field missing"))
     }
 
     fn is_struct(&mut self, v: Value) -> bool {
@@ -247,10 +259,8 @@ impl Printer<'_> {
                 self.out.push_str(", ");
             } else if i > 0 {
                 self.out.push('\n');
-                // A commented field starts a new section. ponytail: Go keeps the comment's
-                // source position, so adjacent commented fields stay adjacent there; read
-                // the source's line breaks if that case shows up.
-                if self.opts.docs && f.doc.is_some() {
+                // A doc comment written after a blank line keeps it, as in Go.
+                if self.opts.docs && f.doc.is_some() && f.section {
                     self.out.push('\n');
                 }
                 self.indent(depth);
@@ -363,7 +373,26 @@ impl Printer<'_> {
                 if d.default == Some(i) && self.opts.schema {
                     self.out.push('*');
                 }
-                self.value(x, depth);
+                // A scalar arm with definitions beside it (`#D: int, #D | string`) is
+                // laid out like a struct with an embedded value, as Go does.
+                let fs = if self.is_struct(x) || self.ctx.list_info(x).is_some() {
+                    Vec::new()
+                } else {
+                    self.shown(x)
+                };
+                if fs.is_empty() {
+                    self.value(x, depth);
+                } else {
+                    self.out.push_str("{\n");
+                    self.indent(depth + 1);
+                    self.value(x, depth + 1);
+                    self.out.push('\n');
+                    self.indent(depth + 1);
+                    self.field_list(&fs, depth + 1);
+                    self.out.push('\n');
+                    self.indent(depth);
+                    self.out.push('}');
+                }
             }
             return;
         }
@@ -439,8 +468,9 @@ impl Printer<'_> {
                 Constraint::Validator { name, args } => {
                     if let Some((path, _)) = name.rsplit_once('.') {
                         let short = path.rsplit('/').next().unwrap_or(path);
-                        if !self.imports.iter().any(|i| i == path) {
-                            self.imports.push(path.to_owned());
+                        let spec = format!("{path:?}");
+                        if !self.imports.contains(&spec) {
+                            self.imports.push(spec);
                         }
                         let f = &name[path.len() + 1..];
                         let _ = write!(self.out, "{short}.{f}");
@@ -536,20 +566,24 @@ fn precedence(op: &str) -> u8 {
 impl Printer<'_> {
     /// Struct declarations, one per line (`cue def`).
     fn decls(&mut self, ds: &[Decl], depth: usize) {
-        for (i, d) in ds.iter().enumerate() {
-            if i > 0 && self.opts.compact {
+        let mut blank = false;
+        let mut first = true;
+        for d in ds {
+            if matches!(d, Decl::Blank) {
+                blank = true;
+                continue;
+            }
+            if !first && self.opts.compact {
                 self.out.push_str(", ");
-            } else if i > 0 {
+            } else if !first {
                 self.newline();
-                // A comprehension keeps its source position in Go, and with it the blank
-                // line usually written before it.
-                if self.opts.docs && matches!(d, Decl::Field { doc: Some(_), .. })
-                    || matches!(d, Decl::Comprehension { .. })
-                {
+                // The blank line is the doc comment's (or the comprehension's) in Go.
+                if blank && (self.opts.docs || matches!(d, Decl::Comprehension { .. })) {
                     self.out.push('\n');
                 }
                 self.indent(depth);
             }
+            (blank, first) = (false, false);
             self.decl(d, depth);
         }
     }
@@ -583,19 +617,7 @@ impl Printer<'_> {
                     _ => "",
                 });
                 self.out.push_str(": ");
-                // `a: b: c` for a struct of one plain field.
-                match value {
-                    Expr::Struct(inner)
-                        if matches!(
-                            inner.as_slice(),
-                            [Decl::Field { doc: None, .. } | Decl::Pattern { .. }]
-                        ) || matches!(inner.as_slice(), [Decl::Field { .. }])
-                            && !self.opts.docs =>
-                    {
-                        self.decl(&inner[0], depth);
-                    }
-                    v => self.expr(v, depth, 0),
-                }
+                self.field_value(value, depth);
                 if self.opts.attributes {
                     for a in attrs {
                         let _ = write!(self.out, " @{}({})", a.name, a.body);
@@ -627,7 +649,7 @@ impl Printer<'_> {
                 self.out.push('[');
                 self.expr(filter, depth, 0);
                 self.out.push_str("]: ");
-                self.expr(value, depth, 0);
+                self.field_value(value, depth);
             }
             Decl::Ellipsis => self.out.push_str("..."),
             Decl::Embed(e) => self.expr(e, depth, 0),
@@ -643,6 +665,21 @@ impl Printer<'_> {
                 self.body(body, depth);
             }
             _ => self.out.push('_'),
+        }
+    }
+
+    /// A field's value; `a: b: c` for a struct of one plain field.
+    fn field_value(&mut self, value: &Expr, depth: usize) {
+        match value {
+            Expr::Struct(inner)
+                if matches!(
+                    inner.as_slice(),
+                    [Decl::Field { doc: None, .. } | Decl::Pattern { .. }]
+                ) || matches!(inner.as_slice(), [Decl::Field { .. }]) && !self.opts.docs =>
+            {
+                self.decl(&inner[0], depth);
+            }
+            v => self.expr(v, depth, 0),
         }
     }
 
@@ -708,11 +745,18 @@ impl Printer<'_> {
         }
     }
 
-    /// An import path's package name (`mod.test/a/pkg:x` is `x`).
-    fn import(&mut self, key: &str) -> String {
+    /// An import path's package name (`mod.test/a/pkg:x` is `x`), or `alias` as written.
+    fn import(&mut self, key: &str, alias: Option<&str>) -> String {
         let path = self.ctx.import_path(key).to_owned();
-        if !self.imports.contains(&path) {
-            self.imports.push(path.clone());
+        let spec = match alias {
+            Some(a) => format!("{a} {path:?}"),
+            None => format!("{path:?}"),
+        };
+        if !self.imports.contains(&spec) {
+            self.imports.push(spec);
+        }
+        if let Some(a) = alias {
+            return a.to_owned();
         }
         // A loaded package's key is `dir:name`; a builtin's is its import path.
         match key.rsplit_once(':') {
@@ -847,12 +891,16 @@ impl Printer<'_> {
             }
             Expr::Ident(n) => self.out.push_str(n),
             Expr::Import(path) => {
-                let n = self.import(path);
+                let n = self.import(path, None);
+                self.out.push_str(&n);
+            }
+            Expr::ImportAs(path, alias) => {
+                let n = self.import(path, Some(alias));
                 self.out.push_str(&n);
             }
             Expr::Builtin(name) => match name.rsplit_once('.') {
                 Some((path, f)) => {
-                    let n = self.import(path);
+                    let n = self.import(path, None);
                     let _ = write!(self.out, "{n}.{f}");
                 }
                 None => self.out.push_str(name),
