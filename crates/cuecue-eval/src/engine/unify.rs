@@ -384,8 +384,14 @@ impl Engine {
             }
             Ir::Unify(x, y) => {
                 let (x, y) = (*x, *y);
+                // A predeclared range is one value (Go's `Conjunction`): it sets the kind as such.
+                let outer = self.cur_range;
+                if self.prog.ranges.contains_key(&e) {
+                    self.cur_range = Some(e);
+                }
                 self.add_expr(ctx, x, env, close);
                 self.add_expr(ctx, y, env, close);
+                self.cur_range = outer;
             }
             Ir::Disjunction {
                 elems,
