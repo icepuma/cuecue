@@ -55,9 +55,10 @@ pub struct DataOptions {
     /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
     /// defaults it to the instance's CUE value.
     pub instance: Option<Value>,
-    /// The data files follow the CUE files, whatever their names: `cue cmd` adds them to
-    /// the package after its files (Go's `mergeToolData`), where other commands unify the
-    /// files sorted by name.
+    /// The data files follow the CUE files: `cue cmd` adds them to the package after its
+    /// files (Go's `mergeToolData`), as other commands add them to CUE files named next to
+    /// a package (`buildInstances`). Otherwise the data is unified with the CUE files, in
+    /// that order (`instanceIterator.value`).
     pub after_files: bool,
 }
 
@@ -90,6 +91,24 @@ impl std::fmt::Debug for Context {
         f.debug_struct("Context")
             .field("files", &self.files.len())
             .finish_non_exhaustive()
+    }
+}
+
+/// Go's `adt.counts`: the evaluation statistics of every context dropped so far.
+static TOTAL_STATS: std::sync::Mutex<Option<cuecue_eval::Stats>> = std::sync::Mutex::new(None);
+
+/// The evaluation statistics of every [`Context`] dropped so far (Go's `adt.TotalStats`).
+pub fn total_stats() -> cuecue_eval::Stats {
+    TOTAL_STATS.lock().ok().and_then(|s| *s).unwrap_or_default()
+}
+
+/// A context adds its statistics to [`total_stats`] when it is done (Go's `adt.AddStats`).
+impl Drop for Context {
+    fn drop(&mut self) {
+        let s = self.stats();
+        if let Ok(mut t) = TOTAL_STATS.lock() {
+            t.get_or_insert_default().add(&s);
+        }
     }
 }
 
@@ -131,6 +150,11 @@ impl Context {
         })
     }
 
+    /// The evaluation statistics of this context so far.
+    pub fn stats(&self) -> cuecue_eval::Stats {
+        self.rt.stats()
+    }
+
     /// The package or file value `v` is part of, which references within it are relative to.
     pub fn root_of(&self, v: Value) -> Value {
         Value(self.rt.root_of(v.0))
@@ -138,8 +162,11 @@ impl Context {
 
     /// A context with the given builtin packages (stdlib, host packages).
     pub fn with_registry(registry: Registry) -> Context {
+        // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).
+        let mut rt = Runtime::new(registry);
+        rt.set_sort_fields(crate::DebugFlags::from_env().sort_fields);
         Context {
-            rt: Runtime::new(registry),
+            rt,
             files: Vec::new(),
             pkgs: HashMap::new(),
             import_paths: HashMap::new(),
@@ -225,10 +252,9 @@ impl Context {
         if inst.data.is_empty() {
             return Ok(root);
         }
-        // Go unifies the files sorted by name (`normalizeFiles`, as the loader sorts them):
-        // the CUE files go where the first of them sorts among the data files (conflicts name
-        // the later value first).
-        let key = |p: &str| (p.matches('/').count(), p.to_owned());
+        // The data files are files of the instance (Go's `placeOrphans` adds them to it):
+        // hidden labels placed by `-l` are the package's.
+        let scope = self.rt.package_scope(root.0);
         let mut vs = if inst
             .data
             .iter()
@@ -238,18 +264,11 @@ impl Context {
             let mut o = opts.clone();
             o.schema = o.schema.or(Some(root));
             o.instance = o.instance.or(Some(root));
-            self.data(inst, &o)?
+            self.data_in(inst, &o, Some(&scope))?
         } else {
-            self.data(inst, opts)?
+            self.data_in(inst, opts, Some(&scope))?
         };
-        let at = match inst.files.first() {
-            _ if opts.after_files => 0,
-            Some(f) if vs.len() == inst.data.len() => {
-                let k = key(&f.path);
-                inst.data.iter().filter(|d| key(&d.path) < k).count()
-            }
-            _ => 0,
-        };
+        let at = if opts.after_files { 0 } else { vs.len() };
         vs.insert(at, root);
         Ok(self.unify(&vs))
     }
@@ -257,6 +276,16 @@ impl Context {
     /// The documents of the instance's data files, each its own value (placed by
     /// [`DataOptions::path`]); with [`DataOptions::list`], one list of all of them.
     pub fn data(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Vec<Value>, Error> {
+        self.data_in(inst, opts, None)
+    }
+
+    /// [`Context::data`] with hidden labels in package scope `scope` (else their own).
+    fn data_in(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+        scope: Option<&str>,
+    ) -> Result<Vec<Value>, Error> {
         // Documents left out by their labels are not data.
         let docs: Vec<_> = self
             .documents(inst, opts)?
@@ -288,13 +317,13 @@ impl Context {
                 g.text.push(']');
                 crate::data::place(&mut all, &ls, &g);
             }
-            return Ok(vec![self.compile_text(file, &all)?]);
+            return Ok(vec![self.compile_text(file, &all, scope)?]);
         }
         let mut out = Vec::new();
         for (ls, fi, t) in docs {
             let mut all = crate::data::Text::default();
             crate::data::place(&mut all, &ls, &t);
-            out.push(self.compile_text(fi, &all)?);
+            out.push(self.compile_text(fi, &all, scope)?);
         }
         Ok(out)
     }
@@ -387,7 +416,7 @@ impl Context {
                         c.append(&t);
                         c
                     };
-                    let v = self.compile_text(fi, &scope)?;
+                    let v = self.compile_text(fi, &scope, None)?;
                     let mut ls = Vec::new();
                     let mut failed = None;
                     for l in &opts.path {
@@ -467,7 +496,7 @@ impl Context {
         if opts.path.is_empty() {
             return Ok(Some((Some(Vec::new()), t)));
         }
-        let v = self.compile_text(fi, &t)?;
+        let v = self.compile_text(fi, &t, None)?;
         let mut ls = Vec::new();
         for l in &opts.path {
             ls.extend(self.label(v, l)?);
@@ -660,8 +689,13 @@ impl Context {
     }
 
     /// Compiles generated CUE text whose positions map back to file `real`, as its own
-    /// package.
-    fn compile_text(&mut self, real: usize, t: &crate::data::Text) -> Result<Value, Error> {
+    /// package; hidden labels in it are scoped to package `scope`, else to it.
+    fn compile_text(
+        &mut self,
+        real: usize,
+        t: &crate::data::Text,
+        scope: Option<&str>,
+    ) -> Result<Value, Error> {
         if !t.imports.is_empty() {
             let mut all = crate::data::Text::default();
             all.text.push_str("import (\n");
@@ -676,7 +710,7 @@ impl Context {
                 map: t.map.clone(),
                 imports: Vec::new(),
             });
-            return self.compile_text(real, &all);
+            return self.compile_text(real, &all, scope);
         }
         let fi = self.files.len();
         let f = &self.files[real];
@@ -687,7 +721,7 @@ impl Context {
             map: f.map.clone(),
             remap: t.map.clone(),
         });
-        self.compile_file(fi, &t.text)
+        self.compile_file(fi, &t.text, scope)
     }
 
     /// Compiles in-memory CUE source as its own anonymous package, such as CUE converted
@@ -696,7 +730,7 @@ impl Context {
     /// resolve; other imports do not.
     pub fn compile_source(&mut self, display: &str, src: &str) -> Result<Value, Error> {
         let fi = self.add_file(display.to_owned(), src, vec![(0, 0)]);
-        self.compile_file(fi, src)
+        self.compile_file(fi, src, None)
     }
 
     /// [`Context::compile_source`] for CUE generated from `orig` (such as a JSON Schema):
@@ -713,11 +747,11 @@ impl Context {
             return self.compile_source(display, src);
         }
         let fi = self.add_file(display.to_owned(), orig, map.to_vec());
-        self.compile_file(fi, src)
+        self.compile_file(fi, src, None)
     }
 
     /// Parses and compiles `text`, registered as file `fi`, as an anonymous package.
-    fn compile_file(&mut self, fi: usize, text: &str) -> Result<Value, Error> {
+    fn compile_file(&mut self, fi: usize, text: &str, scope: Option<&str>) -> Result<Value, Error> {
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
         let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(file));
         if let Some(d) = parsed.diagnostics.first() {
@@ -755,31 +789,8 @@ impl Context {
         self.rt.set_data_mode(true);
         let errs = self
             .rt
-            .compile_package(id, &key, &srcs, &|p| map.get(p).copied());
+            .compile_package(id, scope.unwrap_or(&key), &srcs, &|p| map.get(p).copied());
         self.rt.set_data_mode(false);
-        if !errs.is_empty() {
-            return Err(self.compile_errors(&errs));
-        }
-        Ok(Value(self.rt.root(id)))
-    }
-
-    /// Compiles CUE `text` that holds no references (generated data, such as the results
-    /// of workflow tasks) without source positions, as Go's `convert.FromGoValue` values
-    /// have none. Hidden labels in it are scoped to package `scope`.
-    pub(crate) fn compile_data(&mut self, scope: &str, text: &str) -> Result<Value, Error> {
-        let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(u32::MAX));
-        if let Some(d) = parsed.diagnostics.first() {
-            return Err(Error::msg(d.message.clone()));
-        }
-        self.anon += 1;
-        let key = format!("data:{}", self.anon);
-        let id = self.rt.declare_package(&key);
-        let srcs = [SourceFile {
-            file: u32::MAX,
-            ast: &parsed.ast,
-            src: text,
-        }];
-        let errs = self.rt.compile_package(id, scope, &srcs, &|_| None);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }
@@ -803,8 +814,14 @@ impl Context {
     ) -> Result<Value, Error> {
         let fi = self.add_file(display.into(), expr, vec![(0, 0)]);
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
-        // It must be one expression: a file of a single embedded declaration.
-        let p = cuecue_syntax::parse_file(expr, cuecue_syntax::FileId(file));
+        // It must be one expression: a file of a single embedded declaration, at the language
+        // version of the instance loaded last (`--language-version`), as Go parses flag
+        // expressions.
+        let mut popts = cuecue_syntax::ParseOptions::default();
+        if !self.rt.language_version().is_empty() {
+            popts = popts.with_version(self.rt.language_version());
+        }
+        let p = cuecue_syntax::parse_file_with(expr, cuecue_syntax::FileId(file), &popts);
         let err = |this: &Self, msg: String, offset: u32| Error {
             diagnostics: vec![Diagnostic {
                 path: String::new(),

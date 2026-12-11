@@ -63,13 +63,16 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
     let n = c.arg(1);
     let schemas = c.list(2)?;
     let (mut count, mut possible) = (0i64, 0i64);
+    let mut errs = Vec::new();
     for s in schemas {
         let u = c.unify(vec![v.clone(), s]);
-        match c.check_final(&u) {
-            Ok(()) => count += 1,
-            Err(e) if e.incomplete => possible += 1,
-            Err(_) => {}
+        let es = c.final_errors(&u);
+        if es.is_empty() {
+            count += 1;
+        } else if es.iter().all(|e| e.incomplete) {
+            possible += 1;
         }
+        errs.extend(es);
     }
     let u = c.unify(vec![n.clone(), Val::int(count)]);
     if !c.kind_of(&u).is_bottom() {
@@ -85,11 +88,17 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
         let u = c.unify(vec![n, ge, le]);
         !c.kind_of(&u).is_bottom()
     };
-    if could {
-        Err(CallError::incomplete(msg))
+    let mut e = if could {
+        CallError::incomplete(msg)
     } else {
-        Err(CallError::raw(msg))
-    }
+        CallError::raw(msg)
+    };
+    // Go adds the errors of the schemas that failed, only those that may still resolve if
+    // the count may.
+    e.children = (errs.into_iter())
+        .filter(|x| !could || x.incomplete)
+        .collect();
+    Err(e)
 }
 
 /// `matchIf(if, then, else)`: the value satisfies `then` if it satisfies `if`, else `else`.
@@ -127,10 +136,15 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
         b.len()
     } else if k.overlaps(Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING) {
         let s = c.eng.fmt_value(&v.0);
-        return Err(CallError::incomplete(format!(
-            "incomplete argument {s} (type {})",
-            k.name()
-        )));
+        // Go's `NewErrf(.., v, ..)`: also where the argument's value is written.
+        let mut pos = c.positions(&v);
+        if pos.is_empty() && !c.arg_pos(0).is_none() {
+            pos = vec![c.arg_pos(0)];
+        }
+        return Err(CallError {
+            pos,
+            ..CallError::incomplete(format!("incomplete argument {s} (type {})", k.name()))
+        });
     } else {
         return Err(CallError::new(format!(
             "invalid argument type {}",

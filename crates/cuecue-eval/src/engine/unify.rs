@@ -38,10 +38,12 @@ pub(crate) enum Pending {
 }
 
 /// Per-expansion state.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct NodeCtx {
     pub(crate) v: VertexId,
-    pub(crate) pending: Vec<(Pending, Arc<Bottom>)>,
+    /// Work that could not complete, with its error and whether it failed for good (it
+    /// read nothing that was still being evaluated: Go's task fails rather than waits).
+    pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
     pub(crate) comps: Vec<Pending>,
     pub(crate) disjunctions: Vec<Disj>,
     /// Pre-v0.18 struct literals embedding a definition: (literal, first group index, env).
@@ -92,9 +94,41 @@ pub(crate) struct NodeCtx {
     /// References to ancestors parked until such a conjunct shows up (Go's
     /// `cyclicConjuncts`).
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
+    /// What Go's node context records for its statistics (see `stats.rs`).
+    pub(crate) stat: crate::engine::stats::NodeStats,
 }
 
 impl NodeCtx {
+    pub(crate) fn new(v: VertexId) -> NodeCtx {
+        NodeCtx {
+            v,
+            pending: Vec::new(),
+            comps: Vec::new(),
+            disjunctions: Vec::new(),
+            seen: Vec::new(),
+            aliases: Vec::new(),
+            legacy: Vec::new(),
+            comp: 0,
+            progress: 0,
+            origin: None,
+            occurrences: Vec::new(),
+            cyclic: false,
+            noncyclic: false,
+            depth: 0,
+            share: None,
+            shared: Vec::new(),
+            no_share: false,
+            queue: std::collections::VecDeque::new(),
+            terms: std::collections::VecDeque::new(),
+            embeds: Vec::new(),
+            has_top: false,
+            ancestor_cycle: false,
+            has_non_cycle: false,
+            cyclic_conjuncts: Vec::new(),
+            stat: crate::engine::stats::NodeStats::new(true),
+        }
+    }
+
     /// Go's `markCyclic` (`ancestor`) and `markCyclicPath`: the conjunct is cyclic; it waits
     /// for a conjunct of the vertex with a value of its own.
     fn mark_cyclic(
@@ -137,6 +171,9 @@ impl NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        // Each evaluation runs its tasks in its own mode: what a lookup ran ahead
+        // (`attemptOnly`) ends at the vertices it looked in.
+        let attempt = std::mem::replace(&mut self.attempt_only, false);
         // Go's `CycleInfo.Refs` travel with conjuncts: a field evaluated on demand starts with
         // its own, only inline values continue the chain of the conjunct that made them.
         let fresh = !self.inline_between(VertexId(0), v) && !self.store.v(v).is_disjunct;
@@ -149,6 +186,7 @@ impl Engine {
         if fresh {
             self.copying = outer;
         }
+        self.attempt_only = attempt;
     }
 
     fn expand_inner(&mut self, v: VertexId) {
@@ -180,32 +218,10 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Expanding;
-        let mut ctx = NodeCtx {
-            v,
-            pending: Vec::new(),
-            comps: Vec::new(),
-            disjunctions: Vec::new(),
-            seen: Vec::new(),
-            aliases: Vec::new(),
-            legacy: Vec::new(),
-            comp: 0,
-            progress: 0,
-            origin: None,
-            occurrences: Vec::new(),
-            cyclic: false,
-            noncyclic: false,
-            depth: self.depth(v),
-            share: None,
-            shared: Vec::new(),
-            no_share: false,
-            queue: std::collections::VecDeque::new(),
-            terms: std::collections::VecDeque::new(),
-            embeds: Vec::new(),
-            has_top: false,
-            ancestor_cycle: false,
-            has_non_cycle: false,
-            cyclic_conjuncts: Vec::new(),
-        };
+        self.stat_unify(v);
+        let mut ctx = NodeCtx::new(v);
+        ctx.depth = self.depth(v);
+        ctx.stat = crate::engine::stats::NodeStats::new(self.stat_counting(v));
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
             self.add_conjunct(&mut ctx, c);
@@ -214,6 +230,7 @@ impl Engine {
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         if self.finish_sharing(&mut ctx) {
+            self.stat_keep_infos(&mut ctx);
             self.leave();
             return;
         }
@@ -237,14 +254,18 @@ impl Engine {
             self.copy_allowed(v, new, old);
         }
         // With disjunctions, the terms may declare the fields (`#O: {{a: int} | {b: int}, ...}`):
-        // every disjunct checks closedness with its terms in.
-        if ctx.disjunctions.is_empty() {
+        // every disjunct checks closedness with its terms in. A disjunct is complete here (Go's
+        // `doDisjunct` unifies it with `checkTypos`); any other vertex is checked once it is
+        // complete (`finalize`), so a reference reads its fields first.
+        if ctx.disjunctions.is_empty() && self.in_disjunct(v) {
             self.check_closedness(v);
         }
         self.check_list_len(v);
-        if !ctx.disjunctions.is_empty() && self.store.v(v).err.is_none() && self.init_arcs(v) {
+        // Go's Disjunctions task runs whatever errors the node has: the disjuncts inherit them.
+        if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
         }
+        self.stat_keep_infos(&mut ctx);
         let vx = self.store.vm(v);
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
@@ -261,6 +282,7 @@ impl Engine {
             let Some((x, env, close, d)) = ctx.terms.pop_front() else {
                 return;
             };
+            ctx.stat.counting = true;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
             if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
@@ -302,7 +324,7 @@ impl Engine {
                 }
             }
             let pending = std::mem::take(&mut ctx.pending);
-            for (p, _) in pending {
+            for (p, ..) in pending {
                 self.run_pending(ctx, p);
             }
             self.drain(ctx);
@@ -322,10 +344,12 @@ impl Engine {
         // Every disjunct evaluates the conjuncts again, with its term: work that is incomplete
         // here may complete there (`if type == "bar"` beside `{type: "foo"} | {type: "bar"}`),
         // or the disjunct fails first (Go copies the blocked tasks into each disjunct).
+        // A task that failed for good fails the node itself, before its disjunctions, which
+        // inherit the error (Go's `runTask` adds it to the node).
         if !ctx.disjunctions.is_empty() {
-            ctx.pending.clear();
+            ctx.pending.retain(|(.., failed)| *failed);
         }
-        for (_, b) in std::mem::take(&mut ctx.pending) {
+        for (_, b, _) in std::mem::take(&mut ctx.pending) {
             // A reference cycle through a vertex that has a concrete value from another
             // conjunct is resolved by that value (`z3: z1 - 3, z3: 8`).
             let x = self.store.v(ctx.v);
@@ -341,7 +365,11 @@ impl Engine {
 
     pub(crate) fn run_pending(&mut self, ctx: &mut NodeCtx, p: Pending) {
         match p {
-            Pending::Conj(c) => self.add_conjunct(ctx, c),
+            Pending::Conj(c) => {
+                ctx.stat.retry = true;
+                self.add_conjunct(ctx, c);
+                ctx.stat.retry = false;
+            }
             Pending::Dynamic {
                 sid,
                 idx,
@@ -361,8 +389,13 @@ impl Engine {
     }
 
     pub(crate) fn defer(&mut self, ctx: &mut NodeCtx, p: Pending, b: Arc<Bottom>) {
+        self.defer_failed(ctx, p, b, false);
+    }
+
+    /// [`Engine::defer`], with whether the work failed for good.
+    fn defer_failed(&mut self, ctx: &mut NodeCtx, p: Pending, b: Arc<Bottom>, failed: bool) {
         if b.is_incomplete() {
-            ctx.pending.push((p, b));
+            ctx.pending.push((p, b, failed));
         } else {
             self.add_err(ctx.v, b);
         }
@@ -370,27 +403,43 @@ impl Engine {
 
     pub(crate) fn add_err(&mut self, v: VertexId, b: Arc<Bottom>) {
         self.unshare(v);
-        // An error keeps the path of the vertex it arose in (Go's `errNode`), also where a
-        // reference carries it to another field.
-        let b = if b.path.is_none() && b.code != ErrCode::Cycle {
-            let mut e = (*b).clone();
-            match self.call_rel_path(v) {
-                Some(rel) => e.call_rel = Some(rel.into()),
-                None => {
-                    let mut p = self.err_path(v);
-                    p.extend(e.call_rel.take().unwrap_or_default().iter().copied());
-                    e.path = Some(p);
-                }
-            }
-            e.arc()
-        } else {
-            b
-        };
+        let b = self.at_node(v, b);
         let vx = self.store.vm(v);
         vx.err = Some(match vx.err.take() {
             Some(e) => combine(e, b),
             None => b,
         });
+    }
+
+    /// `b` as an error of `v`: it keeps the path of the vertex it arose in (Go's `errNode`),
+    /// also where a reference carries it to another field.
+    pub(crate) fn at_node(&mut self, v: VertexId, b: Arc<Bottom>) -> Arc<Bottom> {
+        if b.path.is_none() && b.code != ErrCode::Cycle {
+            let mut e = (*b).clone();
+            match self.call_rel_path(v) {
+                Some(rel) => e.call_rel = Some(rel.into()),
+                None => {
+                    let base = self.err_path(v);
+                    let mut p = base.clone();
+                    p.extend(e.call_rel.take().unwrap_or_default().iter().copied());
+                    e.path = Some(p);
+                    // Errors a validator listed on their own (matchN's failed schemas) are
+                    // at their paths within the value it checked.
+                    for c in &mut e.children {
+                        if let Some(rel) = c.call_rel.as_deref().filter(|_| c.path.is_none()) {
+                            let mut p = base.clone();
+                            p.extend(rel.iter().copied());
+                            let c = Arc::make_mut(c);
+                            c.path = Some(p);
+                            c.call_rel = None;
+                        }
+                    }
+                }
+            }
+            e.arc()
+        } else {
+            b
+        }
     }
 
     pub(crate) fn add_conjunct(&mut self, ctx: &mut NodeCtx, c: Conjunct) {
@@ -401,6 +450,7 @@ impl Engine {
         match c.expr {
             ConjExpr::Value(val) => {
                 ctx.mark_non_cyclic(c.close);
+                self.count_conjunct(ctx, None);
                 self.add_value(ctx, val, c.close, Pos::NONE);
             }
             ConjExpr::Expr(e) => self.add_expr(ctx, e, c.env, c.close),
@@ -414,6 +464,7 @@ impl Engine {
     }
 
     fn add_expr_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
+        self.count_conjunct(ctx, Some(e));
         let pos = self.prog.pos(e);
         ctx.mark_non_cyclic(close);
         match self.prog.ir(e) {
@@ -421,16 +472,19 @@ impl Engine {
                 ctx.progress += 1;
                 ctx.has_top = true;
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
             }
             Ir::Struct(sid) => {
                 let sid = *sid;
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
                 self.add_struct(ctx, sid, e, env, close, pos);
             }
             Ir::List { .. } => {
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
+                self.stat_info(ctx, close);
                 self.add_list(ctx, e, env, close);
             }
             Ir::Unify(x, y) => {
@@ -449,6 +503,7 @@ impl Engine {
                 has_defaults,
             } => {
                 let (elems, has_defaults) = (elems.clone(), *has_defaults);
+                self.stat_info(ctx, close);
                 // A settled, single shared value stays shared when a term refers to a vertex
                 // (Go: the disjuncts keep or end it on their own). Decided as Go's original
                 // node scheduled the disjunction, which its disjuncts are cloned from: so also
@@ -500,7 +555,9 @@ impl Engine {
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
             | Ir::SelfRef
-            | Ir::Import(_) => match self.resolve(e, env) {
+            // Resolved with the vertex's state parked, as Go's `handleResolver` task runs:
+            // a lookup in the vertex meanwhile may run the tasks it has not started.
+            | Ir::Import(_) => match self.parked(ctx, |s| s.resolve(e, env)) {
                 Ok(Some(w)) => {
                     // Go's `addResolver`: the reference is where what it brings in came from.
                     let close = CloseCtx {
@@ -519,7 +576,7 @@ impl Engine {
                     });
                 }
                 Ok(None) => {
-                    let val = self.eval_expr(e, env);
+                    let val = self.parked(ctx, |s| s.eval_expr(e, env));
                     self.add_value_or_defer(ctx, val, e, env, close, pos);
                 }
                 Err(b) => {
@@ -541,7 +598,20 @@ impl Engine {
                 });
             }
             _ => {
-                self.unshare_ctx(ctx);
+                // A constant is Go's `Value`, inserted as is: `insertValueConjunct` unshares
+                // once its kind is met (`add_value`). Other expressions are evaluated first.
+                if !matches!(
+                    self.prog.ir(e),
+                    Ir::Basic(_)
+                        | Ir::Null
+                        | Ir::Bool(_)
+                        | Ir::Num(_)
+                        | Ir::Str(_)
+                        | Ir::Bytes(_)
+                        | Ir::Bottom(_)
+                ) {
+                    self.unshare_ctx(ctx);
+                }
                 self.eval_task(ctx, e, env, close);
             }
         }
@@ -550,9 +620,22 @@ impl Engine {
     /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let pos = self.prog.pos(e);
+        let waits = self.waits.get();
         let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
-        let val = self.eval_expr(e, env);
+        let val = self.parked(ctx, |s| s.eval_expr(e, env));
         self.ci_cyclic = outer;
+        if let Value::Bottom(b) = &val
+            && b.is_incomplete()
+        {
+            let p = Pending::Conj(Conjunct {
+                expr: ConjExpr::Expr(e),
+                env,
+                close,
+            });
+            let failed = self.waits.get() == waits;
+            self.defer_failed(ctx, p, b.clone(), failed);
+            return;
+        }
         self.add_value_or_defer(ctx, val, e, env, close, pos);
     }
 
@@ -625,6 +708,14 @@ impl Engine {
     /// Whether an inline value (`({_i: w, o: _i.app}).o`) lies between ancestor `a` and `v`:
     /// it is evaluated only as far as it is selected, so it does not repeat `a` structurally.
     pub(crate) fn inline_between(&self, a: VertexId, v: VertexId) -> bool {
+        // Without a temporary at or above `v` there is none between; with one, the root (never
+        // a temporary) bounds it.
+        if !self.store.v(v).in_temp {
+            return false;
+        }
+        if a == VertexId(0) {
+            return true;
+        }
         let mut cur = Some(v);
         while let Some(c) = cur
             && c != a
@@ -641,16 +732,11 @@ impl Engine {
     /// Whether `a` is `v` or one of its ancestors.
     pub(crate) fn is_ancestor(&self, a: VertexId, v: VertexId) -> bool {
         let mut cur = Some(v);
-        let mut n = 0;
         while let Some(c) = cur {
             if c == a {
                 return true;
             }
             cur = self.store.v(c).parent;
-            n += 1;
-            if n > 100_000 {
-                return false;
-            }
         }
         false
     }
@@ -839,6 +925,8 @@ impl Engine {
             ctx.shared.push((w, close, pos));
             return;
         }
+        let mut close = close;
+        close.def.stat = self.stat_resolver(ctx, w);
         self.copy_vertex(ctx, w, close, pos);
     }
 
@@ -953,8 +1041,13 @@ impl Engine {
             }
             _ => false,
         };
-        if !reference {
+        // Go's `insertValueConjunct` unshares a vertex value at once, other values once their
+        // kind is met (`meet_with`).
+        if !reference && matches!(val, Value::Vertex(_) | Value::Func(..) | Value::Fn(_)) {
             self.unshare_ctx(ctx);
+        }
+        if !matches!(val, Value::Vertex(_)) || !reference {
+            self.stat_info(ctx, close);
         }
         match val {
             Value::Top => {
@@ -1037,7 +1130,7 @@ impl Engine {
                 {
                     self.declare_open(ctx.v, close.group);
                 }
-                self.meet(ctx.v, other, pos, close.def.id);
+                self.meet_with(ctx.v, other, pos, close.def.id, &mut |e| e.unshare_ctx(ctx));
             }
         }
     }
@@ -1050,7 +1143,10 @@ impl Engine {
             self.add_err(v, e);
         }
         if let Some(s) = wx.scalar {
-            self.meet(v, s, Pos::NONE, close.def.id);
+            // Go's `insertValueConjunct` of the vertex's value: where that is written.
+            let from = wx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
+            let p = wx.pos.get(from).copied().unwrap_or(Pos::NONE);
+            self.meet(v, s, p, close.def.id);
         } else if wx.kind != crate::kind::Kind::TOP && !wx.is_struct && !wx.is_list {
             self.meet(v, Value::Basic(wx.kind), Pos::NONE, close.def.id);
         }
@@ -1071,6 +1167,14 @@ impl Engine {
         let lit = wx.extra.as_ref().and_then(|e| e.literal);
         if wx.is_struct {
             self.mark_struct(v, Pos::NONE, lit, close.def.id);
+            // Go appends the struct literals of the vertex (`n.node.Structs`).
+            let structs = (wx.extra.as_ref()).map_or_else(Vec::new, |e| e.structs.clone());
+            let ex = self.store.vm(v).extra();
+            for s in structs {
+                if !ex.structs.iter().any(|r| r.sid == s.sid) {
+                    ex.structs.push(s);
+                }
+            }
         }
         if wx.is_list {
             self.mark_list(v, Pos::NONE, lit, close.def.id);

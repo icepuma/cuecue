@@ -22,7 +22,7 @@ pub use events::{Events, Host, Waker};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
-use cuecue_eval::Label;
+use cuecue_eval::{HostExpr, Label};
 
 pub use error::{Position, TaskContext, TaskError};
 
@@ -65,6 +65,24 @@ pub enum Data {
     Struct(Vec<(String, Data)>),
     /// A disjunction of values (`10 | "10"`).
     Or(Vec<Data>),
+}
+
+impl Drop for Data {
+    /// Drops nested data without recursing, so data nested as deep as Go accepts
+    /// (Go's `maxNestingDepth`) cannot overflow the stack.
+    fn drop(&mut self) {
+        fn children(d: &mut Data) -> Vec<Data> {
+            match d {
+                Data::List(xs) | Data::Or(xs) => std::mem::take(xs),
+                Data::Struct(fs) => std::mem::take(fs).into_iter().map(|(_, d)| d).collect(),
+                _ => Vec::new(),
+            }
+        }
+        let mut stack = children(self);
+        while let Some(mut d) = stack.pop() {
+            stack.append(&mut children(&mut d));
+        }
+    }
 }
 
 /// The work of a task, run on a thread of its own: the values to fill in, if any.
@@ -137,8 +155,6 @@ pub struct Controller {
     filled: usize,
     /// The current configuration: `base` and `fills` unified.
     inst: Value,
-    /// The scope of hidden labels of the configuration's package.
-    scope: String,
     keys: HashMap<String, usize>,
     tasks: Vec<Task>,
     nodes: HashMap<cuecue_eval::VertexId, Slot>,
@@ -156,7 +172,6 @@ impl std::fmt::Debug for Controller {
 impl Controller {
     /// A controller for the workflow in `root`, finding tasks with `f` (Go's `flow.New`).
     pub fn new(ctx: &mut Context, cfg: Config, root: Value, f: Box<dyn TaskFunc>) -> Controller {
-        let scope = ctx.rt.package_scope(root.0);
         let mut c = Controller {
             cfg,
             is_task: f,
@@ -164,7 +179,6 @@ impl Controller {
             fills: Vec::new(),
             filled: 0,
             inst: root,
-            scope,
             keys: HashMap::new(),
             tasks: Vec::new(),
             nodes: HashMap::new(),
@@ -296,7 +310,7 @@ impl Controller {
                 self.tasks[i].state = State::Ready;
             }
         }
-        if debug_tools_flow() {
+        if crate::DebugFlags::from_env().tools_flow {
             let g = self.mermaid_graph(ctx);
             eprint!("tools/flow task dependency graph:\n```mermaid\n{g}```\n");
         }
@@ -357,13 +371,9 @@ impl Controller {
         i: usize,
         d: &Data,
     ) -> Result<(), TaskError> {
-        let mut text = String::new();
-        data_text(d, &mut text);
-        let text = wrap_labels(ctx, &self.tasks[i].labels, text);
-        let v = ctx
-            .compile_data(&self.scope, &text)
-            .map_err(|e| TaskError::new(e.to_string()))?;
-        self.fills.push(v);
+        let x = data_expr(ctx, d, 0)?;
+        let v = ctx.rt.host_fill(&self.tasks[i].labels, x);
+        self.fills.push(Value(v));
         Ok(())
     }
 
@@ -388,23 +398,6 @@ impl Controller {
     }
 }
 
-/// `text` as the value at `labels`: nested in structs and lists (`[_, _, text, ...]`).
-fn wrap_labels(ctx: &Context, labels: &[Label], mut text: String) -> String {
-    for &l in labels.iter().rev() {
-        text = match l.as_index() {
-            Some(n) => {
-                let mut s = String::from("[");
-                for _ in 0..n {
-                    s.push_str("_, ");
-                }
-                format!("{s}{text}, ...]")
-            }
-            None => format!("{{{}: {text}}}", ctx.rt.label_selector(l)),
-        };
-    }
-    text
-}
-
 /// Go's `Value.FillPath`: the configuration `task` is part of with `d` filled in at the
 /// field `field` of `task` (as a forked run loop fills in the event it serves).
 pub fn fill_task(
@@ -413,18 +406,11 @@ pub fn fill_task(
     field: &str,
     d: &Data,
 ) -> Result<Value, TaskError> {
-    let mut text = String::new();
-    data_text(
-        &Data::Struct(vec![(field.to_owned(), d.clone())]),
-        &mut text,
-    );
-    let labels = ctx.rt.path_labels(task.0);
+    let x = data_expr(ctx, d, 0)?;
+    let mut labels = ctx.rt.path_labels(task.0);
+    labels.push(ctx.rt.string_label(field));
     let root = Value(ctx.rt.root_of(task.0));
-    let text = wrap_labels(ctx, &labels, text);
-    let scope = ctx.rt.package_scope(root.0);
-    let v = ctx
-        .compile_data(&scope, &text)
-        .map_err(|e| TaskError::new(e.to_string()))?;
+    let v = Value(ctx.rt.host_fill(&labels, x));
     Ok(ctx.unify(&[root, v]))
 }
 
@@ -437,92 +423,71 @@ pub fn field_path(ctx: &Context, v: Value) -> Vec<String> {
         .collect()
 }
 
-/// Writes `d` as CUE.
-fn data_text(d: &Data, out: &mut String) {
-    use std::fmt::Write as _;
-    match d {
-        Data::Null => out.push_str("null"),
-        Data::Bool(b) => {
-            let _ = write!(out, "{b}");
-        }
-        Data::Int(i) => {
-            let _ = write!(out, "{i}");
-        }
-        Data::Number(n) => out.push_str(n),
-        Data::String(s) => {
-            out.push('"');
-            for c in s.chars() {
-                match c {
-                    '"' => out.push_str("\\\""),
-                    '\\' => out.push_str("\\\\"),
-                    '\n' => out.push_str("\\n"),
-                    '\t' => out.push_str("\\t"),
-                    '\r' => out.push_str("\\r"),
-                    c if (c as u32) < 0x20 || c == '\u{7f}' => {
-                        let _ = write!(out, "\\u{:04x}", c as u32);
-                    }
-                    c => out.push(c),
-                }
-            }
-            out.push('"');
-        }
-        Data::Bytes(b) => {
-            out.push('\'');
-            for &c in b {
-                match c {
-                    b'\'' => out.push_str("\\'"),
-                    b'\\' => out.push_str("\\\\"),
-                    b'\n' => out.push_str("\\n"),
-                    0x20..=0x7e => out.push(char::from(c)),
-                    _ => {
-                        let _ = write!(out, "\\x{c:02x}");
-                    }
-                }
-            }
-            out.push('\'');
-        }
+/// Go's `convert.maxNestingDepth`: the deepest value a task may fill in.
+const MAX_NESTING_DEPTH: usize = 10_000;
+
+/// `d`, nested `depth` levels deep in a task's result, as a value (Go's `fromGoValue`).
+fn data_expr(ctx: &mut Context, d: &Data, depth: usize) -> Result<HostExpr, TaskError> {
+    if depth > MAX_NESTING_DEPTH {
+        return Err(TaskError::new(format!(
+            "unsupported Go value: exceeded max nesting depth of {MAX_NESTING_DEPTH}"
+        )));
+    }
+    let rt = &mut ctx.rt;
+    Ok(match d {
+        Data::Null => rt.host_null(),
+        Data::Bool(b) => rt.host_bool(*b),
+        Data::Int(i) => rt.host_int(*i),
+        Data::Number(n) => rt
+            .host_number(n)
+            .map_err(|e| TaskError::new(format!("invalid number {n}: {e}")))?,
+        Data::String(s) => rt.host_string(s),
+        Data::Bytes(b) => rt.host_bytes(b),
         Data::List(xs) => {
-            out.push('[');
-            for (i, x) in xs.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                data_text(x, out);
-            }
-            out.push(']');
+            let xs = xs
+                .iter()
+                .map(|x| cuecue_eval::grow_stack(|| data_expr(ctx, x, depth + 1)))
+                .collect::<Result<Vec<_>, _>>()?;
+            ctx.rt.host_list(&xs)
         }
         Data::Or(xs) => {
-            for (i, x) in xs.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(" | ");
-                }
-                data_text(x, out);
-            }
+            let xs = xs
+                .iter()
+                .map(|x| data_expr(ctx, x, depth))
+                .collect::<Result<Vec<_>, _>>()?;
+            ctx.rt.host_or(&xs)
         }
         Data::Struct(fs) => {
+            // Go sorts the keys of a map.
             let mut fs: Vec<&(String, Data)> = fs.iter().collect();
             fs.sort_by(|a, b| a.0.cmp(&b.0));
-            out.push('{');
-            for (i, (k, x)) in fs.into_iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                data_text(&Data::String(k.clone()), out);
-                out.push_str(": ");
-                data_text(x, out);
+            let mut xs = Vec::with_capacity(fs.len());
+            for (k, x) in fs {
+                let x = cuecue_eval::grow_stack(|| data_expr(ctx, x, depth + 1))?;
+                xs.push((k.as_str(), x));
             }
-            out.push('}');
+            ctx.rt.host_struct(&xs)
         }
-    }
+    })
 }
 
-/// Whether `CUE_DEBUG` sets `toolsflow` (Go's `cuedebug.Flags.ToolsFlow`).
-fn debug_tools_flow() -> bool {
-    std::env::var("CUE_DEBUG").is_ok_and(|s| {
-        s.split(',').any(|kv| {
-            let (k, v) = kv.split_once('=').unwrap_or((kv, "true"));
-            k.trim() == "toolsflow"
-                && matches!(v.trim(), "1" | "t" | "T" | "true" | "TRUE" | "True")
-        })
-    })
+#[cfg(test)]
+mod tests {
+    use super::{Data, data_expr};
+    use crate::Context;
+
+    #[test]
+    fn task_data_nests_to_go_max_nesting_depth() {
+        let nested = |n: usize| (0..n).fold(Data::Int(1), |d, _| Data::List(vec![d]));
+        let mut ctx = Context::new();
+        // Filled in as a value, not parsed: no parser nesting limit applies under the path.
+        let x = data_expr(&mut ctx, &nested(10_000), 0).expect("deep enough");
+        let path: Vec<_> = (0..100).map(|_| ctx.rt.string_label("a")).collect();
+        let v = ctx.rt.host_fill(&path, x);
+        let json = ctx.rt.export_json(v).expect("exports");
+        assert_eq!(json.matches('[').count(), 10_000);
+        let err = data_expr(&mut ctx, &nested(10_001), 0).expect_err("too deep");
+        let msg = "unsupported Go value: exceeded max nesting depth of 10000";
+        assert!(format!("{err:?}").contains(msg), "{err:?}");
+    }
 }

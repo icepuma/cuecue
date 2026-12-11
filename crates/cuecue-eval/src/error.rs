@@ -45,6 +45,9 @@ pub struct Bottom {
     /// path within the result, which follows the path of the field holding the call (Go's
     /// `atCallSite`).
     pub call_rel: Option<Box<[Label]>>,
+    /// For an error wrapping another (Go's `errors.Wrapf`): the length of its own text,
+    /// which `msg` continues with `: ` and the wrapped message; 0 if it wraps nothing.
+    pub wrap: u32,
 }
 
 impl Bottom {
@@ -59,7 +62,29 @@ impl Bottom {
             sorted_children: false,
             close_check: false,
             call_rel: None,
+            wrap: 0,
         }
+    }
+
+    /// This error wrapped in one with message `own` (Go's `errors.Wrapf`).
+    #[must_use]
+    pub fn wrapped(&self, own: &str) -> Bottom {
+        let mut w = self.clone();
+        w.msg = format!("{own}: {}", self.msg);
+        w.wrap = u32::try_from(own.len()).unwrap_or(0);
+        w
+    }
+
+    /// Go's one-element `errors.list` of this error: its message is the error's own
+    /// (`list.Msg`), without what it wraps (a list does not unwrap).
+    #[must_use]
+    pub fn listed(&self) -> Bottom {
+        let mut b = self.clone();
+        let n = std::mem::take(&mut b.wrap) as usize;
+        if n > 0 {
+            b.msg.truncate(n);
+        }
+        b
     }
 
     pub fn eval(msg: impl Into<String>) -> Bottom {

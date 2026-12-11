@@ -24,12 +24,16 @@ struct Meta {
 
 #[derive(Default)]
 struct Graph {
+    /// Go's `GraphBuilder.allowEdges`: off under `sortfields`, leaving only the name order.
+    allow_edges: bool,
     labels: Vec<Label>,
     index: FxMap<Label, usize>,
     /// Struct literal that placed the node, if any.
     owner: Vec<Option<usize>>,
     edges: Vec<Vec<usize>>,
     edge_set: FxSet<(usize, usize)>,
+    /// Edges requested, also those that exist (Go's `Stats::order_edges`).
+    requested: i64,
 }
 
 impl Graph {
@@ -46,8 +50,9 @@ impl Graph {
     }
 
     fn edge(&mut self, from: Label, to: Label) {
+        self.requested += 1;
         let (a, b) = (self.node(from), self.node(to));
-        if self.edge_set.insert((a, b)) {
+        if self.allow_edges && self.edge_set.insert((a, b)) {
             self.edges[a].push(b);
         }
     }
@@ -63,7 +68,8 @@ impl Engine {
             .extra
             .as_ref()
             .map_or_else(Vec::new, |e| e.structs.clone());
-        if arcs.len() <= 1 || recs.is_empty() {
+        // A single literal orders at most one field: Go requests no edges for it.
+        if recs.is_empty() || (arcs.len() <= 1 && recs.len() <= 1) {
             return arcs;
         }
         let labels = self.sorted_labels(v, &arcs, recs);
@@ -114,8 +120,8 @@ impl Engine {
                 fields.entry(self.prog.let_expr(id)).or_default().push(i);
             }
             metas.push(Meta {
-                rec,
                 pos: self.prog.pos(rec.lit),
+                rec,
                 explicit: false,
                 has_dyn: false,
             });
@@ -135,7 +141,10 @@ impl Engine {
         let_arcs_sorted.sort_by_key(|l| (l.1, first(l.0)));
         let let_arcs = let_arcs_sorted;
         let mut lets = let_arcs.iter().peekable();
-        let mut graph = Graph::default();
+        let mut graph = Graph {
+            allow_edges: !self.sort_fields,
+            ..Graph::default()
+        };
         let mut dyn_labels: FxMap<ExprId, VecDeque<Label>> = FxMap::default();
         let mut place = |e: ExprId, p: Pos, via: Option<ExprId>, metas: &mut Vec<Meta>| {
             let Some(ms) = fields.get(&e).cloned() else {
@@ -295,6 +304,7 @@ impl Engine {
             previous = next;
             prev_file = Some(file);
         }
+        self.stats.counts.order_edges += graph.requested;
         self.sort_graph(&graph)
     }
 

@@ -232,7 +232,7 @@ impl Engine {
     }
 
     /// Go's `checkFuncTypeSetsMeet`.
-    fn check_func_type_sets_meet(
+    pub(crate) fn check_func_type_sets_meet(
         &mut self,
         a: &[FuncType],
         b: &[FuncType],
@@ -252,7 +252,11 @@ impl Engine {
 
     /// Go's `checkFuncDefaultsMeet`: defaults declared for the same parameter by both
     /// signatures must unify.
-    fn check_func_defaults_meet(&mut self, x: FuncType, y: FuncType) -> Result<(), Arc<Bottom>> {
+    pub(crate) fn check_func_defaults_meet(
+        &mut self,
+        x: FuncType,
+        y: FuncType,
+    ) -> Result<(), Arc<Bottom>> {
         self.check_func_defaults_one_way(x, y)?;
         self.check_func_defaults_one_way(y, x)
     }
@@ -292,7 +296,7 @@ impl Engine {
 
     /// Go's `defaultResolvable`: `x` evaluates in `env` to neither an error nor an
     /// incomplete value.
-    fn default_resolvable(&mut self, env: EnvId, x: ExprId) -> bool {
+    pub(crate) fn default_resolvable(&mut self, env: EnvId, x: ExprId) -> bool {
         !matches!(self.eval_expr(x, env), Value::Bottom(_))
     }
 
@@ -406,7 +410,9 @@ impl Engine {
                 self.equal_data_vertices(a, b, seen)
             }
             (Value::Fn(a), Value::Fn(b)) => self.equal_func_values(a, b),
-            (Value::Func(a), Value::Func(b)) => a == b,
+            (Value::Func(a, ta), Value::Func(b, tb)) => {
+                a == b && crate::value::equal_builtin_types(ta.as_deref(), tb.as_deref())
+            }
             (Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Bytes(_), _) => {
                 y.is_concrete_scalar()
                     && x.scalar_kind() == y.scalar_kind()
@@ -524,7 +530,7 @@ fn conflicting_positional_labels(x: &FuncLit, y: &FuncLit) -> Option<(Label, Lab
 }
 
 /// Go's `funcPositionalLabelConflict` over a function and its signatures.
-fn positional_label_conflict(lits: &[FuncLit]) -> (Option<Label>, Option<Label>, usize) {
+pub(crate) fn positional_label_conflict(lits: &[FuncLit]) -> (Option<Label>, Option<Label>, usize) {
     let mut by_label: crate::hash::FxMap<Label, usize> = crate::hash::FxMap::default();
     let mut by_pos: crate::hash::FxMap<usize, Label> = crate::hash::FxMap::default();
     let (mut ca, mut cb, mut cp) = (None, None, 0);
@@ -622,7 +628,7 @@ fn walk_escapes(
         Ir::FieldRef { up, .. }
         | Ir::LetRef { up, .. }
         | Ir::LabelRef { up }
-        | Ir::ValueRef { up } => r(*up),
+        | Ir::ValueRef { up, .. } => r(*up),
         Ir::Selector { x, .. } => walk(&[*x], out),
         Ir::Index { x, index } => walk(&[*x, *index], out),
         Ir::Slice { x, lo, hi } => {

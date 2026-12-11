@@ -158,6 +158,83 @@ impl<'a> Loader<'a> {
         self.root.as_deref()
     }
 
+    /// Go's `checkVersionAttr`: the file at `path`, parsed as `ast` from `src`, may not carry a
+    /// `@version` attribute while the module it belongs to (found by walking up from it)
+    /// declares a language version, as the module file decides the version of its files.
+    /// Returns the attribute's offset and the message, which names the module file relative to
+    /// the loader's directory when within it, else absolute.
+    pub fn version_attr_error(
+        &self,
+        path: &str,
+        src: &str,
+        ast: &cuecue_syntax::Ast,
+    ) -> Option<(u32, String)> {
+        self.version_attr_in(&self.fs, true, path, src, ast)
+    }
+
+    /// [`Loader::version_attr_error`] for the file at `path` of `loc`, as a load error.
+    pub(crate) fn check_version_attr(
+        &self,
+        loc: &Loc<'_>,
+        path: &str,
+        file: &File,
+    ) -> Result<(), LoadError> {
+        match self.version_attr_in(loc.fs, !loc.external(), path, &file.src, &file.parsed.ast) {
+            Some((at, msg)) => Err(LoadError::at(msg, self.pos(loc, file, at))),
+            None => Ok(()),
+        }
+    }
+
+    /// [`Loader::version_attr_error`] for a file of `fs`; `main` says whether `fs` is the main
+    /// filesystem, whose module root's module file is already parsed.
+    fn version_attr_in(
+        &self,
+        fs: &dyn FileSystem,
+        main: bool,
+        path: &str,
+        src: &str,
+        ast: &cuecue_syntax::Ast,
+    ) -> Option<(u32, String)> {
+        // Go's `internal.VersionAttr`: a `@version` among the attributes before the package
+        // clause.
+        let before = ast.file.package.map_or(u32::MAX, |p| p.span.start);
+        let a = ast[ast.file.attrs]
+            .iter()
+            .take_while(|a| a.span.start < before)
+            .find(|a| a.name(src) == "version")?;
+        if path == "-" {
+            return None;
+        }
+        let root = find_root(fs, parent(path).unwrap_or(""))?;
+        let mf = join(&join(&root, "cue.mod"), "module.cue");
+        let declared = match &self.module {
+            Some(m) if main && self.root.as_deref() == Some(root.as_str()) => {
+                m.language_version.clone()
+            }
+            _ => {
+                parse_module(&root, &fs.read_file(&mf).ok()?, &mf)
+                    .ok()?
+                    .language_version
+            }
+        }
+        .filter(|v| !v.is_empty())?;
+        let shown = if within(&mf, &self.dir) {
+            rel(&mf, &self.dir).to_owned()
+        } else if mf.starts_with('/') {
+            mf
+        } else {
+            format!("/{mf}")
+        };
+        Some((
+            a.span.start,
+            format!(
+                "the @version attribute cannot be used in a file of the module whose {shown} \
+                 declares language version {declared}; the module file decides the version of \
+                 its files"
+            ),
+        ))
+    }
+
     /// Directories with CUE files that `./...` patterns skipped so far, sorted by path.
     pub fn skipped_dirs(&self) -> Vec<SkippedDir> {
         let mut v = self.skipped.borrow().clone();

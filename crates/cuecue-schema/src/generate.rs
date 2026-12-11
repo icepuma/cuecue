@@ -110,6 +110,10 @@ pub trait SchemaValue: Clone {
     fn incomplete_kind(&self) -> Kind;
     /// The concrete value, if any (default applied).
     fn literal(&self) -> Option<Literal>;
+    /// Go's `cue.IsIncomplete(v.Err())`.
+    fn is_incomplete(&self) -> bool {
+        false
+    }
     /// Go's `fmt.Sprint` of the function operand of a call or of a builtin reference, such
     /// as `strings.MinRunes` or `list.UniqueItems()`.
     fn func_name(&self) -> Option<String>;
@@ -699,7 +703,12 @@ impl<V: SchemaValue> Gen<'_, V> {
         {
             return Item::Const(lit);
         }
-        let kind = v.incomplete_kind();
+        let mut kind = v.incomplete_kind();
+        if kind == Kind::BOTTOM && is_incomplete_struct(&v) {
+            // A struct with a comprehension whose condition cannot be resolved has a bottom
+            // kind; its known fields are still emitted.
+            kind = Kind::STRUCT;
+        }
         if kind == Kind::TOP {
             return Item::True;
         }
@@ -964,7 +973,7 @@ impl<V: SchemaValue> Gen<'_, V> {
                     all_of.push(self.make_item(&c, Mode::Open));
                     continue;
                 }
-            } else if c.kind() != Kind::STRUCT {
+            } else if c.kind() != Kind::STRUCT && !is_incomplete_struct(&c) {
                 all_of.push(self.make_item(&c, Mode::Open));
                 continue;
             }
@@ -1894,6 +1903,11 @@ fn conjuncts<V: SchemaValue>(v: &V, out: &mut Vec<V>) {
         }
         _ => out.push(v.clone()),
     }
+}
+
+/// Go's `isIncompleteStruct`: `v` is incomplete but has fields.
+fn is_incomplete_struct<V: SchemaValue>(v: &V) -> bool {
+    v.is_incomplete() && !v.fields().is_empty()
 }
 
 fn is_definition(p: &CuePath) -> bool {

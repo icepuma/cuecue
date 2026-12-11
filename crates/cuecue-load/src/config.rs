@@ -46,6 +46,8 @@ pub struct LoadConfig {
     pub language_version: Option<String>,
     /// Leave imports unresolved (Go's `Config.SkipImports`).
     pub skip_imports: bool,
+    /// Include every file whatever its `@if` attributes (Go's `Config.AllCUEFiles`).
+    pub all_cue_files: bool,
     /// The content of the file argument `-` (Go's `Config.Stdin`); positions name it `-`.
     /// Without it, `-` is read as a file named `-` in the loader's directory.
     pub stdin: Option<String>,

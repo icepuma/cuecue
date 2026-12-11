@@ -4,6 +4,8 @@ cl-1204137
 cmd_after
 cmd_baddisplay
 cmd_concurrent
+cmd_cycle
+cmd_datafiles
 cmd_debug
 cmd_dep
 cmd_dep_cycle
@@ -48,6 +50,7 @@ cmd_run
 cmd_run_list
 cmd_serve
 cmd_short
+cmd_stdin
 cmd_tags
 cmd_tags_vars
 cmd_task_failed_path
@@ -77,6 +80,7 @@ dotfile
 embed
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
+embed_def
 embed_err
 embed_file_err
 embed_missing_extern
@@ -106,6 +110,7 @@ eval_hiddenfail
 eval_import
 eval_import_bad
 eval_import_unused
+eval_incomplete
 eval_issue1745
 eval_issue3376
 eval_issue4176
@@ -126,12 +131,14 @@ exp_gengotypes_outfile
 exp_gengotypes_output
 exp_gengotypes_preamble_attrs
 exp_writefs
+experiment_error
 export
 export_compact
 export_cue
 export_defaulterr
 export_err
 export_escape
+export_expr
 export_force
 export_issue2354
 export_issue2391
@@ -139,10 +146,12 @@ export_issue3341
 export_issue3368
 export_issue3371
 export_issue3511
+export_issue3616
 export_issue3999
 export_let_nested
 export_list
 export_out
+export_required
 export_select
 export_yaml
 export_yaml_indentseq
@@ -168,6 +177,7 @@ fmt_diff
 fmt_err
 fmt_files
 fmt_filetypes
+fmt_formatv2
 fmt_import_no_module
 fmt_issue1553
 fmt_issue1791
@@ -262,7 +272,10 @@ issue749
 issue826
 issue986
 json_syntax_error
+language_version_attr
+language_version_eval
 language_version_fix
+language_version_generate
 language_version_module
 load_module_context
 load_pkg
@@ -360,6 +373,7 @@ modupgrade_symlink_root
 modupgrade_unloadable
 modupgrade_unparseable
 modupgrade_version_args
+mtime_unchanged
 no_read_stdin
 numeric_ranges
 openapiv2
@@ -374,6 +388,12 @@ pkg_resolution_multiple_packages_one_matching_path_element
 pkg_resolution_path_element_invalid_ident
 pkg_resolution_single_package_matching_path_element
 pkg_resolution_single_package_not_matching_path_element
+refactorimports_changemajor
+refactorimports_ident
+refactorimports_initial
+refactorimports_modpkg
+refactorimports_multiplemajor
+refactorimports_updateident
 registry_auth
 registry_auth_logins
 registry_auth_mixed_sources
@@ -415,10 +435,13 @@ registry_with_pkg
 registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
+sortfields
+stats
 stdin_read_once
 symlink
 test_files
 toolonly
+trim
 trim_force
 trim_package
 trim_stdin
@@ -437,7 +460,9 @@ vet_hidden_import
 vet_issue1395
 vet_issue1926
 vet_issue2273
+vet_issue2511
 vet_issue2704
+vet_issue2778
 vet_issue3706
 vet_issue3726
 vet_issue4200

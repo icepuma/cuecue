@@ -548,6 +548,7 @@ cue/definitions/038_continue_recursive_closing_for_optionals
 cue/definitions/039_augment_closed_optionals
 cue/definitions/comprehensions
 cue/definitions/defembed
+cue/definitions/dynamic
 cue/definitions/embed
 cue/definitions/embedpackage
 cue/definitions/exclude

@@ -188,6 +188,7 @@ cmd/eval_incomplete.2
 cmd/eval_incomplete.2 msg
 cmd/eval_incomplete.3
 cmd/eval_incomplete.4
+cmd/eval_incomplete.4 msg
 cmd/eval_issue2944.1
 cmd/eval_issue2944.1 msg
 cmd/eval_issue4176.1
@@ -275,6 +276,7 @@ cmd/export_issue3371.4 msg
 cmd/export_issue3511.1
 cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
+cmd/export_issue3616.1 msg
 cmd/export_issue3986.1
 cmd/export_issue3999.1
 cmd/export_issue3999.1 msg
@@ -286,6 +288,7 @@ cmd/export_list.1 yaml
 cmd/export_required.1
 cmd/export_required.1 yaml
 cmd/export_required.2
+cmd/export_required.2 msg
 cmd/export_select.1
 cmd/export_select.1 yaml
 cmd/file_forms.1
@@ -576,7 +579,9 @@ cmd/vet_issue1319.2 msg
 cmd/vet_issue1319.3
 cmd/vet_issue1319.3 msg
 cmd/vet_issue1319.4
+cmd/vet_issue1319.4 msg
 cmd/vet_issue1319.5
+cmd/vet_issue1319.5 msg
 cmd/vet_issue1395.1
 cmd/vet_issue1395.1 msg
 cmd/vet_issue1926.1
@@ -606,6 +611,7 @@ cmd/vet_issue2511.2 msg
 cmd/vet_issue2704.1
 cmd/vet_issue2704.1 yaml
 cmd/vet_issue2778.1
+cmd/vet_issue2778.1 msg
 cmd/vet_issue3706.1
 cmd/vet_issue3706.1 yaml
 cmd/vet_issue3726.1
@@ -802,6 +808,7 @@ cue/compile/let msg
 cue/compile/numlit
 cue/compile/numlit msg
 cue/compile/postfixexpr
+cue/compile/postfixexpr msg
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
 cue/compile/scope
@@ -935,6 +942,7 @@ cue/cycle/issue242 yaml
 cue/cycle/issue2526
 cue/cycle/issue2627
 cue/cycle/issue2766
+cue/cycle/issue2766 msg
 cue/cycle/issue306
 cue/cycle/issue306 msg
 cue/cycle/issue3118
@@ -1027,6 +1035,8 @@ cue/definitions/comprehensions
 cue/definitions/comprehensions msg
 cue/definitions/defembed
 cue/definitions/defembed msg
+cue/definitions/dynamic
+cue/definitions/dynamic yaml
 cue/definitions/embed
 cue/definitions/embedpackage
 cue/definitions/exclude
@@ -1159,6 +1169,7 @@ cue/eval/closedness_old
 cue/eval/comprehensions
 cue/eval/comprehensions msg
 cue/eval/conflicts
+cue/eval/conflicts msg
 cue/eval/conjuncts
 cue/eval/conjuncts msg
 cue/eval/counters
@@ -1241,6 +1252,7 @@ cue/eval/issue494 yaml
 cue/eval/issue500
 cue/eval/issue500 yaml
 cue/eval/issue545
+cue/eval/issue545 msg
 cue/eval/issue599
 cue/eval/issue599 yaml
 cue/eval/issue962
@@ -1339,6 +1351,7 @@ cue/export/029 yaml
 cue/export/030
 cue/export/030 yaml
 cue/export/031
+cue/export/031 msg
 cue/export/032
 cue/export/032 yaml
 cue/export/issue2119
@@ -1437,7 +1450,9 @@ cue/fulleval/054_issue312 yaml
 cue/fulleval/055_issue318
 cue/fulleval/055_issue318 msg
 cue/functions/builtin_kind_only_stats
+cue/functions/builtin_kind_only_stats msg
 cue/functions/builtins
+cue/functions/builtins msg
 cue/functions/disabled
 cue/functions/disabled msg
 cue/functions/errors
@@ -1514,6 +1529,7 @@ cue/references/embed_self yaml
 cue/references/errors
 cue/references/errors msg
 cue/references/incomplete
+cue/references/incomplete msg
 cue/references/index
 cue/references/index msg
 cue/references/issue4312
@@ -1549,6 +1565,7 @@ cue/resolve/009_optional_field_unification yaml
 cue/resolve/010_optional_field_resolves_to_incomplete
 cue/resolve/010_optional_field_resolves_to_incomplete msg
 cue/resolve/011_bounds
+cue/resolve/011_bounds msg
 cue/resolve/012_bound_conversions
 cue/resolve/012_bound_conversions msg
 cue/resolve/013_custom_validators
@@ -1594,12 +1611,14 @@ cue/resolve/043_diamond-shaped_constraints yaml
 cue/resolve/044_field_templates
 cue/resolve/044_field_templates yaml
 cue/resolve/045_range_unification
+cue/resolve/045_range_unification msg
 cue/resolve/046_predefined_ranges
 cue/resolve/046_predefined_ranges msg
 cue/resolve/046_predefined_ranges_error
 cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
 cue/resolve/048_builtins
+cue/resolve/048_builtins msg
 cue/scalars/embed
 cue/scalars/embed msg
 cue/scalars/embed_bound
@@ -1626,7 +1645,9 @@ pkg/encoding/csv/gen yaml
 pkg/encoding/hex/gen
 pkg/encoding/hex/gen msg
 pkg/encoding/json/gen
+pkg/encoding/json/gen msg
 pkg/encoding/json/issue2782
+pkg/encoding/json/issue2782 msg
 pkg/encoding/json/marshalerror
 pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
@@ -1646,6 +1667,7 @@ pkg/list/issue4171 msg
 pkg/list/issues
 pkg/list/issues msg
 pkg/list/list
+pkg/list/list msg
 pkg/list/matchn
 pkg/list/matchn yaml
 pkg/list/matchn_err

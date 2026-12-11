@@ -38,6 +38,7 @@ use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, ExprId, Pos};
 use crate::kind::Kind;
+use crate::label::Label;
 use crate::num::Num;
 use crate::store::{ConjExpr, Conjunct, VertexId};
 use crate::value::Value;
@@ -325,7 +326,7 @@ impl Registry {
                 Member::Func(f) => {
                     let id = FuncId(u32::try_from(self.funcs.len()).unwrap_or(u32::MAX));
                     self.funcs.push(f);
-                    Value::Func(id)
+                    Value::Func(id, None)
                 }
                 Member::Const(c) => const_value(&c),
             };
@@ -344,7 +345,7 @@ impl Registry {
     pub fn lookup(&self, path: &str, name: &str) -> Option<FuncId> {
         let (_, members, ..) = self.packages.iter().find(|(p, ..)| p == path)?;
         members.iter().find_map(|(n, v)| match v {
-            Value::Func(id) if n == name => Some(*id),
+            Value::Func(id, _) if n == name => Some(*id),
             _ => None,
         })
     }
@@ -401,6 +402,12 @@ pub struct CallError {
     pub children: Vec<CallError>,
     /// Where the error arose, for an error taken from a value ([`Call::check_final`]).
     pub pos: Vec<crate::ir::Pos>,
+    /// For an error listed on its own (Go's `AddBottom` of a `Validate` error): its path
+    /// within the value checked, which follows the path of the field holding the call.
+    pub path: Option<Vec<Label>>,
+    /// Made by [`Call::final_errors`]'s check itself rather than an error the value already
+    /// had (Go's `Validate` makes it with `ctx.Newf`, at the call).
+    pub at_call: bool,
 }
 
 impl CallError {
@@ -411,6 +418,8 @@ impl CallError {
             raw: false,
             children: Vec::new(),
             pos: Vec::new(),
+            path: None,
+            at_call: false,
         }
     }
 
@@ -421,6 +430,8 @@ impl CallError {
             raw: false,
             children: Vec::new(),
             pos: Vec::new(),
+            path: None,
+            at_call: false,
         }
     }
 
@@ -432,6 +443,8 @@ impl CallError {
             raw: true,
             children: Vec::new(),
             pos: Vec::new(),
+            path: None,
+            at_call: false,
         }
     }
 
@@ -460,6 +473,8 @@ impl CallError {
             incomplete: b.is_incomplete(),
             raw: false,
             pos: b.pos.clone(),
+            path: None,
+            at_call: false,
             children: b
                 .children
                 .iter()
@@ -637,6 +652,13 @@ impl Call<'_> {
     }
 
     /// Whether a value is concrete (recursively for structs and lists).
+    /// Whether `v` can no longer become more specific (Go's `adt.IsFinal`): a concrete
+    /// scalar, an error other than an incomplete one, or a closed struct or list whose regular
+    /// fields are all present and final.
+    pub fn is_final(&mut self, v: &Val) -> bool {
+        self.eng.is_final(&v.0)
+    }
+
     pub fn is_concrete(&mut self, v: &Val) -> bool {
         self.eng.is_concrete_deep(&v.0)
     }
@@ -807,13 +829,44 @@ impl Call<'_> {
                 .into_iter()
                 .map(|(l, f)| (l, self.data_all(&f)))
                 .collect();
-            return self.make_struct(fields);
+            let d = self.make_struct(fields);
+            // Go copies the vertex (`w := *v`): its struct literals stay.
+            if let (Value::Vertex(w), Value::Vertex(n)) = (&v.0, &d.0) {
+                let w = self.eng.store.deref(*w);
+                let structs = (self.eng.store.v(w).extra.as_ref())
+                    .map_or_else(Vec::new, |e| e.structs.clone());
+                if !structs.is_empty() {
+                    self.eng.store.vm(*n).extra().structs = structs;
+                }
+            }
+            return d;
         }
         if k == Kind::LIST
             && let Ok(elems) = self.as_list(v)
         {
             let elems = elems.iter().map(|e| self.data_all(e)).collect();
             return self.make_list(elems);
+        }
+        // A leaf is copied as data (`w := *v; w.isData = true`): its value alone, with the
+        // positions of where it is written, unified in as a value rather than as a vertex.
+        if let Value::Vertex(w) = &v.0 {
+            let w = self.eng.store.deref(*w);
+            let x = self.eng.store.v(w);
+            if let Some(s) = x.scalar.clone()
+                && x.arcs.is_empty()
+                && x.err.is_none()
+                && !x.is_disjunction
+            {
+                let (kind, pos) = (x.kind, self.eng.scalar_positions(w));
+                let n = self.eng.store.new_vertex(Label::index(0), None);
+                let nx = self.eng.store.vm(n);
+                nx.arc_type = ArcType::Member;
+                nx.scalar = Some(s);
+                nx.kind = kind;
+                nx.pos = pos;
+                nx.status = crate::store::Status::Final;
+                return Val(Value::Vertex(n));
+            }
         }
         v.clone()
     }
@@ -822,22 +875,39 @@ impl Call<'_> {
     /// every regular field concrete and every required field (`a!`) present. The error is
     /// incomplete if `v` could still become valid.
     pub fn check_final(&mut self, v: &Val) -> Result<(), CallError> {
-        let w = self.eng.value_vertex(v.0.clone());
-        match self.eng.export(w) {
-            Ok(_) => Ok(()),
-            Err(errs) => {
-                // Go's `Validate` reports every error; it is incomplete only if all are.
-                let incomplete = errs.iter().all(|e| e.err.is_incomplete());
-                let mut all = errs.iter().map(|e| CallError {
-                    raw: false,
-                    incomplete,
-                    ..CallError::from_bottom(&e.err)
-                });
-                let mut first = all.next().unwrap_or_else(|| CallError::new(""));
+        let errs = self.final_errors(v);
+        // Go's `Validate` reports every error; it is incomplete only if all are.
+        let incomplete = errs.iter().all(|e| e.incomplete);
+        let mut all = errs.into_iter().map(|e| CallError {
+            incomplete,
+            path: None,
+            ..e
+        });
+        match all.next() {
+            None => Ok(()),
+            Some(mut first) => {
                 first.children.extend(all);
                 Err(first)
             }
         }
+    }
+
+    /// Every error of `v` final and concrete (Go's `Validate(c, v, finalCfg)`), each with its
+    /// path within `v`.
+    pub fn final_errors(&mut self, v: &Val) -> Vec<CallError> {
+        let w = self.eng.value_vertex(v.0.clone());
+        let Err(errs) = self.eng.export(w) else {
+            return Vec::new();
+        };
+        let root = self.eng.path_of(w).len();
+        errs.iter()
+            .map(|e| CallError {
+                raw: false,
+                path: Some(e.path.get(root..).unwrap_or_default().to_vec()),
+                at_call: e.made,
+                ..CallError::from_bottom(&e.err)
+            })
+            .collect()
     }
 
     /// Like [`Call::check_final`] without requiring concreteness (Go `Validate(Final)` without
@@ -878,7 +948,8 @@ impl Call<'_> {
             match ax.arc_type {
                 ArcType::Member => self.partial_errors(a, out),
                 ArcType::Required => {
-                    out.push(CallError::incomplete("field is required but not present"));
+                    let b = self.eng.required_not_present(a);
+                    out.push(CallError::from_bottom(&b));
                 }
                 _ => {}
             }
@@ -996,7 +1067,13 @@ impl Engine {
     /// at `src` is wrapped as `error in call to F: ...`, reported at the call first and then
     /// at the error's own positions; a validator's error is not (the validator explains it),
     /// nor is a raw one.
-    pub(crate) fn call_error(f: &Func, e: CallError, src: Pos, validating: bool) -> Bottom {
+    pub(crate) fn call_error(
+        f: &Func,
+        e: CallError,
+        src: Pos,
+        validating: bool,
+        validator_src: Pos,
+    ) -> Bottom {
         let code = if e.incomplete {
             ErrCode::Incomplete
         } else {
@@ -1016,9 +1093,20 @@ impl Engine {
         b.children = e
             .children
             .into_iter()
-            .map(|c| {
+            .map(|mut c| {
+                let rel = c.path.take();
+                let at_call = c.at_call;
                 let c = CallError { raw: e.raw, ..c };
-                Arc::new(Engine::call_error(f, c, src, validating))
+                let mut b = Engine::call_error(f, c, src, validating, validator_src);
+                b.call_rel = rel.map(Into::into);
+                // One `Validate` made while the validator ran (`ctx.Newf`) is at the call; one
+                // the value already had keeps its own position.
+                if at_call && !validator_src.is_none() {
+                    b.pos.retain(|p| *p != validator_src);
+                    b.pos.insert(0, validator_src);
+                    b.primary = true;
+                }
+                Arc::new(b)
             })
             .collect();
         b

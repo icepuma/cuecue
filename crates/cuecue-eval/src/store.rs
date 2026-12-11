@@ -46,6 +46,8 @@ pub(crate) struct DefId {
     pub outer: bool,
     /// An embedding of a struct literal (Go's `FromEmbed`).
     pub from_embed: bool,
+    /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).
+    pub stat: u32,
 }
 
 impl PartialEq for DefId {
@@ -124,7 +126,7 @@ pub(crate) struct RefNode {
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct StructRec {
     /// The `Ir::Struct` expression.
     pub lit: ExprId,
@@ -133,6 +135,10 @@ pub(crate) struct StructRec {
     pub comp: u32,
     /// How many more times it was unified in.
     pub repeats: u32,
+    /// The environment of its declarations (the scope its `let`s are bound in), and those of
+    /// each repeat.
+    pub env: EnvId,
+    pub repeat_envs: Vec<EnvId>,
     /// Added through a definition (Go's `StructInfo.fromDef`).
     // ponytail: any closedness group counts, close() included; Go marks definitions only.
     pub from_def: bool,
@@ -265,6 +271,8 @@ pub(crate) struct Extra {
     /// An operand reference not reached through a cycle read the vertex while it was not yet
     /// evaluated (Go's `processRef` setting `hasNonCycle`): a lookup counts as new structure.
     pub looked_up: bool,
+    /// Closedness was checked (Go's `checkTypos` runs once a node is complete).
+    pub typos_checked: bool,
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,
@@ -314,6 +322,10 @@ pub(crate) enum DisjKey {
 pub(crate) struct Vertex {
     pub label: Label,
     pub parent: Option<VertexId>,
+    /// This vertex or an ancestor evaluates an inline expression ([`Extra::temp_of`]). Kept
+    /// by [`Store::new_vertex`], [`Store::set_parent`] and [`Store::mark_temp`], so the engine
+    /// does not walk to the root for it on every expansion.
+    pub in_temp: bool,
     pub arc_type: ArcType,
     pub status: Status,
     pub conjuncts: Vec<Conjunct>,
@@ -330,6 +342,10 @@ pub(crate) struct Vertex {
     pub forward: Option<VertexId>,
     /// `forward` is structure sharing (see `share.rs`).
     pub shared: bool,
+    /// Shared only through opened references (Go's `OpenedShared`).
+    pub opened_shared: bool,
+    /// Shared through a reference naming a definition (Go's `ClosedShared`).
+    pub closed_shared: bool,
     /// The vertex is an evaluated disjunction with several remaining disjuncts.
     pub is_disjunction: bool,
     /// List: the vertex had a list literal; `closed_len` is the length when no `...` was seen.
@@ -367,6 +383,8 @@ impl Vertex {
             err: None,
             forward: None,
             shared: false,
+            opened_shared: false,
+            closed_shared: false,
             is_disjunction: false,
             is_list: false,
             list_open: false,
@@ -378,6 +396,7 @@ impl Vertex {
             kind_def: 0,
             scalar_def: 0,
             extra: None,
+            in_temp: false,
         }
     }
 
@@ -417,8 +436,32 @@ pub(crate) const INDEX_THRESHOLD: usize = 8;
 impl Store {
     pub(crate) fn new_vertex(&mut self, label: Label, parent: Option<VertexId>) -> VertexId {
         let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
-        self.vertices.push(Vertex::new(label, parent));
+        let mut x = Vertex::new(label, parent);
+        x.in_temp = parent.is_some_and(|p| self.v(p).in_temp);
+        self.vertices.push(x);
         id
+    }
+
+    /// Makes `v` the vertex evaluating the inline expression `e`.
+    pub(crate) fn mark_temp(&mut self, v: VertexId, e: ExprId) {
+        let x = self.vm(v);
+        x.extra().temp_of = Some(e);
+        x.in_temp = true;
+    }
+
+    /// Moves `v` under `parent`, updating [`Vertex::in_temp`] below it.
+    pub(crate) fn set_parent(&mut self, v: VertexId, parent: Option<VertexId>) {
+        self.vm(v).parent = parent;
+        let mut stack = vec![v];
+        while let Some(w) = stack.pop() {
+            let x = self.v(w);
+            let in_temp = x.extra.as_ref().is_some_and(|e| e.temp_of.is_some())
+                || x.parent.is_some_and(|p| self.v(p).in_temp);
+            if in_temp != x.in_temp || w == v {
+                stack.extend(x.arcs.iter().copied());
+                self.vm(w).in_temp = in_temp;
+            }
+        }
     }
 
     pub(crate) fn new_env(&mut self, env: Env) -> EnvId {
@@ -441,13 +484,8 @@ impl Store {
 
     /// Follows forwarding to the vertex that holds the value.
     pub(crate) fn deref(&self, mut id: VertexId) -> VertexId {
-        let mut n = 0;
         while let Some(f) = self.v(id).forward {
             id = f;
-            n += 1;
-            if n > 1000 {
-                break;
-            }
         }
         id
     }

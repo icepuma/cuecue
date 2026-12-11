@@ -42,15 +42,19 @@ impl Call<'_> {
         self.add(Ir::List { elems, rest: None }, file, offset)
     }
 
-    /// The struct literal `{fields...}` at `offset` of `file`; fields of the same name
-    /// unify.
-    pub fn lit_struct(&mut self, fields: &[(String, Lit)], file: u32, offset: u32) -> Lit {
+    /// The struct literal `{fields...}` at `offset` of `file`, each field `(name, key offset,
+    /// value)` with its label at its key's offset (errors about a field, such as `field not
+    /// allowed`, report its label); fields of the same name unify.
+    pub fn lit_struct(&mut self, fields: &[(String, u32, Lit)], file: u32, offset: u32) -> Lit {
         let decls = fields
             .iter()
-            .map(|(k, v)| Decl::Field {
-                label: Label::string(&mut self.eng.int, k),
-                arc: ArcType::Member,
-                value: v.0,
+            .map(|(k, at, v)| {
+                (self.eng.prog.label_pos).insert(v.0, Pos { file, offset: *at });
+                Decl::Field {
+                    label: Label::string(&mut self.eng.int, k),
+                    arc: ArcType::Member,
+                    value: v.0,
+                }
             })
             .collect();
         let s = self.eng.prog.add_struct(StructLit {

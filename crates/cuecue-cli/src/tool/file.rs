@@ -132,7 +132,7 @@ impl Runner for Glob {
 
 /// Go's `filepath.Glob` over `/`-separated patterns: matches per path element, in
 /// sorted order per directory; errors reading directories are ignored.
-fn glob_files(pattern: &str) -> Vec<String> {
+pub(crate) fn glob_files(pattern: &str) -> Vec<String> {
     if !has_meta(pattern) {
         return if std::fs::symlink_metadata(pattern).is_ok() {
             vec![pattern.to_owned()]
@@ -185,7 +185,7 @@ fn has_meta(s: &str) -> bool {
 }
 
 /// Whether `pattern` is valid for Go's `path.Match`.
-fn valid_pattern(pattern: &str) -> bool {
+pub(crate) fn valid_pattern(pattern: &str) -> bool {
     match_at(pattern.as_bytes(), b"").is_ok()
 }
 

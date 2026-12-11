@@ -202,5 +202,4 @@ pub fn package() -> Package {
                 n::abs_url(&c.string(0)?).map_err(|e| verr(c, std(e)))?,
             ))
         })
-        .cue("#IP: string | bytes | [...int]\n#CIDR: string | bytes\n")
 }

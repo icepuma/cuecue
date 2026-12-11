@@ -16,8 +16,9 @@
 
 mod admission;
 mod arith;
+mod builtinsig;
 mod call;
-mod closedness;
+pub(crate) mod closedness;
 mod comprehension;
 mod debug;
 mod disjunction;
@@ -34,13 +35,14 @@ mod resolve;
 mod scalar;
 mod sched;
 mod share;
+mod stats;
 mod unify;
 mod witness;
 
 use std::sync::Arc;
 
 use crate::builtin::Registry;
-use crate::error::{Bottom, ErrCode};
+use crate::error::Bottom;
 use crate::hash::FxMap;
 use crate::ir::{ExprId, LetId, PkgId, Pos, Program};
 use crate::label::{Interner, Label};
@@ -110,10 +112,15 @@ pub struct Engine {
     /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
     pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
+    /// Arcs dropped when their parent was evaluated again ([`Engine::reset`]): the parent
+    /// makes new ones for the same fields, which hold the value Go's single vertex has.
+    pub(crate) retired: crate::hash::FxSet<VertexId>,
     /// The vertices of `let` declarations (Go's let labels, `Feature.IsLet`).
     pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
+    /// Go's `cuedebug.Config.SortFields`: struct fields in name order, not source order.
+    pub(crate) sort_fields: bool,
     steps: u64,
     depth: u32,
     /// How often a vertex that failed with a reference cycle was evaluated again.
@@ -127,6 +134,10 @@ pub struct Engine {
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
     /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
     /// waiting may yield into it.
+    /// Counts reads that Go's scheduler would wait on (a field not there yet in a value
+    /// still being evaluated, a value still in progress): a task that read none fails
+    /// rather than waits (`runTask`).
+    pub(crate) waits: std::cell::Cell<u64>,
     pub(crate) comp_cycle: Option<(
         crate::store::VertexId,
         Vec<crate::engine::comprehension::Yields>,
@@ -140,6 +151,14 @@ pub struct Engine {
     pub(crate) refs: Vec<crate::store::RefNode>,
     /// The conjunct being evaluated was reached through a cycle (Go's `OpContext.ci`).
     pub(crate) ci_cyclic: bool,
+    /// The state of vertices one of whose tasks is evaluating, innermost last (see
+    /// `sched.rs`): Go's `nodeContext` is shared, so a lookup can run the tasks not started.
+    pub(crate) parked: Vec<crate::engine::unify::NodeCtx>,
+    /// Tasks run in Go's `attemptOnly` mode: by a lookup, ahead of their turn.
+    pub(crate) attempt_only: bool,
+    /// The last lookup that found nothing yet without an error (Go's `nil` arc in
+    /// `attemptOnly` mode, see `lookup_arc`).
+    pub(crate) nil_lookup: Option<Arc<crate::error::Bottom>>,
     /// The predeclared range whose parts are being added (see [`Program::ranges`]).
     pub(crate) cur_range: Option<crate::ir::ExprId>,
     /// Validators running on a composite value, by function and position (see
@@ -153,6 +172,11 @@ pub struct Engine {
     exhausted: bool,
     /// The id of the last call started.
     pub(crate) next_call: u32,
+    /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
+    /// the errors its `Validate` makes are.
+    pub(crate) validator_src: crate::ir::Pos,
+    /// Whether a vertex was made part of a call ([`crate::store::CallPart`]).
+    pub(crate) call_parts: bool,
     /// The calls each environment created for a call belongs to, innermost last (see
     /// `func.rs`). It grows for the whole evaluation, a few entries per call.
     pub(crate) env_chains: FxMap<EnvId, std::sync::Arc<[func::CallFrame]>>,
@@ -167,6 +191,8 @@ pub struct Engine {
     /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
     pub(crate) decoded: Vec<(String, Arc<str>)>,
     decoded_ids: FxMap<(String, Arc<str>), u32>,
+    /// Go's evaluation statistics (see `stats.rs`).
+    pub(crate) stats: stats::Counter,
 }
 
 /// The first file id of decoded sources (see [`Engine::decoded_file`]).
@@ -183,6 +209,7 @@ impl Engine {
             groups: Groups::default(),
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            waits: std::cell::Cell::new(0),
             comp_cycle: None,
             probe: None,
             copying: Vec::new(),
@@ -194,6 +221,9 @@ impl Engine {
                 depth: 0,
             }],
             ci_cyclic: false,
+            parked: Vec::new(),
+            attempt_only: false,
+            nil_lookup: None,
             cur_range: None,
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),
@@ -201,19 +231,24 @@ impl Engine {
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
+            retired: crate::hash::FxSet::default(),
             let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
+            sort_fields: false,
             steps: 0,
             depth: 0,
             exhausted: false,
             next_call: 0,
+            validator_src: crate::ir::Pos::NONE,
+            call_parts: false,
             env_chains: FxMap::default(),
             default_checks: FxMap::default(),
             defaults_checked: crate::hash::FxSet::default(),
             admission: None,
             decoded: Vec::new(),
             decoded_ids: FxMap::default(),
+            stats: stats::Counter::default(),
         }
     }
 
@@ -253,6 +288,8 @@ impl Engine {
                 label: None,
             });
             if let Some(b) = entry.builtin {
+                // Go evaluates a builtin package in an `OpContext` of its own.
+                self.stat_detached(root);
                 self.install_builtin_pkg(root, b, env);
             }
             for f in entry.files {
@@ -270,6 +307,9 @@ impl Engine {
                 });
             }
             self.pkgs[idx].root = Some(root);
+            if entry.builtin.is_some() {
+                self.seal_builtin_pkg(root);
+            }
         }
         root
     }
@@ -292,7 +332,7 @@ impl Engine {
         self.depth += 1;
         if self.depth > self.limits.max_depth {
             self.depth -= 1;
-            return Err(Bottom::new(ErrCode::StructuralCycle, "structural cycle").arc());
+            return Err(Bottom::eval("evaluation depth budget exhausted").arc());
         }
         Ok(())
     }
@@ -469,7 +509,7 @@ impl Engine {
     /// For `v` at or under a part of a function call: the path of an error there relative
     /// to the call site (see [`crate::store::CallPart`]).
     pub(crate) fn call_rel_path(&self, v: VertexId) -> Option<Vec<Label>> {
-        if self.next_call == 0 {
+        if !self.call_parts {
             return None;
         }
         let mut out = Vec::new();
@@ -518,12 +558,39 @@ impl Engine {
                 }
             }
         }
+        // Go adds the declarations that are required fields (`x?: int` next to `x!: 5` is
+        // not one).
+        let structs = (ax.parent.and_then(|p| self.store.v(p).extra.as_ref()))
+            .map_or(&[][..], |e| &e.structs);
         for c in &ax.conjuncts {
-            if let ConjExpr::Expr(e) = c.expr {
+            if let ConjExpr::Expr(e) = c.expr
+                && structs
+                    .iter()
+                    .any(|s| self.declares_required(s.sid, label, e))
+            {
                 b = b.at(self.prog.label_pos(e));
             }
         }
         b
+    }
+
+    /// Whether the struct literal `sid` declares `label` as a required field of value `e`.
+    fn declares_required(&self, sid: crate::ir::StructId, label: Label, e: ExprId) -> bool {
+        use crate::ir::{Decl, Ir};
+        let nested = |x: ExprId| match self.prog.ir(x) {
+            Ir::Struct(s) => self.declares_required(*s, label, e),
+            _ => false,
+        };
+        self.prog.strukt(sid).decls.iter().any(|d| match d {
+            Decl::Field {
+                label: l,
+                arc,
+                value,
+            } => *l == label && *value == e && *arc == crate::ir::ArcType::Required,
+            Decl::Embed(x) => nested(*x),
+            Decl::Comprehension(c) => nested(c.body),
+            _ => false,
+        })
     }
 
     /// Whether the struct literal `sid` declares `label`, also in embedded struct literals
@@ -551,9 +618,13 @@ impl Engine {
     }
 
     /// The position of the value of `v` as Go's `Pos(v.Value())`: that of its single basic
-    /// type or constraint, none for a conjunction of several.
+    /// type or constraint, none for a conjunction of several or a disjunction (Go's
+    /// evaluated `Disjunction` has no `Src`).
     pub(crate) fn value_pos(&self, v: VertexId) -> Vec<Pos> {
         let x = self.store.v(v);
+        if x.is_disjunction {
+            return Vec::new();
+        }
         let cs = x.constraints();
         let implied = (cs.iter()).fold(crate::kind::Kind::TOP, |k, (c, _)| {
             k & self.constraint_kind(c)

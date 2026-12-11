@@ -52,7 +52,7 @@ impl Engine {
                 }
                 s.push(')');
             }
-            Value::Func(f) => {
+            Value::Func(f, _) => {
                 let name = self
                     .registry
                     .func(*f)
