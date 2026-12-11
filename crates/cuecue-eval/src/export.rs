@@ -252,7 +252,7 @@ impl Exporter<'_> {
                 match at {
                     ArcType::Member => {}
                     ArcType::Required => {
-                        let b = self.eng.required_not_present(a);
+                        let b = self.eng.required_not_present(a).at_all(&self.shared);
                         self.err(&p, b.arc());
                         continue;
                     }

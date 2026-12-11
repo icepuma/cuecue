@@ -287,6 +287,7 @@ cmd/export_list.1 yaml
 cmd/export_required.1
 cmd/export_required.1 yaml
 cmd/export_required.2
+cmd/export_required.2 msg
 cmd/export_select.1
 cmd/export_select.1 yaml
 cmd/file_forms.1

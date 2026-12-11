@@ -142,6 +142,7 @@ export_issue3999
 export_let_nested
 export_list
 export_out
+export_required
 export_select
 export_yaml
 export_yaml_indentseq
