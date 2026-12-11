@@ -726,7 +726,8 @@ mod syntax_tests {
         let n = ctx.lookup(root, "n").unwrap();
         assert!(matches!(ctx.syntax(n).as_slice(), [Expr::Type("int32")]));
         let x = ctx.lookup(root, "x").unwrap();
-        let Expr::And(xs) = ctx.def_syntax(x) else {
+        let def = ctx.def_syntax(x);
+        let Expr::And(xs) = &def else {
             panic!("not a conjunction")
         };
         assert!(matches!(&xs[0], Expr::Ident(i) if i == "#Def"));

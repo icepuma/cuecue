@@ -564,6 +564,10 @@ pub(crate) fn needs_parens(t: &Tree<'_>, e: NodeId, prec: i32) -> bool {
 }
 
 pub(crate) fn binary_walk(t: &Tree<'_>, e: NodeId) -> (bool, bool) {
+    crate::grow(|| binary_walk_inner(t, e))
+}
+
+fn binary_walk_inner(t: &Tree<'_>, e: NodeId) -> (bool, bool) {
     let Node::Binary { x, op, y, .. } = t.node(e) else {
         return (false, false);
     };

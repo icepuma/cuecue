@@ -172,3 +172,9 @@ pub fn format_generated(src: &str, opts: &FormatOptions) -> Result<String, Forma
     }
     Ok(print(&mut tree, root, opts))
 }
+
+/// Runs `f` on a fresh stack segment when the current one runs low: the printer recurses
+/// per nesting level, and Go's goroutine stacks grow for input as deep as the parser accepts.
+pub(crate) fn grow<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
+}

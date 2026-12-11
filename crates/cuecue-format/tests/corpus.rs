@@ -155,3 +155,49 @@ fn no_panic_on_malformed_input() {
         }
     }
 }
+
+/// Formats `src` on a 2 MiB thread: input as deep as Go's parser accepts (`maxNestLevel`
+/// 10,000, `maxChainLevel` 100,000) must not overflow, as Go's growable stacks do not.
+fn deep(src: String) {
+    let h = std::thread::spawn(move || format_source(&src, &FormatOptions::default()).is_ok());
+    assert!(h.join().is_ok_and(|ok| ok));
+}
+
+const NEST: usize = 9_990;
+const CHAIN: usize = 99_990;
+
+#[test]
+fn deep_lists() {
+    deep(format!("x: {}1{}\n", "[".repeat(NEST), "]".repeat(NEST)));
+}
+
+#[test]
+fn deep_structs() {
+    deep(format!("x: {}1{}\n", "{a: ".repeat(NEST), "}".repeat(NEST)));
+}
+
+#[test]
+fn deep_parens() {
+    deep(format!("x: {}1{}\n", "(".repeat(NEST), ")".repeat(NEST)));
+}
+
+/// Go's cutoff walks the operands at every level (quadratic), so 10,000 operators, not
+/// 100,000; deep enough to overflow an ungrown stack.
+#[test]
+fn deep_binary_chain() {
+    deep(format!("x: {}1\n", "1+".repeat(NEST)));
+}
+
+#[test]
+fn deep_field_chain() {
+    deep(format!("x: {}1\n", "a: ".repeat(CHAIN)));
+}
+
+#[test]
+fn deep_comprehensions() {
+    deep(format!(
+        "y: [1]\nx: {{{}a: 1{}}}\n",
+        "for x in y {".repeat(NEST),
+        "}".repeat(NEST)
+    ));
+}

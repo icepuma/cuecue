@@ -15,6 +15,7 @@ registry = ["dep:cuecue-registry"]
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-registry = { path = "../cuecue-registry", optional = true }
 cuecue-syntax = { path = "../cuecue-syntax" }
+stacker = { workspace = true }
 
 [lints]
 workspace = true

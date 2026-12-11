@@ -217,7 +217,12 @@ impl Gen<'_> {
         }
     }
 
+    /// Nested data recurses here; it runs on a grown stack, as Go's goroutine stacks grow.
     pub(crate) fn value(&mut self, n: NodeRef<'_, '_>, depth: usize) {
+        stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || self.value_inner(n, depth));
+    }
+
+    fn value_inner(&mut self, n: NodeRef<'_, '_>, depth: usize) {
         self.mark(n);
         match n.kind() {
             Kind::Null => self.out.push_str("null"),
@@ -496,5 +501,19 @@ mod tests {
             cue(r##"{"w":"C:\\x","h":"x \"# y"}"##),
             "w: #\"C:\\x\"#\nh: ##\"x \"# y\"##\n"
         );
+    }
+
+    /// Go's JSON decoder accepts 10,000 levels; generating CUE for them must not overflow.
+    #[test]
+    fn deep_lists_do_not_overflow() {
+        let h = std::thread::spawn(|| {
+            let n = 9_990;
+            let j = format!("{}1{}", "[".repeat(n), "]".repeat(n));
+            let d = json::decode(&j, FileId(0)).expect("json");
+            let mut g = Gen::default();
+            g.value(d.root().expect("root"), 0);
+            assert_eq!(g.out.matches('[').count(), n);
+        });
+        assert!(h.join().is_ok());
     }
 }
