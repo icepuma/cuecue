@@ -416,6 +416,7 @@ vet_embed
 vet_expr
 vet_file
 vet_hidden_import
+vet_issue1395
 vet_issue1926
 vet_issue2273
 vet_issue2704

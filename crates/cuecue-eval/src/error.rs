@@ -39,6 +39,8 @@ pub struct Bottom {
     /// The children are reported sorted by position, path and message (Go's
     /// `errors.Sanitize`, which needs file names to order positions).
     pub sorted_children: bool,
+    /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
+    pub close_check: bool,
 }
 
 impl Bottom {
@@ -51,6 +53,7 @@ impl Bottom {
             children: Vec::new(),
             primary: false,
             sorted_children: false,
+            close_check: false,
         }
     }
 
