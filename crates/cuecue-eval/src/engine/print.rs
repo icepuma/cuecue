@@ -8,9 +8,6 @@ use crate::label::quote;
 use crate::store::{ConjExpr, VertexId};
 use crate::value::Value;
 
-/// Depth limit for printing nested values in messages.
-const MAX_DEPTH: u32 = 8;
-
 /// A bytes literal: `'a\'b'`.
 fn bytes_lit(b: &[u8]) -> String {
     let q = quote(&String::from_utf8_lossy(b));
@@ -120,11 +117,20 @@ impl Engine {
     fn write_vertex_inner(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
         self.expand(w);
         let w = self.store.deref(w);
-        let x = self.store.v(w).clone();
-        if depth > MAX_DEPTH {
-            s.push_str("...");
+        // Go's `pushVertex`: a value inside itself is printed as its path.
+        if self.printing.contains(&w) {
+            s.push_str("value at path '");
+            s.push_str(&self.path_string(&self.path_of(w)));
+            s.push('\'');
             return;
         }
+        self.printing.push(w);
+        self.write_vertex_body(s, w, depth);
+        self.printing.pop();
+    }
+
+    fn write_vertex_body(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
+        let x = self.store.v(w).clone();
         if let Some(b) = &x.err {
             self.write_bottom(s, b, Some(w));
             return;
@@ -225,10 +231,6 @@ impl Engine {
     }
 
     fn write_expr(&self, s: &mut String, e: ExprId, depth: u32) {
-        if depth > MAX_DEPTH {
-            s.push_str("...");
-            return;
-        }
         let d = depth + 1;
         match self.prog.ir(e) {
             Ir::Top => s.push('_'),
@@ -289,10 +291,12 @@ impl Engine {
                 s.push(']');
             }
             Ir::FieldRef { label, .. } => s.push_str(&label.selector(&self.int)),
-            // ponytail: Go prints the names of these identifiers, which the IR does not keep.
-            Ir::LabelRef { .. } | Ir::ValueRef { .. } => s.push_str("LABEL"),
+            Ir::LabelRef { .. } | Ir::ValueRef { .. } => {
+                s.push_str(self.prog.ref_names.get(&e).map_or("_", |n| &**n));
+            }
             Ir::LetRef { id, .. } => self.write_expr(s, self.prog.let_expr(*id), d),
             Ir::SelfRef => s.push_str("self"),
+            Ir::Outer { x, .. } => self.write_expr(s, *x, d),
             Ir::Import(p) => {
                 let path = self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str());
                 s.push_str(path);

@@ -1,6 +1,6 @@
 //! Expressions: operands, operators, selectors, calls, literals and aliases.
 
-use super::{MAX_NEST, Parser, is_def};
+use super::{MAX_CHAIN, MAX_NEST, Parser, is_def};
 use crate::Span;
 use crate::ast::{
     Arg, BinaryOp, Comprehension, ExprId, ExprKind, Ident, NodeKey, NodeKind, PostfixAlias, Slice,
@@ -288,7 +288,7 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_list_inner(&mut self) -> ExprId {
+    pub(super) fn parse_list(&mut self) -> ExprId {
         let start = self.pos();
         self.expect(T::LBrack);
         self.closers.push(T::RBrack);
@@ -493,7 +493,11 @@ impl Parser<'_> {
 
     #[allow(clippy::too_many_lines)] // mirrors Go's parsePrimaryExpr
     pub(super) fn parse_primary_expr_tail(&mut self, mut x: ExprId) -> ExprId {
+        // Each iteration nests x one level deeper.
+        let mut n = 0;
         loop {
+            n += 1;
+            self.inc_chain();
             match self.tok.kind {
                 T::Period => {
                     let c = self.c_open();
@@ -594,38 +598,47 @@ impl Parser<'_> {
                     }
                     self.c_close_expr(c, x);
                 }
-                _ => return x,
+                _ => {
+                    self.chain -= n;
+                    return x;
+                }
             }
         }
     }
 
-    /// Bounds recursion: every level of nesting passes through here (unary expressions,
-    /// struct and list literals).
-    fn nested(&mut self, f: impl FnOnce(&mut Self) -> ExprId) -> ExprId {
+    /// Go's `incNestLevel`/`decNestLevel` around `parseUnaryExpr`: every level of expression
+    /// nesting passes through here, so this alone bounds the nesting depth.
+    pub(super) fn parse_unary_expr(&mut self) -> ExprId {
         self.nest += 1;
         if self.nest > MAX_NEST {
-            self.errf(
-                self.pos(),
-                format!("expression exceeds maximum nesting depth of {MAX_NEST}"),
-            );
-            self.bail = true;
-            self.tok = self.eof_token();
+            self.too_deep(MAX_NEST);
         }
-        let r = f(self);
+        let r = grow(|| self.parse_unary_expr_inner());
         self.nest -= 1;
         r
     }
 
-    pub(super) fn parse_unary_expr(&mut self) -> ExprId {
-        self.nested(Self::parse_unary_expr_inner)
+    /// Go's `incChainLevel`. Callers subtract the levels they added once done.
+    pub(super) fn inc_chain(&mut self) {
+        self.chain += 1;
+        if self.chain > MAX_CHAIN {
+            self.too_deep(MAX_CHAIN);
+        }
     }
 
+    fn too_deep(&mut self, limit: u32) {
+        self.errf(
+            self.pos(),
+            format!("expression exceeds maximum nesting depth of {limit}"),
+        );
+        // Go panics out of the parse; stop at end of input instead.
+        self.bail = true;
+        self.tok = self.eof_token();
+    }
+
+    /// Struct bodies also recurse through comprehensions, which Go does not count as nesting.
     pub(super) fn parse_struct(&mut self) -> ExprId {
-        self.nested(Self::parse_struct_inner)
-    }
-
-    pub(super) fn parse_list(&mut self) -> ExprId {
-        self.nested(Self::parse_list_inner)
+        grow(|| self.parse_struct_inner())
     }
 
     fn parse_unary_expr_inner(&mut self) -> ExprId {
@@ -666,10 +679,15 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_binary_expr_tail(&mut self, prec1: u8, mut x: ExprId) -> ExprId {
+        // Each iteration nests x one level deeper.
+        let mut n = 0;
         loop {
+            n += 1;
+            self.inc_chain();
             let tok = self.tok.kind;
             let prec = tok.precedence();
             if prec < prec1 {
+                self.chain -= n;
                 return x;
             }
             let c = self.c_open();
@@ -788,4 +806,10 @@ fn binary_op(t: T) -> BinaryOp {
         T::Mul => BinaryOp::Mul,
         _ => BinaryOp::Quo,
     }
+}
+
+/// Runs `f` on a fresh stack segment when the current one runs low. Go's goroutine stacks grow
+/// on demand; this gives deep (but in-limit) input the same treatment.
+fn grow<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
 }

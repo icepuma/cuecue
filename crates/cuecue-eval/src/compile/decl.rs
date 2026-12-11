@@ -388,9 +388,21 @@ impl Compiler<'_> {
     /// Compiles the label expression of a dynamic field.
     fn dynamic_label(&mut self, e: AstExpr) -> ExprId {
         let frame = self.frames.len().saturating_sub(1);
+        self.dynamic_key_in(e, frame)
+    }
+
+    /// The label expression `e` of a dynamic field declared in frame `frame`, compiled once
+    /// in that frame's scope (a reference to the field's alias may come first).
+    pub(super) fn dynamic_key_in(&mut self, e: AstExpr, frame: usize) -> ExprId {
+        if let Some(&k) = self.dyn_keys.get(&(self.file, e)) {
+            return k;
+        }
+        let inner = self.frames.split_off((frame + 1).min(self.frames.len()));
         self.keys.push((frame, self.ast[e].span.start));
         let key = self.expr(e);
         self.keys.pop();
+        self.frames.extend(inner);
+        self.dyn_keys.insert((self.file, e), key);
         key
     }
 

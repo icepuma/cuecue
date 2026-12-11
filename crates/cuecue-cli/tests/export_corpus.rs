@@ -7,6 +7,7 @@
 //! `ID msg` = stderr matches too, `ID yaml` = YAML output matches); `CUECUE_BLESS=1` rewrites it.
 
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,8 +16,25 @@ use cuecue_conformance::{Case, Expect, corpus_dir, load_corpus, parse_txtar};
 
 mod timeout;
 
-/// Runs one case; returns the baseline keys it earns.
-fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) -> Vec<String> {
+/// What one case earned: its baseline keys, and a `=== id kind` block with the expected and
+/// actual output for each key it missed.
+#[derive(Default)]
+struct Earned {
+    keys: Vec<String>,
+    failures: String,
+}
+
+impl Earned {
+    fn miss(&mut self, id: &str, kind: &str, want: &str, got: &str) {
+        let _ = write!(
+            self.failures,
+            "=== {id} {kind}\n--- want\n{want}\n--- got\n{got}\n"
+        );
+    }
+}
+
+/// Runs one case.
+fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) -> Earned {
     let work = tmp.join(case.id.replace('/', "_"));
     let _ = fs::remove_dir_all(&work);
     for (p, body) in &case.files {
@@ -39,15 +57,32 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
         )
     };
     let out = export("json");
-    let mut keys = Vec::new();
-    if let Some(want) = yaml
-        && export("yaml")
-            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout) == **want)
-    {
-        keys.push(format!("{} yaml", case.id));
+    let mut e = Earned::default();
+    if let Some(want) = yaml {
+        let got = export("yaml").map_or_else(
+            |err| format!("({err})"),
+            |o| {
+                if o.status.success() {
+                    String::from_utf8_lossy(&o.stdout).into_owned()
+                } else {
+                    format!("(failed)\n{}", String::from_utf8_lossy(&o.stderr))
+                }
+            },
+        );
+        if got == **want {
+            e.keys.push(format!("{} yaml", case.id));
+        } else {
+            e.miss(&case.id, "yaml", want, &got);
+        }
     }
     let _ = fs::remove_dir_all(&work);
-    let Ok(out) = out else { return keys };
+    let out = match out {
+        Ok(o) => o,
+        Err(err) => {
+            e.miss(&case.id, "exit", "", &format!("({err})"));
+            return e;
+        }
+    };
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let (_, sections) = parse_txtar(raw);
@@ -59,8 +94,15 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
     };
     match &case.expect {
         Expect::Export(_) if out.status.success() && stdout == want("expect/export.json") => {
-            keys.push(case.id.clone());
-            keys
+            e.keys.push(case.id.clone());
+        }
+        Expect::Export(_) => {
+            let got = if out.status.success() {
+                stdout.into_owned()
+            } else {
+                format!("(failed)\n{stderr}")
+            };
+            e.miss(&case.id, "exit", &want("expect/export.json"), &got);
         }
         Expect::Error(_) if !out.status.success() => {
             // `cue` prints the real path (macOS temp dirs live under /private).
@@ -69,14 +111,21 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
                 .join(work.file_name().unwrap_or_default());
             let w = w.display().to_string();
             let got = stderr.replace(&format!("{w}/"), "").replace(&w, ".");
-            keys.push(case.id.clone());
-            if got.trim_end() == want("expect/error").trim_end() {
-                keys.push(format!("{} msg", case.id));
+            e.keys.push(case.id.clone());
+            let w = want("expect/error");
+            if got.trim_end() == w.trim_end() {
+                e.keys.push(format!("{} msg", case.id));
+            } else {
+                e.miss(&case.id, "msg", w.trim_end(), got.trim_end());
             }
-            keys
         }
-        _ => keys,
+        Expect::Error(_) => {
+            let w = want("expect/error");
+            e.miss(&case.id, "exit", &format!("(failed)\n{w}"), &stdout);
+        }
+        Expect::Skip(_) => {}
     }
+    e
 }
 
 #[test]
@@ -92,7 +141,7 @@ fn export_corpus() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     let yaml: HashMap<String, String> = parse_txtar(&oracle).1.into_iter().collect();
     let tmp = std::env::temp_dir().join(format!("cuecue-export-{}", std::process::id()));
-    let earned: BTreeSet<String> = std::thread::scope(|sc| {
+    let earned: Vec<Earned> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..4)
             .map(|i| {
                 let (bin, dir, tmp, cases, yaml) = (&bin, &dir, &tmp, &cases, &yaml);
@@ -102,7 +151,7 @@ fn export_corpus() -> Result<(), String> {
                         let raw =
                             fs::read_to_string(dir.join("cases").join(format!("{}.txtar", c.id)))
                                 .unwrap_or_default();
-                        out.extend(run(bin, c, &raw, yaml.get(&c.id), tmp));
+                        out.push(run(bin, c, &raw, yaml.get(&c.id), tmp));
                     }
                     out
                 })
@@ -110,8 +159,15 @@ fn export_corpus() -> Result<(), String> {
             .collect();
         hs.into_iter()
             .flat_map(|h| h.join().unwrap_or_default())
-            .collect()
+            .collect::<Vec<Earned>>()
     });
+    // `CUECUE_EXPORT_FAILURES=path`: every missed key's expected and actual output (for
+    // `scripts/parity-report.sh`).
+    if let Some(path) = std::env::var_os("CUECUE_EXPORT_FAILURES") {
+        let text: String = earned.iter().map(|e| e.failures.as_str()).collect();
+        fs::write(path, text).map_err(|e| e.to_string())?;
+    }
+    let earned: BTreeSet<String> = earned.into_iter().flat_map(|e| e.keys).collect();
     let _ = fs::remove_dir_all(&tmp);
     let count = |suffix: &str| earned.iter().filter(|k| k.ends_with(suffix)).count();
     let (msg, yaml_pass) = (count(" msg"), count(" yaml"));

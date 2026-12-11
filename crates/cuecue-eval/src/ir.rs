@@ -187,6 +187,12 @@ pub(crate) enum Ir {
     ValueRef {
         up: u32,
     },
+    /// `x` evaluated in the `up`-th enclosing scope: the label expression of a dynamic field,
+    /// shared by the field and the references to its aliases (`(k)~(K,V)`).
+    Outer {
+        up: u32,
+        x: ExprId,
+    },
     /// `self`: the struct the expression is evaluated in.
     SelfRef,
     /// A `let` binding in the `up`-th enclosing scope.

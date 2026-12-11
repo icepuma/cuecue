@@ -624,7 +624,7 @@ impl Printer<'_> {
                     _ => "",
                 });
                 self.out.push_str(": ");
-                self.field_value(value, depth);
+                self.field_value(value, depth, self.opts.attributes && !attrs.is_empty());
                 if self.opts.attributes {
                     for a in attrs {
                         let _ = write!(self.out, " @{}({})", a.name, a.body);
@@ -656,7 +656,7 @@ impl Printer<'_> {
                 self.out.push('[');
                 self.expr(filter, depth, 0);
                 self.out.push_str("]: ");
-                self.field_value(value, depth);
+                self.field_value(value, depth, false);
             }
             Decl::Ellipsis => self.out.push_str("..."),
             Decl::Embed(e) => self.expr(e, depth, 0),
@@ -675,14 +675,20 @@ impl Printer<'_> {
         }
     }
 
-    /// A field's value; `a: b: c` for a struct of one plain field.
-    fn field_value(&mut self, value: &Expr, depth: usize) {
+    /// A field's value; `a: b: c` for a struct of one field (Go's `inlineField`): not when
+    /// either field carries attributes, nor a doc comment on the inner one.
+    fn field_value(&mut self, value: &Expr, depth: usize, attrs: bool) {
+        let shown = |a: &Vec<crate::Attr>| self.opts.attributes && !a.is_empty();
         match value {
             Expr::Struct(inner)
-                if matches!(
-                    inner.as_slice(),
-                    [Decl::Field { doc: None, .. } | Decl::Pattern { .. }]
-                ) || matches!(inner.as_slice(), [Decl::Field { .. }]) && !self.opts.docs =>
+                if !attrs
+                    && match inner.as_slice() {
+                        [Decl::Field { doc, attrs, .. }] => {
+                            !shown(attrs) && (doc.is_none() || !self.opts.docs)
+                        }
+                        [Decl::Pattern { .. }] => true,
+                        _ => false,
+                    } =>
             {
                 self.decl(&inner[0], depth);
             }

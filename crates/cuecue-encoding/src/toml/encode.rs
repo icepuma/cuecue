@@ -5,6 +5,7 @@
 
 use std::fmt::Write as _;
 
+use super::number;
 use crate::data::{Kind, NodeRef};
 use crate::error::{Error, Location};
 
@@ -27,60 +28,15 @@ fn is_nil(n: NodeRef<'_, '_>) -> bool {
 fn go_type(n: NodeRef<'_, '_>) -> &'static str {
     match n.kind() {
         Kind::Bool(_) => "bool",
-        Kind::Int(t) if t.parse::<i64>().is_ok() => "int64",
+        Kind::Int(t) if number::int(t).is_ok() => "int64",
         Kind::Int(_) => "big.Int",
-        Kind::Float(t) if float(t).is_ok() => "float64",
+        Kind::Float(t) if number::float(t).is_ok() => "float64",
         Kind::Float(_) => "big.Float",
         Kind::Bytes(_) => "[]uint8",
         Kind::List(_) => "[]interface {}",
         Kind::Map(_) => "map[string]interface {}",
         _ => "string",
     }
-}
-
-/// CUE's `Value.Float64`: `Err` with the decimal for values beyond float64, which go to
-/// `big.Float`.
-fn float(t: &str) -> Result<f64, ()> {
-    let f: f64 = t.parse().map_err(|_| ())?;
-    let zero_digits = t
-        .split(['e', 'E'])
-        .next()
-        .is_some_and(|m| m.bytes().all(|c| !c.is_ascii_digit() || c == b'0'));
-    if zero_digits {
-        Ok(0.0)
-    } else if f.is_infinite() || f == 0.0 {
-        Err(())
-    } else {
-        Ok(f)
-    }
-}
-
-/// `big.Float.Text('g', -1)` of a decimal beyond float64, as `d.ddde±XX`.
-// ponytail: assumes the literal's digits survive big.Float's 64-bit mantissa (<= 19 digits).
-fn big_float_text(t: &str) -> String {
-    let (neg, t) = t.strip_prefix('-').map_or((false, t), |r| (true, r));
-    let t = t.strip_prefix('+').unwrap_or(t);
-    let (m, e) = t.split_once(['e', 'E']).unwrap_or((t, "0"));
-    let mut exp: i64 = e.parse().unwrap_or(0);
-    let (int, frac) = m.split_once('.').unwrap_or((m, ""));
-    exp += i64::try_from(int.len()).unwrap_or(0);
-    let mut digits: String = int.chars().chain(frac.chars()).collect();
-    let lead = digits.len() - digits.trim_start_matches('0').len();
-    digits.drain(..lead);
-    exp -= i64::try_from(lead).unwrap_or(0);
-    digits.truncate(digits.trim_end_matches('0').len());
-    let mut out = String::new();
-    if neg {
-        out.push('-');
-    }
-    out.push_str(&digits[..1]);
-    if digits.len() > 1 {
-        out.push('.');
-        out.push_str(&digits[1..]);
-    }
-    let e = exp - 1;
-    let _ = write!(out, "e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs());
-    out
 }
 
 fn is_bare_key(k: &str) -> bool {
@@ -126,14 +82,13 @@ fn push_string(out: &mut String, s: &str) {
 fn push_scalar(out: &mut String, n: NodeRef<'_, '_>) {
     match n.kind() {
         Kind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Kind::Int(t) => match t.parse::<i64>() {
+        Kind::Int(t) => match number::int(t) {
             Ok(i) => {
                 let _ = write!(out, "{i}");
             }
-            // ponytail: big ints are assumed to be decimal literals, as CUE values export.
-            Err(_) => push_string(out, t.strip_prefix('+').unwrap_or(t)),
+            Err(big) => push_string(out, &big),
         },
-        Kind::Float(t) => match float(t) {
+        Kind::Float(t) => match number::float(t) {
             Ok(f) => {
                 let start = out.len();
                 let _ = write!(out, "{f}");
@@ -141,7 +96,7 @@ fn push_scalar(out: &mut String, n: NodeRef<'_, '_>) {
                     out.push_str(".0");
                 }
             }
-            Err(()) => push_string(out, &big_float_text(t)),
+            Err(big) => push_string(out, &big),
         },
         Kind::Bytes(b) => {
             out.push('[');

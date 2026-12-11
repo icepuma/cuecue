@@ -1455,6 +1455,10 @@ impl Syn<'_> {
                 None => Expr::Top,
             },
             Ir::SelfRef => Expr::Ident("self".into()),
+            Ir::Outer { up, x } => {
+                let env = self.rt.eng.env_up(env, up);
+                self.inner(x, env, d)
+            }
             Ir::LetRef { id, .. } => Expr::Ident(self.rt.eng.prog.let_name(id).to_owned()),
             Ir::Import(p) => self.pivot_ref(e, env, depth).unwrap_or_else(|| {
                 let path = self

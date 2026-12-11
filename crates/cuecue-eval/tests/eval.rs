@@ -602,3 +602,12 @@ fn disjunctions_fold_left_and_dedup_each_step() {
     fails("a: *1 | 2\na: 1 | *2", "incomplete value 1 | 2");
     ok("r: string | *null\nr: string | *\"x\"", r#"{"r":"x"}"#);
 }
+
+#[test]
+fn dynamic_field_aliases_evaluate_the_label_in_the_field_scope() {
+    // `k` in the label is the outer `k`, also where `X` is used below a shadowing `k`.
+    ok(
+        "k: \"a\"\n(k)~X: {v: 1}\ns: {\n\tk: \"b\"\n\ty: X.v\n}\n\"\\(k)x\"~(K,V): K\nm: V\n",
+        r#"{"k":"a","a":{"v":1},"s":{"k":"b","y":1},"ax":"ax","m":"ax"}"#,
+    );
+}

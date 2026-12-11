@@ -82,6 +82,10 @@ impl Runtime {
                 self.mark_expr(y, env, s);
             }
             Ir::Unary { x, .. } | Ir::Bound { x, .. } | Ir::Open(x) => self.mark_expr(x, env, s),
+            Ir::Outer { up, x } => {
+                let env = self.eng.env_up(env, up);
+                self.mark_expr(x, env, s);
+            }
             Ir::Interpolation { exprs, .. } => {
                 for x in exprs {
                     self.mark_expr(x, env, s);

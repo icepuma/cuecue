@@ -1,8 +1,9 @@
 //! Recursive-descent parser, a port of `cuelang.org/go/cue/parser` (v0.18.0).
 //!
 //! Function names follow the Go parser so the two can be compared side by side. Differences:
-//! comments are attached afterwards (see `comments`); expression nesting is limited to [`MAX_NEST`] (Go:
-//! 10 000) to bound native stack use; like Go, parsing stops after 11 errors.
+//! comments are attached afterwards (see `comments`); like Go, parsing stops after 11 errors. Nesting
+//! limits are Go's ([`MAX_NEST`], [`MAX_CHAIN`]); deep recursion runs on a grown stack, as Go's
+//! goroutine stacks grow.
 
 use crate::ast::{
     Arg, Ast, Clause, Decl, Expr, ExprId, ExprKind, Ident, NodeKey, NodeKind, Param, Symbol,
@@ -13,8 +14,11 @@ use crate::{Diagnostic, FileId, SourceMap, Span};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-/// Maximum expression nesting depth. Deeper input is rejected with a diagnostic.
-pub(crate) const MAX_NEST: u32 = 500;
+/// Go's `maxNestLevel`: the deepest expression nesting the parser accepts.
+pub(crate) const MAX_NEST: u32 = 10_000;
+/// Go's `maxChainLevel`: the deepest nesting of syntax built iteratively (chained fields,
+/// binary expressions, selectors, indexes and calls).
+pub(crate) const MAX_CHAIN: u32 = 100_000;
 /// Like Go: give up after this many (deduplicated) errors.
 const MAX_ERRORS: usize = 11;
 /// Hard cap on error reports, deduplicated or not, as a termination guarantee.
@@ -143,6 +147,7 @@ struct Parser<'a> {
     sync_pos: i64,
     sync_cnt: u32,
     nest: u32,
+    chain: u32,
     no_func_syntax_before: u32,
 
     exp: Experiments,
@@ -206,6 +211,7 @@ impl<'a> Parser<'a> {
             sync_pos: -1,
             sync_cnt: 0,
             nest: 0,
+            chain: 0,
             no_func_syntax_before: 0,
             exp: Experiments::new(&cfg_version, &[]).unwrap_or_default(),
             version: cfg_version.clone(),

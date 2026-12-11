@@ -189,8 +189,13 @@ cmd/eval_newline.1 yaml
 cmd/eval_notexistfatal.1
 cmd/eval_notexistfatal.1 msg
 cmd/eval_notexistincomplete.1
+cmd/eval_notexistincomplete.1 msg
 cmd/eval_resolve.1
 cmd/eval_resolve.1 msg
+cmd/eval_resolve.2
+cmd/eval_resolve.2 msg
+cmd/eval_resolve.3
+cmd/eval_resolve.3 msg
 cmd/eval_resolve.4
 cmd/eval_resolve.4 yaml
 cmd/eval_tags.1
@@ -518,6 +523,7 @@ cmd/vet_embed.1 msg
 cmd/vet_embed.2
 cmd/vet_embed.2 msg
 cmd/vet_expr.1
+cmd/vet_expr.1 msg
 cmd/vet_file.1
 cmd/vet_file.2
 cmd/vet_func_contracts.1
@@ -550,6 +556,7 @@ cmd/vet_issue2273.8
 cmd/vet_issue2273.8 msg
 cmd/vet_issue2511.1
 cmd/vet_issue2511.2
+cmd/vet_issue2511.2 msg
 cmd/vet_issue2704.1
 cmd/vet_issue2704.1 yaml
 cmd/vet_issue2778.1
@@ -692,6 +699,7 @@ cue/builtins/list/sort yaml
 cue/builtins/matchif
 cue/builtins/matchn
 cue/builtins/or
+cue/builtins/or msg
 cue/builtins/reclose
 cue/builtins/validators
 cue/builtins/versionchk
@@ -904,6 +912,7 @@ cue/cycle/structural
 cue/cycle/with_defaults
 cue/cycle/with_defaults msg
 cue/definitions/026_combined_definitions
+cue/definitions/026_combined_definitions msg
 cue/definitions/028_recursive_closing_starting_at_non-definition
 cue/definitions/028_recursive_closing_starting_at_non-definition yaml
 cue/definitions/032_definitions_with_embedding
@@ -967,6 +976,7 @@ cue/definitions/issue533 msg
 cue/definitions/issue539
 cue/definitions/issue539 yaml
 cue/definitions/list
+cue/definitions/list msg
 cue/definitions/root1
 cue/definitions/root1 yaml
 cue/definitions/root10
@@ -976,6 +986,7 @@ cue/definitions/root11 yaml
 cue/definitions/root2
 cue/definitions/root2 yaml
 cue/definitions/root3
+cue/definitions/root3 msg
 cue/definitions/root4
 cue/definitions/root4 msg
 cue/definitions/root5
@@ -1007,6 +1018,7 @@ cue/disjunctions/elimination
 cue/disjunctions/embed
 cue/disjunctions/errors
 cue/disjunctions/incomplete
+cue/disjunctions/incomplete msg
 cue/disjunctions/issue1445
 cue/disjunctions/issue1445 yaml
 cue/disjunctions/issue2209
@@ -1031,6 +1043,7 @@ cue/disjunctions/specdeviation
 cue/eval/basictypes
 cue/eval/bounds
 cue/eval/bulk
+cue/eval/bulk msg
 cue/eval/closed_disjunction
 cue/eval/closed_disjunction msg
 cue/eval/closedness
@@ -1128,6 +1141,7 @@ cue/eval/selectors
 cue/eval/selectors msg
 cue/eval/sharing
 cue/eval/shortcircuit
+cue/eval/shortcircuit msg
 cue/eval/shortcircuit_noexp
 cue/eval/shortcircuit_noexp msg
 cue/eval/structs
@@ -1320,6 +1334,7 @@ cue/lists/021_list_equality
 cue/lists/bottomellipsis
 cue/lists/closelist
 cue/lists/closeslice
+cue/lists/closeslice msg
 cue/lists/openlists
 cue/lists/openlists_gate
 cue/lists/openlists_noexp
@@ -1381,6 +1396,7 @@ cue/resolve/023_correct_error_messages
 cue/resolve/023_correct_error_messages msg
 cue/resolve/024_structs
 cue/resolve/025_definitions
+cue/resolve/025_definitions msg
 cue/resolve/027_new-style_definitions
 cue/resolve/027_new-style_definitions yaml
 cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template
@@ -1392,6 +1408,7 @@ cue/resolve/033_top-level_definition_with_struct_and_disjunction
 cue/resolve/033_top-level_definition_with_struct_and_disjunction yaml
 cue/resolve/034_closing_structs
 cue/resolve/035_excluded_embedding_from_closing
+cue/resolve/035_excluded_embedding_from_closing msg
 cue/resolve/038_incomplete_comprehensions
 cue/resolve/038_incomplete_comprehensions msg
 cue/resolve/039_reference_to_root

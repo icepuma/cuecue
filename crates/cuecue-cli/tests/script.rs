@@ -10,6 +10,7 @@
 #![allow(clippy::too_many_lines, clippy::match_same_arms)]
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -455,6 +456,9 @@ fn scripts() -> Result<(), String> {
     let mut passing = BTreeSet::new();
     let (mut fail, mut unsup) = (0, 0);
     let verbose = std::env::var_os("CUECUE_VERBOSE").is_some();
+    // `CUECUE_SCRIPT_FAILURES=path`: every failure as `=== name` and its detail (for
+    // `scripts/parity-report.sh`).
+    let mut failures = String::new();
     for (n, o) in &results {
         match o {
             Outcome::Pass => {
@@ -462,6 +466,7 @@ fn scripts() -> Result<(), String> {
             }
             Outcome::Fail(e) => {
                 fail += 1;
+                let _ = writeln!(failures, "=== {n}\n{e}");
                 if verbose {
                     println!("FAIL {n}: {e}\n");
                 }
@@ -478,6 +483,9 @@ fn scripts() -> Result<(), String> {
         "scripts: {} pass, {fail} fail, {unsup} unsupported",
         passing.len()
     );
+    if let Some(path) = std::env::var_os("CUECUE_SCRIPT_FAILURES") {
+        fs::write(path, &failures).map_err(|e| e.to_string())?;
+    }
     if filter.is_some() {
         return Ok(());
     }

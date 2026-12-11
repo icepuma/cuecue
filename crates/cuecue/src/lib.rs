@@ -6,6 +6,7 @@
 //! assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":1,"b":2}"#);
 //! ```
 
+mod args;
 mod context;
 mod data;
 mod error;
@@ -13,6 +14,7 @@ mod inspect;
 mod jsonpb;
 mod print;
 
+pub use args::{ArgOptions, Built, Selected};
 pub use context::{Context, DataOptions, Value};
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
