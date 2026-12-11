@@ -782,6 +782,7 @@ cue/compile/json yaml
 cue/compile/labels
 cue/compile/labels msg
 cue/compile/let
+cue/compile/let msg
 cue/compile/numlit
 cue/compile/numlit msg
 cue/compile/postfixexpr
@@ -1471,7 +1472,9 @@ cue/packages/sub yaml
 cue/references/alias
 cue/references/alias msg
 cue/references/alias_err
+cue/references/alias_err msg
 cue/references/alias_err_old
+cue/references/alias_err_old msg
 cue/references/embed_self
 cue/references/embed_self yaml
 cue/references/errors
@@ -1486,6 +1489,7 @@ cue/references/labelstop
 cue/references/labelstop yaml
 cue/references/let
 cue/references/letcycle
+cue/references/letcycle msg
 cue/references/optional
 cue/references/package
 cue/references/package yaml
