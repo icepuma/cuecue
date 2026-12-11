@@ -141,6 +141,8 @@ pub struct Package {
     path: String,
     members: Vec<(String, Member)>,
     cue: Option<String>,
+    /// `cue` is the text Go declares the package with, so positions in it are Go's.
+    cue_positions: bool,
 }
 
 impl Package {
@@ -149,6 +151,7 @@ impl Package {
             path: path.into(),
             members: Vec::new(),
             cue: None,
+            cue_positions: false,
         }
     }
 
@@ -261,10 +264,19 @@ impl Package {
         self.cue = Some(src.to_owned());
         self
     }
+
+    /// Like [`Package::cue`], for source that is exactly the text Go declares the package
+    /// with: positions in it are reported as `<import path>:line:col`, as `cue` does.
+    #[must_use]
+    pub fn cue_source(mut self, src: &str) -> Self {
+        self.cue = Some(src.to_owned());
+        self.cue_positions = true;
+        self
+    }
 }
 
 /// A registered package: path, members (name, value) and optional CUE source.
-type PackageEntry = (String, Vec<(String, Value)>, Option<String>);
+type PackageEntry = (String, Vec<(String, Value)>, Option<String>, bool);
 
 /// All registered builtins.
 #[derive(Debug, Default, Clone)]
@@ -298,7 +310,8 @@ impl Registry {
             members.push((name, v));
         }
         self.packages.retain(|(p, ..)| *p != pkg.path);
-        self.packages.push((pkg.path, members, pkg.cue));
+        self.packages
+            .push((pkg.path, members, pkg.cue, pkg.cue_positions));
     }
 
     pub fn func(&self, id: FuncId) -> Option<&Func> {
@@ -307,7 +320,7 @@ impl Registry {
 
     /// Looks up a member function of a package (`""` for predeclared builtins).
     pub fn lookup(&self, path: &str, name: &str) -> Option<FuncId> {
-        let (_, members, _) = self.packages.iter().find(|(p, ..)| p == path)?;
+        let (_, members, ..) = self.packages.iter().find(|(p, ..)| p == path)?;
         members.iter().find_map(|(n, v)| match v {
             Value::Func(id) if n == name => Some(*id),
             _ => None,
@@ -324,6 +337,13 @@ impl Registry {
 
     pub(crate) fn package_cue(&self, idx: usize) -> Option<&str> {
         self.packages.get(idx).and_then(|p| p.2.as_deref())
+    }
+
+    /// The import path and CUE source of package `idx` if positions in its source are
+    /// reported (see [`Package::cue_source`]).
+    pub(crate) fn package_source(&self, idx: usize) -> Option<(&str, &str)> {
+        let p = self.packages.get(idx).filter(|p| p.3)?;
+        Some((&p.0, p.2.as_deref()?))
     }
 
     pub fn has_package(&self, path: &str) -> bool {

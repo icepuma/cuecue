@@ -8,8 +8,9 @@ use cuecue_eval::builtin::Package;
 
 /// `tool/cli`.
 pub fn cli() -> Package {
-    Package::new("tool/cli").cue(
-        r#"Print: {
+    Package::new("tool/cli").cue_source(
+        r#"
+Print: {
 	$id:  _id
 	_id:  "tool/cli.Print"
 	text: string
@@ -19,15 +20,15 @@ Ask: {
 	_id:      "tool/cli.Ask"
 	prompt:   string
 	response: string | bool
-}
-"#,
+}"#,
     )
 }
 
 /// `tool/exec`.
 pub fn exec() -> Package {
-    Package::new("tool/exec").cue(
-        r#"Run: {
+    Package::new("tool/exec").cue_source(
+        r#"
+Run: {
 	$id:         _id
 	_id:         "tool/exec.Run"
 	cmd:         string | [string, ...string]
@@ -38,15 +39,15 @@ pub fn exec() -> Package {
 	stdin:       *null | string | bytes
 	success:     bool
 	mustSucceed: bool | *true
-}
-"#,
+}"#,
     )
 }
 
 /// `tool/file`.
 pub fn file() -> Package {
-    Package::new("tool/file").cue(
-        r#"Read: {
+    Package::new("tool/file").cue_source(
+        r#"
+Read: {
 	$id:      _id
 	_id:      "tool/file.Read"
 	filename: !=""
@@ -100,15 +101,15 @@ RemoveAll: {
 	_id:     "tool/file.RemoveAll"
 	path:    string
 	success: bool
-}
-"#,
+}"#,
     )
 }
 
 /// `tool/http`.
 pub fn http() -> Package {
-    Package::new("tool/http").cue(
-        r#"Get:    Do & {method: "GET"}
+    Package::new("tool/http").cue_source(
+        r#"
+Get:    Do & {method: "GET"}
 Post:   Do & {method: "POST"}
 Put:    Do & {method: "PUT"}
 Delete: Do & {method: "DELETE"}
@@ -160,15 +161,15 @@ Serve: {
 		header?: [string]:  string | [string, ...string]
 		trailer?: [string]: string | [string, ...string]
 	}
-}
-"#,
+}"#,
     )
 }
 
 /// `tool/os`.
 pub fn os() -> Package {
-    Package::new("tool/os").cue(
-        r#"Value: bool | number | *string | null
+    Package::new("tool/os").cue_source(
+        r#"
+Value: bool | number | *string | null
 Name:  !="" & !~"^[$]"
 Setenv: {
 	$id: _id
@@ -188,7 +189,6 @@ Environ: {
 Clearenv: {
 	$id: _id
 	_id: "tool/os.Clearenv"
-}
-"#,
+}"#,
     )
 }

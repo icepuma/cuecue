@@ -65,9 +65,14 @@ impl Runtime {
         }
         let id = self.declare_package(path);
         if let Some(src) = self.eng.registry.package_cue(idx).map(str::to_owned) {
-            let p = parse_file(&src, FileId(u32::MAX));
+            let file = if self.eng.registry.package_source(idx).is_some() {
+                builtin_file(idx)
+            } else {
+                u32::MAX
+            };
+            let p = parse_file(&src, FileId(file));
             let files = [SourceFile {
-                file: u32::MAX,
+                file,
                 ast: &p.ast,
                 src: &src,
             }];
@@ -506,8 +511,117 @@ impl Runtime {
         Some(x)
     }
 
+    /// The import path and source of a builtin package's file, for positions in it
+    /// (see [`Package::cue_source`](crate::builtin::Package::cue_source)).
+    pub fn builtin_source(&self, file: u32) -> Option<(&str, &str)> {
+        let idx = u32::MAX.checked_sub(file)?.checked_sub(1)?;
+        self.eng.registry.package_source(idx as usize)
+    }
+
+    /// The parent of field `v` (Go's `Vertex.Parent`).
+    pub fn parent(&self, v: VertexId) -> Option<VertexId> {
+        self.eng.store.v(v).parent
+    }
+
+    /// The fields and elements of `v` as evaluated, without following structure sharing
+    /// (Go's `Vertex.Arcs`).
+    pub fn arcs(&self, v: VertexId) -> Vec<VertexId> {
+        self.eng.store.v(v).arcs.clone()
+    }
+
+    /// The label of field `v`.
+    pub fn label(&self, v: VertexId) -> Label {
+        self.eng.store.v(v).label
+    }
+
+    /// The labels from the root to `v`.
+    pub fn path_labels(&self, v: VertexId) -> Vec<Label> {
+        self.eng.path_of(v)
+    }
+
+    /// The label of a string field name (`"a-b"`, `$id`).
+    pub fn string_label(&mut self, name: &str) -> Label {
+        Label::string(&mut self.eng.int, name)
+    }
+
+    /// The name of a label without quotes or package scope (`a-b`, `_h`, `3`).
+    pub fn label_name(&self, l: Label) -> String {
+        l.name(&self.eng.int)
+    }
+
+    /// A label as written in CUE source (`a`, `"a-b"`, `#A`, `_h`, `3`).
+    pub fn label_selector(&self, l: Label) -> String {
+        l.selector(&self.eng.int)
+    }
+
+    /// The scope of hidden labels in the package whose root is `v` (`""` if `v` is not a
+    /// package root).
+    pub fn package_scope(&self, v: VertexId) -> String {
+        self.eng
+            .pkgs
+            .iter()
+            .find(|p| p.root == Some(v))
+            .map_or_else(String::new, |p| p.scope.clone())
+    }
+
+    /// Field `l` of `v` if it exists as a regular, hidden or definition field (or element).
+    pub fn lookup_label(&mut self, v: VertexId, l: Label) -> Option<VertexId> {
+        let w = self.eng.lookup(v, l, Pos::NONE, false).ok()?;
+        self.eng.expand(w);
+        (self.eng.store.v(w).arc_type == crate::ir::ArcType::Member).then_some(w)
+    }
+
+    /// Go's `Vertex.IsConcrete` for a value whose kind is neither struct nor list: a
+    /// concrete scalar or an error.
+    pub fn is_concrete_scalar(&mut self, v: VertexId) -> bool {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let x = self.eng.store.v(w);
+        if x.err.is_some() {
+            return true;
+        }
+        x.scalar.is_some() && !matches!(x.scalar, Some(crate::value::Value::Vertex(_)))
+    }
+
+    /// The error `v` evaluated to, if any.
+    pub fn bottom(&mut self, v: VertexId) -> Option<std::sync::Arc<crate::Bottom>> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        self.eng.store.v(w).err.clone()
+    }
+
+    /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).
+    pub fn format(&mut self, v: VertexId) -> String {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let val = self.eng.value_of(w);
+        self.eng.fmt_value(&val)
+    }
+
+    /// Where each conjunct of field `v` is declared: its label, or the expression for a
+    /// conjunct that is not a field (Go's `Conjunct.Source().Pos()`).
+    pub fn conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
+        self.eng
+            .store
+            .v(v)
+            .conjuncts
+            .iter()
+            .filter_map(|c| match c.expr {
+                crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.label_pos(e)),
+                crate::store::ConjExpr::Value(_) => None,
+            })
+            .filter(|p| !p.is_none())
+            .collect()
+    }
+
     /// The engine, for crates that build on the evaluator.
     pub fn engine(&mut self) -> &mut Engine {
         &mut self.eng
     }
+}
+
+/// The file id of the source of builtin package `idx` (counting down from `u32::MAX - 1`;
+/// `u32::MAX` is no file).
+fn builtin_file(idx: usize) -> u32 {
+    u32::MAX - 1 - u32::try_from(idx).unwrap_or(0)
 }

@@ -7,6 +7,7 @@ mod expr;
 mod subsume;
 mod syntax;
 
+pub use dep::{Dependency, DependencyVisitor};
 pub use expr::Op;
 pub use syntax::{Clause, Decl, Elem, Expr, Hoisted};
 
