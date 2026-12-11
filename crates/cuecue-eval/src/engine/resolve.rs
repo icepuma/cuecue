@@ -122,6 +122,20 @@ impl Engine {
         pos: Pos,
         lexical: bool,
     ) -> EvalResult<VertexId> {
+        let r = self.lookup_arc(p, label, pos, lexical);
+        if let Some(pr) = &mut self.probe {
+            pr.read(p, Some(label), r.as_ref().ok().copied());
+        }
+        r
+    }
+
+    fn lookup_arc(
+        &mut self,
+        p: VertexId,
+        label: Label,
+        pos: Pos,
+        lexical: bool,
+    ) -> EvalResult<VertexId> {
         let _ = lexical;
         self.expand(p);
         let mut p = self.store.deref(p);

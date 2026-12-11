@@ -3,12 +3,184 @@
 use crate::engine::Engine;
 use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::{Bottom, EvalResult};
-use crate::ir::{ArcType, Clause, Comprehension};
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir};
 use crate::label::Label;
+use crate::store::Status;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::Value;
 
+/// What a comprehension evaluated on trial read.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Probe {
+    /// `(vertex, label)` reads (`None`: its whole field set) and the vertex found.
+    reads: Vec<(VertexId, Option<Label>, Option<VertexId>)>,
+    /// Vertices first evaluated during the trial.
+    pub(crate) expanded: Vec<VertexId>,
+}
+
+impl Probe {
+    pub(crate) fn read(&mut self, p: VertexId, label: Option<Label>, found: Option<VertexId>) {
+        self.reads.push((p, label, found));
+    }
+}
+
+/// The fields a comprehension body may yield into, by label path.
+#[derive(Debug, Default)]
+struct Yields {
+    fields: Vec<(Label, Yields)>,
+    /// May yield anything below (embeddings, dynamic fields, non-literal values).
+    any: bool,
+}
+
+impl Yields {
+    /// Whether the body may add a conjunct at `path`.
+    fn reaches(&self, path: &[Label]) -> bool {
+        let mut node = self;
+        for l in path {
+            if node.any {
+                return true;
+            }
+            match node.fields.iter().find(|(k, _)| k == l) {
+                Some((_, n)) => node = n,
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
 impl Engine {
+    /// Runs one round of comprehensions. Like Go, a comprehension whose clauses read a field
+    /// (or ranges over a field set) that another one, not yet run, may still yield into
+    /// waits for it (`for k, v in a.items` before `if c {a: items: x: 1}`). The clauses are
+    /// evaluated on trial; a waiting comprehension forgets what the trial evaluated. When
+    /// all wait, the first in source order runs.
+    pub(crate) fn run_comps(&mut self, ctx: &mut NodeCtx, comps: Vec<Pending>) {
+        let yields: Vec<Option<Yields>> = comps
+            .iter()
+            .map(|p| match p {
+                Pending::Comp { comp, .. } => Some(self.yields(comp.body)),
+                _ => None,
+            })
+            .collect();
+        if yields.iter().filter(|y| y.is_some()).count() < 2 {
+            for p in comps {
+                self.run_pending(ctx, p);
+            }
+            return;
+        }
+        let mut comps: Vec<Option<Pending>> = comps.into_iter().map(Some).collect();
+        let mut left: Vec<usize> = (0..comps.len()).collect();
+        while !left.is_empty() {
+            let mut waiting = Vec::new();
+            for (k, &i) in left.iter().enumerate() {
+                let others: Vec<&Yields> = (left[k + 1..].iter().chain(&waiting))
+                    .filter_map(|&j| yields[j].as_ref())
+                    .collect();
+                if let Some(Pending::Comp { comp, env, .. }) = &comps[i]
+                    && !others.is_empty()
+                {
+                    let (comp, env) = (comp.clone(), *env);
+                    if self.waits(ctx.v, &comp, env, &others) {
+                        waiting.push(i);
+                        continue;
+                    }
+                }
+                if let Some(p) = comps[i].take() {
+                    self.run_pending(ctx, p);
+                }
+            }
+            if waiting.len() == left.len() {
+                // ponytail: all wait on each other: source order, as before the scheduler.
+                if let Some(p) = comps[waiting.remove(0)].take() {
+                    self.run_pending(ctx, p);
+                }
+            }
+            left = waiting;
+        }
+    }
+
+    /// Whether `comp` reads something one of `others` may yield into.
+    fn waits(&mut self, v: VertexId, comp: &Comprehension, env: EnvId, others: &[&Yields]) -> bool {
+        let outer = self.probe.replace(Probe::default());
+        let ok = self.yield_envs(comp, env).is_ok();
+        let probe = std::mem::replace(&mut self.probe, outer).unwrap_or_default();
+        let reads = &probe.reads;
+        let hit = ok
+            && reads.iter().any(|&(p, l, found)| {
+                // A vertex only passed through (`a` of `a.b`) is not read itself.
+                if l.is_some() && found.is_some_and(|f| reads.iter().any(|r| r.0 == f)) {
+                    return false;
+                }
+                let Some(mut path) = self.rel_path(v, p) else {
+                    return false;
+                };
+                path.extend(l);
+                others.iter().any(|y| y.reaches(&path))
+            });
+        if hit {
+            for &w in probe.expanded.iter().rev() {
+                if self.store.v(w).status != Status::Expanding {
+                    self.reset(w);
+                }
+            }
+        } else if let Some(o) = &mut self.probe {
+            o.expanded.extend(probe.expanded);
+        }
+        hit
+    }
+
+    /// A `for` source still being evaluated whose arcs all exist: ranging over it needs only
+    /// its field set (`[or([for k, _ in cue {k}])]` inside `cue`'s own pattern).
+    fn fields_known_source(&mut self, src: ExprId, env: EnvId) -> Option<VertexId> {
+        if !matches!(
+            self.prog.ir(src),
+            Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::ValueRef { .. }
+        ) {
+            return None;
+        }
+        let w = self.resolve(src, env).ok()??;
+        let w = self.store.deref(w);
+        let x = self.store.v(w);
+        (x.status == Status::Expanding
+            && x.err.is_none()
+            && x.extra.as_ref().is_some_and(|e| e.fields_known))
+        .then_some(w)
+    }
+
+    /// The labels from `v` down to `p`, if `p` is a regular descendant of `v`.
+    fn rel_path(&self, v: VertexId, mut p: VertexId) -> Option<Vec<Label>> {
+        let mut path = Vec::new();
+        while p != v {
+            let x = self.store.v(p);
+            if x.is_disjunct {
+                return None;
+            }
+            path.push(x.label);
+            p = x.parent?;
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    fn yields(&self, e: ExprId) -> Yields {
+        let Ir::Struct(sid) = self.prog.ir(e) else {
+            return Yields {
+                fields: Vec::new(),
+                any: true,
+            };
+        };
+        let mut y = Yields::default();
+        for d in &self.prog.strukt(*sid).decls {
+            match d {
+                Decl::Field { label, value, .. } => y.fields.push((*label, self.yields(*value))),
+                Decl::Pattern { .. } | Decl::Ellipsis => {}
+                Decl::Dynamic { .. } | Decl::Embed(_) | Decl::Comprehension(_) => y.any = true,
+            }
+        }
+        y
+    }
+
     /// Runs a struct comprehension, embedding the body once per yielded environment.
     pub(crate) fn run_comprehension(
         &mut self,
@@ -87,7 +259,10 @@ impl Engine {
                     }
                     Clause::For { key, value, src } => {
                         let pos = self.prog.pos(*src);
-                        let sv = self.eval_expr(*src, e);
+                        let sv = match self.fields_known_source(*src, e) {
+                            Some(w) => Value::Vertex(w),
+                            None => self.eval_expr(*src, e),
+                        };
                         let sv = self.concrete(&sv);
                         let w = match sv {
                             Value::Vertex(w) => self.store.deref(w),
@@ -115,6 +290,9 @@ impl Engine {
                             return Err(Bottom::incomplete(format!("cannot range over {s}"))
                                 .at(pos)
                                 .arc());
+                        }
+                        if let Some(pr) = &mut self.probe {
+                            pr.read(w, None, Some(w));
                         }
                         let items = self.data_arcs(w);
                         for (l, a) in items {

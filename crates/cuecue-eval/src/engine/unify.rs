@@ -85,6 +85,9 @@ impl Engine {
         if self.store.v(v).status != Status::Unprocessed {
             return;
         }
+        if let Some(p) = &mut self.probe {
+            p.expanded.push(v);
+        }
         if let Err(b) = self.enter() {
             let vx = self.store.vm(v);
             vx.err = Some(b);
@@ -120,6 +123,9 @@ impl Engine {
         for (sid, from, env) in std::mem::take(&mut ctx.legacy) {
             self.allow_own_fields(v, sid, from, env);
         }
+        if ctx.disjunctions.is_empty() && ctx.pending.is_empty() {
+            self.store.vm(v).extra().fields_known = true;
+        }
         self.apply_patterns(v);
         self.apply_list_rest(v);
         for (new, old) in std::mem::take(&mut ctx.aliases) {
@@ -146,9 +152,7 @@ impl Engine {
                 self.run_pending(ctx, p);
             }
             let comps = std::mem::take(&mut ctx.comps);
-            for p in comps {
-                self.run_pending(ctx, p);
-            }
+            self.run_comps(ctx, comps);
             if ctx.pending.is_empty() && ctx.comps.is_empty() {
                 return;
             }
@@ -170,7 +174,7 @@ impl Engine {
         }
     }
 
-    fn run_pending(&mut self, ctx: &mut NodeCtx, p: Pending) {
+    pub(crate) fn run_pending(&mut self, ctx: &mut NodeCtx, p: Pending) {
         match p {
             Pending::Conj(c) => self.add_conjunct(ctx, c),
             Pending::Dynamic {

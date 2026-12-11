@@ -97,6 +97,8 @@ pub struct Engine {
     pub(crate) disjunct_of: FxMap<VertexId, Vec<VertexId>>,
     /// Last comprehension firing id handed out.
     pub(crate) next_comp: u32,
+    /// Reads of a comprehension evaluated on trial (see `run_comps`).
+    pub(crate) probe: Option<crate::engine::comprehension::Probe>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
     /// Disjunctions of the vertices whose disjuncts are being evaluated that come after the
@@ -114,6 +116,7 @@ impl Engine {
             store: Store::default(),
             groups: Groups::default(),
             next_comp: 0,
+            probe: None,
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),

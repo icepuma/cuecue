@@ -165,7 +165,23 @@ impl Engine {
         }
         for idx in 0..n {
             if let Decl::Embed(x) = self.prog.strukt(sid).decls[idx] {
-                self.add_expr(ctx, x, env2, close);
+                // An embedded disjunction or interpolation reads the vertex's own fields
+                // (`#parse: string, *#parse | "bug"`): evaluate it once the other conjuncts
+                // of the vertex are in, as Go's scheduler does.
+                if matches!(
+                    self.prog.ir(x),
+                    Ir::Disjunction { .. } | Ir::Interpolation { .. }
+                ) {
+                    let c = Conjunct {
+                        expr: ConjExpr::Expr(x),
+                        env: env2,
+                        close,
+                    };
+                    let b = Bottom::incomplete("embedded value not evaluated").arc();
+                    ctx.pending.push((Pending::Conj(c), b));
+                } else {
+                    self.add_expr(ctx, x, env2, close);
+                }
             }
         }
         if legacy {

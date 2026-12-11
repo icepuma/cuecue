@@ -220,6 +220,32 @@ fn interpolation_formats_like_go() {
 }
 
 #[test]
+fn comprehension_waits_for_fields_another_one_yields() {
+    let a = "a: {flag: bool | *false, items: [string]: string, results: [string]: int}\na: flag: true\n";
+    let want = r#"{"a":{"flag":true,"items":{"i":"d"},"results":{"i":2}}}"#;
+    let f = "for k, v in a.items {a: results: (k): 2}\n";
+    let i = "if a.flag == true {a: items: i: \"d\"}\n";
+    ok(&format!("{a}{f}{i}"), want);
+    ok(&format!("{a}{i}{f}"), want);
+}
+
+#[test]
+fn embedded_scalar_sees_all_conjuncts() {
+    ok(
+        "#F: {\n\t#p: string\n\t*#p | \"bug\"\n}\nb: #F & {#p: \"hi\", _}",
+        r#"{"b":"hi"}"#,
+    );
+}
+
+#[test]
+fn ranging_over_struct_whose_patterns_are_pending() {
+    ok(
+        "c: {[or(t)]: y: 1}\nt: [...or([for k, _ in c {k}])]\nt: [\"a\"]\nc: close({a: _})",
+        r#"{"c":{"a":{"y":1}},"t":["a"]}"#,
+    );
+}
+
+#[test]
 fn let_bound_to_self() {
     ok(
         "#t: {let S = self\nfoo: 1, k: foo: S.foo}\ny: #t",

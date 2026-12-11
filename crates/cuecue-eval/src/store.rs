@@ -131,6 +131,8 @@ pub(crate) struct Extra {
     pub followed: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// All arcs exist although the vertex is still being evaluated (patterns pending).
+    pub fields_known: bool,
     pub patterns: Vec<Pattern>,
     pub allowed: Vec<Allowed>,
     /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
