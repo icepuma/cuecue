@@ -1,0 +1,38 @@
+# Feature scope
+
+From a survey of embedders (KubeVela, Timoni, Holos, Grafana, cosign, flipt) and of Rust
+language crates (Nickel, jrsonnet, starlark-rust, rhai, cel-rust, KCL, dhall-rust, Pkl bindings).
+No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best native one passes 28 of 547 upstream archives).
+
+## v1 must-have (in addition to ARCHITECTURE.md)
+
+1. **AST keeps comments and line-break info** (doc comments, trailing comments, newline/blank line before a node).
+   This enables `Value::doc()`, comment export, and later `fmt`.
+2. **Printing a `Value` as CUE syntax** (`cue eval`/`cue def` output, Go's `Value.Syntax` + `format`).
+3. **Language version per module** (`cue.mod/module.cue` `language.version`) and file-level `@experiment`.
+   v0.18 semantics such as `explicitopen` depend on it.
+4. **Tag injection:** `@tag(...)`/`-t` values and `@if` build tags in `LoadConfig`. Host-supplied values keep eval pure.
+5. **Long-lived hosts:** dropping an `Instance` frees its arena. The `Context` caches (interner, parse cache) are bounded or evictable.
+6. **Memory budget** next to the step and depth budgets: arena bytes plus string/list/struct size limits.
+7. **Fuzzing gate:** cargo-fuzz targets (parse, eval, export round-trip) and differential fuzzing against `cue`.
+8. **Defined thread model:** values are finalised (frozen) before crossing threads, so frozen values are `Send + Sync` with no locks
+   (starlark-rust model).
+9. **Stable facade:** `cuecue` is the semver-stable API, and `cuecue-eval` and below may change freely (Nickel's split).
+   A future C ABI sits on the facade.
+
+## Should have
+
+- Validating JSON/YAML/TOML data with source positions in the data file (`vet schema.cue data.yaml`), including multi-document YAML.
+- TOML import and export.
+- Host-registered builtin packages, pure and deterministic, with typed argument extraction (rhai/starlark/cel-rust style).
+- Diagnostics with secondary spans for every conflicting conjunct, plus notes. Optional `miette`/`codespan-reporting`
+  feature. "Did you mean" suggestions as a separate `help`, keeping the message text CUE-compatible.
+- Introspection: `subsumes`, `equals`, `allows(label)`, `is_closed`, `expr()` decomposition.
+- A package cache reused across loads, keyed by content hash and language version.
+- A perf corpus of real third-party CUE projects (Timoni modules, Holos, cue-unity), with memory as well as time ratcheted.
+
+## Later
+
+`cuecue fmt` (formatv2), LSP, JSON Schema/OpenAPI export and import, CRD import, Rust codegen and `#[derive(CueSchema)]`,
+registry fetching, protobuf, a C ABI and Python bindings, and incremental (salsa) evaluation if the LSP needs it.
+Async resolver traits are a deliberate non-goal: hosts prefetch.
