@@ -1142,6 +1142,7 @@ cue/references/incomplete
 cue/references/index
 cue/references/issue4312
 cue/references/issue4312 yaml
+cue/references/labels
 cue/references/labelstop
 cue/references/labelstop yaml
 cue/references/let
