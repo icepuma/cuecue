@@ -71,7 +71,10 @@ impl Engine {
         // Below a structural cycle the fields only repeat it (`[string]: #T` in `#T`).
         let cycle = (self.store.v(v).err.as_ref())
             .is_some_and(|e| e.code == crate::error::ErrCode::StructuralCycle);
-        let arcs = if cycle {
+        // Go's `n.kind == BottomKind`: the fields of a value whose kinds conflict are not
+        // evaluated.
+        let conflict = (self.store.v(v).extra.as_ref()).is_some_and(|e| e.kind_conflict);
+        let arcs = if cycle || conflict {
             Vec::new()
         } else {
             self.store.v(v).arcs.clone()

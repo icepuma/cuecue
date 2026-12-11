@@ -48,6 +48,7 @@ impl Engine {
         let choices = x.extra.as_ref().map_or_default(|e| e.choices.clone());
         let deferred = x.extra.as_ref().map_or_default(|e| e.deferred.clone());
         let left = x.extra.as_ref().map(|e| e.left_mode);
+        let attempt = x.extra.as_ref().is_some_and(|e| e.attempt_only);
         *x = crate::store::Vertex::new(label, parent);
         x.conjuncts = conjuncts;
         x.arc_type = at;
@@ -60,6 +61,9 @@ impl Engine {
         }
         if let Some(m) = left.filter(|&m| m != crate::kind::DefaultMode::Maybe) {
             x.extra().left_mode = m;
+        }
+        if attempt {
+            x.extra().attempt_only = true;
         }
     }
 
