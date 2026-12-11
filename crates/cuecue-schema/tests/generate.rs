@@ -26,6 +26,8 @@ enum M {
     Unary(Op, Literal),
     Doc(&'static str, Box<M>),
     Call(&'static str, Vec<M>),
+    /// An open list with fixed elements and index patterns (`{[x, ...], [0]: T}`).
+    PList(Vec<M>, Vec<(M, M)>),
     Func(&'static str),
 }
 
@@ -99,7 +101,7 @@ impl SchemaValue for M {
             M::Or(a) => Kind(a.iter().fold(0, |k, m| k | m.incomplete_kind().0)),
             M::And(a) => Kind(a.iter().fold(Kind::TOP.0, |k, m| k & m.incomplete_kind().0)),
             M::Ref(n) => def(n).incomplete_kind(),
-            M::List(_) => Kind::LIST,
+            M::List(_) | M::PList(..) => Kind::LIST,
             M::Unary(_, Literal::Int(_) | Literal::Float(_)) => Kind::NUMBER,
             M::Lit(l) | M::Unary(_, l) => lit_kind(l),
             M::Doc(_, m) => m.incomplete_kind(),
@@ -135,7 +137,10 @@ impl SchemaValue for M {
         }
     }
     fn patterns(&self) -> Vec<(Self, Self)> {
-        Vec::new()
+        match self {
+            M::PList(_, p) => p.clone(),
+            _ => Vec::new(),
+        }
     }
     /// A `"..."` field in a mock struct stands for `...`.
     fn any_field(&self) -> Option<Self> {
@@ -147,6 +152,7 @@ impl SchemaValue for M {
     fn list(&self) -> (Vec<Self>, Option<Self>) {
         match self {
             M::List(e) => (e.clone(), None),
+            M::PList(e, _) => (e.clone(), Some(M::Kind(Kind::TOP))),
             _ => (Vec::new(), None),
         }
     }
@@ -438,4 +444,75 @@ fn matchif() {
         ]),
     );
     check("matchif.txtar", Vec::new(), &root, Version::Draft2020_12);
+}
+
+/// Index patterns of open lists become `prefixItems` and `items`.
+#[test]
+fn list_index_patterns() {
+    let idx = |n: &str| M::Lit(int_lit(n));
+    let from = |op, n: &str| M::Unary(op, int_lit(n));
+    let root = M::Struct(vec![
+        (
+            "gappy",
+            O,
+            M::PList(vec![], vec![(from(Op::Greater, "1"), int())]),
+        ),
+        ("intIndexed", O, M::PList(vec![], vec![(int(), int())])),
+        (
+            "partialTuple",
+            O,
+            M::PList(vec![], vec![(idx("0"), string()), (idx("1"), int())]),
+        ),
+        (
+            "partialTupleTail",
+            O,
+            M::PList(
+                vec![],
+                vec![(idx("0"), string()), (from(Op::GreaterEqual, "1"), int())],
+            ),
+        ),
+        (
+            "requiredPrefix",
+            O,
+            M::PList(
+                vec![string()],
+                vec![
+                    (idx("1"), int()),
+                    (from(Op::GreaterEqual, "2"), M::Kind(Kind::BOOL)),
+                ],
+            ),
+        ),
+    ]);
+    let got = generate::generate(&root, &GenerateConfig::default()).unwrap();
+    let want = r#"{
+	$schema: "https://json-schema.org/draft/2020-12/schema"
+	type:    "object"
+	properties: {
+		gappy: {
+			type: "array"
+			items: type: "integer"
+			prefixItems: [true, true]
+		}
+		intIndexed: {
+			type: "array"
+			items: type: "integer"
+		}
+		partialTuple: {
+			type:        "array"
+			prefixItems: [{type: "string"}, {type: "integer"}]
+		}
+		partialTupleTail: {
+			type: "array"
+			items: type: "integer"
+			prefixItems: [{type: "string"}]
+		}
+		requiredPrefix: {
+			type: "array"
+			items: type: "boolean"
+			prefixItems: [{type: "string"}, {type: "integer"}]
+			minItems:    1
+		}
+	}
+}"#;
+    assert_eq!(got.trim_end(), want);
 }

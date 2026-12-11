@@ -146,6 +146,11 @@ pub trait SchemaValue: Clone {
     fn type_name(&self) -> Option<String> {
         None
     }
+    /// The import path of the package `self` is the root of, when it is the root returned by
+    /// [`SchemaValue::reference`] (`""` if unknown).
+    fn package(&self) -> String {
+        String::new()
+    }
     /// Whether every instance of `other` is an instance of `self` (Go's `Subsume`).
     fn subsumes(&self, _other: &Self) -> bool {
         false
@@ -241,7 +246,7 @@ enum Item {
 
 struct Dialect {
     schema_keyword: bool,
-    ref_prefix: &'static [&'static str],
+    ref_prefix: Vec<String>,
     type_array: bool,
     nullable: bool,
     numeric_exclusive: bool,
@@ -267,7 +272,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
     Ok(match v {
         Version::Draft2020_12 | Version::Unknown => Dialect {
             schema_keyword: true,
-            ref_prefix: &["$defs"],
+            ref_prefix: ["$defs"].map(String::from).to_vec(),
             type_array: true,
             nullable: false,
             numeric_exclusive: true,
@@ -282,7 +287,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
         },
         Version::Draft7 => Dialect {
             schema_keyword: true,
-            ref_prefix: &["definitions"],
+            ref_prefix: ["definitions"].map(String::from).to_vec(),
             type_array: true,
             nullable: false,
             numeric_exclusive: true,
@@ -297,7 +302,7 @@ fn dialect(v: Version) -> Result<Dialect, String> {
         },
         Version::OpenApi => Dialect {
             schema_keyword: false,
-            ref_prefix: &["components", "schemas"],
+            ref_prefix: ["components", "schemas"].map(String::from).to_vec(),
             type_array: false,
             nullable: true,
             numeric_exclusive: false,
@@ -322,60 +327,37 @@ fn dialect(v: Version) -> Result<Dialect, String> {
 struct Gen<'c, V> {
     cfg: &'c GenerateConfig,
     d: Dialect,
+    version: Version,
     items: Vec<Item>,
     interned: HashMap<Item, I>,
     /// Referenced paths and their definitions (`None` while being built).
     defs: Vec<(CuePath, Option<I>)>,
+    /// The package of each of `defs`.
+    def_pkgs: Vec<String>,
     errs: Vec<String>,
     depth: usize,
     /// The names of `defs`, once assigned.
     names: Vec<String>,
+    /// While a definition wrapping a non-definition is regenerated: references to the
+    /// wrapped path go to the definition instead (Go's `redirectFrom`/`redirectTo`).
+    redirect: Option<(usize, usize)>,
+    inlining_non_def: bool,
     _v: std::marker::PhantomData<V>,
 }
 
 /// Generates the JSON Schema for `v` as CUE syntax (Go's `Generate` followed by
 /// `format.Node`).
 pub fn generate<V: SchemaValue>(v: &V, cfg: &GenerateConfig) -> Result<String, String> {
-    let mut version = cfg.version;
-    if version == Version::Unknown {
-        version = Version::Draft2020_12;
-    }
-    let mut g = Gen {
-        cfg,
-        d: dialect(version)?,
-        items: Vec::new(),
-        interned: HashMap::new(),
-        defs: Vec::new(),
-        errs: Vec::new(),
-        depth: 0,
-        names: Vec::new(),
-        _v: std::marker::PhantomData,
-    };
-    let mode = if v.is_closed_recursively() {
-        Mode::ClosedRecursively
-    } else if v.is_closed() {
-        Mode::Closed
-    } else {
-        Mode::Open
-    };
-    let root = g.make_item(v, mode);
+    let mut g = Gen::new(cfg)?;
+    let root = g.build_root(v);
     let names = g.assign_names()?;
-    let root = g.optimize(root);
     let mut o = Out::default();
-    let expr = g.render(&mut o, root);
-    if let Some(e) = g.errs.first() {
-        return Err(e.clone());
-    }
-    let mut fields = match expr {
-        R::False => return Err("schema cannot be satisfied".into()),
-        R::True => Vec::new(),
-        R::Struct(f) => f,
-    };
+    let mut fields = g.render_root(&mut o, root)?;
     if g.d.schema_keyword {
-        let s = o.string(version_uri(version));
+        let s = o.string(version_uri(g.version));
         fields.push(("$schema".into(), s));
     }
-    if !names.is_empty() {
+    if !names.is_empty() && !g.d.ref_prefix.is_empty() {
         let mut defs = Vec::new();
         for (name, i) in names {
             let def = g.optimize(i);
@@ -385,9 +367,9 @@ pub fn generate<V: SchemaValue>(v: &V, cfg: &GenerateConfig) -> Result<String, S
         }
         let mut value = build_struct(&mut o, defs, false);
         for k in g.d.ref_prefix[1..].iter().rev() {
-            value = build_struct(&mut o, vec![((*k).to_owned(), value)], false);
+            value = build_struct(&mut o, vec![(k.clone(), value)], false);
         }
-        fields.push((g.d.ref_prefix[0].to_owned(), value));
+        fields.push((g.d.ref_prefix[0].clone(), value));
     }
     let fields = g.isolate_ref(&mut o, fields);
     let st = schema_struct(&mut o, fields, true);
@@ -395,6 +377,101 @@ pub fn generate<V: SchemaValue>(v: &V, cfg: &GenerateConfig) -> Result<String, S
         return Err(e.clone());
     }
     Ok(o.print(st))
+}
+
+/// Schemas for several values with one shared pool of definitions (Go's `GenerateMany`).
+///
+/// References point under `shared_root` (a JSON Pointer such as `#/components/schemas`);
+/// the referenced schemas are returned by name instead of in a definitions block. The
+/// schemas carry no `$schema`.
+pub fn generate_many<V: SchemaValue>(
+    values: &[V],
+    shared_root: &str,
+    cfg: &GenerateConfig,
+) -> Result<(Vec<String>, BTreeMap<String, String>), String> {
+    let mut g = Gen::new(cfg)?;
+    let pointer = shared_root.strip_prefix('#').unwrap_or(shared_root);
+    if !pointer.is_empty() && !pointer.starts_with('/') {
+        return Err(format!(
+            "invalid shared schema root {shared_root:?}: must be a JSON Pointer"
+        ));
+    }
+    g.d.ref_prefix = pointer.split('/').skip(1).map(String::from).collect();
+    let roots: Vec<I> = values.iter().map(|v| g.build_root(v)).collect();
+    let names = g.assign_names()?;
+    let mut exprs = Vec::with_capacity(roots.len());
+    for root in roots {
+        let mut o = Out::default();
+        let fields = g.render_root(&mut o, root)?;
+        let fields = g.isolate_ref(&mut o, fields);
+        let st = schema_struct(&mut o, fields, true);
+        exprs.push(o.print(st));
+    }
+    let mut shared = BTreeMap::new();
+    for (name, i) in names {
+        let mut o = Out::default();
+        let def = g.optimize(i);
+        let r = g.render(&mut o, def);
+        let e = match r {
+            R::Struct(f) => schema_struct(&mut o, f, true),
+            r => lit_of(&mut o, r),
+        };
+        shared.insert(name, o.print(e));
+    }
+    if let Some(e) = g.errs.first() {
+        return Err(e.clone());
+    }
+    Ok((exprs, shared))
+}
+
+impl<'c, V: SchemaValue> Gen<'c, V> {
+    fn new(cfg: &'c GenerateConfig) -> Result<Self, String> {
+        let mut version = cfg.version;
+        if version == Version::Unknown {
+            version = Version::Draft2020_12;
+        }
+        Ok(Gen {
+            cfg,
+            d: dialect(version)?,
+            version,
+            items: Vec::new(),
+            interned: HashMap::new(),
+            defs: Vec::new(),
+            def_pkgs: Vec::new(),
+            errs: Vec::new(),
+            depth: 0,
+            names: Vec::new(),
+            redirect: None,
+            inlining_non_def: false,
+            _v: std::marker::PhantomData,
+        })
+    }
+
+    /// Go's `buildRoot`.
+    fn build_root(&mut self, v: &V) -> I {
+        let mode = if v.is_closed_recursively() {
+            Mode::ClosedRecursively
+        } else if v.is_closed() {
+            Mode::Closed
+        } else {
+            Mode::Open
+        };
+        self.make_item(v, mode)
+    }
+
+    /// Go's `renderRoot`: the fields of the optimized root schema.
+    fn render_root(&mut self, o: &mut Out, root: I) -> Result<Vec<(String, NodeId)>, String> {
+        let root = self.optimize(root);
+        let expr = self.render(o, root);
+        if let Some(e) = self.errs.first() {
+            return Err(e.clone());
+        }
+        match expr {
+            R::False => Err("schema cannot be satisfied".into()),
+            R::True => Ok(Vec::new()),
+            R::Struct(f) => Ok(f),
+        }
+    }
 }
 
 fn version_uri(v: Version) -> &'static str {
@@ -464,7 +541,7 @@ impl<V: SchemaValue> Gen<'_, V> {
                         return it;
                     }
                     if !path.0.is_empty() {
-                        return self.make_ref(&root, path);
+                        return self.make_ref(&root, path, mode);
                     }
                 }
             }
@@ -478,6 +555,14 @@ impl<V: SchemaValue> Gen<'_, V> {
                 if v.kind() == Kind::STRUCT {
                     let st = self.make_struct_item(&v, mode);
                     return self.all_of(vec![st, Item::Type(vec!["object"])]);
+                }
+                if v.incomplete_kind() == Kind::LIST
+                    && let Some(vs) = self.list_validators(&args, mode)
+                {
+                    let l = self.make_list_item(&v, mode);
+                    let mut elems = vec![self.intern(l)];
+                    elems.extend(vs);
+                    return Item::AllOf(elems);
                 }
                 let elems = args.iter().map(|a| self.make_item(a, Mode::Open)).collect();
                 return Item::AllOf(elems);
@@ -537,8 +622,8 @@ impl<V: SchemaValue> Gen<'_, V> {
             }
             _ => {}
         }
-        if let Some(lit) = v.literal()
-            && lit != Literal::Null
+        if v.literal() != Some(Literal::Null)
+            && let Some(lit) = Self::const_expr(&v, mode)
         {
             return Item::Const(lit);
         }
@@ -568,24 +653,62 @@ impl<V: SchemaValue> Gen<'_, V> {
         }
     }
 
-    fn make_ref(&mut self, root: &V, path: CuePath) -> Item {
-        if let Some(i) = self.defs.iter().position(|(p, _)| *p == path) {
-            return Item::Ref(i);
-        }
+    fn make_ref(&mut self, root: &V, path: CuePath, mode: Mode) -> Item {
         let Some(target) = root.lookup(&path) else {
             self.errs.push(format!("reference {path} not found"));
             return Item::False;
         };
+        let pkg = root.package();
+        let found =
+            (self.defs.iter().zip(&self.def_pkgs)).position(|((p, _), k)| *p == path && *k == pkg);
+        if let Some(i) = found {
+            if let Some((from, to)) = &self.redirect
+                && mode != Mode::Open
+            {
+                if *from == i {
+                    return Item::Ref(*to);
+                }
+                if !is_definition(&path) && !self.inlining_non_def {
+                    return self.inline_non_def(&target, mode);
+                }
+            }
+            return Item::Ref(i);
+        }
         let i = self.defs.len();
-        let def_mode = if is_definition(&path) {
+        let is_def = is_definition(&path);
+        let def_mode = if is_def {
             Mode::ClosedRecursively
         } else {
             Mode::Open
         };
         self.defs.push((path, None));
-        let item = self.make_item(&target, def_mode);
+        self.def_pkgs.push(pkg);
+        let mut item = self.make_item(&target, def_mode);
+        if def_mode != Mode::Open
+            && let Item::Ref(j) = *self.item(item)
+            && !is_definition(&self.defs[j].0)
+        {
+            // A definition wrapping a non-definition (`#A: _a`): generate `_a` again closed,
+            // with references back to it going to `#A`.
+            let inner = self.defs[j].0.clone();
+            if let Some(t) = root.lookup(&inner) {
+                let saved = self.redirect.replace((j, i));
+                item = self.make_item(&t, def_mode);
+                self.redirect = saved;
+            }
+        }
         self.defs[i].1 = Some(item);
+        if self.redirect.is_some() && mode != Mode::Open && !is_def && !self.inlining_non_def {
+            return self.inline_non_def(&target, mode);
+        }
         Item::Ref(i)
+    }
+
+    fn inline_non_def(&mut self, target: &V, mode: Mode) -> Item {
+        self.inlining_non_def = true;
+        let it = self.make_item0(target, mode);
+        self.inlining_non_def = false;
+        it
     }
 
     fn make_call_item(&mut self, args: &[V], mode: Mode) -> Option<Item> {
@@ -859,26 +982,95 @@ impl<V: SchemaValue> Gen<'_, V> {
         if has { props } else { Item::True }
     }
 
+    /// Go's `constExpr`: `v` as a constant, closed structs of required fields and closed lists
+    /// included.
+    fn const_expr(v: &V, mode: Mode) -> Option<Literal> {
+        if let (Op::Equal, a) = v.expr()
+            && a.len() == 1
+        {
+            return a[0].literal();
+        }
+        match v.kind() {
+            Kind::BOTTOM => None,
+            Kind::STRUCT => {
+                if mode == Mode::Open || v.any_field().is_some() || !v.patterns().is_empty() {
+                    return None;
+                }
+                let mut fs = Vec::new();
+                for f in v.fields() {
+                    if f.kind != FieldKind::Required {
+                        return None;
+                    }
+                    fs.push((f.name, Self::const_expr(&f.value, mode)?));
+                }
+                Some(Literal::Struct(fs))
+            }
+            Kind::LIST => {
+                let (elems, rest) = v.list();
+                if rest.is_some() {
+                    return None;
+                }
+                let xs = elems.iter().map(|e| Self::const_expr(e, mode));
+                xs.collect::<Option<Vec<_>>>().map(Literal::List)
+            }
+            _ => v.literal(),
+        }
+    }
+
+    /// Go's `makeListItem`: the fixed elements, then index patterns (`[0]: T`, `[>=n]: T`)
+    /// as further `prefixItems` and the tail.
     fn make_list_item(&mut self, v: &V, mode: Mode) -> Item {
         let (elems, rest) = v.list();
         let closed = rest.is_none();
         let n = elems.len();
-        let prefix: Vec<I> = elems.iter().map(|e| self.make_item(e, mode)).collect();
+        let mut pos: BTreeMap<usize, Vec<V>> = BTreeMap::new();
+        let mut bounds: Vec<(usize, V)> = Vec::new();
+        for (filter, value) in v.patterns() {
+            match index_pattern(&filter) {
+                Some(IndexPattern::Exact(i)) => pos.entry(i).or_default().push(value),
+                Some(IndexPattern::From(i)) => bounds.push((i, value)),
+                None => {}
+            }
+        }
+        if let Some(r) = rest
+            && r.incomplete_kind() != Kind::TOP
+        {
+            bounds.push((n, r));
+        }
+        let mut prefix_len = n;
+        if !closed {
+            prefix_len = pos.keys().map(|i| i + 1).fold(prefix_len, usize::max);
+            prefix_len = bounds.iter().map(|b| b.0).fold(prefix_len, usize::max);
+        }
+        // ponytail: Go unifies the patterns that apply to an index; their items are combined
+        // with allOf instead, which the optimizer merges when they don't conflict.
+        let mut prefix = Vec::with_capacity(prefix_len);
+        for i in 0..prefix_len {
+            if let Some(e) = elems.get(i) {
+                prefix.push(self.make_item(e, mode));
+                continue;
+            }
+            let mut parts: Vec<I> = Vec::new();
+            for e in pos.get(&i).into_iter().flatten() {
+                parts.push(self.make_item(e, mode));
+            }
+            for (_, b) in bounds.iter().filter(|b| b.0 <= i) {
+                parts.push(self.make_item(b, mode));
+            }
+            prefix.push(self.combine(parts));
+        }
         let mut a = vec![self.intern(Item::Type(vec!["array"]))];
+        let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
         if n > 0 {
-            a.push(self.intern(Item::ItemsBounds(
-                Op::GreaterEqual,
-                i64::try_from(n).unwrap_or(i64::MAX),
-            )));
+            a.push(self.intern(Item::ItemsBounds(Op::GreaterEqual, count(n))));
         }
         let mut rest_item = None;
         if closed {
-            a.push(self.intern(Item::ItemsBounds(
-                Op::LessEqual,
-                i64::try_from(n).unwrap_or(i64::MAX),
-            )));
-        } else if let Some(r) = rest {
-            let r = self.make_item(&r, mode);
+            a.push(self.intern(Item::ItemsBounds(Op::LessEqual, count(prefix.len()))));
+        } else if !bounds.is_empty() {
+            let parts = bounds.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>();
+            let parts = parts.iter().map(|b| self.make_item(b, mode)).collect();
+            let r = self.combine(parts);
             if !self.is_true(r) {
                 rest_item = Some(r);
             }
@@ -889,6 +1081,36 @@ impl<V: SchemaValue> Gen<'_, V> {
         Item::AllOf(a)
     }
 
+    /// The items as one: `true` for none, the item for one, else `allOf`.
+    fn combine(&mut self, parts: Vec<I>) -> I {
+        match parts.as_slice() {
+            [] => self.intern(Item::True),
+            [p] => *p,
+            _ => self.intern(Item::AllOf(parts)),
+        }
+    }
+
+    /// Go's `listValidators`: the validator calls among the conjuncts of a list, or `None` if
+    /// a conjunct is something else.
+    fn list_validators(&mut self, args: &[V], mode: Mode) -> Option<Vec<I>> {
+        let mut out = Vec::new();
+        for a in args {
+            match a.expr() {
+                (Op::And, xs) => out.extend(self.list_validators(&xs, mode)?),
+                (Op::Call, _) => out.push(self.make_item(a, mode)),
+                (Op::None | Op::Selector, _) => {
+                    if a.reference().is_none() {
+                        continue;
+                    }
+                    let it = self.make_call_item(std::slice::from_ref(a), mode)?;
+                    out.push(self.intern(it));
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
     fn is_true(&self, i: I) -> bool {
         matches!(self.item(i), Item::True)
     }
@@ -897,7 +1119,7 @@ impl<V: SchemaValue> Gen<'_, V> {
         let paths: Vec<CuePath> = self.defs.iter().map(|(p, _)| p.clone()).collect();
         self.names = match &self.cfg.name_func {
             Some(f) => paths.iter().map(&**f).collect(),
-            None => default_names(&paths),
+            None => default_names(&paths, &self.def_pkgs),
         };
         let mut out: Vec<(String, I)> = Vec::new();
         for (name, (_, item)) in self.names.iter().zip(&self.defs) {
@@ -1093,7 +1315,7 @@ impl<V: SchemaValue> Gen<'_, V> {
             }
             Item::Ref(d) => {
                 let mut uri = String::from("#");
-                for t in self.d.ref_prefix {
+                for t in &self.d.ref_prefix {
                     uri.push('/');
                     uri.push_str(t);
                 }
@@ -1388,6 +1610,43 @@ fn lit_of(o: &mut Out, r: R) -> NodeId {
     }
 }
 
+enum IndexPattern {
+    /// `[i]: T`
+    Exact(usize),
+    /// `[>=i]: T`, `[int]: T` (from 0)
+    From(usize),
+}
+
+/// Go's `classifyIndexPattern`.
+fn index_pattern<V: SchemaValue>(p: &V) -> Option<IndexPattern> {
+    if let Some(Literal::Int(n)) = p.literal() {
+        return n.parse().ok().map(IndexPattern::Exact);
+    }
+    let int = |v: Option<&V>| match v.and_then(SchemaValue::literal) {
+        Some(Literal::Int(n)) => n.parse::<i64>().ok(),
+        _ => None,
+    };
+    match p.expr() {
+        // ponytail: Go asks whether the pattern subsumes `int`; a bare `int` is that case.
+        (Op::None, _) if p.incomplete_kind() == Kind::INT => Some(IndexPattern::From(0)),
+        (op @ (Op::GreaterEqual | Op::Greater), a) => {
+            let i = int(a.first())? + i64::from(op == Op::Greater);
+            Some(IndexPattern::From(usize::try_from(i.max(0)).ok()?))
+        }
+        (Op::And, a) => {
+            let mut index = 0;
+            for x in &a {
+                match index_pattern(x)? {
+                    IndexPattern::From(i) => index = index.max(i),
+                    IndexPattern::Exact(_) => return None,
+                }
+            }
+            Some(IndexPattern::From(index))
+        }
+        _ => None,
+    }
+}
+
 /// Go's `sizedNumberFormats`: the `OpenAPI` type and format of a sized number type.
 fn sized_number(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name {
@@ -1529,14 +1788,64 @@ fn def_name(sels: &[Selector], depth: usize, raw: bool) -> String {
     parts.join(".")
 }
 
+/// The naming state of a reference in Go's `DefaultNamesFunc`.
+#[derive(Clone, Copy)]
+struct NameState {
+    depth: usize,
+    raw: bool,
+    /// 0: no package, 1: package name, 2: import path.
+    pkg: u8,
+}
+
 /// Go's `DefaultNamesFunc`: the shortest selector suffix that tells the references apart,
-/// then `#` kept on definitions if that helps.
-// ponytail: Go's last resort, qualifying with the package name or import path, needs package
-// information the references don't carry here.
-fn default_names(paths: &[CuePath]) -> Vec<String> {
-    let mut st: Vec<(usize, bool)> = vec![(1, false); paths.len()];
-    let name = |i: usize, (d, r): (usize, bool)| def_name(&paths[i].0, d, r);
+/// then `#` kept on definitions, then qualified by package name, then by import path.
+fn default_names(paths: &[CuePath], pkgs: &[String]) -> Vec<String> {
+    type Move = fn(&mut NameState, &str) -> bool;
+    let name = |i: usize, s: NameState| {
+        let n = def_name(&paths[i].0, s.depth, s.raw);
+        let pkg = pkgs.get(i).map_or("", String::as_str);
+        let prefix = match s.pkg {
+            1 => pkg_qualifier(pkg),
+            2 => pkg_import_path(pkg),
+            _ => String::new(),
+        };
+        match (prefix.is_empty(), n.is_empty()) {
+            (true, _) => n,
+            (false, true) => prefix,
+            (false, false) => format!("{prefix}.{n}"),
+        }
+    };
+    let mut st = vec![
+        NameState {
+            depth: 1,
+            raw: false,
+            pkg: 0
+        };
+        paths.len()
+    ];
     let mut names: Vec<String> = (0..paths.len()).map(|i| name(i, st[i])).collect();
+    let stats = |ns: &[String]| {
+        let empty = ns.iter().filter(|n| n.is_empty()).count();
+        let distinct = ns.iter().filter(|n| !n.is_empty()).collect::<BTreeSet<_>>();
+        (distinct.len(), empty)
+    };
+    let moves: [Move; 3] = [
+        |s, _| !std::mem::replace(&mut s.raw, true),
+        |s, p| {
+            if s.pkg >= 1 || pkg_qualifier(p).is_empty() {
+                return false;
+            }
+            s.pkg = 1;
+            true
+        },
+        |s, p| {
+            if s.pkg >= 2 || pkg_import_path(p).is_empty() {
+                return false;
+            }
+            s.pkg = 2;
+            true
+        },
+    ];
     loop {
         let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (i, n) in names.iter().enumerate() {
@@ -1549,8 +1858,8 @@ fn default_names(paths: &[CuePath]) -> Vec<String> {
             }
             let mut deepened = false;
             for &i in &group {
-                if st[i].0 < paths[i].0.len() {
-                    st[i].0 += 1;
+                if st[i].depth < paths[i].0.len() {
+                    st[i].depth += 1;
                     names[i] = name(i, st[i]);
                     deepened = true;
                 }
@@ -1559,33 +1868,58 @@ fn default_names(paths: &[CuePath]) -> Vec<String> {
                 changed = true;
                 continue;
             }
-            if group.iter().all(|&i| st[i].1) {
-                continue;
-            }
-            let stats = |raw: bool| {
-                let ns: Vec<String> = group.iter().map(|&i| name(i, (st[i].0, raw))).collect();
-                let empty = ns.iter().filter(|n| n.is_empty()).count();
-                let distinct = ns
-                    .iter()
-                    .filter(|n| !n.is_empty())
-                    .collect::<BTreeSet<_>>()
-                    .len();
-                (distinct, empty)
-            };
-            let (d0, e0) = stats(false);
-            let (d1, e1) = stats(true);
-            if d1 > d0 || (d1 == d0 && e1 < e0) {
-                for &i in &group {
-                    st[i].1 = true;
-                    names[i] = name(i, st[i]);
+            for mv in moves {
+                let mut trial: Vec<NameState> = group.iter().map(|&i| st[i]).collect();
+                let mut applied = false;
+                for (t, &i) in trial.iter_mut().zip(&group) {
+                    applied |= mv(t, pkgs.get(i).map_or("", String::as_str));
                 }
-                changed = true;
+                let before: Vec<String> = group.iter().map(|&i| name(i, st[i])).collect();
+                let after: Vec<String> = trial
+                    .iter()
+                    .zip(&group)
+                    .map(|(t, &i)| name(i, *t))
+                    .collect();
+                let ((d0, e0), (d1, e1)) = (stats(&before), stats(&after));
+                if applied && (d1 > d0 || (d1 == d0 && e1 < e0)) {
+                    for (t, &i) in trial.iter().zip(&group) {
+                        st[i] = *t;
+                        names[i] = name(i, *t);
+                    }
+                    changed = true;
+                    break;
+                }
             }
         }
         if !changed {
             return names;
         }
     }
+}
+
+/// The package name of an import path (`a.b/x/y` is `y`, `a.b/x:z` is `z`, `y@v1` is `y`).
+fn pkg_qualifier(p: &str) -> String {
+    if p.is_empty() {
+        return String::new();
+    }
+    if let Some((_, q)) = p.rsplit_once(':') {
+        return q.to_owned();
+    }
+    let last = p.rsplit('/').next().unwrap_or(p);
+    last.split('@').next().unwrap_or(last).to_owned()
+}
+
+/// Go's `pkgImportPath`: the import path with characters other than `[A-Za-z0-9._-]` as `.`.
+fn pkg_import_path(p: &str) -> String {
+    p.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '.'
+            }
+        })
+        .collect()
 }
 
 fn escape_fragment(s: &str) -> String {

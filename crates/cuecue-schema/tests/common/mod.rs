@@ -59,3 +59,60 @@ pub(crate) fn section<'a>(sections: &'a [(String, String)], name: &str) -> Optio
         .find(|(k, _)| k == name)
         .map(|(_, v)| v.as_str())
 }
+
+/// The files of a txtar archive outside `out/`, `datatest/` and `diff/`.
+pub(crate) fn fs(sections: &[(String, String)]) -> cuecue::MemFs {
+    sections
+        .iter()
+        .filter(|(n, _)| {
+            !n.starts_with("out/") && !n.starts_with("datatest/") && !n.starts_with("diff/")
+        })
+        .map(|(n, c)| (n.clone(), c.clone()))
+        .collect()
+}
+
+/// Loads the top-level CUE files of an archive as `cue` would from its root (as file
+/// arguments: Go's tests load them without a package clause).
+pub(crate) fn load(
+    ctx: &mut cuecue::Context,
+    fs: &cuecue::MemFs,
+    sections: &[(String, String)],
+) -> Result<cuecue::Value, String> {
+    let args: Vec<String> = sections
+        .iter()
+        .filter(|(n, _)| {
+            std::path::Path::new(n)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("cue"))
+                && !n.contains('/')
+        })
+        .map(|(n, _)| format!("./{n}"))
+        .collect();
+    let mut vs = ctx.load(fs, "", &args).map_err(|e| e.to_string())?;
+    vs.pop().ok_or_else(|| "no instance".to_owned())
+}
+
+/// Loads an imported package by the path references give for it (`pkg/sub:sub`), once.
+pub(crate) fn resolver<'a>(
+    ctx: &'a std::cell::RefCell<cuecue::Context>,
+    fs: &'a cuecue::MemFs,
+) -> impl Fn(&str) -> Option<cuecue::Value> + 'a {
+    let cache = std::cell::RefCell::new(std::collections::HashMap::new());
+    move |pkg: &str| {
+        if let Some(v) = cache.borrow().get(pkg) {
+            return *v;
+        }
+        let v = if pkg.starts_with(':') || pkg.contains('.') {
+            // The main package, or a path outside the module.
+            None
+        } else {
+            let arg = format!("./{pkg}");
+            ctx.borrow_mut()
+                .load(fs, "", &[arg])
+                .ok()
+                .and_then(|mut vs| vs.pop())
+        };
+        cache.borrow_mut().insert(pkg.to_owned(), v);
+        v
+    }
+}

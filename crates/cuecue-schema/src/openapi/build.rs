@@ -362,7 +362,7 @@ impl Ctx<'_> {
                 }
                 continue;
             }
-            let a = split(Op::Or, &c);
+            let a: Vec<V> = split(Op::Or, &c).iter().map(eval_arm).collect();
             match a.len() {
                 0 => {}
                 1 => self.dispatch(b, &a[0]),
@@ -828,6 +828,19 @@ fn extract_format<V: SchemaValue>(v: &V) -> String {
         _ => "",
     }
     .into()
+}
+
+/// Go's `Value.Eval` on a disjunct that is not a reference, as far as it matters here:
+/// `close({...})` is the struct.
+fn eval_arm<V: SchemaValue>(v: &V) -> V {
+    if v.reference().is_none()
+        && let (Op::Call, a) = v.expr()
+        && let [f, x] = a.as_slice()
+        && f.func_name().as_deref() == Some("close")
+    {
+        return x.clone();
+    }
+    v.clone()
 }
 
 /// Go's `cue.Dereference`.

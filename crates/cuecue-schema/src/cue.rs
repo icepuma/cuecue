@@ -2,6 +2,7 @@
 //! can be exported with [`crate::generate`].
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use cuecue::{Constraint, Context, Value};
 
@@ -10,11 +11,27 @@ use crate::path::{CuePath, Selector};
 
 /// A value of a [`Context`] seen as a schema. `root` is what references are resolved from
 /// (the package or file value).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CueValue<'c> {
     ctx: &'c RefCell<Context>,
     root: Value,
     node: N,
+    /// The import path of the package `root` is, if it was reached through a reference.
+    pkg: Option<Rc<str>>,
+    resolve: Option<&'c Resolver<'c>>,
+}
+
+/// Gives the root value of an imported package by import path.
+pub type Resolver<'c> = dyn Fn(&str) -> Option<Value> + 'c;
+
+impl std::fmt::Debug for CueValue<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CueValue")
+            .field("root", &self.root)
+            .field("node", &self.node)
+            .field("pkg", &self.pkg)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -32,7 +49,17 @@ impl<'c> CueValue<'c> {
             ctx,
             root,
             node: N::Value(v),
+            pkg: None,
+            resolve: None,
         }
+    }
+
+    /// Resolves references into other packages with `resolve`: their definitions are then
+    /// generated from those packages and named apart by package.
+    #[must_use]
+    pub fn with_resolver(mut self, resolve: &'c Resolver<'c>) -> Self {
+        self.resolve = Some(resolve);
+        self
     }
 
     fn with(&self, node: N) -> Self {
@@ -40,6 +67,8 @@ impl<'c> CueValue<'c> {
             ctx: self.ctx,
             root: self.root,
             node,
+            pkg: self.pkg.clone(),
+            resolve: self.resolve,
         }
     }
 
@@ -160,7 +189,19 @@ impl SchemaValue for CueValue<'_> {
             return Some((self.with(N::Func(name)), CuePath::default()));
         }
         let path = CuePath(r.path.iter().map(|s| selector(s)).collect());
-        Some((self.with(N::Value(self.root)), path))
+        let pkg_root = match self.resolve {
+            Some(f) if !r.package.is_empty() => f(&r.package),
+            _ => None,
+        };
+        let mut root = self.with(N::Value(self.root));
+        if let Some(p) = pkg_root {
+            root.root = p;
+            root.node = N::Value(p);
+        }
+        if !r.package.is_empty() {
+            root.pkg = Some(r.package.into());
+        }
+        Some((root, path))
     }
 
     fn lookup(&self, path: &CuePath) -> Option<Self> {
@@ -255,8 +296,12 @@ impl SchemaValue for CueValue<'_> {
 
     fn any_field(&self) -> Option<Self> {
         let v = self.value()?;
-        let a = self.ctx.borrow_mut().any_field(v)?;
-        Some(self.with(N::Value(a)))
+        let mut ctx = self.ctx.borrow_mut();
+        match ctx.any_field(v) {
+            Some(a) => Some(self.with(N::Value(a))),
+            // `...` is Go's `LookupPath(AnyString)` giving `_`.
+            None => ctx.is_explicitly_open(v).then(|| self.with(N::Top)),
+        }
     }
 
     fn list(&self) -> (Vec<Self>, Option<Self>) {
@@ -286,6 +331,10 @@ impl SchemaValue for CueValue<'_> {
     fn is_closed_recursively(&self) -> bool {
         self.value()
             .is_some_and(|v| self.ctx.borrow_mut().is_closed_recursively(v))
+    }
+
+    fn package(&self) -> String {
+        self.pkg.as_deref().unwrap_or("").to_owned()
     }
 
     fn subsumes(&self, other: &Self) -> bool {

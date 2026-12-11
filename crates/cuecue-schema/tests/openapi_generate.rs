@@ -44,10 +44,11 @@ fn go_testdata_openapi_generate() {
             continue;
         }
         total += 1;
-        let src = common::section(&sections, "in.cue").unwrap_or("");
         let ctx = RefCell::new(Context::new());
-        let root = ctx.borrow_mut().compile_str("in.cue", src);
-        let got = root.map_err(|e| e.to_string()).and_then(|root| {
+        let fs = common::fs(&sections);
+        let root = common::load(&mut ctx.borrow_mut(), &fs, &sections);
+        let resolve = common::resolver(&ctx, &fs);
+        let got = root.and_then(|root| {
             let mut cfg = GenConfig::default();
             cfg.expand_references = common::tag(&comment, "ExpandReferences").is_some();
             cfg.field_filter = common::tag(&comment, "FieldFilter")
@@ -64,7 +65,10 @@ fn go_testdata_openapi_generate() {
                     "Randomly picked description from a set of size one.".to_owned()
                 }));
             }
-            openapi::generate(&CueValue::new(&ctx, root, root), &cfg)
+            openapi::generate(
+                &CueValue::new(&ctx, root, root).with_resolver(&resolve),
+                &cfg,
+            )
         });
         let ok = match (expect_err, want, &got) {
             (Some(e), _, Err(g)) => g.contains(e),
