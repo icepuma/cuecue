@@ -350,6 +350,7 @@ cue/comprehensions/nestembed
 cue/comprehensions/open_iter_writeback
 cue/comprehensions/optional_ref_yield
 cue/comprehensions/pushdown
+cue/comprehensions/pushdown_inline_cyclic
 cue/comprehensions/try
 cue/comprehensions/try_compile_errors
 cue/cycle/015_reference_across_tuples_and_back
@@ -394,6 +395,7 @@ cue/cycle/issue4161
 cue/cycle/issue4203
 cue/cycle/issue4210
 cue/cycle/issue4228
+cue/cycle/issue4230
 cue/cycle/issue4231
 cue/cycle/issue4244
 cue/cycle/issue4253
@@ -670,6 +672,7 @@ cue/interpolation/042_multiline_interpolation
 cue/interpolation/incomplete
 cue/interpolation/issue2201
 cue/interpolation/issue487
+cue/interpolation/scalars
 cue/lists/019_list_types
 cue/lists/020_list_compilefail
 cue/lists/021_list_equality

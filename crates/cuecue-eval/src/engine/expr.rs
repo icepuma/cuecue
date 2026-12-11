@@ -106,11 +106,14 @@ impl Engine {
         let mut cur = Some(parent);
         while let Some(c) = cur {
             let x = self.store.v(c);
-            if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e)) {
+            let next = x.parent;
+            if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e))
+                && self.same_inline_site(parent, c)
+            {
                 let b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
                 return Value::bottom(b.at(pos));
             }
-            cur = x.parent;
+            cur = next;
         }
         let t = self.temp_vertex(ConjExpr::Expr(e), env);
         let tx = self.store.vm(t);
@@ -118,6 +121,34 @@ impl Engine {
         tx.is_disjunct = true; // not part of paths
         tx.extra().temp_of = Some(e);
         self.value_of(t)
+    }
+
+    /// Whether evaluating an inline expression in scope `p`, below an earlier evaluation `t`
+    /// of the same expression, repeats it: `p` sits in `t` where `t`'s own scope sits in the
+    /// configuration (`f: a: out: (f & {}).a.out`). A scope elsewhere in `t` binds other
+    /// values and only recurses as far as they do.
+    fn same_inline_site(&self, p: VertexId, t: VertexId) -> bool {
+        let mut rel = Vec::new();
+        let mut cur = Some(p);
+        while let Some(c) = cur
+            && c != t
+        {
+            let x = self.store.v(c);
+            // Inside a disjunct the bindings are still unsettled: assume the worst.
+            if x.is_disjunct && x.extra.as_ref().is_none_or(|e| e.temp_of.is_none()) {
+                return true;
+            }
+            rel.push(x.label);
+            cur = x.parent;
+        }
+        let mut abs = self.store.v(t).parent;
+        for l in rel {
+            match abs {
+                Some(a) if self.store.v(a).label == l => abs = self.store.v(a).parent,
+                _ => return false,
+            }
+        }
+        true
     }
 
     pub(crate) fn value_of(&mut self, w: VertexId) -> Value {
@@ -407,17 +438,19 @@ impl Engine {
         else {
             return Value::Top;
         };
-        let mut out = String::new();
+        let mut out: Vec<u8> = Vec::new();
         for (i, p) in parts.iter().enumerate() {
-            out.push_str(p);
+            out.extend_from_slice(p.as_bytes());
             let Some(&x) = exprs.get(i) else { break };
             let v = self.eval_expr(x, env);
             match self.concrete(&v) {
-                Value::Str(s) => out.push_str(&s),
-                Value::Bytes(b) => out.push_str(&String::from_utf8_lossy(&b)),
-                Value::Num(n) => out.push_str(&n.to_cue()),
-                Value::Bool(b) => out.push_str(if b { "true" } else { "false" }),
-                Value::Null => out.push_str("null"),
+                Value::Str(s) => out.extend_from_slice(s.as_bytes()),
+                Value::Bytes(b) if bytes => out.extend_from_slice(&b),
+                Value::Bytes(b) => push_valid_utf8(&mut out, &b),
+                // apd's String(): `2.00`, `1E+2`.
+                Value::Num(n) => out.extend_from_slice(n.to_json().as_bytes()),
+                Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
+                Value::Null => out.extend_from_slice(b"null"),
                 b @ Value::Bottom(_) => return b,
                 other => {
                     let s = self.fmt_value(&other);
@@ -443,9 +476,38 @@ impl Engine {
             }
         }
         if bytes {
-            Value::Bytes(Arc::from(out.as_bytes()))
+            Value::Bytes(Arc::from(out))
         } else {
-            Value::Str(Arc::from(out.as_str()))
+            // Every piece is valid UTF-8 by now.
+            let s = String::from_utf8(out)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            Value::Str(Arc::from(s))
         }
+    }
+}
+
+/// Appends `b` with every run of invalid UTF-8 replaced by one U+FFFD (Go's
+/// `strings.ToValidUTF8`).
+fn push_valid_utf8(out: &mut Vec<u8>, b: &[u8]) {
+    let mut in_run = false;
+    for c in b.utf8_chunks() {
+        if !c.valid().is_empty() {
+            out.extend_from_slice(c.valid().as_bytes());
+            in_run = false;
+        }
+        if !c.invalid().is_empty() && !in_run {
+            out.extend_from_slice("\u{FFFD}".as_bytes());
+            in_run = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invalid_runs_become_one_replacement() {
+        let mut out = Vec::new();
+        super::push_valid_utf8(&mut out, b"a\x80\x95a\xed\x95b");
+        assert_eq!(String::from_utf8(out).unwrap(), "a\u{FFFD}a\u{FFFD}b");
     }
 }

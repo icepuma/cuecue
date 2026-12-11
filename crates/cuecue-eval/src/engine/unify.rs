@@ -378,6 +378,22 @@ impl Engine {
         false
     }
 
+    /// Whether an inline value (`({_i: w, o: _i.app}).o`) lies between ancestor `a` and `v`:
+    /// it is evaluated only as far as it is selected, so it does not repeat `a` structurally.
+    fn inline_between(&self, a: VertexId, v: VertexId) -> bool {
+        let mut cur = Some(v);
+        while let Some(c) = cur
+            && c != a
+        {
+            let x = self.store.v(c);
+            if x.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                return true;
+            }
+            cur = x.parent;
+        }
+        false
+    }
+
     /// Whether `a` is `v` or one of its ancestors.
     fn is_ancestor(&self, a: VertexId, v: VertexId) -> bool {
         let mut cur = Some(v);
@@ -458,7 +474,7 @@ impl Engine {
             }
             return;
         }
-        if self.is_ancestor(w, ctx.v) {
+        if self.is_ancestor(w, ctx.v) && !self.inline_between(w, ctx.v) {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
             self.add_err(ctx.v, b.arc());
             return;

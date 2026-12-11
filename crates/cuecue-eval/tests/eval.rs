@@ -198,6 +198,28 @@ fn selecting_into_unshared_value_drops_inherited_closedness() {
 }
 
 #[test]
+fn inline_value_below_its_own_reference() {
+    ok(
+        "w: {\n\tregions: ({_i: w, o: _i.app}).o\n\tapp: region: \"west\"\n}",
+        r#"{"w":{"regions":{"region":"west"},"app":{"region":"west"}}}"#,
+    );
+    fails("g: a: out: (g & {}).a.out", "structural cycle");
+}
+
+#[test]
+fn field_of_vertex_in_cycle_yields_to_concrete_value() {
+    ok(
+        "Y: host: \"m\"\nY: host: Z.host\nX: Y.host\nZ: {host: X}",
+        r#"{"Y":{"host":"m"},"X":"m","Z":{"host":"m"}}"#,
+    );
+}
+
+#[test]
+fn interpolation_formats_like_go() {
+    ok(r#"n: "\(1e2) \(2.00)""#, r#"{"n":"1E+2 2.00"}"#);
+}
+
+#[test]
 fn let_bound_to_self() {
     ok(
         "#t: {let S = self\nfoo: 1, k: foo: S.foo}\ny: #t",
