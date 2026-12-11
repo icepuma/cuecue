@@ -93,6 +93,8 @@ import_list
 import_match
 import_merge
 import_path
+import_proto
+import_proto2
 import_quoting
 injecterr
 inside_cuemod

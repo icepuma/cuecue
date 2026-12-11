@@ -20,8 +20,10 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         }
         None => None,
     };
-    if let Some(("binary", rest)) = a.args.split_first().map(|(m, r)| (m.as_str(), r)) {
-        return crate::encodings::import_binary(a, rest);
+    match a.args.split_first().map(|(m, r)| (m.as_str(), r)) {
+        Some(("binary", rest)) => return crate::encodings::import_binary(a, rest),
+        Some(("proto", rest)) => return crate::encodings::import_proto(a, rest),
+        _ => {}
     }
     let env = Env::new()?;
     // `cue import [mode] [inputs]`: a leading mode keeps only files of that encoding.
@@ -128,6 +130,8 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             }
             g.out.push('\n');
             cuetext::format(&g.out)
+        } else if let ([doc], input::DataFmt::Ini(_)) = (docs.as_slice(), d.fmt) {
+            cuetext::document_plain(*doc)
         } else if let [doc] = docs.as_slice() {
             cuetext::document(*doc, Some(&d.src))
         } else {

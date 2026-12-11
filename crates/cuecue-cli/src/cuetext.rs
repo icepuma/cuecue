@@ -17,6 +17,9 @@ pub(crate) struct Gen<'s> {
     /// `cue import -R`: string fields holding JSON or YAML become `json.Marshal(_cue_x)`
     /// with `let _cue_x = data`.
     pub hoist: Option<Hoist>,
+    /// Strings always as plain double-quoted literals (Go's `ast.NewString`, as the INI decoder
+    /// builds them), never multi-line or `#`-quoted.
+    pub plain: bool,
 }
 
 /// The state of `cue import -R` hoisting (Go's `hoister`).
@@ -228,6 +231,7 @@ impl Gen<'_> {
                 }
                 self.out.push_str(&float(s));
             }
+            Kind::String(s) if self.plain => self.out.push_str(&quote(s)),
             Kind::String(s) | Kind::DateTime(s, _) => self.out.push_str(&string(s, depth)),
             Kind::Bytes(b) => self.out.push_str(&bytes(b)),
             Kind::List(_) => {
@@ -433,10 +437,28 @@ pub(crate) fn format(src: &str) -> String {
 /// A data document as a CUE file body (fields for a map, else the bare value). With `src`,
 /// list layout follows the source lines (`cue import`).
 pub(crate) fn document(n: NodeRef<'_, '_>, src: Option<&str>) -> String {
-    let mut g = Gen {
-        src,
-        ..Gen::default()
-    };
+    document_with(
+        Gen {
+            src,
+            ..Gen::default()
+        },
+        n,
+    )
+}
+
+/// [`document`] for data `cue` builds as an AST without positions (INI): lists on one line,
+/// plain string literals.
+pub(crate) fn document_plain(n: NodeRef<'_, '_>) -> String {
+    document_with(
+        Gen {
+            plain: true,
+            ..Gen::default()
+        },
+        n,
+    )
+}
+
+fn document_with(mut g: Gen<'_>, n: NodeRef<'_, '_>) -> String {
     if matches!(n.kind(), Kind::Map(_)) {
         g.fields(n, 0);
     } else {
