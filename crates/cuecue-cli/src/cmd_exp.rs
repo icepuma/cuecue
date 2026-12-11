@@ -76,7 +76,7 @@ fn on(b: Option<bool>) -> bool {
 }
 
 /// Go's `languageVersionFlag`.
-fn language_version(v: Option<&str>) -> Result<Option<String>> {
+pub(crate) fn language_version(v: Option<&str>) -> Result<Option<String>> {
     match v.filter(|v| !v.is_empty()) {
         Some(v) => {
             version::check_language_version(v).map_err(Fail::new)?;

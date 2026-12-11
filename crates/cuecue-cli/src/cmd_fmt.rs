@@ -29,11 +29,36 @@ pub(crate) struct FmtArgs {
 
 pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
     let on = |b: Option<bool>| b.unwrap_or(false);
-    let opts = FormatOptions {
-        simplify: on(a.simplify),
-        ..FormatOptions::default()
-    };
+    let lang = crate::cmd_exp::language_version(a.language_version.as_deref())?;
     let files_mode = on(a.files);
+    if files_mode && lang.is_some() {
+        return Err(Fail::new("cannot combine --files with --language-version"));
+    }
+    let env = crate::input::Env::new()?;
+    let fs = cuecue::OsFs::new(&env.root);
+    // A package is parsed at its module's language version, else the flag's (Go's
+    // `cmp.Or(inst.LanguageVersion(), langVersion)`); `--files` at the flag's, which is none.
+    let mut versions: std::collections::BTreeMap<String, Option<String>> =
+        std::collections::BTreeMap::new();
+    let mut version_of = |p: Option<&Path>| {
+        if files_mode {
+            return None;
+        }
+        let dir = p.and_then(Path::parent).unwrap_or(Path::new("."));
+        let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+        let dir = abs
+            .strip_prefix(&env.root)
+            .map_or_else(|_| env.cwd.clone(), |d| d.to_string_lossy().into_owned());
+        versions
+            .entry(dir)
+            .or_insert_with_key(|dir| {
+                cuecue::Loader::new(&fs, dir)
+                    .module()
+                    .and_then(|m| m.language_version.clone())
+                    .or_else(|| lang.clone())
+            })
+            .clone()
+    };
     let mut paths = Vec::new();
     let mut stdin = false;
     let args = if a.args.is_empty() {
@@ -104,8 +129,13 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
                 (display(p), s)
             }
         };
+        let opts = FormatOptions {
+            simplify: on(a.simplify),
+            language_version: version_of(p.as_deref()),
+            ..FormatOptions::default()
+        };
         let Ok(formatted) = format_source(&src, &opts) else {
-            return Err(syntax_error(&name, &src));
+            return Err(syntax_error(&name, &src, opts.language_version.as_deref()));
         };
         let changed = formatted != src;
         if on(a.diff) {
@@ -144,8 +174,12 @@ fn display(p: &Path) -> String {
     s.strip_prefix("./").unwrap_or(&s).to_owned()
 }
 
-fn syntax_error(name: &str, src: &str) -> Fail {
-    let r = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
+fn syntax_error(name: &str, src: &str, version: Option<&str>) -> Fail {
+    let mut popts = cuecue_syntax::ParseOptions::default();
+    if let Some(v) = version {
+        popts = popts.with_version(v);
+    }
+    let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
     let map = cuecue_syntax::SourceMap::new(src);
     let shown = if name == "-" {
         "-".to_owned()
