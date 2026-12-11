@@ -614,6 +614,7 @@ cue/basicrewrite/009_reference yaml
 cue/basicrewrite/010_lists
 cue/basicrewrite/010_lists msg
 cue/basicrewrite/012_selecting
+cue/basicrewrite/012_selecting msg
 cue/basicrewrite/013_obj_unify
 cue/basicrewrite/013_obj_unify msg
 cue/basicrewrite/014_disjunctions
@@ -725,6 +726,7 @@ cue/compile/files yaml
 cue/compile/json
 cue/compile/json yaml
 cue/compile/labels
+cue/compile/labels msg
 cue/compile/let
 cue/compile/numlit
 cue/compile/postfixexpr
