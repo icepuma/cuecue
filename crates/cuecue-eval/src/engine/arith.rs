@@ -5,13 +5,20 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::Bottom;
-use crate::ir::{ArcType, BinOp, BoundOp, ExprId};
+use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
 use crate::label::Label;
 use crate::store::EnvId;
 use crate::value::Value;
 
 impl Engine {
-    pub(crate) fn binary(&mut self, op: BinOp, x: ExprId, y: ExprId, env: EnvId) -> Value {
+    pub(crate) fn binary(
+        &mut self,
+        op: BinOp,
+        x: ExprId,
+        y: ExprId,
+        env: EnvId,
+        pos: Pos,
+    ) -> Value {
         // `x == _|_` / `x != _|_`: whether `x` is an error (an existence test).
         if matches!(op, BinOp::Eq | BinOp::Ne) {
             let is_bot = |e: ExprId| matches!(self.prog.ir(e), crate::ir::Ir::Bottom(_));
@@ -47,10 +54,11 @@ impl Engine {
             }
         }
         let yv = self.eval_expr(y, env);
-        self.binop(op, &xv, &yv)
+        self.binop(op, &xv, &yv, ([x, y], env, pos))
     }
 
-    pub(crate) fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value) -> Value {
+    /// `at` is the operand expressions, their environment and the operator's position.
+    fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value, at: ([ExprId; 2], EnvId, Pos)) -> Value {
         let a = self.concrete(xv);
         let b = self.concrete(yv);
         if let Value::Bottom(_) = a {
@@ -61,17 +69,17 @@ impl Engine {
         }
         if matches!(op, BinOp::Eq | BinOp::Ne) {
             // Equality is defined on all concrete values.
-            for v in [&a, &b] {
+            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
                 if !self.is_concrete_deep(v) && !matches!(v, Value::Null) {
-                    return self.incomplete_operand(op, v);
+                    return self.incomplete_operand(op, v, e, at.1, at.2);
                 }
             }
             let eq = self.values_equal(&a, &b);
             return Value::Bool(eq == (op == BinOp::Eq));
         }
-        for v in [&a, &b] {
+        for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
             if !v.is_concrete_scalar() && !self.is_concrete_deep(v) {
-                return self.incomplete_operand(op, v);
+                return self.incomplete_operand(op, v, e, at.1, at.2);
             }
         }
         let r = match (op, &a, &b) {
@@ -160,12 +168,33 @@ impl Engine {
         }
     }
 
-    fn incomplete_operand(&mut self, op: BinOp, v: &Value) -> Value {
+    /// Go's `NewErrf("non-concrete value %v in operand to %s", w, op)`: the operator's
+    /// position first, then those of the operand's conjuncts.
+    fn incomplete_operand(
+        &mut self,
+        op: BinOp,
+        v: &Value,
+        e: ExprId,
+        env: EnvId,
+        pos: Pos,
+    ) -> Value {
         let s = self.fmt_value(v);
-        Value::bottom(Bottom::incomplete(format!(
+        let mut b = Bottom::incomplete(format!(
             "non-concrete value {s} in operand to {}",
             op.token()
-        )))
+        ))
+        .at(pos)
+        .primary();
+        // The operand's vertex: a scalar-valued reference evaluates to its value alone.
+        let w = match v {
+            Value::Vertex(w) => Some(*w),
+            _ => self.resolve(e, env).ok().flatten(),
+        };
+        if let Some(w) = w {
+            let w = self.store.deref(w);
+            b = b.at_all(&self.conjunct_positions(w));
+        }
+        Value::bottom(b)
     }
 
     /// Structural equality of concrete values.
