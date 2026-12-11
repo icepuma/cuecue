@@ -349,6 +349,19 @@ impl Context {
             .collect()
     }
 
+    /// The elements of list `v`, or why it is not a list (Go's `Value.List()`).
+    pub fn value_list(&mut self, v: Value) -> Result<Vec<Value>, TaskError> {
+        let v = self.check_kind(v, Kind::LIST)?;
+        Ok(self.list_elements(v))
+    }
+
+    /// The regular fields of struct `v`, or why it is not a struct (Go's
+    /// `Value.Fields()`).
+    pub fn value_fields(&mut self, v: Value) -> Result<Vec<(String, Value)>, TaskError> {
+        let v = self.check_kind(v, Kind::STRUCT)?;
+        Ok(self.struct_fields(v, false))
+    }
+
     /// The elements of list `v` (Go's `Value.List()`); empty if `v` is not a list.
     pub fn list_elements(&mut self, v: Value) -> Vec<Value> {
         if self.list_info(v).is_none() {

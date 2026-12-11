@@ -108,6 +108,10 @@ pub(crate) struct Compiler<'a> {
     /// Files without a package clause declare their fields across files too (the synthetic
     /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
     pub(crate) anon_file_scope: bool,
+    /// The labels of the vertex the package is compiled in the scope of (Go's
+    /// `compile.Config.Scope`): unresolved identifiers naming one refer to it, one
+    /// environment above the package.
+    pub(crate) outer: FxSet<Label>,
     frames: Vec<Frame>,
     /// Top-level identifier labels of all files.
     file_scope: FxSet<Box<str>>,
@@ -149,6 +153,7 @@ impl<'a> Compiler<'a> {
             errors: Vec::new(),
             legacy_embed: false,
             anon_file_scope: false,
+            outer: FxSet::default(),
             frames: Vec::new(),
             file_scope: FxSet::default(),
             path: Vec::new(),
@@ -501,6 +506,14 @@ impl<'a> Compiler<'a> {
                 up,
                 label: Label::ident(self.int, name, self.pkg),
             },
+            None if !self.outer.is_empty()
+                && self.outer.contains(&Label::ident(self.int, name, self.pkg)) =>
+            {
+                Ir::FieldRef {
+                    up: up + 1,
+                    label: Label::ident(self.int, name, self.pkg),
+                }
+            }
             None => match self.predeclared(name, pos) {
                 Some(e) => return e,
                 None => return self.err(pos, format!("reference \"{name}\" not found")),

@@ -223,8 +223,10 @@ dependencies = [
  "cuecue-tools",
  "flate2",
  "regex",
+ "rustls",
  "serde_json",
  "sha2",
+ "ureq",
  "zip",
 ]
 

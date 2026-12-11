@@ -272,6 +272,14 @@ fn main() -> ExitCode {
             return report(&Fail::new(format!("chdir {dir}: {}", os_err(&e))));
         }
     }
+    // Go's `mkRunE`: every command but help checks `CUE_EXPERIMENT` before it runs.
+    if !matches!(cli.cmd, None | Some(Cmd::Help { .. }))
+        && let Err(e) = cuecue_syntax::version::global_experiments(
+            &std::env::var("CUE_EXPERIMENT").unwrap_or_default(),
+        )
+    {
+        return report(&Fail::new(e));
+    }
     let res = match cli.cmd {
         None => help::print(&[]),
         Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
