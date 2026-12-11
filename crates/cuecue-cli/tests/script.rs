@@ -801,7 +801,8 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             }
         }
     }
-    let work = tmp.join(name);
+    // Go's testscript names the work directory `script-<name>`.
+    let work = tmp.join(format!("script-{name}"));
     remove_all(&work);
     for (path, body) in &sections {
         let p = work.join(path);
