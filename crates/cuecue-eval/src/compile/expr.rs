@@ -76,7 +76,13 @@ impl Compiler<'_> {
             ExprKind::Struct { decls, closed } => {
                 return self.struct_lit(decls, closed, node.span, false);
             }
-            ExprKind::List { elems, .. } => return self.list(elems, pos),
+            ExprKind::List { elems, closed } => {
+                let e = self.list(elems, pos);
+                if closed {
+                    self.prog.closed_lists.insert(e);
+                }
+                return e;
+            }
             // Go's `%s values not allowed in this position` with `ast.Name(n)`.
             ExprKind::Comprehension(_) => {
                 return self.err(pos, "comprehension values not allowed in this position");
@@ -294,6 +300,12 @@ impl Compiler<'_> {
 
     /// Predeclared identifiers: basic types, builtins and integer/float ranges.
     pub(crate) fn predeclared(&mut self, name: &str, pos: Pos) -> Option<ExprId> {
+        // Go: `__closeAll` and `__reclose` exist only with their prefix.
+        if matches!(name, "__closeAll" | "__reclose")
+            && let Some(f) = self.registry.lookup("", name)
+        {
+            return Some(self.add(Ir::Builtin(f), pos));
+        }
         let n = name.strip_prefix("__").unwrap_or(name);
         let kind = match n {
             "string" => Some(Kind::STRING),
@@ -308,7 +320,15 @@ impl Compiler<'_> {
             return Some(self.add(Ir::Basic(k), pos));
         }
         if n == "self" {
-            // The innermost enclosing struct (aliasv2, stable in v0.18).
+            // The innermost enclosing struct (aliasv2, stable in v0.18). Go's `verifyVersion`.
+            if !self.ast.alias_v2() {
+                return Some(self.err(
+                    pos,
+                    format!(
+                        "predeclared identifier {name:?} requires language version v0.18.0 or @experiment(aliasv2)"
+                    ),
+                ));
+            }
             return Some(self.add(Ir::SelfRef, pos));
         }
         if let Some(f) = self.registry.lookup("", n) {

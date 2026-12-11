@@ -32,6 +32,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_field_list(&mut self) -> Slice<Decl> {
+        traced!(self, "FieldList", self.parse_field_list_inner())
+    }
+
+    fn parse_field_list_inner(&mut self) -> Slice<Decl> {
         let base = self.scratch_decls.len();
         self.c_open_list();
         while self.tok.kind != T::RBrace && self.tok.kind != T::Eof {
@@ -87,6 +91,10 @@ impl Parser<'_> {
 
     /// `Err` carries the `let` keyword as an identifier when it is used as a label.
     pub(super) fn parse_let_decl(&mut self) -> Result<Decl, ExprId> {
+        traced!(self, "Field", self.parse_let_decl_inner())
+    }
+
+    fn parse_let_decl_inner(&mut self) -> Result<Decl, ExprId> {
         let c = self.c_open();
         let start = self.pos();
         self.expect(T::Let);
@@ -104,6 +112,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_comprehension(&mut self) -> Result<Decl, ExprId> {
+        traced!(self, "Comprehension", self.parse_comprehension_inner())
+    }
+
+    fn parse_comprehension_inner(&mut self) -> Result<Decl, ExprId> {
         let c = self.c_open();
         let tok = self.tok.kind;
         let start = self.pos();
@@ -152,8 +164,12 @@ impl Parser<'_> {
         (label, None)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn parse_field(&mut self) -> Decl {
+        traced!(self, "Field", self.parse_field_inner())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn parse_field_inner(&mut self) -> Decl {
         let start = self.pos();
         let tok0 = self.tok.kind;
 
@@ -573,7 +589,11 @@ impl Parser<'_> {
     pub(super) fn parse_fallback_clause(&mut self, clauses: Slice<Clause>) -> ExprId {
         let c = self.c_open();
         let start = self.pos();
-        let body = self.parse_fallback_clause_inner(clauses);
+        let body = traced!(
+            self,
+            "FallbackClause",
+            self.parse_fallback_clause_inner(clauses)
+        );
         let key = NodeKey::new(NodeKind::Clause, Span::new(start, self.span_of(body).end));
         self.c_close(c, Some(key));
         body

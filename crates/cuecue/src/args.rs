@@ -34,6 +34,8 @@ pub struct Selected {
     pub value: Value,
     /// The index of its instance in [`Built::instances`].
     pub instance: usize,
+    /// The instance value it was selected from, where an `-e` value's references resolve.
+    pub root: Value,
     /// The labels `-l` places the value under when no data files were placed (Go's
     /// `placeValue`); empty otherwise.
     pub placement: Vec<String>,
@@ -98,6 +100,7 @@ impl Context {
                         label,
                         value,
                         instance: n,
+                        root: v,
                         placement,
                     });
                 }

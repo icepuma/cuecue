@@ -20,7 +20,8 @@ pub enum Error {
     },
     /// A version is malformed or does not fit its module path.
     InvalidVersion { version: String, reason: String },
-    /// `cue.mod/module.cue` (or a fetched module file) is invalid.
+    /// `cue.mod/module.cue` (or a fetched module file) is invalid. `file` is empty for syntax
+    /// and schema errors, which Go reports without the file name.
     ModFile { file: String, reason: String },
     /// `$CUE_REGISTRY`, a registry config file, or credentials configuration is invalid.
     Config(String),
@@ -48,6 +49,9 @@ pub enum Error {
     },
     /// A module zip is malformed or violates the module zip rules.
     Zip { module: String, reason: String },
+    /// A module version's content is unusable, such as an invalid module file (Go's
+    /// `module.ModuleError`).
+    Module { module: String, reason: String },
     /// The operation needs the network, but the cache is offline.
     Offline { module: String },
     /// Dependency resolution failed (missing or ambiguous packages, conflicting requirements).
@@ -66,6 +70,7 @@ impl fmt::Display for Error {
             Error::InvalidVersion { version, reason } => {
                 write!(f, "version {version:?} invalid: {reason}")
             }
+            Error::ModFile { file, reason } if file.is_empty() => f.write_str(reason),
             Error::ModFile { file, reason } => write!(f, "invalid module file {file}: {reason}"),
             Error::Config(m) | Error::Resolve(m) => f.write_str(m),
             Error::NotFound { module, host: None } => write!(f, "module {module} not found"),
@@ -99,6 +104,7 @@ impl fmt::Display for Error {
                 )
             }
             Error::Zip { module, reason } => write!(f, "module {module}: invalid zip: {reason}"),
+            Error::Module { module, reason } => write!(f, "module {module}: {reason}"),
             Error::Offline { module } => {
                 write!(
                     f,

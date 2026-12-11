@@ -1,9 +1,10 @@
 //! Printing values as CUE syntax, like `cue eval` and `cue export --out cue`.
 //!
 //! The value is written as CUE text from the introspection API (fields, defaults, literals,
-//! bounds, validators) and laid out by `cuecue-format`.
-// ponytail: builds text and reformats it rather than a `cuecue_format::Tree`; same output, one
-// extra parse.
+//! bounds, validators) and laid out by `cuecue-format` as a tree without positions, the one
+//! Go's export builds ([`cuecue_format::format_generated`]): the text fixes the syntax, the
+//! formatter the layout.
+// ponytail: builds text and re-parses it rather than a `cuecue_format::Tree`; one extra parse.
 
 use std::fmt::Write as _;
 
@@ -137,7 +138,7 @@ impl Context {
         if opts.compact {
             return src;
         }
-        cuecue_format::format_source(&src, &fo).unwrap_or(src)
+        cuecue_format::format_generated(&src, &fo).unwrap_or(src)
     }
 }
 

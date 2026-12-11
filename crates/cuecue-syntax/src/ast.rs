@@ -438,6 +438,8 @@ pub struct Ast {
     pub(crate) import_decls: Vec<ImportDecl>,
     /// The language version and experiments the file was parsed with.
     pub(crate) experiments: Option<crate::version::FileExperiments>,
+    /// Whether the file has the `aliasv2` experiment (by language version or attribute).
+    pub(crate) alias_v2: bool,
 }
 
 impl Ast {
@@ -445,6 +447,12 @@ impl Ast {
     /// (Go's `File.Experiment`); empty if parsing stopped before the file's attributes were read.
     pub fn experiments(&self) -> crate::version::FileExperiments {
         self.experiments.clone().unwrap_or_default()
+    }
+
+    /// Whether the file has the `aliasv2` experiment (`self`, postfix aliases): language
+    /// version v0.18.0 or later, or `@experiment(aliasv2)`.
+    pub fn alias_v2(&self) -> bool {
+        self.alias_v2
     }
 
     /// The text of an interned identifier.

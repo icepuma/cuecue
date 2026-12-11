@@ -392,6 +392,91 @@ pub enum Node {
     },
 }
 
+impl Pos {
+    /// The position a tree built without positions has: none, but a section break
+    /// (`token.NewSection`, which Go's export sets) is kept.
+    fn unpositioned(self) -> Pos {
+        if self.rel() == RelPos::NewSection {
+            Pos::rel_only(RelPos::NewSection)
+        } else {
+            Pos::NONE
+        }
+    }
+}
+
+impl Node {
+    /// Drops the node's positions as for a tree built without them ([`Pos::unpositioned`]).
+    /// Comments and comprehension clauses keep theirs.
+    pub(crate) fn unposition(&mut self) {
+        let ps: Vec<&mut Pos> = match self {
+            Node::BadExpr { from: p } | Node::BadDecl { from: p } => vec![p],
+            Node::Bottom { pos }
+            | Node::Ident { pos, .. }
+            | Node::BasicLit { pos, .. }
+            | Node::Ellipsis { pos, .. }
+            | Node::Unary { pos, .. }
+            | Node::Binary { pos, .. }
+            | Node::Postfix { pos, .. }
+            | Node::Attribute { pos, .. }
+            | Node::Package { pos, .. } => vec![pos],
+            Node::Func {
+                func,
+                lparen,
+                ellipsis,
+                rparen,
+                ..
+            } => vec![func, lparen, ellipsis, rparen],
+            Node::FuncParam(f) | Node::Field(f) => vec![&mut f.token_pos, &mut f.equal],
+            Node::Struct {
+                hash,
+                lbrace,
+                rbrace,
+                ..
+            } => vec![hash, lbrace, rbrace],
+            Node::List {
+                hash,
+                lbrack,
+                rbrack,
+                ..
+            } => vec![hash, lbrack, rbrack],
+            Node::Paren { lparen, rparen, .. } => vec![lparen, rparen],
+            Node::Index { lbrack, rbrack, .. } | Node::Slice { lbrack, rbrack, .. } => {
+                vec![lbrack, rbrack]
+            }
+            Node::Call {
+                lparen,
+                ellipsis,
+                rparen,
+                ..
+            } => vec![lparen, ellipsis, rparen],
+            Node::PostfixAlias { tilde, .. } => vec![tilde],
+            Node::ImportDecl {
+                import,
+                lparen,
+                rparen,
+                ..
+            } => vec![import, lparen, rparen],
+            // Comprehension clauses keep their source positions (Go's export `copyMeta`).
+            Node::For { .. }
+            | Node::If { .. }
+            | Node::Let { .. }
+            | Node::Try { .. }
+            | Node::Fallback { .. }
+            | Node::Interpolation { .. }
+            | Node::Selector { .. }
+            | Node::Alias { .. }
+            | Node::Comprehension { .. }
+            | Node::CommentGroup { .. }
+            | Node::ImportSpec { .. }
+            | Node::Embed { .. }
+            | Node::File { .. } => Vec::new(),
+        };
+        for p in ps {
+            *p = p.unpositioned();
+        }
+    }
+}
+
 /// An arena of [`Node`]s plus their comments; see the module docs.
 #[derive(Clone, Debug)]
 pub struct Tree<'a> {

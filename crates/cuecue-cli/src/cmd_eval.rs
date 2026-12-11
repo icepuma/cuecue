@@ -55,6 +55,10 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
 
 pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     reject_unsupported(a)?;
+    // Go's encoder interprets the value as a schema for these outputs, as `def` does.
+    if let Some(target) = schema_target(a) {
+        return def_generate(a, &target);
+    }
     let mut sink = Sink::new(
         a.out.as_deref(),
         a.outfile.as_deref(),
@@ -312,7 +316,7 @@ fn def_schemas(
     schemas: &[crate::cmd_import::SchemaInput],
 ) -> Result<()> {
     let env = Env::new()?;
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let (mut docs, mut package, mut vs) = (Vec::new(), None, Vec::new());
     let mut openapi = false;
@@ -404,11 +408,15 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     )?;
     let env = Env::new()?;
     let loaded = input::load(&env, &a.args, &opts(a))?;
-    let Some(&(_, root)) = loaded.values.first() else {
+    let (Some(&(_, v)), Some(&root)) = (loaded.values.first(), loaded.roots.first()) else {
         return Ok(());
     };
-    let ctx = std::cell::RefCell::new(loaded.ctx);
-    let cv = CueValue::new(&ctx, root, root);
+    let mut lctx = loaded.ctx;
+    // Go's generators iterate the fields of the value, which fails on its errors.
+    lctx.validate(v, false)?;
+    let ctx = std::cell::RefCell::new(lctx);
+    // References of a `-e` value resolve in its instance.
+    let cv = CueValue::new(&ctx, root, v);
     let text = if t.openapi {
         openapi::generate(&cv, &openapi::GenConfig::default())
     } else {
@@ -416,7 +424,7 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     }
     .map_err(Fail::new)?;
     // The generated document is CUE (JSON for `OpenAPI`): evaluate it and encode it.
-    let mut out = cuecue::Context::new();
+    let mut out = cuecue::Context::with_registry(cuecue_schema::registry());
     let doc = out.compile_source("-", &text)?;
     if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();
@@ -435,11 +443,11 @@ const SCHEMA: &str = "\0schema";
 /// [`input::load`].
 fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> {
     let (schemas, rest) = crate::cmd_import::split_schemas(a)?;
-    if schemas.is_empty() || !rest.is_empty() {
+    if schemas.is_empty() || rest {
         // With other inputs, the library reads the schema files into their instance.
         return input::load(env, &a.args, lopts);
     }
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let mut vs = Vec::new();
     for s in &schemas {
@@ -450,11 +458,13 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
         ctx,
         values: Vec::new(),
         heads: Vec::new(),
+        roots: Vec::new(),
         places: Vec::new(),
         ids: Vec::new(),
     };
     l.values = l.ctx.expressions(v, &a.expression)?;
     l.heads = vec![SCHEMA.to_owned(); l.values.len()];
+    l.roots = vec![v; l.values.len()];
     l.places = vec![Vec::new(); l.values.len()];
     l.ids = vec![String::new(); l.values.len()];
     Ok(l)

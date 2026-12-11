@@ -40,6 +40,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_func(&mut self) -> ExprId {
+        traced!(self, "Func", self.parse_func_inner())
+    }
+
+    fn parse_func_inner(&mut self) -> ExprId {
         let start = self.pos();
         self.expect(T::Func);
         if matches!(
@@ -100,6 +104,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_func_params(&mut self) -> (Slice<Param>, Option<u32>) {
+        traced!(self, "FuncParams", self.parse_func_params_inner())
+    }
+
+    fn parse_func_params_inner(&mut self) -> (Slice<Param>, Option<u32>) {
         let base = self.scratch_params.len();
         let mut ellipsis = None;
         let mut seen_named = false;
@@ -158,7 +166,7 @@ impl Parser<'_> {
     pub(super) fn parse_func_param(&mut self) -> Param {
         let c = self.c_open();
         let start = self.pos();
-        let p = self.parse_func_param_inner();
+        let p = traced!(self, "FuncParam", self.parse_func_param_inner());
         let key = NodeKey::new(NodeKind::Param, Span::new(start, self.prev_end.max(start)));
         self.c_close(c, Some(key));
         p

@@ -160,6 +160,11 @@ impl TokenKind {
         )
     }
 
+    /// Whether this is an operator or delimiter (Go's `IsOperator`).
+    pub fn is_operator(self) -> bool {
+        (Self::Add as u8..=Self::Tilde as u8).contains(&(self as u8))
+    }
+
     /// Binary operator precedence; 0 for non-operators.
     pub fn precedence(self) -> u8 {
         use TokenKind as T;
