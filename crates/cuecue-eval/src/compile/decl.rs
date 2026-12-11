@@ -512,6 +512,8 @@ impl Compiler<'_> {
                     let n = self.ast.name(value.name).to_owned();
                     let vl = self.ident_label(&n);
                     self.bind(&n, Binding::Var(vl));
+                    // Go's forScope: errors below carry `for[]` in their path.
+                    self.path.push("for[]".into());
                     clauses.push(Clause::For {
                         key,
                         value: vl,
@@ -528,6 +530,7 @@ impl Compiler<'_> {
                     let n = self.ast.name(ident.name).to_owned();
                     let l = self.ident_label(&n);
                     self.bind(&n, Binding::Var(l));
+                    self.path.push("let[]".into());
                     clauses.push(Clause::Let { label: l, expr: e });
                 }
                 AstClause::Try { span, .. } => {
@@ -541,6 +544,7 @@ impl Compiler<'_> {
         let body = self.expr(c.value);
         for _ in 0..pushed {
             self.pop_frame();
+            self.path.pop();
         }
         // The fallback body cannot see clause variables. The IR has no fallback yet, so it is
         // compiled only for its errors.
