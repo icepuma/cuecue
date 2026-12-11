@@ -45,7 +45,20 @@ fn go_testdata_openapi_generate() {
         }
         total += 1;
         let ctx = RefCell::new(Context::new());
-        let fs = common::fs(&sections);
+        let mut fs = common::fs(&sections);
+        // Go's harness loads every archive inside testdata, beside its shared cue.mod.
+        for f in [
+            "cue.mod/module.cue",
+            "cue.mod/pkg/mod.test/blocks/blocks.cue",
+        ] {
+            if !sections.iter().any(|(n, _)| n.starts_with("cue.mod/")) {
+                let p = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/openapi/generate/");
+                fs.insert(
+                    f.to_owned(),
+                    std::fs::read_to_string(format!("{p}{f}")).unwrap(),
+                );
+            }
+        }
         let root = common::load(&mut ctx.borrow_mut(), &fs, &sections);
         let resolve = common::resolver(&ctx, &fs);
         let got = root.and_then(|root| {
@@ -92,4 +105,4 @@ fn go_testdata_openapi_generate() {
 }
 
 /// Ratchet: raise as the facade and generator close gaps.
-const KNOWN_PASSING: usize = 24;
+const KNOWN_PASSING: usize = 25;

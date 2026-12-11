@@ -375,6 +375,13 @@ impl SchemaValue for CueValue<'_> {
         self.pkg.as_deref().unwrap_or("").to_owned()
     }
 
+    fn subsumes_raw(&self, other: &Self) -> bool {
+        match (self.value(), other.value()) {
+            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes(a, b),
+            _ => false,
+        }
+    }
+
     fn subsumes(&self, other: &Self) -> bool {
         match (self.value(), other.value()) {
             (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes_schema(a, b),

@@ -926,7 +926,14 @@ fn deref<V: SchemaValue>(v: &V) -> V {
 
 /// Go's `appendSplit`: the operands of nested `op`.
 fn split<V: SchemaValue>(op: Op, v: &V) -> Vec<V> {
-    let (o, args) = v.expr();
+    let (o, all) = v.expr();
+    // Operands that subsume each other are the same.
+    let mut args: Vec<V> = Vec::with_capacity(all.len());
+    for a in all {
+        if !args.iter().any(|b| a.subsumes_raw(b) && b.subsumes_raw(&a)) {
+            args.push(a);
+        }
+    }
     if o == Op::None && args.len() == 1 {
         return args;
     }

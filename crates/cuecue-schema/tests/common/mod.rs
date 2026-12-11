@@ -102,11 +102,21 @@ pub(crate) fn resolver<'a>(
         if let Some(v) = cache.borrow().get(pkg) {
             return *v;
         }
-        let v = if pkg.starts_with(':') || pkg.contains('.') {
-            // The main package, or a path outside the module.
+        let v = if pkg.starts_with(':') || pkg.starts_with("main:") {
+            // The main package.
             None
         } else {
-            let arg = format!("./{pkg}");
+            // A module-relative key (`pkg/sub:sub`) or an import path outside the module.
+            let vendored = ["cue.mod/gen/", "cue.mod/pkg/", "cue.mod/usr/"]
+                .iter()
+                .find_map(|d| pkg.strip_prefix(d));
+            let arg = if let Some(p) = vendored {
+                p.to_owned()
+            } else if pkg.contains('.') {
+                pkg.to_owned()
+            } else {
+                format!("./{pkg}")
+            };
             ctx.borrow_mut()
                 .load(fs, "", &[arg])
                 .ok()
