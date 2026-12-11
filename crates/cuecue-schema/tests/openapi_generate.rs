@@ -40,7 +40,8 @@ fn go_testdata_openapi_generate() {
         let want = common::section(&sections, "out/TestGenerateOpenAPI-v3/out.json")
             .or_else(|| common::section(&sections, "out/TestGenerateOpenAPI/out.json"));
         let expect_err = common::tag(&comment, "ExpectError");
-        if want.is_none() && expect_err.is_none() {
+        // Go's default evaluator (evalv3) skips these.
+        if (want.is_none() && expect_err.is_none()) || common::tag(&comment, "skip-v3").is_some() {
             continue;
         }
         total += 1;
@@ -105,4 +106,4 @@ fn go_testdata_openapi_generate() {
 }
 
 /// Ratchet: raise as the facade and generator close gaps.
-const KNOWN_PASSING: usize = 26;
+const KNOWN_PASSING: usize = 28;
