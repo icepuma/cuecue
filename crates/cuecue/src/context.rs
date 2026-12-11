@@ -346,8 +346,22 @@ impl Context {
             map: f.map.clone(),
             remap: t.map.clone(),
         });
+        self.compile_file(fi, &t.text)
+    }
+
+    /// Compiles in-memory CUE source as its own anonymous package, such as CUE converted
+    /// from a JSON Schema. Positions in it show as `display` (a path relative to the
+    /// directory of [`Context::set_dir`], like `./schema.json`). Standard library imports
+    /// resolve; other imports do not.
+    pub fn compile_source(&mut self, display: &str, src: &str) -> Result<Value, Error> {
+        let fi = self.add_file(display.to_owned(), src, vec![(0, 0)]);
+        self.compile_file(fi, src)
+    }
+
+    /// Parses and compiles `text`, registered as file `fi`, as an anonymous package.
+    fn compile_file(&mut self, fi: usize, text: &str) -> Result<Value, Error> {
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
-        let parsed = cuecue_syntax::parse_file(&t.text, cuecue_syntax::FileId(file));
+        let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(file));
         if let Some(d) = parsed.diagnostics.first() {
             return Err(Error {
                 diagnostics: vec![Diagnostic {
@@ -367,9 +381,21 @@ impl Context {
         let srcs = [SourceFile {
             file,
             ast: &parsed.ast,
-            src: &t.text,
+            src: text,
         }];
-        let errs = self.rt.compile_package(id, &key, &srcs, &|_| None);
+        // Standard library imports (generated files import e.g. `strings`).
+        let ast = &parsed.ast;
+        let mut map: HashMap<String, PkgId> = HashMap::new();
+        for spec in &ast[ast.file.imports] {
+            let path = spec.path.text(text);
+            let path = path.trim_matches('"');
+            if let Some(p) = self.rt.builtin_package(path) {
+                map.insert(path.to_owned(), p);
+            }
+        }
+        let errs = self
+            .rt
+            .compile_package(id, &key, &srcs, &|p| map.get(p).copied());
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }

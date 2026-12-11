@@ -166,6 +166,7 @@ cmd/export_err.1
 cmd/export_escape.1
 cmd/export_escape.1 yaml
 cmd/export_incomplete.1
+cmd/export_incomplete.1 msg
 cmd/export_issue2391.1
 cmd/export_issue2391.2
 cmd/export_issue2391.3
@@ -509,7 +510,9 @@ cue/basicrewrite/009_reference yaml
 cue/basicrewrite/010_lists
 cue/basicrewrite/012_selecting
 cue/basicrewrite/013_obj_unify
+cue/basicrewrite/013_obj_unify msg
 cue/basicrewrite/014_disjunctions
+cue/basicrewrite/014_disjunctions msg
 cue/basicrewrite/015_types
 cue/basicrewrite/016_comparison
 cue/basicrewrite/017_null
@@ -592,6 +595,8 @@ cue/builtins/validators
 cue/builtins/versionchk
 cue/choosedefault/000_pick_first
 cue/choosedefault/000_pick_first yaml
+cue/choosedefault/001_simple_disambiguation_conflict
+cue/choosedefault/001_simple_disambiguation_conflict msg
 cue/choosedefault/002_associativity_of_defaults
 cue/compile/alias
 cue/compile/alias yaml
@@ -685,6 +690,7 @@ cue/cycle/023_reentrance
 cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
 cue/cycle/049_self-reference_cycles_conflicts_with_strings
 cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
+cue/cycle/050_resolved_self-reference_cycles_with_disjunctions
 cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
@@ -697,6 +703,8 @@ cue/cycle/cycle_with_bounds
 cue/cycle/cycle_with_bounds yaml
 cue/cycle/disjunction
 cue/cycle/evaluate
+cue/cycle/expression
+cue/cycle/expression yaml
 cue/cycle/freeze
 cue/cycle/inline
 cue/cycle/inline_non_recursive
@@ -718,6 +726,10 @@ cue/cycle/issue3527
 cue/cycle/issue3527 yaml
 cue/cycle/issue3570
 cue/cycle/issue3571
+cue/cycle/issue3827
+cue/cycle/issue3827 yaml
+cue/cycle/issue4149
+cue/cycle/issue4149 yaml
 cue/cycle/issue4161
 cue/cycle/issue4161 yaml
 cue/cycle/issue4203
@@ -741,6 +753,8 @@ cue/cycle/issue4367b
 cue/cycle/issue4367c
 cue/cycle/issue4373
 cue/cycle/issue4373 yaml
+cue/cycle/issue4374
+cue/cycle/issue4374 yaml
 cue/cycle/issue4377
 cue/cycle/issue4377 yaml
 cue/cycle/issue4430
@@ -748,6 +762,7 @@ cue/cycle/issue4475
 cue/cycle/issue4475 yaml
 cue/cycle/issue4495
 cue/cycle/issue494
+cue/cycle/issue494 msg
 cue/cycle/issue990
 cue/cycle/issue990 yaml
 cue/cycle/patterns
@@ -850,6 +865,8 @@ cue/disjunctions/elimination
 cue/disjunctions/embed
 cue/disjunctions/errors
 cue/disjunctions/incomplete
+cue/disjunctions/issue1445
+cue/disjunctions/issue1445 yaml
 cue/disjunctions/issue2912
 cue/disjunctions/issue3850
 cue/disjunctions/issue3850 yaml
@@ -916,6 +933,8 @@ cue/eval/issue3301 yaml
 cue/eval/issue3330
 cue/eval/issue349
 cue/eval/issue349 yaml
+cue/eval/issue353
+cue/eval/issue353 msg
 cue/eval/issue3672
 cue/eval/issue3672 yaml
 cue/eval/issue3688
@@ -935,6 +954,10 @@ cue/eval/issue4392
 cue/eval/issue4392 yaml
 cue/eval/issue4512
 cue/eval/issue4512 yaml
+cue/eval/issue4526
+cue/eval/issue4526 yaml
+cue/eval/issue494
+cue/eval/issue494 yaml
 cue/eval/issue500
 cue/eval/issue500 yaml
 cue/eval/issue545
@@ -983,6 +1006,8 @@ cue/export/013
 cue/export/013 msg
 cue/export/014
 cue/export/014 msg
+cue/export/015
+cue/export/015 msg
 cue/export/016
 cue/export/017
 cue/export/017 yaml
@@ -1015,6 +1040,7 @@ cue/export/issue2119
 cue/export/issue2119 yaml
 cue/export/issue2244
 cue/export/issue2244 yaml
+cue/export/issue854
 cue/fulleval/000_detect_conflicting_value
 cue/fulleval/000_detect_conflicting_value msg
 cue/fulleval/001_conflicts_in_optional_fields_are_okay_
@@ -1039,6 +1065,8 @@ cue/fulleval/011_field_comprehensions_with_templates
 cue/fulleval/011_field_comprehensions_with_templates yaml
 cue/fulleval/012_disjunctions_of_lists
 cue/fulleval/013_normalization
+cue/fulleval/014_default_disambiguation_and_elimination
+cue/fulleval/014_default_disambiguation_and_elimination msg
 cue/fulleval/016_struct_comprehension_with_template
 cue/fulleval/016_struct_comprehension_with_template yaml
 cue/fulleval/017_resolutions_in_struct_comprehension_keys
@@ -1143,6 +1171,7 @@ cue/references/index
 cue/references/issue4312
 cue/references/issue4312 yaml
 cue/references/labels
+cue/references/labels msg
 cue/references/labelstop
 cue/references/labelstop yaml
 cue/references/let

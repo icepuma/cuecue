@@ -135,6 +135,51 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     output::stdout(&stdout)
 }
 
+/// A JSON Schema or `OpenAPI` input of `def`/`eval`, converted to CUE.
+pub(crate) struct SchemaInput {
+    pub display: String,
+    /// The converted file.
+    pub text: String,
+    /// `OpenAPI` (whose title is the package doc comment) rather than JSON Schema (whose
+    /// title is a file comment).
+    pub openapi: bool,
+}
+
+/// The schema inputs among `def`/`eval` arguments: `jsonschema:`/`openapi:` files, or a
+/// lone data file that `cue` detects as a schema. `None` if the arguments are anything else.
+pub(crate) fn schema_inputs(a: &EvalArgs) -> Result<Option<Vec<SchemaInput>>> {
+    let qualified = a
+        .args
+        .iter()
+        .any(|x| x.starts_with("jsonschema") || x.starts_with("openapi"));
+    let lone_data = matches!(a.args.as_slice(), [f] if [".json", ".yaml", ".yml"].iter().any(|e| f.ends_with(e)));
+    if !qualified && !lone_data {
+        return Ok(None);
+    }
+    let env = Env::new()?;
+    let inp = input::classify(&env, &a.args)?;
+    if !inp.cue.is_empty() || inp.stdin_cue.is_some() {
+        return Ok(None);
+    }
+    let mut opts = cuecue::DataOptions::default();
+    opts.path.clone_from(&a.path);
+    opts.with_context = EvalArgs::on(a.with_context);
+    let lang = language_version(&env, a.language_version.as_deref());
+    let mut out = Vec::new();
+    for d in &inp.data {
+        let data = d.decode()?;
+        let Some(interp) = d.interp.or_else(|| detect(&data)) else {
+            return Ok(None);
+        };
+        out.push(SchemaInput {
+            display: d.display.clone(),
+            text: schema(&env, a, &opts, d, &data, interp, &lang)?,
+            openapi: interp == Interp::OpenApi,
+        });
+    }
+    Ok(Some(out))
+}
+
 /// Writes an imported file: to stdout (collected in `stdout`) or next to the input.
 fn out(a: &EvalArgs, d: &DataFile, text: &str, stdout: &mut String) -> Result<()> {
     match a.outfile.as_deref() {
@@ -209,12 +254,24 @@ fn schema(
             let mut cfg = jsonschema::Config::default();
             cfg.pkg_name = pkg;
             lang.clone_into(&mut cfg.target_language_version);
+            for (k, on) in &d.interp_opts {
+                match k.as_str() {
+                    "strict" => cfg.strict = *on,
+                    "strictFeatures" => cfg.strict_features = *on,
+                    "strictKeywords" => cfg.strict_keywords = *on,
+                    "openOnlyWhenExplicit" => cfg.open_only_when_explicit = *on,
+                    _ => {}
+                }
+            }
             jsonschema::extract(data, &d.display, &d.src, format, &cfg)
         }
         Interp::OpenApi => {
+            let opt = |k: &str| d.interp_opts.iter().find(|(n, _)| n == k).map(|o| o.1);
+            let strict = opt("strict").unwrap_or(false);
             let cfg = openapi::Config {
                 pkg_name: pkg,
-                ..openapi::Config::default()
+                strict_features: opt("strictFeatures").unwrap_or(strict),
+                strict_keywords: opt("strictKeywords").unwrap_or(strict),
             };
             openapi::extract(data, &d.display, &d.src, format, &cfg)
         }
@@ -240,6 +297,21 @@ fn schema(
         };
         let mut ls = Vec::new();
         for label in &a.path {
+            // A full path (`#A: "b":`): identifiers are literal labels.
+            if let Some(path) = label.strip_suffix(':') {
+                // ponytail: splits on every ':', so quoted labels must not contain one.
+                for seg in path.split(':').map(str::trim) {
+                    if seg.starts_with('"') {
+                        let value = ctx.compile_expr(root, seg)?;
+                        if let Ok(cuecue::Exported::String(name)) = ctx.export(value) {
+                            ls.push(name);
+                        }
+                    } else {
+                        ls.push(seg.to_owned());
+                    }
+                }
+                continue;
+            }
             let fail = |m: &str| Fail::new(format!("error evaluating label {label}: {m}"));
             let value = ctx
                 .compile_expr(root, label)
@@ -284,19 +356,30 @@ fn place(text: &str, labels: &[String], pkg: Option<&str>) -> String {
             body.push('\n');
         }
     }
-    let mut out = String::new();
+    // The title comment leads: as the package's doc comment, else a file comment.
+    let mut out = head;
     if let Some(p) = pkg {
-        out.push_str("package ");
-        out.push_str(p);
-        out.push_str("\n\n");
+        let _ = write!(out, "package {p}\n\n");
+    } else if !out.is_empty() && !imports.is_empty() {
+        out.push('\n');
     }
     if !imports.is_empty() {
         out.push_str(&imports);
         out.push('\n');
     }
-    out.push_str(&head);
     for l in labels {
-        out.push_str(&cuetext::label(l));
+        // Identifiers from full paths (`#Person:`) stay as written.
+        let ident = l.trim_start_matches(['#', '_']);
+        if !ident.is_empty()
+            && ident.len() < l.len()
+            && ident
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        {
+            out.push_str(l);
+        } else {
+            out.push_str(&cuetext::label(l));
+        }
         out.push_str(": ");
     }
     out.push_str("{\n");

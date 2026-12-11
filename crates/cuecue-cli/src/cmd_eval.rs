@@ -1,5 +1,7 @@
 //! `export`, `vet`, `eval` and `def`.
 
+use std::fmt::Write as _;
+
 use crate::input::{self, Env, LoadOpts};
 use crate::output::{Format, Sink};
 use crate::{EvalArgs, Fail, Result};
@@ -174,6 +176,9 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.docs = true;
     popts.schema = true;
     popts.indent = "\t".into();
+    if let Some(schemas) = crate::cmd_import::schema_inputs(a)? {
+        return def_schemas(a, &sink, &popts, &schemas);
+    }
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let mut texts = Vec::new();
@@ -187,4 +192,64 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         texts.push(head + &l.ctx.print(v, &popts));
     }
     sink.write(&sink.cue(&texts))
+}
+
+/// `def` of JSON Schema and `OpenAPI` inputs: the converted files unified, under their
+/// comments and package clause.
+fn def_schemas(
+    a: &EvalArgs,
+    sink: &Sink,
+    popts: &cuecue::PrintOptions,
+    schemas: &[crate::cmd_import::SchemaInput],
+) -> Result<()> {
+    let env = Env::new()?;
+    let mut ctx = cuecue::Context::new();
+    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    let (mut docs, mut package, mut vs) = (Vec::new(), None, Vec::new());
+    let mut openapi = false;
+    for s in schemas {
+        // The leading comments and package clause are printed here; the rest compiles.
+        let mut doc = String::new();
+        let mut body = String::new();
+        let mut leading = true;
+        for line in s.text.lines() {
+            if leading && line.starts_with("//") {
+                doc.push_str(line);
+                doc.push('\n');
+            } else if leading && let Some(p) = line.strip_prefix("package ") {
+                package = Some(p.to_owned());
+            } else {
+                if !line.is_empty() {
+                    leading = false;
+                }
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        if !doc.is_empty() {
+            docs.push(doc);
+        }
+        openapi |= s.openapi;
+        vs.push(ctx.compile_source(&s.display, &body)?);
+    }
+    let v = ctx.unify(&vs);
+    ctx.validate(v, false)?;
+    let package = a.package.clone().or(package);
+    // A JSON Schema title is a file comment; an `OpenAPI` one is the package's doc comment,
+    // gone without a package.
+    let mut head = if openapi && package.is_none() {
+        String::new()
+    } else {
+        docs.join("//\n")
+    };
+    let body = ctx.print(v, popts);
+    // Before a package clause or imports the comment stands alone; else it documents the
+    // first field.
+    if !head.is_empty() && !openapi && (package.is_some() || body.starts_with("import")) {
+        head.push('\n');
+    }
+    if let Some(p) = package {
+        let _ = write!(head, "package {p}\n\n");
+    }
+    sink.write(&sink.cue(&[head + &body]))
 }

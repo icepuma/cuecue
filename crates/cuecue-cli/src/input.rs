@@ -31,6 +31,8 @@ pub(crate) struct DataFile {
     pub src: String,
     /// `jsonschema:` or `openapi:`: the data is a schema to convert.
     pub interp: Option<Interp>,
+    /// Options of the interpretation (`jsonschema+strict:`): name and value.
+    pub interp_opts: Vec<(String, bool)>,
 }
 
 /// How a data file is interpreted (`cue`'s `jsonschema:` and `openapi:` qualifiers).
@@ -105,7 +107,8 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             Some((q, n))
                 if !q.is_empty()
                     && !q.contains(['/', '.'])
-                    && q.chars().all(|c| c.is_ascii_alphanumeric() || c == '+') =>
+                    && q.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '=')) =>
             {
                 (Some(q.to_owned()), n)
             }
@@ -121,11 +124,21 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             .rsplit_once('.')
             .map(|(_, e)| e)
             .filter(|_| !name.ends_with('/'));
-        // `interp+enc`: `openapi+yaml:` reads YAML whatever the extension.
-        let (q, enc) = match q.as_deref().and_then(|q| q.split_once('+')) {
-            Some((i, e)) => (Some(i.to_owned()), Some(e)),
-            None => (q.clone(), None),
-        };
+        // `interp+tag+…`: an encoding (`openapi+yaml:` reads YAML whatever the extension)
+        // or options such as `strict` and `strictKeywords=0`.
+        let mut parts = q.as_deref().map(|q| q.split('+')).into_iter().flatten();
+        let q = parts.next().map(str::to_owned);
+        let mut enc = None;
+        let mut interp_opts = Vec::new();
+        for t in parts {
+            match t {
+                "yaml" | "json" => enc = Some(t),
+                _ => {
+                    let (k, v) = t.split_once('=').unwrap_or((t, "true"));
+                    interp_opts.push((k.to_owned(), !matches!(v, "0" | "false")));
+                }
+            }
+        }
         let interp = match q.as_deref() {
             Some("jsonschema") => Some(Interp::JsonSchema),
             Some("openapi") => Some(Interp::OpenApi),
@@ -176,6 +189,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             fmt,
             src,
             interp,
+            interp_opts,
         });
     }
     Ok(inp)
