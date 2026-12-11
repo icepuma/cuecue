@@ -20,6 +20,7 @@ pub(super) fn package() -> Package {
         .raw_func("close", &[Kind::TOP], Kind::TOP, close)
         .raw_func("__closeAll", &[Kind::TOP], Kind::TOP, close_all)
         .raw_func("__reclose", &[Kind::TOP], Kind::TOP, reclose)
+        .raw_func("testExperiment", &[Kind::TOP], Kind::TOP, test_experiment)
         .func_with(
             "and",
             &[Kind::LIST],
@@ -206,6 +207,20 @@ fn close_all(c: &mut Call<'_>) -> Result<Val, CallError> {
         }
         (None, v @ Value::Vertex(_)) => Ok(Val(c.eng.close_value(&v, true))),
         _ => Err(CallError::new("struct argument must be concrete")),
+    }
+}
+
+/// `__test_experiment(x)` (Go's `testExperiment`): `x` in a file with
+/// `@experiment(testing)`, an error elsewhere.
+fn test_experiment(c: &mut Call<'_>) -> Result<Val, CallError> {
+    let testing = (c.exprs.first()).is_some_and(|&e| {
+        let file = c.eng.prog.pos(e).file;
+        c.eng.prog.testing.contains(&file)
+    });
+    if testing {
+        Ok(c.arg(0))
+    } else {
+        Err(CallError::new("testing experiment disabled"))
     }
 }
 
