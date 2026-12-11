@@ -55,6 +55,10 @@ pub struct DataOptions {
     /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
     /// defaults it to the instance's CUE value.
     pub instance: Option<Value>,
+    /// The data files follow the CUE files, whatever their names: `cue cmd` adds them to
+    /// the package after its files (Go's `mergeToolData`), where other commands unify the
+    /// files sorted by name.
+    pub after_files: bool,
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -239,6 +243,7 @@ impl Context {
             self.data(inst, opts)?
         };
         let at = match inst.files.first() {
+            _ if opts.after_files => 0,
             Some(f) if vs.len() == inst.data.len() => {
                 let k = key(&f.path);
                 inst.data.iter().filter(|d| key(&d.path) < k).count()
