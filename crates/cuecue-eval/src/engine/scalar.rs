@@ -229,7 +229,8 @@ impl Engine {
         }
     }
 
-    /// Detects empty numeric ranges and collapses `>=x & <=x` to `x`.
+    /// Detects empty numeric ranges. As in Go's `SimplifyBounds`, `>=x & <=x` keeps both
+    /// bounds: it is not the concrete `x`.
     fn check_bounds(&mut self, v: VertexId) {
         let cs = self.store.v(v).constraints().to_vec();
         let mut lo: Option<(&Value, BoundOp, Pos)> = None;
@@ -253,21 +254,7 @@ impl Engine {
         };
         match ln.compare(hn) {
             Ordering::Greater => {}
-            Ordering::Equal if lop == BoundOp::Ge && hop == BoundOp::Le => {
-                let k = self.store.v(v).kind;
-                let kind = if k == Kind::INT {
-                    crate::ir::NumKind::Int
-                } else if k == Kind::FLOAT {
-                    crate::ir::NumKind::Float
-                } else {
-                    ln.kind()
-                };
-                let val = Value::Num(crate::num::Num::new(kind, ln.value().clone()));
-                let ex = self.store.vm(v).extra();
-                ex.constraints.retain(|(c, _)| !matches!(c, Value::Bound(o, _) if matches!(o, BoundOp::Ge | BoundOp::Le)));
-                self.meet(v, val, lp);
-                return;
-            }
+            Ordering::Equal if lop == BoundOp::Ge && hop == BoundOp::Le => return,
             Ordering::Equal => {}
             Ordering::Less => return,
         }
