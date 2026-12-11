@@ -11,9 +11,13 @@ pub(crate) const NOPOS: u32 = u32::MAX;
 /// CUE text and `(text offset, source offset)` pairs, sorted by text offset. A source offset
 /// of [`NOPOS`] means the text from there has no position.
 #[derive(Debug, Default)]
+#[allow(clippy::struct_field_names)] // `text` is the CUE text, used throughout
 pub(crate) struct Text {
     pub text: String,
     pub map: Vec<(u32, u32)>,
+    /// Import specs the text needs (a converted schema placed as an expression), declared at
+    /// the top of the file it is compiled in: Go's `astutil.Sanitize` adds them.
+    pub imports: Vec<String>,
 }
 
 impl Text {
@@ -33,6 +37,11 @@ impl Text {
         let o = self.off();
         self.map.extend(t.map.iter().map(|&(g, s)| (g + o, s)));
         self.text.push_str(&t.text);
+        for i in &t.imports {
+            if !self.imports.contains(i) {
+                self.imports.push(i.clone());
+            }
+        }
     }
 
     /// Appends a document node: JSON as written, other formats generated.
@@ -136,10 +145,22 @@ pub(crate) fn quote(t: &mut String, s: &str, q: char) {
     t.push(q);
 }
 
+/// A placement label (`-l`): its name, and whether it was written as an identifier (Go's
+/// `ast.Ident`: `#A:` places a definition) rather than computed as a string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Label {
+    pub name: String,
+    pub ident: bool,
+}
+
 /// Appends `labels: … : value` (just `value` without labels), each placement on its own line.
-pub(crate) fn place(out: &mut Text, labels: &[String], value: &Text) {
+pub(crate) fn place(out: &mut Text, labels: &[Label], value: &Text) {
     for l in labels {
-        quote(&mut out.text, l, '"');
+        if l.ident {
+            out.text.push_str(&l.name);
+        } else {
+            quote(&mut out.text, &l.name, '"');
+        }
         out.text.push_str(": ");
     }
     out.append(value);

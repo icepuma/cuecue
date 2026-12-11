@@ -10,6 +10,7 @@ mod args;
 mod context;
 mod data;
 mod error;
+mod head;
 mod inspect;
 mod interpret;
 mod jsonpb;
