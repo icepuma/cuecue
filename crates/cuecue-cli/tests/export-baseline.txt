@@ -1035,6 +1035,7 @@ cue/definitions/typocheck
 cue/definitions/visibility
 cue/definitions/visibility msg
 cue/disjunctions/019_ips
+cue/disjunctions/019_ips msg
 cue/disjunctions/confluence
 cue/disjunctions/confluence yaml
 cue/disjunctions/crossembed
@@ -1434,6 +1435,7 @@ cue/resolve/010_optional_field_resolves_to_incomplete
 cue/resolve/010_optional_field_resolves_to_incomplete msg
 cue/resolve/011_bounds
 cue/resolve/012_bound_conversions
+cue/resolve/012_bound_conversions msg
 cue/resolve/013_custom_validators
 cue/resolve/014_null_coalescing
 cue/resolve/014_null_coalescing yaml
@@ -1474,6 +1476,7 @@ cue/resolve/044_field_templates
 cue/resolve/044_field_templates yaml
 cue/resolve/045_range_unification
 cue/resolve/046_predefined_ranges
+cue/resolve/046_predefined_ranges msg
 cue/resolve/046_predefined_ranges_error
 cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
