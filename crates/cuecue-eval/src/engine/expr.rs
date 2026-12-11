@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::Bottom;
-use crate::ir::{ArcType, ExprId, Ir, UnOp};
+use crate::ir::{ArcType, ExprId, Ir, Pos, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, Disjunct, EnvId, Status, VertexId};
@@ -460,6 +460,17 @@ impl Engine {
         else {
             return Value::Top;
         };
+        // Go wraps every error of a part as "invalid interpolation", at the interpolation
+        // first, then the error's own positions.
+        let wrap = |b: Bottom, at: Pos| {
+            let mut w = Bottom::new(b.code, format!("invalid interpolation: {}", b.msg))
+                .at(at)
+                .at_all(&b.pos)
+                .primary();
+            w.children = b.children;
+            Value::bottom(w)
+        };
+        let at = self.prog.pos(e);
         let mut out: Vec<u8> = Vec::new();
         for (i, p) in parts.iter().enumerate() {
             out.extend_from_slice(p.as_bytes());
@@ -472,20 +483,17 @@ impl Engine {
                 // apd's String(): `2.00`, `1E+2`.
                 Value::Num(n) => out.extend_from_slice(n.to_json().as_bytes()),
                 Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
-                Value::Null => out.extend_from_slice(b"null"),
-                b @ Value::Bottom(_) => return b,
+                Value::Bottom(b) => return wrap((*b).clone(), at),
                 other => {
                     let s = self.fmt_value(&other);
                     let pos = self.prog.pos(x);
                     let k = self.kind_of(&other);
-                    if self.is_concrete_deep(&other) {
-                        return Value::bottom(
-                            Bottom::eval(format!(
-                                "invalid interpolation: cannot use {s} (type {}) as type string",
-                                k.name()
-                            ))
-                            .at(pos),
-                        );
+                    // Go's `ToString`: other kinds are a type error, the rest not concrete.
+                    let want = Kind::BOOL | Kind::STRING | Kind::BYTES | Kind::NUMBER;
+                    if !k.overlaps(want) {
+                        let msg =
+                            format!("cannot use {s} (type {}) as type {}", k.name(), want.name());
+                        return wrap(Bottom::eval(msg).at(pos), at);
                     }
                     // Go: at the interpolation, then where the value is declared.
                     let w = match v {
@@ -499,14 +507,8 @@ impl Engine {
                         }
                         None => vec![pos],
                     };
-                    return Value::bottom(
-                        Bottom::incomplete(format!(
-                            "invalid interpolation: non-concrete value {s} (type {})",
-                            k.name()
-                        ))
-                        .at(self.prog.pos(e))
-                        .at_all(&decl),
-                    );
+                    let msg = format!("non-concrete value {s} (type {})", k.name());
+                    return wrap(Bottom::incomplete(msg).at_all(&decl), at);
                 }
             }
         }
