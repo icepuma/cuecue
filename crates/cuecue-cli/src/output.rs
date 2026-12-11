@@ -254,12 +254,29 @@ impl Sink {
         let Some(f) = &self.file else {
             return stdout(text);
         };
-        if !self.force && std::path::Path::new(f).exists() {
-            return Err(Fail::new(format!(
-                "error writing \"{f}\": file already exists"
-            )));
+        // Go's `encoding.writer`: create exclusively unless forced; an existing file that is
+        // not regular (a named pipe, `/dev/null`) is written to anyway.
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true);
+        if self.force {
+            opts.create(true).truncate(true);
+        } else {
+            opts.create_new(true);
         }
-        std::fs::write(f, text).map_err(|e| Fail::new(format!("error writing \"{f}\": {e}")))
+        let file = match opts.open(f) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::metadata(f).is_ok_and(|m| !m.file_type().is_file()) {
+                    std::fs::OpenOptions::new().write(true).open(f)
+                } else {
+                    return Err(Fail::new(format!(
+                        "error writing \"{f}\": file already exists"
+                    )));
+                }
+            }
+            r => r,
+        };
+        file.and_then(|mut w| w.write_all(text.as_bytes()))
+            .map_err(|e| Fail::new(format!("error writing \"{f}\": {e}")))
     }
 }
 

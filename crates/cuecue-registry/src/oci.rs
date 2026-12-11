@@ -194,13 +194,21 @@ impl Client {
         let (auth, acquired) = self.auth_from_challenge(loc, &scope, &challenge)?;
         let Some(auth) = auth else { return Ok(resp) };
         let resp = self.send(url, loc, accept, Some(&auth))?;
-        if resp.status().as_u16() == 401 && acquired {
-            return Err(Error::Auth {
-                host: loc.host.clone(),
-                message: "unauthorized response with freshly acquired auth token".into(),
-            });
+        if resp.status().as_u16() != 401 || !acquired {
+            return Ok(resp);
         }
-        Ok(resp)
+        // A 401 even with a token the server just gave us: Go's `ociauth` answers as if it
+        // were Forbidden (403), with a DENIED error.
+        let body = br#"{"errors":[{"code":"DENIED","message":"unauthorized response with freshly acquired auth token"}]}"#;
+        Response::builder()
+            .status(403)
+            .header("Content-Type", "application/json")
+            .body(
+                Body::builder()
+                    .mime_type("application/json")
+                    .data(body.to_vec()),
+            )
+            .map_err(|e| net(loc, &e))
     }
 
     fn send(
@@ -536,6 +544,7 @@ fn not_found_or_err<T>(
     module: &str,
 ) -> Result<Option<T>> {
     let status = resp.status().as_u16();
+    let retry_after = header(&resp, "retry-after");
     let body = resp
         .body_mut()
         .with_config()
@@ -553,7 +562,118 @@ fn not_found_or_err<T>(
     if matches!(status, 403 | 404) || code == "NAME_UNKNOWN" || code == "NAME_INVALID" {
         return Ok(None);
     }
-    Err(registry_err(loc, module, status, wire_message(&body)))
+    Err(registry_err(
+        loc,
+        module,
+        status,
+        http_error(status, &body, retry_after.as_deref()),
+    ))
+}
+
+/// Go's `registryHTTPError.Error`: `<status> <text>`, then the server's detail when it adds
+/// information, then any `Retry-After`.
+fn http_error(status: u16, body: &[u8], retry_after: Option<&str>) -> String {
+    let text = status_text(status);
+    let mut s = format!("{status} {text}");
+    let wire = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.pointer("/errors/0").cloned());
+    // A structured OCI error: its message, else its code, unless it restates the status.
+    let detail = if let Some(e) = wire {
+        let msg = e.get("message").and_then(Value::as_str).unwrap_or("");
+        let code = e
+            .get("code")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .replace('_', " ")
+            .to_lowercase();
+        if !msg.is_empty() && !restates_status(msg, status) {
+            msg.to_owned()
+        } else if !restates_status(&code, status) {
+            code
+        } else {
+            String::new()
+        }
+    } else {
+        // Otherwise the body, when it reads as short plain text.
+        let b = String::from_utf8(body.to_vec()).unwrap_or_default();
+        let b = b.trim();
+        if b.is_empty() || b.len() > 256 || b.starts_with('<') {
+            String::new()
+        } else {
+            let f = b.split_whitespace().collect::<Vec<_>>().join(" ");
+            if f.chars().any(char::is_control) || restates_status(&f, status) {
+                String::new()
+            } else {
+                f
+            }
+        }
+    };
+    if !detail.is_empty() {
+        s.push_str(": ");
+        s.push_str(&detail);
+    }
+    // ponytail: only the delta-seconds form of Retry-After; render HTTP dates when a registry
+    // is seen sending them.
+    if let Some(secs) = retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0)
+    {
+        let (h, m, sec) = (secs / 3600, secs / 60 % 60, secs % 60);
+        let d = if h > 0 {
+            format!("{h}h{m}m{sec}s")
+        } else if m > 0 {
+            format!("{m}m{sec}s")
+        } else {
+            format!("{sec}s")
+        };
+        let _ = std::fmt::Write::write_fmt(&mut s, format_args!(" (retry after {d})"));
+    }
+    s
+}
+
+/// `restatesStatus`: `s` is only the status text, with or without the code.
+fn restates_status(s: &str, status: u16) -> bool {
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let s = norm(s);
+    let text = norm(status_text(status));
+    s == text || s == format!("{status}{text}")
+}
+
+/// Go's `http.StatusText` for the statuses registries answer with.
+fn status_text(status: u16) -> &'static str {
+    match status {
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        406 => "Not Acceptable",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        411 => "Length Required",
+        412 => "Precondition Failed",
+        413 => "Request Entity Too Large",
+        414 => "Request URI Too Long",
+        415 => "Unsupported Media Type",
+        416 => "Requested Range Not Satisfiable",
+        418 => "I'm a teapot",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "",
+    }
 }
 
 /// The message from an OCI error body, or the raw text.

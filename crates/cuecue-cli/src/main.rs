@@ -17,6 +17,7 @@ mod cmd_get;
 mod cmd_import;
 mod cmd_mod;
 mod cuetext;
+mod deps;
 mod encodings;
 mod help;
 mod input;

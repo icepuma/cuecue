@@ -199,6 +199,7 @@ dependencies = [
 name = "cuecue-cli"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "clap",
  "cuecue",
  "cuecue-conformance",
@@ -208,7 +209,11 @@ dependencies = [
  "cuecue-registry",
  "cuecue-schema",
  "cuecue-syntax",
+ "flate2",
  "regex",
+ "serde_json",
+ "sha2",
+ "zip",
 ]
 
 [[package]]

@@ -490,7 +490,8 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
-    let loader = Loader::with_config(&fs, cfg);
+    let deps = crate::deps::Deps::new(env.root.join(&env.cwd));
+    let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let mut insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     // Data files named next to packages join every package (Go's orphaned files).
     if insts.len() > 1
