@@ -22,12 +22,16 @@ impl Engine {
             }
             b @ Value::Bottom(_) => return b,
             other => {
-                let s = self.fmt_value(&other);
-                // Go: a value that may still become a function (`_`) is incomplete.
-                let b = if self.kind_of(&other).overlaps(Kind::FUNC) {
-                    Bottom::incomplete(format!("cannot call non-concrete value {s}"))
+                // Go prints the callee expression and the kind of its value.
+                let s = self.fmt_expr(func);
+                let k = self.kind_of(&other);
+                let b = if k.overlaps(Kind::FUNC) {
+                    Bottom::incomplete(format!(
+                        "cannot call non-concrete value {s} (type {})",
+                        k.name()
+                    ))
                 } else {
-                    Bottom::eval(format!("cannot call non-function {s}"))
+                    Bottom::eval(format!("cannot call non-function {s} (type {})", k.name()))
                 };
                 return Value::bottom(b);
             }

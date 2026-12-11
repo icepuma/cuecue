@@ -442,7 +442,7 @@ fn calling_a_value_that_may_become_a_function_is_incomplete() {
         "#X: {\n\t_f: _\n\ta: string\n\tb: _f(a)\n}\nx: #X & {_f: len, a: \"foo\"}",
         r#"{"x":{"a":"foo","b":3}}"#,
     );
-    fails("f: 1\nb: f(2)", "cannot call non-function 1");
+    fails("f: 1\nb: f(2)", "cannot call non-function f (type int)");
 }
 
 #[test]
