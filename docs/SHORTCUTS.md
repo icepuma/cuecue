@@ -27,6 +27,7 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 
 | Where | Shortcut | Root-cause fix | Owner |
 |---|---|---|---|
+| `cuecue-eval/src/engine/share.rs` `finish_sharing` | a reference target that already failed is copied (unified in), not shared, so its parent's eager closedness errors are not inherited | lazy closedness checks as in Go (checked when the parent finalizes); then share failed targets like `finalizeSharing` | evaluator |
 | `cuecue-eval/src/engine/comprehension.rs:94` | mutually waiting comprehensions run in source order | Go's task scheduler semantics | evaluator |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 

@@ -27,6 +27,7 @@ mod order;
 mod print;
 mod resolve;
 mod scalar;
+mod sched;
 mod share;
 mod unify;
 
@@ -100,6 +101,8 @@ pub struct Engine {
     pub(crate) pkgs: Vec<PkgEntry>,
     pub(crate) store: Store,
     pub(crate) groups: Groups,
+    /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
+    pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
@@ -140,6 +143,7 @@ impl Engine {
             pkgs: Vec::new(),
             store: Store::default(),
             groups: Groups::default(),
+            defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
             probe: None,
             copying: Vec::new(),

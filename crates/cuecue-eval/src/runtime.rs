@@ -44,6 +44,17 @@ impl Runtime {
         self.eng
     }
 
+    /// Compiles data (JSON, YAML, ...) from now on: Go builds a data document as a file of
+    /// fields (`astutil.ToFile`), never an embedding, so no language version's embedding rule
+    /// applies to it. Off again restores the language version's rule.
+    pub fn set_data_mode(&mut self, on: bool) {
+        if on {
+            self.legacy_embed = false;
+        } else {
+            self.set_language_version(&self.language_version.clone());
+        }
+    }
+
     /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
     /// compiled from now on. Versions before v0.18.0 use the old embedding rule: fields next to
     /// an embedded definition are allowed. Unparsable versions count as current.
