@@ -601,7 +601,8 @@ impl<'a> Tree<'a> {
         }
     }
 
-    pub(crate) fn cg_doc(&self, cg: NodeId) -> bool {
+    /// Whether comment group `cg` is a doc comment (Go's `CommentGroup.Doc`).
+    pub fn cg_doc(&self, cg: NodeId) -> bool {
         matches!(self.node(cg), Node::CommentGroup { doc: true, .. })
     }
 
