@@ -1,0 +1,51 @@
+name: anneal
+
+on:
+  push:
+    branches: [main]
+    paths: [crates/cuecue-kernels/**, .github/workflows/anneal.yml]
+  pull_request:
+    paths: [crates/cuecue-kernels/**, .github/workflows/anneal.yml]
+  workflow_dispatch:
+
+env:
+  ANNEAL_VERSION: 0.2.0-alpha.17
+
+jobs:
+  verify-kernels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bubblewrap (Lean sandbox)
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          # Ubuntu 24.04 blocks unprivileged user namespaces, which bwrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-anneal
+            ~/.cache/anneal
+          key: anneal-${{ runner.os }}-${{ env.ANNEAL_VERSION }}
+      - name: Install cargo-anneal
+        run: command -v cargo-anneal || cargo install --locked "cargo-anneal@${ANNEAL_VERSION}"
+      - name: Set up the anneal toolchain
+        run: cargo anneal setup --clear-old </dev/null
+      - name: Verify kernels
+        run: >
+          cargo anneal verify
+          --request crates/cuecue-kernels/anneal/request.json
+          --receipt-out receipt.json
+      - name: Inspect receipt
+        if: always()
+        run: >
+          test -f receipt.json &&
+          cargo anneal inspect receipt.json
+          --allow-anneal-unstable=mir_ast,mir_semantics,refinement
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anneal-receipt
+          path: receipt.json
+          if-no-files-found: ignore

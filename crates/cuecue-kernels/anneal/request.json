@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../src",
+    "crate_root": "kernels.rs",
+    "crate_name": "cuecue_kernels",
+    "source_files": ["kernels.rs"]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "kind_meet",
+      "kind_join",
+      "kind_leq",
+      "default_mode",
+      "default_unify",
+      "default_unify_dropping",
+      "field_unify",
+      "field_leq"
+    ]
+  },
+  "proof": {
+    "source_root": ".",
+    "sources": [
+      { "module": "Spec", "path": "Spec.lean", "role": "specification" },
+      { "module": "Proof", "path": "Proof.lean", "role": "proof" }
+    ]
+  }
+}
