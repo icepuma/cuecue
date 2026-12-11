@@ -283,6 +283,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuecue-schema"
+version = "0.1.0"
+dependencies = [
+ "cuecue-encoding",
+ "cuecue-format",
+ "cuecue-stdlib",
+ "cuecue-syntax",
+]
+
+[[package]]
 name = "cuecue-stdlib"
 version = "0.1.0"
 dependencies = [
