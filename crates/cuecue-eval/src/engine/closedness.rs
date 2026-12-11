@@ -25,6 +25,14 @@ struct Node {
     base: GroupId,
 }
 
+/// How a value closes (Go's `adt.Closing`), ordered by strength.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Closing {
+    No,
+    Once,
+    Recursively,
+}
+
 /// The group tree.
 #[derive(Debug, Clone)]
 pub(crate) struct Groups {
@@ -89,6 +97,23 @@ impl Groups {
     /// A fresh group (for `close()`: not recursive).
     pub(crate) fn fresh(&mut self, recursive: bool) -> GroupId {
         self.add(GroupId::NONE, recursive)
+    }
+
+    /// How the closing groups of `g` close (Go's `Vertex.closing`): a recursive group in
+    /// its chain closes recursively, any other once.
+    pub(crate) fn closing(&self, mut g: GroupId) -> Closing {
+        let mut c = Closing::No;
+        while !g.is_none() {
+            match self.nodes.get(g.0 as usize) {
+                Some(n) if n.recursive => return Closing::Recursively,
+                Some(n) => {
+                    c = Closing::Once;
+                    g = n.parent;
+                }
+                None => break,
+            }
+        }
+        c
     }
 
     pub(crate) fn parent(&self, g: GroupId) -> GroupId {
@@ -282,6 +307,29 @@ impl Engine {
         for g in self.groups.chain(g) {
             self.allowed_entry(v, g).open = true;
         }
+    }
+
+    /// Go's `nodeContext.embedClosed`: `w` is spread into `v` (`w...`); `v` remembers the
+    /// strongest closing among the values spread into it, which `__reclose` applies.
+    pub(crate) fn embed_closed(&mut self, v: VertexId, w: VertexId) {
+        let wx = self.store.v(w);
+        let c = if wx.label.is_def() {
+            Closing::Recursively
+        } else {
+            (wx.conjuncts.iter())
+                .map(|c| self.groups.closing(c.close.group))
+                .max()
+                .unwrap_or(Closing::No)
+        };
+        if c != Closing::No {
+            let e = self.embed_closing.entry(v).or_insert(Closing::No);
+            *e = (*e).max(c);
+        }
+    }
+
+    /// The strongest closing spread into `v` (Go's `embedClosedness`).
+    pub(crate) fn embed_closing(&self, v: VertexId) -> Closing {
+        self.embed_closing.get(&v).copied().unwrap_or(Closing::No)
     }
 
     /// Marks arcs that some group of `v` does not allow.

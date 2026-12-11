@@ -648,3 +648,28 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
         "{out}"
     );
 }
+
+#[test]
+fn close_all_and_reclose_close_like_go() {
+    fails(
+        "a: __closeAll({x: {y: 1}})\nb: a & {x: {z: 1}}",
+        "field not allowed",
+    );
+    fails(
+        "r: close({rr: 3})\ns: __reclose({r..., y: 2})\nt: s & {z: 1}",
+        "field not allowed",
+    );
+    ok(
+        "q: {n: {}}\ns: __reclose({q..., w: 1})\nt: s & {z: 1}",
+        r#"{"q":{"n":{}},"s":{"n":{},"w":1},"t":{"n":{},"w":1,"z":1}}"#,
+    );
+    fails(
+        "#A: a: int\ng: __closeAll(#A)",
+        "argument must be a struct or list literal",
+    );
+    // A comprehension in the closed literal reads the fields unified with the call.
+    fails(
+        "#D: {k: int, y?: int}\ns: close({#D, k: _, if k == 1 {y: 1}})\nd: s & {k: 1, z: 2}",
+        "field not allowed",
+    );
+}

@@ -294,6 +294,12 @@ impl Compiler<'_> {
 
     /// Predeclared identifiers: basic types, builtins and integer/float ranges.
     pub(crate) fn predeclared(&mut self, name: &str, pos: Pos) -> Option<ExprId> {
+        // Go: `__closeAll` and `__reclose` exist only with their prefix.
+        if matches!(name, "__closeAll" | "__reclose")
+            && let Some(f) = self.registry.lookup("", name)
+        {
+            return Some(self.add(Ir::Builtin(f), pos));
+        }
         let n = name.strip_prefix("__").unwrap_or(name);
         let kind = match n {
             "string" => Some(Kind::STRING),

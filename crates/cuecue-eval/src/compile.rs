@@ -230,6 +230,9 @@ impl<'a> Compiler<'a> {
             if experiment("openlists") {
                 self.prog.open_lists.push(f.file);
             }
+            if experiment("explicitopen") || !self.legacy_embed {
+                self.prog.explicit_open.push(f.file);
+            }
             let decls = f.ast.file.decls;
             let span = Span::new(0, 0);
             let e = self.struct_lit(decls, false, span, true);

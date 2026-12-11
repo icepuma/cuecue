@@ -515,6 +515,9 @@ impl Engine {
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
         // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
         let w = self.current_disjunct(w, ctx.v);
+        if close.open {
+            self.embed_closed(ctx.v, w);
+        }
         if w == ctx.v || ctx.seen.contains(&(w, close)) {
             ctx.progress += 1;
             return;

@@ -415,12 +415,32 @@ impl Engine {
         Value::Vertex(v)
     }
 
+    /// The literal `e` in `env`, closed (`close({...})`, `__closeAll({...})`).
+    pub(crate) fn close_expr(&mut self, e: ExprId, env: EnvId, recursive: bool) -> Value {
+        let g = self.groups.fresh(recursive);
+        let t = self.store.new_vertex(Label::index(0), None);
+        let tx = self.store.vm(t);
+        tx.arc_type = ArcType::Member;
+        tx.conjuncts.push(Conjunct {
+            expr: ConjExpr::Expr(e),
+            env,
+            close: CloseCtx {
+                group: g,
+                open: false,
+                via: None,
+                cyclic: false,
+            },
+        });
+        self.ensure_groups(t, g);
+        Value::Vertex(t)
+    }
+
     /// `close(v)`: the value with a non-recursive closedness group.
-    pub(crate) fn close_value(&mut self, v: &Value) -> Value {
+    pub(crate) fn close_value(&mut self, v: &Value, recursive: bool) -> Value {
         let Value::Vertex(w) = v else {
             return v.clone();
         };
-        let g = self.groups.fresh(false);
+        let g = self.groups.fresh(recursive);
         let t = self.store.new_vertex(Label::index(0), None);
         let env = self.root_env();
         let conjuncts = self.store.v(*w).conjuncts.clone();

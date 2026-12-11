@@ -39,7 +39,7 @@ use crate::label::{Interner, Label};
 use crate::store::{ConjExpr, Conjunct, Env, EnvId, Store, VertexId};
 use crate::value::Value;
 
-pub(crate) use closedness::Groups;
+pub(crate) use closedness::{Closing, Groups};
 
 /// A package known to the engine.
 #[derive(Debug, Clone)]
@@ -115,6 +115,8 @@ pub struct Engine {
     /// Validators running on a composite value, by function and position (see
     /// `check_composite_validators`).
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
+    /// The strongest closing of the values spread into a vertex (Go's `embedClosedness`).
+    pub(crate) embed_closing: crate::hash::FxMap<VertexId, closedness::Closing>,
     /// Vertices being printed for a message (Go's `debug.printer.stack`).
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
@@ -134,6 +136,7 @@ impl Engine {
             probe: None,
             copying: Vec::new(),
             validating: Vec::new(),
+            embed_closing: crate::hash::FxMap::default(),
             printing: Vec::new(),
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),

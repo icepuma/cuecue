@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ArcType;
+use crate::ir::{ArcType, ExprId};
 use crate::kind::Kind;
 use crate::num::Num;
 use crate::store::{ConjExpr, Conjunct, VertexId};
@@ -443,6 +443,10 @@ pub struct Call<'a> {
     pub(crate) args: Vec<Value>,
     pub(crate) name: String,
     pub(crate) validating: bool,
+    /// The argument expressions, when called from CUE (not as a validator).
+    pub(crate) exprs: Vec<ExprId>,
+    /// The environment of [`Call::exprs`].
+    pub(crate) env: crate::store::EnvId,
 }
 
 impl fmt::Debug for Call<'_> {
@@ -796,7 +800,22 @@ impl Call<'_> {
 
     /// A value with closedness applied to its top level (`close`).
     pub fn close(&mut self, v: &Val) -> Val {
-        Val(self.eng.close_value(&v.0))
+        match self.literal_arg(0) {
+            Some(e) => Val(self.eng.close_expr(e, self.env, false)),
+            None => Val(self.eng.close_value(&v.0, false)),
+        }
+    }
+
+    /// Argument `i` if it is written as a struct or list literal. Closing builtins close the
+    /// literal itself, like Go's unevaluated `call.Value`: a comprehension in it reads the
+    /// fields unified with the call.
+    pub(crate) fn literal_arg(&self, i: usize) -> Option<ExprId> {
+        let &e = self.exprs.get(i)?;
+        matches!(
+            self.eng.prog.ir(e),
+            crate::ir::Ir::Struct(_) | crate::ir::Ir::List { .. }
+        )
+        .then_some(e)
     }
 
     fn mismatch(&mut self, got: &Value, want: Kind) -> CallError {

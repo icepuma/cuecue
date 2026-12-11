@@ -338,6 +338,9 @@ pub(crate) struct Program {
     /// Files with `@experiment(openlists)`: there a list literal without an ellipsis is
     /// open data, closed only like a struct (by a definition or `close`).
     pub(crate) open_lists: Vec<u32>,
+    /// Files evaluated with `explicitopen` (language v0.18 or `@experiment(explicitopen)`),
+    /// where `__closeAll` and `__reclose` may be used.
+    pub(crate) explicit_open: Vec<u32>,
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,
