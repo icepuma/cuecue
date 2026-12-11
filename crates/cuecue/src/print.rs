@@ -42,6 +42,9 @@ pub struct PrintOptions {
     pub inline_imports: bool,
     /// Everything on one line, without comments (`--out cue+compact`).
     pub compact: bool,
+    /// The language version the output targets (`--language-version`, such as `v0.17.0`);
+    /// the current one if unset. Before v0.18.0, aliases print as `X=`.
+    pub language_version: Option<String>,
 }
 
 impl Default for PrintOptions {
@@ -58,6 +61,7 @@ impl Default for PrintOptions {
             indent: "    ".into(),
             inline_imports: false,
             compact: false,
+            language_version: None,
         }
     }
 }
@@ -145,7 +149,8 @@ impl Context {
 impl Printer<'_> {
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
     fn file(&mut self, v: Value) {
-        let (ds, lets) = self.ctx.def_file(v, self.opts.inline_imports);
+        let postfix = self.postfix_aliases();
+        let (ds, lets) = self.ctx.def_file_for(v, self.opts.inline_imports, postfix);
         match ds.as_slice() {
             // `cue eval` prints expressions as they are, without `def`'s `_#def` wrapper.
             [Decl::Embed(Expr::Ident(n)), Decl::Field { value, .. }]
@@ -184,9 +189,19 @@ impl Printer<'_> {
         if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
             return false;
         }
-        let e = self.ctx.def_syntax(v);
+        let postfix = self.postfix_aliases();
+        let e = self.ctx.def_syntax_for(v, postfix);
         self.expr(&e, depth, 0);
         true
+    }
+
+    /// Aliases print in the postfix form (`a~(X)`) for a target language version from
+    /// v0.18.0 on, else as `X=` (Go's `aliasv2` experiment of the target version).
+    fn postfix_aliases(&self) -> bool {
+        self.opts
+            .language_version
+            .as_deref()
+            .is_none_or(|v| version_at_least(v, (0, 18, 0)))
     }
 
     /// The default of a disjunction, else `v`.
@@ -612,6 +627,7 @@ impl Printer<'_> {
         match d {
             Decl::Field {
                 label,
+                alias,
                 optional,
                 required,
                 value,
@@ -623,7 +639,19 @@ impl Printer<'_> {
                 {
                     self.doc_lines(doc, depth);
                 }
+                let postfix = self.postfix_aliases();
+                if let Some(a) = alias
+                    && !postfix
+                {
+                    self.out.push_str(a);
+                    self.out.push('=');
+                }
                 self.out.push_str(label);
+                if let Some(a) = alias
+                    && postfix
+                {
+                    let _ = write!(self.out, "~({a})");
+                }
                 self.out.push_str(match (optional, required) {
                     (true, _) => "?",
                     (_, true) => "!",
@@ -821,7 +849,7 @@ impl Printer<'_> {
             Expr::Null => self.out.push_str("null"),
             Expr::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
             Expr::Num(n) => self.out.push_str(&n.to_cue()),
-            Expr::NumText(_, t) => self.out.push_str(t),
+            Expr::NumText(_, t) | Expr::LitText(t) => self.out.push_str(t),
             Expr::String(s) => {
                 let s = string(s, depth, &self.opts.indent);
                 self.out.push_str(&s);
@@ -995,6 +1023,11 @@ impl Printer<'_> {
                 self.expr(x, depth, 8);
                 self.out.push_str("...");
             }
+            Expr::Alias(name, x) => {
+                self.out.push_str(name);
+                self.out.push('=');
+                self.expr(x, depth, outer);
+            }
             // `Expr::Top` and kinds of expressions added later.
             _ => self.out.push('_'),
         }
@@ -1051,6 +1084,19 @@ fn escape(o: &mut String, s: &str, multiline: bool) {
             c => o.push(c),
         }
     }
+}
+
+/// Whether language version `v` (`v0.17.0`) is at least `min`; a name such as `current`
+/// or `latest` is.
+fn version_at_least(v: &str, min: (u64, u64, u64)) -> bool {
+    let Some(v) = v.strip_prefix('v') else {
+        return true;
+    };
+    let mut parts = v
+        .split(['.', '-', '+'])
+        .map(|p| p.parse::<u64>().unwrap_or(0));
+    let mut next = || parts.next().unwrap_or(0);
+    (next(), next(), next()) >= min
 }
 
 /// The `#` count that lets `s` be written raw: no `"#…` or `\#…` (`"""#…` in a block).
@@ -1254,6 +1300,43 @@ mod tests {
         };
         let out = ctx.print(v, &opts);
         assert!(out.contains("\t// doc\n\t@bar(y)\n\tz: 1"), "{out}");
+    }
+
+    #[test]
+    fn def_binds_aliases_for_the_target_version() {
+        let mut ctx = crate::Context::new();
+        let src =
+            "@version(v0.17.0)\n\n_alias: X={a: 1, b: X.a}\nout: _alias.b\nF=g: {a: 2}\nh: F.a\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let mut opts = crate::PrintOptions {
+            schema: true,
+            hidden: true,
+            indent: "\t".into(),
+            ..crate::PrintOptions::default()
+        };
+        assert_eq!(
+            ctx.print(v, &opts),
+            "_alias: {\n\tlet X_1 = self\n\ta: 1\n\tb: X_1.a\n}\nout: _alias.b\ng~(F): a: 2\nh: F.a\n"
+        );
+        opts.language_version = Some("v0.17.0".into());
+        assert_eq!(
+            ctx.print(v, &opts),
+            "_alias: X_1={\n\ta: 1\n\tb: X_1.a\n}\nout: _alias.b\nF=g: a: 2\nh: F.a\n"
+        );
+    }
+
+    #[test]
+    fn def_keeps_string_literals_as_written() {
+        let mut ctx = crate::Context::new();
+        let src = "a: \"x\\n\"\nb: \"y\" + \"\\n\"\nc: {d: 'e'}\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            indent: "\t".into(),
+            ..crate::PrintOptions::default()
+        };
+        let out = ctx.print(v, &opts);
+        assert_eq!(out, "a: \"x\\n\"\nb: \"\"\"\n\ty\n\n\t\"\"\"\nc: d: 'e'\n");
     }
 
     #[test]

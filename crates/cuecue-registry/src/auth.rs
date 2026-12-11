@@ -368,27 +368,34 @@ pub(crate) fn update_login(path: &Path, host: &str, login: &Login) -> Result<()>
         .open(&lock_path)
         .map_err(io)?;
     lock.lock().map_err(io)?;
-    let mut doc: Value = match std::fs::read(path) {
-        Ok(d) => serde_json::from_slice(&d).unwrap_or_else(|_| serde_json::json!({})),
-        Err(_) => serde_json::json!({}),
-    };
-    let mut entry = serde_json::Map::new();
-    entry.insert("access_token".into(), login.access_token.clone().into());
-    if !login.token_type.is_empty() {
-        entry.insert("token_type".into(), login.token_type.clone().into());
+    let mut logins = read_logins(path)?;
+    logins.insert(host.to_owned(), login.clone());
+    // Go's `json.MarshalIndent(logins, "", "\t")`: map keys sorted, struct fields in order.
+    let mut registries = serde_json::Map::new();
+    for (h, l) in &logins {
+        let mut entry = serde_json::Map::new();
+        entry.insert("access_token".into(), l.access_token.clone().into());
+        if !l.token_type.is_empty() {
+            entry.insert("token_type".into(), l.token_type.clone().into());
+        }
+        if !l.refresh_token.is_empty() {
+            entry.insert("refresh_token".into(), l.refresh_token.clone().into());
+        }
+        if let Some(e) = l.expiry {
+            entry.insert("expiry".into(), format_rfc3339(e).into());
+        }
+        registries.insert(h.clone(), Value::Object(entry));
     }
-    if !login.refresh_token.is_empty() {
-        entry.insert("refresh_token".into(), login.refresh_token.clone().into());
+    let doc = serde_json::json!({ "registries": registries });
+    // Two-space indents become tabs; JSON strings never hold a raw newline.
+    let pretty = serde_json::to_string_pretty(&doc).map_err(|e| Error::Config(e.to_string()))?;
+    let mut body = Vec::new();
+    for line in pretty.lines() {
+        let text = line.trim_start_matches(' ');
+        body.extend(std::iter::repeat_n(b'\t', (line.len() - text.len()) / 2));
+        body.extend_from_slice(text.as_bytes());
+        body.push(b'\n');
     }
-    if let Some(e) = login.expiry {
-        entry.insert("expiry".into(), format_rfc3339(e).into());
-    }
-    if !doc.get("registries").is_some_and(Value::is_object) {
-        doc["registries"] = serde_json::json!({});
-    }
-    doc["registries"][host] = Value::Object(entry);
-    let mut body = serde_json::to_vec_pretty(&doc).map_err(|e| Error::Config(e.to_string()))?;
-    body.push(b'\n');
     let tmp = path.with_extension("json.tmp");
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);

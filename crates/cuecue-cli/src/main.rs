@@ -17,6 +17,7 @@ mod cmd_fix;
 mod cmd_fmt;
 mod cmd_get;
 mod cmd_import;
+mod cmd_login;
 mod cmd_mod;
 mod cuetext;
 mod deps;
@@ -54,7 +55,7 @@ impl Fail {
 impl From<cuecue::Error> for Fail {
     /// Errors print sorted and deduplicated, as Go's `errors.Print` does.
     fn from(mut e: cuecue::Error) -> Fail {
-        if let Ok(cwd) = std::env::current_dir() {
+        if let Ok(cwd) = crate::input::getwd() {
             e.sanitize(&cwd);
         }
         Fail::new(e.to_string())
@@ -126,6 +127,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: cmd_mod::ModCmd,
     },
+    /// log into a CUE registry
+    Login(cmd_login::LoginArgs),
     /// print the CUE version and build information
     Version,
     /// show help text for a command or topic
@@ -206,9 +209,52 @@ const VERSION: &str = "cuecue version v0.18.0
 CUE language version v0.18.0
 ";
 
+/// Cobra's command lookup (`Command.Find` with `stripFlags`): the first argument that is
+/// not a root flag or a flag's value names the subcommand, wherever it stands; the flags
+/// before it are the subcommand's (`cue -t prod cmd tag`). It is moved to the front.
+fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
+    // Root flags without a value (Go's `NoOptDefVal`): `-E`, `-i`, `-h`.
+    let no_value = |name: &str| matches!(name, "E" | "all-errors" | "i" | "ignore" | "h" | "help");
+    let mut i = 1;
+    while i < argv.len() {
+        let s = argv[i].as_str();
+        let rest = argv.len() - i - 1;
+        if s == "--" {
+            return argv;
+        }
+        let takes_value = if let Some(l) = s.strip_prefix("--") {
+            !l.contains('=') && !no_value(l)
+        } else {
+            s.len() == 2 && s.starts_with('-') && !no_value(&s[1..])
+        };
+        if takes_value {
+            if rest <= 1 {
+                return argv;
+            }
+            i += 2;
+            continue;
+        }
+        if !s.is_empty() && !s.starts_with('-') {
+            if i > 1 {
+                let c = argv.remove(i);
+                argv.insert(1, c);
+            }
+            return argv;
+        }
+        i += 1;
+    }
+    argv
+}
+
 fn main() -> ExitCode {
-    let mut argv: Vec<String> = std::env::args().collect();
-    command_first(&mut argv);
+    let orig: Vec<String> = std::env::args().collect();
+    // `-C dir` is only allowed as the very first argument.
+    let first = orig.get(1).map_or("", String::as_str);
+    let first_is_chdir = first == "-C"
+        || first == "--chdir"
+        || first.starts_with("-C=")
+        || first.starts_with("--chdir=");
+    let argv = cobra_order(orig.clone());
     if let Some(path) = help::requested(&argv[1..]) {
         return finish(help::print_flag(&path));
     }
@@ -216,12 +262,6 @@ fn main() -> ExitCode {
         Ok(c) => c,
         Err(e) => return clap_error(&e),
     };
-    // `-C dir` is only allowed as the very first argument.
-    let first = argv.get(1).map_or("", String::as_str);
-    let first_is_chdir = first == "-C"
-        || first == "--chdir"
-        || first.starts_with("-C=")
-        || first.starts_with("--chdir=");
     for (i, dir) in cli.chdir.iter().enumerate() {
         if i > 0 || !first_is_chdir {
             return report(&Fail::new(format!(
@@ -252,61 +292,11 @@ fn main() -> ExitCode {
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
+        Some(Cmd::Login(a)) => cmd_login::login(&a),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
     };
     finish(res)
-}
-
-/// Moves the flags that precede the subcommand name after it, as cobra's `Find` lets them
-/// precede it: `cue -t x cmd tag` runs `cmd` with `-t x`. The name is found like
-/// `stripFlags` finds it with the root's flags: a two-letter `-f` or a `--flag` without `=`
-/// that is not one of the root's boolean flags takes the next argument as its value. The
-/// root's own flags stay before the name.
-fn command_first(argv: &mut Vec<String>) {
-    let no_opt = |s: &str| matches!(s, "-E" | "-i" | "--all-errors" | "--ignore");
-    let is_root = |s: &str| {
-        let name = s.split_once('=').map_or(s, |(n, _)| n);
-        no_opt(name) || matches!(name, "-C" | "--chdir") || s.starts_with("-C")
-    };
-    let (mut root, mut moved) = (Vec::new(), Vec::new());
-    let mut i = 1;
-    while i < argv.len() {
-        let s = argv[i].as_str();
-        if s == "--" {
-            return;
-        }
-        let takes_value = !s.contains('=')
-            && !no_opt(s)
-            && ((s.starts_with("--") && s.len() > 2) || (s.starts_with('-') && s.len() == 2));
-        let n = if takes_value {
-            if i + 2 >= argv.len() {
-                return;
-            }
-            2
-        } else if !s.is_empty() && !s.starts_with('-') {
-            break;
-        } else {
-            1
-        };
-        let group = argv[i..i + n].to_vec();
-        if is_root(s) {
-            root.extend(group);
-        } else {
-            moved.extend(group);
-        }
-        i += n;
-    }
-    if i >= argv.len() || moved.is_empty() {
-        return;
-    }
-    let rest = argv.split_off(i + 1);
-    let name = argv.pop().unwrap_or_default();
-    argv.truncate(1);
-    argv.extend(root);
-    argv.push(name);
-    argv.extend(moved);
-    argv.extend(rest);
 }
 
 fn finish(res: Result<()>) -> ExitCode {

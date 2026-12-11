@@ -6,6 +6,7 @@ mod equal;
 mod expr;
 mod subsume;
 mod syntax;
+pub(crate) mod trim;
 
 pub use dep::{Dependency, DependencyVisitor};
 pub use expr::Op;

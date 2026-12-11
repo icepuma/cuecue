@@ -58,7 +58,8 @@ impl Engine {
                 let env = self.env_up(env, *up);
                 match self.store.env(env).label {
                     Some(l) => Value::str(&l.name(&self.int)),
-                    None => Value::bottom(Bottom::eval("label reference outside pattern")),
+                    // Go: no label here (the reference is outside its field) reads as `string`.
+                    None => Value::Basic(Kind::STRING),
                 }
             }
             Ir::Struct(_)
@@ -579,14 +580,19 @@ impl Engine {
             return Value::Top;
         };
         let mut out: Vec<u8> = Vec::new();
-        // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine
-        // (the most severe wins).
+        // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine.
+        // Once an error is recorded, Go's evalState yields it for later parts, so those are
+        // not converted: only their own evaluation errors are added.
         let mut err: Option<Arc<Bottom>> = None;
         for (i, p) in parts.iter().enumerate() {
             out.extend_from_slice(p.as_bytes());
             let Some(&x) = exprs.get(i) else { break };
             let v = self.eval_expr(x, env);
-            let b = match self.concrete(&v) {
+            let c = self.concrete(&v);
+            if err.is_some() && !matches!(c, Value::Bottom(_)) {
+                continue;
+            }
+            let b = match c {
                 Value::Str(s) => {
                     out.extend_from_slice(s.as_bytes());
                     continue;
@@ -617,9 +623,10 @@ impl Engine {
                     let s = self.fmt_value(&other);
                     let pos = self.prog.pos(x);
                     let k = self.kind_of(&other);
-                    if self.is_concrete_deep(&other) {
-                        // Go's ToString: `cannot use %s (type %s) as type %s`.
-                        let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+                    let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+                    // Go's toStringValue: a value of another kind is a type error
+                    // (`cannot use %s (type %s) as type %s`), concrete or not.
+                    if k.meet(want).is_bottom() {
                         Bottom::eval(format!(
                             "cannot use {s} (type {}) as type {}",
                             k.name(),

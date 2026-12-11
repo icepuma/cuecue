@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::server::{Request, Response, Server};
+use cuecue_registry::server::{Request, Response, Server};
 
 /// Starts the proxy if `work` has a `.gomodproxy` directory: its environment and server.
 pub(crate) fn setup(work: &Path) -> Result<Option<(super::Env, Server)>, String> {
@@ -16,8 +16,12 @@ pub(crate) fn setup(work: &Path) -> Result<Option<(super::Env, Server)>, String>
         return Ok(None);
     }
     let mods = mod_list(&dir)?;
-    let (server, host) = Server::serve(Arc::new(move |req: &Request| handle(&dir, &mods, req)))
-        .map_err(|e| format!("cannot start Go proxy: {e}"))?;
+    let server = Server::listen(
+        "127.0.0.1:0",
+        Arc::new(move |req: &Request| handle(&dir, &mods, req)),
+    )
+    .map_err(|e| format!("cannot start Go proxy: {e}"))?;
+    let host = server.addr();
     let env = vec![
         ("GONOSUMDB".to_owned(), "*".to_owned()),
         ("GOPROXY".to_owned(), format!("http://{host}/mod")),

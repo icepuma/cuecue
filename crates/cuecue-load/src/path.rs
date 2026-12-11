@@ -56,6 +56,21 @@ pub(crate) fn resolve(dir: &str, p: &str) -> Option<String> {
     Some(out.join("/"))
 }
 
+/// Go's `filepath.Rel(dir, p)` for clean `/`-separated paths below the same root: the
+/// path from `dir` to `p`, `..` included; `"."` for `dir` itself.
+pub(crate) fn rel_path(dir: &str, p: &str) -> String {
+    let d: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    let t: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+    let common = d.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    let mut out: Vec<&str> = vec![".."; d.len() - common];
+    out.extend(&t[common..]);
+    if out.is_empty() {
+        ".".to_owned()
+    } else {
+        out.join("/")
+    }
+}
+
 /// Go's `isLocalImport`: `.`, `..`, `./x`, `../x`.
 pub(crate) fn is_local(p: &str) -> bool {
     p == "." || p == ".." || p.starts_with("./") || p.starts_with("../")

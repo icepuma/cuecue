@@ -1,12 +1,13 @@
 //! The registry's content: modules read from a `_registry` directory and pushed as OCI images
 //! (Go's `modregistrytest.New` and `modzip.Create`), and the `auth.json` gate.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
 
+use cuecue_registry::server::Memory;
 use cuecue_registry::{ModFile, Version};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -30,23 +31,34 @@ pub(super) struct Auth {
     pub(super) use_401_instead_of_403: bool,
 }
 
-/// An in-memory registry (`ocimem` with immutable tags) holding the uploaded modules.
+/// The registry's store and its `auth.json` gate.
 #[derive(Default)]
 pub(super) struct Registry {
-    /// repository → (tags → manifest digest, blobs and manifests by digest).
-    pub(super) repos: BTreeMap<String, Repo>,
+    pub(super) mem: Memory,
     pub(super) auth: Option<Auth>,
 }
 
-#[derive(Default)]
-pub(super) struct Repo {
-    pub(super) tags: BTreeMap<String, String>,
-    /// digest → (media type, content).
-    pub(super) blobs: HashMap<String, (String, Vec<u8>)>,
-    pub(super) manifests: HashMap<String, (String, Vec<u8>)>,
+impl Registry {
+    /// `memregistry`: an empty writable registry (`ocimem` with immutable tags), optionally
+    /// behind basic auth or failing every call.
+    pub(super) fn memory(
+        auth: Option<(String, String)>,
+        fail_with: Option<(String, String)>,
+    ) -> Self {
+        let mut mem = Memory::default();
+        mem.fail_with = fail_with;
+        Registry {
+            auth: auth.map(|(username, password)| Auth {
+                username,
+                password,
+                ..Auth::default()
+            }),
+            mem,
+        }
+    }
 }
 
-fn digest(b: &[u8]) -> String {
+pub(super) fn digest(b: &[u8]) -> String {
     let h = Sha256::digest(b);
     let mut s = String::from("sha256:");
     for x in h {
@@ -60,6 +72,7 @@ impl Registry {
     /// slashes in the path replaced by underscores), under `prefix`.
     pub(super) fn load(dir: &Path, prefix: &str) -> Result<Self, String> {
         let mut reg = Registry::default();
+        reg.mem.read_only = true;
         let mut auth_data = None;
         // modver directory → files (path relative to it, content).
         let mut modules: BTreeMap<String, Files> = BTreeMap::new();
@@ -97,7 +110,23 @@ impl Registry {
             reg.push_depth_first(&byver, &k, prefix, &mut pushed)?;
         }
         if let Some(d) = auth_data {
-            reg.auth = Some(parse_auth(&d).map_err(|e| format!("invalid auth.json: {e}"))?);
+            let auth = parse_auth(&d).map_err(|e| format!("invalid auth.json: {e}"))?;
+            if let Some((allow, deny)) = auth.acl.clone() {
+                // `ocifilter.AccessChecker`: the ACL lets a repository through.
+                let use_401 = auth.use_401_instead_of_403;
+                reg.mem.access = Some(Box::new(move |repo| {
+                    if allow.iter().any(|r| r.is_match(repo))
+                        && !deny.iter().any(|r| r.is_match(repo))
+                    {
+                        Ok(())
+                    } else if use_401 {
+                        Err(super::server::unauthorized(""))
+                    } else {
+                        Err(super::server::denied())
+                    }
+                }));
+            }
+            reg.auth = Some(auth);
         }
         Ok(reg)
     }
@@ -146,7 +175,7 @@ impl Registry {
         } else {
             format!("{prefix}/{base}")
         };
-        let repo = self.repos.entry(repo_name).or_default();
+        let repo = self.mem.repos.entry(repo_name).or_default();
         let config = b"{}".to_vec();
         let desc =
             |mt: &str, b: &[u8]| json!({"mediaType": mt, "digest": digest(b), "size": b.len()});

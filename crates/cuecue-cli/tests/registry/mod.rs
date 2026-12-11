@@ -21,6 +21,35 @@ pub(crate) use server::Server;
 /// Environment variables to set, as name and value.
 type Env = Vec<(String, String)>;
 
+/// `memregistry [-auth=user:pass] [-error=CODE[:message]]`: starts an empty writable registry
+/// and returns its host. `Err(None)` is a usage error.
+pub(crate) fn memregistry(flags: &[String]) -> Result<Server, Option<String>> {
+    let (mut auth, mut fail_with) = (None, None);
+    for f in flags {
+        if let Some(up) = f.strip_prefix("-auth=") {
+            let (u, p) = up.split_once(':').ok_or(None)?;
+            auth = Some((u.to_owned(), p.to_owned()));
+        } else if let Some(e) = f.strip_prefix("-error=") {
+            let (code, msg) = e.split_once(':').unwrap_or((e, ""));
+            if code.is_empty() {
+                return Err(None);
+            }
+            // `MarshalError` sends the error's text minus its code prefix: the message, or
+            // the code itself in lower case when there is none.
+            let msg = if msg.is_empty() {
+                code.to_lowercase().replace('_', " ")
+            } else {
+                msg.to_owned()
+            };
+            fail_with = Some((code.to_owned(), msg));
+        } else {
+            return Err(None);
+        }
+    }
+    Server::start(Registry::memory(auth, fail_with), false)
+        .map_err(|e| Some(format!("cannot start registrytest server: {e}")))
+}
+
 /// Starts a server for each `_registry<id>` directory in `work` and returns the environment it
 /// sets (`CUE_REGISTRY<id>`, `DEBUG_REGISTRY<id>_HOST`), as Go's `setupRegistries`.
 pub(crate) fn setup(work: &Path) -> Result<(Env, Vec<Server>), String> {

@@ -88,7 +88,10 @@ impl Engine {
         // Go's `n.kind == BottomKind`: the fields of a value whose kinds conflict are not
         // evaluated.
         let conflict = (self.store.v(v).extra.as_ref()).is_some_and(|e| e.kind_conflict);
-        let arcs = if cycle || conflict {
+        // A value that came out a disjunction is its disjuncts, which are finalized already;
+        // Go clears such a node's own arcs (`finalizeDisjunctions`).
+        let disjunction = self.store.v(v).is_disjunction;
+        let arcs = if cycle || conflict || disjunction {
             Vec::new()
         } else {
             self.store.v(v).arcs.clone()
