@@ -178,6 +178,8 @@ pub(crate) struct Extra {
     /// Where the positions of the scalar start in `Vertex::pos`: those before are of the
     /// types noted earlier, which are no part of the scalar (Go's `n.scalar`).
     pub scalar_from: u32,
+    /// For the vertex of a `let`: its label in error paths (Go's let arc label).
+    pub let_label: Option<Label>,
 }
 
 /// Identifies a disjunction within a vertex's conjuncts, so disjunct vertices can pick one of
