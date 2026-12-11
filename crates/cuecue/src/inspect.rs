@@ -127,6 +127,12 @@ impl Context {
             .collect()
     }
 
+    /// Whether struct `v` is declared open with `...` (`{a!: number, ...}`), as opposed to
+    /// merely not closed.
+    pub fn is_explicitly_open(&mut self, v: Value) -> bool {
+        self.rt.is_explicitly_open(v.0)
+    }
+
     /// The value elements past the fixed ones of list `v` must unify with (`[...T]`).
     pub fn any_element(&mut self, v: Value) -> Option<Value> {
         self.rt.any_element(v.0).map(Value)
@@ -280,6 +286,32 @@ mod recursion_tests {
         assert_eq!(paths, [Some("#S".into()), Some("#C".into()), None]);
         let c = ctx.disjunction(d.values[1]).unwrap();
         assert_eq!((c.values.len(), c.default), (2, Some(1)));
+    }
+
+    #[test]
+    fn nonconcrete_bound_keeps_kind() {
+        let mut ctx = Context::new();
+        let src = "requests: cpu?: number\nlimits: cpu?: number & >=requests.cpu\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let l = ctx.lookup(root, "limits").unwrap();
+        let f = ctx.fields(l);
+        let c = f[0].value;
+        assert_eq!(ctx.incomplete_kind(c), Kind::NUMBER);
+    }
+
+    #[test]
+    fn explicit_ellipsis() {
+        let mut ctx = Context::new();
+        let src = "#A: {a!: number, ...}\n#B: {a!: number}\nc: {a: 1}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let got: Vec<bool> = ["#A", "#B", "c"]
+            .iter()
+            .map(|n| {
+                let v = ctx.lookup(root, n).unwrap();
+                ctx.is_explicitly_open(v)
+            })
+            .collect();
+        assert_eq!(got, [true, false, false]);
     }
 
     #[test]

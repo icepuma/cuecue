@@ -73,9 +73,13 @@ impl Engine {
             }));
         }
         if vals.len() != want {
-            let which = if vals.len() < want { "few" } else { "many" };
+            let which = if vals.len() < want {
+                "not enough"
+            } else {
+                "too many"
+            };
             return Value::bottom(Bottom::eval(format!(
-                "too {which} arguments in call to {} (have {}, want {want})",
+                "{which} arguments in call to {} (have {}, want {want})",
                 func.name,
                 vals.len()
             )));

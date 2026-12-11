@@ -168,6 +168,13 @@ impl Runtime {
                 k | self.eng.kind_of(&Value::Vertex(x))
             });
         }
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        // An incomplete value (`number & >=x.y` with `x.y` not yet concrete) keeps the kind
+        // its other conjuncts allow.
+        if x.err.as_ref().is_some_and(|e| e.is_incomplete()) {
+            return x.kind;
+        }
         self.eng.kind_of(&Value::Vertex(v))
     }
 
@@ -311,7 +318,7 @@ impl Runtime {
 
     /// The validators of `v` with every argument as a value, including non-literal ones
     /// (`matchN(>=1, [{a!: int}])`, `list.MatchN(1, #S)`), in the order of
-    /// [`Inspector::constraints`].
+    /// `constraints`.
     pub fn validators(&mut self, v: VertexId) -> Vec<(String, Vec<VertexId>)> {
         let w = self.resolved(v);
         let cs = self.eng.store.v(w).constraints().to_vec();
@@ -332,6 +339,23 @@ impl Runtime {
             }
         }
         out
+    }
+
+    /// Whether struct `v` is declared open with `...` (`{a!: number, ...}`), as opposed to
+    /// merely not closed.
+    pub fn is_explicitly_open(&mut self, v: VertexId) -> bool {
+        let w = self.resolved(v);
+        let Some(x) = self.eng.store.v(w).extra.as_ref() else {
+            return false;
+        };
+        x.structs.iter().any(|s| {
+            self.eng
+                .prog
+                .strukt(s.sid)
+                .decls
+                .iter()
+                .any(|d| matches!(d, crate::ir::Decl::Ellipsis))
+        })
     }
 
     /// The constraint for any regular field of struct `v` (Go `LookupPath(AnyString)`): the
