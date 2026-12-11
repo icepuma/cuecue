@@ -45,12 +45,17 @@ mod base64;
 mod data;
 mod error;
 mod fxhash;
+pub mod ini;
 pub mod json;
 pub mod toml;
+pub mod xml;
 pub mod yaml;
 
 pub use cuecue_syntax::{FileId, LineCol, Span};
-pub use data::{Builder, Children, Data, DateTimeKind, Kind, Node, NodeId, NodeRef, line_col};
+pub use data::{
+    Builder, Children, Comment, CommentPos, Data, DateTimeKind, Kind, Node, NodeId, NodeRef,
+    line_col,
+};
 pub use error::{Error, Location};
 
 /// `cue` reads data files through a BOM-stripping reader.

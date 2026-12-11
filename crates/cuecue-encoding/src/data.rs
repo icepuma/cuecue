@@ -62,6 +62,27 @@ pub struct Node<'a> {
     pub span: Span,
 }
 
+/// Where a [`Comment`] goes relative to its node, as CUE attaches YAML comments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommentPos {
+    /// Before the node; on a map key, before the field.
+    Doc,
+    /// At the end of the node's line; on a map key, right after the field's colon.
+    Line,
+    /// After everything inside a map, before its closing brace.
+    End,
+}
+
+/// A comment group carried over from the input (YAML), as `cue import` prints it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub pos: CommentPos,
+    /// An empty line goes before the group.
+    pub section: bool,
+    /// CUE comment lines, each starting with `//`.
+    pub lines: Vec<String>,
+}
+
 /// A decoded input: one or more documents (YAML streams, JSON Lines) over a shared arena.
 #[derive(Clone, Debug, Default)]
 pub struct Data<'a> {
@@ -69,6 +90,8 @@ pub struct Data<'a> {
     nodes: Vec<Node<'a>>,
     children: Vec<NodeId>,
     docs: Vec<NodeId>,
+    /// Sorted by node, stable within a node.
+    comments: Vec<(NodeId, Comment)>,
 }
 
 impl<'a> Data<'a> {
@@ -148,6 +171,14 @@ impl<'d, 'a> NodeRef<'d, 'a> {
             Kind::List(c) | Kind::Map(c) => self.data.children(c),
             _ => &[],
         }
+    }
+
+    /// The comments attached to this node, in order.
+    pub fn comments(self) -> impl Iterator<Item = &'d Comment> + 'd {
+        let cs = &self.data.comments;
+        let lo = cs.partition_point(|(n, _)| n.0 < self.id.0);
+        let hi = cs.partition_point(|(n, _)| n.0 <= self.id.0);
+        cs[lo..hi].iter().map(|(_, c)| c)
     }
 
     /// The text of a string key or value; `None` for other kinds.
@@ -243,7 +274,13 @@ impl<'a> Builder<'a> {
         self.data.get(id)
     }
 
-    pub fn finish(self) -> Data<'a> {
+    /// Attaches a comment to `node`, after those it has.
+    pub fn comment(&mut self, node: NodeId, c: Comment) {
+        self.data.comments.push((node, c));
+    }
+
+    pub fn finish(mut self) -> Data<'a> {
+        self.data.comments.sort_by_key(|(n, _)| n.0);
         self.data
     }
 

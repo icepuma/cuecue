@@ -1,8 +1,9 @@
 //! A port of the libyaml scanner as found in `go.yaml.in/yaml/v3` (`scannerc.go`).
 //!
-//! Comments are skipped rather than collected, but consumed exactly where go-yaml consumes them,
-//! since that affects which tabs are accepted. Marks carry byte offsets for spans plus go-yaml's
-//! character-based index and column, which drive indentation and error lines.
+//! Comments are collected as go-yaml collects them (see `comments.rs`), and consumed exactly
+//! where go-yaml consumes them, since that affects which tabs are accepted. Marks carry byte
+//! offsets for spans plus go-yaml's character-based index and column, which drive indentation
+//! and error lines.
 
 // Columns and indents are bounded by the input length; go-yaml uses signed ints for them.
 #![allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
@@ -10,6 +11,10 @@
 use std::borrow::Cow;
 
 use crate::fxhash::FxHashMap;
+
+mod comments;
+
+pub(crate) use comments::Comment;
 
 /// A position. `index` and `column` count characters, like go-yaml; `byte` is the offset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,6 +128,10 @@ pub(crate) struct Scanner<'a> {
     /// Start of the 512-byte read chunk holding the first character go-yaml's reader rejects.
     bad_chunk: Option<usize>,
     pub(crate) error: Option<YamlError>,
+    /// go-yaml's `parser.comments`: collected comments, consumed by the parser from
+    /// `comments_head` on.
+    pub(crate) comments: Vec<Comment>,
+    pub(crate) comments_head: usize,
 }
 
 fn width(c: u8) -> usize {
@@ -172,6 +181,8 @@ impl<'a> Scanner<'a> {
                 .find(|&(_, c)| !allowed(c))
                 .map(|(i, _)| i / 512 * 512),
             error: None,
+            comments: Vec::new(),
+            comments_head: 0,
         }
     }
 
@@ -404,8 +415,9 @@ impl<'a> Scanner<'a> {
             );
             return Ok(());
         }
+        let scan_mark = self.mark;
         self.scan_to_next_token()?;
-        self.unroll_indent(self.mark.column as isize);
+        self.unroll_indent(self.mark.column as isize, scan_mark);
         if self.is_z(0) {
             return self.fetch_stream_end();
         }
@@ -422,12 +434,21 @@ impl<'a> Scanner<'a> {
                 return self.fetch_document_indicator(Tok::DocumentEnd);
             }
         }
+        // Comments after `:` (or `,` in flow) belong to the token before it.
+        let comment_mark = match self.tokens.last() {
+            Some(t)
+                if (self.flow_level == 0 && c == b':') || (self.flow_level > 0 && c == b',') =>
+            {
+                t.start
+            }
+            _ => self.mark,
+        };
         self.fetch_token(c)?;
         // go-yaml's deferred line-comment scan.
         if self.tokens.last().is_some_and(|t| t.tok == Tok::BlockEntry) {
             return Ok(());
         }
-        self.scan_line_comment();
+        self.scan_line_comment(comment_mark);
         Ok(())
     }
 
@@ -571,13 +592,29 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
 
-    fn unroll_indent(&mut self, column: isize) {
+    fn unroll_indent(&mut self, column: isize, scan_mark: Mark) {
         if self.flow_level > 0 {
             return;
         }
-        // go-yaml positions BLOCK-END tokens at the scan mark minus one; only spans see it.
-        let m = self.mark;
+        // go-yaml positions BLOCK-END tokens at the scan mark minus one, or before the foot
+        // comments of the block; spans keep the current byte offset.
+        let mut block_mark = scan_mark;
+        block_mark.index = block_mark.index.wrapping_sub(1);
         while self.indent > column {
+            let mut stop = block_mark.index;
+            for c in self.comments.iter().rev() {
+                if c.end_mark.index < stop {
+                    break;
+                }
+                if c.start_mark.column as isize == self.indent + 1 {
+                    block_mark = c.start_mark;
+                }
+                stop = c.scan_mark.index;
+            }
+            let m = Mark {
+                byte: self.mark.byte,
+                ..block_mark
+            };
             self.insert(
                 None,
                 Token {
@@ -595,7 +632,7 @@ impl<'a> Scanner<'a> {
             self.mark.column = 0;
             self.mark.line += 1;
         }
-        self.unroll_indent(-1);
+        self.unroll_indent(-1, self.mark);
         self.remove_simple_key()?;
         self.simple_key_allowed = false;
         let m = self.mark;
@@ -611,7 +648,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn fetch_directive(&mut self) -> R<()> {
-        self.unroll_indent(-1);
+        self.unroll_indent(-1, self.mark);
         self.remove_simple_key()?;
         self.simple_key_allowed = false;
         let t = self.scan_directive()?;
@@ -620,7 +657,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn fetch_document_indicator(&mut self, tok: Tok<'a>) -> R<()> {
-        self.unroll_indent(-1);
+        self.unroll_indent(-1, self.mark);
         self.remove_simple_key()?;
         self.simple_key_allowed = false;
         let start = self.mark;
@@ -758,6 +795,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn scan_to_next_token(&mut self) -> R<()> {
+        let scan_mark = self.mark;
         loop {
             if self.mark.column == 0
                 && self.at(0) == 0xef
@@ -771,10 +809,9 @@ impl<'a> Scanner<'a> {
             {
                 self.skip();
             }
+            self.seq_entry_comment_to_head();
             if self.at(0) == b'#' {
-                while !self.is_breakz(0) {
-                    self.skip();
-                }
+                self.scan_comments(scan_mark);
             }
             if self.is_break(0) {
                 self.skip_line();
@@ -783,23 +820,6 @@ impl<'a> Scanner<'a> {
                 }
             } else {
                 return Ok(());
-            }
-        }
-    }
-
-    /// go-yaml's `yaml_parser_scan_line_comment`: a comment after a token on the same line is
-    /// consumed with the blanks (including tabs) before it.
-    fn scan_line_comment(&mut self) {
-        if self.newlines > 0 {
-            return;
-        }
-        let mut peek = 0;
-        while peek < 512 && self.is_blank(peek) {
-            peek += 1;
-        }
-        if peek < 512 && self.at(peek) == b'#' {
-            while !self.is_breakz(0) {
-                self.skip();
             }
         }
     }
@@ -1070,7 +1090,7 @@ impl<'a> Scanner<'a> {
             self.skip();
         }
         if self.at(0) == b'#' {
-            // go-yaml's scan_line_comment, then the skip loop below.
+            self.scan_line_comment(start);
             while !self.is_breakz(0) {
                 self.skip();
             }

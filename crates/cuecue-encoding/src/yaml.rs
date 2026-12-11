@@ -7,6 +7,7 @@
 //! (anchors persist across the documents of a stream), merge keys `<<`, `!!binary`, and the same
 //! error messages and line numbers.
 
+mod comments;
 mod encode;
 mod parser;
 mod resolve;
@@ -20,7 +21,7 @@ use crate::data::{Builder, Data, Kind, NodeId};
 use crate::error::{Error, Location};
 use crate::fxhash::FxHashMap;
 use crate::json::scanner::go_quote;
-use parser::{Ev, Event, Parser};
+use parser::{Ev, Event, EventComments, Parser};
 use resolve::{BOOL, FLOAT, INT, MERGE, NULL, STR};
 use scanner::{ScalarStyle, YamlError};
 
@@ -63,17 +64,24 @@ pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
         anchors: FxHashMap::default(),
         file,
         started: false,
+        doc: EventComments::default(),
     };
     let mut x = Extractor {
         b: Builder::new(file),
         file,
         alias_nodes: 0,
         extracting: Vec::new(),
+        pending: Vec::new(),
+        pending_section: false,
+        last_line: None,
     };
     let mut any = false;
     while let Some(root) = c.document()? {
         any = true;
+        x.add_head(&c.doc.head, c.nodes[root].line);
         let id = x.extract(&c.nodes, root)?;
+        let is_struct = matches!(x.b.get(id).kind, Kind::Map(_));
+        x.add_comments(Some(id), &c.doc.line, &c.doc.foot, is_struct);
         x.b.document(id);
     }
     if !any {
@@ -125,6 +133,12 @@ struct YNode<'a> {
     span: Span,
     children: Vec<usize>,
     alias: usize,
+    /// A flow (`[...]`, `{...}`) collection.
+    flow: bool,
+    /// go-yaml's `HeadComment`, `LineComment` and `FootComment`, `#` included.
+    head: String,
+    line_comment: String,
+    foot: String,
 }
 
 fn span(start: usize, end: usize) -> Span {
@@ -157,6 +171,8 @@ struct Composer<'a> {
     anchors: FxHashMap<Cow<'a, str>, usize>,
     file: FileId,
     started: bool,
+    /// The comments of the current document node.
+    doc: EventComments,
 }
 
 impl<'a> Composer<'a> {
@@ -173,6 +189,35 @@ impl<'a> Composer<'a> {
         )
     }
 
+    /// An alias node for `name`.
+    fn alias(
+        &mut self,
+        name: Cow<'a, str>,
+        start: scanner::Mark,
+        end: scanner::Mark,
+    ) -> Result<usize, Error> {
+        let Some(&target) = self.anchors.get(&name) else {
+            return Err(line_error(
+                self.file,
+                0,
+                span(start.byte, end.byte),
+                format!("unknown anchor '{name}' referenced"),
+            ));
+        };
+        let id = self.push(
+            YKind::Alias,
+            Cow::Borrowed(""),
+            false,
+            ScalarStyle::Plain,
+            name,
+            None,
+            start,
+            end,
+        );
+        self.nodes[id].alias = target;
+        Ok(id)
+    }
+
     /// Composes the next document, returning its root.
     fn document(&mut self) -> Result<Option<usize>, Error> {
         if !self.started {
@@ -183,6 +228,7 @@ impl<'a> Composer<'a> {
             self.started = true;
         }
         let ev = self.next()?;
+        self.doc = std::mem::take(&mut self.p.comments);
         match ev.ev {
             Ev::StreamEnd => return Ok(None),
             Ev::DocumentStart => {}
@@ -207,48 +253,41 @@ impl<'a> Composer<'a> {
                     };
                     self.push(YKind::Scalar, tag, tagged, style, value, anchor, start, end)
                 }
-                Ev::Alias(name) => {
-                    let Some(&target) = self.anchors.get(&name) else {
-                        return Err(line_error(
-                            self.file,
-                            0,
-                            span(start.byte, end.byte),
-                            format!("unknown anchor '{name}' referenced"),
-                        ));
-                    };
-                    let id = self.push(
-                        YKind::Alias,
-                        Cow::Borrowed(""),
-                        false,
-                        ScalarStyle::Plain,
-                        name,
-                        None,
-                        start,
-                        end,
-                    );
-                    self.nodes[id].alias = target;
+                Ev::Alias(name) => self.alias(name, start, end)?,
+                Ev::SequenceStart {
+                    anchor, tag, flow, ..
+                } => {
+                    let id = self.collection(YKind::Seq, anchor, tag, start, end);
+                    self.nodes[id].flow = flow;
                     id
                 }
-                Ev::SequenceStart { anchor, tag, .. } => {
-                    self.collection(YKind::Seq, anchor, tag, start, end)
-                }
-                Ev::MappingStart { anchor, tag, .. } => {
-                    self.collection(YKind::Map, anchor, tag, start, end)
+                Ev::MappingStart {
+                    anchor, tag, flow, ..
+                } => {
+                    let id = self.collection(YKind::Map, anchor, tag, start, end);
+                    self.nodes[id].flow = flow;
+                    id
                 }
                 Ev::SequenceEnd | Ev::MappingEnd => {
                     let Some(id) = stack.pop() else {
                         return Err(self.unexpected(start, &Ev::SequenceEnd, "node"));
                     };
-                    self.nodes[id].span = span(self.nodes[id].span.start as usize, end.byte);
-                    if stack.is_empty() {
+                    let n = &mut self.nodes[id];
+                    n.span = span(n.span.start as usize, end.byte);
+                    self.end_comments(id);
+                    let Some(&parent) = stack.last() else {
                         break id;
-                    }
+                    };
+                    self.completed(parent, id);
                     continue;
                 }
                 other => return Err(self.unexpected(start, &other, "node")),
             };
             if let Some(&parent) = stack.last() {
                 self.nodes[parent].children.push(new);
+                if !matches!(self.nodes[new].kind, YKind::Seq | YKind::Map) {
+                    self.completed(parent, new);
+                }
             }
             if matches!(self.nodes[new].kind, YKind::Seq | YKind::Map) {
                 stack.push(new);
@@ -260,6 +299,7 @@ impl<'a> Composer<'a> {
         if ev.ev != Ev::DocumentEnd {
             return Err(self.unexpected(ev.start, &ev.ev, "DOCUMENT-END"));
         }
+        self.doc.foot = std::mem::take(&mut self.p.comments.foot);
         Ok(Some(root))
     }
 
@@ -302,6 +342,7 @@ impl<'a> Composer<'a> {
         end: scanner::Mark,
     ) -> usize {
         let id = self.nodes.len();
+        let c = std::mem::take(&mut self.p.comments);
         self.nodes.push(YNode {
             kind,
             tag,
@@ -312,6 +353,10 @@ impl<'a> Composer<'a> {
             span: span(start.byte, end.byte),
             children: Vec::new(),
             alias: 0,
+            flow: false,
+            head: c.head,
+            line_comment: c.line,
+            foot: c.foot,
         });
         if let Some(a) = anchor {
             self.anchors.insert(a, id);
@@ -327,6 +372,12 @@ struct Extractor<'a> {
     alias_nodes: usize,
     /// The aliases being expanded, innermost last.
     extracting: Vec<usize>,
+    /// CUE's `pendingHeadComments`: comment lines for the next node built.
+    pending: Vec<String>,
+    /// An empty line goes before the pending comments.
+    pending_section: bool,
+    /// The line of the last node positioned (CUE's `lastOffset`), 1-based.
+    last_line: Option<usize>,
 }
 
 type Field<'a> = (Cow<'a, str>, NodeId, NodeId);
@@ -353,7 +404,8 @@ enum Frame<'a> {
         /// Whether to build a map node, or hand the fields back to a merge.
         build: bool,
     },
-    Alias,
+    /// The alias node, and the position tracking to restore after it.
+    Alias(usize, Option<usize>),
 }
 
 impl<'a> Extractor<'a> {
@@ -425,12 +477,19 @@ impl<'a> Extractor<'a> {
     ) -> Result<Option<NodeId>, Error> {
         let n = &nodes[id];
         self.count(n)?;
+        self.add_head(&n.head, n.line);
         match n.kind {
             YKind::Scalar => {
                 let (kind, _) = self.scalar(n)?;
-                Ok(Some(self.b.scalar(kind, n.span)))
+                self.last_line = Some(n.line);
+                let s = self.b.scalar(kind, n.span);
+                self.node_comments(s, n);
+                Ok(Some(s))
             }
             YKind::Seq => {
+                if self.last_line.is_none_or(|l| n.line >= l) {
+                    self.last_line = Some(n.line);
+                }
                 stack.push(Frame::Seq {
                     id,
                     next: 0,
@@ -451,7 +510,7 @@ impl<'a> Extractor<'a> {
             }
             YKind::Alias => {
                 self.enter(nodes, id)?;
-                stack.push(Frame::Alias);
+                stack.push(Frame::Alias(id, self.last_line.take()));
                 self.begin(nodes, n.alias, stack)
             }
         }
@@ -478,9 +537,11 @@ impl<'a> Extractor<'a> {
                         Some(Pending::New(label, key)) => fields.push((label, key, v)),
                         None => {}
                     },
-                    Some(Frame::Alias) => {
+                    Some(&mut Frame::Alias(alias, saved)) => {
                         stack.pop();
                         self.extracting.pop();
+                        self.last_line = saved;
+                        self.node_comments(v, &nodes[alias]);
                         ret = Some(v);
                         continue;
                     }
@@ -497,6 +558,7 @@ impl<'a> Extractor<'a> {
                         ret = self.begin(nodes, c, &mut stack)?;
                     } else {
                         let list = self.b.list(items, n.span);
+                        self.node_comments(list, n);
                         stack.pop();
                         ret = Some(list);
                     }
@@ -517,7 +579,9 @@ impl<'a> Extractor<'a> {
                                 entries.push(*k);
                                 entries.push(*v);
                             }
-                            ret = Some(self.b.map(&entries, n.span));
+                            let map = self.b.map(&entries, n.span);
+                            self.node_comments(map, n);
+                            ret = Some(map);
                         } else {
                             *out = std::mem::take(fields);
                         }
@@ -527,6 +591,7 @@ impl<'a> Extractor<'a> {
                     *next += 2;
                     let (k, v) = (pair[0], pair[1]);
                     let kn = &nodes[k];
+                    self.add_head(&kn.head, kn.line);
                     if kn.kind == YKind::Scalar && kn.value == "<<" && kn.tag == MERGE {
                         *merge_values = true;
                         self.merge(nodes, v, fields)?;
@@ -538,16 +603,21 @@ impl<'a> Extractor<'a> {
                     } else {
                         None
                     };
-                    *pending = Some(if let Some(i) = replace {
-                        Pending::Replace(i)
-                    } else {
-                        let key = self.b.string(label.clone(), kn.span);
-                        Pending::New(label, key)
+                    self.last_line = Some(kn.line);
+                    let key = replace
+                        .is_none()
+                        .then(|| self.b.string(label.clone(), kn.span));
+                    self.add_comments(key, &kn.line_comment, &kn.foot, false);
+                    *pending = Some(match (replace, key) {
+                        (Some(i), _) => Pending::Replace(i),
+                        (None, Some(key)) => Pending::New(label, key),
+                        (None, None) => unreachable!(),
                     });
                     ret = self.begin(nodes, v, &mut stack)?;
                 }
                 // Alias frames complete when their value is delivered.
-                Frame::Alias => {
+                Frame::Alias(_, saved) => {
+                    self.last_line = *saved;
                     stack.pop();
                     self.extracting.pop();
                 }
