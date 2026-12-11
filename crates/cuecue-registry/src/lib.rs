@@ -46,6 +46,7 @@ mod auth;
 mod cache;
 mod config;
 mod error;
+mod httplog;
 mod login;
 mod mirror;
 mod modfile;

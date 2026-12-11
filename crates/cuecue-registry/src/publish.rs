@@ -392,7 +392,12 @@ fn write_index(dir: &Path, manifests: &[(String, String, usize)]) -> Result<()> 
 }
 
 /// A JSON string as Go's `encoding/json` writes it (HTML characters escaped).
-fn json_string(s: &str) -> String {
+pub(crate) fn json_string(s: &str) -> String {
+    json_escape(s, true)
+}
+
+/// `encoding/json` string escaping, with or without its HTML escapes (`<`, `>`, `&`).
+pub(crate) fn json_escape(s: &str, html: bool) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
         match c {
@@ -401,7 +406,10 @@ fn json_string(s: &str) -> String {
             '\n' => o.push_str("\\n"),
             '\r' => o.push_str("\\r"),
             '\t' => o.push_str("\\t"),
-            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+            '<' | '>' | '&' if html => {
+                let _ = write!(o, "\\u{:04x}", c as u32);
+            }
+            '\u{2028}' | '\u{2029}' => {
                 let _ = write!(o, "\\u{:04x}", c as u32);
             }
             c if (c as u32) < 0x20 => {

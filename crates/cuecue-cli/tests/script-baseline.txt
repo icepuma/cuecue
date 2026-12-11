@@ -191,6 +191,7 @@ load_underscore
 load_with_unnamed_pkg
 login_token
 login_unsupported
+mod_httplog
 modedit_initial
 modedit_nomajorversion
 modedit_nonstrict

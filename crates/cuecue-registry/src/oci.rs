@@ -6,6 +6,7 @@
 use crate::auth::{self, Challenge, Creds, DockerConfig, Login};
 use crate::config::{Env, Location};
 use crate::error::{Error, Result};
+use crate::httplog;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256, Sha512};
 use std::collections::{BTreeMap, HashMap};
@@ -14,7 +15,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ureq::Body;
 use ureq::http::Response;
 
-const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json";
+const MANIFEST_ACCEPT: &[&str] = &[
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.oci.artifact.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "*/*",
+];
+/// `ociclient.DefaultListPageSize`.
+const LIST_PAGE_SIZE: usize = 1000;
 /// Manifests larger than this are rejected (the OCI spec suggests registries cap at 4 MiB).
 const MAX_MANIFEST: u64 = 4 << 20;
 const OAUTH_CLIENT_ID: &str = "cuelabs-ociauth";
@@ -39,6 +50,8 @@ struct State {
 pub(crate) struct Client {
     agent: ureq::Agent,
     env: Env,
+    /// `CUE_DEBUG=http`.
+    log: bool,
     state: Mutex<State>,
 }
 
@@ -66,12 +79,13 @@ impl Client {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .tls_config(tls)
-            .user_agent(concat!("cuecue/", env!("CARGO_PKG_VERSION")))
+            .user_agent(httplog::user_agent())
             .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
             .build()
             .new_agent();
         Client {
             agent,
+            log: httplog::enabled(&env),
             env,
             state: Mutex::new(State::default()),
         }
@@ -118,7 +132,7 @@ impl Client {
         let mut v = Verifier::new(digest, &format!("blob {digest} of {module}"))?;
         let url = format!("{}/blobs/{digest}", base(loc));
         let resp = self
-            .get(&url, loc, "*/*")
+            .get(&url, loc, &[])
             .map_err(|e| request_err(e, loc, module, &url))?;
         if !resp.status().is_success() {
             not_found_or_err::<()>(resp, loc, module)?;
@@ -147,15 +161,16 @@ impl Client {
         v.finish(n_total, Some(size))
     }
 
-    /// `GET /v2/<repo>/tags/list`, following `Link` pagination. `None` if the repository does
-    /// not exist.
+    /// `GET /v2/<repo>/tags/list?n=1000`, paging as Go's `ociclient` does: a short or overlong
+    /// page is the last, else the `Link` header or a `last` parameter gives the next. `None` if
+    /// the repository does not exist.
     pub(crate) fn list_tags(&self, loc: &Location, module: &str) -> Result<Option<Vec<String>>> {
         let scheme = if loc.insecure { "http" } else { "https" };
-        let mut url = format!("{}/tags/list", base(loc));
+        let mut url = format!("{}/tags/list?n={LIST_PAGE_SIZE}", base(loc));
         let mut tags = Vec::new();
         loop {
             let mut resp = self
-                .get(&url, loc, "application/json")
+                .get(&url, loc, &[])
                 .map_err(|e| request_err(e, loc, module, &url))?;
             if !resp.status().is_success() {
                 return not_found_or_err::<()>(resp, loc, module).map(|_| None);
@@ -169,24 +184,34 @@ impl Client {
                 .map_err(|e| net(loc, &e))?;
             let v: Value = serde_json::from_slice(&body)
                 .map_err(|e| registry_err(loc, module, 200, format!("invalid tag list: {e}")))?;
-            tags.extend(
-                v.get("tags")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(String::from),
-            );
-            match next {
-                Some(n) if n.starts_with('/') => url = format!("{scheme}://{}{n}", loc.host),
-                Some(n) => url = n,
-                None => return Ok(Some(tags)),
+            let page: Vec<String> = v
+                .get("tags")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect();
+            if page.len() != LIST_PAGE_SIZE {
+                tags.extend(page);
+                return Ok(Some(tags));
             }
+            url = match next {
+                Some(n) if n.starts_with('/') => format!("{scheme}://{}{n}", loc.host),
+                Some(n) => n,
+                None => {
+                    let mut u = format!("{}/tags/list", base(loc));
+                    query(&mut u, "last", page.last().map_or("", String::as_str));
+                    query(&mut u, "n", &LIST_PAGE_SIZE.to_string());
+                    u
+                }
+            };
+            tags.extend(page);
         }
     }
 
     /// Sends a GET with whatever auth we have, answering one 401 challenge.
-    fn get(&self, url: &str, loc: &Location, accept: &str) -> Result<Response<Body>> {
+    fn get(&self, url: &str, loc: &Location, accept: &[&str]) -> Result<Response<Body>> {
         self.request(&Req {
             method: "GET",
             url,
@@ -198,7 +223,7 @@ impl Client {
     /// `HEAD /v2/<repo>/blobs/<digest>` (`ResolveBlob`): the blob's size, if the registry has
     /// it.
     pub(crate) fn resolve_blob(&self, loc: &Location, digest: &str) -> Result<Option<u64>> {
-        self.head(&format!("{}/blobs/{digest}", base(loc)), loc)
+        self.head(&format!("{}/blobs/{digest}", base(loc)), loc, &[])
     }
 
     /// POSTs a form without registry auth (the OAuth endpoints): status and body.
@@ -206,12 +231,16 @@ impl Client {
         &self,
         url: &str,
         form: &[(&str, &str)],
+        redact: Option<(&str, &str)>,
     ) -> std::result::Result<(u16, Vec<u8>), String> {
-        let mut resp = self
-            .agent
-            .post(url)
-            .send_form(form.iter().copied())
-            .map_err(|e| e.to_string())?;
+        let body = form_body(form);
+        let mut resp = self.exec(
+            "POST",
+            url,
+            &[("Content-Type", FORM)],
+            Some(body.as_bytes()),
+            redact,
+        )?;
         let body = resp
             .body_mut()
             .with_config()
@@ -224,15 +253,19 @@ impl Client {
     /// `HEAD /v2/<repo>/manifests/<digest>` (`ResolveManifest`): whether the registry has it.
     pub(crate) fn has_manifest(&self, loc: &Location, digest: &str) -> Result<bool> {
         Ok(self
-            .head(&format!("{}/manifests/{digest}", base(loc)), loc)?
+            .head(
+                &format!("{}/manifests/{digest}", base(loc)),
+                loc,
+                MANIFEST_ACCEPT,
+            )?
             .is_some())
     }
 
-    fn head(&self, url: &str, loc: &Location) -> Result<Option<u64>> {
+    fn head(&self, url: &str, loc: &Location, accept: &[&str]) -> Result<Option<u64>> {
         let resp = self.request(&Req {
             method: "HEAD",
             url,
-            accept: MANIFEST_ACCEPT,
+            accept,
             ..Req::pull(loc)
         })?;
         if !resp.status().is_success() {
@@ -254,9 +287,7 @@ impl Client {
         digest: &str,
     ) -> std::result::Result<Vec<Value>, String> {
         let url = format!("{}/referrers/{digest}", base(loc));
-        let resp = self
-            .get(&url, loc, "application/vnd.oci.image.index.v1+json")
-            .map_err(|e| e.to_string())?;
+        let resp = self.get(&url, loc, &[]).map_err(|e| e.to_string())?;
         let body = if resp.status().as_u16() == 404 {
             let tag_loc = Location {
                 tag: digest.replacen(':', "-", 1),
@@ -377,24 +408,60 @@ impl Client {
     }
 
     fn send(&self, r: &Req<'_>, auth: Option<&str>) -> Result<Response<Body>> {
-        let mut req = ureq::http::Request::builder()
-            .method(r.method)
-            .uri(r.url)
-            .header("Accept", r.accept);
+        let mut headers: Vec<(&str, &str)> = r.accept.iter().map(|a| ("Accept", *a)).collect();
         if let Some(a) = auth {
-            req = req.header("Authorization", a);
+            headers.push(("Authorization", a));
         }
         if let Some(ct) = r.content_type {
-            req = req.header("Content-Type", ct);
+            headers.push(("Content-Type", ct));
         }
         if let Some(cr) = r.content_range {
-            req = req.header("Content-Range", cr);
+            headers.push(("Content-Range", cr));
         }
-        let res = match r.body {
+        self.exec(r.method, r.url, &headers, r.body, None)
+            .map_err(|e| net(r.loc, &e))
+    }
+
+    /// Runs one HTTP request. Every request goes through here, so `CUE_DEBUG=http` logs it.
+    fn exec(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        redact: Option<(&str, &str)>,
+    ) -> std::result::Result<Response<Body>, String> {
+        let ua = httplog::user_agent();
+        let mut all = headers.to_vec();
+        all.push(("User-Agent", &ua));
+        let log = self
+            .log
+            .then(|| httplog::Exchange::request(method, url, &all, body, redact));
+        let mut req = ureq::http::Request::builder().method(method).uri(url);
+        for (k, v) in &all {
+            req = req.header(*k, *v);
+        }
+        // Like Go, send a body-less POST or PUT with `Content-Length: 0`.
+        let body = body.or(matches!(method, "POST" | "PUT" | "PATCH").then_some(&[][..]));
+        let res = match body {
             Some(b) => req.body(b).map(|q| self.agent.run(q)),
             None => req.body(()).map(|q| self.agent.run(q)),
         };
-        res.map_err(|e| net(r.loc, &e))?.map_err(|e| net(r.loc, &e))
+        match res
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
+        {
+            Ok(r) => Ok(match &log {
+                Some(x) => x.response(r),
+                None => r,
+            }),
+            Err(e) => {
+                if let Some(x) = &log {
+                    x.error(&e);
+                }
+                Err(e)
+            }
+        }
     }
 
     fn docker(&self) -> Result<Arc<DockerConfig>> {
@@ -527,11 +594,16 @@ impl Client {
                 ("grant_type", "refresh_token"),
                 ("refresh_token", &refresh),
             ]);
+            let body = form_body(&form);
             let r = self
-                .agent
-                .post(realm)
-                .send_form(form)
-                .map_err(|e| fail(e.to_string()))?;
+                .exec(
+                    "POST",
+                    realm,
+                    &[("Content-Type", FORM)],
+                    Some(body.as_bytes()),
+                    None,
+                )
+                .map_err(fail)?;
             if r.status().as_u16() != 404 {
                 resp = Some(r);
             }
@@ -546,11 +618,14 @@ impl Client {
             if !service.is_empty() {
                 query(&mut url, "service", &service);
             }
-            let mut req = self.agent.get(&url);
-            if !creds.username.is_empty() && !creds.password.is_empty() {
-                req = req.header("Authorization", basic(creds));
-            }
-            req.call().map_err(|e| fail(e.to_string()))?
+            let auth = basic(creds);
+            let headers: &[(&str, &str)] =
+                if !creds.username.is_empty() && !creds.password.is_empty() {
+                    &[("Authorization", &auth)]
+                } else {
+                    &[]
+                };
+            self.exec("GET", &url, headers, None, None).map_err(fail)?
         };
         let status = resp.status().as_u16();
         let body = resp
@@ -622,14 +697,19 @@ impl Client {
         }
         let scheme = if loc.insecure { "http" } else { "https" };
         let url = format!("{scheme}://{}/login/oauth/token", loc.host);
+        let body = form_body(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", login.refresh_token.as_str()),
+        ]);
         let mut resp = self
-            .agent
-            .post(&url)
-            .send_form([
-                ("grant_type", "refresh_token"),
-                ("refresh_token", login.refresh_token.as_str()),
-            ])
-            .map_err(|e| fail(e.to_string()))?;
+            .exec(
+                "POST",
+                &url,
+                &[("Content-Type", FORM)],
+                Some(body.as_bytes()),
+                None,
+            )
+            .map_err(fail)?;
         let status = resp.status().as_u16();
         let body = resp
             .body_mut()
@@ -678,7 +758,7 @@ struct Req<'a> {
     scope: String,
     method: &'static str,
     url: &'a str,
-    accept: &'a str,
+    accept: &'a [&'a str],
     content_type: Option<&'a str>,
     content_range: Option<&'a str>,
     body: Option<&'a [u8]>,
@@ -701,7 +781,7 @@ impl<'a> Req<'a> {
             scope,
             method: "GET",
             url: "",
-            accept: "*/*",
+            accept: &[],
             content_type: None,
             content_range: None,
             body: None,
@@ -952,6 +1032,19 @@ fn parse_next_link(link: &str) -> Option<String> {
                 .to_owned()
         })
     })
+}
+
+const FORM: &str = "application/x-www-form-urlencoded";
+
+/// A form body as `url.Values.Encode` writes it: sorted by key, query-escaped.
+fn form_body(form: &[(&str, &str)]) -> String {
+    let mut f = form.to_vec();
+    f.sort_by_key(|&(k, _)| k);
+    let enc: Vec<String> = f
+        .iter()
+        .map(|(k, v)| format!("{}={}", httplog::escape(k), httplog::escape(v)))
+        .collect();
+    enc.join("&")
 }
 
 fn query(url: &mut String, key: &str, val: &str) {
