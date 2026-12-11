@@ -38,6 +38,9 @@ pub struct FieldInfo {
     /// The doc comment was written after a blank line.
     pub section: bool,
     pub attrs: Vec<Attr>,
+    /// Doc comments right before the closing brace of a struct this field ends, each with
+    /// whether it follows a blank line; they print after the field.
+    pub trailing: Vec<(String, bool)>,
 }
 
 impl FieldInfo {
@@ -118,6 +121,7 @@ impl Runtime {
                 continue;
             }
             let (docs, attrs, section) = self.meta(a);
+            let trailing = self.trailing(a);
             // Go's format joins a field's doc comment groups with an empty `//` line
             // (`mergeDocComments`).
             let doc = (!docs.is_empty()).then(|| docs.join("\n\n"));
@@ -131,6 +135,7 @@ impl Runtime {
                 doc,
                 section,
                 attrs,
+                trailing,
             });
         }
         out
@@ -158,6 +163,21 @@ impl Runtime {
             }
         }
         (docs, attrs, section)
+    }
+
+    /// The doc comments after the declarations of field `v` that end a struct, each once
+    /// (Go's `extractDocs` keeps those of `Position != 0`, skipping repeated texts).
+    fn trailing(&self, v: VertexId) -> Vec<(String, bool)> {
+        let mut out: Vec<(String, bool)> = Vec::new();
+        for c in &self.eng.store.v(v).conjuncts {
+            let ConjExpr::Expr(e) = c.expr else { continue };
+            if let Some((d, section)) = self.eng.prog.meta.get(&e).and_then(|m| m.trailing.as_ref())
+                && !out.iter().any(|(t, _)| **t == **d)
+            {
+                out.push((d.to_string(), *section));
+            }
+        }
+        out
     }
 
     /// The doc comment of the first declaration of field `v` that has one (Go's
