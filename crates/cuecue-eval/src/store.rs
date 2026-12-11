@@ -180,6 +180,9 @@ pub(crate) struct Extra {
     pub scalar_from: u32,
     /// For the vertex of a `let`: its label in error paths (Go's let arc label).
     pub let_label: Option<Label>,
+    /// Go's `AddChildError` (a `ChildError` `BaseValue`): the first fatal error of a field
+    /// that `faultsParent`, with the vertex it arose in. Set when the vertex is finalized.
+    pub child_err: Option<(VertexId, Arc<Bottom>)>,
 }
 
 /// Identifies a disjunction within a vertex's conjuncts, so disjunct vertices can pick one of

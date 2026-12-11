@@ -729,3 +729,28 @@ fn a_failed_field_stops_the_disjunctions_like_go_init_arcs() {
     assert!(e.contains("conflicting values"), "{e}");
     assert!(!e.contains("empty disjunction"), "{e}");
 }
+
+/// Go's `completeAllArcs`: a field's fatal error is its parent's value too (`AddChildError`),
+/// an optional field's is not.
+#[test]
+fn failing_field_fails_its_parent() {
+    let src = "x: {\n\ta: 1\n\tb: c: int & >=100\n\tb: c: 0\n\td?: 1 & 2\n}\ny: z?: 1 & 2\n";
+    let p = parse_file(src, FileId(0));
+    let mut rt = Runtime::new(Registry::with_core());
+    let id = rt.declare_package("main");
+    let files = [SourceFile {
+        file: 0,
+        ast: &p.ast,
+        src,
+    }];
+    assert!(rt.compile_package(id, "main", &files, &|_| None).is_empty());
+    let root = rt.root(id);
+    let x = rt.lookup_path(root, &["x"]).unwrap();
+    let e = rt.bottom(x).unwrap();
+    assert_eq!(e.msg, "invalid value 0 (out of bound >=100)");
+    let (at, _) = rt.child_error(root).unwrap();
+    let path = rt.path_labels(at);
+    assert_eq!(rt.path_string(&path), "x.b.c");
+    let y = rt.lookup_path(root, &["y"]).unwrap();
+    assert!(rt.bottom(y).is_none());
+}
