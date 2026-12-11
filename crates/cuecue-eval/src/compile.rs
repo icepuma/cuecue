@@ -195,14 +195,17 @@ impl<'a> Compiler<'a> {
                 self.add_import(&mut frame, spec);
             }
             self.frames.push(frame);
-            let sc = f.ast[f.ast.file.attrs].iter().any(|a| {
-                a.name(self.src) == "experiment"
-                    && a.body(self.src)
-                        .split(',')
-                        .any(|e| e.trim() == "shortcircuit")
-            });
-            if sc {
+            let experiment = |name: &str| {
+                f.ast[f.ast.file.attrs].iter().any(|a| {
+                    a.name(self.src) == "experiment"
+                        && a.body(self.src).split(',').any(|e| e.trim() == name)
+                })
+            };
+            if experiment("shortcircuit") {
                 self.prog.short_circuit.push(f.file);
+            }
+            if experiment("openlists") {
+                self.prog.open_lists.push(f.file);
             }
             let decls = f.ast.file.decls;
             let span = Span::new(0, 0);
