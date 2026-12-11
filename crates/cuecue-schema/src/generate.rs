@@ -1104,7 +1104,16 @@ impl<V: SchemaValue> Gen<'_, V> {
         let mut out = Vec::new();
         for a in args {
             match a.expr() {
-                (Op::And, xs) => out.extend(self.list_validators(&xs, mode)?),
+                (Op::And, xs) => {
+                    if self.depth > MAX_DEPTH {
+                        self.errs.push("value nested too deeply".into());
+                        return None;
+                    }
+                    self.depth += 1;
+                    let vs = self.list_validators(&xs, mode);
+                    self.depth -= 1;
+                    out.extend(vs?);
+                }
                 (Op::Call, _) => out.push(self.make_item(a, mode)),
                 (Op::None | Op::Selector, _) => {
                     if a.reference().is_none() {

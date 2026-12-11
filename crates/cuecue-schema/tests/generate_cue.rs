@@ -19,7 +19,11 @@ fn go_testdata_generate() {
     let show = std::env::var_os("CUECUE_SCHEMA_FAILURES").is_some();
     let (mut total, mut pass) = (0, 0);
     let mut failed = Vec::new();
+    let only = std::env::var("CUECUE_SCHEMA_ONLY").ok();
     for (name, comment, sections) in common::archives("generate") {
+        if only.as_deref().is_some_and(|o| !name.contains(o)) {
+            continue;
+        }
         let Some(want) = common::section(&sections, "out/generate-v3/schema") else {
             continue;
         };
@@ -52,7 +56,10 @@ fn go_testdata_generate() {
         }
     }
     eprintln!("generate (via cuecue): {pass}/{total} agree; failing: {failed:?}");
-    assert!(pass >= KNOWN_PASSING, "regressed: {pass} < {KNOWN_PASSING}");
+    assert!(
+        only.is_some() || pass >= KNOWN_PASSING,
+        "regressed: {pass} < {KNOWN_PASSING}"
+    );
 }
 
 /// Ratchet: raise as the facade and generator close gaps.
