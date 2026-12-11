@@ -31,7 +31,8 @@ fn differential() {
             .expect("valid expectation");
         let got = common::export(src)
             .and_then(|j| serde_json::from_str::<Value>(&j).map_err(|e| e.to_string()));
-        let ok = matches!(&got, Ok(g) if g.to_string() == want.to_string());
+        // Compare the text: field order and number spelling matter.
+        let ok = matches!(&got, Ok(g) if serde_json::to_string(g).ok() == serde_json::to_string(&want).ok());
         let id = format!("{pkg}.{field}");
         let row = by_pkg.entry(pkg.to_owned()).or_default();
         row.0 += 1;
