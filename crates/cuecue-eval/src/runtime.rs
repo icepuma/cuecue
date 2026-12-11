@@ -627,6 +627,20 @@ impl Runtime {
         self.eng.store.v(v).arcs.clone()
     }
 
+    /// The fields of the evaluated value of `v` as Go's `Vertex.Arcs` holds them: a value
+    /// cuecue shares within the field itself (at the same path) counts as the field's own,
+    /// while a field sharing another one's value through a reference has none of its own,
+    /// as in Go's structure sharing.
+    pub fn value_arcs(&mut self, v: VertexId) -> Vec<VertexId> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        if w != v && self.eng.path_of(w) == self.eng.path_of(v) {
+            self.eng.expand(w);
+            return self.eng.store.v(w).arcs.clone();
+        }
+        self.eng.store.v(v).arcs.clone()
+    }
+
     /// The label of field `v`.
     pub fn label(&self, v: VertexId) -> Label {
         self.eng.store.v(v).label

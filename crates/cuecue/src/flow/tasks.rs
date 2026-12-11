@@ -98,8 +98,8 @@ impl Controller {
         t.map_or(Slot::None, Slot::Task)
     }
 
-    fn tag_children(&mut self, ctx: &Context, n: VertexId, t: usize) {
-        for a in ctx.rt.arcs(n) {
+    fn tag_children(&mut self, ctx: &mut Context, n: VertexId, t: usize) {
+        for a in ctx.rt.value_arcs(n) {
             self.nodes.insert(a, Slot::Task(t));
             self.tag_children(ctx, a, t);
         }

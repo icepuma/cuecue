@@ -320,24 +320,37 @@ impl Engine {
     }
 
     /// Regular fields of a struct value, in order.
-    pub(crate) fn struct_fields(&mut self, v: &Value) -> Option<Vec<(Label, VertexId)>> {
+    pub(crate) fn struct_fields(&mut self, v: &Value) -> Option<Vec<(Label, Value)>> {
         let Value::Vertex(w) = v else { return None };
         self.expand(*w);
         let w = self.store.deref(*w);
         if !self.store.v(w).is_struct {
             return None;
         }
-        // In Go's field order, as `Value.Fields` iterates them.
+        // In Go's field order, as `Value.Fields` iterates them; a required field is
+        // there as the error that it is not present.
         let arcs = self.field_order(w);
-        Some(
-            arcs.into_iter()
-                .filter_map(|a| {
-                    let ax = self.store.v(a);
-                    (ax.label.is_regular() && ax.arc_type == ArcType::Member)
-                        .then_some((ax.label, a))
-                })
-                .collect(),
-        )
+        let mut out = Vec::with_capacity(arcs.len());
+        for a in arcs {
+            let (label, at) = {
+                let ax = self.store.v(a);
+                (ax.label, ax.arc_type)
+            };
+            if !label.is_regular() {
+                continue;
+            }
+            match at {
+                ArcType::Member => out.push((label, Value::Vertex(a))),
+                ArcType::Required => {
+                    let pos = self.conjunct_positions(a);
+                    let b = crate::error::Bottom::incomplete("field is required but not present")
+                        .at_all(&pos);
+                    out.push((label, Value::Bottom(std::sync::Arc::new(b))));
+                }
+                _ => {}
+            }
+        }
+        Some(out)
     }
 
     /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,
