@@ -290,6 +290,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.indent = "\t".into();
     popts.inline_imports = EvalArgs::on(a.inline_imports);
     popts.compact = sink.compact;
+    popts.language_version.clone_from(&a.language_version);
     sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.

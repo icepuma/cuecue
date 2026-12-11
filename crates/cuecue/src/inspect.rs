@@ -228,6 +228,23 @@ impl Context {
         self.rt.def_file(v.0, inline_imports)
     }
 
+    /// [`Context::def_file`] for a target language version: aliases print in the postfix
+    /// form from v0.18.0 on (`postfix_aliases`), else as `X=`.
+    pub fn def_file_for(
+        &mut self,
+        v: Value,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>) {
+        self.rt.def_file_for(v.0, inline_imports, postfix_aliases)
+    }
+
+    /// [`Context::def_syntax`] for a target language version (see
+    /// [`Context::def_file_for`]).
+    pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
+        self.rt.def_syntax_for(v.0, postfix_aliases)
+    }
+
     /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
     pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
         self.rt.subsumes(a.0, b.0)
