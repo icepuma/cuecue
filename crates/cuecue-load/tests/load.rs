@@ -434,3 +434,45 @@ fn form_qualifiers() {
     assert_eq!(err(&["data+graph:", "ok.cue"]), "invalid tag combination");
     assert_eq!(err(&["final:", "ok.cue"]), "unknown filetype final");
 }
+
+#[test]
+fn ini_and_xml_qualifiers() {
+    use cuecue_load::FileKind;
+    let m = fs(&[
+        ("a.ini", "[s]\nk = v\n"),
+        ("a.xml", "<r>x</r>"),
+        ("a.conf", "k = v\n"),
+    ]);
+    let l = Loader::new(&m, "");
+    let kind = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        l.load(&args)
+            .map(|i| i[0].data[0].kind)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(kind(&["a.ini"]), Ok(FileKind::Ini(None)));
+    assert_eq!(
+        kind(&["flavor=git:", "a.ini"]),
+        Ok(FileKind::Ini(Some("git")))
+    );
+    assert_eq!(
+        kind(&["ini+flavor=python:", "a.conf"]),
+        Ok(FileKind::Ini(Some("python")))
+    );
+    assert_eq!(kind(&["koala:", "a.xml"]), Ok(FileKind::XmlKoala));
+    assert_eq!(kind(&["xml+koala:", "a.xml"]), Ok(FileKind::XmlKoala));
+    assert_eq!(
+        kind(&["a.xml"]),
+        Err("xml requires a variant, such as: xml+koala".into())
+    );
+    assert_eq!(
+        kind(&["ini+flavor=bogus:", "a.ini"]),
+        Err("invalid value \"bogus\" for tag \"flavor\"; must be one of: git, python, systemd, windows".into())
+    );
+    assert_eq!(
+        kind(&["ini+flavor=git+flavor=systemd:", "a.ini"]),
+        Err("conflicting values for tag \"flavor\": \"git\" and \"systemd\"".into())
+    );
+    let i = &l.load(&["koala:".into(), "a.xml".into()]).unwrap()[0];
+    assert!(i.data[0].decode(cuecue_encoding::FileId(0)).is_ok());
+}

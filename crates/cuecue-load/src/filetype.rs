@@ -15,6 +15,11 @@ pub enum FileKind {
     Text,
     /// Raw bytes, as a CUE bytes value (`.wasm`, or `type=binary`).
     Binary,
+    /// INI (`.ini`), with a flavor (`ini+flavor=git`) or the generic one.
+    Ini(Option<&'static str>),
+    /// XML read with the Koala convention (`xml+koala`, `koala`). A plain `.xml` file has no
+    /// interpretation: it is [`FileKind::Unsupported`]`("xml")`.
+    XmlKoala,
     /// A known `cue` encoding cuecue does not decode (`.xml`, `.ini`, `.proto`, `.textproto`, `.go`).
     Unsupported(&'static str),
 }
@@ -31,7 +36,7 @@ impl FileKind {
             ".txt" => FileKind::Text,
             ".wasm" => FileKind::Binary,
             ".xml" => FileKind::Unsupported("xml"),
-            ".ini" => FileKind::Unsupported("ini"),
+            ".ini" => FileKind::Ini(None),
             ".go" => FileKind::Unsupported("go"),
             ".proto" => FileKind::Unsupported("proto"),
             ".textproto" | ".textpb" => FileKind::Unsupported("textproto"),
@@ -50,7 +55,8 @@ impl FileKind {
             "text" => FileKind::Text,
             "binary" => FileKind::Binary,
             "xml" => FileKind::Unsupported("xml"),
-            "ini" => FileKind::Unsupported("ini"),
+            "ini" => FileKind::Ini(None),
+            "koala" => FileKind::XmlKoala,
             "proto" => FileKind::Unsupported("proto"),
             "textproto" => FileKind::Unsupported("textproto"),
             _ => return None,
@@ -72,6 +78,8 @@ impl FileKind {
             FileKind::Toml => "toml",
             FileKind::Text => "text",
             FileKind::Binary => "binary",
+            FileKind::Ini(_) => "ini",
+            FileKind::XmlKoala => "xml",
             FileKind::Unsupported(e) => e,
         }
     }

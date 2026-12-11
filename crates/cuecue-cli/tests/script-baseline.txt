@@ -22,6 +22,7 @@ embed_windows
 empty_yaml
 encoding_empty
 encoding_toml
+encoding_xml_koala
 eval_concrete
 eval_datapkg
 eval_e_hidden

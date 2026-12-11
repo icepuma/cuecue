@@ -295,8 +295,7 @@ impl Loader<'_> {
     #[allow(clippy::too_many_lines)] // mirrors Go's cueFilesPackage
     pub(crate) fn load_files(&self, args: &[&str]) -> Result<Instance, LoadError> {
         let loc = self.main_loc();
-        let mut scope: Option<FileKind> = None;
-        let mut form: Option<Form> = None;
+        let mut scope = Scope::default();
         let mut b = Built::default();
         let mut data = Vec::new();
         let mut first_file = String::new();
@@ -307,10 +306,11 @@ impl Loader<'_> {
                         "scoped qualifier {a:?} without file"
                     )));
                 }
-                (scope, form) = qualifier(q)?;
+                scope = qualifier(q)?;
                 continue;
             }
-            let kind = match scope {
+            let form = scope.form;
+            let kind = match scope.kind {
                 Some(k) => k,
                 None if *a == "-" => FileKind::Cue,
                 None => FileKind::of_path(a).ok_or_else(|| {
@@ -321,6 +321,13 @@ impl Loader<'_> {
                         format!("unknown file extension {ext}")
                     })
                 })?,
+            };
+            let kind = match kind {
+                FileKind::Ini(f) => FileKind::Ini(scope.flavor.or(f)),
+                FileKind::Unsupported("xml") => {
+                    return Err(LoadError::new("xml requires a variant, such as: xml+koala"));
+                }
+                k => k,
             };
             // `-` is the configured stdin, else a file named `-` (e.g. an overlay entry).
             let path = if *a == "-" && self.cfg.stdin.is_some() {
@@ -417,14 +424,38 @@ impl Loader<'_> {
     }
 }
 
-/// A `qualifier:` scope: `+`-separated encoding and form tags (`json`, `data`, `cue+graph`).
-fn qualifier(q: &str) -> Result<(Option<FileKind>, Option<Form>), LoadError> {
-    let (mut kind, mut form) = (None, None);
+/// A `qualifier:` scope: `+`-separated encoding, form and tag qualifiers (`json`, `data`,
+/// `cue+graph`, `xml+koala`, `ini+flavor=git`).
+fn qualifier(q: &str) -> Result<Scope, LoadError> {
+    let mut sc = Scope::default();
     for t in q.split('+') {
+        if let Some(f) = t.strip_prefix("flavor=") {
+            let Some(&name) = cuecue_encoding::ini::FLAVORS.iter().find(|n| **n == f) else {
+                return Err(LoadError::new(format!(
+                    "invalid value {f:?} for tag \"flavor\"; must be one of: {}",
+                    cuecue_encoding::ini::FLAVORS.join(", ")
+                )));
+            };
+            if let Some(old) = sc.flavor.filter(|o| *o != name) {
+                return Err(LoadError::new(format!(
+                    "conflicting values for tag \"flavor\": {old:?} and {name:?}"
+                )));
+            }
+            sc.flavor = Some(name);
+            continue;
+        }
         let dup = if let Some(k) = FileKind::from_qualifier(t) {
-            kind.replace(k).is_some()
+            match (sc.kind, k) {
+                // `xml+koala`
+                (Some(FileKind::Unsupported("xml")), FileKind::XmlKoala)
+                | (Some(FileKind::XmlKoala), FileKind::Unsupported("xml")) => {
+                    sc.kind = Some(FileKind::XmlKoala);
+                    false
+                }
+                _ => sc.kind.replace(k).is_some(),
+            }
         } else if let Some(f) = Form::from_qualifier(t) {
-            form.replace(f).is_some()
+            sc.form.replace(f).is_some()
         } else {
             return Err(LoadError::new(format!("unknown filetype {t}")));
         };
@@ -432,7 +463,15 @@ fn qualifier(q: &str) -> Result<(Option<FileKind>, Option<Form>), LoadError> {
             return Err(LoadError::new("invalid tag combination"));
         }
     }
-    Ok((kind, form))
+    Ok(sc)
+}
+
+/// The file type a `qualifier:` sets for the files after it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Scope {
+    kind: Option<FileKind>,
+    form: Option<Form>,
+    flavor: Option<&'static str>,
 }
 
 /// Go's `cleanPatterns`: a cleaned path, keeping a leading `./` and the `:qualifier`.
