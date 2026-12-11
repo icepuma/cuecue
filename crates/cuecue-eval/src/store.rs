@@ -437,13 +437,8 @@ impl Store {
 
     /// Follows forwarding to the vertex that holds the value.
     pub(crate) fn deref(&self, mut id: VertexId) -> VertexId {
-        let mut n = 0;
         while let Some(f) = self.v(id).forward {
             id = f;
-            n += 1;
-            if n > 1000 {
-                break;
-            }
         }
         id
     }

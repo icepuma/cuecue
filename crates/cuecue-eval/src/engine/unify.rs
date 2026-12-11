@@ -687,16 +687,11 @@ impl Engine {
     /// Whether `a` is `v` or one of its ancestors.
     pub(crate) fn is_ancestor(&self, a: VertexId, v: VertexId) -> bool {
         let mut cur = Some(v);
-        let mut n = 0;
         while let Some(c) = cur {
             if c == a {
                 return true;
             }
             cur = self.store.v(c).parent;
-            n += 1;
-            if n > 100_000 {
-                return false;
-            }
         }
         false
     }
