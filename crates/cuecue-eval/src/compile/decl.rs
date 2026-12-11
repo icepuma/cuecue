@@ -93,6 +93,10 @@ impl Compiler<'_> {
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
         }
+        // The parser's shorthand `a: b: x` spans from the inner label, not a `{`.
+        if !is_file && self.src.as_bytes().get(span.start as usize) != Some(&b'{') {
+            self.prog.braceless.insert(id);
+        }
         self.add(Ir::Struct(id), pos)
     }
 

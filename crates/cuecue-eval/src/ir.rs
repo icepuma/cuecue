@@ -345,6 +345,9 @@ pub(crate) struct Program {
     /// Indices in `decls` of struct literals of the declarations written after a blank line
     /// (Go's `token.NewSection`).
     pub(crate) struct_sections: crate::hash::FxMap<StructId, Vec<u32>>,
+    /// Struct literals written without braces: the shorthand `a: b: x` (Go's `StructLit`
+    /// without `Lbrace`, which the printer folds back into a label chain).
+    pub(crate) braceless: crate::hash::FxSet<StructId>,
     /// Import names written in the import spec that differ from the package's default name
     /// (`import _s "strings"`), by the [`Ir::Import`] expressions referring to them.
     pub(crate) import_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
@@ -412,6 +415,12 @@ impl Program {
     #[allow(dead_code)]
     pub(crate) fn struct_sections(&self, id: StructId) -> &[u32] {
         self.struct_sections.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether a struct literal was written without braces (`a: b: x`).
+    #[allow(dead_code)]
+    pub(crate) fn is_braceless(&self, id: StructId) -> bool {
+        self.braceless.contains(&id)
     }
 
     /// The import name written for an [`Ir::Import`], if it differs from the default name.
