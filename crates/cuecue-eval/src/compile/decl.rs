@@ -316,6 +316,7 @@ impl Compiler<'_> {
                 self.path.push("?".into());
                 let value = self.dynamic_value(f);
                 self.path.pop();
+                self.prog.label_pos.insert(value, pos);
                 Some(Decl::Dynamic {
                     key,
                     arc,
@@ -328,6 +329,7 @@ impl Compiler<'_> {
                 self.path.push("?".into());
                 let value = self.dynamic_value(f);
                 self.path.pop();
+                self.prog.label_pos.insert(value, pos);
                 Some(Decl::Dynamic {
                     key,
                     arc,
@@ -363,6 +365,7 @@ impl Compiler<'_> {
                 let value = self.field_value(f);
                 self.path.pop();
                 self.pop_frame();
+                self.prog.label_pos.insert(value, pos);
                 Some(Decl::Pattern { filter, value })
             }
             AstLabel::Bad(span) => {
