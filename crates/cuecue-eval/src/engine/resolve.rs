@@ -332,7 +332,8 @@ impl Engine {
                     (self.store.v(p).conjuncts.iter())
                         .filter_map(|c| match c.expr {
                             crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
-                            crate::store::ConjExpr::Value(_) => None,
+                            crate::store::ConjExpr::Value(_)
+                            | crate::store::ConjExpr::ValueAt(..) => None,
                         })
                         .collect()
                 };

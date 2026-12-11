@@ -394,6 +394,13 @@ impl Runtime {
         self.eng.fmt_value(&crate::value::Value::Vertex(v))
     }
 
+    /// The name and text of a virtual file (`Pos::file` at least
+    /// [`VFILE_BASE`](crate::VFILE_BASE)): text a builtin decoded, like Go's
+    /// `yaml.Validate` file.
+    pub fn virtual_file(&self, file: u32) -> Option<(&str, &str)> {
+        self.eng.prog.vfile(file)
+    }
+
     /// Where field `v` is declared: the label of its first conjunct written as a field.
     pub fn label_position(&self, v: VertexId) -> Option<Pos> {
         self.eng
@@ -403,7 +410,7 @@ impl Runtime {
             .iter()
             .find_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.label_pos(e)),
-                crate::store::ConjExpr::Value(_) => None,
+                crate::store::ConjExpr::Value(_) | crate::store::ConjExpr::ValueAt(..) => None,
             })
     }
 
@@ -416,7 +423,7 @@ impl Runtime {
             .iter()
             .find_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.pos(e)),
-                crate::store::ConjExpr::Value(_) => None,
+                crate::store::ConjExpr::Value(_) | crate::store::ConjExpr::ValueAt(..) => None,
             })
     }
 

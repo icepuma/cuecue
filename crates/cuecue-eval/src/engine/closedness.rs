@@ -303,7 +303,9 @@ impl Engine {
                 let pos: Vec<_> = (self.store.v(a).conjuncts.iter())
                     .filter_map(|c| match c.expr {
                         crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
-                        crate::store::ConjExpr::Value(_) => None,
+                        crate::store::ConjExpr::Value(_) | crate::store::ConjExpr::ValueAt(..) => {
+                            None
+                        }
                     })
                     .collect();
                 let b = Bottom::eval("field not allowed").at_all(&pos).arc();

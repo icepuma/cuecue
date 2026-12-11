@@ -1527,6 +1527,7 @@ pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
 pkg/encoding/yaml/gen
+pkg/encoding/yaml/gen msg
 pkg/encoding/yaml/issue2718
 pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate

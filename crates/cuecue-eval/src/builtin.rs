@@ -556,6 +556,22 @@ impl Call<'_> {
         }
     }
 
+    /// The file id under which positions in text `src` decoded by this builtin show as
+    /// `name:line:col` (Go's `token.NewFile(name, ...)` of a decoder).
+    pub fn source_file(&mut self, name: &str, src: &str) -> u32 {
+        self.eng.prog.vfile_id(name, src)
+    }
+
+    /// `v` written at `pos`, as a value Go builds from a decoder's AST is: errors about it
+    /// name that position.
+    pub fn at(&mut self, v: Val, pos: Pos) -> Val {
+        let env = self.eng.root_env();
+        let w = self
+            .eng
+            .temp_vertex(crate::store::ConjExpr::ValueAt(v.0, pos), env);
+        Val(Value::Vertex(w))
+    }
+
     /// Argument `i` as is.
     pub fn arg(&self, i: usize) -> Val {
         Val(self.args.get(i).cloned().unwrap_or(Value::Top))

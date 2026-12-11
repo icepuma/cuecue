@@ -282,7 +282,7 @@ impl Engine {
             let key = |c: &crate::store::Conjunct| match &c.expr {
                 ConjExpr::Expr(e) => (0, e.0),
                 ConjExpr::Value(Value::Vertex(w)) => (1, w.0),
-                ConjExpr::Value(_) => (2, 0),
+                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => (2, 0),
             };
             let mut a: Vec<_> = xs.conjuncts.iter().map(key).collect();
             let mut b: Vec<_> = ys.conjuncts.iter().map(key).collect();

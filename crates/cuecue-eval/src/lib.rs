@@ -41,7 +41,7 @@ pub use inspect::{
     Attr, Clause, Constraint, Decl, Disjunction, Elem, Expr, FieldInfo, Hoisted, Literal, Op,
     Reference,
 };
-pub use ir::{PkgId, Pos};
+pub use ir::{PkgId, Pos, VFILE_BASE};
 pub use kind::{DefaultMode, Kind};
 pub use label::Label;
 pub use num::{Num, NumKind};

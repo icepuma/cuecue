@@ -254,6 +254,7 @@ impl Engine {
         }
         match c.expr {
             ConjExpr::Value(val) => self.add_value(ctx, val, c.close, Pos::NONE),
+            ConjExpr::ValueAt(val, pos) => self.add_value(ctx, val, c.close, pos),
             ConjExpr::Expr(e) => self.add_expr(ctx, e, c.env, c.close),
         }
     }

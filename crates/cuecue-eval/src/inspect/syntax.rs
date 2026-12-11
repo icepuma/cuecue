@@ -404,7 +404,7 @@ impl Runtime {
         cs.into_iter()
             .map(|c| match c.expr {
                 ConjExpr::Expr(e) => s.ir_syntax(e, c.env, 0),
-                ConjExpr::Value(_) => {
+                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => {
                     let t = s.rt.remake_conjunct(c);
                     s.value_syntax(t)
                 }
@@ -570,7 +570,7 @@ impl Runtime {
             .iter()
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some(e),
-                ConjExpr::Value(_) => None,
+                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
             })
             .collect();
         while let Some(e) = stack.pop() {
@@ -780,7 +780,7 @@ impl Syn<'_> {
                     .iter()
                     .filter_map(|c| match c.expr {
                         ConjExpr::Expr(e) => Some(e),
-                        ConjExpr::Value(_) => None,
+                        ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
                     })
                     .collect(),
             )
@@ -904,7 +904,7 @@ impl Syn<'_> {
                     seen.push(e);
                     self.add_expr(&mut m, e, c.env, src, false, depth);
                 }
-                ConjExpr::Value(_) => m.values.push(c),
+                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => m.values.push(c),
             }
         }
         if !m.values.is_empty() {
@@ -922,7 +922,7 @@ impl Syn<'_> {
                             .map(|t| (n.clone(), t.to_owned())),
                         _ => None,
                     },
-                    ConjExpr::Value(_) => None,
+                    ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
                 })
                 .collect();
             let t = self.rt.eng.store.new_vertex(Label::index(0), None);

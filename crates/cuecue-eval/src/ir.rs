@@ -329,6 +329,10 @@ pub(crate) struct Program {
     pub(crate) meta: crate::hash::FxMap<ExprId, FieldMeta>,
     /// Label positions of fields, by the field's value expression.
     pub(crate) label_pos: crate::hash::FxMap<ExprId, Pos>,
+    /// Text the evaluator itself reads under a name (decoded by a builtin, such as the
+    /// argument of `yaml.Validate`): Go's `token.File`s without a path. File
+    /// [`VFILE_BASE`]` + i` is entry `i`.
+    pub(crate) vfiles: Vec<(Arc<str>, Arc<str>)>,
     /// Values of fields declared required (`a!: x`).
     pub(crate) required: crate::hash::FxSet<ExprId>,
     /// Positions of selectors (`x.sel`), by the selected expression `x` (Go reports errors
@@ -376,7 +380,33 @@ pub(crate) struct FieldMeta {
     pub section: bool,
 }
 
+/// The file id of the first virtual file: text a builtin decoded under a name, like Go's
+/// `yaml.Validate` file. [`Pos::NONE`] stays above.
+pub const VFILE_BASE: u32 = 1 << 31;
+
 impl Program {
+    /// The file id of virtual file `name` with text `src`, registered once.
+    pub(crate) fn vfile_id(&mut self, name: &str, src: &str) -> u32 {
+        let i = match self
+            .vfiles
+            .iter()
+            .position(|(n, s)| &**n == name && &**s == src)
+        {
+            Some(i) => i,
+            None => {
+                self.vfiles.push((name.into(), src.into()));
+                self.vfiles.len() - 1
+            }
+        };
+        VFILE_BASE + u32::try_from(i).unwrap_or(0)
+    }
+
+    /// The name and text of virtual file `file`.
+    pub(crate) fn vfile(&self, file: u32) -> Option<(&str, &str)> {
+        let i = file.checked_sub(VFILE_BASE)? as usize;
+        self.vfiles.get(i).map(|(n, s)| (&**n, &**s))
+    }
+
     pub(crate) fn add(&mut self, ir: Ir, pos: Pos) -> ExprId {
         let id = ExprId(u32::try_from(self.exprs.len()).unwrap_or(u32::MAX));
         self.exprs.push(Node { ir, pos });

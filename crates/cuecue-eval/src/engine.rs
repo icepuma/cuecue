@@ -375,6 +375,12 @@ impl Engine {
                 ConjExpr::Value(crate::value::Value::Vertex(w)) => {
                     self.add_node_positions(*w, out, seen);
                 }
+                ConjExpr::ValueAt(val, p) => {
+                    out.push(*p);
+                    if let crate::value::Value::Vertex(w) = val {
+                        self.add_node_positions(*w, out, seen);
+                    }
+                }
                 ConjExpr::Value(_) => {}
             }
         }
@@ -388,7 +394,7 @@ impl Engine {
             .iter()
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some(self.prog.pos(e)),
-                ConjExpr::Value(_) => None,
+                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
             })
             .collect()
     }
