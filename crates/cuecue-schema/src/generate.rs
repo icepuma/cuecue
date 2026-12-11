@@ -193,6 +193,11 @@ pub trait SchemaValue: Clone {
     fn same(&self, _other: &Self) -> bool {
         false
     }
+    /// Go's `cue.Dereference`: the value a reference refers to, resolved where it is written;
+    /// `self` if it is not a reference, `None` if it does not resolve.
+    fn dereference(&self) -> Option<Self> {
+        Some(self.clone())
+    }
     /// Go's `Value.Path`, for messages.
     fn path(&self) -> String {
         String::new()

@@ -1193,10 +1193,9 @@ fn eval_arm<V: SchemaValue>(v: &V) -> V {
 
 /// Go's `cue.Dereference`.
 fn deref<V: SchemaValue>(v: &V) -> V {
-    match v.reference() {
-        Some((root, path)) if !path.0.is_empty() => root.lookup(&path).unwrap_or_else(|| v.clone()),
-        _ => v.clone(),
-    }
+    // ponytail: an unresolvable reference stays as written; Go gets an error value there,
+    // which the evaluation reports anyway.
+    v.dereference().unwrap_or_else(|| v.clone())
 }
 
 /// Go's `appendSplit`: the operands of nested `op`.

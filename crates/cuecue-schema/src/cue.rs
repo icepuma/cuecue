@@ -437,6 +437,21 @@ impl SchemaValue for CueValue<'_> {
         matches!((&self.node, &other.node), (N::Value(a), N::Value(b)) if a == b)
     }
 
+    fn dereference(&self) -> Option<Self> {
+        let N::Value(v) = self.node else {
+            return Some(self.clone());
+        };
+        let d = self.ctx.borrow_mut().dereference(v)?;
+        if d == v {
+            return Some(self.clone());
+        }
+        let mut c = self.with(N::Value(d));
+        if let Some((_, p)) = self.reference() {
+            c.path = p.to_string().into();
+        }
+        Some(c)
+    }
+
     fn path(&self) -> String {
         self.path.to_string()
     }
