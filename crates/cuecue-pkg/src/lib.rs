@@ -17,6 +17,7 @@
 mod arg;
 mod equal;
 pub mod list;
+pub mod math;
 pub mod strings;
 pub mod r#struct;
 
@@ -26,6 +27,8 @@ use cuecue_eval::builtin::{Package, Registry};
 pub fn packages() -> Vec<Package> {
     vec![
         list::package(),
+        math::package(),
+        math::bits::package(),
         strings::package(),
         r#struct::package(),
     ]

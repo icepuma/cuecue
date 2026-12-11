@@ -37,7 +37,7 @@ impl Runner for Pkg {
 }
 
 /// Cases known to pass exactly (exported JSON, or every error line);  the test fails if one of them regresses.
-const MIN_PASSING: usize = 4;
+const MIN_PASSING: usize = 8;
 
 #[test]
 fn pkg_cases() {
