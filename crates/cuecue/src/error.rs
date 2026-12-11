@@ -241,7 +241,12 @@ mod tests {
             diagnostics: vec![
                 d("b", "invalid value", &["./t.cue:3:13", "./t.cue:3:4"], true),
                 d("a", "incompatible list lengths", &["./t.cue:2:4"], true),
-                d("c", "conflicting values", &["./t.cue:4:4", "./t.cue:4:15"], false),
+                d(
+                    "c",
+                    "conflicting values",
+                    &["./t.cue:4:4", "./t.cue:4:15"],
+                    false,
+                ),
                 d("a", "incompatible list lengths", &["./t.cue:2:4"], true),
                 d("a", "another", &["./t.cue:2:4"], true),
                 d("x", "embedded", &["schema.json:1:1"], true),
