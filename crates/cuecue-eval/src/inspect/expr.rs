@@ -156,8 +156,9 @@ impl Runtime {
     /// The top-level operation of `v`'s evaluated value and its operands (Go's
     /// `v.Eval().Expr()`): an unresolved disjunction is `Or` of its alternatives (a default
     /// that another alternative subsumes left out), a value with bounds or validators is
-    /// `And` of its kind and those, simplified as evaluated (`int32 & >10` is
-    /// `(And, [int, >10])`), a single bound is that bound; anything else is `(None, [v])`.
+    /// `And` of those, simplified as evaluated, then the kind if they admit more
+    /// (`int32 & >10` is `(And, [>10, int])`), a single bound is that bound, a single
+    /// validator its call (`(Call, [list.UniqueItems])`); anything else is `(None, [v])`.
     pub fn eval_expr(&mut self, v: VertexId) -> (Op, Vec<VertexId>) {
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
@@ -185,7 +186,9 @@ impl Runtime {
             };
         }
         let cs: Vec<Value> = x.constraints().iter().map(|c| c.0.clone()).collect();
-        if cs.is_empty() {
+        // Go: a struct or list keeps its validators beside its value (`[...int] &
+        // list.MinItems(1)` is the list itself).
+        if cs.is_empty() || x.is_struct || x.is_list {
             return match self.eng.value_of(w) {
                 Value::Bound(op, b) => {
                     let b = self.eng.value_vertex((*b).clone());
@@ -194,37 +197,42 @@ impl Runtime {
                 _ => (Op::None, vec![v]),
             };
         }
-        // The kind is implied by a bound of the same kind (`number & >10` is `>10`).
-        // The kind the value is narrowed to (`int` of `int32 & >10`), without its bounds.
-        let base = match self.eng.value_of(w) {
-            Value::Vertex(_) => Value::Basic(self.incomplete_kind(w)),
-            b => b,
-        };
-        let implied = match &base {
-            Value::Top | Value::Basic(Kind::TOP) => true,
-            Value::Basic(k) => cs.iter().any(
-                |c| matches!(c, Value::Bound(op, b) if crate::value::bound_kind(*op, b) == *k),
-            ),
-            _ => false,
-        };
-        let mut a = Vec::new();
-        if !implied {
-            a.push(base);
+        // Go's `getValidators`: the bounds and validators, then the kind if they admit more
+        // than it (`int32 & >10` is `>10 & int`; `list.UniqueItems()` is the validator).
+        let nk = self.incomplete_kind(w);
+        let kind = cs.iter().fold(Kind::TOP, |k, c| {
+            k & match c {
+                Value::Bound(op, b) => crate::value::bound_kind(*op, b),
+                Value::Validator(vd) => self
+                    .eng
+                    .registry
+                    .func(vd.func)
+                    .and_then(|f| f.params.first().copied())
+                    .unwrap_or(Kind::TOP),
+                other => other.scalar_kind(),
+            }
+        });
+        let mut a = cs;
+        if !kind.leq(nk) {
+            a.push(Value::Basic(nk));
         }
-        a.extend(cs);
         match a.as_slice() {
             [Value::Bound(op, b)] => {
                 let b = self.eng.value_vertex((**b).clone());
-                return (bound_op(*op), vec![b]);
+                (bound_op(*op), vec![b])
             }
-            // Go: a lone validator has no operation.
-            [Value::Validator(_)] => return (Op::None, vec![v]),
-            _ => {}
+            // Go: a lone validator is its call.
+            [Value::Validator(vd)] => {
+                let vd = vd.clone();
+                let mut xs = vec![self.eng.value_vertex(Value::Func(vd.func))];
+                xs.extend(vd.args.iter().map(|x| self.eng.value_vertex(x.clone())));
+                (Op::Call, xs)
+            }
+            _ => (
+                Op::And,
+                a.into_iter().map(|x| self.eng.value_vertex(x)).collect(),
+            ),
         }
-        (
-            Op::And,
-            a.into_iter().map(|x| self.eng.value_vertex(x)).collect(),
-        )
     }
 
     /// A detached vertex holding one conjunct.

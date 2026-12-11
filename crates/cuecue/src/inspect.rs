@@ -601,7 +601,7 @@ mod syntax_tests {
         let (op, a) = ctx.eval_expr(x);
         assert_eq!(op, Op::And);
         let a: Vec<_> = a.into_iter().map(|v| ctx.expr(v).0).collect();
-        assert_eq!(a, [Op::None, Op::Greater, Op::Less], "int, >10, <1000");
+        assert_eq!(a, [Op::Greater, Op::Less, Op::None], ">10, <1000, int");
         assert_eq!(ctx.eval_expr(y).0, Op::Greater);
         let (op, a) = ctx.eval_expr(e);
         assert_eq!((op, a.len()), (Op::Or, 4), "the cross product");
