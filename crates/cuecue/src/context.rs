@@ -1224,13 +1224,14 @@ mod tests {
 
     #[test]
     fn error_positions() {
-        // Sorted by file and offset, unless the error has a primary position.
+        // An interpolation error is reported at the interpolation first (Go's `Wrapf`), then
+        // at the value it failed on.
         let e = export_err("a: int\nb: \"x\\(a)\"\n");
         let (msg, pos) = &e[1];
         assert!(msg.contains("invalid interpolation"), "{msg}");
         assert_eq!(pos.len(), 2);
         assert!(
-            pos[0].ends_with("1:4") && pos[1].ends_with("2:4"),
+            pos[0].ends_with("2:4") && pos[1].ends_with("1:4"),
             "{pos:?}"
         );
         // A selector error: the selector first, then the selected struct.
