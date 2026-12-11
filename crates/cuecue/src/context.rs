@@ -13,7 +13,7 @@ use cuecue_syntax::SourceMap;
 use crate::error::{Diagnostic, Error};
 
 /// A value in a [`Context`] (a cheap handle).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Value(pub(crate) VertexId);
 
 impl Value {
