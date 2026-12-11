@@ -465,7 +465,9 @@ cmd/vet_altdata.2
 cmd/vet_altdata.2 msg
 cmd/vet_concrete.1
 cmd/vet_data.1
+cmd/vet_data.1 msg
 cmd/vet_data.2
+cmd/vet_data.2 msg
 cmd/vet_disjunction.1
 cmd/vet_disjunction.1 yaml
 cmd/vet_disjunction.2
@@ -775,6 +777,7 @@ cue/cycle/compbottom yaml
 cue/cycle/compbottom2
 cue/cycle/compbottomnofinal
 cue/cycle/comprehension
+cue/cycle/constraints
 cue/cycle/cycle_with_bounds
 cue/cycle/cycle_with_bounds yaml
 cue/cycle/disjunction
@@ -843,6 +846,7 @@ cue/cycle/issue4399 yaml
 cue/cycle/issue4430
 cue/cycle/issue4475
 cue/cycle/issue4475 yaml
+cue/cycle/issue4495
 cue/cycle/issue494
 cue/cycle/issue494 msg
 cue/cycle/issue990

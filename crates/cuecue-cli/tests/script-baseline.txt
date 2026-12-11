@@ -149,6 +149,7 @@ stdin_read_once
 unknown_args
 vet
 vet_altdata
+vet_data
 vet_disjunction
 vet_embed
 vet_expr
