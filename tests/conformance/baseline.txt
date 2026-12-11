@@ -257,6 +257,7 @@ cue/benchmarks/issue3334
 cue/benchmarks/issue3514
 cue/benchmarks/issue3517
 cue/benchmarks/issue3633
+cue/benchmarks/issue4513
 cue/benchmarks/issue572
 cue/benchmarks/listdedup
 cue/benchmarks/listdisj

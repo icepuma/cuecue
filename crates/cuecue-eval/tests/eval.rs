@@ -184,6 +184,20 @@ fn field_of_enclosing_definition_adds_no_requirement() {
 }
 
 #[test]
+fn selecting_into_unshared_value_drops_inherited_closedness() {
+    let defs = "#P: {c: _, d: {b: {x: 1}}}\np: #P\n";
+    ok(
+        &format!("{defs}p: {{c: 1}}\ns: p.d.b & {{y: 2}}"),
+        r#"{"p":{"c":1,"d":{"b":{"x":1}}},"s":{"x":1,"y":2}}"#,
+    );
+    fails(
+        &format!("{defs}p: c: 1\nr: #P.d.b & {{y: 2}}"),
+        "field not allowed",
+    );
+    fails("#A: b: {a: 1}\na: #A\nr: a.b & {z: 1}", "field not allowed");
+}
+
+#[test]
 fn let_bound_to_self() {
     ok(
         "#t: {let S = self\nfoo: 1, k: foo: S.foo}\ny: #t",

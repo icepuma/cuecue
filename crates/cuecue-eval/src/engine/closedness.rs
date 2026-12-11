@@ -61,6 +61,11 @@ impl Groups {
         id
     }
 
+    /// Whether `g` is a field's group within a closing instance (not the instance itself).
+    pub(crate) fn is_inherited(&self, g: GroupId) -> bool {
+        !g.is_none() && self.base(g) != g
+    }
+
     fn base(&self, g: GroupId) -> GroupId {
         self.nodes
             .get(g.0 as usize)

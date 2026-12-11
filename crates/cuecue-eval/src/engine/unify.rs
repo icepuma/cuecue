@@ -395,6 +395,43 @@ impl Engine {
         false
     }
 
+    /// Whether a reference to `w` carries the closedness `w` inherited from an enclosing
+    /// definition. Go keeps it only where `w` is part of a definition, directly or through
+    /// structure sharing (`a: #A` makes `a.b` the definition's `b`); selecting into a value
+    /// that only unifies a definition with more (`p: #P, p: {...}`) gives an open value.
+    fn keeps_closedness(&self, w: VertexId) -> bool {
+        let mut cur = Some(w);
+        while let Some(u) = cur {
+            let x = self.store.v(u);
+            if x.label.is_def() {
+                return true;
+            }
+            if let [c] = x.conjuncts.as_slice()
+                && let ConjExpr::Expr(e) = c.expr
+                && matches!(
+                    self.prog.ir(e),
+                    Ir::FieldRef { .. }
+                        | Ir::Selector { .. }
+                        | Ir::Index { .. }
+                        | Ir::ValueRef { .. }
+                        | Ir::Import(_)
+                )
+            {
+                return true;
+            }
+            cur = x.parent;
+        }
+        false
+    }
+
+    /// `c` without the group it inherited from an enclosing definition, unless `keep`.
+    fn drop_inherited(&self, mut c: Conjunct, keep: bool) -> Conjunct {
+        if !keep && self.groups.is_inherited(c.close.group) {
+            c.close.group = GroupId::NONE;
+        }
+        c
+    }
+
     /// Unifies the conjuncts of `w` into the vertex being expanded.
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
         // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
@@ -410,7 +447,9 @@ impl Engine {
             // Unifying `w` again is exponential on shared graphs; its declarations only need
             // to be allowed by the new groups too.
             ctx.progress += 1;
+            let keep = self.keeps_closedness(w);
             for c in self.store.v(w).conjuncts.clone() {
+                let c = self.drop_inherited(c, keep);
                 let n = self.combine_ctx(c.close, close).group;
                 let o = self.combine_ctx(c.close, old).group;
                 if n != o && !n.is_none() && !ctx.aliases.contains(&(n, o)) {
@@ -437,7 +476,9 @@ impl Engine {
             self.add_computed(ctx, w, close);
             return;
         }
+        let keep = self.keeps_closedness(w);
         for c in conjuncts {
+            let c = self.drop_inherited(c, keep);
             let close = self.combine_ctx(c.close, close);
             self.add_conjunct(
                 ctx,
