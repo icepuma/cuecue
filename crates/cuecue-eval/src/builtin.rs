@@ -427,6 +427,11 @@ impl Val {
     pub fn bytes(b: &[u8]) -> Val {
         Val(Value::Bytes(Arc::from(b)))
     }
+    /// The value of a vertex (an argument or a value reached from one), as is: an error
+    /// stays the same error.
+    pub fn vertex(v: VertexId) -> Val {
+        Val(Value::Vertex(v))
+    }
     /// `_`
     pub fn top() -> Val {
         Val(Value::Top)
@@ -474,6 +479,24 @@ impl Call<'_> {
     /// being called directly; validators may explain a failure instead of returning `false`.
     pub fn in_validator(&self) -> bool {
         self.validating
+    }
+
+    /// Runs `f` with the evaluator as a [`Runtime`](crate::Runtime) and the arguments as
+    /// vertices of it, so that a host builtin can inspect them with the embedding API (Go's
+    /// builtins get `cue.Value`s). The runtime is the call's own engine, lent for the
+    /// duration of `f`.
+    pub fn with_runtime<R>(&mut self, f: impl FnOnce(&mut crate::Runtime, &[VertexId]) -> R) -> R {
+        let args: Vec<VertexId> = self
+            .args
+            .clone()
+            .into_iter()
+            .map(|a| self.eng.value_vertex(a))
+            .collect();
+        let lent = Engine::new(Arc::clone(&self.eng.registry));
+        let mut rt = crate::Runtime::from_engine(std::mem::replace(self.eng, lent));
+        let r = f(&mut rt, &args);
+        *self.eng = rt.into_engine();
+        r
     }
 
     /// CUE syntax for a value, for messages.

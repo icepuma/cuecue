@@ -31,6 +31,19 @@ impl Runtime {
         }
     }
 
+    /// A runtime over an engine in use (a builtin call's, see `Call::with_runtime`).
+    pub(crate) fn from_engine(eng: Engine) -> Runtime {
+        Runtime {
+            eng,
+            legacy_embed: false,
+            language_version: String::new(),
+        }
+    }
+
+    pub(crate) fn into_engine(self) -> Engine {
+        self.eng
+    }
+
     /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
     /// compiled from now on. Versions before v0.18.0 use the old embedding rule: fields next to
     /// an embedded definition are allowed. Unparsable versions count as current.
@@ -454,6 +467,16 @@ impl Runtime {
             out.push_str(&l.selector(&self.eng.int));
         }
         out
+    }
+
+    /// The root `v` is part of: the package or file value whose path [`Runtime::path_of`]
+    /// gives (Go's `ReferencePath` root for references within it).
+    pub fn root_of(&self, v: VertexId) -> VertexId {
+        let mut cur = v;
+        while let Some(p) = self.eng.store.v(cur).parent {
+            cur = p;
+        }
+        cur
     }
 
     /// Go's `cue.Dereference`: the value `v` refers to when its single conjunct is a

@@ -315,7 +315,7 @@ fn def_schemas(
     schemas: &[crate::cmd_import::SchemaInput],
 ) -> Result<()> {
     let env = Env::new()?;
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let (mut docs, mut package, mut vs) = (Vec::new(), None, Vec::new());
     let mut openapi = false;
@@ -423,7 +423,7 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     }
     .map_err(Fail::new)?;
     // The generated document is CUE (JSON for `OpenAPI`): evaluate it and encode it.
-    let mut out = cuecue::Context::new();
+    let mut out = cuecue::Context::with_registry(cuecue_schema::registry());
     let doc = out.compile_source("-", &text)?;
     if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();
@@ -446,7 +446,7 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
         // With other inputs, the library reads the schema files into their instance.
         return input::load(env, &a.args, lopts);
     }
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let mut vs = Vec::new();
     for s in &schemas {

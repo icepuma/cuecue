@@ -65,7 +65,7 @@ fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
     }
     let fs: cuecue::MemFs = case.files.iter().cloned().collect();
     let loader = cuecue::Loader::with_config(&fs, cuecue::LoadConfig::new("").with_tags(tags));
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_interpreter(cuecue_schema::interpreter());
     let built = ctx
         .load_instances(&loader, &positional, &opts)

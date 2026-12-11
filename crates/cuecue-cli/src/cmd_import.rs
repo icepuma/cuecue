@@ -312,7 +312,7 @@ fn schema(
             .flatten()
             .unwrap_or_default()
     } else {
-        let mut ctx = cuecue::Context::new();
+        let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
         let root = ctx.compile_str("schema.cue", &text)?;
         let first = |e: &cuecue::Error| {
             e.diagnostics
