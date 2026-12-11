@@ -112,10 +112,13 @@ pub enum Decl {
         required: bool,
         value: Expr,
     },
-    /// `[filter]: value`
+    /// `[filter]: value`, with the alias `alias` of the label (`[X=filter]`) and the
+    /// postfix field alias `field_alias` (`[filter]~(K,V)`).
     Pattern {
         filter: Expr,
         value: Expr,
+        alias: Option<String>,
+        field_alias: Option<String>,
     },
     /// `...`
     Ellipsis,
@@ -220,7 +223,10 @@ impl Decl {
             Decl::Field { value, .. } | Decl::Embed(value) | Decl::Let { value, .. } => {
                 value.walk(f);
             }
-            Decl::Dynamic { key, value, .. } | Decl::Pattern { filter: key, value } => {
+            Decl::Dynamic { key, value, .. }
+            | Decl::Pattern {
+                filter: key, value, ..
+            } => {
                 key.walk(f);
                 value.walk(f);
             }
@@ -889,7 +895,16 @@ impl Syn<'_> {
             }
             // Go's `markUsedFeatures` also counts the names references are written with.
             let prog = &self.rt.eng.prog;
-            used.extend(prog.ref_names.values().map(ToString::to_string));
+            // A label reference has no feature (Go's `walk` skips `LabelReference`), nor
+            // does a pattern's field alias (a `DynamicReference` in Go).
+            used.extend(
+                prog.ref_names
+                    .iter()
+                    .filter(|(e, _)| {
+                        !matches!(prog.ir(**e), Ir::LabelRef { .. } | Ir::ValueRef { .. })
+                    })
+                    .map(|(_, n)| n.to_string()),
+            );
             used.extend(prog.let_names.iter().map(ToString::to_string));
             self.used = Some(used);
         }
@@ -1292,8 +1307,10 @@ impl Syn<'_> {
                     if let Some(d) = &meta.doc {
                         section |= doc.is_none() && meta.section;
                         match &mut doc {
+                            // Go's format joins a field's doc comment groups with an empty
+                            // `//` line (`mergeDocComments`).
                             Some(s) => {
-                                s.push('\n');
+                                s.push_str("\n\n");
                                 s.push_str(d);
                             }
                             None => doc = Some(d.to_string()),
@@ -1875,13 +1892,57 @@ impl Syn<'_> {
                                 .value_aliases
                                 .get(&value)
                                 .map(ToString::to_string);
+                            let filter = self.inner(filter, f, d);
+                            // Go's `setLabelAlias(f, uniqueAlias(x.Label))`.
+                            let label = self
+                                .rt
+                                .eng
+                                .prog
+                                .label_aliases
+                                .get(&value)
+                                .map(ToString::to_string)
+                                .map(|a| {
+                                    let out = self.unique_alias(&a);
+                                    (a, out)
+                                });
+                            if let Some(a) = &label {
+                                self.aliases.push(a.clone());
+                            }
                             let mut x = self.ir_syntax(value, f, d);
+                            // Go's `getFieldAlias`: the field alias is named, uniquely, once
+                            // a reference to it is exported.
+                            let mut field_alias = None;
+                            if let Some(a) = self
+                                .rt
+                                .eng
+                                .prog
+                                .pattern_aliases
+                                .get(&value)
+                                .map(ToString::to_string)
+                            {
+                                let mut used = false;
+                                x.walk(&mut |e| used |= matches!(e, Expr::Ident(n) if *n == a));
+                                if used {
+                                    let out = self.unique_alias(&a);
+                                    if out != a {
+                                        self.aliases.push((a, out.clone()));
+                                        x = self.ir_syntax(value, f, d);
+                                        self.aliases.pop();
+                                    }
+                                    field_alias = Some(out);
+                                }
+                            }
+                            if label.is_some() {
+                                self.aliases.pop();
+                            }
                             if let Some(a) = valias {
                                 x = self.bind_value_alias(a, x);
                             }
                             Decl::Pattern {
-                                filter: self.inner(filter, f, d),
+                                filter,
                                 value: x,
+                                alias: label.map(|(_, out)| out),
+                                field_alias,
                             }
                         }
                         IrDecl::Ellipsis => Decl::Ellipsis,
