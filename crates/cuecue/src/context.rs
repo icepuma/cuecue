@@ -372,6 +372,7 @@ impl Context {
             msg: e.cue_message(&name),
             positions: Vec::new(),
             incomplete: false,
+            primary: true,
         };
         if e.location == cuecue_encoding::Location::Span
             && let Some(sp) = e.span
@@ -558,6 +559,7 @@ impl Context {
                         offset: d.span.start,
                     }]),
                     incomplete: false,
+                    primary: true,
                 }],
             });
         }
@@ -613,6 +615,7 @@ impl Context {
                 msg,
                 positions: this.positions(&[Pos { file, offset }]),
                 incomplete: false,
+                primary: true,
             }],
         };
         if let Some(d) = p.diagnostics.first() {
@@ -654,6 +657,7 @@ impl Context {
                     msg: e.msg.clone(),
                     positions: self.positions(&[e.pos]),
                     incomplete: false,
+                    primary: true,
                 })
                 .collect(),
         }
@@ -810,6 +814,7 @@ impl Context {
                             msg: format!("yaml: conflicting tags {} and {}", q(t), q(val)),
                             positions: self.positions(&[*pos]),
                             incomplete: false,
+                            primary: true,
                         }],
                     });
                 }
@@ -840,6 +845,7 @@ impl Context {
             msg: b.msg.clone(),
             positions: self.positions_from(&b.pos, b.primary),
             incomplete: b.is_incomplete(),
+            primary: b.primary,
         });
         for c in &b.children {
             self.push_bottom(out, path, c);
@@ -912,6 +918,7 @@ impl Context {
                         SourceMap::new(&f.src).line_col(d.span.start).col
                     )],
                     incomplete: false,
+                    primary: true,
                 });
             }
         }

@@ -243,6 +243,7 @@ impl Rewriter<'_> {
                         msg: format!("{path}: invalid string enum: {msg}"),
                         positions,
                         incomplete: false,
+                        primary: true,
                     });
                 }
             }
@@ -264,6 +265,7 @@ impl Rewriter<'_> {
             msg,
             positions,
             incomplete: false,
+            primary: true,
         });
     }
 
