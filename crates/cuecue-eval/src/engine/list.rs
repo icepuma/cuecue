@@ -91,6 +91,7 @@ impl Engine {
                 let pos = ex.list_len_computed.unwrap_or(pos);
                 let (a, b) = (m.max(n), m.min(n));
                 let b = Bottom::eval(format!("incompatible list lengths ({b} and {a})"));
+                ex.list_len_err = true;
                 // Go's `invalidListLength`: `ctx.Newf` at the current position.
                 self.add_err(v, b.at(pos).primary().arc());
             }
@@ -139,6 +140,10 @@ impl Engine {
         let Some(n) = vx.extra.as_ref().and_then(|e| e.list_len) else {
             return;
         };
+        // The conflict has been reported where the lists met.
+        if vx.extra.as_ref().is_some_and(|e| e.list_len_err) {
+            return;
+        }
         let max = vx
             .arcs
             .iter()
