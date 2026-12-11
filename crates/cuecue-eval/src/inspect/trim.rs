@@ -102,7 +102,7 @@ impl Runtime {
             Ir::Call { .. } => SrcKind::Call,
             Ir::Unary { .. } | Ir::Bound { .. } => SrcKind::Unary,
             Ir::Binary { .. } | Ir::Unify(..) | Ir::Disjunction { .. } => SrcKind::Binary,
-            Ir::Bottom(_) | Ir::Open(_) => SrcKind::Other,
+            Ir::Bottom(_) | Ir::Open(_) | Ir::Func(_) => SrcKind::Other,
         }
     }
 
@@ -114,9 +114,14 @@ impl Runtime {
         let (field, expr, default_branches) = match c.expr {
             ConjExpr::Expr(e) => {
                 let prog = &self.eng.prog;
-                let field = match (prog.label_pos.get(&e), prog.let_pos.get(&e)) {
+                // The `let` whose expression `e` is.
+                let let_pos = || {
+                    let i = prog.lets.iter().position(|&x| x == e)?;
+                    prog.let_pos.get(i).copied()
+                };
+                let field = match (prog.label_pos.get(&e), let_pos()) {
                     (Some(&p), _) => Src::at(p, SrcKind::Field),
-                    (None, Some(&p)) => Src::at(p, SrcKind::Let),
+                    (None, Some(p)) => Src::at(p, SrcKind::Let),
                     (None, None) => self.expr_src(e),
                 };
                 let defaults = match self.eng.prog.ir(e) {
@@ -412,7 +417,7 @@ impl Runtime {
                 Ir::Unify(x, y) => kids.extend([x, y]),
                 Ir::Disjunction { elems, .. } => kids.extend(elems.iter().map(|(x, _)| *x)),
                 Ir::Interpolation { exprs, .. } => kids.extend(exprs),
-                Ir::Call { func, args } => {
+                Ir::Call { func, args, .. } => {
                     kids.push(func);
                     kids.extend(args);
                 }

@@ -80,8 +80,18 @@ impl Call<'_> {
             .lookup(path, name)
             .ok_or_else(|| CallError::new(format!("no builtin {path}.{name}")))?;
         let func = self.add(Ir::Builtin(f), file, offset);
-        let args = args.iter().map(|l| l.0).collect();
-        let call = self.add(Ir::Call { func: func.0, args }, file, offset);
+        let args: Vec<ExprId> = args.iter().map(|l| l.0).collect();
+        let labels = vec![None; args.len()];
+        let call = self.add(
+            Ir::Call {
+                func: func.0,
+                args,
+                labels,
+                partial: false,
+            },
+            file,
+            offset,
+        );
         Ok(self.add(Ir::Unify(x.0, call.0), file, offset))
     }
 

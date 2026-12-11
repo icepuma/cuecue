@@ -682,6 +682,10 @@ impl<'t, 'a> Conv<'t, 'a> {
 
     pub(crate) fn expr_core(&mut self, x: Option<NodeId>) -> Doc {
         let x = x?;
+        crate::grow(|| self.expr_kind(x))
+    }
+
+    fn expr_kind(&mut self, x: NodeId) -> Doc {
         let t = self.t;
         match t.node(x) {
             Node::Ident { name, .. } => self.d.lit(t.text(*name)),
@@ -708,6 +712,10 @@ impl<'t, 'a> Conv<'t, 'a> {
 
     /// Go's `decl`.
     pub(crate) fn decl(&mut self, d: NodeId) -> Doc {
+        crate::grow(|| self.decl_inner(d))
+    }
+
+    fn decl_inner(&mut self, d: NodeId) -> Doc {
         let t = self.t;
         match t.node(d) {
             Node::Field(_) => self.field(d),

@@ -436,6 +436,10 @@ impl Conv<'_, '_> {
     }
 
     fn binary_expr_prec(&mut self, x: NodeId) -> Doc {
+        crate::grow(|| self.binary_expr_prec_inner(x))
+    }
+
+    fn binary_expr_prec_inner(&mut self, x: NodeId) -> Doc {
         let t = self.t;
         let Node::Binary {
             x: bx, op, y: by, ..

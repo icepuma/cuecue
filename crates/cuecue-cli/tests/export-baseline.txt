@@ -185,6 +185,7 @@ cmd/eval_import_unused.4
 cmd/eval_import_unused.4 msg
 cmd/eval_incomplete.1
 cmd/eval_incomplete.2
+cmd/eval_incomplete.2 msg
 cmd/eval_incomplete.3
 cmd/eval_incomplete.4
 cmd/eval_issue2944.1
@@ -565,16 +566,19 @@ cmd/vet_file.1 msg
 cmd/vet_file.2
 cmd/vet_file.2 msg
 cmd/vet_func_contracts.1
+cmd/vet_func_contracts.1 msg
 cmd/vet_hidden_import.1
 cmd/vet_hidden_import.1 msg
 cmd/vet_issue1319.1
 cmd/vet_issue1319.1 msg
 cmd/vet_issue1319.2
+cmd/vet_issue1319.2 msg
 cmd/vet_issue1319.3
 cmd/vet_issue1319.3 msg
 cmd/vet_issue1319.4
 cmd/vet_issue1319.5
 cmd/vet_issue1395.1
+cmd/vet_issue1395.1 msg
 cmd/vet_issue1926.1
 cmd/vet_issue1926.1 yaml
 cmd/vet_issue1926.2
@@ -694,6 +698,7 @@ cue/benchmarks/disjunctelim
 cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
 cue/benchmarks/functions
+cue/benchmarks/functions msg
 cue/benchmarks/inlinedisjunction
 cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
@@ -730,6 +735,7 @@ cue/builtins/056_issue314 yaml
 cue/builtins/all
 cue/builtins/all msg
 cue/builtins/and
+cue/builtins/and msg
 cue/builtins/args
 cue/builtins/args yaml
 cue/builtins/closeall
@@ -743,21 +749,25 @@ cue/builtins/explicitopen_gate msg
 cue/builtins/export
 cue/builtins/export yaml
 cue/builtins/incomplete
+cue/builtins/incomplete msg
 cue/builtins/intdiv
 cue/builtins/intdiv msg
 cue/builtins/issue2571
 cue/builtins/issue2571 yaml
 cue/builtins/issue299
+cue/builtins/issue299 msg
 cue/builtins/issue4208
 cue/builtins/issue4208 msg
 cue/builtins/issue490
 cue/builtins/issue490 msg
 cue/builtins/issue_3567
+cue/builtins/issue_3567 msg
 cue/builtins/list/issue332
 cue/builtins/list/issue332 yaml
 cue/builtins/list/sort
 cue/builtins/list/sort yaml
 cue/builtins/matchif
+cue/builtins/matchif msg
 cue/builtins/matchn
 cue/builtins/or
 cue/builtins/or msg
@@ -1159,6 +1169,7 @@ cue/eval/dynamic_field
 cue/eval/dynamic_field msg
 cue/eval/embed
 cue/eval/errunifiy
+cue/eval/errunifiy msg
 cue/eval/expressions
 cue/eval/expressions yaml
 cue/eval/fields
@@ -1417,10 +1428,14 @@ cue/fulleval/055_issue318 msg
 cue/functions/builtin_kind_only_stats
 cue/functions/builtins
 cue/functions/disabled
+cue/functions/disabled msg
 cue/functions/errors
+cue/functions/errors msg
 cue/functions/native
 cue/functions/recursive_types_stats
+cue/functions/recursive_types_stats msg
 cue/functions/shared_structs_stats
+cue/functions/shared_structs_stats msg
 cue/functions/tighten
 cue/inlinetest/closedness
 cue/inlinetest/closedness yaml
@@ -1525,6 +1540,7 @@ cue/resolve/011_bounds
 cue/resolve/012_bound_conversions
 cue/resolve/012_bound_conversions msg
 cue/resolve/013_custom_validators
+cue/resolve/013_custom_validators msg
 cue/resolve/014_null_coalescing
 cue/resolve/014_null_coalescing yaml
 cue/resolve/016_index
@@ -1604,39 +1620,51 @@ pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
 pkg/encoding/toml/marshal
+pkg/encoding/toml/marshal msg
 pkg/encoding/yaml/gen
+pkg/encoding/yaml/gen msg
 pkg/encoding/yaml/issue2718
+pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate
 pkg/list/gen
 pkg/list/issue2569
 pkg/list/issue2569 msg
 pkg/list/issue4171
+pkg/list/issue4171 msg
 pkg/list/issues
+pkg/list/issues msg
 pkg/list/list
 pkg/list/matchn
 pkg/list/matchn yaml
 pkg/list/matchn_err
+pkg/list/matchn_err msg
 pkg/list/openlists
+pkg/list/openlists msg
 pkg/list/range_wide
 pkg/list/range_wide msg
 pkg/list/repeat
 pkg/list/repeat msg
 pkg/list/sort
 pkg/list/unique
+pkg/list/unique msg
 pkg/math/bits/gen
 pkg/math/bits/gen yaml
 pkg/math/consts
 pkg/math/consts yaml
 pkg/math/gen
+pkg/math/gen msg
 pkg/math/issue418
 pkg/math/issue418 msg
 pkg/math/mult
 pkg/math/mult yaml
 pkg/math/round
+pkg/math/round msg
 pkg/net/compareip
 pkg/net/compareip msg
 pkg/net/gen
+pkg/net/gen msg
 pkg/net/incidr
+pkg/net/incidr msg
 pkg/net/parsecidr
 pkg/net/parsecidr msg
 pkg/net/toip4
@@ -1650,15 +1678,18 @@ pkg/path/join yaml
 pkg/path/os
 pkg/path/os yaml
 pkg/regexp/gen
+pkg/regexp/gen msg
 pkg/strconv/gen
 pkg/strconv/gen msg
 pkg/strings/gen
+pkg/strings/gen msg
 pkg/strings/join
 pkg/strings/join yaml
 pkg/strings/repeat
 pkg/strings/repeat msg
 pkg/struct/gen
 pkg/struct/struct
+pkg/struct/struct msg
 pkg/text/tabwriter/gen
 pkg/text/tabwriter/gen yaml
 pkg/text/template/gen
@@ -1666,5 +1697,6 @@ pkg/text/template/gen yaml
 pkg/time/duration
 pkg/time/duration yaml
 pkg/time/gen
+pkg/time/gen msg
 pkg/uuid/uuid
 pkg/uuid/uuid msg

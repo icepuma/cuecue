@@ -15,6 +15,7 @@ fn fail(n: NodeRef<'_, '_>, message: impl Into<String>) -> Error {
         span: None,
         message: message.into(),
         location: Location::Span,
+        context: None,
     }
 }
 

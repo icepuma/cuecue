@@ -14,14 +14,19 @@
 //! Lookups only expand, so evaluation is lazy: a reference evaluates exactly the vertices on its
 //! path.
 
+mod admission;
 mod arith;
 mod call;
 pub(crate) mod closedness;
 mod comprehension;
+mod debug;
 mod disjunction;
+mod entitlement;
 mod expr;
 mod fields;
 mod finalize;
+mod func;
+mod funcsig;
 mod list;
 mod order;
 mod print;
@@ -30,6 +35,7 @@ mod scalar;
 mod sched;
 mod share;
 mod unify;
+mod witness;
 
 use std::sync::Arc;
 
@@ -143,6 +149,19 @@ pub struct Engine {
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
+    /// The id of the last call started.
+    pub(crate) next_call: u32,
+    /// The calls each environment created for a call belongs to, innermost last (see
+    /// `func.rs`). It grows for the whole evaluation, a few entries per call.
+    pub(crate) env_chains: FxMap<EnvId, std::sync::Arc<[func::CallFrame]>>,
+    /// Function literals whose defaults are checked once the vertex has completed its
+    /// arcs, with the vertex holding the function (Go's `funcDefaultChecks`).
+    pub(crate) default_checks: FxMap<VertexId, Vec<(crate::value::FuncType, VertexId)>>,
+    /// The state of the outermost coverage comparison of function signatures (see
+    /// `admission.rs`).
+    pub(crate) admission: Option<Box<admission::Admission>>,
+    /// Literals and closures whose defaults were checked (Go's `funcDefaultsChecked`).
+    pub(crate) defaults_checked: crate::hash::FxSet<crate::value::FuncType>,
     /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
     pub(crate) decoded: Vec<(String, Arc<str>)>,
     decoded_ids: FxMap<(String, Arc<str>), u32>,
@@ -179,6 +198,11 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
+            next_call: 0,
+            env_chains: FxMap::default(),
+            default_checks: FxMap::default(),
+            defaults_checked: crate::hash::FxSet::default(),
+            admission: None,
             decoded: Vec::new(),
             decoded_ids: FxMap::default(),
         }
@@ -433,6 +457,35 @@ impl Engine {
         out
     }
 
+    /// For `v` at or under a part of a function call: the path of an error there relative
+    /// to the call site (see [`crate::store::CallPart`]).
+    pub(crate) fn call_rel_path(&self, v: VertexId) -> Option<Vec<Label>> {
+        if self.next_call == 0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            match vx.extra.as_ref().and_then(|e| e.call_part) {
+                Some(crate::store::CallPart::Result) => {
+                    out.reverse();
+                    return Some(out);
+                }
+                Some(crate::store::CallPart::Args) => return Some(Vec::new()),
+                None => {}
+            }
+            if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                return None;
+            }
+            if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+        }
+        None
+    }
+
     /// Go's `NewRequiredNotPresentError` for the required field `a`: at its declarations, and
     /// at the structs of its parent that do not declare it, unless they belong to a schema.
     pub(crate) fn required_not_present(&self, a: VertexId) -> Bottom {
@@ -501,6 +554,35 @@ impl Engine {
             ([(_, p)], false) => vec![*p],
             ([], true) => x.pos.first().copied().into_iter().collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The positions Go reports for a vertex named in a message (`appendNodePositions`): its
+    /// scalar's, then those of its conjuncts, through conjuncts that are vertices themselves.
+    pub(crate) fn node_positions(&self, v: VertexId) -> Vec<Pos> {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        self.add_node_positions(v, &mut out, &mut seen);
+        out
+    }
+
+    fn add_node_positions(&self, v: VertexId, out: &mut Vec<Pos>, seen: &mut Vec<VertexId>) {
+        if seen.contains(&v) {
+            return;
+        }
+        seen.push(v);
+        let x = self.store.v(v);
+        if !x.scalar_pos.is_none() {
+            out.push(x.scalar_pos);
+        }
+        for c in &x.conjuncts {
+            match &c.expr {
+                ConjExpr::Expr(e) => out.push(self.prog.pos(*e)),
+                ConjExpr::Value(crate::value::Value::Vertex(w)) => {
+                    self.add_node_positions(*w, out, seen);
+                }
+                ConjExpr::Value(_) => {}
+            }
         }
     }
 

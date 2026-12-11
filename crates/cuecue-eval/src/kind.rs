@@ -48,6 +48,12 @@ impl Kind {
         Kind(self.0 | other.0)
     }
 
+    /// The kinds of `self` not in `other`.
+    #[must_use]
+    pub fn minus(self, other: Kind) -> Kind {
+        Kind(self.0 & !other.0)
+    }
+
     pub fn leq(self, other: Kind) -> bool {
         self.0 & !other.0 == 0
     }

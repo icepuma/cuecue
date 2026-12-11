@@ -94,6 +94,7 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         popts.docs = true;
         popts.indent = "\t".into();
         popts.compact = sink.compact;
+        popts.simplify = true;
         let mut texts: Vec<String> = Vec::new();
         for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
             texts.push(place_text(
@@ -157,16 +158,15 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
         return Err(Fail::new("unknown shorthand flag: 'e' in -e"));
     }
     let env = Env::new()?;
-    let data = has_data(&a.args);
+    // Data files that are not placed (`-l`, `--list`) are Go's orphaned files, which
+    // `vetFiles` checks against the schema one document at a time, always concretely.
+    let unplaced = a.path.is_empty() && !EvalArgs::on(a.list);
     let mut o = opts(a);
-    // Every data document is validated on its own; errors of all of them are reported.
-    o.build.split |= data;
+    o.build.split |= unplaced;
+    o.build.require_schema = unplaced;
     let mut l = input::load(&env, &a.args, &o)?;
-    let concrete = if data {
-        Some(a.concrete.unwrap_or(true))
-    } else {
-        a.concrete
-    };
+    let orphans = unplaced && l.instances.iter().any(|i| !i.data.is_empty());
+    let concrete = if orphans { Some(true) } else { a.concrete };
     let mut errs = Vec::new();
     for (_, v) in l.values.clone() {
         if let Err(e) = l.ctx.export_json(v) {
@@ -234,6 +234,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.definitions = !EvalArgs::on(a.concrete);
     popts.errors = ignore;
     popts.compact = sink.compact;
+    popts.simplify = EvalArgs::on(a.simplify);
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let n = a.expression.len();
@@ -300,6 +301,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.inline_imports = EvalArgs::on(a.inline_imports);
     popts.compact = sink.compact;
     popts.language_version.clone_from(&a.language_version);
+    popts.simplify = true;
     sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.
@@ -373,6 +375,7 @@ fn def_text(
     }
     let fo = cuecue_format::FormatOptions {
         indent: popts.indent.clone(),
+        simplify: popts.simplify,
         ..cuecue_format::FormatOptions::default()
     };
     Ok(cuecue_format::print(&mut f.tree, f.root, &fo))
@@ -464,6 +467,7 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
         let mut popts = cuecue::PrintOptions::default();
         popts.definitions = false;
         popts.indent = "\t".into();
+        popts.simplify = true;
         return sink.write(&sink.cue(&[out.print(doc, &popts)]));
     }
     let exported = out.export(doc)?;

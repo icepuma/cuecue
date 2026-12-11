@@ -20,6 +20,9 @@ pub(crate) struct Gen<'s> {
     /// Strings always as plain double-quoted literals (Go's `ast.NewString`, as the INI decoder
     /// builds them), never multi-line or `#`-quoted.
     pub plain: bool,
+    /// JSON input (Go's `PatchExpr`): the generated offsets of the `[` and `{` of lists and
+    /// structs whose layout the formatter decides, for [`format_reflowed`].
+    pub reflow: Option<Vec<u32>>,
 }
 
 /// The state of `cue import -R` hoisting (Go's `hoister`).
@@ -92,6 +95,51 @@ impl Gen<'_> {
         let src = self.src?;
         let at = (n.span().start as usize).min(src.len());
         Some(src.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count())
+    }
+
+    /// Go's `PatchExpr` rule for the list or map `n` of JSON input: reflowed unless it spans
+    /// at most 50 bytes and an element (a field's label or value) has space before it.
+    pub(crate) fn reflows(&self, n: NodeRef<'_, '_>) -> bool {
+        let Some(src) = self.src else {
+            return true;
+        };
+        if n.span().end - n.span().start > 50 {
+            return true;
+        }
+        let spaced = |x: NodeRef<'_, '_>| {
+            let at = x.span().start as usize;
+            at > 0
+                && src
+                    .as_bytes()
+                    .get(at - 1)
+                    .is_some_and(u8::is_ascii_whitespace)
+        };
+        match n.kind() {
+            Kind::List(_) => !n.items().any(spaced),
+            _ => !n.entries().any(|(k, v)| spaced(k) || spaced(v)),
+        }
+    }
+
+    /// Whether the source has a line break between `n` and the token before it.
+    fn newline_before(&self, n: NodeRef<'_, '_>) -> bool {
+        let Some(src) = self.src else {
+            return false;
+        };
+        let before = &src.as_bytes()[..(n.span().start as usize).min(src.len())];
+        before
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_whitespace())
+            .any(|&b| b == b'\n')
+    }
+
+    /// Records the `[` or `{` about to be written for `n` if it is reflowed.
+    fn open(&mut self, n: NodeRef<'_, '_>) -> bool {
+        let reflowed = self.reflow.is_some() && self.reflows(n);
+        if let (true, Some(r)) = (reflowed, &mut self.reflow) {
+            r.push(u32::try_from(self.out.len()).unwrap_or(u32::MAX));
+        }
+        reflowed
     }
 
     fn mark(&mut self, n: NodeRef<'_, '_>) {
@@ -217,7 +265,12 @@ impl Gen<'_> {
         }
     }
 
+    /// Nested data recurses here; it runs on a grown stack, as Go's goroutine stacks grow.
     pub(crate) fn value(&mut self, n: NodeRef<'_, '_>, depth: usize) {
+        stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || self.value_inner(n, depth));
+    }
+
+    fn value_inner(&mut self, n: NodeRef<'_, '_>, depth: usize) {
         self.mark(n);
         match n.kind() {
             Kind::Null => self.out.push_str("null"),
@@ -235,14 +288,28 @@ impl Gen<'_> {
             Kind::String(s) | Kind::DateTime(s, _) => self.out.push_str(&string(s, depth)),
             Kind::Bytes(b) => self.out.push_str(&bytes(b)),
             Kind::List(_) => {
+                // A reflowed list is written with JSON's commas and line breaks before its
+                // elements: the formatter drops them but for elements that keep their own.
+                let reflowed = self.open(n);
                 self.out.push('[');
                 // Elements spread over several source lines get one line each.
                 let lines: Vec<Option<usize>> = n.items().map(|it| self.line(it)).collect();
-                let broke = (lines.first().is_some_and(Option::is_some)
-                    && lines.first() != lines.last())
-                    || n.items().any(|it| it.comments().next().is_some());
+                let broke = !reflowed
+                    && ((lines.first().is_some_and(Option::is_some)
+                        && lines.first() != lines.last())
+                        || n.items().any(|it| it.comments().next().is_some()));
                 for (i, it) in n.items().enumerate() {
-                    if broke {
+                    if reflowed {
+                        if i > 0 {
+                            self.out.push(',');
+                        }
+                        if self.newline_before(it) {
+                            self.out.push('\n');
+                            indent(&mut self.out, depth + 1);
+                        } else if i > 0 {
+                            self.out.push(' ');
+                        }
+                    } else if broke {
                         self.out.push('\n');
                         indent(&mut self.out, depth + 1);
                     } else if i > 0 {
@@ -271,7 +338,9 @@ impl Gen<'_> {
                 if len == 1 {
                     let mark = self.out.len();
                     let map_len = self.map.as_ref().map(Vec::len);
+                    let reflow_len = self.reflow.as_ref().map(Vec::len);
                     let hoist = self.hoist.clone();
+                    self.open(n);
                     self.out.push('{');
                     self.fields(n, depth + 1);
                     self.out.push('}');
@@ -283,7 +352,11 @@ impl Gen<'_> {
                     if let (Some(m), Some(l)) = (&mut self.map, map_len) {
                         m.truncate(l);
                     }
+                    if let (Some(r), Some(l)) = (&mut self.reflow, reflow_len) {
+                        r.truncate(l);
+                    }
                 }
+                self.open(n);
                 self.out.push_str("{\n");
                 indent(&mut self.out, depth + 1);
                 self.fields(n, depth + 1);
@@ -438,12 +511,65 @@ pub(crate) fn format(src: &str) -> String {
     cuecue_format::format_source(src, &opts).unwrap_or_else(|_| src.to_owned())
 }
 
+/// Formats `src`, generated from JSON with [`Gen::reflow`], as Go's `cue import` does after
+/// `PatchExpr`: nodes in the structs and lists at `reflowed` (sorted `{`/`[` offsets), and
+/// outside any struct or list if `root`, lose their relative positions, so the formatter lays
+/// them out by width rather than as written.
+pub(crate) fn format_reflowed(src: &str, root: bool, reflowed: &[u32]) -> String {
+    use cuecue_format::{Node, RelPos};
+    let popts = cuecue_syntax::ParseOptions::default().with_node_comments();
+    let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
+    if !r.diagnostics.is_empty() {
+        return src.to_owned();
+    }
+    let (mut tree, file) = cuecue_format::lower(&r.ast, src);
+    let mut stack = vec![(file, root)];
+    let mut kids = Vec::new();
+    while let Some((n, outer)) = stack.pop() {
+        let flag = match tree.node_mut(n) {
+            Node::List {
+                lbrack: l,
+                rbrack: r,
+                ..
+            }
+            | Node::Struct {
+                lbrace: l,
+                rbrace: r,
+                ..
+            } => {
+                let f = l
+                    .offset()
+                    .is_some_and(|o| reflowed.binary_search(&o).is_ok());
+                if f {
+                    *l = l.with_rel(RelPos::None);
+                    *r = r.with_rel(RelPos::None);
+                }
+                f
+            }
+            _ => outer,
+        };
+        if flag {
+            tree.set_rel(n, RelPos::None);
+        }
+        kids.clear();
+        tree.children(n, &mut kids);
+        stack.extend(kids.iter().map(|&k| (k, flag)));
+    }
+    let opts = cuecue_format::FormatOptions {
+        simplify: true,
+        ..cuecue_format::FormatOptions::default()
+    };
+    cuecue_format::print(&mut tree, file, &opts)
+}
+
 /// A data document as a CUE file body (fields for a map, else the bare value). With `src`,
-/// list layout follows the source lines (`cue import`).
-pub(crate) fn document(n: NodeRef<'_, '_>, src: Option<&str>) -> String {
+/// list layout follows the source lines (`cue import`); `json` input is reflowed as in Go's
+/// `PatchExpr`.
+pub(crate) fn document(n: NodeRef<'_, '_>, src: Option<&str>, json: bool) -> String {
     document_with(
         Gen {
             src,
+            reflow: json.then(Vec::new),
             ..Gen::default()
         },
         n,
@@ -469,7 +595,19 @@ fn document_with(mut g: Gen<'_>, n: NodeRef<'_, '_>) -> String {
         g.value(n, 0);
     }
     g.out.push('\n');
-    format(&g.out)
+    let root = !matches!(n.kind(), Kind::Map(_)) || g.reflows(n);
+    g.finish(root)
+}
+
+impl Gen<'_> {
+    /// The generated text formatted: reflowed with [`format_reflowed`] for JSON input, its
+    /// top-level fields too if `root`.
+    pub(crate) fn finish(&self, root: bool) -> String {
+        match &self.reflow {
+            Some(r) => format_reflowed(&self.out, root, r),
+            None => format(&self.out),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -479,7 +617,27 @@ mod tests {
 
     fn cue(j: &str) -> String {
         let d = json::decode(j, FileId(0)).expect("json");
-        document(d.root().expect("root"), None)
+        document(d.root().expect("root"), None, false)
+    }
+
+    /// `cue import` of JSON (Go's `PatchExpr`): large lists and lists without spaces are
+    /// laid out by width, small lists with spaces as written.
+    #[test]
+    fn json_import_reflows_like_go() {
+        let import = |j: &str| {
+            let d = json::decode(j, FileId(0)).expect("json");
+            document(d.root().expect("root"), Some(j), true)
+        };
+        let ints: Vec<String> = (0..30).map(|i| i.to_string()).collect();
+        let a = format!("[\n {}\n]", ints.join(",\n "));
+        assert_eq!(
+            import(&format!(r#"{{"a": {a}}}"#)),
+            format!("a: [{}]\n", ints.join(", "))
+        );
+        assert_eq!(import("{\"b\": [\n 1,\n 2\n]}"), "b: [\n\t1,\n\t2,\n]\n");
+        let deep = format!("{}1{}", "[".repeat(60), "]".repeat(60));
+        let want = format!("[[[\n\t{}1{}\n]]]\n", "[".repeat(57), "]".repeat(57));
+        assert_eq!(import(&deep), want);
     }
 
     #[test]
@@ -496,5 +654,19 @@ mod tests {
             cue(r##"{"w":"C:\\x","h":"x \"# y"}"##),
             "w: #\"C:\\x\"#\nh: ##\"x \"# y\"##\n"
         );
+    }
+
+    /// Go's JSON decoder accepts 10,000 levels; generating CUE for them must not overflow.
+    #[test]
+    fn deep_lists_do_not_overflow() {
+        let h = std::thread::spawn(|| {
+            let n = 9_990;
+            let j = format!("{}1{}", "[".repeat(n), "]".repeat(n));
+            let d = json::decode(&j, FileId(0)).expect("json");
+            let mut g = Gen::default();
+            g.value(d.root().expect("root"), 0);
+            assert_eq!(g.out.matches('[').count(), n);
+        });
+        assert!(h.join().is_ok());
     }
 }

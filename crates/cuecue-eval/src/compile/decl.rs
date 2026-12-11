@@ -331,8 +331,8 @@ impl Compiler<'_> {
                     return;
                 }
                 // The expression is compiled later; reserve the id now so references resolve.
-                let id = self.prog.add_let(ExprId(u32::MAX), &name);
                 let pos = self.pos(*span);
+                let id = self.prog.add_let(ExprId(u32::MAX), &name, pos);
                 let _ = expr;
                 if let Some(f) = self.frames.last_mut() {
                     f.names.insert(name.as_str().into(), Binding::Let(id));
@@ -365,7 +365,7 @@ impl Compiler<'_> {
         Some(match *d {
             AstDecl::Field(f) => return self.field(&f),
             AstDecl::Embed(e) => Decl::Embed(self.expr(e)),
-            AstDecl::Let { ident, expr, span } => {
+            AstDecl::Let { ident, expr, .. } => {
                 let name = self.ast.name(ident.name).to_owned();
                 let id = match self.frames.last().and_then(|f| f.names.get(name.as_str())) {
                     Some(Binding::Let(id)) => *id,
@@ -378,8 +378,6 @@ impl Compiler<'_> {
                 self.let_stack.pop();
                 self.path.pop();
                 self.prog.lets[id.0 as usize] = e;
-                let pos = self.pos(span);
-                self.prog.let_pos.insert(e, pos);
                 return None;
             }
             AstDecl::Comprehension(e) => match self.ast[e].kind {

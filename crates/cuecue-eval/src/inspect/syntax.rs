@@ -13,6 +13,8 @@ use crate::num::{Num, parse_literal};
 use crate::runtime::Runtime;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 
+mod drop;
+
 /// A CUE expression, as written or as [`Runtime::def_syntax`] merges it.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -77,6 +79,9 @@ pub enum Expr {
     Or(Vec<(Expr, bool)>),
     /// `x...`
     Open(Box<Expr>),
+    /// A function literal or type, as its source text (Go exports a function literal by
+    /// re-parsing its formatted source).
+    Func(String),
     /// `X=value`: an old-style value alias, for targets before language version v0.18.0
     /// (see [`Runtime::def_file_for`]).
     Alias(String, Box<Expr>),
@@ -722,10 +727,7 @@ impl Runtime {
                 field("_#def".into(), body),
             ]
         } else {
-            match body {
-                Expr::Struct(ds) => ds,
-                e => vec![Decl::Embed(e)],
-            }
+            body.into_decls().unwrap_or_else(|e| vec![Decl::Embed(e)])
         };
         let mut links: Vec<_> = links.out.into_iter().collect();
         links.sort_unstable_by_key(|l| l.0);
@@ -922,12 +924,12 @@ impl Syn<'_> {
             name,
             value: Expr::Ident("self".into()),
         };
-        match value {
-            Expr::Struct(mut ds) => {
+        match value.into_decls() {
+            Ok(mut ds) => {
                 ds.insert(0, let_self);
                 Expr::Struct(ds)
             }
-            v => Expr::Struct(vec![let_self, Decl::Embed(v)]),
+            Err(v) => Expr::Struct(vec![let_self, Decl::Embed(v)]),
         }
     }
 
@@ -1167,7 +1169,12 @@ impl Syn<'_> {
         }
     }
 
+    /// Nested values recurse here; it runs on a grown stack, as Go's goroutine stacks grow.
     fn merge(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
+        crate::engine::grow_stack(|| self.merge_inner(cs, src, depth))
+    }
+
+    fn merge_inner(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
         // A value that contains itself is a structural cycle, as Go's evaluator reports. One
         // sharing another stands for itself (it is not inside the value it shares).
         let key = src.map(|v| {
@@ -1397,11 +1404,10 @@ impl Syn<'_> {
                     self.links.spliced = self.rt.eng.prog.file_lits.contains(&e);
                     let s = self.ir_syntax(e, env, depth);
                     (self.links.node, self.links.spliced) = saved;
-                    match s {
-                        Expr::Struct(ds) if self.rt.eng.prog.file_lits.contains(&e) => {
-                            m.decls.extend(ds);
-                        }
-                        s => m.embeds.push(s),
+                    match s.into_decls() {
+                        Ok(ds) if self.rt.eng.prog.file_lits.contains(&e) => m.decls.extend(ds),
+                        Ok(ds) => m.embeds.push(Expr::Struct(ds)),
+                        Err(s) => m.embeds.push(s),
                     }
                     return;
                 }
@@ -1859,14 +1865,16 @@ impl Syn<'_> {
                             }
                         }
                         IrDecl::Ellipsis => Decl::Ellipsis,
-                        IrDecl::Embed(x) if self.injected(e, x) => match self.ir_syntax(x, f, d) {
-                            // Its fields follow the literal's own declarations, as in Go.
-                            Expr::Struct(ds) => {
-                                tail.extend(ds);
-                                continue;
+                        IrDecl::Embed(x) if self.injected(e, x) => {
+                            match self.ir_syntax(x, f, d).into_decls() {
+                                // Its fields follow the literal's own declarations, as in Go.
+                                Ok(ds) => {
+                                    tail.extend(ds);
+                                    continue;
+                                }
+                                Err(x) => Decl::Embed(x),
                             }
-                            x => Decl::Embed(x),
-                        },
+                        }
                         IrDecl::Embed(x) => Decl::Embed(self.ir_syntax(x, f, d)),
                         IrDecl::Comprehension(c) => self.comprehension(&c, f, d),
                     });
@@ -1940,7 +1948,7 @@ impl Syn<'_> {
             Ir::Slice { x, lo, hi } => {
                 Expr::Slice(b(self, x), lo.map(|y| b(self, y)), hi.map(|y| b(self, y)))
             }
-            Ir::Call { func, args } => Expr::Call(
+            Ir::Call { func, args, .. } => Expr::Call(
                 b(self, func),
                 args.into_iter().map(|x| self.inner(x, env, d)).collect(),
             ),
@@ -1963,11 +1971,12 @@ impl Syn<'_> {
                 }
                 let mut out = Vec::new();
                 for z in [x, y] {
-                    match self.inner(z, env, d) {
+                    let mut e = self.inner(z, env, d);
+                    match &mut e {
                         Expr::And(xs) if matches!(self.rt.eng.prog.ir(z), Ir::Unify(..)) => {
-                            out.extend(xs);
+                            out.append(xs);
                         }
-                        other => out.push(other),
+                        _ => out.push(e),
                     }
                 }
                 Expr::And(out)
@@ -1979,6 +1988,7 @@ impl Syn<'_> {
                     .collect(),
             ),
             Ir::Open(x) => Expr::Open(b(self, x)),
+            Ir::Func(_) => Expr::Func(self.rt.eng.prog.func_src(e).to_owned()),
         }
     }
 }

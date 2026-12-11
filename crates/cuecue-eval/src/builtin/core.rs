@@ -1,6 +1,6 @@
 //! Predeclared builtins: `len`, `close`, `and`, `or`, `div`, `mod`, `quo`, `rem`, `error`.
 
-use super::{Call, CallError, Package, Val};
+use super::{Call, CallError, Imp, Mode, Package, Val};
 use crate::engine::Closing;
 use crate::ir::Ir;
 use crate::kind::Kind;
@@ -20,7 +20,13 @@ pub(super) fn package() -> Package {
         .raw_func("close", &[Kind::TOP], Kind::TOP, close)
         .raw_func("__closeAll", &[Kind::TOP], Kind::TOP, close_all)
         .raw_func("__reclose", &[Kind::TOP], Kind::TOP, reclose)
-        .raw_func("and", &[Kind::LIST], Kind::TOP, and)
+        .func_with(
+            "and",
+            &[Kind::LIST],
+            Kind::TOP,
+            Mode::Value,
+            Imp::Static(and),
+        )
         .raw_func("or", &[Kind::LIST], Kind::TOP, or)
         .func("div", &int2, Kind::INT, div)
         .func("mod", &int2, Kind::INT, modulo)
@@ -225,8 +231,7 @@ fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
     let l = c.list(0)?;
     if l.is_empty() {
         // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
-        let e = CallError::incomplete("empty list in call to or");
-        return Err(CallError { raw: true, ..e });
+        return Err(CallError::incomplete("empty list in call to or"));
     }
     Ok(c.disjunction(l))
 }

@@ -47,6 +47,9 @@ pub struct PrintOptions {
     /// The language version the output targets (`--language-version`, such as `v0.17.0`);
     /// the current one if unset. Before v0.18.0, aliases print as `X=`.
     pub language_version: Option<String>,
+    /// Go's `format.Simplify`: the encoder applies it to values it encodes (`cue def`,
+    /// `--out cue`), `cue eval` only with `-s`. Folds `[string]: _` into `...`, among others.
+    pub simplify: bool,
 }
 
 impl Default for PrintOptions {
@@ -64,6 +67,7 @@ impl Default for PrintOptions {
             inline_imports: false,
             compact: false,
             language_version: None,
+            simplify: false,
         }
     }
 }
@@ -222,6 +226,7 @@ impl Context {
         }
         let fo = cuecue_format::FormatOptions {
             indent: opts.indent.clone(),
+            simplify: opts.simplify,
             ..cuecue_format::FormatOptions::default()
         };
         match raw.tree(opts.language_version.as_deref()) {
@@ -513,6 +518,11 @@ impl Printer<'_> {
     }
 
     fn field_list(&mut self, fs: &[crate::Field], depth: usize) {
+        // Folded single-field chains (`a: b: c: 1`) recurse here directly.
+        cuecue_eval::grow_stack(|| self.field_list_inner(fs, depth));
+    }
+
+    fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) {
         for (i, f) in fs.iter().enumerate() {
             if i > 0 && self.opts.compact {
                 self.out.push_str(", ");
@@ -869,6 +879,11 @@ impl Printer<'_> {
     }
 
     fn decl(&mut self, d: &Decl, depth: usize) {
+        // Chained fields (`a: b: 1`) recurse through `field_value` without `expr`.
+        cuecue_eval::grow_stack(|| self.decl_inner(d, depth));
+    }
+
+    fn decl_inner(&mut self, d: &Decl, depth: usize) {
         match d {
             Decl::Field {
                 label,
@@ -1310,6 +1325,9 @@ impl Printer<'_> {
                 self.expr(x, depth, 8);
                 self.out.push_str("...");
             }
+            // The source of a function literal; the final formatting pass gives it its
+            // canonical form, as Go re-parses and formats it.
+            Expr::Func(src) => self.out.push_str(src),
             Expr::Alias(name, x) => {
                 self.out.push_str(name);
                 self.out.push('=');
@@ -1555,6 +1573,45 @@ mod tests {
             ..crate::PrintOptions::default()
         };
         ctx.print(v, &opts)
+    }
+
+    /// Values as deep as Go's parser accepts print (`cue eval`, `cue def`) and find their
+    /// YAML tags on a 2 MiB thread: a 12,000-field chain and 9,990 nested structs.
+    #[test]
+    fn deep_values_print() {
+        let h = std::thread::spawn(|| {
+            for src in [
+                format!("x: {}1\n", "a: ".repeat(12_000)),
+                format!("x: {}1{}\n", "{a: ".repeat(9_990), "}".repeat(9_990)),
+            ] {
+                let mut ctx = crate::Context::new();
+                let v = ctx.compile_str("x.cue", &src).unwrap();
+                let def = crate::PrintOptions {
+                    schema: true,
+                    ..crate::PrintOptions::default()
+                };
+                assert!(ctx.print(v, &def).ends_with("1\n"));
+                let e = ctx.export(v).unwrap();
+                assert_eq!(ctx.yaml_tags(v, &e).unwrap(), Vec::new());
+            }
+        });
+        assert!(h.join().is_ok());
+    }
+
+    /// Go's encoder simplifies (`cue def`): `[string]: _` folds into `...`.
+    #[test]
+    fn simplify_folds_top_patterns() {
+        let mut ctx = crate::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "#A: {\n\tx: int\n\t[string]: _\n}\n")
+            .unwrap();
+        let def = crate::PrintOptions {
+            schema: true,
+            indent: "\t".into(),
+            simplify: true,
+            ..crate::PrintOptions::default()
+        };
+        assert_eq!(ctx.print(v, &def), "#A: {\n\tx: int\n\t...\n}\n");
     }
 
     #[test]
