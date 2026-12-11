@@ -53,28 +53,13 @@ impl Engine {
             Ir::SelfRef => Ok(Some(self.store.env(env).vertex)),
             Ir::Selector { x, label } => {
                 let w = self.resolve_vertex(x, env)?;
-                self.expand(w);
-                let wd = self.store.deref(w);
-                let k = self.kind_of(&Value::Vertex(wd));
-                let wx = self.store.v(wd);
-                if wx.err.is_none()
-                    && wx.status != Status::Expanding
-                    && !k.is_bottom()
-                    && !k.overlaps(crate::kind::Kind::STRUCT.join(crate::kind::Kind::LIST))
-                {
-                    return Err(Bottom::eval(format!(
-                        "invalid operand {} (found {}, want list or struct)",
-                        self.fmt_expr(x),
-                        k.name()
-                    ))
-                    .at(self.prog.pos(x))
-                    .arc());
-                }
+                self.operand_node(e, x, w, label.is_data())?;
                 // Go reports selector errors at the selector (`b` of `x.b`).
                 self.lookup(w, label, self.prog.sel_pos(x), false).map(Some)
             }
             Ir::Index { x, index } => {
                 let w = self.resolve_vertex(x, env)?;
+                self.operand_node(e, x, w, true)?;
                 let raw = self.eval_expr(index, env);
                 let label = self.index_label(index, &raw, env, pos)?;
                 // Go reports at the index (`x.Src.Index.Pos()`).
@@ -162,6 +147,51 @@ impl Engine {
             .at(self.prog.pos(src))
             .arc()),
         }
+    }
+
+    /// Go's `OpContext.node`: the operand `x` of selector or index `orig` must be a struct or
+    /// list. A value that may still become one is incomplete; a disjunction is left to the
+    /// lookup, which selects its default. Only a `scalar` access (a regular selector or an
+    /// index) unwraps the operand to a scalar and rejects it.
+    fn operand_node(
+        &mut self,
+        orig: ExprId,
+        x: ExprId,
+        w: VertexId,
+        scalar: bool,
+    ) -> EvalResult<()> {
+        use crate::kind::Kind;
+        if matches!(self.prog.ir(x), Ir::Import(_)) {
+            return Ok(());
+        }
+        self.expand(w);
+        let wd = self.store.deref(w);
+        let k = self.kind_of(&Value::Vertex(wd));
+        let wx = self.store.v(wd);
+        if wx.err.is_some() || wx.status == Status::Expanding || wx.is_disjunction || k.is_bottom()
+        {
+            return Ok(());
+        }
+        if scalar && !k.overlaps(Kind::STRUCT.join(Kind::LIST)) {
+            return Err(Bottom::eval(format!(
+                "invalid operand {} (found {}, want list or struct)",
+                self.fmt_expr(x),
+                k.name()
+            ))
+            .at(self.prog.pos(x))
+            .arc());
+        }
+        if k.overlaps(Kind::STRUCT) && k != Kind::STRUCT && k != Kind::LIST {
+            return Err(Bottom::incomplete(format!(
+                "{} undefined as {} is incomplete (type {})",
+                self.fmt_expr(orig),
+                self.fmt_expr(x),
+                k.name()
+            ))
+            .at(self.prog.pos(x))
+            .arc());
+        }
+        Ok(())
     }
 
     /// Resolves or evaluates `x` to a vertex (for selectors and indexing).
@@ -298,7 +328,10 @@ impl Engine {
                         .collect()
                 };
                 if let (true, Some(i)) = (is_list, label.as_index()) {
-                    let n = self.store.v(p).arcs.len();
+                    // Go counts the elements (`Vertex.Elems`), not definitions beside them.
+                    let n = (self.store.v(p).arcs.iter())
+                        .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                        .count();
                     return Err(
                         Bottom::eval(format!("index out of range [{i}] with length {n}"))
                             .at(pos)
