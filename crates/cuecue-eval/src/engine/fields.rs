@@ -91,7 +91,11 @@ impl Engine {
         ctx.progress += 1;
         let v = ctx.v;
         let lit = self.prog.strukt(sid);
-        let has_embed = lit.decls.iter().any(|d| matches!(d, Decl::Embed(_)));
+        // Go's `hasEmbed`: an embedding or a comprehension.
+        let has_embed = lit
+            .decls
+            .iter()
+            .any(|d| matches!(d, Decl::Embed(_) | Decl::Comprehension(_)));
         let has_field = lit.decls.iter().any(|d| match d {
             Decl::Field { label, .. } => label.is_regular(),
             Decl::Dynamic { .. } => true,
@@ -104,11 +108,7 @@ impl Engine {
         let n = lit.decls.len();
         // A literal of only embeddings and comprehensions is what they yield
         // (`x: {if c {=~"^10"}}` is a string constraint); see `run_comprehension`.
-        let has_comp = lit
-            .decls
-            .iter()
-            .any(|d| matches!(d, Decl::Comprehension(_)));
-        if (!has_embed && !has_comp) || has_field {
+        if !has_embed || has_field {
             self.mark_struct(v, pos, Some(lit_expr), close.def.id);
         }
         let ex = self.store.vm(v).extra();
@@ -270,6 +270,22 @@ impl Engine {
                 }
             }
         }
+        // A comprehension is an embedding too (Go's `hasEmbed`): the fields it yielded are
+        // the struct's own, those it did not yield are not.
+        let mut i = 0;
+        while let Some(d) = decls.get(i) {
+            if let Decl::Comprehension(c) = d
+                && let Ir::Struct(body) = self.prog.ir(c.body)
+            {
+                let body = *body;
+                let yielded = (self.store.v(v).extra.as_ref())
+                    .is_some_and(|e| e.structs.iter().any(|r| r.sid == body && r.comp != 0));
+                if yielded {
+                    decls.extend(self.prog.strukt(body).decls.iter().cloned());
+                }
+            }
+            i += 1;
+        }
         for g in groups {
             for d in &decls {
                 match d {
@@ -289,7 +305,19 @@ impl Engine {
                             }
                         }
                     }
-                    Decl::Dynamic { .. } | Decl::Comprehension(_) | Decl::Ellipsis => {
+                    // The fields a dynamic field made, whatever their labels.
+                    Decl::Dynamic { value, .. } => {
+                        let arcs = self.store.v(v).arcs.clone();
+                        for a in arcs {
+                            let made = (self.store.v(a).conjuncts.iter())
+                                .any(|c| matches!(c.expr, ConjExpr::Expr(e) if e == *value));
+                            if made {
+                                let label = self.store.v(a).label;
+                                self.declare_label(v, g, label);
+                            }
+                        }
+                    }
+                    Decl::Ellipsis => {
                         self.declare_open(v, g);
                     }
                     Decl::Pattern { .. } => {
@@ -303,7 +331,7 @@ impl Engine {
                             self.declare_pattern(v, g, u32::try_from(i).unwrap_or(u32::MAX));
                         }
                     }
-                    Decl::Embed(_) => {}
+                    Decl::Embed(_) | Decl::Comprehension(_) => {}
                 }
             }
         }
