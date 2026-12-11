@@ -20,7 +20,7 @@ No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best
 9. **Stable facade:** `cuecue` is the semver-stable API, and `cuecue-eval` and below may change freely (Nickel's split).
    A future C ABI sits on the facade.
 
-## Should have
+## Also v1 (promoted from should-have)
 
 - Validating JSON/YAML/TOML data with source positions in the data file (`vet schema.cue data.yaml`), including multi-document YAML.
 - TOML import and export.
