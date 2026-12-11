@@ -93,6 +93,9 @@ struct Frame {
     /// Field aliases (`a~X`, `X=a`) declared in this frame: (name, pos, used). Go's
     /// `insertAlias` entries, reported when unused as lets are.
     aliases: Vec<(Box<str>, Pos, bool)>,
+    /// Aliases bound in this frame that another frame declares: (frame, index in its
+    /// `aliases`). The value of a dynamic field binds its field's aliases anew.
+    alias_ref: FxMap<Box<str>, (usize, usize)>,
     /// Imports of a file frame: (name, description for messages, position).
     imports: Vec<(Box<str>, String, Pos)>,
 }
@@ -484,17 +487,24 @@ impl<'a> Compiler<'a> {
         let mut up = 0u32;
         let mut found = None;
         let mut frame = 0;
-        for (i, f) in self.frames.iter_mut().enumerate().rev() {
+        for (i, f) in self.frames.iter().enumerate().rev() {
             if let Some(b) = f.names.get(name) {
                 found = Some(*b);
                 frame = i;
-                // Go's lookupAlias marks the alias used.
-                if let Some(a) = f.aliases.iter_mut().find(|a| &*a.0 == name) {
-                    a.2 = true;
-                }
                 break;
             }
             up += f.up;
+        }
+        // Go's lookupAlias marks the alias used.
+        if found.is_some() {
+            let f = &self.frames[frame];
+            let slot = match f.aliases.iter().position(|a| &*a.0 == name) {
+                Some(j) => Some((frame, j)),
+                None => f.alias_ref.get(name).copied(),
+            };
+            if let Some((fi, j)) = slot {
+                self.frames[fi].aliases[j].2 = true;
+            }
         }
         let ir = match found {
             Some(Binding::Field(label) | Binding::Var(label)) => Ir::FieldRef { up, label },

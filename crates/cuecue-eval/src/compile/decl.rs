@@ -452,6 +452,11 @@ impl Compiler<'_> {
                     let n = self.ast.name(pa.field.name).to_owned();
                     if n != "_" {
                         self.bind(&n, Binding::ValueAlias);
+                        // Go's markAlias registers it in the pattern's value scope.
+                        let pos = self.pos(pa.span);
+                        if let Some(fr) = self.frames.last_mut() {
+                            fr.aliases.push((n.as_str().into(), pos, false));
+                        }
                     }
                     if let Some(k) = pa.label {
                         let n = self.ast.name(k.name).to_owned();
@@ -509,6 +514,18 @@ impl Compiler<'_> {
     /// field itself (its environment carries the label).
     fn dynamic_value(&mut self, f: &Field) -> ExprId {
         self.frames.push(Frame::default());
+        // The aliases are those the enclosing struct declares (Go's single alias entry).
+        let k = self.frames.len() - 1;
+        let names = f.alias.into_iter().chain(f.postfix_alias.map(|pa| pa.field));
+        for id in names.collect::<Vec<_>>() {
+            let n = self.ast.name(id.name).to_owned();
+            if let Some(j) = k
+                .checked_sub(1)
+                .and_then(|p| self.frames[p].aliases.iter().position(|a| *a.0 == *n))
+            {
+                self.frames[k].alias_ref.insert(n.into(), (k - 1, j));
+            }
+        }
         let names: Vec<_> = f
             .alias
             .map(|a| a.name)
