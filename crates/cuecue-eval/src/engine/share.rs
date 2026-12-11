@@ -40,11 +40,7 @@ impl Engine {
             return false;
         }
         let t = self.store.deref(w);
-        // Inside a temporary, a reference looks through sharing (Go resolves with
-        // `DerefNonRooted`), so what is selected from it stays the temporary's own and loses
-        // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in instead.
         !self.store.v(w).conjuncts.is_empty()
-            && !self.inline_between(VertexId(0), v)
             && t != v
             && !self.is_ancestor(t, v)
             && !self.is_ancestor(v, t)
@@ -161,7 +157,11 @@ impl Engine {
             ctx.share = None;
             return false;
         }
-        if !self.store.v(v).arcs.is_empty() {
+        // Inside a temporary, a reference looks through sharing (Go resolves with
+        // `DerefNonRooted`), so what is selected from it stays the temporary's own and loses
+        // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in as well, though held
+        // till here as Go holds it, so that what came after it is unified in first.
+        if self.inline_between(VertexId(0), v) || !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);
