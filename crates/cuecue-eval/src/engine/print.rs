@@ -462,7 +462,7 @@ mod tests {
             ast: &p.ast,
             src,
         }];
-        assert!(rt.compile_package(id, "main", &files, &|_| None).is_empty());
+        assert_eq!(rt.compile_package(id, "main", &files, &|_| None).len(), 0);
         let root = rt.root(id);
         let eng = &mut rt.eng;
         eng.expand(root);
