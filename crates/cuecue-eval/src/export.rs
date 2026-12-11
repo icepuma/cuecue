@@ -79,6 +79,8 @@ struct Exporter<'a> {
     errs: Vec<ExportError>,
     /// Vertices [`Exporter::check`] found free of errors (shared structure is checked once).
     clean: crate::hash::FxSet<VertexId>,
+    /// The references of the shared vertices on the path (Go's `validator.sharedPositions`).
+    shared: Vec<crate::ir::Pos>,
 }
 
 impl Engine {
@@ -95,6 +97,7 @@ impl Engine {
             eng: self,
             errs: Vec::new(),
             clean: crate::hash::FxSet::default(),
+            shared: Vec::new(),
         };
         let out = x.vertex(v, &path);
         if x.errs.is_empty() {
@@ -154,13 +157,23 @@ impl Exporter<'_> {
             let w = self.eng.store.deref(w);
             b = b
                 .at_all(&self.eng.value_pos(w))
-                .at_all(&self.eng.conjunct_positions(w));
+                .at_all(&self.eng.conjunct_positions(w))
+                .at_all(&self.shared);
         }
         self.err(path, b.arc());
     }
 
     fn vertex(&mut self, v: VertexId, path: &[Label]) -> Exported {
-        crate::engine::grow_stack(|| self.vertex_inner(v, path))
+        // A shared vertex has a single conjunct: the reference it shares.
+        let n = self.shared.len();
+        if self.eng.store.v(v).shared
+            && let Some(p) = self.eng.conjunct_positions(v).first()
+        {
+            self.shared.push(*p);
+        }
+        let out = crate::engine::grow_stack(|| self.vertex_inner(v, path));
+        self.shared.truncate(n);
+        out
     }
 
     fn vertex_inner(&mut self, v: VertexId, path: &[Label]) -> Exported {
