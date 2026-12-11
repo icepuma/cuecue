@@ -183,6 +183,10 @@ cmd/eval_notexistfatal.1 msg
 cmd/eval_notexistincomplete.1
 cmd/eval_resolve.1
 cmd/eval_resolve.1 msg
+cmd/eval_resolve.2
+cmd/eval_resolve.2 msg
+cmd/eval_resolve.3
+cmd/eval_resolve.3 msg
 cmd/eval_resolve.4
 cmd/eval_resolve.4 yaml
 cmd/eval_tags.1
@@ -729,6 +733,7 @@ cue/comprehensions/issue287 yaml
 cue/comprehensions/issue293
 cue/comprehensions/issue293 msg
 cue/comprehensions/issue3007
+cue/comprehensions/issue3007 msg
 cue/comprehensions/issue3762
 cue/comprehensions/issue3762 yaml
 cue/comprehensions/issue3763
@@ -1104,6 +1109,8 @@ cue/eval/resolve_env
 cue/eval/selectors
 cue/eval/sharing
 cue/eval/shortcircuit
+cue/eval/shortcircuit_noexp
+cue/eval/shortcircuit_noexp msg
 cue/eval/structs
 cue/eval/structs yaml
 cue/eval/unify

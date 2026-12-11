@@ -42,6 +42,7 @@ eval_loaderr
 eval_mixedfiletypes
 eval_newline
 eval_notexistfatal
+eval_resolve
 eval_stdin
 eval_tags
 eval_tool

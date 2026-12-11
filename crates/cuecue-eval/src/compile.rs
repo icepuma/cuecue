@@ -169,6 +169,12 @@ impl<'a> Compiler<'a> {
     /// unification.
     pub(crate) fn compile_files(&mut self, files: &[SourceFile<'a>]) -> Vec<ExprId> {
         for f in files {
+            // References never resolve to files of an anonymous package (no package or
+            // `package _`).
+            let anonymous = f.ast.file.package.is_none_or(|p| f.ast.name(p.name) == "_");
+            if anonymous {
+                continue;
+            }
             for d in &f.ast[f.ast.file.decls] {
                 if let cuecue_syntax::Decl::Field(field) = d
                     && let cuecue_syntax::Label::Ident(id) = field.label
