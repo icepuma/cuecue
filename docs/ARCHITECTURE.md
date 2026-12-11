@@ -31,6 +31,7 @@ anneal result is a bug. Within that constraint, every design choice is judged on
 |---|---|
 | `cuecue-syntax` | lexer, parser, AST, source positions, syntax diagnostics. No deps beyond std. |
 | `cuecue-kernels` | dependency-free scalar kernels (kind lattice, bound/default algebra). Verified with anneal. |
+| `cuecue-num` | CUE numbers: apd-compatible decimals, big integers, literal parsing, export formatting, `math` functions. Bit-for-bit with Go CUE. |
 | `cuecue-eval` | value model, compiler AST→IR, evaluator (unification, disjunction, defaults, closedness, comprehensions, cycles), builtin stdlib. Pure: no I/O. |
 | `cuecue-load` | file/module/package loading (`cue.mod`, imports, build tags) behind a filesystem trait. |
 | `cuecue-registry` | OCI module registry client implementing `ModuleResolver` (network I/O lives only here). |
@@ -106,7 +107,7 @@ of it. Design rules:
 
 ## Code organisation
 
-- **Crate graph is a DAG:** `syntax` and `kernels` are leaves → `eval` → `load` → `cuecue` → `cli`.
+- **Crate graph is a DAG:** `syntax`, `kernels` and `num` are leaves → `eval` → `load` → `cuecue` → `cli`.
   Lower crates never know about higher ones. A new crate needs a reason: a separate dependency set,
   a separate public API, or separate verification.
 - **Modules by concept, not by kind:** `eval/unify.rs`, `eval/disjunction.rs`, `eval/closedness.rs`, not
