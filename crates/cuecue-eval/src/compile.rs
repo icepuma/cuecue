@@ -73,6 +73,9 @@ enum Binding {
     LabelString(Label),
     /// An import; whether its name was written in the spec and differs from the default one.
     Import(PkgId, bool),
+    /// An import of a builtin package that does not exist (reported where it is imported):
+    /// the bottom its references evaluate to.
+    UndefinedBuiltin(ExprId),
     /// The value of a field with a dynamic or interpolated label (`(k)~X`): the field's
     /// label expression, evaluated in the field's scope ([`Ir::Outer`]).
     Dynamic(AstExpr),
@@ -334,16 +337,22 @@ impl<'a> Compiler<'a> {
                 frame.imports.push((name.as_str().into(), what, pos));
                 frame.names.insert(name.into(), Binding::Import(pkg, alias));
             }
-            // Go's `Runtime.buildSpec`: a path without a dot names a builtin package. The
-            // import is still checked for use.
+            // Go's `Runtime.buildSpec`: a path without a dot names a builtin package. Its name
+            // still resolves to the import (Go's `ImportReference` without an instance), which
+            // is checked for use.
             None if !path.contains('.') => {
+                let msg = format!("builtin package {path:?} undefined");
                 self.errors.push(CompileError {
                     path: String::new(),
                     prev: None,
-                    msg: format!("builtin package {path:?} undefined"),
+                    msg: msg.clone(),
                     pos,
                 });
                 frame.imports.push((name.as_str().into(), what, pos));
+                let bottom = self.add(Ir::Bottom(Some(msg.into())), pos);
+                frame
+                    .names
+                    .insert(name.into(), Binding::UndefinedBuiltin(bottom));
             }
             None => self.err_at(spec.path.start, format!("import failed: {path}")),
         }
@@ -475,6 +484,10 @@ impl<'a> Compiler<'a> {
                     self.prog.import_aliases.insert(id, Arc::from(name));
                 }
                 return id;
+            }
+            Some(Binding::UndefinedBuiltin(bottom)) => {
+                self.used_imports.insert(name.into());
+                return bottom;
             }
             None if self.file_scope.contains(name) => Ir::FieldRef {
                 up,
