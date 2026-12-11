@@ -347,9 +347,10 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
         // An instance keeps its package clause and file comments; a value placed with -l is
-        // no longer the package. `-p` names a package that has no clause.
+        // no longer the package, but `cue def`'s field holding it takes the files' doc
+        // comments. `-p` names a package that has no clause.
         let inst = l.heads[i]
-            .filter(|_| l.places[i].is_empty())
+            .filter(|_| popts.schema || l.places[i].is_empty())
             .map(|k| &l.instances[k]);
         let labels = place_labels(&l.places[i], &l.place_idents[i]);
         let head = |ctx: &cuecue::Context, out: &mut cuecue::DefOutput| {

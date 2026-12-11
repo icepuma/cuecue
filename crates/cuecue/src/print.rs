@@ -98,6 +98,8 @@ pub struct DefOutput {
     pub(crate) tree: Tree<'static>,
     pub(crate) root: NodeId,
     links: Vec<(NodeId, NodeId)>,
+    /// The field of the last `-l` label, which holds the placed value.
+    pub(crate) placed: Option<NodeId>,
 }
 
 /// [`DefOutput::tree`]: the tree, its root, and each linked identifier with its target.
@@ -165,6 +167,9 @@ impl DefOutput {
                 value: Some(x),
                 ..FieldData::default()
             }));
+            if self.placed.is_none() {
+                self.placed = Some(f);
+            }
             x = if i == 0 {
                 f
             } else {
@@ -309,6 +314,7 @@ impl Context {
             tree: p.t,
             root,
             links,
+            placed: None,
         }
     }
 }

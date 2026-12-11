@@ -33,12 +33,32 @@ impl Context {
     /// an instance) the package clause and file comments of its files (Go's export
     /// `toFile`), then `package` (`-p`) as the CUE encoder adds it to a file without a
     /// package clause.
+    ///
+    /// Placed with [`DefOutput::place`], the value is no longer the files: the field holding
+    /// it takes their doc comments instead, as Go's export `extractDocs` gives a field
+    /// whose value is a file.
     pub fn add_file_head(
         &self,
         out: &mut DefOutput,
         inst: Option<&Instance>,
         package: Option<&str>,
     ) {
+        if let Some(f) = out.placed {
+            for fc in inst
+                .iter()
+                .flat_map(|i| &i.files)
+                .map(|f| self.file_comments(f))
+            {
+                for g in &fc.docs {
+                    let cg = push_group(&mut out.tree, g);
+                    out.tree.add_comment(f, cg);
+                }
+            }
+            if let Some(p) = package {
+                encoder_package(&mut out.tree, out.root, p);
+            }
+            return;
+        }
         let mut files = Vec::new();
         match inst {
             Some(inst) if inst.data.is_empty() => {
