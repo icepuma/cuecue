@@ -107,6 +107,17 @@ impl Engine {
 
     /// A field or element, so that an error in it prints with its path.
     fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32) {
+        self.expand(a);
+        // A field sharing another value stands for it with its own (single) reference.
+        if self.store.v(a).shared
+            && let Some(t) = self.shared_target(a)
+        {
+            s.push_str("~(");
+            let path = self.path_of(t);
+            s.push_str(&self.path_string(&path));
+            s.push(')');
+            return;
+        }
         match self.value_of(a) {
             Value::Bottom(b) => self.write_bottom(s, &b, Some(a)),
             v => self.write_value(s, &v, depth),
