@@ -228,6 +228,8 @@ pub(crate) struct Extra {
     /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
     /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
     pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
+    /// Closedness was checked (Go's `checkTypos` runs once a node is complete).
+    pub typos_checked: bool,
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,
