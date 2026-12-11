@@ -291,7 +291,8 @@ fn len_of_list_being_evaluated() {
 
 #[test]
 fn selecting_into_error_fails() {
-    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "n: undefined field: c");
+    // As cue, the error keeps the path of `b`, where it arose.
+    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "b: undefined field: c");
 }
 
 #[test]
