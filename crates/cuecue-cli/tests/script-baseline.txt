@@ -10,6 +10,7 @@ cmd_deppkg
 cmd_dir
 cmd_echo
 cmd_embed
+cmd_env
 cmd_errcode
 cmd_execenv
 cmd_execerr

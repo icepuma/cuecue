@@ -174,6 +174,9 @@ pub(crate) struct Extra {
     /// For disjunct vertices: the default mode of the cross product so far (Go's
     /// `defaultMode` handed to a disjunct).
     pub left_mode: crate::kind::DefaultMode,
+    /// For disjunct vertices entered with no default mode: the mode their own disjunctions
+    /// gave them on coming down to one result (Go sets the disjunct node's `defaultMode`).
+    pub own_mode: Option<crate::kind::DefaultMode>,
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,

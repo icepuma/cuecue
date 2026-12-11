@@ -1488,6 +1488,13 @@ mod tests {
     }
 
     #[test]
+    fn a_disjunction_down_to_one_value_has_no_default() {
+        // Go's crossProduct: the default of `(*1 | 2) & 1` does not carry into `| 3`.
+        let e = export_err("g: (*1 | 2) & 1\nh: g | 3\n");
+        assert!(e[0].0.starts_with("incomplete value 1 | 3"), "{e:?}");
+    }
+
+    #[test]
     fn kind_conflicts_name_what_set_the_kind() {
         // Go's `kindExpr`: the value that last changed the kind, a predeclared range as one.
         let e = export_err("a: int & 1 & \"a\"\nb: int8 & \"a\"\n");
