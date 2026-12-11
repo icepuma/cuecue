@@ -1,0 +1,15 @@
+[package]
+name = "cuecue-stdlib"
+description = "Pure-Rust implementations of CUE's standard library packages, bit-compatible with Go CUE v0.18."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+
+[lints]
+workspace = true
