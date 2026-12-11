@@ -17,6 +17,7 @@
 mod arg;
 pub mod crypto;
 mod equal;
+pub mod html;
 pub mod list;
 pub mod math;
 pub mod net;
@@ -34,6 +35,7 @@ pub fn packages() -> Vec<Package> {
         crypto::sha1(),
         crypto::sha256(),
         crypto::sha512(),
+        html::package(),
         list::package(),
         math::package(),
         math::bits::package(),
