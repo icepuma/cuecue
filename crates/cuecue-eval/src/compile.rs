@@ -289,6 +289,7 @@ impl<'a> Compiler<'a> {
                         attrs,
                         attr_pos: Vec::new(),
                         section: false,
+                        trailing: None,
                     },
                 );
             }

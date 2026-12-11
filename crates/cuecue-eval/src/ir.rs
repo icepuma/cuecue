@@ -409,6 +409,8 @@ pub(crate) struct Program {
     /// Alias names of [`Ir::LabelRef`] and [`Ir::ValueRef`] expressions, and of
     /// [`Ir::FieldRef`] expressions written as an alias.
     pub(crate) ref_names: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// The key and value variables of `for` clauses (features Go's `walk` marks).
+    pub(crate) for_vars: Vec<Label>,
     /// Declaration attributes of struct literals: (index in `decls` they precede, name, body).
     pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
     /// Where each of [`Program::struct_attrs`] is written, in the same order.
@@ -423,6 +425,9 @@ pub(crate) struct Program {
     /// Indices in `decls` of struct literals of the declarations written after a blank line
     /// (Go's `token.NewSection`).
     pub(crate) struct_sections: crate::hash::FxMap<StructId, Vec<u32>>,
+    /// The struct literals whose first declaration is written after a blank line (such as
+    /// the first of a file after its package clause): Go's `token.NewSection` position.
+    pub(crate) first_sections: crate::hash::FxSet<StructId>,
     /// Import names written in the import spec that differ from the package's default name
     /// (`import _s "strings"`), by the [`Ir::Import`] expressions referring to them.
     pub(crate) import_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
@@ -445,6 +450,9 @@ pub(crate) struct FieldMeta {
     /// there is one; never for the first declaration of a struct.
     #[allow(dead_code)]
     pub section: bool,
+    /// A doc comment right before the closing brace of the struct whose last declaration
+    /// this field is, and whether it follows a blank line.
+    pub trailing: Option<(Arc<str>, bool)>,
 }
 
 impl Program {

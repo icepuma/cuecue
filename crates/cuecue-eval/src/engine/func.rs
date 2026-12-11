@@ -408,8 +408,9 @@ impl Engine {
         }
         for a in param_arc.iter().flatten() {
             self.finalize(*a);
-            let a = self.store.deref(*a);
-            if let Some(b) = self.store.v(a).err.clone() {
+            // Go's `Vertex.Bottom` of the finalized arc: its error, or that of a field it
+            // took over (`AddChildError`).
+            if let Some((_, b)) = self.fault(*a) {
                 return Some(b);
             }
         }

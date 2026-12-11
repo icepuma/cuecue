@@ -149,6 +149,34 @@ pub fn split(value: &str) -> Result<Parts, StdError> {
     })
 }
 
+/// A Go `time.Time` without its zone name: what `time.Parse(time.RFC3339, s)` gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Instant {
+    pub unix_sec: i64,
+    pub nsec: u32,
+    /// Seconds east of UTC.
+    pub offset: i64,
+}
+
+/// `time.Parse(time.RFC3339, value)` (which also takes fractional seconds), with Go's error.
+pub fn parse_rfc3339_instant(value: &str) -> Result<Instant, StdError> {
+    let t = layout::parse(RFC3339.as_bytes(), value.as_bytes())
+        .map_err(|e| StdError::new(e.to_string()))?;
+    Ok(Instant {
+        unix_sec: t.unix_sec(),
+        nsec: t.nsec,
+        offset: t.offset,
+    })
+}
+
+/// `t.Format(time.RFC3339Nano)`.
+pub fn format_rfc3339_nano(t: Instant) -> String {
+    let mut u = Time::unix(t.unix_sec, i64::from(t.nsec));
+    u.zone_name = "";
+    u.offset = t.offset;
+    rfc3339(&u)
+}
+
 /// `time.Duration`: whether `s` is a valid duration.
 pub fn duration(s: &str) -> Result<(), StdError> {
     parse_duration(s).map(|_| ())

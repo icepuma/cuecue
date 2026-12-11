@@ -146,6 +146,11 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The nodes of reference chains (Go's `RefNode`s), indexed by [`crate::store::RefId`];
+    /// index 0 is the empty chain.
+    pub(crate) refs: Vec<crate::store::RefNode>,
+    /// The conjunct being evaluated was reached through a cycle (Go's `OpContext.ci`).
+    pub(crate) ci_cyclic: bool,
     /// The state of vertices one of whose tasks is evaluating, innermost last (see
     /// `sched.rs`): Go's `nodeContext` is shared, so a lookup can run the tasks not started.
     pub(crate) parked: Vec<crate::engine::unify::NodeCtx>,
@@ -208,6 +213,14 @@ impl Engine {
             comp_cycle: None,
             probe: None,
             copying: Vec::new(),
+            refs: vec![crate::store::RefNode {
+                x: crate::ir::ExprId(0),
+                arc: crate::store::VertexId(0),
+                node: crate::store::VertexId(0),
+                next: crate::store::RefId(0),
+                depth: 0,
+            }],
+            ci_cyclic: false,
             parked: Vec::new(),
             attempt_only: false,
             nil_lookup: None,
@@ -605,8 +618,9 @@ impl Engine {
     }
 
     /// The position of the value of `v` as Go's `Pos(v.Value())`: that of its single basic
-    /// type or constraint, none for a conjunction of several or a disjunction (Go's
-    /// evaluated `Disjunction` has no `Src`).
+    /// type (Go's `getValidators`: `BasicType{Src: n.kindExpr.Source()}`) or constraint, none
+    /// for a conjunction of several or a disjunction (Go's evaluated `Disjunction` has no
+    /// `Src`).
     pub(crate) fn value_pos(&self, v: VertexId) -> Vec<Pos> {
         let x = self.store.v(v);
         if x.is_disjunction {
@@ -619,6 +633,7 @@ impl Engine {
         let basic = cs.is_empty() || x.kind != implied;
         match (cs, basic) {
             ([(_, p)], false) => vec![*p],
+            ([], true) if !x.kind_pos.is_none() => vec![x.kind_pos],
             ([], true) => x.pos.first().copied().into_iter().collect(),
             _ => Vec::new(),
         }

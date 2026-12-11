@@ -234,7 +234,9 @@ pub fn generated_tree<'a>(
     src: &'a str,
     version: Option<&str>,
 ) -> Result<(Tree<'a>, NodeId), FormatError> {
-    let mut popts = ParseOptions::default().with_node_comments();
+    let mut popts = ParseOptions::default()
+        .with_node_comments()
+        .with_functions();
     if let Some(v) = version {
         popts = popts.with_version(v);
     }
@@ -245,11 +247,28 @@ pub fn generated_tree<'a>(
     Ok(lower::lower(&r.ast, src))
 }
 
-/// Drops the positions of every node of `tree`, as for a tree built without them.
+/// Drops the positions of every node of `tree`, as for a tree built without them, except
+/// those of function literals: Go's export re-parses a function's formatted source
+/// (`reparseFunc`), so its nodes keep positions.
 pub fn unposition(tree: &mut Tree<'_>) {
+    let mut keep = vec![false; tree.len()];
+    let mut stack = Vec::new();
     for i in 0..tree.len() {
         #[allow(clippy::cast_possible_truncation)]
-        tree.node_mut(NodeId(i as u32)).unposition();
+        let id = NodeId(i as u32);
+        if matches!(tree.node(id), Node::Func { .. }) && !keep[i] {
+            stack.push(id);
+            while let Some(n) = stack.pop() {
+                keep[n.0 as usize] = true;
+                tree.children(n, &mut stack);
+            }
+        }
+    }
+    for (i, k) in keep.into_iter().enumerate() {
+        if !k {
+            #[allow(clippy::cast_possible_truncation)]
+            tree.node_mut(NodeId(i as u32)).unposition();
+        }
     }
 }
 

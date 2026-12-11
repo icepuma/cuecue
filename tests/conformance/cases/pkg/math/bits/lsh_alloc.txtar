@@ -1,0 +1,10 @@
+# cuecue: math/bits.Lsh past Go's maxAlloc (makeslice panics)
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "math/bits"
+
+a: bits.Lsh(1, 4611686018427387904)
+-- expect/error --
+a: error in call to math/bits.Lsh: runtime error: makeslice: len out of range:
+    ./in.cue:3:4

@@ -1,52 +1,36 @@
-//! Structural equality of concrete values (Go's `adt.Equal` with `RegularOnly`).
+//! The `list` package's equality: Go's `adt.Equal`, done by the evaluator.
 
-use cuecue_eval::Kind;
-use cuecue_eval::builtin::{Call, Val};
+use cuecue_eval::builtin::Call;
+use cuecue_eval::{Runtime, VertexId};
 
-/// Whether two values are equal. Numbers compare by value (`1 == 1.0`); structs compare their
-/// regular fields regardless of order. Erroneous values are never equal.
-pub(crate) fn equal(c: &mut Call<'_>, a: &Val, b: &Val) -> bool {
-    let (ka, kb) = (c.kind_of(a), c.kind_of(b));
-    if ka.is_bottom() || kb.is_bottom() {
-        return false;
-    }
-    if ka != kb && !(ka.leq(Kind::NUMBER) && kb.leq(Kind::NUMBER)) {
-        return false;
-    }
-    if ka == Kind::LIST {
-        let (Ok(x), Ok(y)) = (c.as_list(a), c.as_list(b)) else {
-            return false;
-        };
-        return x.len() == y.len() && x.iter().zip(&y).all(|(p, q)| equal(c, p, q));
-    }
-    if ka == Kind::STRUCT {
-        let (Ok(x), Ok(y)) = (c.as_fields(a), c.as_fields(b)) else {
-            return false;
-        };
-        return x.len() == y.len()
-            && x.iter().all(|(k, p)| {
-                y.iter()
-                    .find(|(l, _)| l == k)
-                    .is_some_and(|(_, q)| equal(c, p, q))
-            });
-    }
-    let (ca, cb) = (c.is_concrete(a), c.is_concrete(b));
-    if !ka.is_single() || !ca || !cb {
-        // ponytail: non-concrete values (`int`, `>1`, `_`) compare by their printed form, as Go
-        // compares them structurally; exact for kinds and bounds.
-        return !ca && !cb && c.format(a) == c.format(b);
-    }
-    if ka.leq(Kind::NUMBER) {
-        return match (c.as_num(a), c.as_num(b)) {
-            (Ok(x), Ok(y)) => x.compare(&y).is_eq(),
-            _ => false,
-        };
-    }
-    match ka {
-        Kind::NULL => true,
-        Kind::BOOL => c.as_bool(a).ok() == c.as_bool(b).ok(),
-        Kind::STRING => c.as_string(a).ok() == c.as_string(b).ok(),
-        Kind::BYTES => c.as_bytes(a).ok() == c.as_bytes(b).ok(),
-        _ => false,
-    }
+fn elements(rt: &mut Runtime, list: VertexId) -> Vec<VertexId> {
+    rt.fields(list).into_iter().map(|f| f.value).collect()
+}
+
+/// `list.Contains`: whether an element of argument 0 `Value.Equals` argument 1.
+pub(crate) fn contains(c: &mut Call<'_>) -> bool {
+    c.with_runtime(|rt, args| {
+        elements(rt, args[0])
+            .into_iter()
+            .any(|e| rt.equals(e, args[1]))
+    })
+}
+
+/// The pairs `(i, j)`, `i < j`, of elements of argument 0 that are equal under Go's
+/// `adt.Equal(…, RegularOnly)`, in `UniqueItems`' loop order; and for each element whether it
+/// has a default (Go's `Value.Value` then drops it, so its `Kind` is not concrete).
+pub(crate) fn equal_pairs(c: &mut Call<'_>) -> (Vec<(usize, usize)>, Vec<bool>) {
+    c.with_runtime(|rt, args| {
+        let l = elements(rt, args[0]);
+        let mut pairs = Vec::new();
+        for i in 0..l.len() {
+            for j in i + 1..l.len() {
+                if rt.equals_regular(l[i], l[j]) {
+                    pairs.push((i, j));
+                }
+            }
+        }
+        let defaults = l.iter().map(|&e| rt.default(e).is_some()).collect();
+        (pairs, defaults)
+    })
 }

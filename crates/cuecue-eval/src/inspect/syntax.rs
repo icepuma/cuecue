@@ -446,6 +446,26 @@ struct Syn<'r> {
     /// The value being exported.
     root: Option<VertexId>,
     links: Links,
+    /// The structs being exported that merge several files into one scope (Go's frames
+    /// with `mergesFiles`), innermost last.
+    files: Vec<FileScope>,
+}
+
+/// A struct that merges files (Go's `mergesFiles` frame): the aliases and `let`s of the
+/// files are in one scope, so they are given names unique in the output.
+/// A `let` of a merged file, the environment it is declared in, and its name and value
+/// once referenced.
+type FileLet = (LetId, EnvId, Option<(String, Expr)>);
+
+struct FileScope {
+    /// The merged value.
+    node: Option<VertexId>,
+    /// The names given to the field aliases of the files, by the field's value (Go's
+    /// `prepareAliasedField` with `fileAliasName`).
+    aliases: HashMap<ExprId, String>,
+    /// The `let`s of the files, in order, with the environment they are declared in, and
+    /// their name and value once referenced (Go's `markLetAlias`).
+    lets: Vec<FileLet>,
 }
 
 /// What a reference of [`Runtime::def_file_links`] points at, as Go's exporter links
@@ -550,6 +570,7 @@ impl Runtime {
             aliases: Vec::new(),
             used: None,
             links: Links::default(),
+            files: Vec::new(),
             root: Some(v),
         }
         .value_syntax(v)
@@ -568,6 +589,7 @@ impl Runtime {
             aliases: Vec::new(),
             used: None,
             links: Links::default(),
+            files: Vec::new(),
             root: Some(v),
         };
         cs.into_iter()
@@ -636,6 +658,7 @@ impl Runtime {
             aliases: Vec::new(),
             used: None,
             links: Links::default(),
+            files: Vec::new(),
             root: Some(v),
         };
         let mut seen = Vec::new();
@@ -702,6 +725,7 @@ impl Runtime {
             aliases: Vec::new(),
             used: None,
             links: Links::default(),
+            files: Vec::new(),
             root: Some(v),
         };
         let x = s.merge(cs, Some(v), 0);
@@ -774,6 +798,7 @@ impl Runtime {
                 aliases: Vec::new(),
                 used: None,
                 links: Links::default(),
+                files: Vec::new(),
                 root: Some(root),
             };
             s.merge(cs.clone(), Some(root), 0);
@@ -1002,25 +1027,26 @@ impl Syn<'_> {
             }
             // Go's `markUsedFeatures` also counts the names references are written with.
             let prog = &self.rt.eng.prog;
-            // A label reference has no feature (Go's `walk` skips `LabelReference`), nor
-            // does a pattern's or dynamic field's field alias (a `DynamicReference` in Go);
-            // a value alias `f: X=v` has (a `ValueReference`).
+            // The feature Go's `walk` marks for each reference: a field reference's label
+            // (also when written with a field alias), a value alias `f: X=v` (a
+            // `ValueReference`). A label reference, the field alias of a pattern or dynamic
+            // field (a `DynamicReference`) and a let (a let feature) mark none.
             used.extend(
                 prog.ref_names
                     .iter()
-                    .filter(|(e, _)| {
-                        !matches!(
-                            prog.ir(**e),
-                            Ir::LabelRef { .. }
-                                | Ir::ValueRef {
-                                    field_alias: true,
-                                    ..
-                                }
-                        )
-                    })
-                    .map(|(_, n)| n.to_string()),
+                    .filter_map(|(e, n)| match prog.ir(*e) {
+                        Ir::FieldRef { label, .. } => Some(label.name(&self.rt.eng.int)),
+                        Ir::LabelRef { .. }
+                        | Ir::LetRef { .. }
+                        | Ir::ValueRef {
+                            field_alias: true, ..
+                        } => None,
+                        _ => Some(n.to_string()),
+                    }),
             );
-            used.extend(prog.let_names.iter().map(ToString::to_string));
+            let int = &self.rt.eng.int;
+            used.extend(prog.for_vars.iter().map(|l| l.name(int)));
+            // A let's feature is not an identifier's, so let names are not taken.
             self.used = Some(used);
         }
         let used = self.used.get_or_insert_default();
@@ -1103,7 +1129,27 @@ impl Syn<'_> {
             _ => return None,
         };
         let t = self.rt.eng.resolve(e, env).ok()??;
-        let t = self.rt.resolved(t);
+        let mut t = self.rt.resolved(t);
+        // Go's `reportDependency` under a top reference: a field of a value computed in
+        // place stands for the first rooted value its conjuncts reference.
+        if self.rt.is_detached(t) {
+            let cs = self.rt.eng.store.v(t).conjuncts.clone();
+            for c in cs {
+                let ConjExpr::Expr(x) = c.expr else { continue };
+                if !matches!(
+                    self.rt.eng.prog.ir(x),
+                    Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Index { .. }
+                ) {
+                    continue;
+                }
+                if let Ok(Some(d)) = self.rt.eng.resolve(x, c.env)
+                    && !self.rt.is_detached(d)
+                {
+                    t = self.rt.resolved(d);
+                    break;
+                }
+            }
+        }
         let t = self.canonical(t);
         let p = self.piv.as_ref()?;
         // References into the values being exported stay; one to an inlined value itself
@@ -1329,6 +1375,133 @@ impl Syn<'_> {
     }
 
     fn merge_conjuncts(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
+        // Go's `mergesFiles`: more than one file is merged into this scope.
+        let files: Vec<(ExprId, EnvId)> = cs
+            .iter()
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) if self.rt.eng.prog.file_lits.contains(&e) => Some((e, c.env)),
+                _ => None,
+            })
+            .collect();
+        let merges_files = files.len() > 1;
+        if merges_files {
+            self.files.push(FileScope {
+                node: src,
+                aliases: HashMap::new(),
+                lets: Vec::new(),
+            });
+            for (e, env) in files {
+                self.mark_file_lets(e, env, src);
+            }
+        }
+        let mut r = self.merge_conjuncts_inner(cs, src, depth);
+        if merges_files && let Some(scope) = self.files.pop() {
+            // The lets referenced, first (Go's `markLetAlias` adds them to the scope before
+            // the fields; `filterUnusedLets` drops the others).
+            let lets: Vec<Decl> = scope
+                .lets
+                .into_iter()
+                .filter_map(|(_, _, l)| l.map(|(name, value)| Decl::Let { name, value }))
+                .collect();
+            if !lets.is_empty() {
+                if let Expr::Struct(ds) = &mut r {
+                    ds.splice(0..0, lets);
+                } else {
+                    let mut ds = lets;
+                    ds.push(Decl::Embed(std::mem::replace(&mut r, Expr::Top)));
+                    r = Expr::Struct(ds);
+                }
+            }
+        }
+        r
+    }
+
+    /// Go's `markLetDecls` for the top level of file `e`: its field aliases are named
+    /// uniquely and its `let`s are declared in the merged scope.
+    fn mark_file_lets(&mut self, e: ExprId, env: EnvId, src: Option<VertexId>) {
+        let Ir::Struct(sid) = self.rt.eng.prog.ir(e).clone() else {
+            return;
+        };
+        let lit = self.rt.eng.prog.strukt(sid).clone();
+        for d in &lit.decls {
+            let IrDecl::Field { value, .. } = d else {
+                continue;
+            };
+            let Some(a) = self
+                .rt
+                .eng
+                .prog
+                .field_aliases
+                .get(value)
+                .map(ToString::to_string)
+            else {
+                continue;
+            };
+            let name = self.unique_alias(&a);
+            if let Some(scope) = self.files.last_mut() {
+                scope.aliases.insert(*value, name);
+            }
+        }
+        let lets = self.rt.eng.prog.struct_lets(sid).to_vec();
+        let f = self.frame(env, src);
+        if let Some(scope) = self.files.last_mut() {
+            scope
+                .lets
+                .extend(lets.into_iter().map(|(_, id)| (id, f, None)));
+        }
+    }
+
+    /// The name of `let` `id` of a merged file, exporting it where first referenced (Go's
+    /// `resolveLet` with `uniqueLetIdent`); `None` for any other `let`.
+    fn file_let(&mut self, id: LetId, depth: u32) -> Option<String> {
+        let (i, j) = self
+            .files
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, s)| s.lets.iter().position(|l| l.0 == id).map(|j| (i, j)))?;
+        if let Some((name, _)) = &self.files[i].lets[j].2 {
+            return Some(name.clone());
+        }
+        let env = self.files[i].lets[j].1;
+        let base = self.rt.eng.prog.let_name(id).to_owned();
+        let name = self.unique_alias(&base);
+        // Named before its value is exported, which may refer to it.
+        self.files[i].lets[j].2 = Some((name.clone(), Expr::Top));
+        let x = self.rt.eng.prog.let_expr(id);
+        let value = self.ir_syntax(x, env, depth + 1);
+        if let Some(l) = self.files.get_mut(i).and_then(|s| s.lets.get_mut(j)) {
+            l.2 = Some((name.clone(), value));
+        }
+        Some(name)
+    }
+
+    /// The name given to the field alias `a` of the field with value `value` (Go's
+    /// `fileAliasName`): unique at the top level of merged files, and nested in them
+    /// unique if named like a field of the merged value.
+    fn file_alias(&mut self, value: ExprId, a: &str) -> Option<String> {
+        let scope = self.files.last()?;
+        if let Some(n) = scope.aliases.get(&value) {
+            return Some(n.clone());
+        }
+        let node = scope.node?;
+        let label = Label::ident(&mut self.rt.eng.int, a, "");
+        self.rt.eng.expand(node);
+        let n = self.rt.eng.store.deref(node);
+        self.rt.eng.store.arc(n, label)?;
+        let name = self.unique_alias(a);
+        if let Some(scope) = self.files.last_mut() {
+            scope.aliases.insert(value, name.clone());
+        }
+        Some(name)
+    }
+
+    fn merge_conjuncts_inner(
+        &mut self,
+        cs: Vec<Conjunct>,
+        src: Option<VertexId>,
+        depth: u32,
+    ) -> Expr {
         let mut m = Merge::default();
         let mut seen = Vec::new();
         for c in cs {
@@ -1578,7 +1751,9 @@ impl Syn<'_> {
                 }
                 let f = self.frame(env, src);
                 for &(_, id) in self.rt.eng.prog.struct_lets(sid) {
-                    if !m.lets.iter().any(|l| l.0 == id) {
+                    // The lets of a merged file are declared in the merged scope.
+                    let in_files = self.files.iter().any(|s| s.lets.iter().any(|l| l.0 == id));
+                    if !in_files && !m.lets.iter().any(|l| l.0 == id) {
                         m.lets.push((id, f));
                     }
                 }
@@ -1901,7 +2076,32 @@ impl Syn<'_> {
             },
             Ir::Struct(sid) => {
                 let lit = self.rt.eng.prog.strukt(sid).clone();
-                let lets = self.rt.eng.prog.struct_lets(sid).to_vec();
+                // The lets of a merged file are declared in the merged scope.
+                let mut lets = self.rt.eng.prog.struct_lets(sid).to_vec();
+                lets.retain(|(_, id)| {
+                    !self.files.iter().any(|s| s.lets.iter().any(|l| l.0 == *id))
+                });
+                // The field aliases named apart in merged files, which references to them
+                // use while the literal is exported.
+                let mut renamed = 0;
+                for decl in &lit.decls {
+                    let IrDecl::Field { value, .. } = decl else {
+                        continue;
+                    };
+                    let Some(a) = self
+                        .rt
+                        .eng
+                        .prog
+                        .field_aliases
+                        .get(value)
+                        .map(ToString::to_string)
+                    else {
+                        continue;
+                    };
+                    let name = self.file_alias(*value, &a).unwrap_or_else(|| a.clone());
+                    self.aliases.push((a, name));
+                    renamed += 1;
+                }
                 let prog = &self.rt.eng.prog;
                 let attrs: Vec<(u32, Decl)> = (prog.struct_attrs(sid).iter().enumerate())
                     .filter(|(_, a)| shown(&a.1))
@@ -1935,20 +2135,25 @@ impl Syn<'_> {
                             .get(x)
                             .is_some_and(|m| m.doc.is_some())
                     };
-                    if u32::try_from(i).is_ok_and(|i| sections.contains(&i))
-                        && match &decl {
-                            IrDecl::Field { value, .. } => commented(value),
-                            IrDecl::Comprehension(_) => true,
-                            _ => false,
+                    // Go copies the label of a field with an alias (`prepareAliasedField`),
+                    // and with it its position: after a blank line, it starts a section.
+                    let aliased = |x: &ExprId| self.rt.eng.prog.field_aliases.contains_key(x);
+                    let section = u32::try_from(i).is_ok_and(|i| sections.contains(&i));
+                    let first = i == 0 && self.rt.eng.prog.first_sections.contains(&sid);
+                    if match &decl {
+                        IrDecl::Field { value, .. } => {
+                            (section && commented(value)) || ((section || first) && aliased(value))
                         }
-                    {
+                        IrDecl::Comprehension(_) => section,
+                        _ => false,
+                    } {
                         out.push(Decl::Blank);
                     }
                     out.push(match decl {
                         IrDecl::Field { label, arc, value } => {
                             let prog = &self.rt.eng.prog;
                             let meta = prog.meta.get(&value).cloned();
-                            let alias = prog.field_aliases.get(&value).map(ToString::to_string);
+                            let alias = prog.field_aliases.get(&value).map(|a| self.alias_name(a));
                             // Go's export of a struct literal binds a value alias by its own
                             // name.
                             let valias = prog.value_aliases.get(&value).map(ToString::to_string);
@@ -2101,6 +2306,7 @@ impl Syn<'_> {
                     out.push(self.let_decl(id, f, d));
                 }
                 out.extend(tail);
+                self.aliases.truncate(self.aliases.len() - renamed);
                 Expr::Struct(out)
             }
             Ir::List { elems, rest } => {
@@ -2140,7 +2346,10 @@ impl Syn<'_> {
                 let env = self.rt.eng.env_up(env, up);
                 self.inner(x, env, d)
             }
-            Ir::LetRef { id, .. } => Expr::Ident(self.rt.eng.prog.let_name(id).to_owned()),
+            Ir::LetRef { id, .. } => Expr::Ident(
+                self.file_let(id, depth)
+                    .unwrap_or_else(|| self.rt.eng.prog.let_name(id).to_owned()),
+            ),
             Ir::Import(p) => self.pivot_ref(e, env, depth).unwrap_or_else(|| {
                 let path = self
                     .rt

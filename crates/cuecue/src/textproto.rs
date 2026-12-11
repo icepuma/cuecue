@@ -545,11 +545,13 @@ fn encode_msg(ctx: &mut Context, v: Value, errs: &mut Vec<Diagnostic>) -> Vec<No
         if f.optional || f.required || f.is_definition() || f.is_hidden() {
             continue;
         }
+        // Go's copyMeta: each of `Value.Doc()`'s groups, one comment per line.
+        let doc = ctx.doc(f.value);
         encode_field(
             ctx,
             &f.name,
             &f.attrs,
-            f.doc.as_deref(),
+            doc.as_deref(),
             f.value,
             errs,
             &mut out,

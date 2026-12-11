@@ -1009,10 +1009,12 @@ impl Printer<'_> {
         self.ident(&name)
     }
 
-    /// A function literal from its source, which Go re-parses.
+    /// A function literal from its source, formatted (`format.Node`) and re-parsed as Go's
+    /// `reparseFunc` does.
     fn func(&mut self, src: &str) -> NodeId {
         let version = self.opts.language_version.clone();
-        let Ok((from, root)) = cuecue_format::generated_tree(src, version.as_deref()) else {
+        let src = format_func(src);
+        let Ok((from, root)) = cuecue_format::generated_tree(&src, version.as_deref()) else {
             return self.ident("_");
         };
         let x = match from.node(root) {
@@ -1249,8 +1251,7 @@ impl Printer<'_> {
                     pos: Pos::NONE,
                 })
             }
-            // The source of a function literal; the formatting gives it its canonical form,
-            // as Go re-parses and formats it.
+            // The source of a function literal, formatted and re-parsed as Go's `reparseFunc`.
             Expr::Func(src) => self.func(src),
             Expr::Alias(name, x) => {
                 let ident = self.ident(name);
@@ -1464,6 +1465,19 @@ fn triple_quote_hashes(b: &[u8]) -> usize {
         n = n.max(i - e);
     }
     n
+}
+
+/// The function literal `src` formatted (Go's `format.Node` in `reparseFunc`), parsed as
+/// the sole embedding of a file with the functions experiment, as Go re-parses it.
+fn format_func(src: &str) -> String {
+    const HEAD: &str = "@experiment(functions)\n\n";
+    let opts = cuecue_format::FormatOptions::default();
+    match cuecue_format::format_source(&format!("{HEAD}{src}"), &opts) {
+        Ok(s) => s
+            .strip_prefix(HEAD)
+            .map_or_else(|| src.to_owned(), |s| s.trim_end().to_owned()),
+        Err(_) => src.to_owned(),
+    }
 }
 
 #[cfg(test)]

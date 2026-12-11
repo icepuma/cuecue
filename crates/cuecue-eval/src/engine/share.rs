@@ -40,11 +40,7 @@ impl Engine {
             return false;
         }
         let t = self.store.deref(w);
-        // Inside a temporary, a reference looks through sharing (Go resolves with
-        // `DerefNonRooted`), so what is selected from it stays the temporary's own and loses
-        // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in instead.
         !self.store.v(w).conjuncts.is_empty()
-            && !self.inline_between(VertexId(0), v)
             && t != v
             && !self.is_ancestor(t, v)
             && !self.is_ancestor(v, t)
@@ -105,11 +101,11 @@ impl Engine {
         }
         self.stat_shared(ctx);
         ctx.share = None;
-        for (w, close, pos, cyclic, noncyclic) in std::mem::take(&mut ctx.shared) {
+        for (w, close, pos) in std::mem::take(&mut ctx.shared) {
             if self.unified_before(ctx, w, close) {
                 continue;
             }
-            self.copy_vertex(ctx, w, close, pos, cyclic, noncyclic);
+            self.copy_vertex(ctx, w, close, pos);
         }
     }
 
@@ -161,11 +157,11 @@ impl Engine {
             ctx.share = None;
             return false;
         }
-        // A target already failed is unified in instead: its parent's checks (`field not
-        // allowed`) run here when it is looked up, where Go runs them only when the parent
-        // itself is finalized, and are not part of its value.
-        let failed = self.store.v(self.store.deref(w)).err.is_some();
-        if failed || !self.store.v(v).arcs.is_empty() {
+        // Inside a temporary, a reference looks through sharing (Go resolves with
+        // `DerefNonRooted`), so what is selected from it stays the temporary's own and loses
+        // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in as well, though held
+        // till here as Go holds it, so that what came after it is unified in first.
+        if self.inline_between(VertexId(0), v) || !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);
@@ -185,6 +181,12 @@ impl Engine {
         vx.opened_shared = opened;
         vx.closed_shared = closed;
         vx.status = Status::Expanded;
+        // Go's `processRef` goes on to the vertex shared: a lookup counts for it too.
+        let looked_up = vx.extra.as_ref().is_some_and(|e| e.looked_up);
+        let t = self.store.deref(w);
+        if looked_up && self.store.v(t).status < Status::Expanded {
+            self.store.vm(t).extra().looked_up = true;
+        }
         self.expand(w);
         // `w` turned out to hold `v` (`x: y, y: a: x`).
         let t = self.store.deref(v);

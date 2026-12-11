@@ -46,6 +46,7 @@ impl ParseResult {
 /// Options for [`parse_file_with`].
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
+#[allow(clippy::struct_excessive_bools)] // independent switches, as Go's parser modes
 pub struct ParseOptions {
     /// The language version (e.g. `"v0.17.0"`) applying to files without a `@version`
     /// attribute; `None` means the latest, v0.18.0.
@@ -56,9 +57,23 @@ pub struct ParseOptions {
     /// Print a trace of the parsed productions and tokens to stdout, like Go's `parser.Trace`
     /// mode (what `CUE_DEBUG=parsertrace=1` turns on in `cue`).
     pub trace: bool,
-    /// Stop after the import declarations, like Go's `parser.ImportsOnly`: the result has no
-    /// declarations, and only errors up to there.
-    pub imports_only: bool,
+    /// Where to stop parsing; the result has nothing after it, and only errors up to there.
+    pub stop: Stop,
+    /// Accept the function syntax whatever the file's experiments: for CUE text a program
+    /// generated, whose tree Go builds directly, with no experiment to gate it.
+    pub functions: bool,
+}
+
+/// How much of a file to parse (Go's `parser.PackageClauseOnly` and `parser.ImportsOnly`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stop {
+    /// The whole file.
+    #[default]
+    End,
+    /// Up to the import declarations (`ImportsOnly`).
+    AfterImports,
+    /// Up to the package clause (`PackageClauseOnly`).
+    AfterPackageClause,
 }
 
 impl ParseOptions {
@@ -82,10 +97,24 @@ impl ParseOptions {
         self
     }
 
-    /// Sets [`ParseOptions::imports_only`].
+    /// Stops after the package clause, like Go's `parser.PackageClauseOnly`.
+    #[must_use]
+    pub fn with_package_clause_only(mut self) -> Self {
+        self.stop = Stop::AfterPackageClause;
+        self
+    }
+
+    /// Stops after the import declarations, like Go's `parser.ImportsOnly`.
     #[must_use]
     pub fn with_imports_only(mut self) -> Self {
-        self.imports_only = true;
+        self.stop = Stop::AfterImports;
+        self
+    }
+
+    /// Sets [`ParseOptions::functions`].
+    #[must_use]
+    pub fn with_functions(mut self) -> Self {
+        self.functions = true;
         self
     }
 }
@@ -149,6 +178,7 @@ fn is_def(name: &str) -> bool {
     name.starts_with('#') || name.starts_with("_#")
 }
 
+#[allow(clippy::struct_excessive_bools)]
 struct Parser<'a> {
     src: &'a str,
     file: FileId,
@@ -177,6 +207,8 @@ struct Parser<'a> {
     /// Effective language version; empty means latest.
     version: String,
     cfg_version: String,
+    /// [`ParseOptions::functions`].
+    cfg_functions: bool,
     exp_list: Vec<&'a str>,
     file_version: Option<String>,
     version_attr: Option<Span>,
@@ -191,7 +223,7 @@ struct Parser<'a> {
 
     /// Go's `trace` and `indent`: see [`ParseOptions::trace`].
     trace: bool,
-    imports_only: bool,
+    stop: Stop,
     indent: usize,
     /// While tracing, the token to print in place of `tok` at the next `next0` (Go prints the
     /// `)` that ends an interpolated expression, not the resumed string segment).
@@ -262,6 +294,7 @@ impl<'a> Parser<'a> {
             exp: Experiments::new(&cfg_version, &[]).unwrap_or_default(),
             version: cfg_version.clone(),
             cfg_version,
+            cfg_functions: opts.functions,
             exp_list: Vec::new(),
             file_version: None,
             version_attr: None,
@@ -273,7 +306,7 @@ impl<'a> Parser<'a> {
             scratch_params: Vec::new(),
             scratch_spans: Vec::new(),
             trace: opts.trace,
-            imports_only: opts.imports_only,
+            stop: opts.stop,
             indent: 0,
             trace_as: None,
             trace_stop: (0, 0),

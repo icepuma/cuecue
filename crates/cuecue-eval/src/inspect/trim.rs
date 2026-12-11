@@ -3,7 +3,7 @@
 //! disjunction branches, the vertices references resolve to) and its `equallySpecific`
 //! subsumption test.
 
-use crate::ir::{Clause, Decl, ExprId, Ir, Pos};
+use crate::ir::{Clause, Comprehension, Decl, ExprId, Ir, ListElem, Pos};
 use crate::label::Label;
 use crate::runtime::Runtime;
 use crate::store::{ConjExpr, Conjunct as Conj, EnvId, Status, VertexId};
@@ -396,8 +396,11 @@ impl Runtime {
     }
 
     /// The references in conjunct `c` with the vertices they resolve to (Go's
-    /// `resolveElemAll`). Struct and list literals are not descended into: their fields are
-    /// arcs with conjuncts of their own.
+    /// `resolveElemAll`). Outside function literals, struct and list literals are not
+    /// descended into: their fields are arcs with conjuncts of their own. Nothing in a
+    /// function literal surfaces that way, so there they are traversed deeply; wherever
+    /// compilation adds a scope level (a clause, the body, a nested literal) an empty scope
+    /// is pushed.
     pub fn resolved_references(&mut self, c: &Conjunct) -> Vec<(Src, VertexId)> {
         let ConjExpr::Expr(e) = c.c.expr else {
             return Vec::new();
@@ -407,10 +410,16 @@ impl Runtime {
         out
     }
 
-    fn references_in(&mut self, mut work: Vec<(ExprId, EnvId)>, out: &mut Vec<(Src, VertexId)>) {
-        work.reverse();
-        while let Some((e, env)) = work.pop() {
+    fn references_in(&mut self, work: Vec<(ExprId, EnvId)>, out: &mut Vec<(Src, VertexId)>) {
+        let mut work: Vec<(ExprId, EnvId, bool)> = work
+            .into_iter()
+            .rev()
+            .map(|(e, env)| (e, env, false))
+            .collect();
+        while let Some((e, env, in_func)) = work.pop() {
             let mut kids = Vec::new();
+            // Elements in their own scopes (`(expr, env)`), inside a function literal.
+            let mut scoped: Vec<(ExprId, EnvId)> = Vec::new();
             match self.eng.prog.ir(e).clone() {
                 Ir::Unary { x, .. } | Ir::Bound { x, .. } | Ir::Open(x) => kids.push(x),
                 Ir::Binary { x, y, .. } => kids.extend([x, y]),
@@ -420,6 +429,50 @@ impl Runtime {
                 Ir::Call { func, args, .. } => {
                     kids.push(func);
                     kids.extend(args);
+                }
+                Ir::Slice { x, lo, hi } => kids.extend([Some(x), lo, hi].into_iter().flatten()),
+                // Parameter constraints and defaults and the result type resolve in the
+                // literal's closure scope; the body has one more level, the activation.
+                Ir::Func(f) => {
+                    for p in &f.params {
+                        scoped.extend([p.value, p.default].into_iter().flatten().map(|x| (x, env)));
+                    }
+                    scoped.extend(f.ret.map(|r| (r, env)));
+                    if let Some(b) = f.body {
+                        let inner = self.push_scope(env);
+                        scoped.push((b, inner));
+                    }
+                }
+                Ir::Struct(sid) if in_func => {
+                    let senv = self.push_scope(env);
+                    for d in self.eng.prog.strukt(sid).decls.clone() {
+                        match d {
+                            Decl::Field { value, .. } | Decl::Embed(value) => {
+                                scoped.push((value, senv));
+                            }
+                            Decl::Dynamic { key, value, .. }
+                            | Decl::Pattern {
+                                filter: key, value, ..
+                            } => scoped.extend([(key, senv), (value, senv)]),
+                            Decl::Ellipsis => {}
+                            Decl::Comprehension(c) => self.comprehension_in(&c, senv, &mut scoped),
+                        }
+                    }
+                    for &(_, id) in self.eng.prog.struct_lets(sid) {
+                        scoped.push((self.eng.prog.let_expr(id), senv));
+                    }
+                }
+                Ir::List { elems, rest } if in_func => {
+                    let lenv = self.push_scope(env);
+                    for el in elems {
+                        match el {
+                            ListElem::Expr(x) => scoped.push((x, lenv)),
+                            ListElem::Comprehension(c) => {
+                                self.comprehension_in(&c, lenv, &mut scoped);
+                            }
+                        }
+                    }
+                    scoped.extend(rest.flatten().map(|x| (x, lenv)));
                 }
                 // Go converts a label reference to a value reference: the vertex the
                 // pattern is applied to.
@@ -447,8 +500,39 @@ impl Runtime {
             }
             // Children in order, depth first (Go's worklist is breadth first, but the
             // order of the results does not matter to trim).
-            work.extend(kids.into_iter().rev().map(|x| (x, env)));
+            work.extend(scoped.into_iter().rev().map(|(x, env)| (x, env, true)));
+            work.extend(kids.into_iter().rev().map(|x| (x, env, in_func)));
         }
+    }
+
+    /// The clauses and body of comprehension `c` in a function literal, each in its scope:
+    /// a `for` or `let` clause scopes the clauses after it and the body.
+    fn comprehension_in(
+        &mut self,
+        c: &Comprehension,
+        mut env: EnvId,
+        out: &mut Vec<(ExprId, EnvId)>,
+    ) {
+        for cl in &c.clauses {
+            match cl {
+                Clause::For { src, .. } => {
+                    out.push((*src, env));
+                    env = self.push_scope(env);
+                }
+                Clause::Let { expr, .. } => {
+                    out.push((*expr, env));
+                    env = self.push_scope(env);
+                }
+                Clause::If(x) => out.push((*x, env)),
+            }
+        }
+        out.push((c.body, env));
+    }
+
+    /// A scope below `env` whose names resolve to nothing (Go's `push` of `emptyScope`).
+    fn push_scope(&mut self, env: EnvId) -> EnvId {
+        let empty = self.empty_scope();
+        self.eng.new_env(Some(env), empty)
     }
 
     /// The comprehensions declared in a struct literal conjunct of `v`, each with the

@@ -22,8 +22,9 @@ impl Engine {
         self.func_lit(v.head).body.is_none()
     }
 
-    /// Go's `mergeFuncValues`.
-    pub(crate) fn merge_func_values(&mut self, a: &FuncValue, b: &FuncValue) -> Merged {
+    /// Go's `mergeFuncValues`; `at` are the contexts (Go's `posInfo`) whose positions a
+    /// conflict of implementations adds.
+    pub(crate) fn merge_func_values(&mut self, a: &FuncValue, b: &FuncValue, at: &[u32]) -> Merged {
         let (la, lb) = (self.func_lit(a.head), self.func_lit(b.head));
         let composing = la.body.is_some() && lb.body.is_some();
         if composing && self.same_func(a.head, b.head) && equal_args(&a.args, &b.args) {
@@ -44,12 +45,15 @@ impl Engine {
             } else {
                 "each function literal is a distinct value"
             };
-            let pa = self.prog.pos(a.head.lit);
-            let pb = self.prog.pos(b.head.lit);
+            // Go's `NewPosf(Pos(a.Fn), ..)`, `AddPosition(b.Fn)`, `AddClosedPositions`.
+            let mut ps = vec![self.prog.pos(a.head.lit), self.prog.pos(b.head.lit)];
+            for &d in at {
+                self.def_positions(d, &mut ps);
+            }
             return fail(
                 Bottom::eval(format!("conflicting function implementations: {why}"))
-                    .at(pa)
-                    .at(pb),
+                    .at_all(&ps)
+                    .primary_if_placed(),
             );
         }
         let (prim, sec) = if la.body.is_none() && lb.body.is_some() {
@@ -456,8 +460,9 @@ impl Engine {
             let Some(y) = ab.iter().copied().find(|&y| self.store.v(y).label == label) else {
                 return false;
             };
+            // Go's `IsRegular`: a string or an index label.
             if at != ArcType::Member
-                || !label.is_regular()
+                || !label.is_data()
                 || self.store.v(y).arc_type != ArcType::Member
             {
                 return false;
