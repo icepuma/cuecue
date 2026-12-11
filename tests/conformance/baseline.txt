@@ -363,6 +363,7 @@ cue/cycle/constraints
 cue/cycle/cycle_with_bounds
 cue/cycle/disjunction
 cue/cycle/evaluate
+cue/cycle/expression
 cue/cycle/freeze
 cue/cycle/inline
 cue/cycle/inline_non_recursive
@@ -528,6 +529,7 @@ cue/eval/issue3813
 cue/eval/issue3905
 cue/eval/issue4392
 cue/eval/issue4512
+cue/eval/issue494
 cue/eval/issue500
 cue/eval/issue545
 cue/eval/issue962

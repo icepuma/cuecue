@@ -214,8 +214,6 @@ impl Engine {
     /// An expression in compact source form, as Go prints a conjunct in messages
     /// (`conflicting values {a:1} and number`): struct and list literals with their
     /// declarations, references by name, binary expressions parenthesized.
-    // Callers (`describe`, `meet_kind_only`) switch over to it next.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn fmt_expr(&self, e: ExprId) -> String {
         let mut s = String::new();
         self.write_expr(&mut s, e, 0);

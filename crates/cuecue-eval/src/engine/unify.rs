@@ -77,7 +77,7 @@ impl Engine {
             && !x.is_disjunct
         {
             let n = self.cycle_retries.entry(v).or_insert(0);
-            if *n < 2 {
+            if *n < 8 {
                 *n += 1;
                 self.reset(v);
             }
@@ -532,11 +532,12 @@ impl Engine {
                 }
             }
         }
+        let lit = wx.extra.as_ref().and_then(|e| e.literal);
         if wx.is_struct {
-            self.mark_struct(v, Pos::NONE);
+            self.mark_struct(v, Pos::NONE, lit);
         }
         if wx.is_list {
-            self.mark_list(v, Pos::NONE);
+            self.mark_list(v, Pos::NONE, lit);
             let n = wx.arcs.len();
             if wx.list_open {
                 self.store.vm(v).list_open = true;

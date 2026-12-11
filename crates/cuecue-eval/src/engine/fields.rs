@@ -3,7 +3,7 @@
 use crate::engine::Engine;
 use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::Bottom;
-use crate::ir::{ArcType, BoundOp, Decl, Ir, Pos, StructId};
+use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos, StructId};
 use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, Pattern, Status, VertexId};
 use crate::value::Value;
@@ -55,13 +55,15 @@ impl Engine {
         }
     }
 
-    pub(crate) fn mark_struct(&mut self, v: VertexId, pos: Pos) {
-        self.meet_kind_only(v, crate::kind::Kind::STRUCT, "struct", pos);
+    /// Marks `v` as a struct, written as literal `lit` if known.
+    pub(crate) fn mark_struct(&mut self, v: VertexId, pos: Pos, lit: Option<ExprId>) {
+        self.meet_kind_only(v, crate::kind::Kind::STRUCT, lit, pos);
         self.store.vm(v).is_struct = true;
     }
 
-    pub(crate) fn mark_list(&mut self, v: VertexId, pos: Pos) {
-        self.meet_kind_only(v, crate::kind::Kind::LIST, "list", pos);
+    /// Marks `v` as a list, written as literal `lit` if known.
+    pub(crate) fn mark_list(&mut self, v: VertexId, pos: Pos, lit: Option<ExprId>) {
+        self.meet_kind_only(v, crate::kind::Kind::LIST, lit, pos);
         self.store.vm(v).is_list = true;
     }
 
@@ -87,7 +89,7 @@ impl Engine {
         let legacy = lit.legacy_embed && has_embed;
         let n = lit.decls.len();
         if !has_embed || has_field {
-            self.mark_struct(v, pos);
+            self.mark_struct(v, pos, Some(lit_expr));
         }
         let ex = self.store.vm(v).extra();
         if let Some(r) = ex.structs.iter_mut().find(|r| r.sid == sid) {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::Bottom;
-use crate::ir::{BoundOp, Pos};
+use crate::ir::{BoundOp, ExprId, Pos};
 use crate::kind::Kind;
 use crate::store::VertexId;
 use crate::value::{Value, scalar_eq};
@@ -129,11 +129,12 @@ impl Engine {
     }
 
     /// Kind restriction from a struct or list literal.
-    pub(crate) fn meet_kind_only(&mut self, v: VertexId, k: Kind, what: &str, pos: Pos) {
+    pub(crate) fn meet_kind_only(&mut self, v: VertexId, k: Kind, lit: Option<ExprId>, pos: Pos) {
         let old = self.store.v(v).kind;
         let new = old.meet(k);
         if new.is_bottom() {
             let existing = self.describe(v);
+            let what = lit.map_or_else(|| k.name(), |e| self.fmt_expr(e));
             let msg = format!(
                 "conflicting values {existing} and {what} (mismatched types {} and {})",
                 old.name(),
@@ -145,6 +146,9 @@ impl Engine {
             return;
         }
         self.store.vm(v).kind = new;
+        if let Some(e) = lit {
+            self.store.vm(v).extra().literal.get_or_insert(e);
+        }
         if !pos.is_none() && k == Kind::LIST {
             self.note_pos(v, pos);
         }
@@ -159,11 +163,11 @@ impl Engine {
         if let Some((c, _)) = vx.constraints().first().cloned() {
             return self.fmt_value(&c);
         }
-        if vx.is_list {
-            return "list".into();
-        }
-        if vx.is_struct {
-            return "struct".into();
+        if vx.is_list || vx.is_struct {
+            if let Some(e) = vx.extra.as_ref().and_then(|e| e.literal) {
+                return self.fmt_expr(e);
+            }
+            return if vx.is_list { "list" } else { "struct" }.into();
         }
         vx.kind.name()
     }

@@ -128,6 +128,14 @@ impl Engine {
             if x.scalar.is_some() && x.err.is_none() {
                 return x.scalar.clone().unwrap_or(Value::Top);
             }
+            // A closed list's elements are known before they are evaluated
+            // (`a: [string]~(k,_): _Q[0:len(a[k])]`).
+            if x.is_list
+                && x.err.is_none()
+                && x.extra.as_ref().is_some_and(|e| e.list_len.is_some())
+            {
+                return Value::Vertex(w);
+            }
             return Value::bottom(Bottom::new(
                 crate::error::ErrCode::Cycle,
                 "cycle in evaluation",

@@ -144,6 +144,8 @@ pub(crate) struct Extra {
     pub structs: Vec<StructRec>,
     /// The length of a closed list.
     pub list_len: Option<u32>,
+    /// The first struct or list literal unified in (how Go names the value in messages).
+    pub literal: Option<ExprId>,
     /// `...T` element constraints with the index they start at.
     pub list_rest_start: Vec<u32>,
 }

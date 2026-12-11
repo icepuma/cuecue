@@ -47,7 +47,7 @@ impl Engine {
             }
         }
         ctx.progress += 1;
-        self.mark_list(v, pos);
+        self.mark_list(v, pos, Some(e));
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
         match rest {
             None => self.set_list_len(v, n, true),

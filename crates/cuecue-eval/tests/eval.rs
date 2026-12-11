@@ -198,6 +198,22 @@ fn invalid_pattern_regexp() {
 }
 
 #[test]
+fn conflicts_name_literals() {
+    fails(
+        "x: {a: 1} & number",
+        "conflicting values {a:1} and number (mismatched types struct and number)",
+    );
+}
+
+#[test]
+fn len_of_list_being_evaluated() {
+    ok(
+        "q: [{p: 0}, {p: 1}]\na: [string]~(k,_): q[0:len(a[k])]\na: x: [{}]",
+        r#"{"q":[{"p":0},{"p":1}],"a":{"x":[{"p":0}]}}"#,
+    );
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");
