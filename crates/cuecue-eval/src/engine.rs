@@ -60,6 +60,11 @@ pub(crate) struct PkgEntry {
     pub(crate) scope: String,
     /// The package value, created on first use.
     pub(crate) root: Option<VertexId>,
+    /// The vertex the package's files are compiled in the scope of (Go's
+    /// `Instance.Build`): its environment encloses the package's.
+    pub(crate) outer: Option<VertexId>,
+    /// Values unified into the package value besides its files.
+    pub(crate) values: Vec<VertexId>,
 }
 
 /// Limits for one evaluation.
@@ -183,8 +188,15 @@ impl Engine {
         let root = self.store.new_vertex(Label::index(0), None);
         self.store.vm(root).arc_type = crate::ir::ArcType::Member;
         if let Some(entry) = self.pkgs.get(idx).cloned() {
+            let up = entry.outer.map(|o| {
+                self.store.new_env(Env {
+                    up: None,
+                    vertex: o,
+                    label: None,
+                })
+            });
             let env = self.store.new_env(Env {
-                up: None,
+                up,
                 vertex: root,
                 label: None,
             });
@@ -194,6 +206,13 @@ impl Engine {
             for f in entry.files {
                 self.store.vm(root).conjuncts.push(Conjunct {
                     expr: ConjExpr::Expr(f),
+                    env,
+                    close: crate::store::CloseCtx::default(),
+                });
+            }
+            for v in entry.values {
+                self.store.vm(root).conjuncts.push(Conjunct {
+                    expr: ConjExpr::Value(crate::value::Value::Vertex(v)),
                     env,
                     close: crate::store::CloseCtx::default(),
                 });

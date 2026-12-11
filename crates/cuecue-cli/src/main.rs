@@ -13,6 +13,7 @@
 
 mod cmd_cmd;
 mod cmd_eval;
+mod cmd_exp;
 mod cmd_fix;
 mod cmd_fmt;
 mod cmd_get;
@@ -111,6 +112,11 @@ enum Cmd {
     Vet(EvalArgs),
     /// print consolidated definitions
     Def(EvalArgs),
+    /// experimental commands
+    Exp {
+        #[command(subcommand)]
+        cmd: cmd_exp::ExpCmd,
+    },
     /// rewrite packages to latest standards
     Fix(cmd_fix::FixArgs),
     /// formats CUE configuration files
@@ -209,8 +215,52 @@ const VERSION: &str = "cuecue version v0.18.0
 CUE language version v0.18.0
 ";
 
+/// Cobra's command lookup (`Command.Find` with `stripFlags`): the first argument that is
+/// not a root flag or a flag's value names the subcommand, wherever it stands; the flags
+/// before it are the subcommand's (`cue -t prod cmd tag`). It is moved to the front.
+fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
+    // Root flags without a value (Go's `NoOptDefVal`): `-E`, `-i`, `-h`.
+    let no_value = |name: &str| matches!(name, "E" | "all-errors" | "i" | "ignore" | "h" | "help");
+    let mut i = 1;
+    while i < argv.len() {
+        let s = argv[i].as_str();
+        let rest = argv.len() - i - 1;
+        if s == "--" {
+            return argv;
+        }
+        let takes_value = if let Some(l) = s.strip_prefix("--") {
+            !l.contains('=') && !no_value(l)
+        } else {
+            s.len() == 2 && s.starts_with('-') && !no_value(&s[1..])
+        };
+        if takes_value {
+            if rest <= 1 {
+                return argv;
+            }
+            i += 2;
+            continue;
+        }
+        if !s.is_empty() && !s.starts_with('-') {
+            if i > 1 {
+                let c = argv.remove(i);
+                argv.insert(1, c);
+            }
+            return argv;
+        }
+        i += 1;
+    }
+    argv
+}
+
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().collect();
+    let orig: Vec<String> = std::env::args().collect();
+    // `-C dir` is only allowed as the very first argument.
+    let first = orig.get(1).map_or("", String::as_str);
+    let first_is_chdir = first == "-C"
+        || first == "--chdir"
+        || first.starts_with("-C=")
+        || first.starts_with("--chdir=");
+    let argv = cobra_order(orig.clone());
     if let Some(path) = help::requested(&argv[1..]) {
         return finish(help::print_flag(&path));
     }
@@ -218,12 +268,6 @@ fn main() -> ExitCode {
         Ok(c) => c,
         Err(e) => return clap_error(&e),
     };
-    // `-C dir` is only allowed as the very first argument.
-    let first = argv.get(1).map_or("", String::as_str);
-    let first_is_chdir = first == "-C"
-        || first == "--chdir"
-        || first.starts_with("-C=")
-        || first.starts_with("--chdir=");
     for (i, dir) in cli.chdir.iter().enumerate() {
         if i > 0 || !first_is_chdir {
             return report(&Fail::new(format!(
@@ -234,6 +278,14 @@ fn main() -> ExitCode {
             return report(&Fail::new(format!("chdir {dir}: {}", os_err(&e))));
         }
     }
+    // Go's `mkRunE`: every command but help checks `CUE_EXPERIMENT` before it runs.
+    if !matches!(cli.cmd, None | Some(Cmd::Help { .. }))
+        && let Err(e) = cuecue_syntax::version::global_experiments(
+            &std::env::var("CUE_EXPERIMENT").unwrap_or_default(),
+        )
+    {
+        return report(&Fail::new(e));
+    }
     let res = match cli.cmd {
         None => help::print(&[]),
         Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
@@ -242,6 +294,7 @@ fn main() -> ExitCode {
         Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
         Some(Cmd::Def(a)) => cmd_eval::def(&a),
         Some(Cmd::Import(a)) => cmd_import::import(&a),
+        Some(Cmd::Exp { cmd }) => cmd_exp::run(&cmd),
         Some(Cmd::Fix(a)) => cmd_fix::fix(&a),
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),

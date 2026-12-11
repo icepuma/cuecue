@@ -1,12 +1,12 @@
 //! The registry's content: modules read from a `_registry` directory and pushed as OCI images
 //! (Go's `modregistrytest.New` and `modzip.Create`), and the `auth.json` gate.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
 
+use cuecue_registry::server::Memory;
 use cuecue_registry::{ModFile, Version};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -30,20 +30,11 @@ pub(super) struct Auth {
     pub(super) use_401_instead_of_403: bool,
 }
 
-/// An in-memory registry (`ocimem` with immutable tags) holding the uploaded modules.
+/// The registry's store and its `auth.json` gate.
 #[derive(Default)]
 pub(super) struct Registry {
-    /// repository → (tags → manifest digest, blobs and manifests by digest).
-    pub(super) repos: BTreeMap<String, Repo>,
+    pub(super) mem: Memory,
     pub(super) auth: Option<Auth>,
-    /// `ocifilter.ReadOnly`, as for the `_registry` directories.
-    pub(super) read_only: bool,
-    /// `memregistry -error`: every backend call fails with this code and message.
-    pub(super) fail_with: Option<(String, String)>,
-    /// Blob uploads in progress: id → (repository, content so far).
-    pub(super) uploads: HashMap<String, (String, Vec<u8>)>,
-    /// Uploads started so far, for their ids.
-    pub(super) upload_count: u64,
 }
 
 impl Registry {
@@ -53,24 +44,17 @@ impl Registry {
         auth: Option<(String, String)>,
         fail_with: Option<(String, String)>,
     ) -> Self {
+        let mut mem = Memory::default();
+        mem.fail_with = fail_with;
         Registry {
             auth: auth.map(|(username, password)| Auth {
                 username,
                 password,
                 ..Auth::default()
             }),
-            fail_with,
-            ..Registry::default()
+            mem,
         }
     }
-}
-
-#[derive(Default)]
-pub(super) struct Repo {
-    pub(super) tags: BTreeMap<String, String>,
-    /// digest → (media type, content).
-    pub(super) blobs: HashMap<String, (String, Vec<u8>)>,
-    pub(super) manifests: HashMap<String, (String, Vec<u8>)>,
 }
 
 pub(super) fn digest(b: &[u8]) -> String {
@@ -86,10 +70,8 @@ impl Registry {
     /// `modregistrytest.New`: uploads the modules in `dir` (one `path_vers` directory each,
     /// slashes in the path replaced by underscores), under `prefix`.
     pub(super) fn load(dir: &Path, prefix: &str) -> Result<Self, String> {
-        let mut reg = Registry {
-            read_only: true,
-            ..Registry::default()
-        };
+        let mut reg = Registry::default();
+        reg.mem.read_only = true;
         let mut auth_data = None;
         // modver directory → files (path relative to it, content).
         let mut modules: BTreeMap<String, Files> = BTreeMap::new();
@@ -127,7 +109,23 @@ impl Registry {
             reg.push_depth_first(&byver, &k, prefix, &mut pushed)?;
         }
         if let Some(d) = auth_data {
-            reg.auth = Some(parse_auth(&d).map_err(|e| format!("invalid auth.json: {e}"))?);
+            let auth = parse_auth(&d).map_err(|e| format!("invalid auth.json: {e}"))?;
+            if let Some((allow, deny)) = auth.acl.clone() {
+                // `ocifilter.AccessChecker`: the ACL lets a repository through.
+                let use_401 = auth.use_401_instead_of_403;
+                reg.mem.access = Some(Box::new(move |repo| {
+                    if allow.iter().any(|r| r.is_match(repo))
+                        && !deny.iter().any(|r| r.is_match(repo))
+                    {
+                        Ok(())
+                    } else if use_401 {
+                        Err(super::server::unauthorized(""))
+                    } else {
+                        Err(super::server::denied())
+                    }
+                }));
+            }
+            reg.auth = Some(auth);
         }
         Ok(reg)
     }
@@ -176,7 +174,7 @@ impl Registry {
         } else {
             format!("{prefix}/{base}")
         };
-        let repo = self.repos.entry(repo_name).or_default();
+        let repo = self.mem.repos.entry(repo_name).or_default();
         let config = b"{}".to_vec();
         let desc =
             |mt: &str, b: &[u8]| json!({"mediaType": mt, "digest": digest(b), "size": b.len()});
@@ -281,8 +279,7 @@ fn create_zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
         }
         false
     };
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let opts = zip::write::SimpleFileOptions::default();
+    let mut w = cuecue_registry::ZipWriter::new();
     for (p, data) in files {
         if p.starts_with("cue.mod/vendor/")
             || in_submodule(p)
@@ -292,10 +289,9 @@ fn create_zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
             continue;
         }
         cuecue_registry::check_file_path(p).map_err(|e| e.to_string())?;
-        w.start_file(p.as_str(), opts).map_err(|e| e.to_string())?;
-        w.write_all(data).map_err(|e| e.to_string())?;
+        w.add(p, data)?;
     }
-    Ok(w.finish().map_err(|e| e.to_string())?.into_inner())
+    Ok(w.finish())
 }
 
 /// `splitCUEMod`: the directory (with trailing slash) holding the last `cue.mod` element of `p`,

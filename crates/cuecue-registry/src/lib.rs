@@ -36,8 +36,8 @@
 //! # Dependencies
 //!
 //! HTTP is `ureq` 3 (blocking, no async runtime) over `rustls` with the `ring` provider and
-//! webpki roots; zips are read with `zip` (deflate via `flate2`'s pure-Rust backend); digests
-//! with `sha2`; JSON with `serde_json`.
+//! webpki roots; zips are read with `zip` (deflate via `flate2`'s pure-Rust backend) and written
+//! with a port of Go's `archive/zip` and `compress/flate`, byte for byte; digests with `sha2`; JSON with `serde_json`.
 
 // `.cue`, `.tmp` and `_tool.cue` suffixes are case-sensitive in Go `cue` too.
 #![allow(clippy::case_sensitive_file_extension_comparisons)]
@@ -46,6 +46,8 @@ mod auth;
 mod cache;
 mod config;
 mod error;
+mod flate;
+mod httplog;
 mod login;
 mod mirror;
 mod modfile;
@@ -56,8 +58,10 @@ mod publish;
 mod registry;
 mod replace;
 pub mod semver;
+pub mod server;
 mod tidy;
 mod zip;
+mod zipw;
 
 pub use cache::ModuleCache;
 pub use config::{DEFAULT_REGISTRY, Env, Location, Resolver};
@@ -74,5 +78,6 @@ pub use oci::status_text;
 pub use publish::{Metadata, PublishTarget, Published};
 pub use registry::{Registry, latest_version};
 pub use replace::{MainModule, check_replacement};
-pub use tidy::{Tidied, check_tidy, get, tidy};
+pub use tidy::{Tidied, check_tidy, get, resolve_absolute_package, tidy};
 pub use zip::{MAX_CUE_MOD, MAX_LICENSE, MAX_ZIP_FILE, ZipFile, create_zip, create_zip_from_dir};
+pub use zipw::ZipWriter;

@@ -35,18 +35,33 @@ impl Compiler<'_> {
                         let plain = text == "0"
                             || (!text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()));
                         if !plain {
-                            self.prog.num_texts.insert(id, Arc::from(text));
+                            self.prog.lit_texts.insert(id, Arc::from(text));
                         }
                         return id;
                     }
                     Err(e) => return self.err(pos, e),
                 }
             }
-            ExprKind::String => match literal::unquote(node.span.text(self.src)) {
-                Ok(literal::Unquoted::Str(s)) => Ir::Str(Arc::from(s.as_str())),
-                Ok(literal::Unquoted::Bytes(b)) => Ir::Bytes(Arc::from(b.as_slice())),
-                Err(err) => return self.err(pos, err.to_string()),
-            },
+            ExprKind::String => {
+                let text = node.span.text(self.src);
+                let (ir, plain) = match literal::unquote(text) {
+                    Ok(literal::Unquoted::Str(s)) => (
+                        Ir::Str(Arc::from(s.as_str())),
+                        text.starts_with('"')
+                            && !text.starts_with("\"\"\"")
+                            && !text.contains('\\')
+                            && !text.chars().any(char::is_control),
+                    ),
+                    Ok(literal::Unquoted::Bytes(b)) => (Ir::Bytes(Arc::from(b.as_slice())), false),
+                    Err(err) => return self.err(pos, err.to_string()),
+                };
+                let id = self.add(ir, pos);
+                // Go's export prints a literal as written (`extractBasic`).
+                if !plain {
+                    self.prog.lit_texts.insert(id, Arc::from(text));
+                }
+                return id;
+            }
             ExprKind::Interpolation { segments, exprs } => {
                 let ast = self.ast;
                 let parts = match literal::unquote_interpolation(self.src, &ast[segments]) {
@@ -212,9 +227,9 @@ impl Compiler<'_> {
         if let (UnOp::Neg, Ir::Num(n)) = (op, self.prog.ir(xe)) {
             let n = n.neg();
             let id = self.add(Ir::Num(n), pos);
-            if let Some(t) = self.prog.num_texts.get(&xe) {
+            if let Some(t) = self.prog.lit_texts.get(&xe) {
                 let t = Arc::from(format!("-{t}"));
-                self.prog.num_texts.insert(id, t);
+                self.prog.lit_texts.insert(id, t);
             }
             return id;
         }

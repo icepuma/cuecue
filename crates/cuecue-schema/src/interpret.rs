@@ -20,6 +20,15 @@ pub fn convert(s: &Schema<'_>) -> Result<cuecue::Converted, String> {
     let format = if s.yaml { Format::Yaml } else { Format::Json };
     // Go does not set `Strict`: the tags it implies are resolved already.
     let r = match s.interpretation {
+        Interpretation::OpenApi if experiment("openapiv2") => {
+            let cfg = openapi::v2::ExtractConfig {
+                pkg_name: s.package.to_owned(),
+                strict_features: s.tags.strict_features.unwrap_or(false),
+                strict_keywords: s.tags.strict_keywords.unwrap_or(false),
+                ..openapi::v2::ExtractConfig::default()
+            };
+            openapi::v2::extract_document(s.data, s.document, s.name, s.src, format, &cfg)
+        }
         Interpretation::OpenApi => {
             let cfg = openapi::Config {
                 pkg_name: s.package.to_owned(),
@@ -40,4 +49,11 @@ pub fn convert(s: &Schema<'_>) -> Result<cuecue::Converted, String> {
         }
     };
     r.map_err(|e| e.details().trim_end().to_owned())
+}
+
+/// Whether `CUE_EXPERIMENT` enables experiment `name`, as Go's `cueexperiment` reads it
+/// (an invalid setting enables none; the command reports it at startup).
+pub fn experiment(name: &str) -> bool {
+    let env = std::env::var("CUE_EXPERIMENT").unwrap_or_default();
+    cuecue_syntax::version::global_experiments(&env).is_ok_and(|e| e.contains(&name))
 }

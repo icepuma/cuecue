@@ -32,6 +32,9 @@ pub struct ParseResult {
     pub ast: Ast,
     /// Syntax errors, in source order of detection. Empty iff the file is valid CUE.
     pub diagnostics: Vec<Diagnostic>,
+    /// Whether the parse was given up (Go's parser panics out: too many errors, or nesting
+    /// too deep), after which Go's `ParseFile` returns an empty file.
+    pub aborted: bool,
 }
 
 impl ParseResult {
@@ -53,6 +56,9 @@ pub struct ParseOptions {
     /// Print a trace of the parsed productions and tokens to stdout, like Go's `parser.Trace`
     /// mode (what `CUE_DEBUG=parsertrace=1` turns on in `cue`).
     pub trace: bool,
+    /// Stop after the import declarations, like Go's `parser.ImportsOnly`: the result has no
+    /// declarations, and only errors up to there.
+    pub imports_only: bool,
 }
 
 impl ParseOptions {
@@ -75,6 +81,13 @@ impl ParseOptions {
         self.trace = true;
         self
     }
+
+    /// Sets [`ParseOptions::imports_only`].
+    #[must_use]
+    pub fn with_imports_only(mut self) -> Self {
+        self.imports_only = true;
+        self
+    }
 }
 
 /// Parses a CUE file with default options.
@@ -92,6 +105,7 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
                 span: Span::default(),
                 message: "file too large (max 4 GiB)".into(),
             }],
+            aborted: false,
         };
     }
     let mut p = Parser::new(src, file, opts);
@@ -103,6 +117,7 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
     ParseResult {
         ast: p.ast,
         diagnostics: p.diags,
+        aborted: p.bail,
     }
 }
 
@@ -176,6 +191,7 @@ struct Parser<'a> {
 
     /// Go's `trace` and `indent`: see [`ParseOptions::trace`].
     trace: bool,
+    imports_only: bool,
     indent: usize,
     /// While tracing, the token to print in place of `tok` at the next `next0` (Go prints the
     /// `)` that ends an interpolated expression, not the resumed string segment).
@@ -257,6 +273,7 @@ impl<'a> Parser<'a> {
             scratch_params: Vec::new(),
             scratch_spans: Vec::new(),
             trace: opts.trace,
+            imports_only: opts.imports_only,
             indent: 0,
             trace_as: None,
             trace_stop: (0, 0),

@@ -70,6 +70,8 @@ impl Runtime {
             builtin,
             scope: String::new(),
             root: None,
+            outer: None,
+            values: Vec::new(),
         });
         PkgId(u32::try_from(self.eng.pkgs.len() - 1).unwrap_or(u32::MAX))
     }
@@ -120,6 +122,19 @@ impl Runtime {
         imports: &dyn Fn(&str) -> Option<PkgId>,
         injections: &[Injection<'_>],
     ) -> Vec<CompileError> {
+        let mut outer = crate::hash::FxSet::default();
+        if let Some(o) = self.eng.pkgs.get(id.0 as usize).and_then(|p| p.outer) {
+            self.eng.expand(o);
+            let o = self.eng.store.deref(o);
+            outer = self
+                .eng
+                .store
+                .v(o)
+                .arcs
+                .iter()
+                .map(|&a| self.eng.store.v(a).label)
+                .collect();
+        }
         let registry = self.eng.registry.clone();
         let empty = Ast::default();
         let (exprs, errors) = {
@@ -135,6 +150,7 @@ impl Runtime {
             c.language_version =
                 (!self.language_version.is_empty()).then_some(self.language_version.as_str());
             c.injections = injections;
+            c.outer = outer;
             let exprs = c.compile_files(files);
             (exprs, c.errors)
         };
@@ -143,6 +159,33 @@ impl Runtime {
             scope.clone_into(&mut p.scope);
         }
         errors
+    }
+
+    /// Compiles package `id` in the scope of `outer` and unifies `outer` into its value
+    /// (Go's `Instance.Build`): identifiers its files do not declare may refer to the
+    /// fields of `outer`. Call before compiling the package.
+    pub fn set_package_scope(&mut self, id: PkgId, outer: VertexId) {
+        if let Some(p) = self.eng.pkgs.get_mut(id.0 as usize) {
+            p.outer = Some(outer);
+            p.values.push(outer);
+        }
+    }
+
+    /// The unification of the regular fields of `values` (Go's `cue.Merge`, which unifies
+    /// `Vertex.ToDataAll` of each).
+    pub fn merge(&mut self, values: &[VertexId]) -> VertexId {
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
+        let env = self.eng.root_env();
+        for &v in values {
+            let d = self.eng.data_all(v);
+            self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
+                expr: crate::store::ConjExpr::Value(d),
+                env,
+                close: crate::store::CloseCtx::default(),
+            });
+        }
+        x
     }
 
     /// The value of a package.
@@ -595,6 +638,20 @@ impl Runtime {
         self.eng.store.v(v).arcs.clone()
     }
 
+    /// The fields of the evaluated value of `v` as Go's `Vertex.Arcs` holds them: a value
+    /// cuecue shares within the field itself (at the same path) counts as the field's own,
+    /// while a field sharing another one's value through a reference has none of its own,
+    /// as in Go's structure sharing.
+    pub fn value_arcs(&mut self, v: VertexId) -> Vec<VertexId> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        if w != v && self.eng.path_of(w) == self.eng.path_of(v) {
+            self.eng.expand(w);
+            return self.eng.store.v(w).arcs.clone();
+        }
+        self.eng.store.v(v).arcs.clone()
+    }
+
     /// The label of field `v`.
     pub fn label(&self, v: VertexId) -> Label {
         self.eng.store.v(v).label
@@ -654,6 +711,33 @@ impl Runtime {
         self.eng.expand(v);
         let w = self.eng.store.deref(v);
         self.eng.store.v(w).err.clone()
+    }
+
+    /// Go's `Value.Err` of an evaluated value: its own error, else the first error that is
+    /// not incomplete of a field or element, recursively (Go's `AddChildError`, which makes
+    /// it the struct's error), with the vertex it came from.
+    pub fn child_error(
+        &mut self,
+        v: VertexId,
+    ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
+        if let Some(b) = self.bottom(v) {
+            return Some((v, b));
+        }
+        for a in self.value_arcs(v) {
+            // `faultsParent`: fields and required fields, not optional ones.
+            if !matches!(
+                self.eng.store.v(a).arc_type,
+                crate::ir::ArcType::Member | crate::ir::ArcType::Required
+            ) {
+                continue;
+            }
+            if let Some((x, b)) = self.child_error(a)
+                && !b.is_incomplete()
+            {
+                return Some((x, b));
+            }
+        }
+        None
     }
 
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).

@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-eval = { path = "../cuecue-eval" }
 cuecue-format = { path = "../cuecue-format" }
 cuecue-pkg = { path = "../cuecue-pkg" }

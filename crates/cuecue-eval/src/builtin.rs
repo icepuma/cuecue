@@ -699,7 +699,7 @@ impl Call<'_> {
         match self.eng.struct_fields(&c) {
             Some(fields) => Ok(fields
                 .into_iter()
-                .map(|(l, a)| (l.name(&self.eng.int), Val(Value::Vertex(a))))
+                .map(|(l, a)| (l.name(&self.eng.int), Val(a)))
                 .collect()),
             None => Err(self.mismatch(&c, Kind::STRUCT)),
         }
