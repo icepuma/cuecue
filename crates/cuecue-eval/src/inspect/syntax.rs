@@ -2,6 +2,7 @@
 //! definition form `cue def` prints (Go's `internal/core/export` in def mode).
 
 use crate::inspect::{Attr, Constraint, Literal};
+use cuecue_syntax::RelPos;
 use std::collections::{HashMap, HashSet};
 
 use crate::ir::{
@@ -126,6 +127,8 @@ pub enum Decl {
     Embed(Expr),
     Comprehension {
         clauses: Vec<Clause>,
+        /// The whitespace before each clause in the source.
+        rels: Vec<RelPos>,
         body: Expr,
     },
     /// `let name = value`
@@ -148,7 +151,12 @@ pub enum Decl {
 #[non_exhaustive]
 pub enum Elem {
     Expr(Expr),
-    Comprehension { clauses: Vec<Clause>, body: Expr },
+    Comprehension {
+        clauses: Vec<Clause>,
+        /// The whitespace before each clause in the source.
+        rels: Vec<RelPos>,
+        body: Expr,
+    },
 }
 
 /// A comprehension clause.
@@ -178,7 +186,7 @@ impl Expr {
                 for e in elems {
                     match e {
                         Elem::Expr(e) => e.walk(f),
-                        Elem::Comprehension { clauses, body } => {
+                        Elem::Comprehension { clauses, body, .. } => {
                             for c in clauses {
                                 c.walk(f);
                             }
@@ -231,7 +239,7 @@ impl Decl {
                 key.walk(f);
                 value.walk(f);
             }
-            Decl::Comprehension { clauses, body } => {
+            Decl::Comprehension { clauses, body, .. } => {
                 for c in clauses {
                     c.walk(f);
                 }
@@ -1849,7 +1857,11 @@ impl Syn<'_> {
         (self.links.node, self.links.spliced) = (None, false);
         let body = self.ir_syntax(c.body, env, d);
         (self.links.node, self.links.spliced) = saved;
-        Decl::Comprehension { clauses, body }
+        Decl::Comprehension {
+            clauses,
+            rels: c.rels.clone(),
+            body,
+        }
     }
 
     fn let_decl(&mut self, id: LetId, env: EnvId, depth: u32) -> Decl {
@@ -2099,9 +2111,15 @@ impl Syn<'_> {
                         .map(|el| match el {
                             ListElem::Expr(x) => Elem::Expr(self.ir_syntax(x, f, d)),
                             ListElem::Comprehension(c) => match self.comprehension(&c, f, d) {
-                                Decl::Comprehension { clauses, body } => {
-                                    Elem::Comprehension { clauses, body }
-                                }
+                                Decl::Comprehension {
+                                    clauses,
+                                    rels,
+                                    body,
+                                } => Elem::Comprehension {
+                                    clauses,
+                                    rels,
+                                    body,
+                                },
                                 _ => Elem::Expr(Expr::Top),
                             },
                         })

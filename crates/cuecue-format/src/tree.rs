@@ -30,6 +30,17 @@ pub enum RelPos {
     NewSection = 5,
 }
 
+impl From<cuecue_syntax::RelPos> for RelPos {
+    fn from(r: cuecue_syntax::RelPos) -> RelPos {
+        match r {
+            cuecue_syntax::RelPos::NoSpace => RelPos::NoSpace,
+            cuecue_syntax::RelPos::Blank => RelPos::Blank,
+            cuecue_syntax::RelPos::Newline => RelPos::Newline,
+            cuecue_syntax::RelPos::NewSection => RelPos::NewSection,
+        }
+    }
+}
+
 impl RelPos {
     fn from_bits(b: u8) -> RelPos {
         match b & 7 {

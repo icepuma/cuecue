@@ -331,6 +331,8 @@ pub(crate) enum Decl {
 #[derive(Clone, Debug)]
 pub(crate) struct Comprehension {
     pub clauses: Vec<Clause>,
+    /// The whitespace before each clause in the source, which Go's exporter keeps.
+    pub rels: Vec<cuecue_syntax::RelPos>,
     /// The struct literal body.
     pub body: ExprId,
 }

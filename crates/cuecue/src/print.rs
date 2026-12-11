@@ -868,7 +868,12 @@ impl Printer<'_> {
                     expr,
                 })
             }
-            Decl::Comprehension { clauses, body } => self.comprehension(clauses, body, depth, rel),
+            Decl::Comprehension {
+                clauses,
+                rels,
+                body,
+                ..
+            } => self.comprehension(clauses, rels, body, depth, Some(rel)),
             _ => {
                 let x = self.ident("_");
                 self.embed(x)
@@ -936,10 +941,23 @@ impl Printer<'_> {
 
     /// A comprehension, each clause on a line of its own: Go copies the clauses' source
     /// positions, as written one per line. `rel` is the layout before the first.
-    fn comprehension(&mut self, cs: &[Clause], body: &Expr, depth: usize, rel: RelPos) -> NodeId {
+    /// Go's exporter copies each clause's source position (`copyMeta`); `rel` overrides the
+    /// first one's for a declaration placed by the struct layout.
+    fn comprehension(
+        &mut self,
+        cs: &[Clause],
+        rels: &[cuecue_syntax::RelPos],
+        body: &Expr,
+        depth: usize,
+        rel: Option<RelPos>,
+    ) -> NodeId {
         let mut clauses = Vec::new();
         for (i, c) in cs.iter().enumerate() {
-            let pos = Pos::rel_only(if i == 0 { rel } else { RelPos::Newline });
+            let src = rels.get(i).map_or(RelPos::Newline, |&r| r.into());
+            let pos = Pos::rel_only(match rel {
+                Some(r) if i == 0 => r,
+                _ => src,
+            });
             let n = match c {
                 Clause::For { key, value, source } => {
                     let key = key.as_ref().map(|k| self.ident(k));
@@ -1114,9 +1132,12 @@ impl Printer<'_> {
                 for el in elems {
                     let n = match el {
                         Elem::Expr(x) => self.expr(x, d, 0),
-                        Elem::Comprehension { clauses, body } => {
-                            self.comprehension(clauses, body, d, RelPos::Newline)
-                        }
+                        Elem::Comprehension {
+                            clauses,
+                            rels,
+                            body,
+                            ..
+                        } => self.comprehension(clauses, rels, body, d, None),
                         _ => self.ident("_"),
                     };
                     elts.push(n);
