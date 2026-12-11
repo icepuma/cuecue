@@ -104,7 +104,8 @@ impl Groups {
         n
     }
 
-    /// The group of a definition field declared in struct literal `site`.
+    /// The group of a definition field declared in vertex `site`: every declaration of the
+    /// definition in that vertex closes it together.
     pub(crate) fn def_root(&mut self, site: u32, label: Label) -> GroupId {
         if let Some(&g) = self.def_roots.get(&(site, label)) {
             return g;

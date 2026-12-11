@@ -114,7 +114,7 @@ impl Engine {
                 Decl::Field {
                     label, arc, value, ..
                 } => {
-                    let cc = self.child_ctx(close, label, sid.0);
+                    let cc = self.child_ctx(close, label, v.0);
                     self.insert_field(
                         v,
                         label,
@@ -161,7 +161,7 @@ impl Engine {
             }
         }
         if legacy {
-            self.allow_own_fields(v, sid, groups_before);
+            self.allow_own_fields(v, sid, groups_before, env2);
         }
     }
 
@@ -169,16 +169,39 @@ impl Engine {
     /// them in every group the embeddings brought in.
     // ponytail: misses groups from embeddings deferred past this point; track per struct site
     // if a case needs it.
-    fn allow_own_fields(&mut self, v: VertexId, sid: StructId, from: usize) {
+    fn allow_own_fields(&mut self, v: VertexId, sid: StructId, from: usize, env: EnvId) {
         let groups: Vec<_> = self.store.v(v).allowed()[from..]
             .iter()
             .map(|a| a.group)
             .collect();
+        // Embedded definitions allow each other's fields (union, not intersection).
+        for &g in &groups {
+            for &h in &groups {
+                if g != h {
+                    self.copy_allowed(v, g, h);
+                }
+            }
+        }
         let decls = self.prog.strukt(sid).decls.clone();
         for g in groups {
             for d in &decls {
                 match d {
-                    Decl::Field { label, .. } => self.declare_label(v, g, *label),
+                    Decl::Field { label, value, .. } => {
+                        self.declare_label(v, g, *label);
+                        // The field's own value is declared in the embedded definition's
+                        // group too, so its fields are allowed recursively.
+                        let child = self.groups.child(g, *label);
+                        if let Some(a) = self.store.arc(v, *label) {
+                            for c in &mut self.store.vm(a).conjuncts {
+                                if matches!(c.expr, ConjExpr::Expr(e) if e == *value)
+                                    && c.env == env
+                                    && c.close.group.is_none()
+                                {
+                                    c.close.group = child;
+                                }
+                            }
+                        }
+                    }
                     Decl::Dynamic { .. } | Decl::Comprehension(_) | Decl::Ellipsis => {
                         self.declare_open(v, g);
                     }
@@ -257,7 +280,7 @@ impl Engine {
             label: Some(label),
             ..*self.store.env(env)
         });
-        let cc = self.child_ctx(close, label, sid.0);
+        let cc = self.child_ctx(close, label, ctx.v.0);
         self.insert_field(
             ctx.v,
             label,

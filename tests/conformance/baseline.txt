@@ -147,6 +147,7 @@ cmd/load_pkg.4
 cmd/load_pkg.5
 cmd/load_underscore.1
 cmd/load_underscore.2
+cmd/modupgrade.1
 cmd/modupgrade_gen.1
 cmd/modupgrade_pkg_intermediate.1
 cmd/modupgrade_unloadable.1
@@ -231,6 +232,7 @@ cue/basicrewrite/016_comparison
 cue/basicrewrite/017_null
 cue/basicrewrite/018_self-reference_cycles
 cue/basicrewrite/019_resolved_self-reference_cycles
+cue/basicrewrite/020_resolved_self-reference_cycles__Issue_19
 cue/basicrewrite/aliases/aliases
 cue/benchmarks/builtincallslabeled
 cue/benchmarks/builtincallspos
@@ -248,6 +250,7 @@ cue/benchmarks/issue1684
 cue/benchmarks/issue2176
 cue/benchmarks/issue3307
 cue/benchmarks/issue3334
+cue/benchmarks/issue3514
 cue/benchmarks/issue3517
 cue/benchmarks/issue3633
 cue/benchmarks/issue572
@@ -310,6 +313,7 @@ cue/comprehensions/iferror
 cue/comprehensions/incomplete
 cue/comprehensions/issue2171
 cue/comprehensions/issue2481
+cue/comprehensions/issue287
 cue/comprehensions/issue293
 cue/comprehensions/issue3007
 cue/comprehensions/issue3762
@@ -349,6 +353,7 @@ cue/cycle/compbottom2
 cue/cycle/compbottomnofinal
 cue/cycle/comprehension
 cue/cycle/constraints
+cue/cycle/cycle_with_bounds
 cue/cycle/disjunction
 cue/cycle/evaluate
 cue/cycle/freeze
@@ -357,6 +362,7 @@ cue/cycle/inline_non_recursive
 cue/cycle/issue1446
 cue/cycle/issue1960
 cue/cycle/issue241
+cue/cycle/issue242
 cue/cycle/issue2526
 cue/cycle/issue2627
 cue/cycle/issue2766
@@ -371,8 +377,10 @@ cue/cycle/issue4203
 cue/cycle/issue4210
 cue/cycle/issue4228
 cue/cycle/issue4231
+cue/cycle/issue4244
 cue/cycle/issue429
 cue/cycle/issue4357
+cue/cycle/issue4366
 cue/cycle/issue4367b
 cue/cycle/issue4367c
 cue/cycle/issue4373
@@ -388,6 +396,7 @@ cue/cycle/selfold
 cue/cycle/structural
 cue/cycle/with_defaults
 cue/definitions/026_combined_definitions
+cue/definitions/028_recursive_closing_starting_at_non-definition
 cue/definitions/032_definitions_with_embedding
 cue/definitions/033_Issue_#153
 cue/definitions/036_closing_with_failed_optional
@@ -395,6 +404,7 @@ cue/definitions/036_optionals_in_open_structs
 cue/definitions/037_closing_with_comprehensions
 cue/definitions/037_conjunction_of_optional_sets
 cue/definitions/038_continue_recursive_closing_for_optionals
+cue/definitions/039_augment_closed_optionals
 cue/definitions/comprehensions
 cue/definitions/defembed
 cue/definitions/embed
@@ -424,12 +434,16 @@ cue/definitions/issue533
 cue/definitions/issue539
 cue/definitions/list
 cue/definitions/root1
+cue/definitions/root10
 cue/definitions/root11
 cue/definitions/root2
 cue/definitions/root3
 cue/definitions/root4
 cue/definitions/root5
 cue/definitions/root6
+cue/definitions/root7
+cue/definitions/root8
+cue/definitions/root9
 cue/definitions/selectclosed
 cue/definitions/typocheck
 cue/definitions/visibility
@@ -465,6 +479,7 @@ cue/eval/comprehensions
 cue/eval/conflicts
 cue/eval/conjuncts
 cue/eval/counters
+cue/eval/cycles_ref
 cue/eval/deref
 cue/eval/discontinuous
 cue/eval/disjselfcycle
@@ -506,6 +521,7 @@ cue/eval/issue962
 cue/eval/let
 cue/eval/letjoin
 cue/eval/lists
+cue/eval/merge
 cue/eval/nonrooted
 cue/eval/notify
 cue/eval/openinline

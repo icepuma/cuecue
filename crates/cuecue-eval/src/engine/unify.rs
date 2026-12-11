@@ -66,6 +66,20 @@ impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
         let v = self.store.deref(v);
+        let x = self.store.v(v);
+        // A vertex that failed only because a vertex it refers to was still being evaluated
+        // (`x: y + 100, y: x - 100, x: 200`) is evaluated again once that one may be done.
+        if x.status >= Status::Expanded
+            && x.status != Status::Finalizing
+            && x.err.as_ref().is_some_and(|e| e.code == ErrCode::Cycle)
+            && !x.is_disjunct
+        {
+            let n = self.cycle_retries.entry(v).or_insert(0);
+            if *n < 2 {
+                *n += 1;
+                self.reset(v);
+            }
+        }
         if self.store.v(v).status != Status::Unprocessed {
             return;
         }
@@ -137,6 +151,15 @@ impl Engine {
             }
         }
         for (_, b) in std::mem::take(&mut ctx.pending) {
+            // A reference cycle through a vertex that has a concrete value from another
+            // conjunct is resolved by that value (`z3: z1 - 3, z3: 8`).
+            let x = self.store.v(ctx.v);
+            if b.code == ErrCode::Cycle
+                && x.err.is_none()
+                && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
+            {
+                continue;
+            }
             self.add_err(ctx.v, b);
         }
     }

@@ -90,6 +90,8 @@ pub struct Engine {
     pub(crate) limits: Limits,
     steps: u64,
     depth: u32,
+    /// How often a vertex that failed with a reference cycle was evaluated again.
+    pub(crate) cycle_retries: FxMap<VertexId, u8>,
     /// Last comprehension firing id handed out.
     pub(crate) next_comp: u32,
     /// Set when the budget is exhausted; evaluation then fails fast.
@@ -106,6 +108,7 @@ impl Engine {
             store: Store::default(),
             groups: Groups::default(),
             next_comp: 0,
+            cycle_retries: FxMap::default(),
             let_memo: FxMap::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
