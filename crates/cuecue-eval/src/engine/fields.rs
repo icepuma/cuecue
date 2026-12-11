@@ -42,6 +42,12 @@ impl Engine {
 
     /// Forgets the evaluation of `v`, keeping its conjuncts.
     pub(crate) fn reset(&mut self, v: VertexId) {
+        // The reset vertex is no longer a temporary ([`crate::store::Extra::temp_of`]).
+        let in_temp = self
+            .store
+            .v(v)
+            .parent
+            .is_some_and(|p| self.store.v(p).in_temp);
         let x = self.store.vm(v);
         let conjuncts = std::mem::take(&mut x.conjuncts);
         let arcs = std::mem::take(&mut x.arcs);
@@ -51,6 +57,7 @@ impl Engine {
         let left = x.extra.as_ref().map(|e| e.left_mode);
         let attempt = x.extra.as_ref().is_some_and(|e| e.attempt_only);
         *x = crate::store::Vertex::new(label, parent);
+        x.in_temp = in_temp;
         x.conjuncts = conjuncts;
         x.arc_type = at;
         x.is_disjunct = dj;

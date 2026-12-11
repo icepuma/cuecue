@@ -641,6 +641,14 @@ impl Engine {
     /// Whether an inline value (`({_i: w, o: _i.app}).o`) lies between ancestor `a` and `v`:
     /// it is evaluated only as far as it is selected, so it does not repeat `a` structurally.
     pub(crate) fn inline_between(&self, a: VertexId, v: VertexId) -> bool {
+        // Without a temporary at or above `v` there is none between; with one, the root (never
+        // a temporary) bounds it.
+        if !self.store.v(v).in_temp {
+            return false;
+        }
+        if a == VertexId(0) {
+            return true;
+        }
         let mut cur = Some(v);
         while let Some(c) = cur
             && c != a
