@@ -8,3 +8,8 @@
 //! - `text`: strings, regexp, strconv, unicode/utf8, path, path/filepath, html
 //! - `time`, `template`: time (Go layouts), text/template
 //! - `encoding`, `crypto`, `net`, `uuid`, `math`: encoding/{base64,hex,csv}, crypto/*, net, uuid, math, math/bits
+
+mod error;
+pub mod text;
+
+pub use error::StdError;
