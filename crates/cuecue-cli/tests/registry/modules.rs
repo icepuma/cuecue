@@ -36,6 +36,33 @@ pub(super) struct Registry {
     /// repository → (tags → manifest digest, blobs and manifests by digest).
     pub(super) repos: BTreeMap<String, Repo>,
     pub(super) auth: Option<Auth>,
+    /// `ocifilter.ReadOnly`, as for the `_registry` directories.
+    pub(super) read_only: bool,
+    /// `memregistry -error`: every backend call fails with this code and message.
+    pub(super) fail_with: Option<(String, String)>,
+    /// Blob uploads in progress: id → (repository, content so far).
+    pub(super) uploads: HashMap<String, (String, Vec<u8>)>,
+    /// Uploads started so far, for their ids.
+    pub(super) upload_count: u64,
+}
+
+impl Registry {
+    /// `memregistry`: an empty writable registry (`ocimem` with immutable tags), optionally
+    /// behind basic auth or failing every call.
+    pub(super) fn memory(
+        auth: Option<(String, String)>,
+        fail_with: Option<(String, String)>,
+    ) -> Self {
+        Registry {
+            auth: auth.map(|(username, password)| Auth {
+                username,
+                password,
+                ..Auth::default()
+            }),
+            fail_with,
+            ..Registry::default()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -46,7 +73,7 @@ pub(super) struct Repo {
     pub(super) manifests: HashMap<String, (String, Vec<u8>)>,
 }
 
-fn digest(b: &[u8]) -> String {
+pub(super) fn digest(b: &[u8]) -> String {
     let h = Sha256::digest(b);
     let mut s = String::from("sha256:");
     for x in h {
@@ -59,7 +86,10 @@ impl Registry {
     /// `modregistrytest.New`: uploads the modules in `dir` (one `path_vers` directory each,
     /// slashes in the path replaced by underscores), under `prefix`.
     pub(super) fn load(dir: &Path, prefix: &str) -> Result<Self, String> {
-        let mut reg = Registry::default();
+        let mut reg = Registry {
+            read_only: true,
+            ..Registry::default()
+        };
         let mut auth_data = None;
         // modver directory → files (path relative to it, content).
         let mut modules: BTreeMap<String, Files> = BTreeMap::new();

@@ -37,6 +37,8 @@ struct Script {
     stdin: Option<String>,
     /// Commands started with a trailing `&`, collected by `wait`.
     background: Vec<Background>,
+    /// Registries started by `memregistry`, stopped when the script ends.
+    servers: Vec<registry::Server>,
 }
 
 /// A background `exec`: its command line, expectation and running thread.
@@ -49,13 +51,12 @@ struct Background {
 }
 
 /// `cue mod` commands cuecue does not implement.
-const MOD_OUT_OF_SCOPE: &[&str] = &["fix", "mirror", "publish", "registry", "rename", "upgrade"];
+const MOD_OUT_OF_SCOPE: &[&str] = &["registry", "upgrade"];
 
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &[
     "cmd",
     "trim",
-    "login",
     "lsp",
     "exp",
     "completion",
@@ -88,6 +89,9 @@ const SUPPORTED: &[&str] = &[
     "find-files",
     "mod-time",
     "strconv-unquote",
+    "memregistry",
+    "get-manifest",
+    "oauthregistry",
 ];
 
 /// The program `exec` runs: the `cue` binary (also as Go's `cue_exitzero`, which ignores the
@@ -399,7 +403,7 @@ impl Script {
                 } else {
                     self.read(&w[0])?
                 };
-                let re = Regex::new(&format!("(?m){pat}"))
+                let re = Regex::new(&format!("(?m){}", go_literal_braces(&pat)))
                     .map_err(|e| format!("bad regexp {pat}: {e}"))?;
                 let n = re.find_iter(&text).count();
                 let ok = count.map_or(n > 0, |c| n == c);
@@ -525,6 +529,40 @@ impl Script {
                     .as_nanos();
                 self.stdout = ns.to_string().into_bytes();
             }
+            "memregistry" => {
+                let (name, flags) = args.split_last().ok_or("usage: memregistry [-auth=username:password] [-error=CODE[:message]] <envvar-name>")?;
+                let s = match registry::memregistry(flags) {
+                    Ok(s) => s,
+                    Err(None) => return Err("usage: memregistry [-auth=username:password] [-error=CODE[:message]] <envvar-name>".into()),
+                    Err(Some(e)) if neg => {
+                        self.stderr = e.into_bytes();
+                        return Ok(false);
+                    }
+                    Err(Some(e)) => return Err(e),
+                };
+                self.env.push((name.clone(), s.host.clone()));
+                self.servers.push(s);
+            }
+            "oauthregistry" => {
+                let [mode] = args else {
+                    return Err("usage: oauthregistry <mode>".into());
+                };
+                if neg {
+                    return Err("usage: oauthregistry <mode>".into());
+                }
+                let s = registry::Server::oauth(mode)
+                    .map_err(|e| e.unwrap_or_else(|| format!("unknown mode: {mode:?}")))?;
+                self.env
+                    .push(("CUE_REGISTRY".into(), format!("{}+insecure", s.host)));
+                self.servers.push(s);
+            }
+            "get-manifest" => {
+                if args.len() != 2 {
+                    return Err("usage: get-manifest OCI-ref@tag dest-file".into());
+                }
+                let data = get_manifest(&args[0])?;
+                fs::write(self.path(&args[1]), data).map_err(|e| e.to_string())?;
+            }
             "strconv-unquote" => {
                 let mut out = Vec::new();
                 for a in args {
@@ -537,6 +575,60 @@ impl Script {
         }
         Ok(false)
     }
+}
+
+/// `get-manifest`: the manifest `host/repository:tag` refers to, fetched over plain HTTP from a
+/// test registry.
+/// Go's RE2 reads a `{` that does not start a repetition (`{n}`, `{n,}`, `{n,m}`) as a literal;
+/// Rust's `regex` rejects it, so escape those.
+fn go_literal_braces(pat: &str) -> String {
+    let rep = Regex::new(r"^\{\d+(,\d*)?\}").expect("regex");
+    let mut out = String::with_capacity(pat.len());
+    let mut chars = pat.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                if let Some((_, n)) = chars.next() {
+                    out.push(n);
+                }
+            }
+            '{' if !rep.is_match(&pat[i..]) => out.push_str("\\{"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn get_manifest(reference: &str) -> Result<Vec<u8>, String> {
+    use std::io::{Read as _, Write as _};
+    let bad = || format!("invalid OCI reference {reference:?}");
+    let (host, rest) = reference.split_once('/').ok_or_else(bad)?;
+    let (repo, tag) = rest
+        .rsplit_once(':')
+        .ok_or_else(|| format!("no tag in OCI reference {reference:?}"))?;
+    let mut conn = std::net::TcpStream::connect(host).map_err(|e| e.to_string())?;
+    write!(
+        conn,
+        "GET /v2/{repo}/manifests/{tag} HTTP/1.1\r\nHost: {host}\r\nAccept: application/vnd.oci.image.manifest.v1+json\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|e| e.to_string())?;
+    conn.shutdown(std::net::Shutdown::Write)
+        .map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    conn.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("malformed HTTP rawonse")?;
+    let head = String::from_utf8_lossy(&raw[..header_end]);
+    if !head.starts_with("HTTP/1.1 200") {
+        return Err(format!(
+            "get-manifest: {}",
+            head.lines().next().unwrap_or("")
+        ));
+    }
+    Ok(raw[header_end + 4..].to_vec())
 }
 
 /// Removes a work tree, first making everything in it writable: the module cache is read-only
@@ -683,6 +775,7 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         stderr: Vec::new(),
         stdin: None,
         background: Vec::new(),
+        servers: Vec::new(),
     };
     for (n, line) in comment.lines().enumerate() {
         let mut l = line.trim();

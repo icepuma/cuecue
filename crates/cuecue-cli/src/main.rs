@@ -16,6 +16,7 @@ mod cmd_fix;
 mod cmd_fmt;
 mod cmd_get;
 mod cmd_import;
+mod cmd_login;
 mod cmd_mod;
 mod cuetext;
 mod deps;
@@ -121,6 +122,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: cmd_mod::ModCmd,
     },
+    /// log into a CUE registry
+    Login(cmd_login::LoginArgs),
     /// print the CUE version and build information
     Version,
     /// show help text for a command or topic
@@ -237,6 +240,7 @@ fn main() -> ExitCode {
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
+        Some(Cmd::Login(a)) => cmd_login::login(&a),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
     };
