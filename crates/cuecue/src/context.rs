@@ -138,8 +138,11 @@ impl Context {
 
     /// A context with the given builtin packages (stdlib, host packages).
     pub fn with_registry(registry: Registry) -> Context {
+        // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).
+        let mut rt = Runtime::new(registry);
+        rt.set_sort_fields(crate::DebugFlags::from_env().sort_fields);
         Context {
-            rt: Runtime::new(registry),
+            rt,
             files: Vec::new(),
             pkgs: HashMap::new(),
             import_paths: HashMap::new(),

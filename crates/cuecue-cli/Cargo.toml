@@ -38,5 +38,10 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 zip = { workspace = true }
 
+[[test]]
+name = "script"
+# `main` also runs the programs of Go's test binary (`cuectx_export`), as `testscript.Main`.
+harness = false
+
 [lints]
 workspace = true

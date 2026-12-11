@@ -118,6 +118,8 @@ pub struct Engine {
     pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
+    /// Go's `cuedebug.Config.SortFields`: struct fields in name order, not source order.
+    pub(crate) sort_fields: bool,
     steps: u64,
     depth: u32,
     /// How often a vertex that failed with a reference cycle was evaluated again.
@@ -214,6 +216,7 @@ impl Engine {
             let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
+            sort_fields: false,
             steps: 0,
             depth: 0,
             exhausted: false,

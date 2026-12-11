@@ -13,6 +13,7 @@ use crate::num::{Num, parse_literal};
 use crate::runtime::Runtime;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 
+mod arcs;
 mod drop;
 
 /// A CUE expression, as written or as [`Runtime::def_syntax`] merges it.
@@ -351,6 +352,9 @@ struct Merge {
     fields: Vec<MergedField>,
     ellipsis: bool,
     structs: usize,
+    /// The field labels of each merged literal that has fields, for their order (Go's
+    /// `extractFeatures(e.structs)`).
+    fronts: Vec<Vec<Label>>,
     /// `let` declarations of the merged literals, in order.
     lets: Vec<(LetId, EnvId)>,
     /// Declaration attributes of the merged literals with their doc comments, in order.
@@ -1280,6 +1284,11 @@ impl Syn<'_> {
             self.rt.eng.expand(s);
         }
         let src = src.map(|s| self.rt.eng.store.deref(s));
+        // Go orders the fields by `sortArcs`, the highest rank first. Every field here comes
+        // from a literal's list, so none falls back to Go's order by feature value.
+        let rank = arcs::sort_arcs(m.fronts.iter().map(Vec::as_slice).collect());
+        m.fields
+            .sort_by_key(|f| std::cmp::Reverse(rank.get(&f.0).copied().unwrap_or(i64::MIN)));
         for (label, arc, exprs) in m.fields {
             let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
             // Go's `mergeValues`: a field of the exported vertex takes the evaluated arc's
@@ -1412,6 +1421,15 @@ impl Syn<'_> {
                     return;
                 }
                 m.structs += 1;
+                let labels: Vec<Label> = (lit.decls.iter())
+                    .filter_map(|d| match d {
+                        IrDecl::Field { label, .. } => Some(*label),
+                        _ => None,
+                    })
+                    .collect();
+                if !labels.is_empty() {
+                    m.fronts.push(labels);
+                }
                 let prog = &self.rt.eng.prog;
                 for (i, (_, n, b)) in prog.struct_attrs(sid).iter().enumerate() {
                     if shown(n)

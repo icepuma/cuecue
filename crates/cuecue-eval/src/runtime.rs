@@ -63,6 +63,12 @@ impl Runtime {
         &self.language_version
     }
 
+    /// Go's `CUE_DEBUG=sortfields`: struct fields are ordered by name (indices first) instead
+    /// of by the topological sort of their source order.
+    pub fn set_sort_fields(&mut self, on: bool) {
+        self.eng.sort_fields = on;
+    }
+
     pub fn set_language_version(&mut self, version: &str) {
         let mut parts = version.trim_start_matches('v').split('.');
         let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
