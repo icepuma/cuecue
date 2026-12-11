@@ -310,7 +310,13 @@ impl Engine {
             }
             // Go's `attemptOnly` lookup of an arc the vertex may still declare: a pending
             // arc, which is no value yet, without an error.
-            None if expanding && self.attempt_only && self.task_running(p) => {
+            // Go's `Vertex.lookup`: a closed vertex that does not accept the field can never
+            // get it, so no pending arc is created (`!v.Accept(f)`): reported as missing below.
+            None if expanding
+                && self.attempt_only
+                && self.task_running(p)
+                && !self.rejects(p, label) =>
+            {
                 let b = self.not_yet(p, label, pos);
                 self.nil_lookup = Some(b.clone());
                 Err(b)
@@ -323,7 +329,7 @@ impl Engine {
                         .arc(),
                 )
             }
-            None if expanding => Err(self.not_yet(p, label, pos)),
+            None if expanding && !self.rejects(p, label) => Err(self.not_yet(p, label, pos)),
             None => {
                 if let Some(s) = scalar {
                     let s = self.fmt_value(&s);
@@ -396,6 +402,12 @@ impl Engine {
             .at_all(&self.decl_positions(p))
             .primary()
             .arc()
+    }
+
+    /// Whether `p` is closed and does not accept `label` (Go's `!v.IsOpenStruct() &&
+    /// !v.Accept(f)`).
+    fn rejects(&mut self, p: VertexId, label: Label) -> bool {
+        label.is_regular() && !self.store.v(p).allowed().is_empty() && !self.allows(p, label)
     }
 
     /// Go's `OpContext.node` and `value` on a `nil` lookup (see `lookup_arc`) inside an

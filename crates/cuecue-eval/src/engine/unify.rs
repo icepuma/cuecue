@@ -481,7 +481,9 @@ impl Engine {
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
             | Ir::SelfRef
-            | Ir::Import(_) => match self.resolve(e, env) {
+            // Resolved with the vertex's state parked, as Go's `handleResolver` task runs:
+            // a lookup in the vertex meanwhile may run the tasks it has not started.
+            | Ir::Import(_) => match self.parked(ctx, |s| s.resolve(e, env)) {
                 Ok(Some(w)) => {
                     // Go's `addResolver`: the reference is where what it brings in came from.
                     let close = CloseCtx {
@@ -507,7 +509,7 @@ impl Engine {
                     });
                 }
                 Ok(None) => {
-                    let val = self.eval_expr(e, env);
+                    let val = self.parked(ctx, |s| s.eval_expr(e, env));
                     self.add_value_or_defer(ctx, val, e, env, close, pos);
                 }
                 Err(b) => {
