@@ -158,16 +158,15 @@ fn emit(msg: &str, info: &str) {
     let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 
-/// slog's time: RFC 3339 with milliseconds.
-// ponytail: UTC, where slog uses the local zone (same instant); add a zone lookup if a
-// consumer compares the text.
+/// slog's time: `time.Now()` (local zone) as RFC 3339 with milliseconds.
 fn now() -> String {
     let d = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let secs = crate::auth::format_rfc3339(i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    let base = secs.strip_suffix('Z').unwrap_or(&secs);
-    format!("{base}.{:03}Z", d.subsec_millis())
+    crate::localtime::format_rfc3339_millis(
+        i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+        d.subsec_millis(),
+    )
 }
 
 /// The `BodyData` fields: `body` (UTF-8) or `body64`, `bodyRedactedBecause`, `bodyTruncated`.
