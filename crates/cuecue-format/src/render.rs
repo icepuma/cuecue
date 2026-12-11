@@ -143,6 +143,10 @@ pub(crate) fn render(docs: &Docs, cfg: &Config<'_>, doc: Doc, out: &mut String) 
 
 impl Renderer<'_, '_> {
     fn render_in_mode(&mut self, indent: usize, mode: Mode, inf: bool, doc: Doc) {
+        crate::grow(|| self.render_in_mode_inner(indent, mode, inf, doc));
+    }
+
+    fn render_in_mode_inner(&mut self, indent: usize, mode: Mode, inf: bool, doc: Doc) {
         if doc.is_none() {
             return;
         }

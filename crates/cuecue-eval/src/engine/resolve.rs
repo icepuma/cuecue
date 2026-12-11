@@ -171,6 +171,11 @@ impl Engine {
         {
             return Ok(());
         }
+        // Go's `unifyNode`: a finalized value whose field failed is that error
+        // (`AddChildError`); one not finalized yet reads as its fields so far.
+        if let Some(b) = self.finalized_fault(wd) {
+            return Err(b);
+        }
         if scalar && !k.overlaps(Kind::STRUCT.join(Kind::LIST)) {
             return Err(Bottom::eval(format!(
                 "invalid operand {} (found {}, want list or struct)",

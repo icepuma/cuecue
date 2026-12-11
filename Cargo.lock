@@ -227,6 +227,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook",
+ "stacker",
  "ureq",
  "zip",
 ]
@@ -287,6 +288,7 @@ version = "0.1.0"
 dependencies = [
  "cuecue-syntax",
  "divan",
+ "stacker",
 ]
 
 [[package]]
@@ -300,6 +302,7 @@ dependencies = [
  "cuecue-encoding",
  "cuecue-registry",
  "cuecue-syntax",
+ "stacker",
 ]
 
 [[package]]
@@ -383,6 +386,7 @@ dependencies = [
  "cuecue-encoding",
  "cuecue-eval",
  "cuecue-format",
+ "cuecue-load",
  "cuecue-pkg",
  "cuecue-syntax",
 ]

@@ -87,23 +87,31 @@ impl Engine {
         arcs: &[VertexId],
         recs: Vec<StructRec>,
     ) -> Vec<Label> {
-        // Declarations (by the expression identifying them) to the literals holding them.
+        // Literals, embeddings and the references literals came through (by their
+        // expression) to the literals holding them; Go's `nodeToStructMetas`.
         let mut nodes: FxMap<ExprId, Vec<usize>> = FxMap::default();
+        // Field, pattern and let declarations (by their value) to the literals holding them:
+        // Go keys these by the declaration, apart from a literal that is the value.
+        let mut fields: FxMap<ExprId, Vec<usize>> = FxMap::default();
         let mut dyn_values: FxSet<ExprId> = FxSet::default();
         let mut metas: Vec<Meta> = Vec::with_capacity(recs.len());
         for (i, rec) in recs.into_iter().enumerate() {
             nodes.entry(rec.lit).or_default().push(i);
             for d in &self.prog.strukt(rec.sid).decls {
-                let key = match d {
-                    Decl::Field { value, .. } | Decl::Pattern { value, .. } => *value,
+                match d {
+                    Decl::Field { value, .. } | Decl::Pattern { value, .. } => {
+                        fields.entry(*value).or_default().push(i);
+                    }
                     Decl::Dynamic { value, .. } => {
                         dyn_values.insert(*value);
-                        *value
+                        fields.entry(*value).or_default().push(i);
                     }
-                    Decl::Embed(x) => *x,
-                    Decl::Comprehension(_) | Decl::Ellipsis => continue,
-                };
-                nodes.entry(key).or_default().push(i);
+                    Decl::Embed(x) => nodes.entry(*x).or_default().push(i),
+                    Decl::Comprehension(_) | Decl::Ellipsis => {}
+                }
+            }
+            for &(_, id) in self.prog.struct_lets(rec.sid) {
+                fields.entry(self.prog.let_expr(id)).or_default().push(i);
             }
             metas.push(Meta {
                 rec,
@@ -114,9 +122,53 @@ impl Engine {
         }
 
         // Positions: a literal sits at its last field, or at the reference it came through.
+        // Go walks the arcs, its let arcs among them where `scheduleStruct` inserted them.
+        let let_arcs = self
+            .store
+            .v(v)
+            .extra
+            .as_ref()
+            .map_or_else(Vec::new, |e| e.let_arcs.clone());
+        // One arc per let, holding the conjuncts of every literal writing it.
+        let first = |id| let_arcs.iter().position(|l: &(_, u32, _)| l.0 == id);
+        let mut let_arcs_sorted = let_arcs.clone();
+        let_arcs_sorted.sort_by_key(|l| (l.1, first(l.0)));
+        let let_arcs = let_arcs_sorted;
+        let mut lets = let_arcs.iter().peekable();
         let mut graph = Graph::default();
         let mut dyn_labels: FxMap<ExprId, VecDeque<Label>> = FxMap::default();
-        for &a in arcs {
+        let mut place = |e: ExprId, p: Pos, via: Option<ExprId>, metas: &mut Vec<Meta>| {
+            let Some(ms) = fields.get(&e).cloned() else {
+                return;
+            };
+            for &m in &ms {
+                metas[m].pos = p;
+            }
+            if let Some(r) = via {
+                let entry = nodes.entry(r).or_default();
+                for m in ms {
+                    if !entry.contains(&m) {
+                        entry.push(m);
+                    }
+                }
+                let rp = self.prog.pos(r);
+                if !rp.is_none() {
+                    for &m in &nodes[&r] {
+                        metas[m].pos = rp;
+                    }
+                }
+            }
+        };
+        for (i, &a) in arcs.iter().enumerate() {
+            while let Some(&&(id, _, via)) = lets.peek().filter(|l| l.1 as usize <= i) {
+                lets.next();
+                place(
+                    self.prog.let_expr(id),
+                    self.prog.let_pos[id.0 as usize],
+                    via,
+                    &mut metas,
+                );
+            }
             let label = self.store.v(a).label;
             graph.node(label);
             for c in &self.store.v(a).conjuncts {
@@ -124,28 +176,16 @@ impl Engine {
                 if dyn_values.contains(&e) {
                     dyn_labels.entry(e).or_default().push_back(label);
                 }
-                let Some(ms) = nodes.get(&e).cloned() else {
-                    continue;
-                };
-                let p = self.prog.pos(e);
-                for &m in &ms {
-                    metas[m].pos = p;
-                }
-                if let Some(r) = c.close.via {
-                    let entry = nodes.entry(r).or_default();
-                    for m in ms {
-                        if !entry.contains(&m) {
-                            entry.push(m);
-                        }
-                    }
-                    let rp = self.prog.pos(r);
-                    if !rp.is_none() {
-                        for &m in &nodes[&r] {
-                            metas[m].pos = rp;
-                        }
-                    }
-                }
+                place(e, self.prog.pos(e), c.close.via, &mut metas);
             }
+        }
+        for &(id, _, via) in lets {
+            place(
+                self.prog.let_expr(id),
+                self.prog.let_pos[id.0 as usize],
+                via,
+                &mut metas,
+            );
         }
         for m in &mut metas {
             m.has_dyn = self.prog.strukt(m.rec.sid).decls.iter().any(

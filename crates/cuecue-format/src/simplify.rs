@@ -58,27 +58,38 @@ fn can_inline_field_value(t: &Tree<'_>, f: NodeId, docs: &DocInfo) -> Option<Nod
 }
 
 /// What Go's `ast.ResolveComments` records at parse time: for each field, whether it ends a
-/// field chain and whether it inherits doc comments from the chain above it.
+/// field chain and the doc comments it inherits from the chain above it.
 #[derive(Debug, Default)]
 pub(crate) struct DocInfo {
     leaf: std::collections::HashSet<NodeId>,
-    inherits: std::collections::HashSet<NodeId>,
+    inherited: std::collections::HashMap<NodeId, Vec<NodeId>>,
 }
 
 impl DocInfo {
+    /// Go's `ast.DocComments(f)` of a field: the doc comments inherited from its chain,
+    /// then, for a chain leaf, its own.
+    pub(crate) fn doc_comments(&self, t: &Tree<'_>, f: NodeId) -> Vec<NodeId> {
+        let mut docs = self.inherited.get(&f).cloned().unwrap_or_default();
+        if self.leaf.contains(&f) {
+            docs.extend(
+                t.comments(f)
+                    .iter()
+                    .copied()
+                    .filter(|&cg| t.cg_doc(cg) && t.cg_position(cg) == POS_DOC),
+            );
+        }
+        docs
+    }
+
     /// Go's `len(ast.DocComments(f)) > 0`.
     fn has_doc_comments(&self, t: &Tree<'_>, f: NodeId) -> bool {
-        self.inherits.contains(&f)
-            || (self.leaf.contains(&f)
-                && t.comments(f)
-                    .iter()
-                    .any(|&cg| t.cg_doc(cg) && t.cg_position(cg) == POS_DOC))
+        !self.doc_comments(t, f).is_empty()
     }
 }
 
 pub(crate) fn resolve_comments(t: &Tree<'_>, root: NodeId) -> DocInfo {
     let mut info = DocInfo::default();
-    let mut inherited = false;
+    let mut inherited: Vec<NodeId> = Vec::new();
     t.walk(
         root,
         &mut |t, n| {
@@ -87,22 +98,40 @@ pub(crate) fn resolve_comments(t: &Tree<'_>, root: NodeId) -> DocInfo {
             }
             if is_field_chain_leaf(t, n) {
                 info.leaf.insert(n);
-                if inherited {
-                    info.inherits.insert(n);
+                if !inherited.is_empty() {
+                    info.inherited.insert(n, std::mem::take(&mut inherited));
                 }
-                inherited = false;
-            } else if t
-                .comments(n)
-                .iter()
-                .any(|&cg| t.cg_doc(cg) && t.cg_position(cg) == POS_DOC)
-            {
-                inherited = true;
+            } else {
+                inherited.extend(
+                    t.comments(n)
+                        .iter()
+                        .copied()
+                        .filter(|&cg| t.cg_doc(cg) && t.cg_position(cg) == POS_DOC),
+                );
             }
             true
         },
         &mut |_, _| {},
     );
     info
+}
+
+/// Go's `ast.DocComments` for every field under `root` (after `ast.ResolveComments`): the
+/// comment groups documenting it, by field.
+pub fn doc_comments(t: &Tree<'_>, root: NodeId) -> std::collections::HashMap<NodeId, Vec<NodeId>> {
+    let info = resolve_comments(t, root);
+    let mut out = std::collections::HashMap::new();
+    t.walk(
+        root,
+        &mut |t, n| {
+            if matches!(t.node(n), Node::Field(_)) {
+                out.insert(n, info.doc_comments(t, n));
+            }
+            true
+        },
+        &mut |_, _| {},
+    );
+    out
 }
 
 fn is_field_chain_leaf(t: &Tree<'_>, f: NodeId) -> bool {

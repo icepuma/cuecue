@@ -250,7 +250,7 @@ impl Runtime {
                     self.mark_expr(x, env, s);
                 }
             }
-            Ir::Call { func, args } => {
+            Ir::Call { func, args, .. } => {
                 self.mark_expr(func, env, s);
                 let saved = std::mem::replace(&mut s.all, true);
                 for a in args {
@@ -418,20 +418,24 @@ impl Runtime {
         if let Some((p, label)) = parent
             && let Some(a) = self.eng.store.arc(self.eng.store.deref(p), label)
             && self.eng.store.deref(a) == w
-            && self.rooted(a)
         {
-            return a;
+            return self.deref_non_rooted(a);
         }
         self.field_of(w)
     }
 
-    /// Whether `v` is a field of a package value: not of a scope of its own, such as the
-    /// value a comprehension binds (`for v in x`), which stands for the field it shares.
-    fn rooted(&self, mut v: VertexId) -> bool {
-        while let Some(p) = self.eng.store.v(v).parent {
-            v = p;
+    /// Go's `Vertex.DerefNonRooted`, which `OpContext.Resolve` applies: indirections that
+    /// are not structure sharing (a `for` value binding) are followed to the vertex they
+    /// stand for.
+    fn deref_non_rooted(&self, mut v: VertexId) -> VertexId {
+        let st = &self.eng.store;
+        while let Some(f) = st.v(v).forward
+            && !st.v(f).is_disjunct
+            && !st.v(v).shared
+        {
+            v = f;
         }
-        self.eng.pkgs.iter().any(|p| p.root == Some(v))
+        v
     }
 
     /// The field whose value `w` is: lookups return the value a field shares, such as

@@ -41,6 +41,7 @@ mod simplify;
 mod style;
 pub mod tree;
 
+pub use simplify::doc_comments;
 pub use tree::{Comment, Constraint, FieldData, Node, NodeId, Pos, RelPos, Str, Tree};
 
 use cuecue_syntax::{Ast, ExprId, ExprKind, ParseOptions};
@@ -177,4 +178,10 @@ pub fn format_generated(src: &str, opts: &FormatOptions) -> Result<String, Forma
         tree.node_mut(NodeId(i as u32)).unposition();
     }
     Ok(print(&mut tree, root, opts))
+}
+
+/// Runs `f` on a fresh stack segment when the current one runs low: the printer recurses
+/// per nesting level, and Go's goroutine stacks grow for input as deep as the parser accepts.
+pub(crate) fn grow<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
 }

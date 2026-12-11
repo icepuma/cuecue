@@ -28,6 +28,7 @@ cmd_issue1405
 cmd_issue1595
 cmd_issue2060
 cmd_issue3108
+cmd_issue3187
 cmd_issue4194
 cmd_issue4195
 cmd_issue4275
@@ -44,6 +45,7 @@ cmd_ref
 cmd_referencepkg
 cmd_run
 cmd_run_list
+cmd_serve
 cmd_short
 cmd_tags
 cmd_tags_vars
@@ -117,6 +119,10 @@ eval_tags
 eval_tool
 eval_toplevel_layout
 exp_ast
+exp_gengotypes_default_ref
+exp_gengotypes_outfile
+exp_gengotypes_output
+exp_gengotypes_preamble_attrs
 exp_writefs
 export
 export_compact
@@ -169,6 +175,7 @@ fmt_multi
 fmt_parent
 fmt_simplify
 fmt_stdin
+func_lazy_argument
 get_crd_basic
 get_crd_complex
 get_crd_errors
@@ -417,12 +424,15 @@ unknown_args
 unknown_filetype_attrval
 vet
 vet_altdata
+vet_concrete
 vet_data
 vet_disjunction
 vet_embed
 vet_expr
 vet_file
+vet_func_contracts
 vet_hidden_import
+vet_issue1395
 vet_issue1926
 vet_issue2273
 vet_issue2704

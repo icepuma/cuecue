@@ -20,6 +20,8 @@ pub mod astutil;
 pub mod diff;
 mod error;
 pub mod fix;
+mod go;
+pub mod gotypes;
 mod source;
 pub mod trim;
 

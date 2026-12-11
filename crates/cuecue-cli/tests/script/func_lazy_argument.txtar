@@ -1,0 +1,20 @@
+# A recursive function whose argument is read only through the exported result: the
+# argument is forced after the call returned and must still see the calls it was bound in,
+# so the recursion is a structural cycle rather than unbounded.
+
+! exec cue export
+cmp stderr expect-stderr
+
+-- cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.18.0"
+-- in.cue --
+@experiment(functions)
+
+package p
+
+f:   func(n: _) -> _: {v: n, next: f({w: n})}
+out: f(1)
+-- expect-stderr --
+out.next.next: structural cycle:
+    ./in.cue:5:36

@@ -116,6 +116,7 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
         popts.docs = true;
         popts.indent = "\t".into();
         popts.compact = sink.compact;
+        popts.simplify = true;
         let mut texts: Vec<String> = Vec::new();
         for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
             texts.push(place_text(
@@ -185,16 +186,15 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
         return Err(Fail::new("unknown shorthand flag: 'e' in -e"));
     }
     let env = Env::new()?;
-    let data = has_data(&a.args);
+    // Data files that are not placed (`-l`, `--list`) are Go's orphaned files, which
+    // `vetFiles` checks against the schema one document at a time, always concretely.
+    let unplaced = a.path.is_empty() && !EvalArgs::on(a.list);
     let mut o = opts(a);
-    // Every data document is validated on its own; errors of all of them are reported.
-    o.build.split |= data;
+    o.build.split |= unplaced;
+    o.build.require_schema = unplaced;
     let mut l = input::load(&env, &a.args, &o)?;
-    let concrete = if data {
-        Some(a.concrete.unwrap_or(true))
-    } else {
-        a.concrete
-    };
+    let orphans = unplaced && l.instances.iter().any(|i| !i.data.is_empty());
+    let concrete = if orphans { Some(true) } else { a.concrete };
     let mut errs = Vec::new();
     for (_, v) in l.values.clone() {
         if let Err(e) = l.ctx.export_json(v) {
@@ -203,18 +203,23 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     }
     let mut msgs = Vec::new();
     let mut incomplete = false;
-    let cwd = input::getwd().map_err(|e| Fail::new(e.to_string()))?;
-    for mut e in errs {
-        // Each value's errors print sorted and deduplicated (Go's `errors.Print`).
-        e.sanitize(&cwd);
+    // Go's `printError` for each instance: its errors sorted and deduplicated.
+    let cwd = crate::input::getwd().ok();
+    let text = |mut e: cuecue::Error| {
+        if let Some(cwd) = &cwd {
+            e.sanitize(cwd);
+        }
+        e.to_string()
+    };
+    for e in errs {
         if concrete == Some(true) {
-            msgs.push(e.to_string());
+            msgs.push(text(e));
             continue;
         }
         let (inc, real): (Vec<_>, Vec<_>) = e.diagnostics.into_iter().partition(|d| d.incomplete);
         incomplete |= !inc.is_empty();
         if !real.is_empty() {
-            msgs.push(cuecue::Error { diagnostics: real }.to_string());
+            msgs.push(text(cuecue::Error { diagnostics: real }));
         }
     }
     if !msgs.is_empty() {
@@ -257,6 +262,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.definitions = !EvalArgs::on(a.concrete);
     popts.errors = ignore;
     popts.compact = sink.compact;
+    popts.simplify = EvalArgs::on(a.simplify);
     let env = Env::new()?;
     let mut l = input::load(&env, &a.args, &opts(a))?;
     let n = a.expression.len();
@@ -323,6 +329,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.indent = "\t".into();
     popts.inline_imports = EvalArgs::on(a.inline_imports);
     popts.compact = sink.compact;
+    popts.simplify = true;
     sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.
@@ -443,6 +450,7 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
         let mut popts = cuecue::PrintOptions::default();
         popts.definitions = false;
         popts.indent = "\t".into();
+        popts.simplify = true;
         return sink.write(&sink.cue(&[out.print(doc, &popts)]));
     }
     let exported = out.export(doc)?;

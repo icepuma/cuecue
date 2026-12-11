@@ -238,6 +238,24 @@ impl Runtime {
         self.eng.path_string(path)
     }
 
+    /// [`Runtime::compile_expr`] as `cue -e` evaluates it (Go's `BuildExpr` on a built
+    /// instance): the package `scope` belongs to is finalized first, so a value whose field
+    /// failed is that error when the expression reads it (`x.a` of `x: {a: 1, _b: 1 & 2}`),
+    /// while one read before it was finalized keeps what it read then.
+    pub fn resolve_expr(
+        &mut self,
+        scope: VertexId,
+        file: u32,
+        expr: &str,
+    ) -> (u32, Result<VertexId, Vec<CompileError>>) {
+        let mut root = scope;
+        while let Some(p) = self.eng.store.v(root).parent {
+            root = p;
+        }
+        self.eng.finalize(root);
+        self.compile_expr(scope, file, expr)
+    }
+
     /// Compiles expression `expr` in the scope of `scope` (a package value or a struct of it):
     /// its identifiers refer to `scope`'s fields, and names such as `strings` that nothing
     /// declares to standard library packages (Go's `cue.InferBuiltins`). Positions are in
@@ -642,6 +660,16 @@ impl Runtime {
     pub fn builtin_source(&self, file: u32) -> Option<(&str, &str)> {
         let idx = u32::MAX.checked_sub(file)?.checked_sub(1)?;
         self.eng.registry.package_source(idx as usize)
+    }
+
+    /// The name and text of a source a builtin decoded values from (see
+    /// [`Call::source_file`](crate::builtin::Call::source_file)), for positions in it.
+    pub fn decoded_source(&self, file: u32) -> Option<(&str, &str)> {
+        let i = file.checked_sub(crate::engine::DECODED_FILES)?;
+        self.eng
+            .decoded
+            .get(i as usize)
+            .map(|(n, s)| (n.as_str(), &**s))
     }
 
     /// The parent of field `v` (Go's `Vertex.Parent`).

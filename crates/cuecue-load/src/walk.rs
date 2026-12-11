@@ -14,8 +14,13 @@ pub(crate) trait Visitor {
     fn decl_attr(&mut self, _a: Attribute, _ctx: Ctx) {}
 }
 
-/// Visits `decls` (a file's or a struct's) and everything below them.
+/// Visits `decls` (a file's or a struct's) and everything below them. Nested structs recurse
+/// here, on a grown stack, as Go's goroutine stacks grow.
 pub(crate) fn decls(ast: &Ast, ds: &[Decl], ctx: Ctx, v: &mut dyn Visitor) {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || decls_inner(ast, ds, ctx, v));
+}
+
+fn decls_inner(ast: &Ast, ds: &[Decl], ctx: Ctx, v: &mut dyn Visitor) {
     for d in ds {
         match *d {
             Decl::Field(f) => {

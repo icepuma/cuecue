@@ -489,7 +489,7 @@ impl Context {
     }
 
     /// The error of decoding data file `path` (file `fi`).
-    fn decode_error(&self, path: &str, fi: usize, e: &cuecue_encoding::Error) -> Error {
+    pub(crate) fn decode_error(&self, path: &str, fi: usize, e: &cuecue_encoding::Error) -> Error {
         let name = match &self.os_root {
             Some(r) => format!("{r}/{}", path.trim_start_matches("./")),
             None => path.to_owned(),
@@ -609,13 +609,13 @@ impl Context {
                 ))
             }
         })?;
-        match self.export(v) {
+        match &self.export(v) {
             Ok(cuecue_eval::Exported::String(_)) if !self.is_label(v) => Err(Error::msg(format!(
                 "expression is not a valid label: {}",
                 l.trim()
             ))),
             Ok(cuecue_eval::Exported::String(s)) => Ok(vec![crate::data::Label {
-                name: s,
+                name: s.clone(),
                 ident: false,
             }]),
             Ok(x) => Err(fail(x.to_json())),
@@ -653,7 +653,7 @@ impl Context {
     }
 
     /// Registers a file the loader read from `path`; returns its index.
-    fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
+    pub(crate) fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         let fi = self.add_file(self.display(path), src, Vec::new());
         path.clone_into(&mut self.files[fi].key);
         self.files[fi].loaded = true;
@@ -853,7 +853,7 @@ impl Context {
                 ));
             }
         }
-        let (prefix, r) = self.rt.compile_expr(scope.0, file, expr);
+        let (prefix, r) = self.rt.resolve_expr(scope.0, file, expr);
         self.files[fi].remap = vec![(prefix, 0)];
         r.map(Value).map_err(|errs| self.compile_errors(&errs))
     }
@@ -997,6 +997,17 @@ impl Context {
         path: &mut Vec<usize>,
         out: &mut Vec<(Vec<usize>, String)>,
     ) -> Result<Option<String>, Error> {
+        // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
+        cuecue_eval::grow_stack(|| self.yaml_tags_at_inner(v, e, path, out))
+    }
+
+    fn yaml_tags_at_inner(
+        &mut self,
+        v: Value,
+        e: &Exported,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, String)>,
+    ) -> Result<Option<String>, Error> {
         let children: Vec<(&str, &Exported)> = match e {
             Exported::Struct(fs) => fs.iter().map(|(k, x)| (k.as_str(), x)).collect(),
             Exported::List(xs) => xs.iter().map(|x| ("", x)).collect(),
@@ -1126,17 +1137,25 @@ impl Context {
     /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
     /// name and offset.
     pub(crate) fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
-        let mut v: Vec<(String, u32, String)> = ps
+        // Go's token.Pos.Compare: absolute file names first (the configuration's files are
+        // keyed so), then by file name and offset.
+        let mut v: Vec<(bool, String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
                 let Some(f) = self.files.get(p.file as usize) else {
-                    // Go names the file of a builtin package by its import path.
-                    let (path, src) = self.rt.builtin_source(p.file)?;
+                    // Go names the file of a builtin package by its import path, and that of
+                    // data a builtin decoded as the builtin does ("json", or none).
+                    let (path, src) = self
+                        .rt
+                        .builtin_source(p.file)
+                        .or_else(|| self.rt.decoded_source(p.file))?;
                     let lc = SourceMap::new(src).line_col(p.offset);
+                    let sep = if path.is_empty() { "" } else { ":" };
                     return Some((
+                        true,
                         path.to_owned(),
                         p.offset,
-                        format!("{path}:{}:{}", lc.line, lc.col),
+                        format!("{path}{sep}{}:{}", lc.line, lc.col),
                     ));
                 };
                 let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
@@ -1152,8 +1171,8 @@ impl Context {
                 }
                 let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
-                // Go's token.Pos.Compare: by file name, then offset in the source.
                 Some((
+                    false,
                     if f.loaded {
                         abs_key(&f.key)
                     } else {
@@ -1167,7 +1186,7 @@ impl Context {
         let from = usize::from(primary && !v.is_empty());
         v[from..].sort();
         let mut out: Vec<String> = Vec::with_capacity(v.len());
-        for (_, _, s) in v {
+        for (_, _, _, s) in v {
             if !out.contains(&s) {
                 out.push(s);
             }
@@ -1549,6 +1568,18 @@ mod tests {
         // Go's crossProduct: the default of `(*1 | 2) & 1` does not carry into `| 3`.
         let e = export_err("g: (*1 | 2) & 1\nh: g | 3\n");
         assert!(e[0].0.starts_with("incomplete value 1 | 3"), "{e:?}");
+    }
+
+    #[test]
+    fn a_disjunct_fails_with_every_field_closedness_rejects() {
+        // Go's `checkTypos` joins all of a disjunct's disallowed fields into its error.
+        let e = export_err("#A: {x: *{a: 1} | {c: 1}}\n#B: {x: {b: 1}}\nc: #A & #B\n");
+        assert!(e[0].0.starts_with("3 errors in empty disjunction"), "{e:?}");
+        // A disallowed field's own fields are not allowed either, so it fails the disjunct
+        // and the fields after it go unchecked (`getReqSets`, `failsDisjunct`).
+        let e =
+            export_err("o: x: {y: {t: 1}}\nn: x: *{r: 1} | {y: q: 1}\n#O: o\n#N: n\n#B: #O & #N\n");
+        assert!(e[0].0.starts_with("3 errors in empty disjunction"), "{e:?}");
     }
 
     #[test]

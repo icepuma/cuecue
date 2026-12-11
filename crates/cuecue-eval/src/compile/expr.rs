@@ -12,7 +12,12 @@ use crate::num::{Num, parse_literal, scan_literal};
 use crate::value::Value;
 
 impl Compiler<'_> {
+    /// Nesting recurses here; it runs on a grown stack, as Go's goroutine stacks grow.
     pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
+        crate::engine::grow_stack(|| self.expr_inner(e))
+    }
+
+    fn expr_inner(&mut self, e: AstExpr) -> ExprId {
         let node = self.ast[e];
         let pos = self.pos(node.span);
         let ir = match node.kind {
@@ -132,11 +137,25 @@ impl Compiler<'_> {
                 lo: lo.map(|l| self.expr(l)),
                 hi: hi.map(|h| self.expr(h)),
             },
-            ExprKind::Call { func, args, .. } => {
+            ExprKind::Call {
+                func,
+                args,
+                partial,
+            } => {
                 let f = self.expr(func);
                 let ast = self.ast;
-                let args = ast[args].iter().map(|a| self.expr(a.value)).collect();
-                Ir::Call { func: f, args }
+                let args_ast = &ast[args];
+                let args = args_ast.iter().map(|a| self.expr(a.value)).collect();
+                let labels = match self.arg_labels(args_ast) {
+                    Ok(l) => l,
+                    Err(b) => return b,
+                };
+                Ir::Call {
+                    func: f,
+                    args,
+                    labels,
+                    partial,
+                }
             }
             ExprKind::Unary { op, x } => return self.unary(op, x, pos),
             ExprKind::Binary { op, x, y } => return self.binary(op, x, y, pos),
@@ -145,8 +164,11 @@ impl Compiler<'_> {
                 return self.err(pos, "optional expressions are not supported");
             }
             ExprKind::Alias { .. } => return self.err(pos, "alias not allowed here"),
-            ExprKind::Func(_) => {
-                return self.err(pos, "function syntax requires @experiment(functions)");
+            ExprKind::Func(f) => {
+                let id = self.func(f, pos);
+                let text = &self.src[node.span.start as usize..node.span.end as usize];
+                self.prog.func_srcs.insert(id, Arc::from(text));
+                return id;
             }
             _ => return self.err(pos, "unsupported expression"),
         };
@@ -297,6 +319,10 @@ impl Compiler<'_> {
 
     /// Collects the terms of a syntactically consecutive disjunction with their default marks.
     fn flatten_or(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
+        crate::engine::grow_stack(|| self.flatten_or_inner(e, out));
+    }
+
+    fn flatten_or_inner(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
         match self.ast[e].kind {
             ExprKind::Binary {
                 op: BinaryOp::Or,

@@ -100,7 +100,7 @@ impl Runtime {
             Ir::Call { .. } => SrcKind::Call,
             Ir::Unary { .. } | Ir::Bound { .. } => SrcKind::Unary,
             Ir::Binary { .. } | Ir::Unify(..) | Ir::Disjunction { .. } => SrcKind::Binary,
-            Ir::Bottom(_) | Ir::Open(_) => SrcKind::Other,
+            Ir::Bottom(_) | Ir::Open(_) | Ir::Func(_) => SrcKind::Other,
         }
     }
 
@@ -319,7 +319,7 @@ impl Runtime {
                 Ir::Unify(x, y) => kids.extend([x, y]),
                 Ir::Disjunction { elems, .. } => kids.extend(elems.iter().map(|(x, _)| *x)),
                 Ir::Interpolation { exprs, .. } => kids.extend(exprs),
-                Ir::Call { func, args } => {
+                Ir::Call { func, args, .. } => {
                     kids.push(func);
                     kids.extend(args);
                 }
