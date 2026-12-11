@@ -572,6 +572,17 @@ fn empty_comprehension_yields_leave_the_kind_open() {
     ok("a: {if false {1}}", r#"{"a":{}}"#);
 }
 
+/// A reference to an ancestor beside a conjunct with a value of its own is unified (Go's
+/// hasNonCycle), so it conflicts; alone, or beside cyclic conjuncts only, it is a structural
+/// cycle.
+#[test]
+fn ancestor_references_with_a_value_are_unified() {
+    let e = export("a: b: {v: a.b & 1}").unwrap_err();
+    assert!(e.starts_with("a.b.v: conflicting values 1 and {v:"), "{e}");
+    fails("a: b: {v: a.b}", "a.b.v: structural cycle");
+    fails("a: b: {v: a.b & {}}", "a.b.v.v: structural cycle");
+}
+
 #[test]
 fn repeat_counts_are_bounded_like_go() {
     fails(

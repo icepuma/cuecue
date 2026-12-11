@@ -68,6 +68,27 @@ pub(crate) struct NodeCtx {
     pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
     /// A `_` (or a validator of any kind) was unified in (Go's `nodeContext.hasTop`).
     has_top: bool,
+    /// A reference to an ancestor was met (Go's `hasAncestorCycle`).
+    ancestor_cycle: bool,
+    /// A conjunct not reached through a cycle gave the vertex a value of its own (Go's
+    /// `hasNonCycle`): references to ancestors are then unified rather than a structural
+    /// cycle (`a: b: {v: a.b & 1}` is a conflict).
+    has_non_cycle: bool,
+    /// References to ancestors parked until such a conjunct shows up (Go's
+    /// `cyclicConjuncts`).
+    cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
+}
+
+impl NodeCtx {
+    /// Go's `updateCyclicStatus` / `overrideCyclicConjuncts`: a conjunct not reached through
+    /// a cycle that gives the vertex a value lets the parked references to ancestors in: they
+    /// are scheduled, so [`Engine::settle`] adds them.
+    fn update_cyclic_status(&mut self, close: CloseCtx) {
+        if close.cyclic || self.has_non_cycle {
+            return;
+        }
+        self.has_non_cycle = true;
+    }
 }
 
 impl Engine {
@@ -121,6 +142,9 @@ impl Engine {
             noncyclic: false,
             embeds: Vec::new(),
             has_top: false,
+            ancestor_cycle: false,
+            has_non_cycle: false,
+            cyclic_conjuncts: Vec::new(),
         };
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
@@ -129,7 +153,9 @@ impl Engine {
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         self.mark_embedding_struct(&ctx);
-        if ctx.cyclic && !ctx.noncyclic {
+        // Go's `assertStructuralCycle` / `hasOnlyCyclicConjuncts`.
+        ctx.cyclic_conjuncts.clear();
+        if (ctx.ancestor_cycle && !ctx.has_non_cycle) || (ctx.cyclic && !ctx.noncyclic) {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
@@ -184,13 +210,19 @@ impl Engine {
         // A fixpoint: each round either makes progress or ends the loop.
         loop {
             let before = ctx.progress;
+            if ctx.has_non_cycle {
+                for (w, close, pos) in std::mem::take(&mut ctx.cyclic_conjuncts) {
+                    self.add_vertex(ctx, w, close, pos);
+                }
+            }
             let pending = std::mem::take(&mut ctx.pending);
             for (p, _) in pending {
                 self.run_pending(ctx, p);
             }
             let comps = std::mem::take(&mut ctx.comps);
             self.run_comps(ctx, comps);
-            if ctx.pending.is_empty() && ctx.comps.is_empty() {
+            let parked = ctx.has_non_cycle && !ctx.cyclic_conjuncts.is_empty();
+            if ctx.pending.is_empty() && ctx.comps.is_empty() && !parked {
                 return;
             }
             if ctx.progress == before {
@@ -277,12 +309,17 @@ impl Engine {
             Ir::Top => {
                 ctx.progress += 1;
                 ctx.has_top = true;
+                ctx.update_cyclic_status(close);
             }
             Ir::Struct(sid) => {
                 let sid = *sid;
+                ctx.update_cyclic_status(close);
                 self.add_struct(ctx, sid, e, env, close, pos);
             }
-            Ir::List { .. } => self.add_list(ctx, e, env, close),
+            Ir::List { .. } => {
+                ctx.update_cyclic_status(close);
+                self.add_list(ctx, e, env, close);
+            }
             Ir::Unify(x, y) => {
                 let (x, y) = (*x, *y);
                 self.add_expr(ctx, x, env, close);
@@ -537,10 +574,17 @@ impl Engine {
             }
             return;
         }
+        // Go's `markCyclic`: a reference to an ancestor waits for a conjunct with a value of
+        // its own; without one the vertex is a structural cycle.
+        let mut close = close;
         if self.is_ancestor(w, ctx.v) && !self.inline_between(w, ctx.v) {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
-            self.add_err(ctx.v, b.arc());
-            return;
+            ctx.ancestor_cycle = true;
+            if !ctx.has_non_cycle {
+                ctx.progress += 1;
+                ctx.cyclic_conjuncts.push((w, close, pos));
+                return;
+            }
+            close.cyclic = true;
         }
         ctx.seen.push((w, close));
         ctx.progress += 1;
@@ -615,7 +659,10 @@ impl Engine {
         ctx.progress += 1;
         let origin = ctx.origin.take();
         match val {
-            Value::Top => ctx.has_top = true,
+            Value::Top => {
+                ctx.has_top = true;
+                ctx.update_cyclic_status(close);
+            }
             Value::Vertex(w) => {
                 if !self.store.v(w).conjuncts.is_empty() && self.store.v(w).forward.is_none() {
                     // A value with conjuncts (temporary or field): unify its conjuncts.
@@ -625,6 +672,7 @@ impl Engine {
                 self.expand(w);
                 let w = self.store.deref(w);
                 if self.store.v(w).is_disjunction {
+                    ctx.update_cyclic_status(close);
                     let terms: Vec<(Conjunct, bool)> = self
                         .store
                         .v(w)
@@ -660,12 +708,16 @@ impl Engine {
                     return;
                 }
                 if self.store.v(w).conjuncts.is_empty() {
+                    ctx.update_cyclic_status(close);
                     self.add_computed(ctx, w, close);
                 } else {
                     self.add_vertex(ctx, w, close, pos);
                 }
             }
             other => {
+                if !matches!(other, Value::Bottom(_)) {
+                    ctx.update_cyclic_status(close);
+                }
                 // Go's `insertValueConjunct`: `!=null` and validators of any kind are
                 // top-like, so an enclosing literal with embeddings is not made a struct.
                 if match &other {
