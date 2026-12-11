@@ -71,6 +71,7 @@ def_package
 def_proto
 def_spread_roundtrip
 dotfile
+embed
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
 embed_err
@@ -195,6 +196,7 @@ import_proto
 import_proto2
 import_quoting
 import_yaml_numbers
+inject
 injecterr
 inside_cuemod
 invalid_tag_pos
@@ -405,6 +407,7 @@ registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
 stdin_read_once
+symlink
 test_files
 toolonly
 trim_force

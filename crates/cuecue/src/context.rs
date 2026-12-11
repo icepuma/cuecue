@@ -443,7 +443,7 @@ impl Context {
         if kind == cuecue_load::FileKind::Text {
             let mut t = crate::data::Text::default();
             t.map.push((0, 0));
-            crate::data::quote(&mut t.text, src, '"');
+            crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
         }
         if kind != cuecue_load::FileKind::Textproto {
@@ -1314,8 +1314,9 @@ impl Context {
         use cuecue_load::{Content, FileKind, Injected};
         let (labels, file) = match &inj.value {
             Injected::Data { labels, file } => (labels, file),
+            // A `-t` value: Go's injected literals have no position.
             Injected::Cue(s) => {
-                let fi = self.add_loaded_file(&f.path, s);
+                let fi = self.add_file(self.display(&f.path), s, vec![(0, crate::data::NOPOS)]);
                 return Ok((fi, s.clone()));
             }
             _ => return Err(Error::msg("unsupported injected value")),
@@ -1349,12 +1350,17 @@ impl Context {
                 }
                 t.text.push('\'');
             }
-            // CUE source from the host's embed decoder.
-            (_, FileKind::Cue) => t.text.push_str(src),
+            // CUE source from the host's embed decoder: a file, built as a struct of its
+            // declarations (Go's `BuildFile`, `internal.ToExpr`).
+            (_, FileKind::Cue) => {
+                t.text.push('{');
+                t.text.push_str(src);
+                t.text.push_str("\n}");
+            }
             (_, FileKind::Text) => {
                 t.map
                     .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
-                crate::data::quote(&mut t.text, src, '"');
+                crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             }
             _ => {
                 let data = file
