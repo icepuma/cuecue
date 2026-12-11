@@ -14,6 +14,7 @@ mod inspect;
 mod interpret;
 mod jsonpb;
 mod print;
+mod textproto;
 
 pub use args::{ArgOptions, Built, Selected};
 pub use context::{Context, DataOptions, Value};

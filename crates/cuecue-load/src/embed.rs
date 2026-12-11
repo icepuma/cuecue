@@ -320,9 +320,10 @@ fn read_known(
                 "encoding \"jsonl\" not (yet) supported: requires support for streaming".into(),
             );
         }
-        FileKind::Unsupported(e @ ("proto" | "textproto")) => {
+        FileKind::Unsupported("proto") | FileKind::Textproto => {
             return Err(format!(
-                "encoding {e:?} not (yet) supported: requires support for schema-guided decoding"
+                "encoding {:?} not (yet) supported: requires support for schema-guided decoding",
+                kind.encoding()
             ));
         }
         FileKind::Unsupported("xml") => {
