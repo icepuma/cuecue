@@ -69,13 +69,24 @@ impl Context {
         self.build_instances(insts, opts)
     }
 
-    /// Builds loaded instances as `opts` says. Data files named next to packages join every
-    /// package (Go's orphaned files).
+    /// Builds loaded instances as `opts` says. Data files named next to a package join it
+    /// (Go's orphaned files).
     pub fn build_instances(
         &mut self,
         mut insts: Vec<Instance>,
         opts: &ArgOptions,
     ) -> Result<Built, Error> {
+        // Files named on the command line go with at most one package: any of them for Go's
+        // `buildInstances`, data files for `cue cmd`'s `mergeToolData`.
+        if let Some(user) = insts.iter().find(|i| i.import_path.is_empty())
+            && insts.len() > 2
+            && (!opts.data.after_files || !user.data.is_empty())
+        {
+            return Err(Error::msg(format!(
+                "too many packages defined ({}) in combination with files",
+                insts.len() - 1
+            )));
+        }
         if insts.len() > 1
             && let Some(i) = insts
                 .iter()

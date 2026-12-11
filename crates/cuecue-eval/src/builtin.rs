@@ -325,7 +325,7 @@ impl Registry {
                 Member::Func(f) => {
                     let id = FuncId(u32::try_from(self.funcs.len()).unwrap_or(u32::MAX));
                     self.funcs.push(f);
-                    Value::Func(id)
+                    Value::Func(id, None)
                 }
                 Member::Const(c) => const_value(&c),
             };
@@ -344,7 +344,7 @@ impl Registry {
     pub fn lookup(&self, path: &str, name: &str) -> Option<FuncId> {
         let (_, members, ..) = self.packages.iter().find(|(p, ..)| p == path)?;
         members.iter().find_map(|(n, v)| match v {
-            Value::Func(id) if n == name => Some(*id),
+            Value::Func(id, _) if n == name => Some(*id),
             _ => None,
         })
     }

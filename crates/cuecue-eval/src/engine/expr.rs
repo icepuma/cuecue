@@ -48,7 +48,7 @@ impl Engine {
             Ir::Str(s) => Value::Str(s.clone()),
             Ir::Bytes(b) => Value::Bytes(b.clone()),
             Ir::Basic(k) => Value::Basic(*k),
-            Ir::Builtin(f) => Value::Func(*f),
+            Ir::Builtin(f) => Value::Func(*f, None),
             Ir::Outer { up, x } => {
                 let (up, x) = (*up, *x);
                 let env = self.env_up(env, up);
@@ -154,10 +154,9 @@ impl Engine {
             cur = next;
         }
         let t = self.temp_vertex(ConjExpr::Expr(e), env);
-        let tx = self.store.vm(t);
-        tx.parent = Some(parent);
-        tx.is_disjunct = true; // not part of paths
-        tx.extra().temp_of = Some(e);
+        self.store.set_parent(t, Some(parent));
+        self.store.vm(t).is_disjunct = true; // not part of paths
+        self.store.mark_temp(t, e);
         self.value_of(t)
     }
 

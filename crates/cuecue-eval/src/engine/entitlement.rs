@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::engine::Engine;
 use crate::engine::funcsig::{fail, func_param_name};
 use crate::error::Bottom;
-use crate::ir::{Decl, ExprId, Ir, ListElem};
+use crate::ir::{Decl, ExprId, FuncLit, Ir, ListElem};
 use crate::store::EnvId;
 use crate::value::{FuncType, FuncValue, Value};
 
@@ -61,36 +61,52 @@ impl Engine {
     }
 
     /// Go's `checkSuppliedEntitlement`.
-    fn check_supplied_entitlement(
+    pub(crate) fn check_supplied_entitlement(
         &mut self,
         sigs: &[FuncType],
         v: Option<Value>,
         name: &str,
     ) -> Result<(), Arc<Bottom>> {
-        let Some(Value::Fn(v)) = v else {
-            // ponytail: a builtin's clauses are its attached signatures, which builtins do
-            // not carry yet (see `Value::Func`).
-            return Ok(());
+        // The value's clauses, the types its parameters are labeled by, and its parameter
+        // count if it is a builtin (whose parameters are matched by `matchBuiltinParamsWith`).
+        let (clauses, types, vl, builtin) = match v {
+            Some(Value::Fn(v)) => {
+                let vl = self.func_lit(v.head);
+                if v.is_partial() {
+                    return Ok(());
+                }
+                let mut clauses = v.types.clone();
+                if vl.body.is_none() {
+                    clauses.insert(0, v.head);
+                }
+                let mut types = v.types.clone();
+                types.extend_from_slice(sigs);
+                (clauses, types, Some(vl), None)
+            }
+            Some(Value::Func(f, ts)) => {
+                let Some(n) = self.registry.func(f).map(|f| f.params.len()) else {
+                    return Ok(());
+                };
+                let clauses = ts.as_deref().cloned().unwrap_or_default();
+                let mut types = clauses.clone();
+                types.extend_from_slice(sigs);
+                (clauses, types, None, Some(n))
+            }
+            _ => return Ok(()),
         };
-        let vl = self.func_lit(v.head);
-        if v.is_partial() {
-            return Ok(());
-        }
-        let mut clauses = v.types.clone();
-        if vl.body.is_none() {
-            clauses.insert(0, v.head);
-        }
-        let mut types = v.types.clone();
-        types.extend_from_slice(sigs);
+        let matches = |eng: &mut Engine, x: &FuncLit| match (&vl, builtin) {
+            (Some(vl), _) => eng.match_params_to_value(x, vl, &types),
+            (None, n) => eng.match_builtin_params(x, n.unwrap_or(0), &types),
+        };
         for &s in sigs {
             let sl = self.func_lit(s);
-            let ms = self.match_params_to_value(&sl, &vl, &types);
+            let ms = matches(self, &sl);
             for &t in &clauses {
                 let tl = self.func_lit(t);
                 if tl.body.is_some() {
                     continue;
                 }
-                let mt = self.match_params_to_value(&tl, &vl, &types);
+                let mt = matches(self, &tl);
                 for (k, j) in ms.iter().enumerate() {
                     let Some(j) = j else { continue };
                     for (m, jt) in mt.iter().enumerate() {
@@ -138,7 +154,7 @@ impl Engine {
     }
 
     /// Go's `funcTypeConstraints`.
-    fn func_type_constraints(&mut self, env: EnvId, x: Option<ExprId>) -> Vec<FuncType> {
+    pub(crate) fn func_type_constraints(&mut self, env: EnvId, x: Option<ExprId>) -> Vec<FuncType> {
         let Some(x) = x else { return Vec::new() };
         match self.prog.ir(x).clone() {
             Ir::Func(f) if f.body.is_none() => vec![FuncType { lit: x, env }],
@@ -263,6 +279,6 @@ impl Engine {
     fn resolved_func(&mut self, env: EnvId, x: ExprId) -> Option<Value> {
         let w = self.resolve(x, env).ok()??;
         let v = self.value_of(w);
-        matches!(v, Value::Fn(_) | Value::Func(_)).then_some(v)
+        matches!(v, Value::Fn(_) | Value::Func(..)).then_some(v)
     }
 }

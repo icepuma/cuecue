@@ -146,8 +146,8 @@ impl Runtime {
         for &x in &xs {
             let y = self.eng.store.v(x);
             if x.0 as usize >= start && y.parent.is_none() && y.label == Label::index(0) {
-                let t = self.eng.store.vm(x);
-                (t.label, t.parent) = (label, parent);
+                self.eng.store.vm(x).label = label;
+                self.eng.store.set_parent(x, parent);
             }
         }
         (op, xs)
@@ -226,7 +226,7 @@ impl Runtime {
             // Go: a lone validator is its call.
             [Value::Validator(vd)] => {
                 let vd = vd.clone();
-                let mut xs = vec![self.eng.value_vertex(Value::Func(vd.func))];
+                let mut xs = vec![self.eng.value_vertex(Value::Func(vd.func, None))];
                 xs.extend(vd.args.iter().map(|x| self.eng.value_vertex(x.clone())));
                 (Op::Call, xs)
             }
@@ -272,7 +272,7 @@ impl Runtime {
             }
             ConjExpr::Value(Value::Validator(vd)) => {
                 let vd = vd.clone();
-                let mut a = vec![self.remake_value(Value::Func(vd.func))];
+                let mut a = vec![self.remake_value(Value::Func(vd.func, None))];
                 for x in &vd.args {
                     a.push(self.remake_value(x.clone()));
                 }
@@ -456,7 +456,7 @@ impl Runtime {
     pub fn func_name(&mut self, v: VertexId) -> Option<String> {
         let w = self.resolved(v);
         match self.eng.value_of(w) {
-            Value::Func(f) => self.eng.registry.func(f).map(|f| f.name.clone()),
+            Value::Func(f, _) => self.eng.registry.func(f).map(|f| f.name.clone()),
             _ => None,
         }
     }

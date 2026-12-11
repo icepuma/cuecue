@@ -936,6 +936,7 @@ cue/cycle/issue242 yaml
 cue/cycle/issue2526
 cue/cycle/issue2627
 cue/cycle/issue2766
+cue/cycle/issue2766 msg
 cue/cycle/issue306
 cue/cycle/issue306 msg
 cue/cycle/issue3118
@@ -1157,6 +1158,7 @@ cue/eval/closedness_old
 cue/eval/comprehensions
 cue/eval/comprehensions msg
 cue/eval/conflicts
+cue/eval/conflicts msg
 cue/eval/conjuncts
 cue/eval/conjuncts msg
 cue/eval/counters
@@ -1436,7 +1438,9 @@ cue/fulleval/054_issue312 yaml
 cue/fulleval/055_issue318
 cue/fulleval/055_issue318 msg
 cue/functions/builtin_kind_only_stats
+cue/functions/builtin_kind_only_stats msg
 cue/functions/builtins
+cue/functions/builtins msg
 cue/functions/disabled
 cue/functions/disabled msg
 cue/functions/errors
@@ -1627,6 +1631,7 @@ pkg/encoding/hex/gen
 pkg/encoding/hex/gen msg
 pkg/encoding/json/gen
 pkg/encoding/json/issue2782
+pkg/encoding/json/issue2782 msg
 pkg/encoding/json/marshalerror
 pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen

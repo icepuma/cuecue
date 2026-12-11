@@ -19,29 +19,6 @@ const T: Kind = Kind::TOP;
 /// `adt.MaxRepeatCount`.
 const MAX_REPEAT_COUNT: i64 = 1_000_000;
 
-const SORT_CUE: &str = "
-Comparer: {
-	T:    _
-	x:    T
-	y:    T
-	less: bool
-}
-Ascending: {
-	Comparer
-	T:    number | string
-	x:    T
-	y:    T
-	less: x < y
-}
-Descending: {
-	Comparer
-	T:    number | string
-	x:    T
-	y:    T
-	less: x > y
-}
-";
-
 pub fn package() -> Package {
     Package::new("list")
         .func("Drop", &[L, I], L, drop)
@@ -82,7 +59,6 @@ pub fn package() -> Package {
             let l = string_args(c, 0)?;
             Ok(Val::bool(l.is_sorted()))
         })
-        .cue(SORT_CUE)
 }
 
 fn index(n: i64, len: usize) -> Result<usize, CallError> {

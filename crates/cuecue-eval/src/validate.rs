@@ -41,6 +41,9 @@ struct Validator<'a> {
     shared: Vec<Pos>,
     /// How each structure-shared vertex was validated (Go's `visited`).
     visited: FxMap<VertexId, u8>,
+    /// The path of the vertex being validated: one stack, pushed and popped per level, so a
+    /// deep value does not copy its path at every level.
+    path: Vec<Label>,
 }
 
 impl Engine {
@@ -57,8 +60,9 @@ impl Engine {
             seen: Vec::new(),
             shared: Vec::new(),
             visited: FxMap::default(),
+            path,
         };
-        x.validate(v, &path);
+        x.validate(v);
         x.errs
     }
 }
@@ -72,18 +76,19 @@ impl Validator<'_> {
         (self.cfg.concrete || self.cfg.final_) && self.in_definition == 0
     }
 
-    fn add(&mut self, path: &[Label], b: Arc<Bottom>) {
+    /// Records `b` at the current path.
+    fn add(&mut self, b: Arc<Bottom>) {
         if self.seen.iter().any(|s| Arc::ptr_eq(s, &b)) {
             return;
         }
         self.seen.push(b.clone());
         self.errs.push(ExportError {
-            path: path.to_vec(),
+            path: self.path.clone(),
             err: b,
         });
     }
 
-    fn validate(&mut self, v: VertexId, path: &[Label]) {
+    fn validate(&mut self, v: VertexId) {
         // A shared vertex has a single conjunct: the reference it shares.
         let n = self.shared.len();
         if self.eng.store.v(v).shared
@@ -91,11 +96,11 @@ impl Validator<'_> {
         {
             self.shared.push(*p);
         }
-        crate::engine::grow_stack(|| self.validate_inner(v, path));
+        crate::engine::grow_stack(|| self.validate_inner(v));
         self.shared.truncate(n);
     }
 
-    fn validate_inner(&mut self, v: VertexId, path: &[Label]) {
+    fn validate_inner(&mut self, v: VertexId) {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
         if w != v {
@@ -116,15 +121,15 @@ impl Validator<'_> {
             match b.code {
                 ErrCode::Cycle => {
                     if self.check_final() || self.cfg.disallow_cycles {
-                        self.add(path, b);
+                        self.add(b);
                     }
                 }
                 ErrCode::Incomplete => {
                     if self.cfg.report_incomplete || self.check_concrete() {
-                        self.add(path, b);
+                        self.add(b);
                     }
                 }
-                _ => self.add(path, b),
+                _ => self.add(b),
             }
             return;
         } else if self.check_concrete() {
@@ -132,7 +137,7 @@ impl Validator<'_> {
                 Ok(Some(d)) => x = d,
                 Ok(None) => return,
                 Err(b) => {
-                    self.add(path, b.arc());
+                    self.add(b.arc());
                     return;
                 }
             }
@@ -140,24 +145,18 @@ impl Validator<'_> {
         for a in self.eng.store.v(x).arcs.clone() {
             let ax = self.eng.store.v(a);
             let (label, arc_type) = (ax.label, ax.arc_type);
-            let mut p = path.to_vec();
-            p.push(label);
+            self.path.push(label);
             if arc_type == ArcType::Required && self.cfg.final_ && self.in_definition == 0 {
                 let b = self.eng.required_not_present(a).at_all(&self.shared);
-                self.add(&p, b.arc());
-                continue;
+                self.add(b.arc());
+            } else if arc_type == ArcType::Member {
+                // Go's `IsRegular`: regular fields and list elements.
+                let def = u32::from(!label.is_data());
+                self.in_definition += def;
+                self.validate(a);
+                self.in_definition -= def;
             }
-            if arc_type != ArcType::Member {
-                continue;
-            }
-            // Go's `IsRegular`: regular fields and list elements.
-            if label.is_data() {
-                self.validate(a, &p);
-            } else {
-                self.in_definition += 1;
-                self.validate(a, &p);
-                self.in_definition -= 1;
-            }
+            self.path.pop();
         }
     }
 

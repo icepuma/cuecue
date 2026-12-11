@@ -133,5 +133,4 @@ pub fn package() -> Package {
         })
         .defaults(&[Const::Str("windows")])
         .choices(WINDOWS_FIRST)
-        .cue("Unix: \"unix\"\nWindows: \"windows\"\nPlan9: \"plan9\"\n")
 }
