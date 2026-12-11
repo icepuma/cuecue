@@ -116,6 +116,7 @@ eval_incomplete
 eval_issue1745
 eval_issue3376
 eval_issue4176
+eval_issue4449
 eval_loaderr
 eval_mixedfiletypes
 eval_newline

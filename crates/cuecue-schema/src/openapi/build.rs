@@ -84,7 +84,7 @@ fn lit(l: &Literal) -> J {
 /// Generates the `OpenAPI` document for the definitions of `root` as JSON indented like Go's
 /// test (`json.Encoder` with a three-space indent).
 pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, String> {
-    let top = document(root, cfg)?;
+    let top = document(root, cfg).map_err(|e| e.to_string())?;
     let mut out = String::new();
     write_json(&mut out, &top, 0);
     out.push('\n');
@@ -97,14 +97,37 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
 /// # Errors
 ///
 /// As [`generate`].
-pub fn generate_compact<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, String> {
+pub fn generate_compact<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, GenError<V>> {
     let top = document(root, cfg)?;
     let mut out = String::new();
     write_compact(&mut out, &top);
     Ok(out)
 }
 
-fn document<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<J, String> {
+/// Why generation failed (Go's `openapiError`): a message and, for one about a value (Go's
+/// `builder.failf`), the value, whose error and positions complete it.
+#[derive(Debug)]
+pub struct GenError<V> {
+    pub msg: String,
+    pub at: Option<V>,
+}
+
+impl<V: SchemaValue> std::fmt::Display for GenError<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.at {
+            Some(v) => write!(f, "{}: {}", self.msg, v.path()),
+            None => f.write_str(&self.msg),
+        }
+    }
+}
+
+impl<V> From<String> for GenError<V> {
+    fn from(msg: String) -> Self {
+        GenError { msg, at: None }
+    }
+}
+
+fn document<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<J, GenError<V>> {
     let version = if cfg.version.is_empty() {
         "3.0.0"
     } else {
@@ -113,7 +136,7 @@ fn document<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<J, String> {
     let exclusive_bool = match version {
         "3.0.0" => true,
         "3.1.0" => false,
-        v => return Err(format!("unsupported version {v}")),
+        v => return Err(format!("unsupported version {v}").into()),
     };
     let filter = if cfg.field_filter.is_empty() {
         None
@@ -131,7 +154,7 @@ fn document<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<J, String> {
             "type",
         ] {
             if re.is_match(f) {
-                return Err(format!("field filter may not exclude {f:?}"));
+                return Err(format!("field filter may not exclude {f:?}").into());
             }
         }
         Some(re)
@@ -180,8 +203,8 @@ fn document<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<J, String> {
         }
     }
     c.schemas.sort_by(|a, b| a.0.cmp(&b.0));
-    if let Some(e) = c.errs.first() {
-        return Err(e.clone());
+    if !c.errs.is_empty() {
+        return Err(c.errs.swap_remove(0));
     }
     let schemas = std::mem::take(&mut c.schemas);
     Ok(J::Obj(compose(root, version, cfg.info.as_ref(), schemas)?))
@@ -286,7 +309,7 @@ struct Ctx<'c, V> {
     filter: Option<Regex>,
     schemas: Obj,
     path: Vec<Selector>,
-    errs: Vec<String>,
+    errs: Vec<GenError<V>>,
     /// The values being built, innermost last (Go's `cycleNodes`).
     cycle_nodes: Vec<V>,
 }
@@ -606,6 +629,24 @@ impl<V: SchemaValue> Ctx<'_, V> {
             .is_some_and(|re| re.is_match(&format!("Schema/{key}")))
     }
 
+    /// Go's `builder.int`: the integer argument of a call (its default), or a failure.
+    fn int(&mut self, a: &[V]) -> J {
+        let Some(v) = a.get(1) else {
+            return J::Null;
+        };
+        let v = v.default().unwrap_or_else(|| v.clone());
+        match v.literal() {
+            Some(l @ Literal::Int(_)) => lit(&l),
+            _ => {
+                self.errs.push(GenError {
+                    msg: "could not retrieve int".to_owned(),
+                    at: Some(v),
+                });
+                J::Null
+            }
+        }
+    }
+
     fn set_filter(&self, b: &mut B<V>, key: &str, v: J) {
         if !self.filtered(key) {
             b.set(key, v);
@@ -628,10 +669,10 @@ impl<V: SchemaValue> Ctx<'_, V> {
         }
         for d in v.dependencies() {
             if self.cycle_nodes.iter().any(|n| n.same(&d)) {
-                self.errs.push(format!(
+                self.errs.push(GenError::from(format!(
                     "cycle in reference at {}: cyclic structures not allowed when reference expansion is requested",
                     v.path()
-                ));
+                )));
                 return false;
             }
         }
@@ -833,8 +874,14 @@ impl<V: SchemaValue> Ctx<'_, V> {
                 .and_then(SchemaValue::func_name)
                 .unwrap_or_default();
             match n.as_str() {
-                "struct.MinFields" => self.set_filter(b, "minProperties", int_arg(&a)),
-                "struct.MaxFields" => self.set_filter(b, "maxProperties", int_arg(&a)),
+                "struct.MinFields" => {
+                    let n = self.int(&a);
+                    self.set_filter(b, "minProperties", n);
+                }
+                "struct.MaxFields" => {
+                    let n = self.int(&a);
+                    self.set_filter(b, "maxProperties", n);
+                }
                 _ => {}
             }
             return;
@@ -909,8 +956,14 @@ impl<V: SchemaValue> Ctx<'_, V> {
                 "list.UniqueItems" | "list.UniqueItems()" => {
                     self.set_filter(b, "uniqueItems", J::Bool(true));
                 }
-                "list.MinItems" => self.set_filter(b, "minItems", int_arg(&a)),
-                "list.MaxItems" => self.set_filter(b, "maxItems", int_arg(&a)),
+                "list.MinItems" => {
+                    let n = self.int(&a);
+                    self.set_filter(b, "minItems", n);
+                }
+                "list.MaxItems" => {
+                    let n = self.int(&a);
+                    self.set_filter(b, "maxItems", n);
+                }
                 _ => {}
             }
             return;
@@ -979,7 +1032,10 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     .and_then(SchemaValue::func_name)
                     .unwrap_or_default();
                 if n == "math.MultipleOf" {
-                    self.set_filter(b, "multipleOf", int_arg(&a));
+                    {
+                        let n = self.int(&a);
+                        self.set_filter(b, "multipleOf", n);
+                    }
                 }
             }
             _ => {}
@@ -990,7 +1046,8 @@ impl<V: SchemaValue> Ctx<'_, V> {
         match op {
             Op::RegexMatch | Op::NotRegexMatch => {
                 let Some(Literal::String(s)) = a.first().and_then(SchemaValue::literal) else {
-                    self.errs.push("regexp value must be a string".into());
+                    self.errs
+                        .push("regexp value must be a string".to_owned().into());
                     return;
                 };
                 if op == Op::RegexMatch {
@@ -1005,20 +1062,19 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     .and_then(SchemaValue::func_name)
                     .unwrap_or_default();
                 match n.as_str() {
-                    "strings.MinRunes" => self.set_filter(b, "minLength", int_arg(&a)),
-                    "strings.MaxRunes" => self.set_filter(b, "maxLength", int_arg(&a)),
+                    "strings.MinRunes" => {
+                        let n = self.int(&a);
+                        self.set_filter(b, "minLength", n);
+                    }
+                    "strings.MaxRunes" => {
+                        let n = self.int(&a);
+                        self.set_filter(b, "maxLength", n);
+                    }
                     _ => {}
                 }
             }
             _ => {}
         }
-    }
-}
-
-fn int_arg<V: SchemaValue>(a: &[V]) -> J {
-    match a.get(1).and_then(SchemaValue::literal) {
-        Some(l) => lit(&l),
-        None => J::Null,
     }
 }
 

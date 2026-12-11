@@ -10,7 +10,7 @@ pub(crate) mod trim;
 
 pub use dep::{Dependency, DependencyVisitor};
 pub use expr::Op;
-pub use syntax::{Clause, Decl, Elem, Expr, Hoisted, LinkTarget};
+pub use syntax::{Clause, Decl, Elem, Expr, Hoisted, LinkTarget, PivotSession};
 
 use crate::export::ExportError;
 use crate::ir::{ArcType, Ir};

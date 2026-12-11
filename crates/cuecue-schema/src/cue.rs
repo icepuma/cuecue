@@ -90,7 +90,7 @@ impl<'c> CueValue<'c> {
         c
     }
 
-    fn value(&self) -> Option<Value> {
+    pub(crate) fn value(&self) -> Option<Value> {
         match self.node {
             N::Value(v) => Some(v),
             _ => None,

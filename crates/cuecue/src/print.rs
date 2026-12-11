@@ -76,6 +76,9 @@ impl Default for PrintOptions {
 struct Printer<'a> {
     ctx: &'a mut Context,
     opts: &'a PrintOptions,
+    /// In `cue eval` of a value that is not a package root, the pivot its incomplete values
+    /// are exported under (Go's `initPivot` in `Profile.Vertex`).
+    pivot: Option<cuecue_eval::PivotSession>,
     t: Tree<'static>,
     /// Import specs in order of first use: the import path and the name written in the spec.
     imports: Vec<(String, Option<String>)>,
@@ -166,6 +169,7 @@ impl Context {
         let mut p = Printer {
             ctx: self,
             opts,
+            pivot: None,
             t: Tree::new(""),
             imports: Vec::new(),
             links: Vec::new(),
@@ -182,18 +186,31 @@ impl Context {
                 vec![p.embed(b)]
             } else if p.ctx.is_incomplete(v) {
                 p.file(v)
-            } else if p.is_struct(v) {
-                let fs = p.shown(v);
-                p.field_list(&fs, 0)
             } else if p.ctx.list_info(v).is_none()
                 && p.ctx.literal(v).is_none()
+                && !p.is_struct(v)
                 && matches!(p.ctx.incomplete_kind(v), Kind::BOTTOM | Kind::TOP)
             {
                 // An incomplete value prints as written, like Go's fallback to expressions.
                 p.file(v)
             } else {
-                let x = p.value(v, 0);
-                vec![p.embed(x)]
+                let postfix = p.postfix_aliases();
+                p.pivot = p.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
+                if p.pivot.is_some() {
+                    // The first pass counts the references leaving `v`.
+                    p.data(v);
+                    p.t = Tree::new("");
+                    p.imports.clear();
+                    if let Some(s) = &mut p.pivot {
+                        p.ctx.rt.pivot_counted(s);
+                    }
+                }
+                let mut decls = p.data(v);
+                if let Some(mut s) = p.pivot.take() {
+                    let lets = p.ctx.rt.pivot_lets(&mut s);
+                    p.lets(lets, &mut decls);
+                }
+                decls
             }
         };
         if !p.imports.is_empty() {
@@ -424,9 +441,13 @@ impl Printer<'_> {
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
     fn file(&mut self, v: Value) -> Vec<NodeId> {
         let postfix = self.postfix_aliases();
-        let (ds, lets, links) = self
-            .ctx
-            .def_file_links(v, self.opts.inline_imports, postfix);
+        let (ds, lets, links) = if self.opts.schema {
+            self.ctx
+                .def_file_links(v, self.opts.inline_imports, postfix)
+        } else {
+            self.ctx
+                .eval_file_links(v, self.opts.inline_imports, postfix)
+        };
         self.links = links;
         self.linking = self.opts.schema;
         let mut decls = match ds.as_slice() {
@@ -444,8 +465,26 @@ impl Printer<'_> {
             }
             _ => self.decls(&ds, 0),
         };
-        // Go's `addExpr` of a hoisted value: a `let` after a section break, documented with
-        // the path of what it holds.
+        self.lets(lets, &mut decls);
+        self.linking = false;
+        decls
+    }
+
+    /// In `cue eval`, a value that is not written as an expression.
+    fn data(&mut self, v: Value) -> Vec<NodeId> {
+        if self.is_struct(v) {
+            let fs = self.shown(v);
+            self.field_list(&fs, 0)
+        } else {
+            let x = self.value(v, 0);
+            vec![self.embed(x)]
+        }
+    }
+
+    /// The `let`s hoisted for references that leave the value (Go's `completePivot`), each
+    /// as Go's `addExpr` adds it: after a section break, documented with the path of what
+    /// it holds.
+    fn lets(&mut self, lets: Vec<cuecue_eval::Hoisted>, decls: &mut Vec<NodeId>) {
         for h in lets {
             let mut path = String::from("//cue:path: ");
             if let Some(k) = &h.pkg {
@@ -480,8 +519,6 @@ impl Printer<'_> {
             self.t.add_comment(l, cg);
             decls.push(l);
         }
-        self.linking = false;
-        decls
     }
 
     /// In `cue eval`, an incomplete value as written (Go's fallback to expressions).
@@ -491,8 +528,12 @@ impl Printer<'_> {
         if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
             return None;
         }
-        let postfix = self.postfix_aliases();
-        let e = self.ctx.leaf_syntax_for(v, postfix);
+        let e = if let Some(s) = &mut self.pivot {
+            self.ctx.rt.leaf_syntax_in(s, v.0)
+        } else {
+            let postfix = self.postfix_aliases();
+            self.ctx.leaf_syntax_for(v, postfix)
+        };
         Some(self.expr(&e, depth, 0))
     }
 

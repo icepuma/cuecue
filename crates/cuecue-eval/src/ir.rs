@@ -377,6 +377,8 @@ pub(crate) struct Program {
     /// Files with `@experiment(shortcircuit)`: there `&&` and `||` skip the right operand
     /// once the left decides; elsewhere both operands are evaluated.
     pub(crate) short_circuit: Vec<u32>,
+    /// Files with `@experiment(testing)` (Go's `Experiment().Testing`).
+    pub(crate) testing: Vec<u32>,
     /// Files with `@experiment(openlists)`: there a list literal without an ellipsis is
     /// open data, closed only like a struct (by a definition or `close`).
     pub(crate) open_lists: Vec<u32>,
