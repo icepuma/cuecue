@@ -751,6 +751,7 @@ cue/choosedefault/000_pick_first yaml
 cue/choosedefault/001_simple_disambiguation_conflict
 cue/choosedefault/001_simple_disambiguation_conflict msg
 cue/choosedefault/002_associativity_of_defaults
+cue/choosedefault/002_associativity_of_defaults msg
 cue/compile/alias
 cue/compile/alias yaml
 cue/compile/err_top

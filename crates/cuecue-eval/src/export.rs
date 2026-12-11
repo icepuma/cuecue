@@ -197,7 +197,12 @@ impl Exporter<'_> {
                     .iter()
                     .map(|d| self.eng.fmt_value(&d.value))
                     .collect();
-                self.incomplete_msg(path, &s.join(" | "), Some(w));
+                let mut b = Bottom::incomplete(format!("incomplete value {}", s.join(" | ")));
+                b = b
+                    .at_all(&self.eng.value_pos(w))
+                    .at_all(&self.eng.default_conjunct_positions(w))
+                    .at_all(&self.shared);
+                self.err(path, b.arc());
                 return Exported::Null;
             }
             self.incomplete(path, &Value::Vertex(w), Some(w));

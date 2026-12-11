@@ -412,6 +412,30 @@ impl Engine {
         }
     }
 
+    /// Positions of the conjuncts of the default of `v` (Go's `Vertex.Default`, which keeps
+    /// each conjunct with its non-default terms stripped: `stripNonDefaults`).
+    pub(crate) fn default_conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
+        let strip = |e: crate::ir::ExprId| match self.prog.ir(e) {
+            crate::ir::Ir::Disjunction {
+                elems,
+                has_defaults: true,
+            } => match elems.iter().filter(|(_, d)| *d).collect::<Vec<_>>()[..] {
+                [(t, _)] => *t,
+                _ => e,
+            },
+            _ => e,
+        };
+        self.store
+            .v(v)
+            .conjuncts
+            .iter()
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) => Some(self.prog.pos(strip(e))),
+                ConjExpr::Value(_) => None,
+            })
+            .collect()
+    }
+
     /// Positions of the conjuncts of `v`.
     pub(crate) fn conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
         self.store
