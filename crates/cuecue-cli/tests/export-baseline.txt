@@ -642,6 +642,7 @@ cue/basicrewrite/001_regexp
 cue/basicrewrite/001_regexp msg
 cue/basicrewrite/002_arithmetic
 cue/basicrewrite/003_integer-specific_arithmetic
+cue/basicrewrite/003_integer-specific_arithmetic msg
 cue/basicrewrite/004_booleans
 cue/basicrewrite/004_booleans msg
 cue/basicrewrite/005_boolean_arithmetic
@@ -1625,6 +1626,7 @@ pkg/math/issue418 msg
 pkg/math/mult
 pkg/math/mult yaml
 pkg/math/round
+pkg/math/round msg
 pkg/net/compareip
 pkg/net/compareip msg
 pkg/net/gen
@@ -1635,6 +1637,7 @@ pkg/net/parsecidr msg
 pkg/net/toip4
 pkg/net/toip4 msg
 pkg/path/error
+pkg/path/error msg
 pkg/path/issues
 pkg/path/issues yaml
 pkg/path/join
