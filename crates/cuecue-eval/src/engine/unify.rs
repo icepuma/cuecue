@@ -273,12 +273,14 @@ impl Engine {
             self.drain(ctx);
             let parked = ctx.has_non_cycle && !ctx.cyclic_conjuncts.is_empty();
             if ctx.pending.is_empty() && ctx.comps.is_empty() && !parked {
+                self.check_bounds(ctx.v);
                 return;
             }
             if ctx.progress == before {
                 break;
             }
         }
+        self.check_bounds(ctx.v);
         // Every disjunct evaluates the conjuncts again, with its term: a comprehension that is
         // incomplete here may run there (`if type == "bar"` beside
         // `{type: "foo"} | {type: "bar"}`).
