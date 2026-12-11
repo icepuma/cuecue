@@ -34,7 +34,7 @@ mod value;
 
 pub use compile::{CompileError, Injection, SourceFile};
 pub use cuecue_num::Int;
-pub use engine::{Engine, Limits};
+pub use engine::{Engine, Limits, grow_stack};
 pub use error::{Bottom, ErrCode};
 pub use export::{ExportError, Exported};
 pub use inspect::{

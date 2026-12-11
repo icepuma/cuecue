@@ -345,8 +345,12 @@ impl Printer<'_> {
         self.out.push('}');
     }
 
-    #[allow(clippy::too_many_lines)] // one arm per kind of value
     fn value(&mut self, v: Value, depth: usize) {
+        cuecue_eval::grow_stack(|| self.value_inner(v, depth));
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per kind of value
+    fn value_inner(&mut self, v: Value, depth: usize) {
         let v = self.resolve(v);
         if self.written(v, depth) {
             return;
@@ -718,8 +722,12 @@ impl Printer<'_> {
     }
 
     /// `e` as CUE syntax; `outer` is the precedence of the enclosing operator.
-    #[allow(clippy::too_many_lines)] // one arm per kind of expression
     fn expr(&mut self, e: &Expr, depth: usize, outer: u8) {
+        cuecue_eval::grow_stack(|| self.expr_inner(e, depth, outer));
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per kind of expression
+    fn expr_inner(&mut self, e: &Expr, depth: usize, outer: u8) {
         let bin = |p: &mut Self, op: &str, xs: &[&Expr]| {
             let prec = precedence(op);
             if prec < outer {

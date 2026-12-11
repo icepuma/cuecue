@@ -70,6 +70,10 @@ pub(crate) struct NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        crate::engine::grow_stack(|| self.expand_inner(v));
+    }
+
+    fn expand_inner(&mut self, v: VertexId) {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         // A vertex that failed only because a vertex it refers to was still being evaluated

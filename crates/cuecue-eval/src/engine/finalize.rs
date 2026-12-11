@@ -40,6 +40,10 @@ impl Engine {
     /// Fully evaluates `v`: expands it and finalizes every member arc. Optional and required
     /// field constraints are left unevaluated (they are only evaluated when looked up).
     pub(crate) fn finalize(&mut self, v: VertexId) {
+        crate::engine::grow_stack(|| self.finalize_inner(v));
+    }
+
+    fn finalize_inner(&mut self, v: VertexId) {
         self.expand(v);
         let v = self.store.deref(v);
         if self.store.v(v).status >= Status::Finalizing {
