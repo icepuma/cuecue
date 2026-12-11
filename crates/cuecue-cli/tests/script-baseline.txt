@@ -49,6 +49,7 @@ cmd_textproto
 cmd_textproto_required_optional
 cmd_typocheck
 cmd_undefined
+cross_module_builtin_versions
 cyclecomp
 def_basic
 def_force
