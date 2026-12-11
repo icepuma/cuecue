@@ -49,6 +49,7 @@ pub fn packages() -> Vec<Package> {
         encoding::hex::package(),
         encoding::json::package(),
         encoding::yaml::package(),
+        encoding::toml::package(),
         html::package(),
         list::package(),
         math::package(),

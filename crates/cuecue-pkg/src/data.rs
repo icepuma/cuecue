@@ -1,7 +1,7 @@
 //! Conversions between CUE values and the `cuecue-encoding` data tree, for the encoding
 //! packages (`Marshal` builds a tree from a value, `Unmarshal` a value from a tree).
 
-use cuecue_encoding::{Builder, Data, FileId, Kind as D, NodeId, NodeRef, Span};
+use cuecue_encoding::{Builder, Data, DateTimeKind, FileId, Kind as D, NodeId, NodeRef, Span};
 use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Val};
 use cuecue_num::parse_literal;
@@ -65,7 +65,8 @@ pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, Cal
         D::Int(t) | D::Float(t) => Val::num(
             parse_literal(t).map_err(|e| CallError::new(format!("invalid number {t}: {e}")))?,
         ),
-        D::String(s) | D::DateTime(s, _) => Val::string(s),
+        D::String(s) => Val::string(s),
+        D::DateTime(s, k) => datetime(s, *k)?,
         D::Bytes(b) => Val::bytes(b),
         D::List(_) => {
             let items = n
@@ -90,6 +91,26 @@ pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, Cal
         }
         _ => return Err(CallError::new("unsupported data")),
     })
+}
+
+/// A decoded datetime: the string `& time.Format(layout)`, as CUE's TOML decoder makes it.
+// ponytail: the error is reported at the call, not at the datetime's field (the builtin API
+// cannot return a validator value to unify with).
+fn datetime(s: &str, k: DateTimeKind) -> Result<Val, CallError> {
+    use cuecue_stdlib::time as t;
+    let (layout, name) = match k {
+        DateTimeKind::LocalDate => (t::RFC3339_DATE, "\"2006-01-02\""),
+        DateTimeKind::LocalTime => ("15:04:05", "\"15:04:05\""),
+        DateTimeKind::LocalDateTime => ("2006-01-02T15:04:05", "\"2006-01-02T15:04:05\""),
+        DateTimeKind::DateTime => (t::RFC3339, "\"2006-01-02T15:04:05Z07:00\""),
+    };
+    t::format(s, layout).map_err(|e| {
+        CallError::raw(format!(
+            "invalid value {s:?} (does not satisfy time.Format({name})): {}",
+            e.message()
+        ))
+    })?;
+    Ok(Val::string(s))
 }
 
 /// Whether a value has no errors anywhere; with `concrete`, also whether it is concrete

@@ -1042,5 +1042,59 @@
   "field": "c",
   "src": "import \"encoding/yaml\"\nc: yaml.Marshal([])\n",
   "want": "{\n    \"c\": \"[]\\n\"\n}\n"
+ },
+ {
+  "pkg": "toml",
+  "field": "a",
+  "src": "import \"encoding/toml\"\na: toml.Unmarshal(\"a = 1\\nb = [\\\"x\\\", 2.5]\\n[t]\\nc = true\\n\")\n",
+  "want": "{\n    \"a\": {\n        \"a\": 1,\n        \"b\": [\n            \"x\",\n            2.5\n        ],\n        \"t\": {\n            \"c\": true\n        }\n    }\n}\n"
+ },
+ {
+  "pkg": "toml",
+  "field": "b",
+  "src": "import \"encoding/toml\"\nb: toml.Unmarshal(\"d = 1979-05-27\\nt = 07:32:00\\nl = 1979-05-27T07:32:00.5\\nz = 1979-05-27T07:32:00Z\\no = 1979-05-27T07:32:00-07:00\")\n",
+  "want": "{\n    \"b\": {\n        \"d\": \"1979-05-27\",\n        \"t\": \"07:32:00\",\n        \"l\": \"1979-05-27T07:32:00.5\",\n        \"z\": \"1979-05-27T07:32:00Z\",\n        \"o\": \"1979-05-27T07:32:00-07:00\"\n    }\n}\n"
+ },
+ {
+  "pkg": "toml",
+  "field": "c",
+  "src": "import \"encoding/toml\"\nc: toml.Unmarshal(\"a.b.c = 1\\na.d = 'lit'\\n[[arr]]\\nx = 1\\n[[arr]]\\nx = 2\\n\")\n",
+  "want": "{\n    \"c\": {\n        \"a\": {\n            \"b\": {\n                \"c\": 1\n            },\n            \"d\": \"lit\"\n        },\n        \"arr\": [\n            {\n                \"x\": 1\n            },\n            {\n                \"x\": 2\n            }\n        ]\n    }\n}\n"
+ },
+ {
+  "pkg": "toml",
+  "field": "d",
+  "src": "import \"encoding/toml\"\nd: toml.Unmarshal(\"i = 0x1F\\nf = 1e3\\ns = \\\"\\\"\\\"\\nmulti\\nline\\\"\\\"\\\"\\n\")\n",
+  "want": "{\n    \"d\": {\n        \"i\": 31,\n        \"f\": 1E+3,\n        \"s\": \"multi\\nline\"\n    }\n}\n"
+ },
+ {
+  "pkg": "toml",
+  "field": "e",
+  "src": "import \"encoding/toml\"\ne: toml.Unmarshal('')\n",
+  "want": "{\n    \"e\": {}\n}\n"
+ },
+ {
+  "pkg": "tomlenc",
+  "field": "a",
+  "src": "import \"encoding/toml\"\na: toml.Marshal({a: 1, b: [\"x\", 2.5], t: {c: true, d: {e: \"f\"}}})\n",
+  "want": "{\n    \"a\": \"a = 1\\nb = ['x', 2.5]\\n\\n[t]\\nc = true\\n\\n[t.d]\\ne = 'f'\\n\"\n}\n"
+ },
+ {
+  "pkg": "tomlenc",
+  "field": "b",
+  "src": "import \"encoding/toml\"\nb: toml.Marshal({arr: [{x: 1}, {x: 2}], \"k y\": \"v\\n\"})\n",
+  "want": "{\n    \"b\": \"'k y' = \\\"v\\\\n\\\"\\n\\n[[arr]]\\nx = 1\\n\\n[[arr]]\\nx = 2\\n\"\n}\n"
+ },
+ {
+  "pkg": "tomlenc",
+  "field": "c",
+  "src": "import \"encoding/toml\"\nc: toml.Marshal({})\n",
+  "want": "{\n    \"c\": \"\"\n}\n"
+ },
+ {
+  "pkg": "tomlenc",
+  "field": "d",
+  "src": "import \"encoding/toml\"\nd: toml.Marshal({f: 1.0, g: [[1, 2], [\"a\"]], h: [] , i: {}})\n",
+  "want": "{\n    \"d\": \"f = 1.0\\ng = [[1, 2], ['a']]\\nh = []\\n\\n[i]\\n\"\n}\n"
  }
 ]
