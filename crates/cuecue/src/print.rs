@@ -229,10 +229,11 @@ impl Context {
                 Some((ident, if value { v } else { field }))
             })
             .collect();
-        let mut tree = p.t;
-        // Function literals are parsed from their source: Go exports them so too.
-        cuecue_format::unposition(&mut tree);
-        DefOutput { tree, root, links }
+        DefOutput {
+            tree: p.t,
+            root,
+            links,
+        }
     }
 }
 
@@ -831,6 +832,8 @@ impl Printer<'_> {
                 let mut l = self.label(label);
                 let mut field_alias = None;
                 if let Some(a) = alias {
+                    // Go's `prepareAliasedField` copies the label, and with it its position.
+                    self.t.set_pos(l, Pos::rel_only(rel));
                     let ident = self.ident(a);
                     if postfix {
                         field_alias = Some(self.t.push(Node::PostfixAlias {

@@ -1637,6 +1637,11 @@ impl Syn<'_> {
                 .iter()
                 .find_map(|(e, _)| prog.field_aliases.get(e))
                 .map(ToString::to_string);
+            // Go's `prepareAliasedField` copies the label of an aliased field, and with it its
+            // position: after a blank line, it starts a section.
+            section |= exprs.iter().any(|(e, _)| {
+                prog.field_aliases.contains_key(e) && prog.meta.get(e).is_some_and(|m| m.section)
+            });
             // Go's `mergeValues`: the value alias of the field's declarations, all bound to
             // one unique name.
             let valias = exprs
