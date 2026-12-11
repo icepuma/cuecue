@@ -362,33 +362,66 @@ impl Engine {
                 } else {
                     self.decl_positions(p)
                 };
-                if let (true, Some(i)) = (is_list, label.as_index()) {
-                    // Go counts the elements (`Vertex.Elems`), not definitions beside them.
-                    let n = (self.store.v(p).arcs.iter())
-                        .filter(|&&a| self.store.v(a).label.as_index().is_some())
-                        .count();
-                    return Err(
-                        Bottom::eval(format!("index out of range [{i}] with length {n}"))
-                            .at(pos)
-                            .at_all(&decls)
-                            .primary()
-                            .arc(),
-                    );
-                }
-                let n = label.selector(&self.int);
-                let msg = format!("undefined field: {n}");
-                // A closed struct can never get the field: a hard error (Go reportFieldError).
-                let closed = label.is_regular()
-                    && !self.store.v(p).allowed().is_empty()
-                    && !self.allows(p, label);
-                let b = if closed {
-                    Bottom::eval(msg)
+                // Go's reportFieldError: the code of the value's own error, else incomplete
+                // as the field may still be added, unless the value can never accept it.
+                let code = if let Some(e) = &self.store.v(p).err {
+                    e.code
+                } else if self.accepts(p, label) {
+                    ErrCode::Incomplete
                 } else {
-                    Bottom::incomplete(msg)
+                    ErrCode::Eval
                 };
-                Err(b.at(pos).at_all(&decls).primary().arc())
+                let msg = match (is_list, label.as_index()) {
+                    // Go counts the elements (`Vertex.Elems`), not definitions beside them.
+                    (true, Some(i)) => {
+                        let n = (self.store.v(p).arcs.iter())
+                            .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                            .count();
+                        format!("index out of range [{i}] with length {n}")
+                    }
+                    _ => format!("undefined field: {}", label.selector(&self.int)),
+                };
+                Err(Bottom::new(code, msg)
+                    .at(pos)
+                    .at_all(&decls)
+                    .primary()
+                    .arc())
             }
         }
+    }
+
+    /// Whether `label` may be a field of `p` (Go's `Vertex.Accept`): definitions and hidden
+    /// fields always, an element of a list below its length or if the list is open, a field
+    /// of a struct that is open, has it, or whose closedness allows it; a disjunction if any
+    /// of its disjuncts does.
+    pub(crate) fn accepts(&mut self, p: VertexId, label: Label) -> bool {
+        if label.is_def() || label.is_hidden() {
+            return true;
+        }
+        let p = self.store.deref(p);
+        if self.store.v(p).is_disjunction {
+            let ds = self.store.v(p).disjuncts().to_vec();
+            return ds.iter().any(|d| match d.value {
+                Value::Vertex(w) => self.accepts(w, label),
+                _ => false,
+            });
+        }
+        let x = self.store.v(p);
+        if let Some(i) = label.as_index() {
+            if x.is_list {
+                let n = (x.arcs.iter())
+                    .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                    .count();
+                return (i as usize) < n || x.list_open;
+            }
+            return self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST);
+        }
+        let k = self.kind_of(&Value::Vertex(p));
+        if !k.overlaps(Kind::STRUCT) && !k.is_bottom() {
+            return false;
+        }
+        // An open struct allows any field (`allows` with no closing group).
+        self.store.arc(p, label).is_some() || self.allows(p, label)
     }
 
     /// A field of a vertex still being evaluated: a reference cycle, which a concrete value
