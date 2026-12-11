@@ -39,33 +39,14 @@ impl Engine {
                 return Value::bottom(b);
             }
         };
-        // An argument of a builtin taking non-concrete values (Go's NonConcrete) keeps where
-        // its list or struct came from; an evaluated one does not.
-        let raw = self.registry.func(f).is_some_and(|x| x.raw);
         let mut vals = Vec::with_capacity(args.len());
         let mut arg_pos = Vec::with_capacity(args.len());
         for &a in args {
             let v = self.eval_expr(a, env);
-            let p = if raw {
-                let ps = self.value_positions(a, env, &v);
-                ps.first().copied().unwrap_or(Pos::NONE)
-            } else {
-                self.arg_pos(a, env, &v)
-            };
-            arg_pos.push(p);
+            arg_pos.push(self.arg_pos(a, env, &v));
             vals.push(v);
         }
         self.call_func_as(f, vals, &arg_pos, false, src)
-    }
-
-    /// The positions Go reports for an operand value named in a message
-    /// (`appendNodePositions`): a list's or struct's conjuncts, else [`Engine::arg_pos`].
-    pub(crate) fn value_positions(&mut self, e: ExprId, env: EnvId, v: &Value) -> Vec<Pos> {
-        if let Value::Vertex(w) = v {
-            let w = self.store.deref(*w);
-            return self.node_positions(w);
-        }
-        vec![self.arg_pos(e, env, v)]
     }
 
     /// Go's `Pos` of an argument value: where a scalar came from (through a reference, the
