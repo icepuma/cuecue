@@ -48,7 +48,7 @@ impl Engine {
             Ir::Str(s) => Value::Str(s.clone()),
             Ir::Bytes(b) => Value::Bytes(b.clone()),
             Ir::Basic(k) => Value::Basic(*k),
-            Ir::Builtin(f) => Value::Func(*f),
+            Ir::Builtin(f) => Value::Func(*f, None),
             Ir::Outer { up, x } => {
                 let (up, x) = (*up, *x);
                 let env = self.env_up(env, up);
@@ -114,10 +114,11 @@ impl Engine {
                 let (op, x, y) = (*op, *x, *y);
                 self.binary(op, x, y, env, pos)
             }
-            Ir::Call { func, args } => {
+            Ir::Call { func, args, .. } => {
                 let (func, args) = (*func, args.clone());
-                self.call(func, &args, env, pos)
+                self.call(e, func, &args, env, pos)
             }
+            Ir::Func(_) => self.func_value(e, env),
             Ir::Slice { x, lo, hi } => {
                 let (x, lo, hi) = (*x, *lo, *hi);
                 self.slice(x, lo, hi, env, pos)
@@ -153,10 +154,9 @@ impl Engine {
             cur = next;
         }
         let t = self.temp_vertex(ConjExpr::Expr(e), env);
-        let tx = self.store.vm(t);
-        tx.parent = Some(parent);
-        tx.is_disjunct = true; // not part of paths
-        tx.extra().temp_of = Some(e);
+        self.store.set_parent(t, Some(parent));
+        self.store.vm(t).is_disjunct = true; // not part of paths
+        self.store.mark_temp(t, e);
         self.value_of(t)
     }
 
@@ -214,6 +214,7 @@ impl Engine {
             {
                 return Value::Vertex(w);
             }
+            self.waits.set(self.waits.get() + 1);
             return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
         }
         if let Some(e) = &x.err {
@@ -343,6 +344,26 @@ impl Engine {
             }
         }
         Some(out)
+    }
+
+    /// Go's `pkg.Struct.Len`: the number of regular fields of struct `v` that are not
+    /// constraints (optional or required).
+    pub(crate) fn struct_len(&mut self, v: &Value) -> Option<usize> {
+        let Value::Vertex(w) = v else { return None };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        if !self.store.v(w).is_struct {
+            return None;
+        }
+        let arcs = self.field_order(w);
+        Some(
+            arcs.into_iter()
+                .filter(|&a| {
+                    let ax = self.store.v(a);
+                    ax.label.is_regular() && ax.arc_type == ArcType::Member
+                })
+                .count(),
+        )
     }
 
     /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,
@@ -722,8 +743,7 @@ impl Engine {
         }
         // Go wraps the error: `errors.Wrapf(err, Pos(x), "invalid interpolation")`.
         if let Some(b) = err {
-            let mut w = (*b).clone();
-            w.msg = format!("invalid interpolation: {}", b.msg);
+            let mut w = b.wrapped("invalid interpolation");
             w.pos = vec![self.prog.pos(e)];
             return Value::bottom(w.at_all(&b.pos).primary());
         }

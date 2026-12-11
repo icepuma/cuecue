@@ -23,8 +23,9 @@ const UNIFIED: u8 = 2;
 /// The vertex is a disjunct (Go's cloned node, `nodeContext.isDisjunct`).
 const DISJUNCT: u8 = 4;
 /// The vertex is not counted: Go builds it finished, with no node context (a
-/// comprehension's key binding), or evaluates it in an `OpContext` whose statistics it
-/// drops (a builtin package). The arcs and disjuncts of such a vertex inherit this.
+/// comprehension's key binding), has no node for it at all (the frame of a literal in
+/// `def` output), or evaluates it in an `OpContext` whose statistics it drops (a builtin
+/// package). The arcs and disjuncts of such a vertex inherit this.
 const DETACHED: u8 = 8;
 /// [`IN_DISJUNCT`] is known for the vertex.
 const KNOWN: u8 = 16;
@@ -49,7 +50,7 @@ pub(crate) struct Counter {
 }
 
 /// What a Go node context records that the statistics depend on.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct NodeStats {
     /// Conjuncts added count as scheduled ones. A disjunct adds the conjuncts of the vertex
     /// again before its term, which Go's clone had scheduled already: they do not count, but

@@ -57,6 +57,9 @@ pub struct FormatOptions {
     pub indent_width: usize,
     /// Target line width.
     pub line_width: usize,
+    /// The language version [`format_source`] parses at, for files without a `@version`
+    /// attribute (Go's `parser.Version` in `cue fmt`); `None` is the latest.
+    pub language_version: Option<String>,
 }
 
 impl Default for FormatOptions {
@@ -66,6 +69,7 @@ impl Default for FormatOptions {
             indent: "\t".into(),
             indent_width: 4,
             line_width: 120,
+            language_version: None,
         }
     }
 }
@@ -119,7 +123,10 @@ pub fn lower<'a>(ast: &Ast, src: &'a str) -> (Tree<'a>, NodeId) {
 /// # Errors
 /// [`FormatError::Syntax`] if `src` is not valid CUE.
 pub fn format_source(src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
-    let popts = ParseOptions::default().with_node_comments();
+    let mut popts = ParseOptions::default().with_node_comments();
+    if let Some(v) = &opts.language_version {
+        popts = popts.with_version(v.clone());
+    }
     let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
     if !r.diagnostics.is_empty() {
         return Err(FormatError::Syntax);
@@ -160,17 +167,38 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
 /// # Errors
 /// [`FormatError::Syntax`] if `src` is not valid CUE.
 pub fn format_generated(src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
-    let popts = ParseOptions::default().with_node_comments();
+    let (mut tree, root) = generated_tree(src, None)?;
+    unposition(&mut tree);
+    Ok(print(&mut tree, root, opts))
+}
+
+/// The tree of [`format_generated`]'s `src`, written for language `version` (the latest if
+/// `None`), with the positions in `src` still set: drop them with [`unposition`] to print it
+/// as [`format_generated`] does.
+///
+/// # Errors
+/// [`FormatError::Syntax`] if `src` is not valid CUE.
+pub fn generated_tree<'a>(
+    src: &'a str,
+    version: Option<&str>,
+) -> Result<(Tree<'a>, NodeId), FormatError> {
+    let mut popts = ParseOptions::default().with_node_comments();
+    if let Some(v) = version {
+        popts = popts.with_version(v);
+    }
     let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
     if !r.diagnostics.is_empty() {
         return Err(FormatError::Syntax);
     }
-    let (mut tree, root) = lower::lower(&r.ast, src);
+    Ok(lower::lower(&r.ast, src))
+}
+
+/// Drops the positions of every node of `tree`, as for a tree built without them.
+pub fn unposition(tree: &mut Tree<'_>) {
     for i in 0..tree.len() {
         #[allow(clippy::cast_possible_truncation)]
         tree.node_mut(NodeId(i as u32)).unposition();
     }
-    Ok(print(&mut tree, root, opts))
 }
 
 /// Runs `f` on a fresh stack segment when the current one runs low: the printer recurses

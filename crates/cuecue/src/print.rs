@@ -2,14 +2,15 @@
 //!
 //! The value is written as CUE text from the introspection API (fields, defaults, literals,
 //! bounds, validators) and laid out by `cuecue-format` as a tree without positions, the one
-//! Go's export builds ([`cuecue_format::format_generated`]): the text fixes the syntax, the
+//! Go's export builds ([`cuecue_format::generated_tree`]): the text fixes the syntax, the
 //! formatter the layout.
 // ponytail: builds text and re-parses it rather than a `cuecue_format::Tree`; one extra parse.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use cuecue_eval::{Clause, Decl, Elem, Expr, Kind, Literal};
+use cuecue_eval::{Clause, Decl, Elem, Expr, Kind, LinkTarget, Literal};
+use cuecue_format::{FormatError, Node, NodeId, Tree};
 
 use crate::context::{Context, Value};
 
@@ -46,6 +47,9 @@ pub struct PrintOptions {
     /// The language version the output targets (`--language-version`, such as `v0.17.0`);
     /// the current one if unset. Before v0.18.0, aliases print as `X=`.
     pub language_version: Option<String>,
+    /// Go's `format.Simplify`: the encoder applies it to values it encodes (`cue def`,
+    /// `--out cue`), `cue eval` only with `-s`. Folds `[string]: _` into `...`, among others.
+    pub simplify: bool,
 }
 
 impl Default for PrintOptions {
@@ -63,6 +67,7 @@ impl Default for PrintOptions {
             inline_imports: false,
             compact: false,
             language_version: None,
+            simplify: false,
         }
     }
 }
@@ -73,6 +78,14 @@ struct Printer<'a> {
     out: String,
     /// Import paths in order of first use.
     imports: Vec<String>,
+    /// Where the linked references, fields and predeclared identifiers of `cue def`'s file
+    /// start in `out`.
+    marks: Vec<(usize, Mark)>,
+    links: Vec<(u32, LinkTarget)>,
+    /// The file of `cue def` is being printed: its references are linked.
+    linking: bool,
+    /// Where the keywords written as identifiers start in `out` (see [`Printer::name`]).
+    keywords: Vec<usize>,
     /// Layouts being tried (a one-line struct or list) that may be rendered again.
     trying: u32,
     /// While `trying`: values rendered at a depth and column, so that rendering a
@@ -82,11 +95,188 @@ struct Printer<'a> {
     col: (usize, usize),
 }
 
+/// What a keyword written as an identifier starts with (see [`Printer::name`]).
+const KEYWORD: &str = "_k";
+
+/// The text of [`Context::print`] before layout.
+#[derive(Debug)]
+struct Raw {
+    src: String,
+    marks: Vec<(u32, Mark)>,
+    links: Vec<(u32, LinkTarget)>,
+    /// Offsets in `src` of the keywords written as identifiers.
+    keywords: Vec<u32>,
+}
+
+impl Raw {
+    /// The tree of the text, with the keywords restored and the positions dropped.
+    fn tree(&self, version: Option<&str>) -> Result<(Tree<'_>, NodeId), FormatError> {
+        let (mut tree, root) = cuecue_format::generated_tree(&self.src, version)?;
+        if !self.keywords.is_empty() {
+            for i in 0..tree.len() {
+                #[allow(clippy::cast_possible_truncation)]
+                let id = NodeId(i as u32);
+                if let Node::Ident { pos, name } = *tree.node(id)
+                    && pos.offset().is_some_and(|o| self.keywords.contains(&o))
+                {
+                    let k = tree.text(name)[KEYWORD.len()..].to_owned();
+                    let s = tree.intern(&k);
+                    if let Node::Ident { name, .. } = tree.node_mut(id) {
+                        *name = s;
+                    }
+                }
+            }
+        }
+        Ok((tree, root))
+    }
+
+    /// The text with the keywords restored.
+    fn text(&self) -> String {
+        let mut out = self.src.clone();
+        for &k in self.keywords.iter().rev() {
+            let k = k as usize;
+            out.replace_range(k..k + KEYWORD.len(), "");
+        }
+        out
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Ref(u32),
+    Field(u32),
+    Predeclared,
+}
+
+/// [`Context::print`]'s CUE text before layout, with what its references point at (see
+/// [`DefOutput::tree`]).
+#[derive(Debug)]
+pub struct DefOutput {
+    raw: Raw,
+    version: Option<String>,
+    /// Offsets in the text of the reference identifiers and their targets: a field (its
+    /// label) and whether its value, or `None` for a predeclared identifier.
+    links: Vec<(u32, Option<(u32, bool)>)>,
+}
+
+/// [`DefOutput::tree`]: the tree, its root, and each linked identifier with its target.
+pub type LinkedTree<'a> = (Tree<'a>, NodeId, Vec<(NodeId, NodeId)>);
+
+impl DefOutput {
+    /// The [`DefOutput::tree`] link target of a predeclared identifier (Go's
+    /// `ast.NewPredeclared`).
+    pub const PREDECLARED: NodeId = NodeId(u32::MAX);
+
+    /// The CUE text, laid out as [`Context::print`] prints it once the tree is printed.
+    pub fn source(&self) -> String {
+        self.raw.text()
+    }
+
+    /// The output as a tree without positions, as Go's exporter builds it: printed with
+    /// [`cuecue_format::print`] it is [`Context::print`]'s text. With it, each linked
+    /// reference identifier and its target (Go's `ast.Ident.Node`, set for
+    /// `astutil.Sanitize`): the value of the field the reference resolves to, the field of
+    /// an alias, or [`DefOutput::PREDECLARED`].
+    ///
+    /// # Errors
+    /// [`FormatError::Syntax`] if the text does not parse (a bug).
+    pub fn tree(&self) -> Result<LinkedTree<'_>, FormatError> {
+        let (mut tree, root) = self.raw.tree(self.version.as_deref())?;
+        let mut idents = std::collections::HashMap::new();
+        let mut fields = std::collections::HashMap::new();
+        for i in 0..tree.len() {
+            #[allow(clippy::cast_possible_truncation)]
+            let id = NodeId(i as u32);
+            let Some(at) = tree.pos(id).offset() else {
+                continue;
+            };
+            match tree.node(id) {
+                Node::Ident { .. } => {
+                    idents.entry(at).or_insert(id);
+                }
+                Node::Field(f) => {
+                    fields.entry(at).or_insert((id, f.value));
+                }
+                _ => {}
+            }
+        }
+        let links = (self.links.iter())
+            .filter_map(|&(at, to)| {
+                let ident = *idents.get(&at)?;
+                let to = match to {
+                    None => Self::PREDECLARED,
+                    Some((f, value)) => {
+                        let (field, v) = *fields.get(&f)?;
+                        if value { v? } else { field }
+                    }
+                };
+                Some((ident, to))
+            })
+            .collect();
+        cuecue_format::unposition(&mut tree);
+        Ok((tree, root, links))
+    }
+}
+
 impl Context {
     /// Prints `v` as CUE: the fields of a struct as a file body, any other value as an
     /// expression. Defaults are applied and closed lists print without `...`, as `cue eval`
     /// does.
     pub fn print(&mut self, v: Value, opts: &PrintOptions) -> String {
+        let raw = self.print_src(v, opts);
+        if opts.compact {
+            return raw.text();
+        }
+        let fo = cuecue_format::FormatOptions {
+            indent: opts.indent.clone(),
+            simplify: opts.simplify,
+            ..cuecue_format::FormatOptions::default()
+        };
+        match raw.tree(opts.language_version.as_deref()) {
+            Ok((mut tree, root)) => {
+                cuecue_format::unposition(&mut tree);
+                cuecue_format::print(&mut tree, root, &fo)
+            }
+            Err(_) => raw.text(),
+        }
+    }
+
+    /// [`Context::print`] as the text before layout, with what the references of `cue
+    /// def`'s file (with [`PrintOptions::schema`]) point at, as Go's exporter links them.
+    pub fn print_linked(&mut self, v: Value, opts: &PrintOptions) -> DefOutput {
+        let mut raw = self.print_src(v, opts);
+        let marks = std::mem::take(&mut raw.marks);
+        let at = |o: u32| o;
+        let fields: std::collections::HashMap<u32, u32> = (marks.iter())
+            .filter_map(|&(o, m)| match m {
+                Mark::Field(f) => Some((f, o)),
+                _ => None,
+            })
+            .collect();
+        let target: std::collections::HashMap<u32, LinkTarget> =
+            std::mem::take(&mut raw.links).into_iter().collect();
+        let links = (marks.iter())
+            .filter_map(|&(o, m)| match m {
+                Mark::Predeclared => Some((at(o), None)),
+                Mark::Ref(r) => {
+                    let (f, value) = match *target.get(&r)? {
+                        LinkTarget::Value(f) => (f, true),
+                        LinkTarget::Field(f) => (f, false),
+                        _ => return None,
+                    };
+                    Some((at(o), Some((at(*fields.get(&f)?), value))))
+                }
+                Mark::Field(_) => None,
+            })
+            .collect();
+        DefOutput {
+            raw,
+            version: opts.language_version.clone(),
+            links,
+        }
+    }
+
+    fn print_src(&mut self, v: Value, opts: &PrintOptions) -> Raw {
         let compact;
         let opts = if opts.compact {
             compact = PrintOptions {
@@ -102,6 +292,10 @@ impl Context {
             opts,
             out: String::new(),
             imports: Vec::new(),
+            marks: Vec::new(),
+            links: Vec::new(),
+            linking: false,
+            keywords: Vec::new(),
             trying: 0,
             rendered: HashMap::new(),
             col: (0, 0),
@@ -145,15 +339,16 @@ impl Context {
                 src.push_str(")\n\n");
             }
         }
+        let at = |o: usize| u32::try_from(o + src.len()).unwrap_or(u32::MAX);
+        let marks = p.marks.iter().map(|&(o, m)| (at(o), m)).collect();
+        let keywords = p.keywords.iter().map(|&o| at(o)).collect();
         src.push_str(&p.out);
-        let fo = cuecue_format::FormatOptions {
-            indent: opts.indent.clone(),
-            ..cuecue_format::FormatOptions::default()
-        };
-        if opts.compact {
-            return src;
+        Raw {
+            src,
+            marks,
+            links: p.links,
+            keywords,
         }
-        cuecue_format::format_generated(&src, &fo).unwrap_or(src)
     }
 }
 
@@ -161,7 +356,11 @@ impl Printer<'_> {
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
     fn file(&mut self, v: Value) {
         let postfix = self.postfix_aliases();
-        let (ds, lets) = self.ctx.def_file_for(v, self.opts.inline_imports, postfix);
+        let (ds, lets, links) = self
+            .ctx
+            .def_file_links(v, self.opts.inline_imports, postfix);
+        self.links = links;
+        self.linking = self.opts.schema;
         match ds.as_slice() {
             // `cue eval` prints expressions as they are, without `def`'s `_#def` wrapper.
             [Decl::Embed(Expr::Ident(n)), Decl::Field { value, .. }]
@@ -188,8 +387,33 @@ impl Printer<'_> {
                 }
             }
             self.out.push_str(&h.path);
-            let _ = write!(self.out, "\nlet {} = ", h.name);
+            self.out.push_str("\nlet ");
+            self.name(&h.name);
+            self.out.push_str(" = ");
             self.expr(&h.value, 0, 0);
+        }
+        self.linking = false;
+    }
+
+    /// Writes the identifier `n`. In `cue def`'s file, a keyword, which Go's exporter may
+    /// bind (`let in = self`, `g~(for)`) before `astutil.Sanitize` renames it, is written
+    /// after [`KEYWORD`] for the text to parse; [`Raw`] drops it again.
+    fn name(&mut self, n: &str) {
+        if self.linking
+            && matches!(
+                n,
+                "if" | "else" | "for" | "in" | "let" | "try" | "fallback" | "otherwise" | "func"
+            )
+        {
+            self.keywords.push(self.out.len());
+            self.out.push_str(KEYWORD);
+        }
+        self.out.push_str(n);
+    }
+
+    fn mark(&mut self, m: Mark) {
+        if self.linking {
+            self.marks.push((self.out.len(), m));
         }
     }
 
@@ -425,6 +649,8 @@ impl Printer<'_> {
 
     fn truncate(&mut self, at: usize) {
         self.out.truncate(at);
+        self.marks.retain(|m| m.0 < at);
+        self.keywords.retain(|&k| k < at);
         if self.col.0 > at {
             self.col = (0, 0);
         }
@@ -502,6 +728,10 @@ impl Printer<'_> {
                         opts: self.opts,
                         out: String::new(),
                         imports: Vec::new(),
+                        marks: Vec::new(),
+                        links: Vec::new(),
+                        linking: false,
+                        keywords: Vec::new(),
                         trying: 0,
                         rendered: HashMap::new(),
                         col: (0, 0),
@@ -666,24 +896,30 @@ impl Printer<'_> {
                 value,
                 doc,
                 attrs,
+                link,
             } => {
                 if self.opts.docs
                     && let Some(doc) = doc
                 {
                     self.doc_lines(doc, depth);
                 }
+                if let Some(l) = link {
+                    self.mark(Mark::Field(*l));
+                }
                 let postfix = self.postfix_aliases();
                 if let Some(a) = alias
                     && !postfix
                 {
-                    self.out.push_str(a);
+                    self.name(a);
                     self.out.push('=');
                 }
                 self.out.push_str(label);
                 if let Some(a) = alias
                     && postfix
                 {
-                    let _ = write!(self.out, "~({a})");
+                    self.out.push_str("~(");
+                    self.name(a);
+                    self.out.push(')');
                 }
                 self.out.push_str(match (optional, required) {
                     (true, _) => "?",
@@ -736,7 +972,9 @@ impl Printer<'_> {
                 let _ = write!(self.out, "@{}({})", attr.name, attr.body);
             }
             Decl::Let { name, value } => {
-                let _ = write!(self.out, "let {name} = ");
+                self.out.push_str("let ");
+                self.name(name);
+                self.out.push_str(" = ");
                 self.expr(value, depth, 0);
             }
             Decl::Comprehension { clauses, body } => {
@@ -779,10 +1017,10 @@ impl Printer<'_> {
                 Clause::For { key, value, source } => {
                     self.out.push_str("for ");
                     if let Some(k) = key {
-                        self.out.push_str(k);
+                        self.name(k);
                         self.out.push_str(", ");
                     }
-                    self.out.push_str(value);
+                    self.name(value);
                     self.out.push_str(" in ");
                     self.expr(source, depth, 0);
                 }
@@ -791,7 +1029,9 @@ impl Printer<'_> {
                     self.expr(e, depth, 0);
                 }
                 Clause::Let { name, value } => {
-                    let _ = write!(self.out, "let {name} = ");
+                    self.out.push_str("let ");
+                    self.name(name);
+                    self.out.push_str(" = ");
                     self.expr(value, depth, 0);
                 }
                 _ => {}
@@ -896,6 +1136,13 @@ impl Printer<'_> {
                 if k.contains('|') && outer > 1 {
                     let _ = write!(self.out, "({k})");
                 } else {
+                    // Go's `basicType`: a single predeclared type may be shadowed by a field.
+                    if matches!(
+                        &*k,
+                        "bool" | "string" | "bytes" | "int" | "float" | "number"
+                    ) {
+                        self.mark(Mark::Predeclared);
+                    }
                     self.out.push_str(&k);
                 }
             }
@@ -932,9 +1179,15 @@ impl Printer<'_> {
                     self.decl(d, depth + 1);
                     if !self.opts.compact && self.out[mark..].contains('\n') {
                         let d = self.out.split_off(mark + 1);
+                        let (marks, keywords) = (self.marks.clone(), self.keywords.clone());
                         self.truncate(mark + 1);
                         self.out.push('\n');
                         self.indent(depth + 1);
+                        // The marks of the declaration move with it.
+                        let by = self.out.len() - (mark + 1);
+                        let moved = |o: usize| if o > mark { o + by } else { o };
+                        self.marks = marks.into_iter().map(|(o, m)| (moved(o), m)).collect();
+                        self.keywords = keywords.into_iter().map(moved).collect();
                         self.out.push_str(&d);
                         self.newline();
                         self.indent(depth);
@@ -984,7 +1237,16 @@ impl Printer<'_> {
                 }
                 self.out.push(']');
             }
-            Expr::Ident(n) => self.out.push_str(n),
+            Expr::Ident(n) => {
+                if n == "self" {
+                    self.mark(Mark::Predeclared);
+                }
+                self.name(n);
+            }
+            Expr::Ref(n, r) => {
+                self.mark(Mark::Ref(*r));
+                self.name(n);
+            }
             Expr::Import(path) => {
                 let n = self.import(path, None);
                 self.out.push_str(&n);
@@ -993,13 +1255,15 @@ impl Printer<'_> {
                 let n = self.import(path, Some(alias));
                 self.out.push_str(&n);
             }
-            Expr::Builtin(name) => match name.rsplit_once('.') {
-                Some((path, f)) => {
+            Expr::Builtin(name) => {
+                if let Some((path, f)) = name.rsplit_once('.') {
                     let n = self.import(path, None);
                     let _ = write!(self.out, "{n}.{f}");
+                } else {
+                    self.mark(Mark::Predeclared);
+                    self.out.push_str(name);
                 }
-                None => self.out.push_str(name),
-            },
+            }
             Expr::Selector(x, sel) => {
                 self.expr(x, depth, 8);
                 self.out.push('.');
@@ -1063,6 +1327,9 @@ impl Printer<'_> {
                 self.expr(x, depth, 8);
                 self.out.push_str("...");
             }
+            // The source of a function literal; the final formatting pass gives it its
+            // canonical form, as Go re-parses and formats it.
+            Expr::Func(src) => self.out.push_str(src),
             Expr::Alias(name, x) => {
                 self.out.push_str(name);
                 self.out.push('=');
@@ -1331,6 +1598,22 @@ mod tests {
             }
         });
         assert!(h.join().is_ok());
+    }
+
+    /// Go's encoder simplifies (`cue def`): `[string]: _` folds into `...`.
+    #[test]
+    fn simplify_folds_top_patterns() {
+        let mut ctx = crate::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "#A: {\n\tx: int\n\t[string]: _\n}\n")
+            .unwrap();
+        let def = crate::PrintOptions {
+            schema: true,
+            indent: "\t".into(),
+            simplify: true,
+            ..crate::PrintOptions::default()
+        };
+        assert_eq!(ctx.print(v, &def), "#A: {\n\tx: int\n\t...\n}\n");
     }
 
     #[test]

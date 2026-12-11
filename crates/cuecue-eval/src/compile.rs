@@ -12,6 +12,7 @@
 
 mod decl;
 mod expr;
+mod func;
 pub(crate) use expr::builtin_range_name;
 
 use std::sync::Arc;
@@ -70,6 +71,9 @@ enum Binding {
     LabelAlias,
     /// The value of the field a pattern applies to.
     ValueAlias,
+    /// An old-style value alias of field `f: X=v` (Go's `ValueReference`): the vertex `v` is
+    /// evaluated in, as `f` of the instance being evaluated, not of where `v` is written.
+    FieldValue(Label),
     /// The label of a regular field, as a string (`a~(K,V)`'s `K`).
     LabelString(Label),
     /// An import; whether its name was written in the spec and differs from the default one.
@@ -82,6 +86,9 @@ enum Binding {
     Dynamic(AstExpr),
     /// The label of such a field (`(k)~(K,V)`'s `K`).
     DynamicLabel,
+    /// A function parameter, seen from a parameter constraint, default or result, where
+    /// referring to it is reserved.
+    ReservedParam,
 }
 
 #[derive(Debug, Default)]
@@ -124,6 +131,8 @@ pub(crate) struct Compiler<'a> {
     pub(crate) errors: Vec<CompileError>,
     /// Compile for a language version before v0.18 (see `StructLit::legacy_embed`).
     pub(crate) legacy_embed: bool,
+    /// The file being compiled has `@experiment(functions)`.
+    pub(crate) functions: bool,
     /// Files without a package clause declare their fields across files too (the synthetic
     /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
     pub(crate) anon_file_scope: bool,
@@ -173,6 +182,7 @@ impl<'a> Compiler<'a> {
             imports,
             errors: Vec::new(),
             legacy_embed: false,
+            functions: false,
             anon_file_scope: false,
             outer: FxSet::default(),
             frames: Vec::new(),
@@ -252,6 +262,7 @@ impl<'a> Compiler<'a> {
                         && a.body(self.src).split(',').any(|e| e.trim() == name)
                 })
             };
+            self.functions = experiment("functions");
             if experiment("shortcircuit") {
                 self.prog.short_circuit.push(f.file);
             }
@@ -579,6 +590,10 @@ impl<'a> Compiler<'a> {
             }
             Some(Binding::LabelAlias) => Ir::LabelRef { up },
             Some(Binding::ValueAlias) => Ir::ValueRef { up },
+            // Go: `Env(UpCount-1)`, the struct the value is evaluated in; with no struct
+            // between, the field itself.
+            Some(Binding::FieldValue(label)) if up == 0 => Ir::FieldRef { up, label },
+            Some(Binding::FieldValue(_)) => Ir::ValueRef { up: up - 1 },
             Some(Binding::LabelString(l)) => Ir::Str(Arc::from(l.name(self.int).as_str())),
             // Go's `LabelReference` for `K` outside the field's value (within it `K` is a
             // [`Binding::LabelAlias`]): the field is not on the stack, so it counts up through
@@ -610,6 +625,7 @@ impl<'a> Compiler<'a> {
                 self.used_imports.insert(name.into());
                 return bottom;
             }
+            Some(Binding::ReservedParam) => return self.reserved_param(name, pos),
             None if self.file_scope.contains(name) => Ir::FieldRef {
                 up,
                 label: Label::ident(self.int, name, self.pkg),
@@ -631,7 +647,7 @@ impl<'a> Compiler<'a> {
         // for printing.
         let named = match (&ir, found) {
             (Ir::LabelRef { .. } | Ir::ValueRef { .. }, _) => true,
-            (Ir::FieldRef { label, .. }, Some(Binding::Field(_))) => {
+            (Ir::FieldRef { label, .. }, Some(Binding::Field(_) | Binding::FieldValue(_))) => {
                 label.selector(self.int) != name
             }
             _ => false,

@@ -4,6 +4,7 @@ cl-1204137
 cmd_after
 cmd_baddisplay
 cmd_concurrent
+cmd_datafiles
 cmd_debug
 cmd_dep
 cmd_depissue
@@ -124,12 +125,14 @@ exp_gengotypes_outfile
 exp_gengotypes_output
 exp_gengotypes_preamble_attrs
 exp_writefs
+experiment_error
 export
 export_compact
 export_cue
 export_defaulterr
 export_err
 export_escape
+export_expr
 export_force
 export_issue2354
 export_issue2391
@@ -137,6 +140,7 @@ export_issue3341
 export_issue3368
 export_issue3371
 export_issue3511
+export_issue3616
 export_issue3999
 export_let_nested
 export_list
@@ -175,6 +179,7 @@ fmt_multi
 fmt_parent
 fmt_simplify
 fmt_stdin
+func_lazy_argument
 get_crd_basic
 get_crd_complex
 get_crd_errors
@@ -259,7 +264,9 @@ issue749
 issue826
 issue986
 json_syntax_error
+language_version_eval
 language_version_fix
+language_version_generate
 language_version_module
 load_module_context
 load_pkg
@@ -357,6 +364,7 @@ modupgrade_symlink_root
 modupgrade_unloadable
 modupgrade_unparseable
 modupgrade_version_args
+mtime_unchanged
 no_read_stdin
 numeric_ranges
 openapiv2
@@ -417,6 +425,7 @@ stdin_read_once
 symlink
 test_files
 toolonly
+trim
 trim_force
 trim_package
 trim_stdin
@@ -430,11 +439,14 @@ vet_disjunction
 vet_embed
 vet_expr
 vet_file
+vet_func_contracts
 vet_hidden_import
 vet_issue1395
 vet_issue1926
 vet_issue2273
+vet_issue2511
 vet_issue2704
+vet_issue2778
 vet_issue3706
 vet_issue3726
 vet_issue4200

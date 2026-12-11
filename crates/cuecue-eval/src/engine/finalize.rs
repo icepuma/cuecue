@@ -21,6 +21,8 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        // Go's `runChecks` runs every check on the value, then adds each error.
+        let mut errs = Vec::new();
         for (vd, p) in vds {
             // A validator that unifies the value with a schema (`matchN(1, [#x])` embedded in
             // the value) meets itself on that copy: only the outer application checks.
@@ -32,9 +34,13 @@ impl Engine {
             let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
             self.validating.pop();
             if let Err(b) = r {
-                self.add_err(v, b.first_at(p).primary().arc());
-                return;
+                // Go names the validated vertex, so the error is at its positions.
+                let ps = self.node_positions(v);
+                errs.push(b.at_all(&ps).arc());
             }
+        }
+        for b in errs {
+            self.add_err(v, b);
         }
     }
 
@@ -150,6 +156,7 @@ impl Engine {
             }
         }
         self.check_composite_validators(v);
+        self.run_default_checks(v);
         self.store.vm(v).status = Status::Final;
         self.stat_reclaim(v);
         self.leave();

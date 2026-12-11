@@ -83,7 +83,7 @@ pub(crate) struct CloseCtx {
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct StructRec {
     /// The `Ir::Struct` expression.
     pub lit: ExprId,
@@ -92,6 +92,10 @@ pub(crate) struct StructRec {
     pub comp: u32,
     /// How many more times it was unified in.
     pub repeats: u32,
+    /// The environment of its declarations (the scope its `let`s are bound in), and those of
+    /// each repeat.
+    pub env: EnvId,
+    pub repeat_envs: Vec<EnvId>,
     /// Added through a definition (Go's `StructInfo.fromDef`).
     // ponytail: any closedness group counts, close() included; Go marks definitions only.
     pub from_def: bool,
@@ -162,6 +166,13 @@ pub(crate) struct Allowed {
     pub open: bool,
 }
 
+/// See [`Extra::call_part`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallPart {
+    Result,
+    Args,
+}
+
 /// What last changed the kind of a vertex (Go's `nodeContext.kindExpr`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum KindExpr {
@@ -190,6 +201,10 @@ pub(crate) struct Extra {
     pub followed: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
+    /// the result take the path of the call site followed by their path within the
+    /// result; errors at or under the arguments take the path of the call site.
+    pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
     pub patterns: Vec<Pattern>,
@@ -262,6 +277,10 @@ pub(crate) enum DisjKey {
 pub(crate) struct Vertex {
     pub label: Label,
     pub parent: Option<VertexId>,
+    /// This vertex or an ancestor evaluates an inline expression ([`Extra::temp_of`]). Kept
+    /// by [`Store::new_vertex`], [`Store::set_parent`] and [`Store::mark_temp`], so the engine
+    /// does not walk to the root for it on every expansion.
+    pub in_temp: bool,
     pub arc_type: ArcType,
     pub status: Status,
     pub conjuncts: Vec<Conjunct>,
@@ -270,6 +289,8 @@ pub(crate) struct Vertex {
     pub kind: Kind,
     /// The concrete scalar, if any.
     pub scalar: Option<Value>,
+    /// Where the scalar came from (Go's `Pos` of the scalar value).
+    pub scalar_pos: Pos,
     /// The error, if the vertex evaluated to bottom.
     pub err: Option<Arc<Bottom>>,
     /// Set when the vertex was replaced by another (structure sharing, single disjunct).
@@ -309,6 +330,7 @@ impl Vertex {
             arcs: Vec::new(),
             kind: Kind::TOP,
             scalar: None,
+            scalar_pos: Pos::NONE,
             err: None,
             forward: None,
             shared: false,
@@ -323,6 +345,7 @@ impl Vertex {
             kind_def: 0,
             scalar_def: 0,
             extra: None,
+            in_temp: false,
         }
     }
 
@@ -362,8 +385,32 @@ pub(crate) const INDEX_THRESHOLD: usize = 8;
 impl Store {
     pub(crate) fn new_vertex(&mut self, label: Label, parent: Option<VertexId>) -> VertexId {
         let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
-        self.vertices.push(Vertex::new(label, parent));
+        let mut x = Vertex::new(label, parent);
+        x.in_temp = parent.is_some_and(|p| self.v(p).in_temp);
+        self.vertices.push(x);
         id
+    }
+
+    /// Makes `v` the vertex evaluating the inline expression `e`.
+    pub(crate) fn mark_temp(&mut self, v: VertexId, e: ExprId) {
+        let x = self.vm(v);
+        x.extra().temp_of = Some(e);
+        x.in_temp = true;
+    }
+
+    /// Moves `v` under `parent`, updating [`Vertex::in_temp`] below it.
+    pub(crate) fn set_parent(&mut self, v: VertexId, parent: Option<VertexId>) {
+        self.vm(v).parent = parent;
+        let mut stack = vec![v];
+        while let Some(w) = stack.pop() {
+            let x = self.v(w);
+            let in_temp = x.extra.as_ref().is_some_and(|e| e.temp_of.is_some())
+                || x.parent.is_some_and(|p| self.v(p).in_temp);
+            if in_temp != x.in_temp || w == v {
+                stack.extend(x.arcs.iter().copied());
+                self.vm(w).in_temp = in_temp;
+            }
+        }
     }
 
     pub(crate) fn new_env(&mut self, env: Env) -> EnvId {

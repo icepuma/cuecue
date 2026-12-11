@@ -421,11 +421,10 @@ impl Loader<'_> {
                     })
                 })?,
             };
+            // XML without a variant (`xml+koala:`) fails when it is decoded, as Go's decoder
+            // does (`internal/encoding`).
             let kind = match kind {
                 FileKind::Ini(f) => FileKind::Ini(scope.flavor.or(f)),
-                FileKind::Unsupported("xml") => {
-                    return Err(LoadError::new("xml requires a variant, such as: xml+koala"));
-                }
                 k => k,
             };
             // `-` is the configured stdin, else a file named `-` (e.g. an overlay entry).

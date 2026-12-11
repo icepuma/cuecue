@@ -15,6 +15,8 @@ use crate::store::{ConjExpr, Conjunct as Conj, EnvId, Status, VertexId};
 pub enum SrcKind {
     /// A field, pattern constraint or dynamic field: the offset of its label.
     Field,
+    /// A `let` declaration of a struct: the offset of `let`.
+    Let,
     /// An identifier: a reference, `_` or a basic type (`int`).
     Ident,
     Selector,
@@ -100,7 +102,7 @@ impl Runtime {
             Ir::Call { .. } => SrcKind::Call,
             Ir::Unary { .. } | Ir::Bound { .. } => SrcKind::Unary,
             Ir::Binary { .. } | Ir::Unify(..) | Ir::Disjunction { .. } => SrcKind::Binary,
-            Ir::Bottom(_) | Ir::Open(_) => SrcKind::Other,
+            Ir::Bottom(_) | Ir::Open(_) | Ir::Func(_) => SrcKind::Other,
         }
     }
 
@@ -111,9 +113,16 @@ impl Runtime {
     fn conjunct_info(&self, owner: VertexId, c: &Conj) -> ConjunctInfo {
         let (field, expr, default_branches) = match c.expr {
             ConjExpr::Expr(e) => {
-                let field = match self.eng.prog.label_pos.get(&e) {
-                    Some(&p) => Src::at(p, SrcKind::Field),
-                    None => self.expr_src(e),
+                let prog = &self.eng.prog;
+                // The `let` whose expression `e` is.
+                let let_pos = || {
+                    let i = prog.lets.iter().position(|&x| x == e)?;
+                    prog.let_pos.get(i).copied()
+                };
+                let field = match (prog.label_pos.get(&e), let_pos()) {
+                    (Some(&p), _) => Src::at(p, SrcKind::Field),
+                    (None, Some(p)) => Src::at(p, SrcKind::Let),
+                    (None, None) => self.expr_src(e),
                 };
                 let defaults = match self.eng.prog.ir(e) {
                     Ir::Disjunction {
@@ -141,8 +150,27 @@ impl Runtime {
     /// evaluating it.
     pub fn leaf_conjuncts(&mut self, v: VertexId) -> Vec<ConjunctInfo> {
         self.resolved(v);
+        if self.is_cleared_disjunct(v) {
+            return Vec::new();
+        }
         let cs = self.eng.store.v(v).conjuncts.clone();
         cs.iter().map(|c| self.conjunct_info(v, c)).collect()
+    }
+
+    /// Whether `v` is one of the values of a disjunction of several: Go's
+    /// `finalizeDisjunctions` drops their conjuncts (they would tell more than the value).
+    fn is_cleared_disjunct(&self, v: VertexId) -> bool {
+        let x = self.eng.store.v(v);
+        if !x.is_disjunct {
+            return false;
+        }
+        let Some(p) = x.parent else { return false };
+        let px = self.eng.store.v(p);
+        px.is_disjunction
+            && px
+                .disjuncts()
+                .iter()
+                .any(|d| matches!(d.value, crate::value::Value::Vertex(w) if w == v))
     }
 
     /// The struct literals unified into `v` (Go's `Vertex.Structs[].StructLit.Src`).
@@ -157,21 +185,62 @@ impl Runtime {
     }
 
     /// The arcs of `v` in insertion order after evaluating it (Go's `Vertex.Arcs` once
-    /// finalized), fields that do not exist left out. A vertex sharing another's value has
-    /// none: see [`Runtime::base_vertex`].
+    /// finalized), fields that do not exist left out, then its `let`s: for each struct
+    /// literal unified in, the value each of its `let`s takes there, as references to it
+    /// resolve. A vertex sharing another's value has none: see [`Runtime::base_vertex`].
     pub fn evaluated_arcs(&mut self, v: VertexId) -> Vec<VertexId> {
         self.resolved(v);
-        let arcs = self.eng.store.v(v).arcs.clone();
-        arcs.into_iter()
+        let x = self.eng.store.v(v);
+        let arcs = x.arcs.clone();
+        let structs = x
+            .extra
+            .as_ref()
+            .map_or_else(Vec::new, |e| e.structs.clone());
+        let mut out: Vec<VertexId> = arcs
+            .into_iter()
             .filter(|&a| self.eng.store.v(a).arc_type != crate::ir::ArcType::NotPresent)
-            .collect()
+            .collect();
+        for r in structs {
+            let lets = self.eng.prog.struct_lets(r.sid).to_vec();
+            for env in std::iter::once(r.env).chain(r.repeat_envs) {
+                for &(_, id) in &lets {
+                    out.push(self.eng.let_vertex(env, id));
+                }
+            }
+        }
+        out
     }
 
     /// The vertex whose value `v` takes (Go's `BaseValue.(*Vertex)`): the one it shares
     /// (structure sharing) or the single disjunct it resolved to.
     pub fn base_vertex(&mut self, v: VertexId) -> Option<VertexId> {
         self.resolved(v);
-        self.eng.store.v(v).forward
+        let f = self.eng.store.v(v).forward?;
+        Some(self.rooted_arc(f))
+    }
+
+    /// The vertex Go's evaluator has for `v`. Evaluating a vertex again (adding a conjunct
+    /// to it once evaluated, as a comprehension yielding into the struct it ranges over does)
+    /// replaces its arcs, where Go adds to the same ones: a retired arc, or one below it,
+    /// stands for the arc at the same place in the live vertex (a `for` variable bound
+    /// before is the rooted arc in Go). A `for` variable is the arc it is bound to.
+    fn rooted_arc(&mut self, v: VertexId) -> VertexId {
+        let x = self.eng.store.v(v);
+        // A `for` value variable is bound to the arc it ranges over.
+        if x.conjuncts.is_empty()
+            && !x.shared
+            && let Some(f) = x.forward
+        {
+            return self.rooted_arc(f);
+        }
+        let (label, parent) = (x.label, x.parent);
+        let Some(p) = parent else { return v };
+        let q = self.rooted_arc(p);
+        if q == p && !self.eng.retired.contains(&v) {
+            return v;
+        }
+        self.eng.expand(q);
+        self.eng.store.arc(q, label).unwrap_or(v)
     }
 
     /// `v`, or the disjunct it resolved to (Go's `Vertex.DerefDisjunct`): forwarding is
@@ -231,11 +300,40 @@ impl Runtime {
                 groups.push((f, vec![c]));
             }
         }
+        // Go's `processListLit` turns `[a, ...T]` into the pattern `>=1: T`; equal patterns
+        // (the same start) share a constraint.
+        let (rest, starts) = self
+            .eng
+            .store
+            .v(w)
+            .extra
+            .as_ref()
+            .map_or_else(Default::default, |e| {
+                (e.list_rest.clone(), e.list_rest_start.clone())
+            });
+        let mut lists: Vec<(u32, Vec<Conj>)> = Vec::new();
+        for ((t, env, close), n) in rest.into_iter().zip(starts) {
+            let c = Conj {
+                expr: ConjExpr::Expr(t),
+                env,
+                close,
+            };
+            match lists.iter_mut().find(|(m, _)| *m == n) {
+                Some((_, cs)) => cs.push(c),
+                None => lists.push((n, vec![c])),
+            }
+        }
         let label = Label::string(&mut self.eng.int, "*");
-        groups
+        let lists: Vec<VertexId> = lists
             .into_iter()
             .map(|(_, cs)| self.scratch(Some(w), label, cs))
-            .collect()
+            .collect();
+        let mut out: Vec<VertexId> = groups
+            .into_iter()
+            .map(|(_, cs)| self.scratch(Some(w), label, cs))
+            .collect();
+        out.extend(lists);
+        out
     }
 
     /// The branches of the disjunctions of `v`, evaluated (Go's `findDisjunctions`): the
@@ -319,7 +417,7 @@ impl Runtime {
                 Ir::Unify(x, y) => kids.extend([x, y]),
                 Ir::Disjunction { elems, .. } => kids.extend(elems.iter().map(|(x, _)| *x)),
                 Ir::Interpolation { exprs, .. } => kids.extend(exprs),
-                Ir::Call { func, args } => {
+                Ir::Call { func, args, .. } => {
                     kids.push(func);
                     kids.extend(args);
                 }
@@ -328,7 +426,8 @@ impl Runtime {
                 Ir::LabelRef { up } => {
                     let fe = self.eng.env_up(env, up);
                     if let Some(s) = self.expr_src(e) {
-                        out.push((s, self.eng.store.env(fe).vertex));
+                        let t = self.rooted_arc(self.eng.store.env(fe).vertex);
+                        out.push((s, t));
                     }
                 }
                 Ir::FieldRef { .. }
@@ -340,6 +439,7 @@ impl Runtime {
                     if let Some(s) = self.expr_src(e)
                         && let Ok(Some(t)) = self.eng.resolve(e, env)
                     {
+                        let t = self.rooted_arc(t);
                         out.push((s, t));
                     }
                 }
@@ -421,6 +521,7 @@ impl Runtime {
                 )
                 && let Ok(Some(t)) = self.eng.resolve(e, c.c.env)
             {
+                let t = self.rooted_arc(t);
                 conj.extend(self.eng.store.v(t).conjuncts.iter().cloned());
                 continue;
             }
@@ -437,11 +538,20 @@ impl Runtime {
         self.subsumes_defaults(v, x)
     }
 
-    /// Go's `Vertex.IsClosedList`.
+    /// Go's `Vertex.IsClosedList`: a closed list literal was unified in (its length is
+    /// fixed, `!ListMarker.IsOpen`), or no literal had an ellipsis and the list is closed
+    /// like a struct (`@experiment(openlists)`).
     fn is_closed_list(&mut self, v: VertexId) -> bool {
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
-        x.is_list && !x.list_open
+        if !x.is_list {
+            return false;
+        }
+        if x.extra.as_ref().is_some_and(|e| e.list_len.is_some()) {
+            return true;
+        }
+        let a = x.allowed();
+        !x.list_open && !a.is_empty() && a.iter().all(|g| !g.open)
     }
 
     /// The struct literal conjunct of `v` at `src`, re-evaluated on its own with the parent

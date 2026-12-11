@@ -20,6 +20,27 @@ pub(crate) struct Gen<'s> {
     /// Strings always as plain double-quoted literals (Go's `ast.NewString`, as the INI decoder
     /// builds them), never multi-line or `#`-quoted.
     pub plain: bool,
+    /// JSON input (Go's `PatchExpr`): the generated offsets of the `[` and `{` of lists and
+    /// structs whose layout the formatter decides, for [`format_reflowed`].
+    pub reflow: Option<Vec<u32>>,
+    /// How lists and structs are laid out.
+    pub layout: Layout,
+}
+
+/// How `cue import` lays out a data file's lists and structs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Layout {
+    /// As in the source (YAML).
+    #[default]
+    Source,
+    /// JSON as written, with its commas and line breaks: a JSON string hoisted by
+    /// `cue import -R`, which Go parses as CUE without `PatchExpr`.
+    JsonSource,
+    /// Go's `PatchExpr` (JSON).
+    Json,
+    /// Go's TOML decoder: arrays without positions, inline tables on one line, tables
+    /// broken.
+    Toml,
 }
 
 /// The state of `cue import -R` hoisting (Go's `hoister`).
@@ -92,6 +113,79 @@ impl Gen<'_> {
         let src = self.src?;
         let at = (n.span().start as usize).min(src.len());
         Some(src.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count())
+    }
+
+    /// Go's `PatchExpr` rule for the list or map `n` of JSON input: reflowed unless it spans
+    /// at most 50 bytes and an element (a field's label or value) has space before it.
+    pub(crate) fn reflows(&self, n: NodeRef<'_, '_>) -> bool {
+        match self.layout {
+            // Go's TOML arrays have no positions; tables and inline tables set theirs.
+            Layout::Toml => return matches!(n.kind(), Kind::List(_)) && !self.table_array(n),
+            Layout::Source | Layout::JsonSource => return false,
+            Layout::Json => {}
+        }
+        let Some(src) = self.src else {
+            return true;
+        };
+        if n.span().end - n.span().start > 50 {
+            return true;
+        }
+        let spaced = |x: NodeRef<'_, '_>| {
+            let at = x.span().start as usize;
+            at > 0
+                && src
+                    .as_bytes()
+                    .get(at - 1)
+                    .is_some_and(u8::is_ascii_whitespace)
+        };
+        match n.kind() {
+            Kind::List(_) => !n.items().any(spaced),
+            _ => !n.entries().any(|(k, v)| spaced(k) || spaced(v)),
+        }
+    }
+
+    /// JSON input, laid out as Go's `PatchExpr` leaves it.
+    fn json(&self) -> bool {
+        matches!(self.layout, Layout::Json | Layout::JsonSource)
+    }
+
+    /// The source byte `n` starts at.
+    fn first_byte(&self, n: NodeRef<'_, '_>) -> Option<u8> {
+        self.src?.as_bytes().get(n.span().start as usize).copied()
+    }
+
+    /// A TOML array of tables (`[[a]]`): its elements are tables, not inline ones.
+    fn table_array(&self, n: NodeRef<'_, '_>) -> bool {
+        n.items()
+            .next()
+            .is_some_and(|t| matches!(t.kind(), Kind::Map(_)) && self.first_byte(t) != Some(b'{'))
+    }
+
+    /// Whether the source has a line break between `n` and the token before it.
+    fn newline_before(&self, n: NodeRef<'_, '_>) -> bool {
+        self.newline_at(n.span().start)
+    }
+
+    /// Whether the source has a line break before the token at `at`.
+    fn newline_at(&self, at: u32) -> bool {
+        let Some(src) = self.src else {
+            return false;
+        };
+        let before = &src.as_bytes()[..(at as usize).min(src.len())];
+        before
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_whitespace())
+            .any(|&b| b == b'\n')
+    }
+
+    /// Records the `[` or `{` about to be written for `n` if it is reflowed.
+    fn open(&mut self, n: NodeRef<'_, '_>) -> bool {
+        let reflowed = self.reflow.is_some() && self.reflows(n);
+        if let (true, Some(r)) = (reflowed, &mut self.reflow) {
+            r.push(u32::try_from(self.out.len()).unwrap_or(u32::MAX));
+        }
+        reflowed
     }
 
     fn mark(&mut self, n: NodeRef<'_, '_>) {
@@ -188,6 +282,11 @@ impl Gen<'_> {
         let mut g = Gen {
             src: Some(s),
             hoist: self.hoist.take(),
+            layout: if enc == "json" {
+                Layout::JsonSource
+            } else {
+                Layout::Source
+            },
             ..Gen::default()
         };
         g.value(doc, depth);
@@ -240,14 +339,31 @@ impl Gen<'_> {
             Kind::String(s) | Kind::DateTime(s, _) => self.out.push_str(&string(s, depth)),
             Kind::Bytes(b) => self.out.push_str(&bytes(b)),
             Kind::List(_) => {
+                // JSON input and reflowed lists are written with JSON's commas and line breaks:
+                // the formatter keeps them where Go's `PatchExpr` does.
+                let reflowed = self.open(n);
+                let faithful = reflowed || self.json();
                 self.out.push('[');
                 // Elements spread over several source lines get one line each.
                 let lines: Vec<Option<usize>> = n.items().map(|it| self.line(it)).collect();
-                let broke = (lines.first().is_some_and(Option::is_some)
-                    && lines.first() != lines.last())
-                    || n.items().any(|it| it.comments().next().is_some());
+                // Go's TOML decoder breaks an array of tables before each table and `]`.
+                let broke = !faithful
+                    && ((self.layout == Layout::Toml && self.table_array(n))
+                        || (lines.first().is_some_and(Option::is_some)
+                            && lines.first() != lines.last())
+                        || n.items().any(|it| it.comments().next().is_some()));
                 for (i, it) in n.items().enumerate() {
-                    if broke {
+                    if faithful {
+                        if i > 0 {
+                            self.out.push(',');
+                        }
+                        if self.newline_before(it) {
+                            self.out.push('\n');
+                            indent(&mut self.out, depth + 1);
+                        } else if i > 0 {
+                            self.out.push(' ');
+                        }
+                    } else if broke {
                         self.out.push('\n');
                         indent(&mut self.out, depth + 1);
                     } else if i > 0 {
@@ -260,7 +376,7 @@ impl Gen<'_> {
                     }
                     self.line_comment(it);
                 }
-                if broke {
+                if broke || (faithful && self.newline_at(n.span().end.saturating_sub(1))) {
                     self.out.push('\n');
                     indent(&mut self.out, depth);
                 }
@@ -272,11 +388,56 @@ impl Gen<'_> {
                     self.out.push_str("{}");
                     return;
                 }
-                // A single field stays on one line when its value does.
-                if len == 1 {
+                // A JSON struct `PatchExpr` keeps as written: JSON's commas and line breaks.
+                if self.json() && !self.reflows(n) {
+                    self.out.push('{');
+                    for (i, (k, v)) in n.entries().enumerate() {
+                        if i > 0 {
+                            self.out.push(',');
+                        }
+                        if self.newline_before(k) {
+                            self.out.push('\n');
+                            indent(&mut self.out, depth + 1);
+                        } else if i > 0 {
+                            self.out.push(' ');
+                        }
+                        self.mark(k);
+                        let name = k.as_str().unwrap_or_default();
+                        self.out.push_str(&label(name));
+                        self.out.push_str(": ");
+                        if !self.hoisted(name, v, depth + 1) {
+                            self.field_value(v, depth + 1);
+                        }
+                    }
+                    if self.newline_at(n.span().end.saturating_sub(1)) {
+                        self.out.push('\n');
+                        indent(&mut self.out, depth);
+                    }
+                    self.out.push('}');
+                    return;
+                }
+                // A TOML inline table stays on one line, as Go's decoder builds it.
+                if self.layout == Layout::Toml && self.first_byte(n) == Some(b'{') {
+                    self.out.push('{');
+                    for (i, (k, v)) in n.entries().enumerate() {
+                        if i > 0 {
+                            self.out.push_str(", ");
+                        }
+                        self.mark(k);
+                        self.out.push_str(&label(k.as_str().unwrap_or_default()));
+                        self.out.push_str(": ");
+                        self.field_value(v, depth + 1);
+                    }
+                    self.out.push('}');
+                    return;
+                }
+                // A single field stays on one line when its value does, but for a TOML table.
+                if len == 1 && self.layout != Layout::Toml {
                     let mark = self.out.len();
                     let map_len = self.map.as_ref().map(Vec::len);
+                    let reflow_len = self.reflow.as_ref().map(Vec::len);
                     let hoist = self.hoist.clone();
+                    self.open(n);
                     self.out.push('{');
                     self.fields(n, depth + 1);
                     self.out.push('}');
@@ -288,7 +449,11 @@ impl Gen<'_> {
                     if let (Some(m), Some(l)) = (&mut self.map, map_len) {
                         m.truncate(l);
                     }
+                    if let (Some(r), Some(l)) = (&mut self.reflow, reflow_len) {
+                        r.truncate(l);
+                    }
                 }
+                self.open(n);
                 self.out.push_str("{\n");
                 indent(&mut self.out, depth + 1);
                 self.fields(n, depth + 1);
@@ -443,16 +608,65 @@ pub(crate) fn format(src: &str) -> String {
     cuecue_format::format_source(src, &opts).unwrap_or_else(|_| src.to_owned())
 }
 
+/// Formats `src`, generated from JSON with [`Gen::reflow`], as Go's `cue import` does after
+/// `PatchExpr`: nodes in the structs and lists at `reflowed` (sorted `{`/`[` offsets), and
+/// outside any struct or list if `root`, lose their relative positions, so the formatter lays
+/// them out by width rather than as written. With `no_pos`, their brackets lose their offsets
+/// too, as Go's TOML decoder builds lists without positions.
+pub(crate) fn format_reflowed(src: &str, root: bool, reflowed: &[u32], no_pos: bool) -> String {
+    use cuecue_format::{Node, Pos, RelPos};
+    let popts = cuecue_syntax::ParseOptions::default().with_node_comments();
+    let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
+    if !r.diagnostics.is_empty() {
+        return src.to_owned();
+    }
+    let (mut tree, file) = cuecue_format::lower(&r.ast, src);
+    let mut stack = vec![(file, root)];
+    let mut kids = Vec::new();
+    while let Some((n, outer)) = stack.pop() {
+        let flag = match tree.node_mut(n) {
+            Node::List {
+                lbrack: l,
+                rbrack: r,
+                ..
+            }
+            | Node::Struct {
+                lbrace: l,
+                rbrace: r,
+                ..
+            } => {
+                let f = l
+                    .offset()
+                    .is_some_and(|o| reflowed.binary_search(&o).is_ok());
+                if f && no_pos {
+                    *l = Pos::NONE;
+                    *r = Pos::NONE;
+                } else if f {
+                    *l = l.with_rel(RelPos::None);
+                    *r = r.with_rel(RelPos::None);
+                }
+                f
+            }
+            _ => outer,
+        };
+        if flag {
+            tree.set_rel(n, RelPos::None);
+        }
+        kids.clear();
+        tree.children(n, &mut kids);
+        stack.extend(kids.iter().map(|&k| (k, flag)));
+    }
+    let opts = cuecue_format::FormatOptions {
+        simplify: true,
+        ..cuecue_format::FormatOptions::default()
+    };
+    cuecue_format::print(&mut tree, file, &opts)
+}
+
 /// A data document as a CUE file body (fields for a map, else the bare value). With `src`,
-/// list layout follows the source lines (`cue import`).
-pub(crate) fn document(n: NodeRef<'_, '_>, src: Option<&str>) -> String {
-    document_with(
-        Gen {
-            src,
-            ..Gen::default()
-        },
-        n,
-    )
+/// list layout follows the source lines (`cue import`), laid out as `layout` says.
+pub(crate) fn document(n: NodeRef<'_, '_>, src: Option<&str>, layout: Layout) -> String {
+    document_with(Gen::new(src, layout), n)
 }
 
 /// [`document`] for data `cue` builds as an AST without positions (INI): lists on one line,
@@ -474,7 +688,29 @@ fn document_with(mut g: Gen<'_>, n: NodeRef<'_, '_>) -> String {
         g.value(n, 0);
     }
     g.out.push('\n');
-    format(&g.out)
+    let root = !matches!(n.kind(), Kind::Map(_)) || g.reflows(n);
+    g.finish(root)
+}
+
+impl<'s> Gen<'s> {
+    /// A generator for `cue import` of `src`.
+    pub(crate) fn new(src: Option<&'s str>, layout: Layout) -> Self {
+        Gen {
+            src,
+            reflow: matches!(layout, Layout::Json | Layout::Toml).then(Vec::new),
+            layout,
+            ..Gen::default()
+        }
+    }
+
+    /// The generated text formatted: reflowed with [`format_reflowed`] for JSON input, its
+    /// top-level fields too if `root`.
+    pub(crate) fn finish(&self, root: bool) -> String {
+        match &self.reflow {
+            Some(r) => format_reflowed(&self.out, root, r, self.layout == Layout::Toml),
+            None => format(&self.out),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -484,7 +720,62 @@ mod tests {
 
     fn cue(j: &str) -> String {
         let d = json::decode(j, FileId(0)).expect("json");
-        document(d.root().expect("root"), None)
+        document(d.root().expect("root"), None, Layout::Source)
+    }
+
+    /// `cue import` of JSON (Go's `PatchExpr`): large lists and lists without spaces are
+    /// laid out by width, small lists with spaces as written.
+    #[test]
+    fn json_import_reflows_like_go() {
+        let import = |j: &str| {
+            let d = json::decode(j, FileId(0)).expect("json");
+            document(d.root().expect("root"), Some(j), Layout::Json)
+        };
+        let ints: Vec<String> = (0..30).map(|i| i.to_string()).collect();
+        let a = format!("[\n {}\n]", ints.join(",\n "));
+        assert_eq!(
+            import(&format!(r#"{{"a": {a}}}"#)),
+            format!("a: [{}]\n", ints.join(", "))
+        );
+        assert_eq!(import("{\"b\": [\n 1,\n 2\n]}"), "b: [\n\t1,\n\t2,\n]\n");
+        let deep = format!("{}1{}", "[".repeat(60), "]".repeat(60));
+        let want = format!("[[[\n\t{}1{}\n]]]\n", "[".repeat(57), "]".repeat(57));
+        assert_eq!(import(&deep), want);
+        // A small struct with spaces keeps its layout, as do hoisted JSON strings.
+        assert_eq!(
+            import("{\"a\": {\"x\": 1,\n \"y\": 2}}"),
+            "a: {x: 1\n\ty: 2}\n"
+        );
+        let j = r#"{"s": "{\"x\": 1,\n \"y\": 2}"}"#;
+        let d = json::decode(j, FileId(0)).expect("json");
+        let doc = d.root().expect("root");
+        let mut g = Gen {
+            hoist: Some(Hoist::new(doc)),
+            ..Gen::new(Some(j), Layout::Json)
+        };
+        g.fields(doc, 0);
+        g.out.push('\n');
+        assert_eq!(
+            g.finish(false),
+            "s: json.Marshal(_cue_s)\nlet _cue_s = {x: 1\n\ty: 2}\n"
+        );
+    }
+
+    /// `cue import` of TOML: arrays by width, inline tables on one line, tables broken.
+    #[test]
+    fn toml_import_lays_out_like_go() {
+        let ints: Vec<String> = (0..60).map(|i| i.to_string()).collect();
+        let src = format!(
+            "a = [{}]\nf = {{x = 1, y = 2}}\n\n[[arr]]\nk = 1\n",
+            ints.join(", ")
+        );
+        let d = cuecue_encoding::toml::decode(&src, FileId(0)).expect("toml");
+        let out = document(d.root().expect("root"), Some(&src), Layout::Toml);
+        let a = format!("\t{},\n", ints.join(",\n\t"));
+        assert_eq!(
+            out,
+            format!("a: [\n{a}]\nf: {{x: 1, y: 2}}\narr: [\n\t{{\n\t\tk: 1\n\t}},\n]\n")
+        );
     }
 
     #[test]

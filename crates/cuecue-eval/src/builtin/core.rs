@@ -1,6 +1,6 @@
 //! Predeclared builtins: `len`, `close`, `and`, `or`, `div`, `mod`, `quo`, `rem`, `error`.
 
-use super::{Call, CallError, Package, Val};
+use super::{Call, CallError, Imp, Mode, Package, Val};
 use crate::engine::Closing;
 use crate::ir::Ir;
 use crate::kind::Kind;
@@ -20,7 +20,13 @@ pub(super) fn package() -> Package {
         .raw_func("close", &[Kind::TOP], Kind::TOP, close)
         .raw_func("__closeAll", &[Kind::TOP], Kind::TOP, close_all)
         .raw_func("__reclose", &[Kind::TOP], Kind::TOP, reclose)
-        .raw_func("and", &[Kind::LIST], Kind::TOP, and)
+        .func_with(
+            "and",
+            &[Kind::LIST],
+            Kind::TOP,
+            Mode::Value,
+            Imp::Static(and),
+        )
         .raw_func("or", &[Kind::LIST], Kind::TOP, or)
         .func("div", &int2, Kind::INT, div)
         .func("mod", &int2, Kind::INT, modulo)
@@ -121,10 +127,15 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
         b.len()
     } else if k.overlaps(Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING) {
         let s = c.eng.fmt_value(&v.0);
-        return Err(CallError::incomplete(format!(
-            "incomplete argument {s} (type {})",
-            k.name()
-        )));
+        // Go's `NewErrf(.., v, ..)`: also where the argument's value is written.
+        let mut pos = c.positions(&v);
+        if pos.is_empty() && !c.arg_pos(0).is_none() {
+            pos = vec![c.arg_pos(0)];
+        }
+        return Err(CallError {
+            pos,
+            ..CallError::incomplete(format!("incomplete argument {s} (type {})", k.name()))
+        });
     } else {
         return Err(CallError::new(format!(
             "invalid argument type {}",
@@ -225,8 +236,7 @@ fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
     let l = c.list(0)?;
     if l.is_empty() {
         // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
-        let e = CallError::incomplete("empty list in call to or");
-        return Err(CallError { raw: true, ..e });
+        return Err(CallError::incomplete("empty list in call to or"));
     }
     Ok(c.disjunction(l))
 }

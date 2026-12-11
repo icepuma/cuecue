@@ -1,5 +1,5 @@
-//! `go/printer`'s `formatDocComment`: a top-level `//` doc comment parsed and printed again
-//! as `go/doc/comment` does (`Parser.Parse`, `Printer.Comment`).
+//! Go's `go/doc/comment`: a doc comment parsed and printed again (`Parser.Parse`,
+//! `Printer.Comment`), as go/printer's `formatDocComment` does.
 
 use std::fmt::Write as _;
 
@@ -23,46 +23,9 @@ struct LinkDef {
     used: bool,
 }
 
-/// Go's `formatDocComment` for a list of `//` lines.
-pub(crate) fn format(list: &[String]) -> Vec<String> {
-    let mut text = String::new();
-    let mut directives = Vec::new();
-    for c in list {
-        let Some(after) = c.strip_prefix("//") else {
-            return list.to_vec();
-        };
-        if is_directive(after) {
-            directives.push(c.clone());
-            continue;
-        }
-        text.push_str(after.strip_prefix(' ').unwrap_or(after));
-        text.push('\n');
-    }
-    if text.is_empty() {
-        return list.to_vec();
-    }
-    let printed = comment(&text);
-    let mut out: Vec<String> = Vec::new();
-    let mut rest = printed.as_str();
-    while !rest.is_empty() {
-        let (line, r) = rest.split_once('\n').unwrap_or((rest, ""));
-        rest = r;
-        out.push(if line.is_empty() {
-            "//".to_owned()
-        } else if line.starts_with('\t') {
-            format!("//{line}")
-        } else {
-            format!("// {line}")
-        });
-    }
-    if !directives.is_empty() {
-        out.push("//".to_owned());
-        out.extend(directives);
-    }
-    out
-}
-
-fn is_directive(c: &str) -> bool {
+/// `isDirective` of go/ast and go/printer: a `//line`, `//extern`, `//export` or
+/// `//tool:name` comment, given without its `//`.
+pub(crate) fn is_directive(c: &str) -> bool {
     if c.starts_with("line ") || c.starts_with("extern ") || c.starts_with("export ") {
         return true;
     }
@@ -79,7 +42,7 @@ fn is_directive(c: &str) -> bool {
 }
 
 /// `Parser.Parse` then `Printer.Comment`.
-fn comment(text: &str) -> String {
+pub(crate) fn comment(text: &str) -> String {
     let lines = unindent(text.split('\n').map(ToOwned::to_owned).collect());
     let mut blocks = Vec::new();
     let mut links: Vec<LinkDef> = Vec::new();
@@ -758,41 +721,19 @@ fn auto_url(s: &str) -> Option<&str> {
 mod tests {
     #[test]
     fn reformats_like_gofmt() {
-        let lines: Vec<String> = [
-            "//foo bar",
-            "//   indented code",
-            "//",
-            "//",
-            "// - item",
-            "//  * x",
-            "// end",
-        ]
-        .map(String::from)
-        .to_vec();
+        let text = "foo bar\n  indented code\n\n\n- item\n * x\nend\n";
         assert_eq!(
-            super::format(&lines),
-            [
-                "// foo bar",
-                "//",
-                "//\tindented code",
-                "//",
-                "// - item",
-                "//   - x",
-                "//",
-                "// end",
-            ]
+            super::comment(text),
+            "foo bar\n\n\tindented code\n\n- item\n  - x\n\nend\n"
         );
     }
 
     #[test]
     fn doc_links_end_urls() {
-        let lines = vec![
-            "// http://x.com/[io.Reader]'' and http://x.com/[Foo]'' and [a/b.C]'' [a//b.C]''"
-                .to_owned(),
-        ];
+        let text = "http://x.com/[io.Reader]'' and http://x.com/[Foo]'' and [a/b.C]'' [a//b.C]''\n";
         assert_eq!(
-            super::format(&lines),
-            ["// http://x.com/[io.Reader]” and http://x.com/[Foo]'' and [a/b.C]” [a//b.C]”"]
+            super::comment(text),
+            "http://x.com/[io.Reader]” and http://x.com/[Foo]'' and [a/b.C]” [a//b.C]”\n"
         );
     }
 }

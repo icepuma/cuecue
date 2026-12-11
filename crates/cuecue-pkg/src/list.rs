@@ -19,29 +19,6 @@ const T: Kind = Kind::TOP;
 /// `adt.MaxRepeatCount`.
 const MAX_REPEAT_COUNT: i64 = 1_000_000;
 
-const SORT_CUE: &str = "
-Comparer: {
-	T:    _
-	x:    T
-	y:    T
-	less: bool
-}
-Ascending: {
-	Comparer
-	T:    number | string
-	x:    T
-	y:    T
-	less: x < y
-}
-Descending: {
-	Comparer
-	T:    number | string
-	x:    T
-	y:    T
-	less: x > y
-}
-";
-
 pub fn package() -> Package {
     Package::new("list")
         .func("Drop", &[L, I], L, drop)
@@ -82,7 +59,6 @@ pub fn package() -> Package {
             let l = string_args(c, 0)?;
             Ok(Val::bool(l.is_sorted()))
         })
-        .cue(SORT_CUE)
 }
 
 fn index(n: i64, len: usize) -> Result<usize, CallError> {
@@ -139,9 +115,12 @@ fn repeat(c: &mut Call<'_>) -> R {
 
 /// The elements of a list, with Go's `cue.Value.List` error message.
 fn list_of(c: &mut Call<'_>, v: &Val) -> Result<Vec<Val>, CallError> {
+    let pos = c.positions(v);
     c.as_list(v).map_err(|mut e| {
         if let Some(rest) = e.msg.strip_prefix("cannot use ") {
             e.msg = format!("cannot use value {rest}");
+            // Go's `cue.Value` error is where the value is written.
+            e.pos = pos;
         }
         e
     })
@@ -173,6 +152,8 @@ fn flatten_n(c: &mut Call<'_>) -> R {
     Ok(c.make_list(out))
 }
 
+/// Go's `MinItems`: too few elements are an error, incomplete if the list is open (more
+/// could still be added).
 fn min_items(c: &mut Call<'_>) -> R {
     let n = c.list(0)?.len();
     let min = c.int(1)?;
@@ -180,7 +161,11 @@ fn min_items(c: &mut Call<'_>) -> R {
     if n >= min {
         return Ok(Val::bool(true));
     }
-    fail(c, || format!("len(list) < MinItems({min}) ({n} < {min})"))
+    let open = c.is_open(&c.arg(0));
+    fail(c, || format!("len(list) < MinItems({min}) ({n} < {min})")).map_err(|mut e| {
+        e.incomplete = open;
+        e
+    })
 }
 
 fn max_items(c: &mut Call<'_>) -> R {
@@ -193,25 +178,38 @@ fn max_items(c: &mut Call<'_>) -> R {
     fail(c, || format!("len(list) > MaxItems({max}) ({n} > {max})"))
 }
 
+/// Go's `UniqueItems`: two equal elements are an error, incomplete unless the later one is
+/// final (it could still become different); the search stops at the first final pair.
 fn unique_items(c: &mut Call<'_>) -> R {
     let l = c.list(0)?;
-    for i in 0..l.len() {
+    let mut pair = None;
+    let mut is_final = false;
+    'outer: for i in 0..l.len() {
         for j in i + 1..l.len() {
             if equal(c, &l[i], &l[j]) {
-                if !c.in_validator() {
-                    return Ok(Val::bool(false));
+                pair = Some((i, j));
+                if c.is_final(&l[j]) {
+                    is_final = true;
+                    break 'outer;
                 }
-                let k = c.kind_of(&l[i]);
-                let msg = if k == Kind::LIST || k == Kind::STRUCT || !c.is_concrete(&l[i]) {
-                    format!("equal values at position {i} and {j}")
-                } else {
-                    format!("equal value ({}) at position {i} and {j}", c.format(&l[i]))
-                };
-                return fail(c, || msg);
             }
         }
     }
-    Ok(Val::bool(true))
+    let Some((i, j)) = pair else {
+        return Ok(Val::bool(true));
+    };
+    if !c.in_validator() {
+        return Ok(Val::bool(false));
+    }
+    let k = c.kind_of(&l[i]);
+    let msg = if k == Kind::LIST || k == Kind::STRUCT || !c.is_concrete(&l[i]) {
+        format!("equal values at position {i} and {j}")
+    } else {
+        format!("equal value ({}) at position {i} and {j}", c.format(&l[i]))
+    };
+    let mut e = CallError::raw(msg);
+    e.incomplete = !is_final;
+    Err(e)
 }
 
 fn match_n(c: &mut Call<'_>) -> R {
@@ -229,8 +227,14 @@ fn match_n(c: &mut Call<'_>) -> R {
     if !c.kind_of(&u).is_bottom() {
         return Ok(Val::bool(true));
     }
+    // Go: `c.NewPosf(token.NoPos, "%v matches ...", matchVertex, ...)` adds the positions
+    // of the match vertex's conjuncts.
+    let at = c.positions(&m);
     let (m, n) = (c.format(&m), c.format(&n));
-    fail(c, || format!("{m} matches {count} list items, want {n}"))
+    fail(c, || format!("{m} matches {count} list items, want {n}")).map_err(|mut e| {
+        e.at_all(&at);
+        e
+    })
 }
 
 fn sum(c: &mut Call<'_>) -> Result<Num, CallError> {
@@ -358,24 +362,24 @@ impl Sorter {
 }
 
 /// The `less` field as a bool, with Go's messages.
+/// Go reads it as a `cue.Value`, so an error about it is at the value too.
 fn as_less(c: &mut Call<'_>, v: &Val) -> Result<bool, CallError> {
     let k = c.kind_of(v);
     let concrete = c.is_concrete(v);
-    match c.as_bool(v) {
-        Ok(b) => Ok(b),
-        Err(e) if k.is_bottom() => Err(CallError { raw: false, ..e }),
-        Err(_) if !concrete => Err(CallError::incomplete(format!(
-            "incomplete bool: {}",
-            k.name()
-        ))),
+    let mut e = match c.as_bool(v) {
+        Ok(b) => return Ok(b),
+        Err(e) if k.is_bottom() => return Err(CallError { raw: false, ..e }),
+        Err(_) if !concrete => CallError::incomplete(format!("incomplete bool: {}", k.name())),
         Err(_) => {
             let text = scalar_text(c, v, k).unwrap_or_else(|| k.name());
-            Err(CallError::new(format!(
+            CallError::new(format!(
                 "cannot use {text} (type {}) as type bool",
                 k.name()
-            )))
+            ))
         }
-    }
+    };
+    e.at_all(&c.positions(v));
+    Err(e)
 }
 
 fn sort(c: &mut Call<'_>) -> R {

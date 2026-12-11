@@ -105,6 +105,12 @@ struct Exporter<'a> {
     clean: crate::hash::FxSet<VertexId>,
     /// The references of the shared vertices on the path (Go's `validator.sharedPositions`).
     shared: Vec<crate::ir::Pos>,
+    /// The first value without a data form (a function): Go's marshaling stops there,
+    /// after validation found no error.
+    unconvertible: Option<ExportError>,
+    /// The path of the vertex being exported: one stack, pushed and popped per level, so a
+    /// deep value does not copy its path at every level.
+    path: Vec<Label>,
 }
 
 impl Engine {
@@ -122,8 +128,13 @@ impl Engine {
             errs: Vec::new(),
             clean: crate::hash::FxSet::default(),
             shared: Vec::new(),
+            unconvertible: None,
+            path,
         };
-        let out = x.vertex(v, &path);
+        let out = x.vertex(v);
+        if let (true, Some(e)) = (x.errs.is_empty(), x.unconvertible.take()) {
+            return Err(vec![e]);
+        }
         if x.errs.is_empty() {
             Ok(out)
         } else {
@@ -132,50 +143,46 @@ impl Engine {
     }
 }
 
-impl Engine {
-    /// The value of exported data.
-    pub(crate) fn value_of_data(&mut self, x: &Exported) -> Value {
-        match x {
-            Exported::Null => Value::Null,
-            Exported::Bool(b) => Value::Bool(*b),
-            Exported::Num(n) => Value::Num(n.clone()),
-            Exported::String(s) => Value::str(s),
-            Exported::Bytes(b) => Value::Bytes(Arc::from(b.as_slice())),
-            Exported::List(xs) => {
-                let vs = xs.iter().map(|x| self.value_of_data(x)).collect();
-                self.make_list(vs)
-            }
-            Exported::Struct(fs) => {
-                let vs = fs
-                    .iter()
-                    .map(|(k, x)| (k.clone(), self.value_of_data(x)))
-                    .collect();
-                self.make_struct(vs)
-            }
+impl Exporter<'_> {
+    fn unconvertible(&mut self, err: Bottom) {
+        if self.unconvertible.is_none() {
+            self.unconvertible = Some(ExportError {
+                path: self.path.clone(),
+                err: err.arc(),
+            });
         }
     }
-}
 
-impl Exporter<'_> {
-    fn err(&mut self, path: &[Label], err: Arc<Bottom>) {
-        let path = err.path.as_deref().filter(|p| p.is_empty()).unwrap_or(path);
+    /// Records `err` at the current path.
+    fn err(&mut self, err: Arc<Bottom>) {
+        let path = err
+            .path
+            .as_deref()
+            .filter(|p| p.is_empty())
+            .unwrap_or(&self.path);
         if self.errs.iter().any(|e| {
             e.path == path && e.err.msg == err.msg && (!path.is_empty() || e.err.pos == err.pos)
         }) {
             return;
         }
-        self.errs.push(ExportError {
-            path: path.to_vec(),
-            err,
-        });
+        let path = path.to_vec();
+        self.errs.push(ExportError { path, err });
     }
 
-    fn incomplete(&mut self, path: &[Label], v: &Value, w: Option<VertexId>) {
+    /// Runs `f` with `l` pushed on the path.
+    fn at<R>(&mut self, l: Label, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.path.push(l);
+        let r = f(self);
+        self.path.pop();
+        r
+    }
+
+    fn incomplete(&mut self, v: &Value, w: Option<VertexId>) {
         let s = self.eng.fmt_value(v);
-        self.incomplete_msg(path, &s, w);
+        self.incomplete_msg(&s, w);
     }
 
-    fn incomplete_msg(&mut self, path: &[Label], s: &str, w: Option<VertexId>) {
+    fn incomplete_msg(&mut self, s: &str, w: Option<VertexId>) {
         let mut b = Bottom::incomplete(format!("incomplete value {s}"));
         if let Some(w) = w {
             let w = self.eng.store.deref(w);
@@ -184,10 +191,10 @@ impl Exporter<'_> {
                 .at_all(&self.eng.conjunct_positions(w))
                 .at_all(&self.shared);
         }
-        self.err(path, b.arc());
+        self.err(b.arc());
     }
 
-    fn vertex(&mut self, v: VertexId, path: &[Label]) -> Exported {
+    fn vertex(&mut self, v: VertexId) -> Exported {
         // A shared vertex has a single conjunct: the reference it shares.
         let n = self.shared.len();
         if self.eng.store.v(v).shared
@@ -195,17 +202,17 @@ impl Exporter<'_> {
         {
             self.shared.push(*p);
         }
-        let out = crate::engine::grow_stack(|| self.vertex_inner(v, path));
+        let out = crate::engine::grow_stack(|| self.vertex_inner(v));
         self.shared.truncate(n);
         out
     }
 
-    fn vertex_inner(&mut self, v: VertexId, path: &[Label]) -> Exported {
+    fn vertex_inner(&mut self, v: VertexId) -> Exported {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
         let x = self.eng.store.v(w);
         if let Some(e) = x.err.clone() {
-            self.err(path, e);
+            self.err(e);
             return Exported::Null;
         }
         if x.is_disjunction {
@@ -213,7 +220,7 @@ impl Exporter<'_> {
             let defaults: Vec<_> = ds.iter().filter(|d| d.mode == DefaultMode::Is).collect();
             if defaults.len() == 1 {
                 let d = defaults[0].value.clone();
-                return self.value(&d, path);
+                return self.value(&d);
             }
             if defaults.len() > 1 {
                 // Go reports the default: the disjunction of the defaults, unmarked.
@@ -226,10 +233,10 @@ impl Exporter<'_> {
                     .at_all(&self.eng.value_pos(w))
                     .at_all(&self.eng.default_conjunct_positions(w))
                     .at_all(&self.shared);
-                self.err(path, b.arc());
+                self.err(b.arc());
                 return Exported::Null;
             }
-            self.incomplete(path, &Value::Vertex(w), Some(w));
+            self.incomplete(&Value::Vertex(w), Some(w));
             return Exported::Null;
         }
         if x.is_list {
@@ -238,11 +245,10 @@ impl Exporter<'_> {
             for a in arcs {
                 let label = self.eng.store.v(a).label;
                 if label.as_index().is_none() {
-                    self.other_arc(a, path);
+                    self.other_arc(a);
                     continue;
                 }
-                let p = child(path, label);
-                out.push(self.vertex(a, &p));
+                out.push(self.at(label, |x| x.vertex(a)));
             }
             return Exported::List(out);
         }
@@ -253,28 +259,27 @@ impl Exporter<'_> {
                 let ax = self.eng.store.v(a);
                 let (label, at) = (ax.label, ax.arc_type);
                 if !label.is_regular() {
-                    self.other_arc(a, path);
+                    self.other_arc(a);
                     continue;
                 }
-                let p = child(path, label);
                 match at {
                     ArcType::Member => {}
                     ArcType::Required => {
                         let b = self.eng.required_not_present(a);
-                        self.err(&p, b.arc());
+                        self.at(label, |x| x.err(b.arc()));
                         continue;
                     }
                     _ => continue,
                 }
                 let name = label.name(&self.eng.int);
-                out.push((name, self.vertex(a, &p)));
+                out.push((name, self.at(label, |x| x.vertex(a))));
             }
             return Exported::Struct(out);
         }
         // Definitions and hidden fields of a scalar (embedded scalars) are still checked.
         let arcs = x.arcs.clone();
         for a in arcs {
-            self.other_arc(a, path);
+            self.other_arc(a);
         }
         let val = self.eng.value_of(w);
         // A non-concrete scalar is reported where it was written.
@@ -284,41 +289,40 @@ impl Exporter<'_> {
             v => !v.is_concrete_scalar(),
         };
         if open {
-            self.incomplete(path, &val, Some(w));
+            self.incomplete(&val, Some(w));
             Exported::Null
         } else {
-            self.value(&val, path)
+            self.value(&val)
         }
     }
 
     /// Checks definitions and hidden fields for errors without exporting them.
-    fn other_arc(&mut self, a: VertexId, path: &[Label]) {
+    fn other_arc(&mut self, a: VertexId) {
         if self.eng.store.v(a).arc_type != ArcType::Member {
             return;
         }
         let label = self.eng.store.v(a).label;
-        let p = child(path, label);
-        self.check(a, &p);
+        self.at(label, |x| x.check(a));
     }
 
-    fn check(&mut self, a: VertexId, path: &[Label]) {
+    fn check(&mut self, a: VertexId) {
         self.eng.finalize(a);
         let w = self.eng.store.deref(a);
         if self.clean.contains(&w) {
             return;
         }
         let errs = self.errs.len();
-        self.check_arcs(w, path);
+        self.check_arcs(w);
         if self.errs.len() == errs {
             self.clean.insert(w);
         }
     }
 
-    fn check_arcs(&mut self, w: VertexId, path: &[Label]) {
+    fn check_arcs(&mut self, w: VertexId) {
         let x = self.eng.store.v(w);
         if let Some(e) = x.err.clone() {
             if e.code != ErrCode::Incomplete && e.code != ErrCode::Cycle {
-                self.err(path, e);
+                self.err(e);
             }
             return;
         }
@@ -326,36 +330,49 @@ impl Exporter<'_> {
         for c in arcs {
             if self.eng.store.v(c).arc_type == ArcType::Member {
                 let label = self.eng.store.v(c).label;
-                let p = child(path, label);
-                self.check(c, &p);
+                self.at(label, |x| x.check(c));
             }
         }
     }
 
-    fn value(&mut self, v: &Value, path: &[Label]) -> Exported {
+    fn value(&mut self, v: &Value) -> Exported {
         match v {
             Value::Null => Exported::Null,
             Value::Bool(b) => Exported::Bool(*b),
             Value::Num(n) => Exported::Num(n.clone()),
             Value::Str(s) => Exported::String(s.to_string()),
             Value::Bytes(b) => Exported::Bytes(b.to_vec()),
-            Value::Vertex(w) => self.vertex(*w, path),
+            Value::Vertex(w) => self.vertex(*w),
             Value::Bottom(b) => {
-                self.err(path, b.clone());
+                self.err(b.clone());
+                Exported::Null
+            }
+            // Go's `Value.appendJSON`: a function has no JSON form.
+            Value::Fn(f) => {
+                let s = self.eng.debug_value(v);
+                let pos = self.eng.prog.pos(f.head.lit);
+                let msg = format!(
+                    "cannot convert value {} of type *adt.FuncValue to JSON",
+                    crate::label::quote(&s)
+                );
+                self.unconvertible(Bottom::eval(msg).at(pos));
+                Exported::Null
+            }
+            Value::Func(..) => {
+                let s = self.eng.fmt_value(v);
+                let msg = format!(
+                    "cannot convert value {} of type *adt.Builtin to JSON",
+                    crate::label::quote(&s)
+                );
+                self.unconvertible(Bottom::eval(msg));
                 Exported::Null
             }
             other => {
-                self.incomplete(path, other, None);
+                self.incomplete(other, None);
                 Exported::Null
             }
         }
     }
-}
-
-fn child(path: &[Label], l: Label) -> Vec<Label> {
-    let mut p = path.to_vec();
-    p.push(l);
-    p
 }
 
 /// Writes a JSON string literal.

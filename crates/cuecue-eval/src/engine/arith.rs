@@ -75,6 +75,27 @@ impl Engine {
         if let Value::Bottom(_) = b {
             return b;
         }
+        // Go's `OpContext.concrete`: an operand that is an unresolved disjunction is reported
+        // as such (after a value error of the other operand), both if both are.
+        let is_disj = |s: &Self, v: &Value| matches!(v, Value::Vertex(w) if s.store.v(s.store.deref(*w)).is_disjunction);
+        if is_disj(self, &a) || is_disj(self, &b) {
+            let mut unresolved: Vec<Bottom> = Vec::new();
+            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
+                if is_disj(self, v) {
+                    let k = self.kind_of(v);
+                    let s = self.fmt_value(v);
+                    unresolved.push(Bottom::incomplete(format!(
+                        "unresolved disjunction {s} (type {})",
+                        k.name()
+                    )));
+                } else if !v.is_concrete_scalar() && self.composite(v).is_none() {
+                    return self.incomplete_operand(op, v, e, at.1, at.2);
+                }
+            }
+            let mut first = unresolved.remove(0);
+            first.children = unresolved.into_iter().map(Bottom::arc).collect();
+            return Value::bottom(first);
+        }
         // Go's `OpContext.concrete`: an operand that is not concrete (a struct or list is).
         for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
             if !v.is_concrete_scalar() && self.composite(v).is_none() {

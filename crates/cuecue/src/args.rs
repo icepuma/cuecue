@@ -19,6 +19,8 @@ pub struct ArgOptions {
     pub exprs: Vec<String>,
     /// Each data document is its own value, unified with the schema (`vet`, `--merge=false`).
     pub split: bool,
+    /// Data files must have a schema to be checked against (`vet`'s `vetFiles`).
+    pub require_schema: bool,
     /// `-p` (without `--force`): data placed into a package of another name is an error.
     pub package: Option<String>,
     /// `-p`: the package clause of schemas converted from data files.
@@ -42,6 +44,9 @@ pub struct Selected {
     /// Per placement label: written as an identifier (`-l '#A:'` places a definition) rather
     /// than computed as a string.
     pub placement_ident: Vec<bool>,
+    /// The value is its instance's unified with the package named next to the files, so it
+    /// is no instance's own value and has no package head (Go's `instanceIterator.value`).
+    pub unified: bool,
 }
 
 /// Instances with orphaned data files placed, and the values selected from them.
@@ -67,13 +72,38 @@ impl Context {
         self.build_instances(insts, opts)
     }
 
-    /// Builds loaded instances as `opts` says. Data files named next to packages join every
-    /// package (Go's orphaned files).
+    /// Builds loaded instances as `opts` says. Data files named next to a package join it
+    /// (Go's orphaned files).
     pub fn build_instances(
         &mut self,
         mut insts: Vec<Instance>,
         opts: &ArgOptions,
     ) -> Result<Built, Error> {
+        // Files named on the command line go with at most one package: any of them for Go's
+        // `buildInstances`, data files for `cue cmd`'s `mergeToolData`.
+        if let Some(user) = insts.iter().find(|i| i.import_path.is_empty())
+            && insts.len() > 2
+            && (!opts.data.after_files || !user.data.is_empty())
+        {
+            return Err(Error::msg(format!(
+                "too many packages defined ({}) in combination with files",
+                insts.len() - 1
+            )));
+        }
+        // Go's `buildInstances` with one package and CUE files named alongside it: the package
+        // is the schema (`p.instance`), and what is output is the files' instance, with the
+        // data placed in it, unified with the package (`instanceIterator.value`). Data that
+        // is not merged is checked against the package alone (`streamingIterator`).
+        let mut package = None;
+        if insts.len() == 2
+            && !opts.data.after_files
+            && opts.schema.is_empty()
+            && let Some(u) = insts.iter().position(|i| i.import_path.is_empty())
+            && !insts[u].files.is_empty()
+        {
+            let p = insts.remove(1 - u);
+            package = Some(self.build(&p)?);
+        }
         if insts.len() > 1
             && let Some(i) = insts
                 .iter()
@@ -88,10 +118,35 @@ impl Context {
         let place = !insts.iter().any(|i| !i.data.is_empty());
         for inst in &mut insts {
             self.interpret(inst, opts.schema_package.as_deref())?;
+            // Go's schema is the package, or the CUE and schema files named next to the data.
+            // A `-d` schema reports its own errors first.
+            if opts.require_schema
+                && opts.schema.is_empty()
+                && inst.files.is_empty()
+                && !inst.data.is_empty()
+            {
+                return Err(Error::msg("data files specified without a schema"));
+            }
         }
         let mut values = Vec::new();
         for (n, inst) in insts.iter().enumerate() {
-            for v in self.instance_values(inst, opts)? {
+            let mut opts = opts.clone();
+            if let Some(p) = package {
+                opts.data.schema.get_or_insert(p);
+            }
+            let opts = &opts;
+            let vs = match package {
+                Some(p) if opts.split && !inst.data.is_empty() => {
+                    let docs = self.data(inst, &opts.data)?;
+                    docs.into_iter().map(|d| self.unify(&[d, p])).collect()
+                }
+                Some(p) => {
+                    let vs = self.instance_values(inst, opts)?;
+                    vs.into_iter().map(|v| self.unify_at(v, p)).collect()
+                }
+                None => self.instance_values(inst, opts)?,
+            };
+            for v in vs {
                 for (label, value) in self.expressions(v, &opts.exprs)? {
                     let (mut placement, mut placement_ident) = (Vec::new(), Vec::new());
                     if place {
@@ -109,6 +164,7 @@ impl Context {
                         root: v,
                         placement,
                         placement_ident,
+                        unified: package.is_some(),
                     });
                 }
             }
@@ -193,13 +249,15 @@ impl Context {
         }
         let mut out = Vec::new();
         for e in exprs {
-            if is_path(e)
-                && let Some(x) = self.lookup(v, e)
-            {
-                out.push((e.clone(), x));
-                continue;
-            }
-            out.push((String::new(), self.compile_expr(v, e)?));
+            // Go builds every expression (`BuildExpr`, `adt.Resolve`): a path that reads an
+            // erroneous struct fails, as `x.a` does when `x` has a failing field.
+            let x = self.compile_expr(v, e)?;
+            let label = if is_path(e) && self.lookup(v, e).is_some() {
+                e.clone()
+            } else {
+                String::new()
+            };
+            out.push((label, x));
         }
         Ok(out)
     }

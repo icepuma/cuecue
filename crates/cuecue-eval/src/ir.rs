@@ -219,7 +219,14 @@ pub(crate) enum Ir {
     Call {
         func: ExprId,
         args: Vec<ExprId>,
+        /// The label of each argument (`f(a: 1)`, experiment `functions`); empty when none
+        /// is labeled.
+        labels: Vec<Option<Label>>,
+        /// A trailing `...`: a partial application.
+        partial: bool,
     },
+    /// A function literal or type (experiment `functions`).
+    Func(Arc<FuncLit>),
     Unary {
         op: UnOp,
         x: ExprId,
@@ -243,6 +250,35 @@ pub(crate) enum Ir {
     },
     /// Postfix `x...`: embed without closedness.
     Open(ExprId),
+}
+
+/// A function literal (Go's `adt.Function`): a function value with a body, or a function
+/// type without one. Parameter constraints, defaults and the result are compiled in the
+/// closure scope; only the body sees the parameters, one scope down.
+#[derive(Clone, Debug)]
+pub(crate) struct FuncLit {
+    pub params: Vec<FuncParam>,
+    pub ret: Option<ExprId>,
+    pub body: Option<ExprId>,
+    /// A bodyless signature ending in `...`, which unification may extend.
+    pub open: bool,
+}
+
+/// A parameter of a [`FuncLit`] (Go's `adt.FuncParam`).
+#[derive(Clone, Debug)]
+pub(crate) struct FuncParam {
+    /// The name a labeled argument binds by.
+    pub label: Option<Label>,
+    /// The name the body refers to the parameter by.
+    pub local: Option<Label>,
+    pub value: Option<ExprId>,
+    pub default: Option<ExprId>,
+    /// A plain parameter, bound by position (and by label if it has one).
+    pub positional: bool,
+    /// Required (`a!`), optional (`a?`) or plain.
+    pub arc: ArcType,
+    /// Go's `FuncParam.Src.Pos()`: the label, else the constraint.
+    pub pos: Pos,
 }
 
 /// A list literal element.
@@ -381,6 +417,8 @@ pub(crate) struct Program {
     /// Import names written in the import spec that differ from the package's default name
     /// (`import _s "strings"`), by the [`Ir::Import`] expressions referring to them.
     pub(crate) import_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// The source text of each [`Ir::Func`].
+    pub(crate) func_srcs: crate::hash::FxMap<ExprId, Arc<str>>,
 }
 
 /// A declaration attribute of a struct literal: (index in `decls` it precedes, name, body).
@@ -457,6 +495,11 @@ impl Program {
     #[allow(dead_code)]
     pub(crate) fn import_alias(&self, id: ExprId) -> Option<&str> {
         self.import_aliases.get(&id).map(|n| &**n)
+    }
+
+    /// The source text of a function literal.
+    pub(crate) fn func_src(&self, id: ExprId) -> &str {
+        self.func_srcs.get(&id).map_or("func()", |s| s)
     }
 
     /// The alias name a [`Ir::LabelRef`] or [`Ir::ValueRef`] was written as.

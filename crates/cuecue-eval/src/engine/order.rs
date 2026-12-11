@@ -118,8 +118,8 @@ impl Engine {
                 fields.entry(self.prog.let_expr(id)).or_default().push(i);
             }
             metas.push(Meta {
-                rec,
                 pos: self.prog.pos(rec.lit),
+                rec,
                 explicit: false,
                 has_dyn: false,
             });

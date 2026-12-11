@@ -41,6 +41,13 @@ pub struct Bottom {
     pub sorted_children: bool,
     /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
     pub close_check: bool,
+    /// For an error that arose in the result of a function call, without a path yet: its
+    /// path within the result, which follows the path of the field holding the call (Go's
+    /// `atCallSite`).
+    pub call_rel: Option<Box<[Label]>>,
+    /// For an error wrapping another (Go's `errors.Wrapf`): the length of its own text,
+    /// which `msg` continues with `: ` and the wrapped message; 0 if it wraps nothing.
+    pub wrap: u32,
 }
 
 impl Bottom {
@@ -54,7 +61,30 @@ impl Bottom {
             primary: false,
             sorted_children: false,
             close_check: false,
+            call_rel: None,
+            wrap: 0,
         }
+    }
+
+    /// This error wrapped in one with message `own` (Go's `errors.Wrapf`).
+    #[must_use]
+    pub fn wrapped(&self, own: &str) -> Bottom {
+        let mut w = self.clone();
+        w.msg = format!("{own}: {}", self.msg);
+        w.wrap = u32::try_from(own.len()).unwrap_or(0);
+        w
+    }
+
+    /// Go's one-element `errors.list` of this error: its message is the error's own
+    /// (`list.Msg`), without what it wraps (a list does not unwrap).
+    #[must_use]
+    pub fn listed(&self) -> Bottom {
+        let mut b = self.clone();
+        let n = std::mem::take(&mut b.wrap) as usize;
+        if n > 0 {
+            b.msg.truncate(n);
+        }
+        b
     }
 
     pub fn eval(msg: impl Into<String>) -> Bottom {
@@ -88,6 +118,16 @@ impl Bottom {
     pub fn primary(mut self) -> Bottom {
         self.primary = true;
         self
+    }
+
+    /// Marks the first position as the primary one, if there is one.
+    #[must_use]
+    pub fn primary_if_placed(self) -> Bottom {
+        if self.pos.is_empty() {
+            self
+        } else {
+            self.primary()
+        }
     }
 
     #[must_use]
