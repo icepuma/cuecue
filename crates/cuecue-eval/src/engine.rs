@@ -67,13 +67,22 @@ pub struct Limits {
 }
 
 impl Default for Limits {
+    /// No limits, as Go has none: evaluation runs as long as it needs, and the stack grows
+    /// (see [`grow_stack`]). Hosts evaluating untrusted input opt in to budgets.
     fn default() -> Self {
         Limits {
-            max_steps: 5_000_000,
-            max_depth: 2_000,
-            max_vertices: 4_000_000,
+            max_steps: u64::MAX,
+            max_depth: u32::MAX,
+            max_vertices: usize::MAX,
         }
     }
+}
+
+/// Runs `f`, first moving to a fresh stack segment if little stack is left. Go evaluates on
+/// a growable goroutine stack; the recursive parts of evaluation, export and printing run
+/// through this so input Go evaluates does not overflow ours.
+pub fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
 }
 
 /// The evaluation engine.
@@ -108,9 +117,6 @@ pub struct Engine {
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
-    /// Disjunctions of the vertices whose disjuncts are being evaluated that come after the
-    /// one being expanded (see `process_disjunctions`).
-    pub(crate) disj_siblings: Vec<crate::store::DisjKey>,
 }
 
 impl Engine {
@@ -134,7 +140,6 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
-            disj_siblings: Vec::new(),
         }
     }
 

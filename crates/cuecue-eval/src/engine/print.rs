@@ -114,6 +114,10 @@ impl Engine {
     }
 
     fn write_vertex(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
+        crate::engine::grow_stack(|| self.write_vertex_inner(s, w, depth));
+    }
+
+    fn write_vertex_inner(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
         self.expand(w);
         let w = self.store.deref(w);
         let x = self.store.v(w).clone();

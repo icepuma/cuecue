@@ -1,9 +1,9 @@
 //! Disjunctions: evaluating each disjunct in its own vertex, eliminating failures, defaults.
 //!
-//! The first disjunction found in a vertex `v` is expanded here: for each term, a disjunct vertex
-//! is created with all of `v`'s conjuncts plus the choice of that term. Further disjunctions are
-//! handled recursively inside the disjunct vertices, which then are disjunctions themselves; their
-//! results are flattened, combining default modes (spec rules M and U).
+//! The disjunctions found in a vertex `v` fold left into a cross product, as in Go's
+//! `processDisjunctions`: a disjunct vertex holds all of `v`'s conjuncts with the terms chosen
+//! so far, the later disjunctions deferred. Disjunctions nested in a chosen term are expanded
+//! inside the disjunct vertex, which then is a disjunction itself, and are unrolled.
 
 use std::sync::Arc;
 
@@ -12,94 +12,146 @@ use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, Pos};
 use crate::kind::DefaultMode;
-use crate::store::{Disjunct, Status, VertexId};
+use crate::store::{DisjKey, Disjunct, Status, VertexId};
 use crate::value::Value;
 
+/// A result of the cross product so far (Go's disjunct `nodeContext`): the terms chosen,
+/// the default mode (`defaultMode`) and that of the last term (`origDefaultMode`).
+struct Partial {
+    choices: Vec<(DisjKey, u32)>,
+    mode: DefaultMode,
+    orig: DefaultMode,
+    value: Value,
+}
+
+/// Go's `combineDefault2`.
+fn combine_default2(a: DefaultMode, b: DefaultMode, drop_a: bool, drop_b: bool) -> DefaultMode {
+    let a = if drop_a { DefaultMode::Maybe } else { a };
+    let b = if drop_b { DefaultMode::Maybe } else { b };
+    a.unify(b)
+}
+
 impl Engine {
+    /// Go's `processDisjunctions`: the disjunctions of `v` fold left into a cross product.
+    /// Each step evaluates every partial result with each term of the next disjunction (the
+    /// later disjunctions deferred), drops failures and duplicates, and combines default
+    /// modes as Go's `crossProduct` does. Disjunctions nested in a chosen term are expanded
+    /// inside its disjunct vertex and unrolled here.
     pub(crate) fn process_disjunctions(&mut self, ctx: &mut NodeCtx) {
         let v = ctx.v;
-        let d = ctx.disjunctions[0].clone();
-        let base: Vec<_> = self
-            .store
-            .v(v)
-            .extra
-            .as_ref()
-            .map_or_default(|e| e.choices.clone());
-        // Survivors with the mode of their term here and of the nested disjunctions.
-        let mut raw: Vec<(Value, DefaultMode, DefaultMode)> = Vec::new();
-        let mut errs: Vec<Arc<Bottom>> = Vec::new();
-        // Go evaluates the disjunctions of one vertex as a cross product, and those nested in
-        // a chosen term within that disjunct. Here both are expanded inside the disjunct; tell
-        // them apart so that defaults are dropped only for nested ones.
-        let sibling = !base.is_empty() && self.disj_siblings.contains(&d.key);
-        let mark = self.disj_siblings.len();
-        self.disj_siblings
-            .extend(ctx.disjunctions[1..].iter().map(|x| x.key));
-        for (i, (_, marked)) in d.terms.iter().enumerate() {
-            let mode = DefaultMode::of_term(d.has_defaults, *marked);
-            let dv = self.store.new_vertex(self.store.v(v).label, Some(v));
-            let conjuncts = self.store.v(v).conjuncts.clone();
-            let at = self.store.v(v).arc_type;
-            {
-                let x = self.store.vm(dv);
-                x.is_disjunct = true;
-                x.arc_type = at;
-                x.conjuncts = conjuncts;
-                let mut choices = base.clone();
-                choices.push((d.key, u32::try_from(i).unwrap_or(u32::MAX)));
-                x.extra().choices = choices;
-            }
-            self.enter_disjunct(v, dv);
-            self.finalize(dv);
-            self.leave_disjunct(v);
-            let dv = self.store.deref(dv);
-            if let Some(e) = self.hard_error(dv) {
-                errs.push(e);
-                continue;
-            }
-            if self.store.v(dv).is_disjunction {
-                for sub in self.store.v(dv).disjuncts().to_vec() {
-                    raw.push((sub.value, mode, sub.mode));
-                }
-            } else {
-                raw.push((Value::Vertex(dv), mode, DefaultMode::Maybe));
-            }
-        }
-        self.disj_siblings.truncate(mark);
-        // A disjunction nested in a chosen term whose defaults were all eliminated has no
-        // defaults (Go's `crossProduct`: `_ | *((_ | *"x") & "y")` is `*"y" | _`).
-        // With sibling disjunctions (`r: string | *null, r: string | *"x"`), Go's cross
-        // product drops the defaults of a side none of whose defaults survives (`*null`).
-        // ponytail: pairs this disjunction with the product of the later ones (A × (B × C)),
-        // not Go's left fold ((A × B) × C).
-        let pair = ctx.disjunctions.len() > 1;
-        let none_is = |k: usize| {
-            !raw.iter()
-                .any(|r| (if k == 1 { r.1 } else { r.2 }) == DefaultMode::Is)
-        };
-        let drop = (!base.is_empty() && !sibling || pair) && none_is(1);
-        let drop_sub = pair && none_is(2);
-        let mut results: Vec<Disjunct> = Vec::with_capacity(raw.len());
-        let mut non_maybe = false;
-        for (value, outer, sub) in raw {
-            let outer = if drop { DefaultMode::Maybe } else { outer };
-            let sub = if drop_sub { DefaultMode::Maybe } else { sub };
-            let mode = outer.unify(sub);
-            non_maybe |= mode != DefaultMode::Maybe;
-            self.push_disjunct(&mut results, value, mode);
-        }
-        if non_maybe {
-            for r in &mut results {
-                if r.mode == DefaultMode::Maybe {
-                    r.mode = DefaultMode::Not;
+        let disjs = ctx.disjunctions.clone();
+        let ex = self.store.v(v).extra.as_ref();
+        let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
+        let left = ex.map_or(DefaultMode::Maybe, |e| e.left_mode);
+        let mut cross = vec![Partial {
+            choices: base.clone(),
+            mode: left,
+            orig: DefaultMode::Maybe,
+            value: Value::Vertex(v),
+        }];
+        for (k, d) in disjs.iter().enumerate() {
+            let last = k + 1 == disjs.len();
+            let deferred: Vec<DisjKey> = disjs[k + 1..].iter().map(|x| x.key).collect();
+            let mut errs: Vec<Arc<Bottom>> = Vec::new();
+            let mut tmp: Vec<(Partial, VertexId)> = Vec::new();
+            let (mut left_drops, mut right_drops) = (true, true);
+            for p in &cross {
+                for (j, (_, marked)) in d.terms.iter().enumerate() {
+                    let m = DefaultMode::of_term(d.has_defaults, *marked);
+                    let mut choices = p.choices.clone();
+                    choices.push((d.key, u32::try_from(j).unwrap_or(u32::MAX)));
+                    let dv = self.disjunct_vertex(v, choices.clone(), &deferred, p.mode);
+                    // Until the last step a disjunct misses the deferred disjunctions: like
+                    // Go's `attemptOnly`, it is only expanded, and only its own errors that no
+                    // further conjunct can resolve eliminate it.
+                    self.enter_disjunct(v, dv);
+                    if last {
+                        self.finalize(dv);
+                    } else {
+                        self.expand(dv);
+                    }
+                    self.leave_disjunct(v);
+                    let dv = self.store.deref(dv);
+                    let err = if last {
+                        self.hard_error(dv)
+                    } else {
+                        self.store
+                            .v(dv)
+                            .err
+                            .clone()
+                            .filter(|e| !e.is_incomplete() && e.code != ErrCode::Cycle)
+                    };
+                    if let Some(e) = err {
+                        errs.push(e);
+                        continue;
+                    }
+                    if p.mode == DefaultMode::Is || p.orig == DefaultMode::Is {
+                        left_drops = false;
+                    }
+                    if m == DefaultMode::Is {
+                        right_drops = false;
+                    }
+                    let r = Partial {
+                        choices,
+                        mode: p.mode,
+                        orig: m,
+                        value: Value::Vertex(dv),
+                    };
+                    tmp.push((r, dv));
                 }
             }
+            let mut dst: Vec<Partial> = Vec::with_capacity(tmp.len());
+            let mut non_maybe = false;
+            for (r, dv) in tmp {
+                if self.store.v(dv).is_disjunction {
+                    // Unroll the disjunctions nested in the chosen term.
+                    for x in self.store.v(dv).disjuncts().to_vec() {
+                        let m = r.orig.unify(x.mode);
+                        let mode = combine_default2(r.mode, m, left_drops, false);
+                        non_maybe |= mode != DefaultMode::Maybe;
+                        let choices = match &x.value {
+                            Value::Vertex(w) => self
+                                .store
+                                .v(self.store.deref(*w))
+                                .extra
+                                .as_ref()
+                                .map_or_else(|| r.choices.clone(), |e| e.choices.clone()),
+                            _ => r.choices.clone(),
+                        };
+                        let x = Partial {
+                            choices,
+                            mode,
+                            orig: r.orig,
+                            value: x.value,
+                        };
+                        self.append_disjunct(&mut dst, x);
+                    }
+                } else {
+                    let mode = combine_default2(r.mode, r.orig, left_drops, right_drops);
+                    self.append_disjunct(&mut dst, Partial { mode, ..r });
+                }
+            }
+            if non_maybe {
+                for r in &mut dst {
+                    if r.mode == DefaultMode::Maybe {
+                        r.mode = DefaultMode::Not;
+                    }
+                }
+            }
+            if dst.is_empty() {
+                self.empty_disjunction(v, errs);
+                return;
+            }
+            cross = dst;
         }
+        let mut results: Vec<Disjunct> = cross
+            .into_iter()
+            .map(|p| Disjunct {
+                value: p.value,
+                mode: p.mode,
+            })
+            .collect();
         match results.len() {
-            0 => {
-                let b = self.disjunct_error(v, &errs);
-                self.add_err(v, b);
-            }
             // Inside an outer disjunct, a sole survivor still carries its default mode
             // (`(*1 | 2) & (1 | *2)`): keep it a disjunction for the outer one to flatten.
             1 if !base.is_empty() && results[0].mode != DefaultMode::Maybe => {
@@ -126,16 +178,64 @@ impl Engine {
         }
     }
 
-    fn push_disjunct(&mut self, out: &mut Vec<Disjunct>, value: Value, mode: DefaultMode) {
+    /// A disjunct vertex of `v`: `v`'s conjuncts with the terms in `choices` chosen, the
+    /// `deferred` disjunctions left out, and `left` as the default mode so far.
+    fn disjunct_vertex(
+        &mut self,
+        v: VertexId,
+        choices: Vec<(DisjKey, u32)>,
+        deferred: &[DisjKey],
+        left: DefaultMode,
+    ) -> VertexId {
+        let dv = self.store.new_vertex(self.store.v(v).label, Some(v));
+        let conjuncts = self.store.v(v).conjuncts.clone();
+        let at = self.store.v(v).arc_type;
+        let x = self.store.vm(dv);
+        x.is_disjunct = true;
+        x.arc_type = at;
+        x.conjuncts = conjuncts;
+        let ex = x.extra();
+        ex.choices = choices;
+        ex.deferred = deferred.to_vec();
+        ex.left_mode = left;
+        dv
+    }
+
+    /// Go's `appendDisjunct`: adds `x` unless an equal result is there, whose default mode
+    /// then becomes `Is` if `x`'s is.
+    fn append_disjunct(&mut self, out: &mut Vec<Partial>, x: Partial) {
         for d in out.iter_mut() {
-            if self.same_value(&d.value, &value) {
-                if mode == DefaultMode::Is {
+            if self.comparable(&d.value)
+                && self.comparable(&x.value)
+                && self.same_value(&d.value, &x.value)
+            {
+                if x.mode == DefaultMode::Is {
                     d.mode = DefaultMode::Is;
                 }
                 return;
             }
         }
-        out.push(Disjunct { value, mode });
+        out.push(x);
+    }
+
+    /// Whether `x` can be compared with another result: it is no partial disjunct whose
+    /// fields are not evaluated yet (Go compares those with `equalPartialNode`; here they are
+    /// kept apart, and the last step deduplicates them).
+    fn comparable(&self, x: &Value) -> bool {
+        let Value::Vertex(w) = x else { return true };
+        let w = self.store.deref(*w);
+        let wx = self.store.v(w);
+        wx.status >= Status::Finalizing
+            || wx
+                .arcs
+                .iter()
+                .all(|&a| self.store.v(a).status == Status::Final)
+    }
+
+    /// All terms of a disjunction failed.
+    fn empty_disjunction(&mut self, v: VertexId, errs: Vec<Arc<Bottom>>) {
+        let b = self.disjunct_error(v, &errs);
+        self.add_err(v, b);
     }
 
     /// Equality of evaluated values, including non-concrete ones (for deduplication).

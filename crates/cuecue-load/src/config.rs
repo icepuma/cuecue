@@ -49,6 +49,11 @@ pub struct LoadConfig {
     /// Decodes embedded files of types the loader does not know (`@embed(type=jsonschema)`,
     /// `openapi`) to CUE source, so hosts can plug in schema converters.
     pub embed_decoder: Option<EmbedDecoder>,
+    /// Import search paths for `.proto` files read as CUE (`cue -I`).
+    pub proto_paths: Vec<String>,
+    /// The package name of `.proto` files read as CUE (`cue -p`); `None`: the last component
+    /// of the proto package.
+    pub proto_package: Option<String>,
 }
 
 /// `(type, content, path relative to the embedding file's directory)` to CUE source, or the

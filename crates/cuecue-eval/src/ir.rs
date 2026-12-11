@@ -337,12 +337,17 @@ pub(crate) struct Program {
     pub(crate) ref_names: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Declaration attributes of struct literals: (index in `decls` they precede, name, body).
     pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
+    /// Where each of [`Program::struct_attrs`] is written, in the same order.
+    pub(crate) struct_attr_pos: crate::hash::FxMap<StructId, Vec<Pos>>,
     /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
     /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
     pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Indices in `decls` of struct literals of the declarations written after a blank line
     /// (Go's `token.NewSection`).
     pub(crate) struct_sections: crate::hash::FxMap<StructId, Vec<u32>>,
+    /// Struct literals written without braces: the shorthand `a: b: x` (Go's `StructLit`
+    /// without `Lbrace`, which the printer folds back into a label chain).
+    pub(crate) braceless: crate::hash::FxSet<StructId>,
     /// Import names written in the import spec that differ from the package's default name
     /// (`import _s "strings"`), by the [`Ir::Import`] expressions referring to them.
     pub(crate) import_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
@@ -357,6 +362,8 @@ pub(crate) struct FieldMeta {
     pub doc: Option<Arc<str>>,
     /// `(name, body)` of each `@name(body)`.
     pub attrs: Vec<(Arc<str>, Arc<str>)>,
+    /// Where each of `attrs` is written.
+    pub attr_pos: Vec<Pos>,
     /// Written after a blank line (Go's `token.NewSection`), measured at the doc comment if
     /// there is one; never for the first declaration of a struct.
     #[allow(dead_code)]
@@ -408,6 +415,12 @@ impl Program {
     #[allow(dead_code)]
     pub(crate) fn struct_sections(&self, id: StructId) -> &[u32] {
         self.struct_sections.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether a struct literal was written without braces (`a: b: x`).
+    #[allow(dead_code)]
+    pub(crate) fn is_braceless(&self, id: StructId) -> bool {
+        self.braceless.contains(&id)
     }
 
     /// The import name written for an [`Ir::Import`], if it differs from the default name.

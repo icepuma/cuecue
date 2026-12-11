@@ -24,6 +24,7 @@ embed_nonfield
 embed_windows
 empty_yaml
 encoding_empty
+encoding_ini
 encoding_toml
 encoding_xml_koala
 eval_concrete
@@ -45,6 +46,7 @@ eval_notexistfatal
 eval_stdin
 eval_tags
 eval_tool
+eval_toplevel_layout
 export
 export_compact
 export_cue
@@ -59,10 +61,12 @@ export_let_nested
 export_list
 export_out
 export_select
+export_yaml
 export_yaml_indentseq
 file_forms
 filetypes_matrix
 filetypes_out_forms
+filetypes_pb
 fmt
 fmt_check
 fmt_diff

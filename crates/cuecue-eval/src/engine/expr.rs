@@ -18,6 +18,10 @@ impl Engine {
     /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
     /// vertices; errors as [`Value::Bottom`].
     pub(crate) fn eval_expr(&mut self, e: ExprId, env: EnvId) -> Value {
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env))
+    }
+
+    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
         }

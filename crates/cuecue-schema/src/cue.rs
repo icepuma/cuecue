@@ -382,6 +382,21 @@ impl SchemaValue for CueValue<'_> {
         }
     }
 
+    fn accepts_all_strings(&self) -> bool {
+        match &self.node {
+            N::Value(v) => {
+                let mut ctx = self.ctx.borrow_mut();
+                let Ok(s) = ctx.compile_str("string.cue", "string") else {
+                    return false;
+                };
+                let u = ctx.unify(&[*v, s]);
+                ctx.subsumes(u, s)
+            }
+            N::Func(_) => false,
+            N::Top => true,
+        }
+    }
+
     fn subsumes(&self, other: &Self) -> bool {
         match (self.value(), other.value()) {
             (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes_schema(a, b),

@@ -41,12 +41,14 @@ impl Compiler<'_> {
         let mut out = Vec::with_capacity(decls.len());
         let mut lets = Vec::new();
         let mut attrs = Vec::new();
+        let mut attr_pos = Vec::new();
         let mut sections = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
             let section = !out.is_empty() && self.new_section(id, ad);
             if let AstDecl::Attribute(a) = ad {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
                 attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
+                attr_pos.push(self.pos(a.span));
                 if !self.injections.is_empty() {
                     for x in self.injected(a.span.start, true) {
                         out.push(Decl::Embed(x));
@@ -86,9 +88,14 @@ impl Compiler<'_> {
         }
         if !attrs.is_empty() {
             self.prog.struct_attrs.insert(id, attrs);
+            self.prog.struct_attr_pos.insert(id, attr_pos);
         }
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);
+        }
+        // The parser's shorthand `a: b: x` spans from the inner label, not a `{`.
+        if !is_file && self.src.as_bytes().get(span.start as usize) != Some(&b'{') {
+            self.prog.braceless.insert(id);
         }
         self.add(Ir::Struct(id), pos)
     }
@@ -149,12 +156,14 @@ impl Compiler<'_> {
             .iter()
             .map(|a| (Arc::from(a.name(self.src)), Arc::from(a.body(self.src))))
             .collect();
+        let attr_pos = self.ast[f.attrs].iter().map(|a| self.pos(a.span)).collect();
         if doc.is_some() || !attrs.is_empty() || section {
             self.prog.meta.insert(
                 value,
                 FieldMeta {
                     doc,
                     attrs,
+                    attr_pos,
                     section,
                 },
             );

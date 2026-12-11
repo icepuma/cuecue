@@ -105,4 +105,4 @@ fn go_testdata_openapi_generate() {
 }
 
 /// Ratchet: raise as the facade and generator close gaps.
-const KNOWN_PASSING: usize = 25;
+const KNOWN_PASSING: usize = 26;
