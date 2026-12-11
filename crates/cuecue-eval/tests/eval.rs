@@ -513,3 +513,15 @@ fn recursive_list_with_data_ends_at_default() {
     );
     assert!(start.elapsed() < std::time::Duration::from_secs(2));
 }
+
+#[test]
+fn index_patterns_beside_an_embedded_list() {
+    ok(
+        "x: {[...], [int]: int}\ny: x & [1, 2]",
+        r#"{"x":[],"y":[1,2]}"#,
+    );
+    fails(
+        "x: {[...], [0]: string}\ny: x & [1, 2]",
+        "conflicting values 1 and string",
+    );
+}
