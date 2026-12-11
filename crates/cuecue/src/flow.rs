@@ -67,6 +67,24 @@ pub enum Data {
     Or(Vec<Data>),
 }
 
+impl Drop for Data {
+    /// Drops nested data without recursing, so data nested as deep as Go accepts
+    /// (Go's `maxNestingDepth`) cannot overflow the stack.
+    fn drop(&mut self) {
+        fn children(d: &mut Data) -> Vec<Data> {
+            match d {
+                Data::List(xs) | Data::Or(xs) => std::mem::take(xs),
+                Data::Struct(fs) => std::mem::take(fs).into_iter().map(|(_, d)| d).collect(),
+                _ => Vec::new(),
+            }
+        }
+        let mut stack = children(self);
+        while let Some(mut d) = stack.pop() {
+            stack.append(&mut children(&mut d));
+        }
+    }
+}
+
 /// The work of a task, run on a thread of its own: the values to fill in, if any.
 pub type Job = Box<dyn FnOnce() -> Result<Option<Data>, TaskError> + Send>;
 
@@ -358,7 +376,7 @@ impl Controller {
         d: &Data,
     ) -> Result<(), TaskError> {
         let mut text = String::new();
-        data_text(d, &mut text);
+        data_text(d, &mut text, 0)?;
         let text = wrap_labels(ctx, &self.tasks[i].labels, text);
         let v = ctx
             .compile_data(&self.scope, &text)
@@ -414,10 +432,8 @@ pub fn fill_task(
     d: &Data,
 ) -> Result<Value, TaskError> {
     let mut text = String::new();
-    data_text(
-        &Data::Struct(vec![(field.to_owned(), d.clone())]),
-        &mut text,
-    );
+    data_text(d, &mut text, 0)?;
+    let text = format!("{{{}: {text}}}", quoted(field));
     let labels = ctx.rt.path_labels(task.0);
     let root = Value(ctx.rt.root_of(task.0));
     let text = wrap_labels(ctx, &labels, text);
@@ -437,9 +453,25 @@ pub fn field_path(ctx: &Context, v: Value) -> Vec<String> {
         .collect()
 }
 
-/// Writes `d` as CUE.
-fn data_text(d: &Data, out: &mut String) {
+/// Go's `convert.maxNestingDepth`: the deepest value a task may fill in.
+const MAX_NESTING_DEPTH: usize = 10_000;
+
+/// `s` as a CUE string literal.
+fn quoted(s: &str) -> String {
+    let mut out = String::new();
+    // A string is never nested, so this cannot fail.
+    let _ = data_text(&Data::String(s.to_owned()), &mut out, 0);
+    out
+}
+
+/// Writes `d`, nested `depth` levels deep in a task's result, as CUE (Go's `fromGoValue`).
+fn data_text(d: &Data, out: &mut String, depth: usize) -> Result<(), TaskError> {
     use std::fmt::Write as _;
+    if depth > MAX_NESTING_DEPTH {
+        return Err(TaskError::new(format!(
+            "unsupported Go value: exceeded max nesting depth of {MAX_NESTING_DEPTH}"
+        )));
+    }
     match d {
         Data::Null => out.push_str("null"),
         Data::Bool(b) => {
@@ -487,7 +519,7 @@ fn data_text(d: &Data, out: &mut String) {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                data_text(x, out);
+                cuecue_eval::grow_stack(|| data_text(x, out, depth + 1))?;
             }
             out.push(']');
         }
@@ -496,7 +528,7 @@ fn data_text(d: &Data, out: &mut String) {
                 if i > 0 {
                     out.push_str(" | ");
                 }
-                data_text(x, out);
+                data_text(x, out, depth)?;
             }
         }
         Data::Struct(fs) => {
@@ -507,11 +539,27 @@ fn data_text(d: &Data, out: &mut String) {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                data_text(&Data::String(k.clone()), out);
+                out.push_str(&quoted(k));
                 out.push_str(": ");
-                data_text(x, out);
+                cuecue_eval::grow_stack(|| data_text(x, out, depth + 1))?;
             }
             out.push('}');
         }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Data, data_text};
+
+    #[test]
+    fn task_data_nests_to_go_max_nesting_depth() {
+        let nested = |n: usize| (0..n).fold(Data::Int(1), |d, _| Data::List(vec![d]));
+        let mut out = String::new();
+        assert!(data_text(&nested(10_000), &mut out, 0).is_ok());
+        let err = data_text(&nested(10_001), &mut String::new(), 0).expect_err("too deep");
+        let msg = "unsupported Go value: exceeded max nesting depth of 10000";
+        assert!(format!("{err:?}").contains(msg), "{err:?}");
     }
 }
