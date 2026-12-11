@@ -12,6 +12,7 @@
 
 mod decl;
 mod expr;
+pub(crate) use expr::builtin_range_name;
 
 use std::sync::Arc;
 
@@ -578,7 +579,7 @@ mod tests {
             .map(|(i, n, b)| format!("{i} {n} {b}"))
             .collect();
         assert_eq!(attrs, ["0 b c", "0 jsonschema id=\"x\""]);
-        let mut texts: Vec<_> = prog.num_texts.values().map(|t| &**t).collect();
+        let mut texts: Vec<_> = prog.lit_texts.values().map(|t| &**t).collect();
         texts.sort_unstable();
         assert_eq!(texts, ["-1_000", "0x0F", "1_000"]);
         let docs: Vec<_> = prog

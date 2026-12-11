@@ -109,6 +109,10 @@ impl Engine {
     /// Restricts the kind of `v`; reports a conflict and returns false if nothing is left.
     fn meet_kind(&mut self, v: VertexId, k: Kind, val: &Value, pos: Pos) -> bool {
         let old = self.store.v(v).kind;
+        // Go's updateNodeType: once the kinds conflicted, later values add no conflict.
+        if self.kind_conflicted(v) {
+            return false;
+        }
         let new = old.meet(k);
         if new.is_bottom() {
             // Go's updateNodeType: reportConflict(n.kindExpr, v, n.kind, k).
@@ -163,6 +167,10 @@ impl Engine {
         self.add_err(v, Bottom::eval(msg).at_all(ps).arc());
     }
 
+    fn kind_conflicted(&self, v: VertexId) -> bool {
+        (self.store.v(v).extra.as_ref()).is_some_and(|e| e.kind_conflict)
+    }
+
     /// The struct or list literal that set the kind of `v`, when it describes `v`.
     fn kind_literal(&self, v: VertexId) -> Option<ExprId> {
         let vx = self.store.v(v);
@@ -175,6 +183,9 @@ impl Engine {
     /// Kind restriction from a struct or list literal.
     pub(crate) fn meet_kind_only(&mut self, v: VertexId, k: Kind, lit: Option<ExprId>, pos: Pos) {
         let old = self.store.v(v).kind;
+        if self.kind_conflicted(v) {
+            return;
+        }
         let new = old.meet(k);
         if new.is_bottom() {
             let existing = self.describe(v);
@@ -270,7 +281,8 @@ impl Engine {
         }
     }
 
-    /// Detects empty numeric ranges and collapses `>=x & <=x` to `x`.
+    /// Detects empty numeric ranges. As in Go's `SimplifyBounds`, `>=x & <=x` keeps both
+    /// bounds: it is not the concrete `x`.
     fn check_bounds(&mut self, v: VertexId) {
         let cs = self.store.v(v).constraints().to_vec();
         let mut lo: Option<(&Value, BoundOp, Pos)> = None;
@@ -294,21 +306,7 @@ impl Engine {
         };
         match ln.compare(hn) {
             Ordering::Greater => {}
-            Ordering::Equal if lop == BoundOp::Ge && hop == BoundOp::Le => {
-                let k = self.store.v(v).kind;
-                let kind = if k == Kind::INT {
-                    crate::ir::NumKind::Int
-                } else if k == Kind::FLOAT {
-                    crate::ir::NumKind::Float
-                } else {
-                    ln.kind()
-                };
-                let val = Value::Num(crate::num::Num::new(kind, ln.value().clone()));
-                let ex = self.store.vm(v).extra();
-                ex.constraints.retain(|(c, _)| !matches!(c, Value::Bound(o, _) if matches!(o, BoundOp::Ge | BoundOp::Le)));
-                self.meet(v, val, lp);
-                return;
-            }
+            Ordering::Equal if lop == BoundOp::Ge && hop == BoundOp::Le => return,
             Ordering::Equal => {}
             Ordering::Less => return,
         }

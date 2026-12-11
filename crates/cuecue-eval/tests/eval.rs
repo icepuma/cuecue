@@ -291,7 +291,8 @@ fn len_of_list_being_evaluated() {
 
 #[test]
 fn selecting_into_error_fails() {
-    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "n: undefined field: c");
+    // As cue, the error keeps the path of `b`, where it arose.
+    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "b: undefined field: c");
 }
 
 #[test]
@@ -418,6 +419,14 @@ fn builtin_api_extras() {
     assert_eq!(
         run(&format!("{imp}a: [1] & list.MinItems(1)")).unwrap(),
         r#"{"a":[1]}"#
+    );
+    // A package reached through a let is a struct like the import itself.
+    assert_eq!(
+        run(&format!(
+            "{imp}let L = list\na: L.Base(\"x\")\nb: \"a\" & L.IsA"
+        ))
+        .unwrap(),
+        r#"{"a":"x/unix","b":"a"}"#
     );
 }
 
@@ -694,5 +703,16 @@ fn close_all_and_reclose_close_like_go() {
     fails(
         "#D: {k: int, y?: int}\ns: close({#D, k: _, if k == 1 {y: 1}})\nd: s & {k: 1, z: 2}",
         "field not allowed",
+    );
+}
+
+#[test]
+fn ambiguous_nested_disjuncts_collapse_like_go() {
+    // Go's equalPartialNode compares fields by label: `script?` and `script!` are equal so
+    // far, so the nested disjunction comes down to its first term.
+    ok(
+        "#T: {cmd?: string, script?: string, ({cmd!: string} | {script!: string})}\n\
+         _n0: (#T | [...]) & {cmd: \"x\"}\ne: [#T] & [_n0]",
+        r#"{"e":[{"cmd":"x"}]}"#,
     );
 }

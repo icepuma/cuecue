@@ -89,7 +89,7 @@ fn fix_instances(args: &[String], lang: Option<String>, force: bool, opts: &Opti
         cfg.stdin = Some(s);
     }
     let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
+    let deps = crate::deps::Deps::new(&env.root, &env.root.join(&env.cwd)).map_err(Fail::new)?;
     let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader
         .load_each(args)
@@ -219,7 +219,7 @@ fn render(env: &Env, file: Option<(&str, &str)>, e: &cuecue_tools::Error) -> Str
 
 /// Go's `findModuleRoot`.
 fn find_module_root() -> Result<PathBuf> {
-    let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+    let cwd = crate::input::getwd().map_err(|e| Fail::new(e.to_string()))?;
     // Go's `modpkgload.InsideCueMod`.
     let parts: Vec<_> = cwd
         .components()

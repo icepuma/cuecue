@@ -12,7 +12,6 @@ use crate::builtin::FuncId;
 use crate::kind::Kind;
 use crate::label::Label;
 use crate::num::Num;
-pub(crate) use crate::num::NumKind;
 
 /// Index of an IR expression in the [`Program`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -357,9 +356,10 @@ pub(crate) struct Program {
     /// The doc comment of each of [`Program::struct_attrs`], in the same order; only for
     /// literals where one has a doc comment.
     pub(crate) struct_attr_docs: crate::hash::FxMap<StructId, Vec<Option<Arc<str>>>>,
-    /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
-    /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
-    pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Source text of literals not written in their plain form: numbers other than decimal
+    /// integers (`0x0000FF`, `1_000`, `1.50`, `1e3`), strings other than `"…"` without
+    /// escapes, and all bytes, by their [`Ir::Num`], [`Ir::Str`] or [`Ir::Bytes`] expression.
+    pub(crate) lit_texts: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Indices in `decls` of struct literals of the declarations written after a blank line
     /// (Go's `token.NewSection`).
     pub(crate) struct_sections: crate::hash::FxMap<StructId, Vec<u32>>,
@@ -426,9 +426,9 @@ impl Program {
         self.struct_attr_docs.get(&id)?.get(i)?.as_ref()
     }
 
-    /// The source text of a number literal, if not a plain decimal integer.
-    pub(crate) fn num_text(&self, id: ExprId) -> Option<&str> {
-        self.num_texts.get(&id).map(|n| &**n)
+    /// The source text of a literal, if not written in its plain form (see `lit_texts`).
+    pub(crate) fn lit_text(&self, id: ExprId) -> Option<&str> {
+        self.lit_texts.get(&id).map(|n| &**n)
     }
 
     /// The indices in `decls` of a struct literal's declarations written after a blank line.

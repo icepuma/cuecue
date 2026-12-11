@@ -1,0 +1,440 @@
+//! Workflows: tasks declared in a CUE value, run in dependency order (Go's `tools/flow`,
+//! which `cue cmd` uses).
+//!
+//! A [`Controller`] finds the tasks below [`Config::root`] with a host-provided
+//! [`TaskFunc`], derives their dependencies from the references between them, and runs
+//! each task once the tasks it depends on are done, concurrently where they are
+//! independent. A task's results are unified into the configuration, which is then
+//! re-evaluated, so that later tasks see them (and new tasks may appear).
+//!
+//! Tasks do their work in two steps: [`Runner::start`] reads the task's inputs from the
+//! configuration (on the controller's thread), and the returned [`Job`] does the work on a
+//! thread of its own, returning the values to fill in as [`Data`].
+
+mod cycle;
+mod error;
+mod tasks;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
+
+use cuecue_eval::Label;
+
+pub use error::{Position, TaskContext, TaskError};
+
+use crate::context::{Context, Value};
+use crate::error::Error;
+
+/// Options for interpreting a value as a workflow (Go's `flow.Config`).
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Config {
+    /// The path below which tasks are searched (`["command", name]` for `cue cmd`).
+    pub root: Vec<String>,
+    /// Tasks outside the root are run too if a task inside refers to them.
+    pub infer_tasks: bool,
+    /// References to values that are already concrete scalars are no dependencies.
+    pub ignore_concrete: bool,
+    /// Tasks may be declared in hidden fields.
+    pub find_hidden_tasks: bool,
+}
+
+/// Values a task fills into the configuration (Go values for `convert.FromGoValue`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Data {
+    Null,
+    Bool(bool),
+    Int(i64),
+    /// A number written as a CUE literal (`1.5`, `0x10`).
+    Number(String),
+    String(String),
+    Bytes(Vec<u8>),
+    List(Vec<Data>),
+    /// Fields of a struct; they are filled in sorted by name, as Go sorts map keys.
+    Struct(Vec<(String, Data)>),
+    /// A disjunction of values (`10 | "10"`).
+    Or(Vec<Data>),
+}
+
+/// The work of a task, run on a thread of its own: the values to fill in, if any.
+pub type Job = Box<dyn FnOnce() -> Result<Option<Data>, TaskError> + Send>;
+
+/// Runs one task (Go's `flow.Runner`).
+pub trait Runner {
+    /// Reads the inputs of the task `task` and returns the work to do.
+    fn start(&mut self, ctx: &mut Context, task: Value) -> Result<Job, TaskError>;
+}
+
+/// Decides which values are tasks (Go's `flow.TaskFunc`): a runner for `v` if it is a
+/// task, `None` if it is not, an error if it is an ill-formed task.
+pub trait TaskFunc {
+    fn task(&mut self, ctx: &mut Context, v: Value) -> Result<Option<Box<dyn Runner>>, TaskError>;
+}
+
+/// The state of a task (Go's `flow.State`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum State {
+    Waiting,
+    Ready,
+    Running,
+    Terminated,
+}
+
+struct Task {
+    runner: Box<dyn Runner>,
+    /// The labels from the configuration's root to the task.
+    labels: Vec<Label>,
+    v: Value,
+    err: Option<TaskError>,
+    state: State,
+    /// The tasks this one depends on, in the order found.
+    deps: Vec<usize>,
+    dep_set: HashSet<usize>,
+}
+
+/// What a node of the configuration belongs to (Go's `nodes` map values).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    None,
+    Task(usize),
+    /// Being visited for dependencies (Go's `cycleMarker`).
+    Cycle,
+}
+
+/// Runs the tasks of a workflow (Go's `flow.Controller`).
+pub struct Controller {
+    cfg: Config,
+    is_task: Box<dyn TaskFunc>,
+    /// The configuration without task results, and the results filled in so far.
+    base: Value,
+    fills: Vec<Value>,
+    /// How many of `fills` the current configuration includes.
+    filled: usize,
+    /// The current configuration: `base` and `fills` unified.
+    inst: Value,
+    /// The scope of hidden labels of the configuration's package.
+    scope: String,
+    keys: HashMap<String, usize>,
+    tasks: Vec<Task>,
+    nodes: HashMap<cuecue_eval::VertexId, Slot>,
+    errs: TaskError,
+}
+
+impl std::fmt::Debug for Controller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Controller")
+            .field("tasks", &self.tasks.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Controller {
+    /// A controller for the workflow in `root`, finding tasks with `f` (Go's `flow.New`).
+    pub fn new(ctx: &mut Context, cfg: Config, root: Value, f: Box<dyn TaskFunc>) -> Controller {
+        let scope = ctx.rt.package_scope(root.0);
+        let mut c = Controller {
+            cfg,
+            is_task: f,
+            base: root,
+            fills: Vec::new(),
+            filled: 0,
+            inst: root,
+            scope,
+            keys: HashMap::new(),
+            tasks: Vec::new(),
+            nodes: HashMap::new(),
+            errs: TaskError::default(),
+        };
+        c.init_tasks(ctx);
+        c
+    }
+
+    /// The current configuration, task results included.
+    pub fn value(&self) -> Value {
+        self.inst
+    }
+
+    /// Runs the tasks until all are done or one fails (Go's `Controller.Run`). On failure
+    /// it returns without waiting for the tasks still running.
+    pub fn run(&mut self, ctx: &mut Context) -> Result<(), Error> {
+        self.run_loop(ctx);
+        if self.errs.is_empty() {
+            Ok(())
+        } else {
+            Err(ctx.task_error(&self.errs))
+        }
+    }
+
+    fn add_err(&mut self, e: TaskError) {
+        self.errs.append(e);
+    }
+
+    fn run_loop(&mut self, ctx: &mut Context) {
+        let (tx, rx) = mpsc::channel::<(usize, Result<Option<Data>, TaskError>)>();
+        self.mark_ready(ctx);
+        while self.errs.is_empty() {
+            let mut waiting = false;
+            let mut running = false;
+            for i in 0..self.tasks.len() {
+                match self.tasks[i].state {
+                    State::Waiting => waiting = true,
+                    State::Ready => {
+                        self.tasks[i].state = State::Running;
+                        let labels = self.tasks[i].labels.clone();
+                        let Some(v) = self.lookup(ctx, &labels) else {
+                            self.tasks[i].state = State::Terminated;
+                            continue;
+                        };
+                        self.tasks[i].v = v;
+                        running = true;
+                        let tx = tx.clone();
+                        match self.tasks[i].runner.start(ctx, v) {
+                            Ok(job) => {
+                                std::thread::spawn(move || {
+                                    let _ = tx.send((i, job()));
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx.send((i, Err(e)));
+                            }
+                        }
+                    }
+                    State::Running => running = true,
+                    State::Terminated => {}
+                }
+            }
+            if !running {
+                if waiting {
+                    self.add_err(TaskError::new("deadlock"));
+                }
+                break;
+            }
+            let Ok((i, res)) = rx.recv() else {
+                break;
+            };
+            self.tasks[i].state = State::Terminated;
+            match res {
+                Ok(data) => {
+                    if let Some(d) = data
+                        && let Err(e) = self.update_task_results(ctx, i, &d)
+                    {
+                        self.add_err(e);
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let path = ctx.error_path(self.tasks[i].v);
+                    // Go's `taskFailed`: `errors.Promote(err, "task failed")`.
+                    let e = if e.is_cue() {
+                        e
+                    } else {
+                        e.wrapf(None, "task failed")
+                    };
+                    let e = e.with_path(path);
+                    self.tasks[i].err = Some(e.clone());
+                    self.add_err(e);
+                    return;
+                }
+            }
+            if self.update_value(ctx) {
+                self.init_tasks(ctx);
+            } else {
+                let labels = self.tasks[i].labels.clone();
+                if let Some(v) = self.lookup(ctx, &labels) {
+                    self.tasks[i].v = v;
+                }
+            }
+            self.mark_ready(ctx);
+        }
+    }
+
+    /// Go's `markReady`: tasks whose dependencies are done become ready.
+    fn mark_ready(&mut self, ctx: &mut Context) {
+        for i in 0..self.tasks.len() {
+            if self.tasks[i].state != State::Waiting {
+                continue;
+            }
+            let ready = self.tasks[i]
+                .deps
+                .iter()
+                .all(|&d| self.tasks[d].state == State::Terminated);
+            if ready {
+                self.tasks[i].state = State::Ready;
+            }
+        }
+        if debug_tools_flow() {
+            let g = self.mermaid_graph(ctx);
+            eprint!("tools/flow task dependency graph:\n```mermaid\n{g}```\n");
+        }
+    }
+
+    /// Go's `mermaidGraph`: the tasks and their dependencies.
+    fn mermaid_graph(&self, ctx: &mut Context) -> String {
+        use std::fmt::Write as _;
+        let mut w = String::from("graph TD\n");
+        for (i, t) in self.tasks.iter().enumerate() {
+            let path = ctx
+                .path_string(t.v)
+                .replace('#', "#35;")
+                .replace('"', "#quot;");
+            let state = match t.state {
+                State::Waiting => "Waiting",
+                State::Ready => "Ready",
+                State::Running => "Running",
+                State::Terminated => "Terminated",
+            };
+            let _ = writeln!(w, "  t{i}(\"{path} [{state}]\")");
+            for d in &t.deps {
+                let _ = writeln!(w, "  t{i}-->t{d}");
+            }
+        }
+        w
+    }
+
+    /// The value at `labels` in the current configuration, if it exists.
+    fn lookup(&self, ctx: &mut Context, labels: &[Label]) -> Option<Value> {
+        let mut cur = self.inst.0;
+        for &l in labels {
+            cur = ctx.rt.lookup_label(cur, l)?;
+        }
+        Some(Value(cur))
+    }
+
+    /// Go's `updateTaskResults`: adds the results of task `i` to the configuration.
+    fn update_task_results(
+        &mut self,
+        ctx: &mut Context,
+        i: usize,
+        d: &Data,
+    ) -> Result<(), TaskError> {
+        let mut text = String::new();
+        data_text(d, &mut text);
+        for &l in self.tasks[i].labels.iter().rev() {
+            text = match l.as_index() {
+                Some(n) => {
+                    let mut s = String::from("[");
+                    for _ in 0..n {
+                        s.push_str("_, ");
+                    }
+                    format!("{s}{text}, ...]")
+                }
+                None => format!("{{{}: {text}}}", ctx.rt.label_selector(l)),
+            };
+        }
+        let v = ctx
+            .compile_data(&self.scope, &text)
+            .map_err(|e| TaskError::new(e.to_string()))?;
+        self.fills.push(v);
+        Ok(())
+    }
+
+    /// Go's `updateValue`: re-evaluates the configuration with the results so far.
+    fn update_value(&mut self, ctx: &mut Context) -> bool {
+        if self.filled == self.fills.len() {
+            return false;
+        }
+        self.filled = self.fills.len();
+        let mut vs = vec![self.base];
+        vs.extend(self.fills.iter().copied());
+        self.inst = ctx.unify(&vs);
+        for i in 0..self.tasks.len() {
+            if self.tasks[i].state == State::Terminated {
+                let labels = self.tasks[i].labels.clone();
+                if let Some(v) = self.lookup(ctx, &labels) {
+                    self.tasks[i].v = v;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Writes `d` as CUE.
+fn data_text(d: &Data, out: &mut String) {
+    use std::fmt::Write as _;
+    match d {
+        Data::Null => out.push_str("null"),
+        Data::Bool(b) => {
+            let _ = write!(out, "{b}");
+        }
+        Data::Int(i) => {
+            let _ = write!(out, "{i}");
+        }
+        Data::Number(n) => out.push_str(n),
+        Data::String(s) => {
+            out.push('"');
+            for c in s.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\t' => out.push_str("\\t"),
+                    '\r' => out.push_str("\\r"),
+                    c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                        let _ = write!(out, "\\u{:04x}", c as u32);
+                    }
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+        }
+        Data::Bytes(b) => {
+            out.push('\'');
+            for &c in b {
+                match c {
+                    b'\'' => out.push_str("\\'"),
+                    b'\\' => out.push_str("\\\\"),
+                    b'\n' => out.push_str("\\n"),
+                    0x20..=0x7e => out.push(char::from(c)),
+                    _ => {
+                        let _ = write!(out, "\\x{c:02x}");
+                    }
+                }
+            }
+            out.push('\'');
+        }
+        Data::List(xs) => {
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                data_text(x, out);
+            }
+            out.push(']');
+        }
+        Data::Or(xs) => {
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(" | ");
+                }
+                data_text(x, out);
+            }
+        }
+        Data::Struct(fs) => {
+            let mut fs: Vec<&(String, Data)> = fs.iter().collect();
+            fs.sort_by(|a, b| a.0.cmp(&b.0));
+            out.push('{');
+            for (i, (k, x)) in fs.into_iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                data_text(&Data::String(k.clone()), out);
+                out.push_str(": ");
+                data_text(x, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// Whether `CUE_DEBUG` sets `toolsflow` (Go's `cuedebug.Flags.ToolsFlow`).
+fn debug_tools_flow() -> bool {
+    std::env::var("CUE_DEBUG").is_ok_and(|s| {
+        s.split(',').any(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, "true"));
+            k.trim() == "toolsflow"
+                && matches!(v.trim(), "1" | "t" | "T" | "true" | "TRUE" | "True")
+        })
+    })
+}

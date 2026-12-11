@@ -214,15 +214,26 @@ impl Engine {
         }
         let cs = x.constraints().to_vec();
         let mut implied = Kind::TOP;
+        for (c, _) in &cs {
+            // A validator restricts the kind to that of its first parameter.
+            implied = implied & self.constraint_kind(c);
+        }
+        // Go's compact printer names a conjunction that is a predeclared range (`int8`).
+        let extra = cs.is_empty() || x.kind != implied;
+        if !extra || x.kind == Kind::INT {
+            let vals: Vec<&Value> = cs.iter().map(|(c, _)| c).collect();
+            if let Some(name) = crate::compile::builtin_range_name(&vals, extra) {
+                s.push_str(name);
+                return;
+            }
+        }
         for (i, (c, _)) in cs.iter().enumerate() {
             if i > 0 {
                 s.push_str(" & ");
             }
-            // A validator restricts the kind to that of its first parameter.
-            implied = implied & self.constraint_kind(c);
             self.write_value(s, c, depth + 1);
         }
-        if cs.is_empty() || x.kind != implied {
+        if extra {
             if !cs.is_empty() {
                 s.push_str(" & ");
             }

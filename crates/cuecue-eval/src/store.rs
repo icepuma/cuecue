@@ -189,6 +189,8 @@ pub(crate) struct Extra {
     /// Where a computed list (a builtin result) set `list_len`: Go reports length conflicts
     /// there.
     pub list_len_computed: Option<crate::ir::Pos>,
+    /// A length conflict was reported (Go's `invalidListLength` stops there).
+    pub list_len_err: bool,
     /// The first struct or list literal unified in (how Go names the value in messages).
     pub literal: Option<ExprId>,
     /// `...T` element constraints with the index they start at.
