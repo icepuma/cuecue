@@ -302,6 +302,8 @@ impl Engine {
         }
         let parent = self.store.env(env).vertex;
         let v = self.store.new_vertex(Label::index(0), Some(parent));
+        let label = Label::ident(&mut self.int, self.prog.let_name(id), "");
+        self.store.vm(v).extra().let_label = Some(label);
         let vx = self.store.vm(v);
         vx.arc_type = crate::ir::ArcType::Member;
         vx.is_disjunct = true;
@@ -383,13 +385,62 @@ impl Engine {
             if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
                 break;
             }
-            if vx.parent.is_some() && !vx.is_disjunct {
+            if let Some(l) = vx.extra.as_ref().and_then(|e| e.let_label) {
+                out.push(l);
+            } else if vx.parent.is_some() && !vx.is_disjunct {
                 out.push(vx.label);
             }
             cur = vx.parent;
         }
         out.reverse();
         out
+    }
+
+    /// Go's `NewRequiredNotPresentError` for the required field `a`: at its declarations, and
+    /// at the structs of its parent that do not declare it, unless they belong to a schema.
+    pub(crate) fn required_not_present(&self, a: VertexId) -> Bottom {
+        let mut b = Bottom::incomplete("field is required but not present");
+        let ax = self.store.v(a);
+        let label = ax.label;
+        if let Some(p) = ax.parent {
+            let mut in_def = false;
+            let mut cur = Some(p);
+            while let Some(c) = cur {
+                let cx = self.store.v(c);
+                in_def |= cx.label.is_def();
+                cur = cx.parent;
+            }
+            if !in_def {
+                let structs = (self.store.v(p).extra.as_ref()).map_or(&[][..], |e| &e.structs);
+                for s in structs {
+                    if !s.from_def && !self.declares_field(s.sid, label) {
+                        b = b.at(self.prog.pos(s.lit));
+                    }
+                }
+            }
+        }
+        for c in &ax.conjuncts {
+            if let ConjExpr::Expr(e) = c.expr {
+                b = b.at(self.prog.label_pos(e));
+            }
+        }
+        b
+    }
+
+    /// Whether the struct literal `sid` declares `label`, also in embedded struct literals
+    /// and comprehension bodies (Go's `declaresField`).
+    fn declares_field(&self, sid: crate::ir::StructId, label: Label) -> bool {
+        use crate::ir::{Decl, Ir};
+        let nested = |e: ExprId| match self.prog.ir(e) {
+            Ir::Struct(s) => self.declares_field(*s, label),
+            _ => false,
+        };
+        self.prog.strukt(sid).decls.iter().any(|d| match d {
+            Decl::Field { label: l, .. } => *l == label,
+            Decl::Embed(e) => nested(*e),
+            Decl::Comprehension(c) => nested(c.body),
+            _ => false,
+        })
     }
 
     /// Formats a path like `a.b.0."c-d"`.

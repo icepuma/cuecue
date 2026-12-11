@@ -623,16 +623,22 @@ cmd/vet_matchn.1 yaml
 cmd/vet_opt.1
 cmd/vet_opt.1 yaml
 cmd/vet_req.1
+cmd/vet_req.1 msg
 cmd/vet_req.2
+cmd/vet_req.2 msg
 cmd/vet_req.3
+cmd/vet_req.3 msg
 cmd/vet_req.4
 cmd/vet_req.4 yaml
 cmd/vet_req.5
+cmd/vet_req.5 msg
 cmd/vet_trailing.1
 cmd/vet_trailing.1 msg
 cmd/vet_yaml.1
+cmd/vet_yaml.1 msg
 cue/basicrewrite/000_errors
 cue/basicrewrite/001_regexp
+cue/basicrewrite/001_regexp msg
 cue/basicrewrite/002_arithmetic
 cue/basicrewrite/003_integer-specific_arithmetic
 cue/basicrewrite/004_booleans
@@ -688,6 +694,7 @@ cue/benchmarks/inlinedisjunction
 cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
 cue/benchmarks/issue2176
+cue/benchmarks/issue2176 msg
 cue/benchmarks/issue3307
 cue/benchmarks/issue3307 msg
 cue/benchmarks/issue3334
@@ -1264,6 +1271,7 @@ cue/export/014 msg
 cue/export/015
 cue/export/015 msg
 cue/export/016
+cue/export/016 msg
 cue/export/017
 cue/export/017 yaml
 cue/export/018
@@ -1347,6 +1355,7 @@ cue/fulleval/024_Issue_#23
 cue/fulleval/024_Issue_#23 msg
 cue/fulleval/026_dont_convert_incomplete_errors_to_non-incomplete
 cue/fulleval/027_len_of_incomplete_types
+cue/fulleval/027_len_of_incomplete_types msg
 cue/fulleval/028_slice_rewrite_bug
 cue/fulleval/028_slice_rewrite_bug yaml
 cue/fulleval/029_Issue_#94

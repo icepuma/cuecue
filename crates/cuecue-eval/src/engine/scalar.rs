@@ -57,7 +57,10 @@ impl Engine {
                             self.fmt_value(&concrete),
                             self.fmt_value(&s)
                         );
-                        let mut ps = self.store.v(v).pos.clone();
+                        // Go's reportConflict(n.scalar, v): the positions of the two values.
+                        let vx = self.store.v(v);
+                        let from = vx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
+                        let mut ps = vx.pos.get(from..).unwrap_or_default().to_vec();
                         ps.push(pos);
                         self.def_positions(self.store.v(v).scalar_def, &mut ps);
                         self.def_positions(def, &mut ps);
@@ -72,6 +75,10 @@ impl Engine {
                         self.add_err(v, b.arc());
                         return;
                     }
+                }
+                let noted = self.store.v(v).pos.len();
+                if noted > 0 {
+                    self.store.vm(v).extra().scalar_from = u32::try_from(noted).unwrap_or(u32::MAX);
                 }
                 let vx = self.store.vm(v);
                 vx.scalar = Some(concrete);
@@ -265,6 +272,20 @@ impl Engine {
             if Self::same_constraint(e, &c) {
                 return;
             }
+            // Go's SimplifyBounds: `!=a` is implied by a bound of another kind that `a`
+            // does not satisfy (`!="b" & =~"c"` is `=~"c"`).
+            if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c)
+                && (*eo == BoundOp::Ne) != (*co == BoundOp::Ne)
+            {
+                if *eo == BoundOp::Ne {
+                    if !self.bound_holds(*co, ev, cv).unwrap_or(false) {
+                        self.store.vm(v).extra().constraints[i] = (c, pos);
+                        return;
+                    }
+                } else if !self.bound_holds(*eo, cv, ev).unwrap_or(false) {
+                    return;
+                }
+            }
             if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c)
                 && let (Value::Num(en), Value::Num(cn)) = (&**ev, &**cv)
             {
@@ -287,7 +308,6 @@ impl Engine {
             }
         }
         self.store.vm(v).extra().constraints.push((c, pos));
-        self.check_bounds(v);
     }
 
     fn same_constraint(a: &Value, b: &Value) -> bool {
@@ -310,39 +330,101 @@ impl Engine {
 
     /// Detects empty numeric ranges. As in Go's `SimplifyBounds`, `>=x & <=x` keeps both
     /// bounds: it is not the concrete `x`.
-    fn check_bounds(&mut self, v: VertexId) {
+    /// Checks that the lower and upper bound of `v` admit a value of its kind, once its kind
+    /// is known (Go checks them with the node's kind, whatever the order of the conjuncts).
+    pub(crate) fn check_bounds(&mut self, v: VertexId) {
         let cs = self.store.v(v).constraints().to_vec();
-        let mut lo: Option<(&Value, BoundOp, Pos)> = None;
-        let mut hi: Option<(&Value, BoundOp, Pos)> = None;
-        for (c, p) in &cs {
-            if let Value::Bound(op, x) = c
-                && matches!(**x, Value::Num(..))
-            {
+        let mut lo: Option<(usize, &Value, BoundOp, Pos)> = None;
+        let mut hi: Option<(usize, &Value, BoundOp, Pos)> = None;
+        for (i, (c, p)) in cs.iter().enumerate() {
+            if let Value::Bound(op, x) = c {
                 match op {
-                    BoundOp::Gt | BoundOp::Ge => lo = Some((x, *op, *p)),
-                    BoundOp::Lt | BoundOp::Le => hi = Some((x, *op, *p)),
+                    BoundOp::Gt | BoundOp::Ge => lo = Some((i, x, *op, *p)),
+                    BoundOp::Lt | BoundOp::Le => hi = Some((i, x, *op, *p)),
                     _ => {}
                 }
             }
         }
-        let (Some((l, lop, lp)), Some((h, hop, hp))) = (lo, hi) else {
+        let (Some((li, l, lop, lp)), Some((hi_, h, hop, hp))) = (lo, hi) else {
             return;
         };
-        let (Value::Num(ln), Value::Num(hn)) = (l, h) else {
+        // The error is at the bound added last, then the other one.
+        let (newest, other) = if li > hi_ { (lp, hp) } else { (hp, lp) };
+        // Go's SimplifyBounds for a lower and an upper bound, with the node's kind.
+        let k = self.store.v(v).kind;
+        let closed = lop == BoundOp::Ge && hop == BoundOp::Le;
+        let ord = match (l, h) {
+            (Value::Str(a), Value::Str(b)) if k == Kind::STRING => Some(("string", a.cmp(b))),
+            (Value::Bytes(a), Value::Bytes(b)) if k == Kind::BYTES => Some(("bytes", a.cmp(b))),
+            _ => None,
+        };
+        let msg = if let Some((what, o)) = ord {
+            match o {
+                Ordering::Less => return,
+                Ordering::Equal if closed => return,
+                _ => format!("incompatible {what} bounds {{hi}} and {{lo}}"),
+            }
+        } else if let (Value::Num(ln), Value::Num(hn)) = (l, h) {
+            let Some(m) = Self::num_bounds_conflict(k, ln, lop, hn, hop) else {
+                return;
+            };
+            m.to_owned()
+        } else {
             return;
         };
-        match ln.compare(hn) {
-            Ordering::Greater => {}
-            Ordering::Equal if lop == BoundOp::Ge && hop == BoundOp::Le => return,
-            Ordering::Equal => {}
-            Ordering::Less => return,
+        let fl = self.fmt_value(&Value::Bound(lop, Arc::new(l.clone())));
+        let fh = self.fmt_value(&Value::Bound(hop, Arc::new(h.clone())));
+        let msg = msg.replace("{lo}", &fl).replace("{hi}", &fh);
+        let b = Bottom::eval(msg).at(newest).primary().at(other);
+        self.add_err(v, b.arc());
+    }
+
+    /// The message of Go's `SimplifyBounds` for numeric bounds `lo` and `hi` that admit no
+    /// value of kind `k`, with `{lo}` and `{hi}` for the bounds.
+    fn num_bounds_conflict(
+        k: Kind,
+        ln: &crate::num::Num,
+        lop: BoundOp,
+        hn: &crate::num::Num,
+        hop: BoundOp,
+    ) -> Option<&'static str> {
+        use crate::num::Num;
+        let int = !k.overlaps(Kind::FLOAT);
+        // For integers a bound with decimal places moves to the next integer inside it.
+        let adjust = |n: &Num, up: bool| -> Option<Num> {
+            if !int || n.value().exponent() >= 0 {
+                return Some(n.clone());
+            }
+            let i = if up {
+                cuecue_num::math::ceil(n)
+            } else {
+                cuecue_num::math::floor(n)
+            };
+            i.ok().map(|i| Num::from_int(&i))
+        };
+        let lo = adjust(ln, lop == BoundOp::Ge)?;
+        let hi = adjust(hn, hop == BoundOp::Lt)?;
+        let d = hi.sub(&lo).ok()?;
+        let incompatible = if k == Kind::INT {
+            "incompatible integer bounds {hi} and {lo}"
+        } else {
+            "incompatible number bounds {hi} and {lo}"
+        };
+        let closed = lop == BoundOp::Ge && hop == BoundOp::Le;
+        match d.compare(&Num::int(0)) {
+            Ordering::Less => Some(incompatible),
+            Ordering::Equal if closed => None,
+            Ordering::Equal => Some(incompatible),
+            Ordering::Greater
+                if int
+                    && lop == BoundOp::Gt
+                    && hop == BoundOp::Lt
+                    && d.compare(&Num::int(1)) == Ordering::Equal =>
+            {
+                Some("incompatible integer bounds {lo} and {hi}")
+            }
+            Ordering::Greater => None,
         }
-        let msg = format!(
-            "incompatible number bounds {} and {}",
-            self.fmt_value(&Value::Bound(hop, Arc::new(h.clone()))),
-            self.fmt_value(&Value::Bound(lop, Arc::new(l.clone())))
-        );
-        self.add_err(v, Bottom::eval(msg).at(lp).at(hp).arc());
     }
 
     /// Checks a concrete value against a bound or validator.
@@ -443,12 +525,11 @@ impl Engine {
     }
 }
 
-/// Go reports a failed bound at the bound first (its primary position), then the value.
+/// Go reports a failed bound or validator at the constraint first (its primary position,
+/// as `validateWithBuiltin`'s `NewPosf(src, …)`), then the positions it wraps and the value.
 fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
-    let b = b.at(cp).at_all(rest);
-    if matches!(c, Value::Bound(..)) {
-        b.primary()
-    } else {
-        b
+    match c {
+        Value::Bound(..) | Value::Validator(_) => b.first_at(cp).at_all(rest).primary(),
+        _ => b.at(cp).at_all(rest),
     }
 }

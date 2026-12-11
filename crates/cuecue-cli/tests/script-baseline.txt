@@ -425,4 +425,6 @@ vet_issue4200
 vet_listmax
 vet_matchn
 vet_opt
+vet_req
 vet_trailing
+vet_yaml
