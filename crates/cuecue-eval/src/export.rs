@@ -102,30 +102,6 @@ impl Engine {
     }
 }
 
-impl Engine {
-    /// The value of exported data.
-    pub(crate) fn value_of_data(&mut self, x: &Exported) -> Value {
-        match x {
-            Exported::Null => Value::Null,
-            Exported::Bool(b) => Value::Bool(*b),
-            Exported::Num(n) => Value::Num(n.clone()),
-            Exported::String(s) => Value::str(s),
-            Exported::Bytes(b) => Value::Bytes(Arc::from(b.as_slice())),
-            Exported::List(xs) => {
-                let vs = xs.iter().map(|x| self.value_of_data(x)).collect();
-                self.make_list(vs)
-            }
-            Exported::Struct(fs) => {
-                let vs = fs
-                    .iter()
-                    .map(|(k, x)| (k.clone(), self.value_of_data(x)))
-                    .collect();
-                self.make_struct(vs)
-            }
-        }
-    }
-}
-
 impl Exporter<'_> {
     fn err(&mut self, path: &[Label], err: Arc<Bottom>) {
         let path = err.path.as_deref().filter(|p| p.is_empty()).unwrap_or(path);

@@ -727,6 +727,7 @@ cue/builtins/list/issue332 yaml
 cue/builtins/list/sort
 cue/builtins/list/sort yaml
 cue/builtins/matchif
+cue/builtins/matchif msg
 cue/builtins/matchn
 cue/builtins/or
 cue/builtins/or msg

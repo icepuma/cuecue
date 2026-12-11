@@ -714,11 +714,29 @@ impl Call<'_> {
     /// Errors as for [`Call::check_final`].
     pub fn data(&mut self, v: &Val) -> Result<Val, CallError> {
         self.check_final(v)?;
-        let w = self.eng.value_vertex(v.0.clone());
-        match self.eng.export(w) {
-            Ok(x) => Ok(Val(self.eng.value_of_data(&x))),
-            Err(_) => Err(CallError::incomplete("incomplete value")),
+        Ok(self.data_all(v))
+    }
+
+    /// Go's `toDataAllRec`: the regular fields and elements of a (valid) value, each leaf
+    /// kept as the vertex it is so its positions stay.
+    fn data_all(&mut self, v: &Val) -> Val {
+        let k = self.kind_of(v);
+        if k == Kind::STRUCT
+            && let Ok(fields) = self.as_fields(v)
+        {
+            let fields = fields
+                .into_iter()
+                .map(|(l, f)| (l, self.data_all(&f)))
+                .collect();
+            return self.make_struct(fields);
         }
+        if k == Kind::LIST
+            && let Ok(elems) = self.as_list(v)
+        {
+            let elems = elems.iter().map(|e| self.data_all(e)).collect();
+            return self.make_list(elems);
+        }
+        v.clone()
     }
 
     /// Whether `v` is a complete, valid value (Go `Validate` with `Final`): no errors,
