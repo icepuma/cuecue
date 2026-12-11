@@ -23,6 +23,7 @@ pub mod math;
 pub mod net;
 pub mod path;
 pub mod regexp;
+pub mod strconv;
 pub mod strings;
 pub mod r#struct;
 
@@ -44,6 +45,7 @@ pub fn packages() -> Vec<Package> {
         net::package(),
         path::package(),
         regexp::package(),
+        strconv::package(),
         strings::package(),
         r#struct::package(),
     ]
