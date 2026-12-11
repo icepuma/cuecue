@@ -238,7 +238,7 @@ impl Engine {
             let files: Vec<_> = (self.store.v(v).conjuncts.iter())
                 .filter_map(|c| match c.expr {
                     ConjExpr::Expr(e) => Some(e),
-                    ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
+                    ConjExpr::Value(_) => None,
                 })
                 .collect();
             for e in files {

@@ -28,6 +28,7 @@ cmd_issue1405
 cmd_issue1595
 cmd_issue2060
 cmd_issue3108
+cmd_issue3187
 cmd_issue4194
 cmd_issue4195
 cmd_issue4275
@@ -44,6 +45,7 @@ cmd_ref
 cmd_referencepkg
 cmd_run
 cmd_run_list
+cmd_serve
 cmd_short
 cmd_tags
 cmd_tags_vars
@@ -71,6 +73,7 @@ def_package
 def_proto
 def_spread_roundtrip
 dotfile
+embed
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
 embed_err
@@ -116,6 +119,10 @@ eval_tags
 eval_tool
 eval_toplevel_layout
 exp_ast
+exp_gengotypes_default_ref
+exp_gengotypes_outfile
+exp_gengotypes_output
+exp_gengotypes_preamble_attrs
 exp_writefs
 export
 export_compact
@@ -196,6 +203,7 @@ import_proto
 import_proto2
 import_quoting
 import_yaml_numbers
+inject
 injecterr
 inside_cuemod
 invalid_tag_pos
@@ -406,6 +414,7 @@ registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
 stdin_read_once
+symlink
 test_files
 toolonly
 trim_force
@@ -415,6 +424,7 @@ unknown_args
 unknown_filetype_attrval
 vet
 vet_altdata
+vet_concrete
 vet_data
 vet_disjunction
 vet_embed

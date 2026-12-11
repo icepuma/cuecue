@@ -78,35 +78,16 @@ impl Engine {
                 return Value::bottom(b);
             }
         };
-        let mut vals = Vec::with_capacity(args.len());
-        let mut arg_pos = Vec::with_capacity(args.len());
-        for &a in args {
-            let v = self.eval_expr(a, env);
-            arg_pos.push(self.arg_pos(a, env, &v));
-            vals.push(v);
-        }
-        self.call_func_as(f, vals, &arg_pos, false, (src, args, env))
-    }
-
-    /// Go's `Pos` of an argument value: where a scalar came from (through a reference, the
-    /// value it resolves to), none for a list or struct.
-    fn arg_pos(&mut self, e: ExprId, env: EnvId, v: &Value) -> Pos {
-        if let Value::Vertex(_) = v {
-            return Pos::NONE;
-        }
-        if matches!(
-            self.prog.ir(e),
-            Ir::FieldRef { .. }
-                | Ir::Selector { .. }
-                | Ir::Index { .. }
-                | Ir::LetRef { .. }
-                | Ir::ValueRef { .. }
-        ) && let Ok(Some(w)) = self.resolve(e, env)
-        {
-            let w = self.store.deref(w);
-            return self.store.v(w).scalar_pos;
-        }
-        self.prog.pos(e)
+        let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
+        let arg_pos: Vec<Pos> = (vals.iter().zip(args))
+            .map(|(v, &a)| {
+                self.arg_pos(v, Some((a, env)))
+                    .first()
+                    .copied()
+                    .unwrap_or(Pos::NONE)
+            })
+            .collect();
+        self.call_func_as(f, vals, &arg_pos, false, (args, env), src)
     }
 
     /// The function of a vertex holding just a one-parameter validator (a package member).
@@ -119,16 +100,17 @@ impl Engine {
         }
     }
 
-    /// Calls builtin `f` with arguments `vals` from `arg_pos` (or makes a validator of it when
-    /// one argument is missing); `site` is the call's position and, called from CUE, its
-    /// argument expressions and their environment.
+    /// Calls builtin `f` with arguments `vals`, whose values come from `arg_pos` (Go's
+    /// `Pos(arg)`), or makes a validator of it when one argument is missing. `pos` is the
+    /// call's position and `exprs` its argument expressions in `env`, if called from CUE.
     fn call_func_as(
         &mut self,
         f: FuncId,
         mut vals: Vec<Value>,
         arg_pos: &[Pos],
         validating: bool,
-        (src, exprs, env): (Pos, &[ExprId], EnvId),
+        (exprs, env): (&[ExprId], EnvId),
+        pos: Pos,
     ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
@@ -154,7 +136,7 @@ impl Engine {
             return Value::Validator(Arc::new(Validator {
                 func: f,
                 args: vals,
-                src,
+                src: pos,
                 arg_pos: arg_pos.to_vec(),
             }));
         }
@@ -170,19 +152,30 @@ impl Engine {
                 func.name,
                 vals.len()
             ));
-            return Value::bottom(b.at(src).primary_if_placed());
+            return Value::bottom(b.at(pos).primary_if_placed());
         }
         let mut args = Vec::with_capacity(vals.len());
+        // A non-concrete argument is found by the builtin reading it, where each failed read
+        // replaces the error (Go's `CallCtxt.invalidArgType`): the last one is reported.
+        let mut non_concrete = None;
+        // A validator is checked without a call (`validateWithBuiltin`): no call position.
+        let call_pos = (!pos.is_none()).then_some(pos);
         for (i, v) in vals.into_iter().enumerate() {
             if func.raw {
                 args.push(v);
                 continue;
             }
-            let at = arg_pos.get(i).copied().unwrap_or(Pos::NONE);
-            match self.check_arg(&func, i, &v, (at, src), !func.value_args) {
+            match self.check_arg(&func, i, &v, exprs.get(i).map(|&e| (e, env)), call_pos) {
                 Ok(c) => args.push(c),
-                Err(b) => return b,
+                Err((b, true)) => {
+                    non_concrete = Some(b);
+                    args.push(v);
+                }
+                Err((b, false)) => return b,
             }
+        }
+        if let Some(b) = non_concrete {
+            return b;
         }
         let name = func.name.clone();
         let mut call = Call {
@@ -197,7 +190,7 @@ impl Engine {
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
             Err(e) => {
-                let mut b = Engine::call_error(&func, e, src, validating);
+                let mut b = Engine::call_error(&func, e, pos, validating);
                 if func.name == "error" {
                     b.code = ErrCode::User;
                 }
@@ -209,20 +202,17 @@ impl Engine {
     /// Argument `i` of a call to `func`, checked as Go checks it before the call: its kind
     /// must fit the parameter's and a scalar must be concrete. A list or struct is passed as
     /// is; the builtin judges its contents (`json.Marshal` reports what is incomplete).
-    /// A rejected argument is reported at `at`, where it came from; `src` is the call. With `accessor`, the
-    /// argument is also checked as Go's typed accessors (`CallCtxt.String`) read it: concrete
-    /// and, for a restricted parameter, one of its choices.
     fn check_arg(
         &mut self,
         func: &Func,
         i: usize,
         v: &Value,
-        (at, src): (Pos, Pos),
-        accessor: bool,
-    ) -> Result<Value, Value> {
+        arg: Option<(ExprId, EnvId)>,
+        call_pos: Option<Pos>,
+    ) -> Result<Value, (Value, bool)> {
         let c = self.concrete(v);
         if let Value::Bottom(_) = c {
-            return Err(c);
+            return Err((c, false));
         }
         let k = self.kind_of(&c);
         if let Value::Vertex(w) = c
@@ -230,8 +220,12 @@ impl Engine {
         {
             let s = self.fmt_value(&c);
             // Go's `getDefault`: `addErrf(IncompleteError, c.pos(), ...)`, at the call.
-            let b = Bottom::incomplete(format!("unresolved disjunction {s} (type {})", k.name()));
-            return Err(Value::bottom(b.at(src).primary_if_placed()));
+            let mut b =
+                Bottom::incomplete(format!("unresolved disjunction {s} (type {})", k.name()));
+            if let Some(p) = call_pos {
+                b = b.at(p).primary();
+            }
+            return Err((Value::bottom(b), false));
         }
         // A string is accepted where bytes are (Go declares those `bytes | string`).
         let pk = match func.params[i] {
@@ -240,37 +234,52 @@ impl Engine {
         };
         if !k.overlaps(pk) {
             let s = self.fmt_value(&c);
-            return Err(Value::bottom(
-                Bottom::eval(format!(
-                    "cannot use {s} (type {}) as {} in argument {} to {}",
-                    k.name(),
-                    func.params[i].name(),
-                    i + 1,
-                    func.name
-                ))
-                .at(at)
-                .primary_if_placed(),
+            let at = self.arg_pos(&c, arg);
+            return Err((
+                Value::bottom(
+                    Bottom::eval(format!(
+                        "cannot use {s} (type {}) as {} in argument {} to {}",
+                        k.name(),
+                        func.params[i].name(),
+                        i + 1,
+                        func.name
+                    ))
+                    .at_all(&at)
+                    .primary(),
+                ),
+                false,
             ));
         }
         // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
         // which reports a value that is not a list yet.
-        if !accessor {
-            return Ok(c);
-        }
-        if pk != Kind::LIST && !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
+        if !func.value_args
+            && pk != Kind::LIST
+            && !k.leq(Kind::COMPOSITE)
+            && !self.is_concrete_deep(&c)
+        {
             // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
             let what = if pk == Kind::TOP {
                 format!("argument {i}")
             } else {
                 format!("value {}", (k & pk).name())
             };
-            return Err(Value::bottom(
-                Bottom::incomplete(format!(
-                    "error in call to {}: non-concrete {what}",
-                    func.name
-                ))
-                .primary(),
+            // Go's `Value.checkKind` error (a typed parameter) is at the argument value
+            // (`mkErr`), wrapped by `finishCall` at the call. An argument to a parameter of
+            // choices was unified with them in a new vertex first (`applyParamTypes`), which
+            // has no position.
+            let choices = i + 1 == func.params.len() && !func.choices.is_empty();
+            let mut b = Bottom::incomplete(format!(
+                "error in call to {}: non-concrete {what}",
+                func.name
             ));
+            if let Some(p) = call_pos.filter(|_| pk != Kind::TOP) {
+                b = b.at(p);
+                if !choices {
+                    let at = self.arg_pos(&c, arg);
+                    b = b.at_all(&at);
+                }
+            }
+            return Err((Value::bottom(b.primary()), true));
         }
         if i + 1 == func.params.len()
             && !func.choices.is_empty()
@@ -284,23 +293,44 @@ impl Engine {
                 .map(|x| format!("{x:?}"))
                 .collect::<Vec<_>>()
                 .join(" | ");
-            return Err(Value::bottom(
-                Bottom::eval(format!(
-                    "cannot use {} as {default}{alts} in argument {} to {}",
-                    self.fmt_value(&c),
-                    i + 1,
-                    func.name
-                ))
-                .at(at)
-                .primary_if_placed(),
+            let at = self.arg_pos(&c, arg);
+            return Err((
+                Value::bottom(
+                    Bottom::eval(format!(
+                        "cannot use {} as {default}{alts} in argument {} to {}",
+                        self.fmt_value(&c),
+                        i + 1,
+                        func.name
+                    ))
+                    .at_all(&at)
+                    .primary(),
+                ),
+                false,
             ));
         }
         Ok(c)
     }
 
-    /// Checks a concrete value against a validator. Like Go's `validateWithBuiltin`, a failure
-    /// is reported at the validator's call first, then at its arguments and the builtin's own
-    /// positions; the caller adds those of the validated value.
+    /// Go's `Pos(a)` of an argument value, the position of its errors in `Builtin.call`:
+    /// that of the value of the vertex it is or refers to, otherwise the argument
+    /// expression's.
+    fn arg_pos(&mut self, v: &Value, arg: Option<(ExprId, EnvId)>) -> Vec<Pos> {
+        let w = match (v, arg) {
+            (Value::Vertex(w), _) => Some(*w),
+            (_, Some((e, env))) => self.resolve(e, env).ok().flatten(),
+            (_, None) => None,
+        };
+        match (w, arg) {
+            (Some(w), _) => {
+                let w = self.store.deref(w);
+                self.value_pos(w)
+            }
+            (None, Some((e, _))) => vec![self.prog.pos(e)],
+            (None, None) => Vec::new(),
+        }
+    }
+
+    /// Checks a concrete value against a validator.
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
         self.run_validator_inner(vd, val).map_err(|b| {
             let b = if vd.src.is_none() {
@@ -330,7 +360,7 @@ impl Engine {
             Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, &arg_pos, true, (Pos::NONE, &[], EnvId(0))) {
+        match self.call_func_as(vd.func, args, &arg_pos, true, (&[], EnvId(0)), Pos::NONE) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",

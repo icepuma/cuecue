@@ -278,7 +278,7 @@ impl Runtime {
                 }
                 return (Op::Call, a);
             }
-            ConjExpr::Value(_) | ConjExpr::ValueAt(..) => return (Op::None, vec![v]),
+            ConjExpr::Value(_) => return (Op::None, vec![v]),
         };
         let (env, close) = (c.env, c.close);
         let re = |rt: &mut Runtime, x: ExprId| rt.remake(x, env, close);

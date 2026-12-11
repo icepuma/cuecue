@@ -383,6 +383,7 @@ dependencies = [
  "cuecue-encoding",
  "cuecue-eval",
  "cuecue-format",
+ "cuecue-load",
  "cuecue-pkg",
  "cuecue-syntax",
 ]

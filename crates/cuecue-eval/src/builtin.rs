@@ -27,6 +27,9 @@
 //! (`time.Duration`).
 
 mod core;
+mod lit;
+
+pub use lit::Lit;
 
 use std::fmt;
 use std::sync::Arc;
@@ -600,22 +603,6 @@ impl Call<'_> {
             }
             _ => Vec::new(),
         }
-    }
-
-    /// The file id under which positions in text `src` decoded by this builtin show as
-    /// `name:line:col` (Go's `token.NewFile(name, ...)` of a decoder).
-    pub fn source_file(&mut self, name: &str, src: &str) -> u32 {
-        self.eng.prog.vfile_id(name, src)
-    }
-
-    /// `v` written at `pos`, as a value Go builds from a decoder's AST is: errors about it
-    /// name that position.
-    pub fn at(&mut self, v: Val, pos: Pos) -> Val {
-        let env = self.eng.root_env();
-        let w = self
-            .eng
-            .temp_vertex(crate::store::ConjExpr::ValueAt(v.0, pos), env);
-        Val(Value::Vertex(w))
     }
 
     /// Whether a struct may still gain fields as Go's `pkg.Struct` sees it: it is open

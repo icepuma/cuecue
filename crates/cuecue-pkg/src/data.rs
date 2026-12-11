@@ -2,8 +2,8 @@
 //! packages (`Marshal` builds a tree from a value, `Unmarshal` a value from a tree).
 
 use cuecue_encoding::{Builder, Data, DateTimeKind, FileId, Kind as D, NodeId, NodeRef, Span};
-use cuecue_eval::builtin::{Call, CallError, Val};
-use cuecue_eval::{Kind, Pos};
+use cuecue_eval::Kind;
+use cuecue_eval::builtin::{Call, CallError, Lit, Val};
 use cuecue_num::parse_literal;
 
 /// A one-document tree of a concrete value.
@@ -63,74 +63,56 @@ fn node(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<NodeId, C
     Ok(b.scalar(kind, sp))
 }
 
-/// A CUE value of a decoded node. Duplicate keys unify, as in CUE.
-pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>) -> Result<Val, CallError> {
-    from_data_in(c, n, None)
+/// The CUE value of a decoded node. Duplicate keys unify, as in CUE.
+///
+/// Like the AST Go's decoders return, its parts are at their positions in `file` (see
+/// [`Call::source_file`]).
+pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Val, CallError> {
+    let l = lit(c, n, file)?;
+    Ok(c.lit_value(l))
 }
 
-/// [`from_data`] of text read as virtual file `file` (see [`Call::source_file`]): each value
-/// is placed at its node, as Go's values built from a decoder's AST are.
-pub(crate) fn from_data_in(
-    c: &mut Call<'_>,
-    n: NodeRef<'_, '_>,
-    file: Option<u32>,
-) -> Result<Val, CallError> {
-    let v = from_node(c, n, file)?;
-    Ok(match file {
-        Some(file) => {
-            let offset = n.span().start;
-            c.at(v, Pos { file, offset })
-        }
-        None => v,
-    })
-}
-
-fn from_node(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: Option<u32>) -> Result<Val, CallError> {
-    Ok(match n.kind() {
+fn lit(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Lit, CallError> {
+    let at = n.span().start;
+    let v = match n.kind() {
         D::Null | D::Empty => Val::null(),
         D::Bool(b) => Val::bool(*b),
         D::Int(t) | D::Float(t) => Val::num(
             parse_literal(t).map_err(|e| CallError::new(format!("invalid number {t}: {e}")))?,
         ),
         D::String(s) => Val::string(s),
-        D::DateTime(s, k) => datetime(c, s, *k)?,
         D::Bytes(b) => Val::bytes(b),
+        D::DateTime(s, k) => {
+            // As CUE's TOML decoder writes it: `"…" & time.Format(layout)`, so an invalid one
+            // fails at its field.
+            let layout = match k {
+                DateTimeKind::LocalDate => cuecue_stdlib::time::RFC3339_DATE,
+                DateTimeKind::LocalTime => "15:04:05",
+                DateTimeKind::LocalDateTime => "2006-01-02T15:04:05",
+                DateTimeKind::DateTime => cuecue_stdlib::time::RFC3339,
+            };
+            let s = c.lit(&Val::string(s), file, at)?;
+            let layout = c.lit(&Val::string(layout), file, at)?;
+            return c.lit_and_call(s, ("time", "Format"), &[layout], file, at);
+        }
         D::List(_) => {
             let items = n
                 .items()
-                .map(|e| from_data_in(c, e, file))
+                .map(|e| lit(c, e, file))
                 .collect::<Result<Vec<_>, _>>()?;
-            c.make_list(items)
+            return Ok(c.lit_list(&items, file, at));
         }
         D::Map(_) => {
-            let mut fields: Vec<(String, Val)> = Vec::new();
+            let mut fields = Vec::new();
             for (k, v) in n.entries() {
                 let key = k.as_str().unwrap_or_default().to_owned();
-                let v = from_data_in(c, v, file)?;
-                if let Some(i) = fields.iter().position(|(f, _)| *f == key) {
-                    let old = fields[i].1.clone();
-                    fields[i].1 = c.unify(vec![old, v]);
-                } else {
-                    fields.push((key, v));
-                }
+                fields.push((key, lit(c, v, file)?));
             }
-            c.make_struct(fields)
+            return Ok(c.lit_struct(&fields, file, at));
         }
         _ => return Err(CallError::new("unsupported data")),
-    })
-}
-
-/// A decoded datetime: the string `& time.Format(layout)`, as CUE's TOML decoder makes it, so
-/// an invalid one fails at its field.
-fn datetime(c: &mut Call<'_>, s: &str, k: DateTimeKind) -> Result<Val, CallError> {
-    let layout = match k {
-        DateTimeKind::LocalDate => cuecue_stdlib::time::RFC3339_DATE,
-        DateTimeKind::LocalTime => "15:04:05",
-        DateTimeKind::LocalDateTime => "2006-01-02T15:04:05",
-        DateTimeKind::DateTime => cuecue_stdlib::time::RFC3339,
     };
-    let v = c.validator("time", "Format", vec![Val::string(layout)])?;
-    Ok(c.unify(vec![Val::string(s), v]))
+    c.lit(&v, file, at)
 }
 
 /// Whether a value has no errors anywhere (Go `Validate()`; see `Call::check_final` for

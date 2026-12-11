@@ -21,22 +21,19 @@ pub fn package() -> Package {
         .func("Unmarshal", &[Kind::BYTES], Kind::TOP, |c| {
             let src = text(c, 0)?;
             // Go: `toml.NewDecoder("", ...)`: errors are placed in a file without a name.
-            let d = match toml::decode(&src, FileId(0)) {
-                Ok(d) => d,
-                Err(e) => {
-                    let mut err = CallError::new(e.cue_message(""));
-                    if let Some(sp) = e.span {
-                        let file = c.source_file("", &src);
-                        err = err.at(Pos {
-                            file,
-                            offset: sp.start,
-                        });
-                    }
-                    return Err(err);
+            let file = c.source_file("", &src);
+            let d = toml::decode(&src, FileId(0)).map_err(|e| {
+                let err = CallError::new(e.cue_message(""));
+                match e.span {
+                    Some(sp) => err.at(Pos {
+                        file,
+                        offset: sp.start,
+                    }),
+                    None => err,
                 }
-            };
+            })?;
             match d.root() {
-                Some(n) => from_data(c, n),
+                Some(n) => from_data(c, n, file),
                 None => Ok(Val::null()),
             }
         })

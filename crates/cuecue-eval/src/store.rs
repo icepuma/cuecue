@@ -102,9 +102,6 @@ pub(crate) enum ConjExpr {
     /// An already evaluated value (builtin results, comprehension variables, values from the
     /// host).
     Value(Value),
-    /// A host value with a source position (data a builtin decoded, like Go's values built
-    /// from a decoder's AST).
-    ValueAt(Value, crate::ir::Pos),
 }
 
 #[derive(Clone, Debug)]

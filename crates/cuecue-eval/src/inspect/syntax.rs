@@ -455,7 +455,7 @@ impl Runtime {
         cs.into_iter()
             .map(|c| match c.expr {
                 ConjExpr::Expr(e) => s.ir_syntax(e, c.env, 0),
-                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => {
+                ConjExpr::Value(_) => {
                     let t = s.rt.remake_conjunct(c);
                     s.value_syntax(t)
                 }
@@ -646,7 +646,7 @@ impl Runtime {
             .iter()
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some(e),
-                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
+                ConjExpr::Value(_) => None,
             })
             .collect();
         while let Some(e) = stack.pop() {
@@ -922,7 +922,7 @@ impl Syn<'_> {
                     .iter()
                     .filter_map(|c| match c.expr {
                         ConjExpr::Expr(e) => Some(e),
-                        ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
+                        ConjExpr::Value(_) => None,
                     })
                     .collect(),
             )
@@ -1050,7 +1050,7 @@ impl Syn<'_> {
                     seen.push(e);
                     self.add_expr(&mut m, e, c.env, src, false, depth);
                 }
-                ConjExpr::Value(_) | ConjExpr::ValueAt(..) => m.values.push(c),
+                ConjExpr::Value(_) => m.values.push(c),
             }
         }
         if !m.values.is_empty() {
@@ -1068,7 +1068,7 @@ impl Syn<'_> {
                             .map(|t| (n.clone(), t.to_owned())),
                         _ => None,
                     },
-                    ConjExpr::Value(_) | ConjExpr::ValueAt(..) => None,
+                    ConjExpr::Value(_) => None,
                 })
                 .collect();
             let t = self.rt.eng.store.new_vertex(Label::index(0), None);
@@ -1486,7 +1486,9 @@ impl Syn<'_> {
         let mut out = Vec::with_capacity(cs.len());
         for c in cs {
             out.push(match c {
-                IrClause::For { key, value, src } => {
+                IrClause::For {
+                    key, value, src, ..
+                } => {
                     let source = self.inner(*src, env, depth + 1);
                     env = self.frame(env, None);
                     Clause::For {

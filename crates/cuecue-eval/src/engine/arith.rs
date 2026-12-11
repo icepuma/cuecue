@@ -136,7 +136,10 @@ impl Engine {
                     } else {
                         "division by zero"
                     };
-                    return Value::bottom(Bottom::eval(format!("failed arithmetic: {what}")));
+                    // Go's `NewErrf`: positioned at the expression (`c.src`), primary.
+                    return Value::bottom(
+                        Bottom::eval(format!("failed arithmetic: {what}")).primary(),
+                    );
                 }
                 return num(x.quo(y));
             }

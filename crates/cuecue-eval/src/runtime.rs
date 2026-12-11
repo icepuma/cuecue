@@ -490,13 +490,6 @@ impl Runtime {
         self.eng.fmt_value(&crate::value::Value::Vertex(v))
     }
 
-    /// The name and text of a virtual file (`Pos::file` at least
-    /// [`VFILE_BASE`](crate::VFILE_BASE)): text a builtin decoded, like Go's
-    /// `yaml.Validate` file.
-    pub fn virtual_file(&self, file: u32) -> Option<(&str, &str)> {
-        self.eng.prog.vfile(file)
-    }
-
     /// Where field `v` is declared: the label of its first conjunct written as a field.
     pub fn label_position(&self, v: VertexId) -> Option<Pos> {
         self.eng
@@ -506,7 +499,7 @@ impl Runtime {
             .iter()
             .find_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.label_pos(e)),
-                crate::store::ConjExpr::Value(_) | crate::store::ConjExpr::ValueAt(..) => None,
+                crate::store::ConjExpr::Value(_) => None,
             })
     }
 
@@ -519,7 +512,7 @@ impl Runtime {
             .iter()
             .find_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.pos(e)),
-                crate::store::ConjExpr::Value(_) | crate::store::ConjExpr::ValueAt(..) => None,
+                crate::store::ConjExpr::Value(_) => None,
             })
     }
 
@@ -646,6 +639,16 @@ impl Runtime {
         self.eng.registry.package_source(idx as usize)
     }
 
+    /// The name and text of a source a builtin decoded values from (see
+    /// [`Call::source_file`](crate::builtin::Call::source_file)), for positions in it.
+    pub fn decoded_source(&self, file: u32) -> Option<(&str, &str)> {
+        let i = file.checked_sub(crate::engine::DECODED_FILES)?;
+        self.eng
+            .decoded
+            .get(i as usize)
+            .map(|(n, s)| (n.as_str(), &**s))
+    }
+
     /// The parent of field `v` (Go's `Vertex.Parent`).
     pub fn parent(&self, v: VertexId) -> Option<VertexId> {
         self.eng.store.v(v).parent
@@ -758,7 +761,7 @@ impl Runtime {
             .iter()
             .filter_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.label_pos(e)),
-                crate::store::ConjExpr::Value(_) | crate::store::ConjExpr::ValueAt(..) => None,
+                crate::store::ConjExpr::Value(_) => None,
             })
             .filter(|p| !p.is_none())
             .collect()

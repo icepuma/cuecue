@@ -268,7 +268,9 @@ impl Engine {
     ) {
         for clause in &c.clauses {
             match clause {
-                Clause::For { key, value, src } => {
+                Clause::For {
+                    key, value, src, ..
+                } => {
                     s.push_str("for ");
                     s.push_str(&key.map_or_else(|| "_".to_owned(), |k| k.selector(&self.int)));
                     s.push_str(", ");
