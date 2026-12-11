@@ -97,7 +97,7 @@ fn read_stdin() -> Result<String> {
 /// Go's `runExpASTPrint`.
 fn print(a: &PrintArgs) -> Result<()> {
     let lang = language_version(a.language_version.as_deref())?;
-    let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+    let cwd = crate::input::getwd().map_err(|e| Fail::new(e.to_string()))?;
     let show = |f: &SourceFile<'_>, filename: &str| {
         let cfg = DebugConfig {
             omit_empty: on(a.omitempty),
