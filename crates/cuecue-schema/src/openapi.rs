@@ -7,7 +7,7 @@ pub mod v2;
 
 mod builtin;
 
-pub use build::{GenConfig, generate, generate_compact};
+pub use build::{GenConfig, GenError, generate, generate_compact};
 pub use builtin::package;
 
 use cuecue_encoding::{Data, FileId};

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use cuecue::builtin::{Call, CallError, Mode, Package, Val};
 use cuecue::{Context, Kind, Literal, Registry, Value};
 
-use super::build::{GenConfig, generate_compact};
+use super::build::{GenConfig, GenError, generate_compact};
 use crate::cue::CueValue;
 use crate::generate::SchemaValue;
 
@@ -150,6 +150,44 @@ fn marshal(ctx: &mut Context, config: Value, schema: Value) -> Result<String, Fa
     })();
     *ctx = cell.into_inner();
     r
+}
+
+impl GenError<CueValue<'_>> {
+    /// The error as Go's `cue` prints an `openapiError`: at the generator's path, its
+    /// message with the error retrieving the value, at the value's position. `schema` is
+    /// the value generated from, which the value's path is relative to.
+    pub fn into_error(self, ctx: &RefCell<Context>, schema: Value) -> cuecue::Error {
+        let Some(v) = self.at.as_ref().and_then(CueValue::value) else {
+            return cuecue::Error {
+                diagnostics: vec![cuecue::Diagnostic {
+                    path: String::new(),
+                    msg: self.to_string(),
+                    positions: Vec::new(),
+                    primary: false,
+                    incomplete: false,
+                }],
+            };
+        };
+        let rel = self.at.as_ref().map(SchemaValue::path);
+        // Go's path of the value is absolute, ours from the schema.
+        let abs = absolute(&ctx.borrow(), schema, rel.clone());
+        let (msg, positions) = match ctx.borrow_mut().int64(v) {
+            Err(mut e) if !e.diagnostics.is_empty() => {
+                let d = e.diagnostics.swap_remove(0);
+                (format!("{}: {abs}: {}", self.msg, d.msg), d.positions)
+            }
+            _ => (self.msg, Vec::new()),
+        };
+        cuecue::Error {
+            diagnostics: vec![cuecue::Diagnostic {
+                path: rel.unwrap_or_default(),
+                msg,
+                primary: !positions.is_empty(),
+                positions,
+                incomplete: false,
+            }],
+        }
+    }
 }
 
 /// `rel`, a path from the schema `root`, from the top of the configuration.

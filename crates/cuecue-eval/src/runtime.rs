@@ -581,6 +581,14 @@ impl Runtime {
         self.eng.store.v(w).pos.clone()
     }
 
+    /// The positions Go reports for a value named in an error: those of a list or
+    /// struct's conjuncts and of its scalar.
+    pub fn node_positions(&mut self, v: VertexId) -> Vec<Pos> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        self.eng.node_positions(w)
+    }
+
     /// Where the bounds and validators constraining `v` were written, in order.
     pub fn constraint_positions(&mut self, v: VertexId) -> Vec<Pos> {
         self.eng.expand(v);

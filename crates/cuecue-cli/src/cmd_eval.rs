@@ -494,13 +494,13 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
             all_schemas: t.all_schemas,
             ..openapi::v2::GenerateConfig::default()
         };
-        openapi::v2::generate(&cv, cfg)
+        openapi::v2::generate(&cv, cfg).map_err(Fail::new)?
     } else if t.openapi {
         openapi::generate(&cv, &openapi::GenConfig::default())
+            .map_err(|e| Fail::from(e.into_error(&ctx, v)))?
     } else {
-        generate::generate(&cv, &generate::GenerateConfig::default())
-    }
-    .map_err(Fail::new)?;
+        generate::generate(&cv, &generate::GenerateConfig::default()).map_err(Fail::new)?
+    };
     // The generated document is CUE (JSON for `OpenAPI`): evaluate it and encode it.
     let mut out = cuecue::Context::with_registry(cuecue_schema::registry());
     let doc = out.compile_source("-", &text)?;
