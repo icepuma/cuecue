@@ -275,6 +275,18 @@ impl Context {
         self.rt.def_file_links(v.0, inline_imports, postfix_aliases)
     }
 
+    /// An incomplete value as `cue eval` prints it, with the `let`s hoisted for references
+    /// that leave it (see [`cuecue_eval::Runtime::eval_file_links`]).
+    pub fn eval_file_links(
+        &mut self,
+        v: Value,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, cuecue_eval::LinkTarget)>) {
+        self.rt
+            .eval_file_links(v.0, inline_imports, postfix_aliases)
+    }
+
     /// [`Context::def_syntax`] for a target language version (see
     /// [`Context::def_file_for`]).
     pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {

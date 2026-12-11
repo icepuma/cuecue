@@ -356,9 +356,13 @@ impl Printer<'_> {
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
     fn file(&mut self, v: Value) {
         let postfix = self.postfix_aliases();
-        let (ds, lets, links) = self
-            .ctx
-            .def_file_links(v, self.opts.inline_imports, postfix);
+        let (ds, lets, links) = if self.opts.schema {
+            self.ctx
+                .def_file_links(v, self.opts.inline_imports, postfix)
+        } else {
+            self.ctx
+                .eval_file_links(v, self.opts.inline_imports, postfix)
+        };
         self.links = links;
         self.linking = self.opts.schema;
         match ds.as_slice() {

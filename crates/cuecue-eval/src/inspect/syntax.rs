@@ -402,6 +402,9 @@ struct Pivot {
     counting: bool,
     counts: HashMap<VertexId, u32>,
     counted: HashSet<ExprId>,
+    /// What each reference was found to stand for (Go's `refMap`, keyed by the resolver):
+    /// written again in an exporter frame, where it does not resolve, it stands for the same.
+    refs: HashMap<ExprId, VertexId>,
     /// The values being exported (the root, inlined and hoisted values): references into
     /// them stay as written.
     scopes: Vec<VertexId>,
@@ -600,6 +603,23 @@ impl Runtime {
     /// expression and then position (Go's `cmpConjuncts`), each exported on its own and
     /// joined by `&`.
     pub fn leaf_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
+        let leaves = self.leaf_conjuncts_sorted(v);
+        let mut s = Syn {
+            rt: self,
+            piv: None,
+            merging: HashSet::new(),
+            postfix: postfix_aliases,
+            aliases: Vec::new(),
+            used: None,
+            links: Links::default(),
+            files: Vec::new(),
+            root: Some(v),
+        };
+        s.leaf_join(leaves)
+    }
+
+    /// The leaf conjuncts of `v`, conjunctions split, in Go's `cmpConjuncts` order.
+    fn leaf_conjuncts_sorted(&mut self, v: VertexId) -> Vec<Conjunct> {
         let mut leaves = Vec::new();
         let mut todo: Vec<Conjunct> = self.eng.store.v(v).conjuncts.clone();
         todo.reverse();
@@ -642,17 +662,15 @@ impl Runtime {
                 _ => std::cmp::Ordering::Equal,
             })
         });
-        let mut s = Syn {
-            rt: self,
-            piv: None,
-            merging: HashSet::new(),
-            postfix: postfix_aliases,
-            aliases: Vec::new(),
-            used: None,
-            links: Links::default(),
-            files: Vec::new(),
-            root: Some(v),
-        };
+        leaves
+    }
+}
+
+impl Syn<'_> {
+    /// Go's expression-mode fallback for an incomplete value: each leaf conjunct exported
+    /// on its own, joined by `&`.
+    fn leaf_join(&mut self, leaves: Vec<Conjunct>) -> Expr {
+        let s = self;
         let mut seen = Vec::new();
         let mut out = Vec::new();
         for c in leaves {
@@ -682,7 +700,9 @@ impl Runtime {
             Expr::And(out)
         }
     }
+}
 
+impl Runtime {
     fn remake_conjunct(&mut self, c: Conjunct) -> VertexId {
         let t = self.eng.store.new_vertex(Label::index(0), None);
         let tx = self.eng.store.vm(t);
@@ -756,9 +776,32 @@ impl Runtime {
         inline_imports: bool,
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
+        let root = self.export_root(v);
+        self.file_links(root, inline_imports, postfix_aliases, false)
+    }
+
+    /// An incomplete value as `cue eval` prints it (Go's `Profile.Vertex` falling back to
+    /// expressions): its leaf conjuncts joined by `&` (see [`Runtime::leaf_syntax_for`]),
+    /// with the `let`s hoisted for references that leave it.
+    pub fn eval_file_links(
+        &mut self,
+        v: VertexId,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
+        let root = self.resolved(v);
+        self.file_links(root, inline_imports, postfix_aliases, true)
+    }
+
+    fn file_links(
+        &mut self,
+        root: VertexId,
+        inline_imports: bool,
+        postfix_aliases: bool,
+        leaves: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
         // Go's `Profile.Def` evaluates in an `OpContext` of its own.
         self.eng.new_op_context();
-        let root = self.export_root(v);
         let pivot = self.eng.store.v(root).parent.is_some();
         let closed = self.rec_closed(root);
         let mut lets = Vec::new();
@@ -767,6 +810,11 @@ impl Runtime {
             // Go's exporter frames have no node: nothing evaluated there counts.
             self.eng.stat_detached(dummy);
             let cs = self.eng.store.v(root).conjuncts.clone();
+            let lv = if leaves {
+                self.leaf_conjuncts_sorted(root)
+            } else {
+                Vec::new()
+            };
             let mut s = Syn {
                 rt: self,
                 piv: Some(Pivot {
@@ -775,6 +823,7 @@ impl Runtime {
                     counting: true,
                     counts: HashMap::new(),
                     counted: HashSet::new(),
+                    refs: HashMap::new(),
                     scopes: vec![root],
                     hoisted: Vec::new(),
                     exporting: None,
@@ -793,14 +842,22 @@ impl Runtime {
                 files: Vec::new(),
                 root: Some(root),
             };
-            s.merge(cs.clone(), Some(root), 0);
+            if leaves {
+                s.leaf_join(lv.clone());
+            } else {
+                s.merge(cs.clone(), Some(root), 0);
+            }
             if let Some(p) = &mut s.piv {
                 p.counting = false;
                 p.counted.clear();
                 p.hoisted.clear();
             }
             s.links = Links::default();
-            let body = s.merge(cs, Some(root), 0);
+            let body = if leaves {
+                s.leaf_join(lv)
+            } else {
+                s.merge(cs, Some(root), 0)
+            };
             let mut i = 0;
             while let Some((hv, name, def, pkg)) = s
                 .piv
@@ -841,6 +898,11 @@ impl Runtime {
                 });
             }
             (body, s.links)
+        } else if leaves {
+            (
+                self.leaf_syntax_for(root, postfix_aliases),
+                Links::default(),
+            )
         } else {
             self.def_syntax_links(root, postfix_aliases)
         };
@@ -849,7 +911,8 @@ impl Runtime {
             d,
             Decl::Embed(Expr::Ident(n) | Expr::Ref(n, _)) if n.starts_with('#') || n.starts_with("_#")
         )));
-        let decls = if closed && !embeds_def && self.kind(root) == Kind::STRUCT {
+        // Go's `Profile.Vertex` (eval) does not wrap.
+        let decls = if !leaves && closed && !embeds_def && self.kind(root) == Kind::STRUCT {
             vec![
                 Decl::Embed(Expr::Ident("_#def".into())),
                 field("_#def".into(), body),
@@ -1101,10 +1164,15 @@ impl Syn<'_> {
         while let Ir::Selector { x, .. } | Ir::Index { x, .. } = prog.ir(base) {
             base = *x;
         }
+        let mut known = None;
         let pkg = match prog.ir(base) {
             Ir::FieldRef { up, .. } => {
                 let fe = self.rt.eng.env_up(env, *up);
-                if !p.nested || self.rt.eng.store.env(fe).vertex == p.dummy {
+                if !p.nested {
+                    return None;
+                }
+                known = p.refs.get(&e).copied();
+                if known.is_none() && self.rt.eng.store.env(fe).vertex == p.dummy {
                     return None;
                 }
                 None
@@ -1120,11 +1188,16 @@ impl Syn<'_> {
             _ if base != e && p.nested => None,
             _ => return None,
         };
-        let t = self.rt.eng.resolve(e, env).ok()??;
-        let mut t = self.rt.resolved(t);
+        let mut t = match known {
+            Some(t) => t,
+            None => {
+                let t = self.rt.eng.resolve(e, env).ok()??;
+                self.rt.resolved(t)
+            }
+        };
         // Go's `reportDependency` under a top reference: a field of a value computed in
         // place stands for the first rooted value its conjuncts reference.
-        if self.rt.is_detached(t) {
+        if known.is_none() && self.rt.is_detached(t) {
             let cs = self.rt.eng.store.v(t).conjuncts.clone();
             for c in cs {
                 let ConjExpr::Expr(x) = c.expr else { continue };
@@ -1141,8 +1214,15 @@ impl Syn<'_> {
                     break;
                 }
             }
+            // Nothing rooted: Go reports no dependency, and the reference stays as written.
+            if self.rt.is_detached(t) {
+                return None;
+            }
         }
         let t = self.canonical(t);
+        if let Some(p) = &mut self.piv {
+            p.refs.insert(e, t);
+        }
         let p = self.piv.as_ref()?;
         // References into the values being exported stay; one to an inlined value itself
         // is hoisted instead (Go's `inlining` guard for recursive definitions).
