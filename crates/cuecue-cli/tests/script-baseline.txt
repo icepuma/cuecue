@@ -13,6 +13,7 @@ cmd_errcode
 cmd_execenv
 cmd_execerr
 cmd_execserialize
+cmd_filetypes
 cmd_func
 cmd_hidden
 cmd_import
