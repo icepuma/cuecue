@@ -252,6 +252,10 @@ impl Lower<'_, '_> {
     }
 
     fn decl(&mut self, d: &Decl) -> NodeId {
+        crate::grow(|| self.decl_inner(d))
+    }
+
+    fn decl_inner(&mut self, d: &Decl) -> NodeId {
         match *d {
             Decl::Field(f) => self.field(&f),
             Decl::Embed(e) => {
@@ -564,6 +568,10 @@ impl Lower<'_, '_> {
     }
 
     fn expr(&mut self, id: ExprId) -> NodeId {
+        crate::grow(|| self.expr_inner(id))
+    }
+
+    fn expr_inner(&mut self, id: ExprId) -> NodeId {
         let ast = self.ast;
         let e = ast[id];
         let span = e.span;

@@ -9,7 +9,10 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirEntry {
     pub name: String,
+    /// A directory, following a symbolic link.
     pub is_dir: bool,
+    /// A symbolic link: `./...` patterns do not descend into it (Go's `fs.WalkDir`).
+    pub symlink: bool,
 }
 
 /// Read-only file access for the loader.
@@ -94,6 +97,7 @@ fn list_dir(files: &BTreeMap<String, String>, path: &str) -> io::Result<Vec<DirE
             out.push(DirEntry {
                 name: name.to_owned(),
                 is_dir,
+                symlink: false,
             });
         }
     }
@@ -139,7 +143,8 @@ impl FileSystem for OsFs {
         for e in std::fs::read_dir(self.path(path))? {
             let e = e?;
             let mut ty = e.file_type()?;
-            if ty.is_symlink() {
+            let symlink = ty.is_symlink();
+            if symlink {
                 // Follow links like `os.Stat`; skip broken ones.
                 let Ok(m) = std::fs::metadata(e.path()) else {
                     continue;
@@ -149,6 +154,7 @@ impl FileSystem for OsFs {
             out.push(DirEntry {
                 name: e.file_name().to_string_lossy().into_owned(),
                 is_dir: ty.is_dir(),
+                symlink,
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));

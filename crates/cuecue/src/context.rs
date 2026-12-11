@@ -55,6 +55,10 @@ pub struct DataOptions {
     /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
     /// defaults it to the instance's CUE value.
     pub instance: Option<Value>,
+    /// The data files follow the CUE files, whatever their names: `cue cmd` adds them to
+    /// the package after its files (Go's `mergeToolData`), where other commands unify the
+    /// files sorted by name.
+    pub after_files: bool,
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -239,6 +243,7 @@ impl Context {
             self.data(inst, opts)?
         };
         let at = match inst.files.first() {
+            _ if opts.after_files => 0,
             Some(f) if vs.len() == inst.data.len() => {
                 let k = key(&f.path);
                 inst.data.iter().filter(|d| key(&d.path) < k).count()
@@ -438,7 +443,7 @@ impl Context {
         if kind == cuecue_load::FileKind::Text {
             let mut t = crate::data::Text::default();
             t.map.push((0, 0));
-            crate::data::quote(&mut t.text, src, '"');
+            crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
         }
         if kind != cuecue_load::FileKind::Textproto {
@@ -591,13 +596,13 @@ impl Context {
                 ))
             }
         })?;
-        match self.export(v) {
+        match &self.export(v) {
             Ok(cuecue_eval::Exported::String(_)) if !self.is_label(v) => Err(Error::msg(format!(
                 "expression is not a valid label: {}",
                 l.trim()
             ))),
             Ok(cuecue_eval::Exported::String(s)) => Ok(vec![crate::data::Label {
-                name: s,
+                name: s.clone(),
                 ident: false,
             }]),
             Ok(x) => Err(fail(x.to_json())),
@@ -969,6 +974,17 @@ impl Context {
         path: &mut Vec<usize>,
         out: &mut Vec<(Vec<usize>, String)>,
     ) -> Result<Option<String>, Error> {
+        // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
+        cuecue_eval::grow_stack(|| self.yaml_tags_at_inner(v, e, path, out))
+    }
+
+    fn yaml_tags_at_inner(
+        &mut self,
+        v: Value,
+        e: &Exported,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, String)>,
+    ) -> Result<Option<String>, Error> {
         let children: Vec<(&str, &Exported)> = match e {
             Exported::Struct(fs) => fs.iter().map(|(k, x)| (k.as_str(), x)).collect(),
             Exported::List(xs) => xs.iter().map(|x| ("", x)).collect(),
@@ -1098,17 +1114,25 @@ impl Context {
     /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
     /// name and offset.
     pub(crate) fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
-        let mut v: Vec<(String, u32, String)> = ps
+        // Go's token.Pos.Compare: absolute file names first (the configuration's files are
+        // keyed so), then by file name and offset.
+        let mut v: Vec<(bool, String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
                 let Some(f) = self.files.get(p.file as usize) else {
-                    // Go names the file of a builtin package by its import path.
-                    let (path, src) = self.rt.builtin_source(p.file)?;
+                    // Go names the file of a builtin package by its import path, and that of
+                    // data a builtin decoded as the builtin does ("json", or none).
+                    let (path, src) = self
+                        .rt
+                        .builtin_source(p.file)
+                        .or_else(|| self.rt.decoded_source(p.file))?;
                     let lc = SourceMap::new(src).line_col(p.offset);
+                    let sep = if path.is_empty() { "" } else { ":" };
                     return Some((
+                        true,
                         path.to_owned(),
                         p.offset,
-                        format!("{path}:{}:{}", lc.line, lc.col),
+                        format!("{path}{sep}{}:{}", lc.line, lc.col),
                     ));
                 };
                 let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
@@ -1124,8 +1148,8 @@ impl Context {
                 }
                 let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
-                // Go's token.Pos.Compare: by file name, then offset in the source.
                 Some((
+                    false,
                     if f.loaded {
                         abs_key(&f.key)
                     } else {
@@ -1139,7 +1163,7 @@ impl Context {
         let from = usize::from(primary && !v.is_empty());
         v[from..].sort();
         let mut out: Vec<String> = Vec::with_capacity(v.len());
-        for (_, _, s) in v {
+        for (_, _, _, s) in v {
             if !out.contains(&s) {
                 out.push(s);
             }
@@ -1309,8 +1333,9 @@ impl Context {
         use cuecue_load::{Content, FileKind, Injected};
         let (labels, file) = match &inj.value {
             Injected::Data { labels, file } => (labels, file),
+            // A `-t` value: Go's injected literals have no position.
             Injected::Cue(s) => {
-                let fi = self.add_loaded_file(&f.path, s);
+                let fi = self.add_file(self.display(&f.path), s, vec![(0, crate::data::NOPOS)]);
                 return Ok((fi, s.clone()));
             }
             _ => return Err(Error::msg("unsupported injected value")),
@@ -1344,12 +1369,17 @@ impl Context {
                 }
                 t.text.push('\'');
             }
-            // CUE source from the host's embed decoder.
-            (_, FileKind::Cue) => t.text.push_str(src),
+            // CUE source from the host's embed decoder: a file, built as a struct of its
+            // declarations (Go's `BuildFile`, `internal.ToExpr`).
+            (_, FileKind::Cue) => {
+                t.text.push('{');
+                t.text.push_str(src);
+                t.text.push_str("\n}");
+            }
             (_, FileKind::Text) => {
                 t.map
                     .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
-                crate::data::quote(&mut t.text, src, '"');
+                crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
             }
             _ => {
                 let data = file

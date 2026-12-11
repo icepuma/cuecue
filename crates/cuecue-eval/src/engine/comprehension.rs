@@ -3,7 +3,7 @@
 use crate::engine::Engine;
 use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::{Bottom, EvalResult};
-use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir};
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, Pos};
 use crate::label::Label;
 use crate::store::Status;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
@@ -25,8 +25,8 @@ impl Probe {
 }
 
 /// The fields a comprehension body may yield into, by label path.
-#[derive(Debug, Default)]
-struct Yields {
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Yields {
     fields: Vec<(Label, Yields)>,
     /// May yield anything below (embeddings, dynamic fields, non-literal values).
     any: bool,
@@ -91,19 +91,46 @@ impl Engine {
                 }
             }
             if waiting.len() == left.len() {
-                // ponytail: all wait on each other: source order, as before the scheduler.
-                if let Some(p) = comps[waiting.remove(0)].take() {
+                // All wait on each other: Go's `unblockTasks` runs them in the order their
+                // waits were registered (the order they were tried). In the first, a field
+                // that another may still yield is a pending arc whose parent task is waiting:
+                // `cyclic reference to field` (Go's `lookup`, `ArcPending`), which a test
+                // against `_|_` passes on.
+                let first = waiting.remove(0);
+                let others: Vec<Yields> = (waiting.iter())
+                    .filter_map(|&j| yields[j].clone())
+                    .collect();
+                if let Some(p) = comps[first].take() {
+                    let outer = self.comp_cycle.replace((ctx.v, others));
                     self.run_pending(ctx, p);
+                    self.comp_cycle = outer;
                 }
             }
             left = waiting;
         }
     }
 
+    /// Whether arc `label` of `p` is one that a comprehension waiting in the deadlock being
+    /// broken may still yield (see `run_comps`).
+    pub(crate) fn pending_comp_arc(&self, p: VertexId, label: Label) -> bool {
+        let Some((v, others)) = &self.comp_cycle else {
+            return false;
+        };
+        let Some(mut path) = self.rel_path(*v, p) else {
+            return false;
+        };
+        path.push(label);
+        others.iter().any(|y| y.reaches(&path))
+    }
+
     /// Whether `comp` reads something one of `others` may yield into.
     fn waits(&mut self, v: VertexId, comp: &Comprehension, env: EnvId, others: &[&Yields]) -> bool {
         let outer = self.probe.replace(Probe::default());
-        let ok = self.yield_envs(comp, env).is_ok();
+        // A clause that met a field still being evaluated (a cycle) waits too.
+        let ok = match self.yield_envs(comp, env) {
+            Ok(_) => true,
+            Err(b) => b.code == crate::error::ErrCode::Cycle,
+        };
         let probe = std::mem::replace(&mut self.probe, outer).unwrap_or_default();
         let reads = &probe.reads;
         let hit = ok
@@ -242,7 +269,12 @@ impl Engine {
                         });
                         next.push(self.new_env(Some(e), b));
                     }
-                    Clause::For { key, value, src } => {
+                    Clause::For {
+                        key,
+                        value,
+                        src,
+                        pos: at,
+                    } => {
                         let pos = self.prog.pos(*src);
                         let sv = match self.fields_known_source(*src, e) {
                             Some(w) => Value::Vertex(w),
@@ -265,6 +297,10 @@ impl Engine {
                             pr.read(w, None, Some(w));
                         }
                         let items = self.data_arcs(w);
+                        // Go's ForClause.yield: a required field not present is an error.
+                        if let Some(b) = self.required_in_for(w, *at, pos) {
+                            return Err(b.arc());
+                        }
                         for (l, a) in items {
                             let b = self.binding_vertex();
                             if let Some(k) = key {
@@ -285,6 +321,38 @@ impl Engine {
             envs = next;
         }
         Ok(envs)
+    }
+
+    /// Go's `newRequiredFieldInComprehensionError` for the required regular fields of the
+    /// source `w` of a `for` clause written at `at`, reached through `src_pos`.
+    fn required_in_for(&mut self, w: VertexId, at: Pos, src_pos: Pos) -> Option<Bottom> {
+        let required: Vec<VertexId> = (self.store.v(w).arcs.iter().copied())
+            .filter(|&a| {
+                let ax = self.store.v(a);
+                ax.label.is_regular() && ax.arc_type == ArcType::Required
+            })
+            .collect();
+        let mut out: Option<Bottom> = None;
+        for a in required {
+            let name = self.store.v(a).label.name(&self.int);
+            let mut ps = vec![at];
+            for c in &self.store.v(a).conjuncts {
+                if let ConjExpr::Expr(e) = c.expr {
+                    ps.push(self.prog.label_pos(e));
+                }
+            }
+            ps.push(src_pos);
+            let b = Bottom::incomplete(format!(
+                "missing required field in for comprehension: {name}"
+            ))
+            .at_all(&ps)
+            .primary();
+            match &mut out {
+                None => out = Some(b),
+                Some(o) => o.children.push(b.arc()),
+            }
+        }
+        out
     }
 
     fn binding_vertex(&mut self) -> VertexId {

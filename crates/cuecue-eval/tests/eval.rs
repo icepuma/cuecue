@@ -50,6 +50,13 @@ fn fails(src: &str, want: &str) {
 }
 
 #[test]
+fn mutually_waiting_comprehensions_are_a_cycle() {
+    // Go's unblockTasks: the first one tried meets a field the other may still add.
+    let src = "t: {\n\tif t.b == _|_ {a: 1}\n\tif t.a == _|_ {b: 1}\n}\n";
+    fails(src, "t: cyclic reference to field b");
+}
+
+#[test]
 fn scalars_and_structs() {
     ok(
         "a: 1\nb: \"x\"\nc: true\nd: null",
@@ -715,6 +722,26 @@ fn ambiguous_nested_disjuncts_collapse_like_go() {
          _n0: (#T | [...]) & {cmd: \"x\"}\ne: [#T] & [_n0]",
         r#"{"e":[{"cmd":"x"}]}"#,
     );
+}
+
+/// Expressions as deep as Go's parser accepts compile and evaluate on a 2 MiB thread:
+/// 99,990 chained operators (Go's `maxChainLevel` is 100,000) and 9,990 nested lists.
+#[test]
+fn deep_expressions_compile() {
+    let h = std::thread::spawn(|| {
+        let sum = format!("x: {}1\n", "1+".repeat(99_990));
+        assert_eq!(export(&sum).unwrap(), r#"{"x":99991}"#);
+        let or = format!("x: {}1\n", "1|".repeat(99_990));
+        assert_eq!(export(&or).unwrap(), r#"{"x":1}"#);
+        let n = 9_990;
+        let list = format!("x: {}1{}\n", "[".repeat(n), "]".repeat(n));
+        assert!(export(&list).is_ok());
+        // A 99,990-field chain exports, writes JSON and drops without recursing per level.
+        let chain = format!("x: {}1\n", "a: ".repeat(99_990));
+        let json = export(&chain).unwrap();
+        assert!(json.ends_with(&format!("\"a\":1{}", "}".repeat(99_991))));
+    });
+    assert!(h.join().is_ok());
 }
 
 #[test]

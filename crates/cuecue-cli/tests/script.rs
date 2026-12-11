@@ -793,7 +793,7 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             if OUT_OF_SCOPE.contains(&sub) {
                 return Outcome::Unsupported(format!("cue {sub}"));
             }
-            if sub == "exp" && ws.clone().next() != Some("ast") {
+            if sub == "exp" && !matches!(ws.clone().next(), Some("ast" | "gengotypes")) {
                 return Outcome::Unsupported(format!("cue exp {}", ws.next().unwrap_or_default()));
             }
             if sub == "get" && ws.next() == Some("go") {
@@ -801,7 +801,8 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             }
         }
     }
-    let work = tmp.join(name);
+    // Go's testscript names the work directory `script-<name>`.
+    let work = tmp.join(format!("script-{name}"));
     remove_all(&work);
     for (path, body) in &sections {
         let p = work.join(path);

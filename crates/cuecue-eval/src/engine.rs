@@ -119,6 +119,12 @@ pub struct Engine {
     pub(crate) next_comp: u32,
     /// Reads of a comprehension evaluated on trial (see `run_comps`).
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
+    /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
+    /// waiting may yield into it.
+    pub(crate) comp_cycle: Option<(
+        crate::store::VertexId,
+        Vec<crate::engine::comprehension::Yields>,
+    )>,
     /// Vertices whose conjuncts are being unified into another (`add_vertex`), innermost
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
@@ -134,7 +140,13 @@ pub struct Engine {
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
+    /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
+    pub(crate) decoded: Vec<(String, Arc<str>)>,
+    decoded_ids: FxMap<(String, Arc<str>), u32>,
 }
+
+/// The first file id of decoded sources (see [`Engine::decoded_file`]).
+pub(crate) const DECODED_FILES: u32 = 1 << 31;
 
 impl Engine {
     pub fn new(registry: Arc<Registry>) -> Engine {
@@ -147,6 +159,7 @@ impl Engine {
             groups: Groups::default(),
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            comp_cycle: None,
             probe: None,
             copying: Vec::new(),
             cur_range: None,
@@ -162,7 +175,23 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
+            decoded: Vec::new(),
+            decoded_ids: FxMap::default(),
         }
+    }
+
+    /// The file id of source `src` named `name`, which a builtin decoded values from (Go's
+    /// builtins that return an AST parsed from data, such as `json.Unmarshal`'s, whose
+    /// positions are in a file named "json").
+    pub(crate) fn decoded_file(&mut self, name: &str, src: &str) -> u32 {
+        let key = (name.to_owned(), Arc::<str>::from(src));
+        if let Some(&id) = self.decoded_ids.get(&key) {
+            return id;
+        }
+        let id = DECODED_FILES + u32::try_from(self.decoded.len()).unwrap_or(0);
+        self.decoded.push(key.clone());
+        self.decoded_ids.insert(key, id);
+        id
     }
 
     /// The root vertex of a package, created on first use.

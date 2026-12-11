@@ -269,10 +269,10 @@ fn schema(
             };
             let fail = |m: &str| Fail::new(format!("error evaluating label {x}: {m}"));
             let value = ctx.compile_expr(root, x).map_err(|e| fail(&first(&e)))?;
-            match ctx.export(value) {
-                Ok(cuecue::Exported::String(name)) => vs.push(name),
+            match &ctx.export(value) {
+                Ok(cuecue::Exported::String(name)) => vs.push(name.clone()),
                 Ok(other) => return Err(fail(&other.to_json())),
-                Err(e) => return Err(fail(&first(&e))),
+                Err(e) => return Err(fail(&first(e))),
             }
         }
         vs

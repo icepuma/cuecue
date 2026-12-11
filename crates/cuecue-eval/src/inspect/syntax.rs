@@ -13,6 +13,8 @@ use crate::num::{Num, parse_literal};
 use crate::runtime::Runtime;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 
+mod drop;
+
 /// A CUE expression, as written or as [`Runtime::def_syntax`] merges it.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -602,10 +604,7 @@ impl Runtime {
                 field("_#def".into(), body),
             ]
         } else {
-            match body {
-                Expr::Struct(ds) => ds,
-                e => vec![Decl::Embed(e)],
-            }
+            body.into_decls().unwrap_or_else(|e| vec![Decl::Embed(e)])
         };
         (decls, lets)
     }
@@ -770,12 +769,12 @@ impl Syn<'_> {
             name,
             value: Expr::Ident("self".into()),
         };
-        match value {
-            Expr::Struct(mut ds) => {
+        match value.into_decls() {
+            Ok(mut ds) => {
                 ds.insert(0, let_self);
                 Expr::Struct(ds)
             }
-            v => Expr::Struct(vec![let_self, Decl::Embed(v)]),
+            Err(v) => Expr::Struct(vec![let_self, Decl::Embed(v)]),
         }
     }
 
@@ -1015,7 +1014,12 @@ impl Syn<'_> {
         }
     }
 
+    /// Nested values recurse here; it runs on a grown stack, as Go's goroutine stacks grow.
     fn merge(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
+        crate::engine::grow_stack(|| self.merge_inner(cs, src, depth))
+    }
+
+    fn merge_inner(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
         // A value that contains itself is a structural cycle, as Go's evaluator reports. One
         // sharing another stands for itself (it is not inside the value it shares).
         let key = src.map(|v| {
@@ -1241,11 +1245,10 @@ impl Syn<'_> {
                 });
                 if complex {
                     let s = self.ir_syntax(e, env, depth);
-                    match s {
-                        Expr::Struct(ds) if self.rt.eng.prog.file_lits.contains(&e) => {
-                            m.decls.extend(ds);
-                        }
-                        s => m.embeds.push(s),
+                    match s.into_decls() {
+                        Ok(ds) if self.rt.eng.prog.file_lits.contains(&e) => m.decls.extend(ds),
+                        Ok(ds) => m.embeds.push(Expr::Struct(ds)),
+                        Err(s) => m.embeds.push(s),
                     }
                     return;
                 }
@@ -1483,7 +1486,9 @@ impl Syn<'_> {
         let mut out = Vec::with_capacity(cs.len());
         for c in cs {
             out.push(match c {
-                IrClause::For { key, value, src } => {
+                IrClause::For {
+                    key, value, src, ..
+                } => {
                     let source = self.inner(*src, env, depth + 1);
                     env = self.frame(env, None);
                     Clause::For {
@@ -1651,14 +1656,16 @@ impl Syn<'_> {
                             }
                         }
                         IrDecl::Ellipsis => Decl::Ellipsis,
-                        IrDecl::Embed(x) if self.injected(e, x) => match self.ir_syntax(x, f, d) {
-                            // Its fields follow the literal's own declarations, as in Go.
-                            Expr::Struct(ds) => {
-                                tail.extend(ds);
-                                continue;
+                        IrDecl::Embed(x) if self.injected(e, x) => {
+                            match self.ir_syntax(x, f, d).into_decls() {
+                                // Its fields follow the literal's own declarations, as in Go.
+                                Ok(ds) => {
+                                    tail.extend(ds);
+                                    continue;
+                                }
+                                Err(x) => Decl::Embed(x),
                             }
-                            x => Decl::Embed(x),
-                        },
+                        }
                         IrDecl::Embed(x) => Decl::Embed(self.ir_syntax(x, f, d)),
                         IrDecl::Comprehension(c) => self.comprehension(&c, f, d),
                     });
@@ -1757,11 +1764,12 @@ impl Syn<'_> {
                 }
                 let mut out = Vec::new();
                 for z in [x, y] {
-                    match self.inner(z, env, d) {
+                    let mut e = self.inner(z, env, d);
+                    match &mut e {
                         Expr::And(xs) if matches!(self.rt.eng.prog.ir(z), Ir::Unify(..)) => {
-                            out.extend(xs);
+                            out.append(xs);
                         }
-                        other => out.push(other),
+                        _ => out.push(e),
                     }
                 }
                 Expr::And(out)

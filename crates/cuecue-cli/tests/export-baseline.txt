@@ -644,6 +644,7 @@ cue/basicrewrite/000_errors
 cue/basicrewrite/001_regexp
 cue/basicrewrite/001_regexp msg
 cue/basicrewrite/002_arithmetic
+cue/basicrewrite/002_arithmetic msg
 cue/basicrewrite/003_integer-specific_arithmetic
 cue/basicrewrite/003_integer-specific_arithmetic msg
 cue/basicrewrite/004_booleans
@@ -745,6 +746,7 @@ cue/builtins/export
 cue/builtins/export yaml
 cue/builtins/incomplete
 cue/builtins/intdiv
+cue/builtins/intdiv msg
 cue/builtins/issue2571
 cue/builtins/issue2571 yaml
 cue/builtins/issue299
@@ -765,6 +767,7 @@ cue/builtins/or msg
 cue/builtins/reclose
 cue/builtins/validators
 cue/builtins/versionchk
+cue/builtins/versionchk msg
 cue/choosedefault/000_pick_first
 cue/choosedefault/000_pick_first yaml
 cue/choosedefault/001_simple_disambiguation_conflict
@@ -787,6 +790,7 @@ cue/compile/json yaml
 cue/compile/labels
 cue/compile/labels msg
 cue/compile/let
+cue/compile/let msg
 cue/compile/numlit
 cue/compile/numlit msg
 cue/compile/postfixexpr
@@ -809,6 +813,7 @@ cue/comprehensions/else_on_error
 cue/comprehensions/else_on_error msg
 cue/comprehensions/errors
 cue/comprehensions/fields
+cue/comprehensions/fields msg
 cue/comprehensions/for
 cue/comprehensions/for msg
 cue/comprehensions/iferror
@@ -1125,6 +1130,7 @@ cue/disjunctions/operands msg
 cue/disjunctions/propagate_err
 cue/disjunctions/propagate_err msg
 cue/disjunctions/resolve
+cue/disjunctions/resolve msg
 cue/disjunctions/specdeviation
 cue/disjunctions/specdeviation msg
 cue/eval/basictypes
@@ -1382,6 +1388,7 @@ cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list yaml
 cue/fulleval/034_label_and_field_aliases
 cue/fulleval/034_label_and_field_aliases yaml
 cue/fulleval/035_optionals_with_label_filters
+cue/fulleval/035_optionals_with_label_filters msg
 cue/fulleval/040
 cue/fulleval/040 yaml
 cue/fulleval/041
@@ -1391,6 +1398,7 @@ cue/fulleval/042_cross-dependent_comprehension yaml
 cue/fulleval/043_optional_expanded_before_lookup
 cue/fulleval/043_optional_expanded_before_lookup yaml
 cue/fulleval/044_Issue_#178
+cue/fulleval/044_Issue_#178 msg
 cue/fulleval/046_non-structural_direct_cycles
 cue/fulleval/046_non-structural_direct_cycles msg
 cue/fulleval/047_dont_bind_to_string_labels
@@ -1476,7 +1484,9 @@ cue/packages/sub yaml
 cue/references/alias
 cue/references/alias msg
 cue/references/alias_err
+cue/references/alias_err msg
 cue/references/alias_err_old
+cue/references/alias_err_old msg
 cue/references/embed_self
 cue/references/embed_self yaml
 cue/references/errors
@@ -1491,6 +1501,7 @@ cue/references/labelstop
 cue/references/labelstop yaml
 cue/references/let
 cue/references/letcycle
+cue/references/letcycle msg
 cue/references/optional
 cue/references/package
 cue/references/package yaml

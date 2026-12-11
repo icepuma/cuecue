@@ -39,7 +39,7 @@ impl Engine {
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
                         let mut ps = self.store.v(v).pos.clone();
-                        self.checked_positions(v, &val, &mut ps);
+                        ps.extend(self.check_positions(v, &val));
                         self.add_err(v, bound_first(b, &val, pos, &ps).arc());
                     }
                     return;
@@ -72,9 +72,9 @@ impl Engine {
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
                     if let Err(b) = self.check_constraint(&concrete, c) {
-                        let mut ps = vec![pos];
-                        self.checked_positions(v, c, &mut ps);
-                        let b = bound_first(b, c, *cp, &ps);
+                        let mut rest = vec![pos];
+                        rest.extend(self.check_positions(v, c));
+                        let b = bound_first(b, c, *cp, &rest);
                         self.add_err(v, b.arc());
                         return;
                     }
@@ -93,11 +93,19 @@ impl Engine {
         }
     }
 
-    /// Go runs a validator on the vertex (`runChecks`' `Validate(check, n.node)`), so its
-    /// error is also where the vertex's conjuncts are written (`NewPosf` of `arg0`).
-    fn checked_positions(&self, v: VertexId, c: &Value, ps: &mut Vec<Pos>) {
-        if let Value::Validator(_) = c {
-            ps.extend(self.conjunct_positions(v));
+    /// The further positions of a failed check `c` of `v`. Go validates `=~`, `!~`, `!=`,
+    /// `==` and validators against the node in `runChecks`, and `NewPosf` adds the node's
+    /// leaf conjuncts (`appendNodePositions`); a lower or upper bound is checked against the
+    /// scalar in `validateValue` and adds none.
+    fn check_positions(&self, v: VertexId, c: &Value) -> Vec<Pos> {
+        match c {
+            Value::Bound(BoundOp::Lt | BoundOp::Le | BoundOp::Gt | BoundOp::Ge, _) => Vec::new(),
+            Value::Bound(..) | Value::Validator(_) => self
+                .conjunct_positions(v)
+                .into_iter()
+                .filter(|p| !p.is_none())
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -543,6 +551,7 @@ impl Engine {
 fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
     match c {
         Value::Bound(..) => b.first_at(cp).at_all(rest).primary(),
+        // A bare validator (`uuid.Valid`) has no call, so no position of its own.
         Value::Validator(vd) if vd.call => b.first_at(cp).at_all(rest).primary(),
         _ => b.at(cp).at_all(rest),
     }

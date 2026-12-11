@@ -12,7 +12,12 @@ use crate::num::{Num, parse_literal, scan_literal};
 use crate::value::Value;
 
 impl Compiler<'_> {
+    /// Nesting recurses here; it runs on a grown stack, as Go's goroutine stacks grow.
     pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
+        crate::engine::grow_stack(|| self.expr_inner(e))
+    }
+
+    fn expr_inner(&mut self, e: AstExpr) -> ExprId {
         let node = self.ast[e];
         let pos = self.pos(node.span);
         let ir = match node.kind {
@@ -297,6 +302,10 @@ impl Compiler<'_> {
 
     /// Collects the terms of a syntactically consecutive disjunction with their default marks.
     fn flatten_or(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
+        crate::engine::grow_stack(|| self.flatten_or_inner(e, out));
+    }
+
+    fn flatten_or_inner(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
         match self.ast[e].kind {
             ExprKind::Binary {
                 op: BinaryOp::Or,
@@ -348,6 +357,22 @@ impl Compiler<'_> {
             return Some(self.add(Ir::SelfRef, pos));
         }
         if let Some(f) = self.registry.lookup("", n) {
+            // Go's `verifyVersion`: a file at an earlier language version than the one that
+            // added the builtin cannot use it; one without a version has the latest.
+            let added = self.registry.func(f).and_then(|x| x.added);
+            let exp = self.ast.experiments();
+            let v = exp.language_version();
+            if let Some(added) = added
+                && !v.is_empty()
+                && cuecue_syntax::version::compare(added, v).is_gt()
+            {
+                return Some(self.err(
+                    pos,
+                    format!(
+                        "builtin {n:?} is not available in version {v}; it was added in version {added:?}"
+                    ),
+                ));
+            }
             return Some(self.add(Ir::Builtin(f), pos));
         }
         let (name, (lo, hi, k)) = range(n)?;
