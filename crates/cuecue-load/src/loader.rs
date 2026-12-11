@@ -19,6 +19,10 @@ use crate::package::{Built, Loc, Mode, Request};
 use crate::path::{ImportPath, base, join, parent, rel, resolve, within};
 use crate::resolver::{ModuleResolver, ResolvedPackage};
 
+/// A package directory to load: its base (module root or `cue.mod/{gen,usr,pkg}`), then the
+/// directory itself.
+type PkgDir = (String, String);
+
 /// Why a directory was not visited by a `./...` pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -445,12 +449,24 @@ impl<'a> Loader<'a> {
             ));
         };
         let not_found = |why: String| LoadError::new(format!("cannot find package {unq:?}: {why}"));
+        // `importFromModules` validates the path before any lookup.
+        #[cfg(feature = "registry")]
+        cuecue_registry::check_import_path(path).map_err(|e| not_found(e.to_string()))?;
         let has_cue = |fs: &dyn FileSystem, d: &str| {
             fs.read_dir(d)
                 .is_ok_and(|es| es.iter().any(|e| !e.is_dir && e.name.ends_with(".cue")))
         };
         // Candidate locations: cue.mod/{gen,usr,pkg}, the main module, dependencies.
-        let mut found: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        // Each candidate: the module as Go's `AmbiguousImportError` names it, the package
+        // directory relative to the module root, and the directories to load.
+        let mut found: Vec<(String, String, Vec<PkgDir>)> = Vec::new();
+        let shown = |root: &str, dir: &str| -> String {
+            match dir.strip_prefix(root).map(|d| d.trim_start_matches('/')) {
+                Some("") => ".".into(),
+                Some(d) => d.into(),
+                None => dir.into(),
+            }
+        };
         let local: Vec<String> = ["gen", "usr", "pkg"]
             .iter()
             .map(|s| join(&join(&join(root, "cue.mod"), s), &ip.path))
@@ -464,7 +480,7 @@ impl<'a> Loader<'a> {
                     (b.clone(), join(&b, &ip.path))
                 })
                 .collect();
-            found.push(("local".into(), dirs));
+            found.push(("local".into(), shown(root, &local[0]), dirs));
         }
         let mpath = module.path_unversioned();
         let major = module.path.split_once('@').map(|(_, v)| v);
@@ -486,25 +502,33 @@ impl<'a> Loader<'a> {
                 nested
             };
             if !nested && has_cue(&self.fs, &dir) {
-                found.push((module.path.clone(), vec![(root.clone(), dir)]));
+                found.push((
+                    module.path.clone(),
+                    shown(root, &dir),
+                    vec![(root.clone(), dir)],
+                ));
             }
         }
         let mut external: Option<ResolvedPackage> = None;
         if let Some(r) = self.resolver
             && let Some(p) = r.resolve(path).map_err(&not_found)?
         {
-            found.push((p.module.clone(), Vec::new()));
+            // `path@vX.Y.Z` reads as `path@vX vX.Y.Z`.
+            let named = match p.module.rsplit_once('@') {
+                Some((base, v)) => format!("{base}@{} {v}", v.split('.').next().unwrap_or(v)),
+                None => p.module.clone(),
+            };
+            found.push((named, shown(&p.module_root, &p.dir), Vec::new()));
             external = Some(p);
         }
         if found.len() > 1 {
             let mut s = format!("ambiguous import: found package {unq} in multiple locations:");
-            for (m, dirs) in found.iter().rev() {
-                let d = dirs.first().map_or(String::new(), |d| d.1.clone());
+            for (m, d, _) in found.iter().rev() {
                 let _ = write!(s, "\n\t{m} ({d})");
             }
             return Err(not_found(s));
         }
-        let Some((_, dirs)) = found.pop() else {
+        let Some((_, _, dirs)) = found.pop() else {
             return Err(not_found(format!(
                 "cannot find module providing package {unq}"
             )));

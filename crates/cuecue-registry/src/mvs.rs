@@ -12,7 +12,8 @@ use crate::module::{ImportPath, Version};
 use crate::semver;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Source of module files for graph loading; implemented by [`ModuleCache`].
@@ -184,12 +185,12 @@ impl Requirements {
         for (m, r) in todo.iter().zip(results) {
             match r {
                 Ok(mf) => g.require(m, mf.dep_versions()),
-                Err(e) => {
-                    return Err(Error::Resolve(format!(
-                        "{} requires {m}: {e}",
-                        self.main.path()
-                    )));
+                // Go's `mvs.BuildListError` over the path main -> m: the unversioned main module
+                // is not shown, nor is m when the error already names it (a `ModuleError`).
+                Err(e @ (Error::NotFound { .. } | Error::Registry { .. } | Error::Zip { .. })) => {
+                    return Err(e);
                 }
+                Err(e) => return Err(Error::Resolve(format!("{m}: {e}"))),
             }
         }
         Ok(g)
@@ -319,12 +320,143 @@ impl ResolvedModules {
     }
 }
 
+/// Go's `AmbiguousImportError.Error`: one line per location, the module path, its version
+/// (if any) and the package directory relative to the module root.
+pub(crate) fn ambiguous_import<'a>(
+    import_path: &str,
+    locs: impl IntoIterator<Item = (&'a str, &'a str, &'a Path, &'a Path)>,
+) -> String {
+    let mut s = format!("ambiguous import: found package {import_path} in multiple locations:");
+    for (path, version, root, dir) in locs {
+        let _ = write!(s, "\n\t{path}");
+        if !version.is_empty() {
+            let _ = write!(s, " {version}");
+        }
+        let rel = dir.strip_prefix(root).unwrap_or(dir);
+        let rel = if rel.as_os_str().is_empty() {
+            ".".into()
+        } else {
+            rel.to_string_lossy().replace('\\', "/")
+        };
+        let _ = write!(s, " ({rel})");
+    }
+    s
+}
+
+/// The dependency packages of a main module, found the way `cue` loads imports (Go's
+/// `modpkgload.importFromModules`): first among the root requirements alone, and only if that
+/// finds nothing, among the full module graph, which is loaded then. Nothing is fetched until
+/// an import needs it.
+#[derive(Debug)]
+pub struct Imports {
+    rs: Requirements,
+    graph: std::sync::OnceLock<std::result::Result<Graph, String>>,
+}
+
+impl Imports {
+    /// The module providing a package and its directory; `Ok(None)` if no dependency provides
+    /// it (the main module's own packages are the loader's). Errors read like `cue`'s.
+    pub fn locate_package(
+        &self,
+        cache: &ModuleCache,
+        import_path: &str,
+    ) -> std::result::Result<Option<(Version, PathBuf)>, String> {
+        let ip = ImportPath::parse(import_path);
+        let mut use_graph = false;
+        loop {
+            let mut found = Vec::new();
+            for prefix in ancestors(&ip.path) {
+                let major = if ip.version.is_empty() {
+                    self.rs.default_major_version(prefix).0.to_owned()
+                } else {
+                    ip.version.clone()
+                };
+                if major.is_empty() {
+                    continue;
+                }
+                let mpath = format!("{prefix}@{major}");
+                if mpath == self.rs.main.path() {
+                    continue;
+                }
+                let v = if use_graph {
+                    self.graph(cache)?.selected(&mpath).to_owned()
+                } else {
+                    match self.rs.root_selected(&mpath) {
+                        Some(v) => v.to_owned(),
+                        None => continue,
+                    }
+                };
+                if v == "none" {
+                    continue;
+                }
+                // Not every package path is a valid module version, but a parent might be.
+                let Ok(m) = Version::new(&mpath, &v) else {
+                    continue;
+                };
+                let root = cache
+                    .fetch(&m)
+                    .map_err(|e| wrap_module_error("cannot fetch", &m, &e))?;
+                let dir = if prefix == ip.path {
+                    root.clone()
+                } else {
+                    root.join(&ip.path[prefix.len() + 1..])
+                };
+                if crate::tidy::has_cue_files(&dir) {
+                    found.push((m, root, dir));
+                }
+            }
+            match found.len() {
+                0 if !use_graph => use_graph = true,
+                0 => return Ok(None),
+                1 => return Ok(found.pop().map(|(m, _, d)| (m, d))),
+                _ => {
+                    found.reverse();
+                    return Err(ambiguous_import(
+                        import_path,
+                        found
+                            .iter()
+                            .map(|(m, r, d)| (m.path(), m.version(), r.as_path(), d.as_path())),
+                    ));
+                }
+            }
+        }
+    }
+
+    fn graph(&self, cache: &ModuleCache) -> std::result::Result<&Graph, String> {
+        self.graph
+            .get_or_init(|| {
+                self.rs
+                    .graph(cache)
+                    .map_err(|e| format!("cannot expand module graph: {e}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+}
+
+/// `modregistry.WrapModuleError`: `<op> <m>: <err>`, unless the error already names the module.
+pub(crate) fn wrap_module_error(op: &str, m: &Version, e: &Error) -> String {
+    match e {
+        Error::NotFound { .. } | Error::Registry { .. } | Error::Zip { .. } => e.to_string(),
+        _ => format!("{op} {m}: {e}"),
+    }
+}
+
 /// `p`, then each parent directory, up to the first element.
 pub(crate) fn ancestors(p: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(p), |p| p.rfind('/').map(|i| &p[..i]))
 }
 
 impl ModuleCache {
+    /// The import resolution of a main module file, without loading anything yet.
+    pub fn imports(&self, main: &ModFile) -> Result<Imports> {
+        let main_v = Version::new(&main.qualified_module(), "")?;
+        Ok(Imports {
+            rs: Requirements::new(main_v, main.dep_versions(), main.default_major_versions()),
+            graph: std::sync::OnceLock::new(),
+        })
+    }
+
     /// Runs minimal version selection for a main module file: loads the module files of its
     /// dependencies (from the cache, else the registry) and selects one version per module.
     pub fn resolve(&self, main: &ModFile) -> Result<ResolvedModules> {
@@ -347,7 +479,6 @@ impl ModuleCache {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use std::fmt::Write as _;
 
     struct Fake(HashMap<String, Arc<ModFile>>);
     impl ModFiles for Fake {

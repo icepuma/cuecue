@@ -86,7 +86,9 @@ pub fn get(cache: &ModuleCache, module_root: &Path, versions: &[&str]) -> Result
         .cloned()
         .collect();
     let rs = Requirements::new(main.clone(), roots, mf.default_major_versions());
-    let g = rs.graph(cache)?;
+    let g = rs
+        .graph(cache)
+        .map_err(|e| Error::Resolve(format!("cannot determine module graph: {e}")))?;
     let mut new_versions: Vec<Version> = Vec::new();
     let mut rest = by_path.clone();
     for v in g.build_list().into_iter().skip(1) {
@@ -94,7 +96,9 @@ pub fn get(cache: &ModuleCache, module_root: &Path, versions: &[&str]) -> Result
     }
     new_versions.extend(rest.into_values());
     let rs = Requirements::new(main.clone(), new_versions, mf.default_major_versions());
-    let g = rs.graph(cache)?;
+    let g = rs
+        .graph(cache)
+        .map_err(|e| Error::Resolve(format!("cannot determine new module graph: {e}")))?;
     for v in &wanted {
         let actual = g.selected(v.path());
         if actual != v.version() {
@@ -587,14 +591,14 @@ impl Pass<'_, '_> {
             return Err(PkgErr::Other(format!("{path:?} is not a package path")));
         }
         module::check_import_path(path).map_err(|e| PkgErr::Other(e.to_string()))?;
-        let mut locs: Vec<(ModRef, Vec<PathBuf>)> = Vec::new();
+        let mut locs: Vec<(ModRef, PathBuf, Vec<PathBuf>)> = Vec::new();
         let local: Vec<PathBuf> = ["cue.mod/gen", "cue.mod/usr", "cue.mod/pkg"]
             .iter()
             .map(|d| self.ld.main_dir.join(d).join(&ip.path))
             .filter(|d| has_cue_files(d))
             .collect();
         if !local.is_empty() {
-            locs.push((ModRef::Local, local));
+            locs.push((ModRef::Local, self.ld.main_dir.clone(), local));
         }
         let mut use_graph = false;
         loop {
@@ -628,11 +632,9 @@ impl Pass<'_, '_> {
                     let Ok(mv) = Version::new(&mpath, &v) else {
                         continue;
                     };
-                    let root = self
-                        .ld
-                        .cache
-                        .fetch(&mv)
-                        .map_err(|e| PkgErr::Other(format!("cannot fetch {mv}: {e}")))?;
+                    let root = self.ld.cache.fetch(&mv).map_err(|e| {
+                        PkgErr::Other(crate::mvs::wrap_module_error("cannot fetch", &mv, &e))
+                    })?;
                     (ModRef::Dep(mv), root)
                 };
                 let dir = if prefix == ip.path {
@@ -644,20 +646,30 @@ impl Pass<'_, '_> {
                     continue;
                 }
                 if has_cue_files(&dir) {
-                    locs.push((m, vec![dir]));
+                    locs.push((m, root, vec![dir]));
                 }
             }
             match locs.len() {
-                1 => return Ok(locs.remove(0)),
+                1 => {
+                    let (m, _, dirs) = locs.remove(0);
+                    return Ok((m, dirs));
+                }
                 0 if use_graph => return Err(PkgErr::Missing),
                 0 => use_graph = true,
                 _ => {
-                    return Err(PkgErr::Other(format!(
-                        "ambiguous import: found package {path} in multiple locations: {}",
-                        locs.iter()
-                            .map(|(_, d)| d[0].display().to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                    // Found longest module path first; reported shortest first.
+                    locs.reverse();
+                    let main = self.ld.main.path();
+                    return Err(PkgErr::Other(crate::mvs::ambiguous_import(
+                        path,
+                        locs.iter().map(|(m, root, d)| {
+                            let (p, v) = match m {
+                                ModRef::Main => (main, ""),
+                                ModRef::Local => ("local", ""),
+                                ModRef::Dep(v) => (v.path(), v.version()),
+                            };
+                            (p, v, root.as_path(), d[0].as_path())
+                        }),
                     )));
                 }
             }

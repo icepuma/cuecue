@@ -60,10 +60,10 @@ pub use config::{DEFAULT_REGISTRY, Env, Location, Resolver};
 pub use error::{Error, Result};
 pub use modfile::{Dep, LANGUAGE_VERSION, Lit, ModFile};
 pub use module::{
-    ImportPath, Version, check_file_path, check_import_path, check_path, escape_path,
-    escape_version, is_stdlib_package, split_path_version,
+    ImportPath, Version, check_file_path, check_import_path, check_path,
+    check_path_without_version, escape_path, escape_version, is_stdlib_package, split_path_version,
 };
-pub use mvs::ResolvedModules;
+pub use mvs::{Imports, ResolvedModules};
 pub use registry::{Registry, latest_version};
 pub use tidy::{check_tidy, get, tidy};
 pub use zip::{MAX_CUE_MOD, MAX_LICENSE, MAX_ZIP_FILE};

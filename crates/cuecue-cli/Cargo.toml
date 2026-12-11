@@ -19,14 +19,19 @@ clap = { workspace = true }
 cuecue = { path = "../cuecue" }
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-format = { path = "../cuecue-format" }
-cuecue-load = { path = "../cuecue-load" }
+cuecue-load = { path = "../cuecue-load", features = ["registry"] }
 cuecue-registry = { path = "../cuecue-registry" }
 cuecue-schema = { path = "../cuecue-schema" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 regex = { workspace = true }
 
 [dev-dependencies]
+base64 = { workspace = true }
 cuecue-conformance = { path = "../cuecue-conformance" }
+flate2 = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+zip = { workspace = true }
 
 [lints]
 workspace = true
