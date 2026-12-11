@@ -66,31 +66,47 @@ open problems.
   yield; one that yields nothing marks the vertex as a struct.
 - **Messages.** Values print compactly (`{a:1,b:2}`). Conflicts name literals as written
   (`fmt_expr`). Regexp errors use Go's RE2 text (`regex_error` in engine.rs).
+- **Closedness through references** (`combine_ctx`, `keeps_closedness` in unify.rs).
+  Every group has a *base*: the closing instance it belongs to, which is Go's defID. A
+  field's group (`child`) has the base of its instance. A definition, `close()` or nested
+  copy of one is its own base.
+  - A referenced conjunct whose field group belongs to an instance that already encloses
+    the reference site adds no requirement and takes the site's group
+    (`#F: {k: V, a: #W & k}`, issue3929, issue502).
+  - A reference to the definition itself still nests a new instance.
+  - Selecting into a vertex drops the field groups it inherited unless Go would share that
+    vertex with the definition: the vertex is inside a definition, or below a vertex that
+    is a single reference (`a: #A` makes `a.b` closed). `p: #P` plus `p: {...}` makes
+    `p.d.b & {y: 2}` open (issue4513).
+- **Cycles while selecting.** A field missing from a vertex that is still expanding is a
+  `Cycle` error, so a concrete conjunct wins and the retry runs (compbottom).
+- **Inline values** (`eval_inline`). The same expression below an earlier evaluation of
+  itself is a structural cycle only when its scope repeats the earlier scope's position
+  (`same_inline_site`) or sits in a disjunct. A reference to an ancestor from inside an
+  inline value is not a structural cycle (`inline_between`).
 
 ## Open problems
 
-1. **Field order of shared or referenced structure** (every remaining cuenv failure is
-   order-only; the perf agent owns shared structure). There are four patterns, all
-   first-difference paths:
-   - `ci.pipelines.*.tasks[i]` (a list element that is a reference to a task unified with
-     the schema): Go gives alphabetical order, which means its toposort found a cycle and
-     sorted the SCC by name. We emit schema order.
-   - `ci.contributors[0].tasks[0]`: Go `id, script, env, label, priority`, we
-     `id, env, label, priority, script`.
-   - `env` in modules/file-references: Go `TIER, SHARED`, we `SHARED, TIER` (multi-file
-     `#Base` embedding).
-   - `services.*.entrypoint`: Go `command, args`, we `args, command`.
-2. **issue502, issue3929, issue4513** (field not allowed): closedness of nested definition
-   groups when a value comes from outside the definition (`#T & V` recursion, `_in` alias
-   chains). There is no minimal repro yet.
-3. **compbottom**: the cycle runs through a builtin call (`regexp.FindNamedSubmatch` on a
-   still-cyclic value). The error surfaces as "undefined field", so the cycle retry does
-   not fire. Errors derived from a `Cycle` input should keep the `Cycle` code.
-4. **pushdown_inline_cyclic**: `eval_inline` reports a structural cycle when the same
-   expression already has a temp vertex among the ancestors. Allowing one nested level
-   fixes the case but blows the budget on cycle/issue4377 and issue4475. Detection must
-   key on (expr, env).
-5. **issue4397/4399**: pattern labels `[or(...)]` that depend on a comprehension over the
-   same struct's keys need a known-field-set scheduler.
-6. **Error positions**: Go puts a selector error at the selector label and adds the
-   declaration of the selected struct. We give the start of the reference.
+1. **Field order of shared structure.** Every remaining cuenv failure (17) is order-only,
+   and so are issue502, issue3919, issue599 and cmd/export_issue3511. Go shares
+   `g: f` (one reference conjunct) with `f`, so `g` keeps `f`'s order. We copy the
+   conjuncts, both struct infos batch as explicit, they form a cycle and sort
+   alphabetically. The perf agent owns this (structure sharing).
+2. **Comprehension scheduling.** Several cases run a comprehension or a disjunction
+   default before another comprehension adds the fields they read:
+   - issue4098 `forBeforeIf`: a `for` over `a.items` runs before an `if` adds
+     `a.items.item1`.
+   - issue4533 `conflict`: `L.sel` is read before a comprehension makes `L.p` conflict.
+   - issue2571: `*#match.value | "bug"` is decided before `#parse` arrives.
+
+   Running `if`s first breaks the mirror cases, so this needs Go's "field set known"
+   conditions.
+3. **issue4397/4399**: pattern labels `[or(...)]` that depend on a comprehension over the
+   same struct's keys. This needs the same scheduler.
+4. **issue2209** reduced: field not allowed in a `#Out` disjunction with a comprehension.
+5. **definitions/dynamic**: Go drops `(x.hello): "true"` (a dynamic field keyed by another
+   dynamic field's result). This looks like a Go bug, marked TODO in the case.
+6. **insertion, shortcircuit_noexp**: not investigated.
+7. **Error positions**: Go puts `field not allowed` at the field label (we use the value)
+   and a selector error at the selector label plus the selected struct's declaration (we
+   use the reference start).
