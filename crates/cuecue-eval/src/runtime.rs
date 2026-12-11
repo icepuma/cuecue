@@ -31,6 +31,12 @@ impl Runtime {
         }
     }
 
+    /// Sets host budgets for evaluations from now on. None are set by default, as Go has
+    /// none; a host evaluating untrusted input opts in.
+    pub fn set_limits(&mut self, limits: crate::Limits) {
+        self.eng.limits = limits;
+    }
+
     /// A runtime over an engine in use (a builtin call's, see `Call::with_runtime`).
     pub(crate) fn from_engine(eng: Engine) -> Runtime {
         Runtime {

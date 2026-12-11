@@ -41,7 +41,7 @@ mod witness;
 use std::sync::Arc;
 
 use crate::builtin::Registry;
-use crate::error::{Bottom, ErrCode};
+use crate::error::Bottom;
 use crate::hash::FxMap;
 use crate::ir::{ExprId, LetId, PkgId, Pos, Program};
 use crate::label::{Interner, Label};
@@ -306,7 +306,7 @@ impl Engine {
         self.depth += 1;
         if self.depth > self.limits.max_depth {
             self.depth -= 1;
-            return Err(Bottom::new(ErrCode::StructuralCycle, "structural cycle").arc());
+            return Err(Bottom::eval("evaluation depth budget exhausted").arc());
         }
         Ok(())
     }

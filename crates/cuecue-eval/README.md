@@ -122,8 +122,9 @@ is what makes cuenv's `dependsOn` chains linear. It plugs into `add_vertex`.
 - **Threads**: an `Engine` is single-threaded and `Send`. The planned frozen form is an
   immutable snapshot of the arenas after `finalize` (no `Unprocessed` vertices reachable), which
   is `Send + Sync` and shareable for reads; evaluation itself stays sequential.
-- **Budgets** [done]: `Limits { max_steps, max_depth, max_vertices }` bound time, recursion and
-  memory; exceeding them yields an error, never a panic. Cancellation [planned]: an
+- **Budgets** [done]: `Limits { max_steps, max_depth, max_vertices }`, set with
+  `Runtime::set_limits`, bound time, recursion and memory; exceeding them yields an error,
+  never a panic. None is set by default, as Go has none. Cancellation [planned]: an
   `Arc<AtomicBool>` checked in `step()`.
 - **Incremental evaluation** [planned]: `resolve` is the single place references are followed;
   recording `(vertex, label)` read-sets there gives per-field dependencies, so a host edit
