@@ -184,3 +184,72 @@ fn host_dyn_builtin() {
     let root = rt.root(id);
     assert_eq!(rt.export_json(root).unwrap(), r#"{"a":"hi bob"}"#);
 }
+
+#[test]
+fn builtin_api_extras() {
+    use cuecue_eval::Kind;
+    use cuecue_eval::builtin::{Const, Package, Val};
+    fn min_items(
+        c: &mut cuecue_eval::builtin::Call<'_>,
+    ) -> Result<Val, cuecue_eval::builtin::CallError> {
+        let n = c.list(0)?.len();
+        let min = c.int(1)?;
+        Ok(Val::bool(i64::try_from(n).unwrap_or(i64::MAX) >= min))
+    }
+    fn base(
+        c: &mut cuecue_eval::builtin::Call<'_>,
+    ) -> Result<Val, cuecue_eval::builtin::CallError> {
+        let p = c.string(0)?;
+        let os = c.string(1)?;
+        Ok(Val::string(format!("{p}/{os}")))
+    }
+    fn is_a(
+        c: &mut cuecue_eval::builtin::Call<'_>,
+    ) -> Result<Val, cuecue_eval::builtin::CallError> {
+        Ok(Val::bool(c.string(0)? == "a"))
+    }
+    let pkg = Package::new("my/list")
+        .validator("MinItems", &[Kind::LIST, Kind::INT], min_items)
+        .func("Base", &[Kind::STRING, Kind::STRING], Kind::STRING, base)
+        .defaults(&[Const::Str("unix")])
+        .validator("IsA", &[Kind::STRING], is_a);
+    let mut reg = Registry::with_core();
+    reg.register(pkg);
+    let run = |src: &str| {
+        let p = parse_file(src, FileId(0));
+        let mut rt = Runtime::new(reg.clone());
+        let id = rt.declare_package("main");
+        let g = rt.builtin_package("my/list");
+        let files = [SourceFile {
+            file: 0,
+            ast: &p.ast,
+            src,
+        }];
+        let errs = rt.compile_package(id, "main", &files, &|p| {
+            (p == "my/list").then_some(g).flatten()
+        });
+        assert_eq!(errs.len(), 0);
+        let root = rt.root(id);
+        rt.export_json(root).map_err(|es| {
+            es.iter()
+                .map(|e| e.err.msg.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    };
+    let imp = "import \"my/list\"\n";
+    assert_eq!(
+        run(&format!("{imp}a: list.Base(\"x\")")).unwrap(),
+        r#"{"a":"x/unix"}"#
+    );
+    assert_eq!(
+        run(&format!("{imp}a: list.IsA(\"b\")")).unwrap(),
+        r#"{"a":false}"#
+    );
+    let e = run(&format!("{imp}a: [] & list.MinItems(1)")).unwrap_err();
+    assert!(e.contains("does not satisfy my/list.MinItems(1)"), "{e}");
+    assert_eq!(
+        run(&format!("{imp}a: [1] & list.MinItems(1)")).unwrap(),
+        r#"{"a":[1]}"#
+    );
+}

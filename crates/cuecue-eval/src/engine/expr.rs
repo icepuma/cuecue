@@ -300,6 +300,12 @@ impl Engine {
 
     /// A disjunction value without defaults.
     pub(crate) fn make_disjunction(&mut self, vals: Vec<Value>) -> Value {
+        self.make_marked_disjunction(vals.into_iter().map(|v| (v, false)).collect())
+    }
+
+    /// A disjunction whose terms may be marked as defaults (`*null | _`).
+    pub(crate) fn make_marked_disjunction(&mut self, vals: Vec<(Value, bool)>) -> Value {
+        let has_defaults = vals.iter().any(|(_, m)| *m);
         let v = self.store.new_vertex(Label::index(0), None);
         {
             let x = self.store.vm(v);
@@ -307,9 +313,9 @@ impl Engine {
             x.is_disjunction = true;
             x.extra().disjuncts = vals
                 .into_iter()
-                .map(|value| Disjunct {
+                .map(|(value, marked)| Disjunct {
                     value,
-                    mode: DefaultMode::Maybe,
+                    mode: DefaultMode::of_term(has_defaults, marked),
                 })
                 .collect();
         }

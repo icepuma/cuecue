@@ -5,6 +5,29 @@ use crate::ir::ArcType;
 use crate::store::{Status, VertexId};
 
 impl Engine {
+    /// Runs validators on a list or struct once its elements are final
+    /// (`[] & list.MinItems(1)`); scalar validators run when the scalar is set.
+    fn check_composite_validators(&mut self, v: VertexId) {
+        let x = self.store.v(v);
+        if x.err.is_some() || !(x.is_list || x.is_struct) {
+            return;
+        }
+        let vds: Vec<_> = x
+            .constraints()
+            .iter()
+            .filter_map(|(c, p)| match c {
+                crate::value::Value::Validator(vd) => Some((vd.clone(), *p)),
+                _ => None,
+            })
+            .collect();
+        for (vd, p) in vds {
+            if let Err(b) = self.run_validator(&vd, &crate::value::Value::Vertex(v)) {
+                self.add_err(v, b.at(p).arc());
+                return;
+            }
+        }
+    }
+
     /// Fully evaluates `v`: expands it and finalizes every member arc. Optional and required
     /// field constraints are left unevaluated (they are only evaluated when looked up).
     pub(crate) fn finalize(&mut self, v: VertexId) {
@@ -23,6 +46,7 @@ impl Engine {
                 self.finalize(a);
             }
         }
+        self.check_composite_validators(v);
         self.store.vm(v).status = Status::Final;
         self.leave();
     }

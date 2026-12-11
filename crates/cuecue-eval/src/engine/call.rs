@@ -15,6 +15,11 @@ impl Engine {
         let fv = self.eval_expr(func, env);
         let f = match self.concrete(&fv) {
             Value::Func(f) => f,
+            // A one-parameter validator (`net.IPv4`) can also be called directly.
+            Value::Validator(vd) if vd.args.is_empty() => vd.func,
+            Value::Vertex(w) if self.bare_validator(w).is_some() => {
+                self.bare_validator(w).unwrap_or(FuncId(0))
+            }
             b @ Value::Bottom(_) => return b,
             other => {
                 let s = self.fmt_value(&other);
@@ -25,12 +30,35 @@ impl Engine {
         self.call_func(f, vals)
     }
 
+    /// The function of a vertex holding just a one-parameter validator (a package member).
+    fn bare_validator(&mut self, w: VertexId) -> Option<FuncId> {
+        self.expand(w);
+        let w = self.store.deref(w);
+        match self.store.v(w).constraints() {
+            [(Value::Validator(vd), _)] if vd.args.is_empty() => Some(vd.func),
+            _ => None,
+        }
+    }
+
     /// Calls builtin `f` (or makes a validator of it when one argument is missing).
     pub(crate) fn call_func(&mut self, f: FuncId, vals: Vec<Value>) -> Value {
+        self.call_func_as(f, vals, false)
+    }
+
+    fn call_func_as(&mut self, f: FuncId, mut vals: Vec<Value>, validating: bool) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
         };
         let want = func.params.len();
+        // Trailing parameter defaults.
+        let nd = func.defaults.len().min(want);
+        let partial = func.validator && vals.len() + 1 == want;
+        if !partial && vals.len() < want && vals.len() + nd >= want {
+            let skip = nd - (want - vals.len());
+            for c in &func.defaults[skip..] {
+                vals.push(crate::builtin::const_value(c));
+            }
+        }
         if func.validator && vals.len() + 1 == want {
             for v in &vals {
                 if let Value::Bottom(_) = v {
@@ -87,6 +115,7 @@ impl Engine {
             eng: self,
             args,
             name,
+            validating,
         };
         match func.imp.call(&mut call) {
             Ok(v) => v.0,
@@ -104,7 +133,7 @@ impl Engine {
     pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
-        match self.call_func(vd.func, args) {
+        match self.call_func_as(vd.func, args, true) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {})",

@@ -82,6 +82,9 @@ pub enum Mode {
     Raw,
     /// A `bool` function usable as a validator ([`Package::validator`]).
     Validator,
+    /// A validator whose arguments are passed unchecked, possibly non-concrete
+    /// ([`Package::raw_validator`]).
+    RawValidator,
 }
 
 /// A builtin function.
@@ -95,6 +98,8 @@ pub struct Func {
     pub validator: bool,
     /// Arguments are passed as evaluated but possibly non-concrete values.
     pub raw: bool,
+    /// Defaults for trailing parameters (`path.Base(p)` means `path.Base(p, "unix")`).
+    pub defaults: Vec<Const>,
     pub imp: Imp,
 }
 
@@ -148,12 +153,12 @@ impl Package {
         &self.path
     }
 
+    /// The name used in messages: the full import path, like Go (`encoding/base64.Decode`).
     fn qualified(&self, name: &str) -> String {
-        let last = self.path.rsplit('/').next().unwrap_or(&self.path);
-        if last.is_empty() {
+        if self.path.is_empty() {
             name.to_owned()
         } else {
-            format!("{last}.{name}")
+            format!("{}.{name}", self.path)
         }
     }
 
@@ -168,16 +173,14 @@ impl Package {
         mode: Mode,
         imp: Imp,
     ) -> Self {
+        let validator = matches!(mode, Mode::Validator | Mode::RawValidator);
         let f = Func {
             name: self.qualified(name),
             params: params.to_vec(),
-            result: if mode == Mode::Validator {
-                Kind::BOOL
-            } else {
-                result
-            },
-            validator: mode == Mode::Validator,
-            raw: mode == Mode::Raw,
+            result: if validator { Kind::BOOL } else { result },
+            validator,
+            raw: matches!(mode, Mode::Raw | Mode::RawValidator),
+            defaults: Vec::new(),
             imp,
         };
         self.members.push((name.to_owned(), Member::Func(f)));
@@ -194,6 +197,28 @@ impl Package {
     #[must_use]
     pub fn raw_func(self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
         self.func_with(name, params, result, Mode::Raw, Imp::Static(imp))
+    }
+
+    /// A validator whose arguments are passed unchecked (`list.MatchN`, `json.Validate`).
+    #[must_use]
+    pub fn raw_validator(self, name: &str, params: &[Kind], imp: BuiltinFn) -> Self {
+        self.func_with(
+            name,
+            params,
+            Kind::BOOL,
+            Mode::RawValidator,
+            Imp::Static(imp),
+        )
+    }
+
+    /// Sets defaults for the trailing parameters of the function added last: with
+    /// `params = [STRING, STRING]` and `defaults = [Const::Str("unix")]`, one argument suffices.
+    #[must_use]
+    pub fn defaults(mut self, defaults: &[Const]) -> Self {
+        if let Some((_, Member::Func(f))) = self.members.last_mut() {
+            f.defaults = defaults.to_vec();
+        }
+        self
     }
 
     /// A validator: a `bool` function whose first parameter is the validated value.
@@ -291,7 +316,7 @@ impl Registry {
     }
 }
 
-fn const_value(c: &Const) -> Value {
+pub(crate) fn const_value(c: &Const) -> Value {
     match c {
         Const::Int(i) => Value::int(*i),
         Const::Number(s, float) => {
@@ -382,6 +407,7 @@ pub struct Call<'a> {
     pub(crate) eng: &'a mut Engine,
     pub(crate) args: Vec<Value>,
     pub(crate) name: String,
+    pub(crate) validating: bool,
 }
 
 impl fmt::Debug for Call<'_> {
@@ -403,6 +429,33 @@ impl Call<'_> {
     /// The qualified name of the builtin being called.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Whether the builtin runs as a validator (`"ab" & strings.MinRunes(3)`) rather than
+    /// being called directly; validators may explain a failure instead of returning `false`.
+    pub fn in_validator(&self) -> bool {
+        self.validating
+    }
+
+    /// CUE syntax for a value, for messages.
+    pub fn format(&mut self, v: &Val) -> String {
+        self.eng.fmt_value(&v.0)
+    }
+
+    /// Whether a list or struct is open (`[...]`, `{...}`, not closed by a definition):
+    /// more elements or fields could still be added.
+    pub fn is_open(&mut self, v: &Val) -> bool {
+        let Value::Vertex(w) = self.eng.concrete(&v.0) else {
+            return false;
+        };
+        self.eng.expand(w);
+        let w = self.eng.store.deref(w);
+        let x = self.eng.store.v(w);
+        if x.is_list {
+            x.list_open
+        } else {
+            x.is_struct && x.allowed().is_empty()
+        }
     }
 
     /// Argument `i` as is.
@@ -465,7 +518,7 @@ impl Call<'_> {
     pub fn as_int(&mut self, v: &Val) -> Result<i64, CallError> {
         match self.eng.concrete(&v.0) {
             Value::Num(n) if n.is_int() => crate::num::to_i64(&n)
-                .ok_or_else(|| CallError::new(format!("int {n} overflows int64"))),
+                .ok_or_else(|| CallError::new(format!("int {n} overflows int"))),
             other => Err(self.mismatch(&other, Kind::INT)),
         }
     }
@@ -514,6 +567,15 @@ impl Call<'_> {
 
     pub fn int(&mut self, i: usize) -> Result<i64, CallError> {
         let v = self.arg(i);
+        if let Value::Num(n) = self.eng.concrete(&v.0)
+            && n.is_int()
+            && crate::num::to_i64(&n).is_none()
+        {
+            // Go: arguments counted from 0, the target type is `int`.
+            return Err(CallError::new(format!(
+                "int {n} overflows int in argument {i}"
+            )));
+        }
         self.as_int(&v)
     }
 
@@ -570,6 +632,14 @@ impl Call<'_> {
             return Val::top();
         }
         Val(Value::Vertex(v))
+    }
+
+    /// A disjunction whose terms may be marked as defaults (`*null | _` is
+    /// `[(null, true), (top, false)]`).
+    pub fn disjunction_with_defaults(&mut self, vals: Vec<(Val, bool)>) -> Val {
+        Val(self
+            .eng
+            .make_marked_disjunction(vals.into_iter().map(|(v, m)| (v.0, m)).collect()))
     }
 
     /// The disjunction of values (`or`); no defaults.

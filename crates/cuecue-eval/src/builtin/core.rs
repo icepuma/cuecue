@@ -25,6 +25,9 @@ pub(super) fn package() -> Package {
 
 fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
     let v = c.arg(0);
+    if matches!(v.0, crate::value::Value::Bottom(_)) {
+        return Ok(v);
+    }
     let k = c.kind_of(&v);
     let n = if k == Kind::LIST {
         c.as_list(&v)?.len()
