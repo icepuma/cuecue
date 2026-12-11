@@ -1,11 +1,11 @@
 //! Fuzz-style robustness: every decoder returns `Ok` or `Err` on mutated corpus inputs.
 
-#![allow(clippy::unwrap_used, clippy::pedantic, unreachable_pub)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::pedantic, unreachable_pub)]
 
 use std::fs;
 use std::path::Path;
 
-use cuecue_encoding::{FileId, json, yaml};
+use cuecue_encoding::{FileId, Kind, NodeRef, json, yaml};
 
 struct Rng(u64);
 
@@ -98,4 +98,46 @@ fn yaml_deep_nesting() {
         .map(|i| format!("{}a:\n", " ".repeat(i)))
         .collect();
     assert!(yaml::decode_stream(&block, FileId(0)).is_ok());
+}
+
+/// What we write as YAML reads back as the same data.
+#[test]
+fn yaml_round_trip() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let mut checked = 0;
+    for sub in ["encode", "decode"] {
+        let mut paths: Vec<_> = fs::read_dir(root.join(sub))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let src = fs::read_to_string(&p).unwrap();
+            let Ok(d) = json::decode(&src, FileId(0)) else {
+                continue;
+            };
+            // go-yaml reads floats beyond f64 as strings, so these do not round-trip in cue either.
+            if huge_float(d.root().unwrap()) {
+                continue;
+            }
+            let want = json::encode(d.root().unwrap(), "", false);
+            let y = yaml::encode(d.root().unwrap(), true);
+            let back = yaml::decode_stream(&y, FileId(0))
+                .unwrap_or_else(|e| panic!("{}: {e}\n{y}", p.display()));
+            let got = json::encode(back.root().unwrap(), "", false);
+            assert_eq!(got, want, "{}\n{y}", p.display());
+            checked += 1;
+        }
+    }
+    assert!(checked > 20, "{checked}");
+}
+
+fn huge_float(n: NodeRef<'_, '_>) -> bool {
+    match n.kind() {
+        Kind::Float(f) => !f.parse::<f64>().is_ok_and(f64::is_finite),
+        Kind::List(_) => n.items().any(huge_float),
+        Kind::Map(_) => n.entries().any(|(_, v)| huge_float(v)),
+        _ => false,
+    }
 }

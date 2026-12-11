@@ -120,3 +120,57 @@ fn decode_cases() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// Our `cue export --out <fmt>` of a JSON input, in the oracle's format.
+fn ours_encode(src: &str, fmt: &str) -> Result<String, String> {
+    let data = json::decode(src, FileId(0)).map_err(|e| e.message)?;
+    let v = export::from_data(&data)?;
+    let d = export::to_data(&v);
+    let root = d.root().unwrap();
+    let out = match fmt {
+        "json" => json::encode(root, "    ", false),
+        "yaml" => yaml::encode(root, true),
+        _ => return Err(format!("no encoder for {fmt}")),
+    };
+    Ok(format!("exit 0\n{}\n", out.trim_end_matches('\n')))
+}
+
+#[test]
+fn yaml_compact_sequences() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/encode");
+    let src = fs::read_to_string(dir.join("nested.json")).unwrap();
+    let data = json::decode(&src, FileId(0)).unwrap();
+    // `cue export --out yaml+indentSequences=false nested.json`
+    let want = "a:\n  b:\n    c:\n    - 1\n    - - 2\n      - - 3\n        - d: []\n    - {}\ne:\n- []\n- {}\n- - []\n- - {}\n\"f\":\n- x: 1\n  \"y\":\n  - 1\n  - 2\n- z:\n    w: v\ng:\n- - 1\n  - 2\n- - 3\n";
+    assert_eq!(yaml::encode(data.root().unwrap(), false), want);
+}
+
+#[test]
+fn encode_against_oracle() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/encode");
+    let mut entries: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    entries.sort();
+    let mut bad = Vec::new();
+    for fmt in ["json", "yaml"] {
+        let (mut ok, mut n) = (0, 0);
+        for path in &entries {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let want = fs::read_to_string(format!("{}.{fmt}.out", path.display())).unwrap();
+            let ours = ours_encode(&fs::read_to_string(path).unwrap(), fmt);
+            n += 1;
+            if agrees(ours.clone(), &want) {
+                ok += 1;
+            } else {
+                bad.push(format!(
+                    "{name} --out {fmt}\n--- want\n{want}--- ours\n{ours:?}"
+                ));
+            }
+        }
+        eprintln!("encode {fmt}: {ok}/{n} agree with cue");
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

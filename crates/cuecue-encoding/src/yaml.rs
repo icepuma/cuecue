@@ -7,6 +7,7 @@
 //! (anchors persist across the documents of a stream), merge keys `<<`, `!!binary`, and the same
 //! error messages and line numbers.
 
+mod encode;
 mod parser;
 mod resolve;
 mod scanner;
@@ -22,6 +23,26 @@ use crate::json::scanner::go_quote;
 use parser::{Ev, Event, Parser};
 use resolve::{BOOL, FLOAT, INT, MERGE, NULL, STR};
 use scanner::{ScalarStyle, YamlError};
+
+/// Encodes one document exactly as `cue export --out yaml` (and CUE's `yaml.Marshal`) does,
+/// ending in a newline. Strings that YAML 1.1 readers would misread are double-quoted, strings
+/// with newlines use literal style, bytes are `!!binary`. Use `indent_sequences: true` unless
+/// emulating `yaml+indentSequences=false`.
+pub fn encode(node: crate::NodeRef<'_, '_>, indent_sequences: bool) -> String {
+    encode::encode(node, indent_sequences)
+}
+
+/// Encodes documents separated by `---`, like CUE's `yaml.MarshalStream`.
+pub fn encode_stream<'d, 'a: 'd>(docs: impl IntoIterator<Item = crate::NodeRef<'d, 'a>>) -> String {
+    let mut out = String::new();
+    for (i, d) in docs.into_iter().enumerate() {
+        if i > 0 {
+            out.push_str("---\n");
+        }
+        out.push_str(&encode::encode(d, true));
+    }
+    out
+}
 
 /// The limit on nodes produced by alias expansion (CUE's `yamlbase.MaxAliasNodes`).
 const MAX_ALIAS_NODES: usize = 50_000;

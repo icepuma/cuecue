@@ -48,6 +48,10 @@ pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
         };
         // Like Go's Decoder, a value ends where the scanner says it does: `1x` is the value
         // `1` followed by an invalid value.
+        // `cue` then parses the value's text as CUE, which rejects byte order marks.
+        if let Some(i) = src[start..p.i].find('\u{feff}') {
+            return Err(Error::at(file, start + i, "illegal byte order mark"));
+        }
         if let Some(e) = p.surrogate.take() {
             return Err(e);
         }
@@ -122,6 +126,11 @@ impl<'a> Parser<'a> {
     }
 
     fn finish(mut self, root: NodeId) -> Result<Data<'a>, Error> {
+        // `cue` parses valid JSON as CUE too, whose scanner rejects a byte order mark past the
+        // start; the error keeps no message of its own.
+        if let Some(i) = self.src.get(1..).and_then(|s| s.find('\u{feff}')) {
+            return Err(Error::at(self.file, i + 1, "invalid JSON"));
+        }
         if let Some(e) = self.surrogate {
             return Err(e);
         }

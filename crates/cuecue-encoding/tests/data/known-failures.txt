@@ -1,0 +1,4 @@
+# Cases where we knowingly differ from cue v0.18.0.
+# cue positions errors from parsing a .jsonl value as CUE relative to that value; we report
+# the position in the file.
+bom_in_stream.jsonl

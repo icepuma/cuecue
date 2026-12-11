@@ -1,0 +1,125 @@
+exit 0
+- ""
+- ' '
+- a
+- "yes"
+- "No"
+- "on"
+- "y"
+- "="
+- ".Nan"
+- "true"
+- "null"
+- "~"
+- "Null"
+- "NULL"
+- "123"
+- "-1"
+- "+1"
+- "0777"
+- "0o17"
+- "0x1F"
+- "0b11"
+- "1_000"
+- "1e3"
+- "1E3"
+- "1.5"
+- ".5"
+- "1."
+- "-.inf"
+- ".nan"
+- ".NaN"
+- "1:30"
+- "2001-12-14"
+- "2001-12-14T21:59:43.10Z"
+- "12:30:45"
+- "1-2"
+- "08"
+- "09.5"
+- 'a: b'
+- a:b
+- 'a #b'
+- a#b
+- '#x'
+- '- a'
+- -a
+- '-'
+- --
+- "---"
+- '--- x'
+- '...'
+- '? a'
+- ?a
+- :a
+- ': a'
+- '[x]'
+- '{x}'
+- a,b
+- a[0]
+- '&a'
+- '*a'
+- '!a'
+- '|a'
+- '>a'
+- '''q'''
+- '"q"'
+- '%a'
+- '@a'
+- '`a'
+- a'b
+- a"b
+- ' lead'
+- 'trail '
+- "\tx"
+- "x\ty"
+- a\b
+- é
+- 日本
+- "\U0001F600"
+- "a\U0001F600"
+- "\x01"
+- "\x7F"
+- "\N"
+-  
+- ' '
+- "\uFEFF\x62\x6F\x6D"
+- "a\uFEFF"
+- "\e"
+- |-
+  line1
+  line2
+- |
+  a
+- |+
+  a
+
+- |2+
+
+- |2-
+
+  a
+- |2-
+   a
+  b
+- "a \nb"
+- |-
+  a
+   b
+- "a\r\nb"
+- "a\rb"
+- |-
+  x
+  	y
+- "\U0001F600\nx"
+- 'a   b'
+- <>&
+- http://x.y/z?a=b&c
+- C:\x
+- aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- '%'
+- "0.0"
+- "-0"
+- "1e+3"
+- Yes please
+- No.
+- off-on
