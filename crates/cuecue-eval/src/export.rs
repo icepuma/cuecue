@@ -1,4 +1,5 @@
-//! Export to JSON (`cue export --out json`): regular fields only, every value concrete.
+//! Export (`cue export`): regular fields only, every value concrete, as an [`Exported`] tree
+//! or JSON.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -18,25 +19,83 @@ pub struct ExportError {
     pub err: Arc<Bottom>,
 }
 
+/// An exported value: plain data, field order as `cue export` writes it.
+#[derive(Clone, Debug)]
+pub enum Exported {
+    Null,
+    Bool(bool),
+    Num(crate::num::Num),
+    String(String),
+    Bytes(Vec<u8>),
+    List(Vec<Exported>),
+    Struct(Vec<(String, Exported)>),
+}
+
+impl Exported {
+    /// Compact JSON (bytes as base64 strings).
+    pub fn to_json(&self) -> String {
+        let mut out = String::new();
+        self.write_json(&mut out);
+        out
+    }
+
+    fn write_json(&self, out: &mut String) {
+        match self {
+            Exported::Null => out.push_str("null"),
+            Exported::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Exported::Num(n) => {
+                let _ = n.write_json(out);
+            }
+            Exported::String(s) => write_string(out, s),
+            Exported::Bytes(b) => write_string(out, &base64(b)),
+            Exported::List(xs) => {
+                out.push('[');
+                for (i, x) in xs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    x.write_json(out);
+                }
+                out.push(']');
+            }
+            Exported::Struct(fs) => {
+                out.push('{');
+                for (i, (k, x)) in fs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_string(out, k);
+                    out.push(':');
+                    x.write_json(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
 struct Exporter<'a> {
     eng: &'a mut Engine,
-    out: String,
     errs: Vec<ExportError>,
 }
 
 impl Engine {
     /// Exports `v` as compact JSON, or returns every error found.
     pub fn export_json(&mut self, v: VertexId) -> Result<String, Vec<ExportError>> {
+        self.export(v).map(|x| x.to_json())
+    }
+
+    /// Exports `v` as data, or returns every error found.
+    pub fn export(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
         self.finalize(v);
         let path = self.path_of(v);
         let mut x = Exporter {
             eng: self,
-            out: String::new(),
             errs: Vec::new(),
         };
-        x.vertex(v, &path);
+        let out = x.vertex(v, &path);
         if x.errs.is_empty() {
-            Ok(x.out)
+            Ok(out)
         } else {
             Err(x.errs)
         }
@@ -71,49 +130,41 @@ impl Exporter<'_> {
         self.err(path, b.arc());
     }
 
-    fn vertex(&mut self, v: VertexId, path: &[Label]) {
+    fn vertex(&mut self, v: VertexId, path: &[Label]) -> Exported {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
         let x = self.eng.store.v(w);
         if let Some(e) = x.err.clone() {
             self.err(path, e);
-            return;
+            return Exported::Null;
         }
         if x.is_disjunction {
             let ds = x.disjuncts().to_vec();
             let defaults: Vec<_> = ds.iter().filter(|d| d.mode == DefaultMode::Is).collect();
             if defaults.len() == 1 {
                 let d = defaults[0].value.clone();
-                self.value(&d, path);
-            } else {
-                self.incomplete(path, &Value::Vertex(w), Some(w));
+                return self.value(&d, path);
             }
-            return;
+            self.incomplete(path, &Value::Vertex(w), Some(w));
+            return Exported::Null;
         }
         if x.is_list {
-            self.out.push('[');
             let arcs = x.arcs.clone();
-            let mut first = true;
+            let mut out = Vec::with_capacity(arcs.len());
             for a in arcs {
                 let label = self.eng.store.v(a).label;
                 if label.as_index().is_none() {
                     self.other_arc(a, path);
                     continue;
                 }
-                if !first {
-                    self.out.push(',');
-                }
-                first = false;
                 let p = child(path, label);
-                self.vertex(a, &p);
+                out.push(self.vertex(a, &p));
             }
-            self.out.push(']');
-            return;
+            return Exported::List(out);
         }
         if x.is_struct {
-            self.out.push('{');
             let arcs = x.arcs.clone();
-            let mut first = true;
+            let mut out = Vec::with_capacity(arcs.len());
             for a in arcs {
                 let ax = self.eng.store.v(a);
                 let (label, at) = (ax.label, ax.arc_type);
@@ -133,16 +184,10 @@ impl Exporter<'_> {
                     }
                     _ => continue,
                 }
-                if !first {
-                    self.out.push(',');
-                }
-                first = false;
-                write_string(&mut self.out, &label.name(&self.eng.int));
-                self.out.push(':');
-                self.vertex(a, &p);
+                let name = label.name(&self.eng.int);
+                out.push((name, self.vertex(a, &p)));
             }
-            self.out.push('}');
-            return;
+            return Exported::Struct(out);
         }
         // Definitions and hidden fields of a scalar (embedded scalars) are still checked.
         let arcs = x.arcs.clone();
@@ -152,8 +197,9 @@ impl Exporter<'_> {
         let val = self.eng.value_of(w);
         if matches!(val, Value::Vertex(x) if x == w) {
             self.incomplete(path, &val, Some(w));
+            Exported::Null
         } else {
-            self.value(&val, path);
+            self.value(&val, path)
         }
     }
 
@@ -187,21 +233,22 @@ impl Exporter<'_> {
         }
     }
 
-    fn value(&mut self, v: &Value, path: &[Label]) {
+    fn value(&mut self, v: &Value, path: &[Label]) -> Exported {
         match v {
-            Value::Null => self.out.push_str("null"),
-            Value::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
-            Value::Num(n) => {
-                let _ = n.write_json(&mut self.out);
-            }
-            Value::Str(s) => write_string(&mut self.out, s),
-            Value::Bytes(b) => {
-                let enc = base64(b);
-                write_string(&mut self.out, &enc);
-            }
+            Value::Null => Exported::Null,
+            Value::Bool(b) => Exported::Bool(*b),
+            Value::Num(n) => Exported::Num(n.clone()),
+            Value::Str(s) => Exported::String(s.to_string()),
+            Value::Bytes(b) => Exported::Bytes(b.to_vec()),
             Value::Vertex(w) => self.vertex(*w, path),
-            Value::Bottom(b) => self.err(path, b.clone()),
-            other => self.incomplete(path, other, None),
+            Value::Bottom(b) => {
+                self.err(path, b.clone());
+                Exported::Null
+            }
+            other => {
+                self.incomplete(path, other, None);
+                Exported::Null
+            }
         }
     }
 }

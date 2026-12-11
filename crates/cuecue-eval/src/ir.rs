@@ -251,6 +251,9 @@ pub(crate) struct StructLit {
     pub decls: Vec<Decl>,
     /// `#{...}`
     pub closed: bool,
+    /// Language before v0.18: fields declared next to an embedded definition are allowed by it
+    /// (no `explicitopen`).
+    pub legacy_embed: bool,
 }
 
 /// A declaration in a struct literal.
@@ -315,6 +318,16 @@ pub(crate) struct Program {
     pub(crate) structs: Vec<StructLit>,
     /// Let expressions by [`LetId`].
     pub(crate) lets: Vec<ExprId>,
+    /// Doc comments and attributes of fields, by the field's value expression.
+    pub(crate) meta: crate::hash::FxMap<ExprId, FieldMeta>,
+}
+
+/// Doc comment and attributes of a field declaration.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FieldMeta {
+    pub doc: Option<Arc<str>>,
+    /// `(name, body)` of each `@name(body)`.
+    pub attrs: Vec<(Arc<str>, Arc<str>)>,
 }
 
 impl Program {

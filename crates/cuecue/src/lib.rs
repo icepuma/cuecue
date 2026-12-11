@@ -8,8 +8,14 @@
 
 mod context;
 mod error;
+mod inspect;
 
 pub use context::{Context, Value};
 pub use cuecue_eval::builtin::Registry;
-pub use cuecue_load::{FileSystem, MemFs, OsFs};
+pub use cuecue_eval::{Attr, Constraint, Exported, Int, Kind, Literal, Num, NumKind, Reference};
+pub use cuecue_load::{
+    Dependencies, FileSystem, Instance, LoadConfig, LoadError, Loader, MemFs, ModuleResolver, OsFs,
+    ParseCache,
+};
 pub use error::{Diagnostic, Error};
+pub use inspect::{Disjunction, Field};

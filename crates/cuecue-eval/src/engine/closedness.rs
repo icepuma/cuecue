@@ -181,6 +181,30 @@ impl Engine {
         }
     }
 
+    /// Declares in group `new` of `v` everything group `old` allows.
+    pub(crate) fn copy_allowed(&mut self, v: VertexId, new: GroupId, old: GroupId) {
+        let Some(a) = self
+            .store
+            .v(v)
+            .allowed()
+            .iter()
+            .find(|a| a.group == old)
+            .cloned()
+        else {
+            return;
+        };
+        self.ensure_groups(v, new);
+        for l in a.labels {
+            self.declare_label(v, new, l);
+        }
+        for p in a.patterns {
+            self.declare_pattern(v, new, p);
+        }
+        if a.open {
+            self.declare_open(v, new);
+        }
+    }
+
     pub(crate) fn declare_label(&mut self, v: VertexId, g: GroupId, label: Label) {
         for g in self.groups.chain(g) {
             let a = self.allowed_entry(v, g);

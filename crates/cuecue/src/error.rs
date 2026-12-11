@@ -9,6 +9,9 @@ pub struct Diagnostic {
     pub path: String,
     pub msg: String,
     pub positions: Vec<String>,
+    /// The value is not concrete or not complete yet (Go's incomplete errors) rather than
+    /// wrong.
+    pub incomplete: bool,
 }
 
 /// A list of errors, displayed like `cue` does.
@@ -18,12 +21,19 @@ pub struct Error {
 }
 
 impl Error {
+    /// Whether every error is an incomplete-value error (`cue vet` without `-c` accepts
+    /// those).
+    pub fn is_incomplete(&self) -> bool {
+        !self.diagnostics.is_empty() && self.diagnostics.iter().all(|d| d.incomplete)
+    }
+
     pub(crate) fn msg(msg: impl Into<String>) -> Error {
         Error {
             diagnostics: vec![Diagnostic {
                 path: String::new(),
                 msg: msg.into(),
                 positions: Vec::new(),
+                incomplete: false,
             }],
         }
     }

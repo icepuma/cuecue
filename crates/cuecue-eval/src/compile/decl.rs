@@ -1,12 +1,14 @@
 //! Struct literals, fields, lets and comprehensions.
 
 use cuecue_syntax::{
-    Clause as AstClause, Constraint, Decl as AstDecl, ExprKind, Field, Label as AstLabel, Slice,
-    Span, literal,
+    Clause as AstClause, Constraint, Decl as AstDecl, DeclId, ExprKind, Field, Label as AstLabel,
+    Slice, Span, literal,
 };
 
 use super::{Binding, Compiler, Frame};
-use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, StructLit};
+use std::sync::Arc;
+
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, FieldMeta, Ir, StructLit};
 use crate::label::Label;
 
 fn arc_type(c: Constraint) -> ArcType {
@@ -29,20 +31,54 @@ impl Compiler<'_> {
         let pos = self.pos(span);
         self.push_frame(u32::from(!is_file));
         let ast = self.ast;
+        let decls_ids = decls.ids();
         let decls = &ast[decls];
         // Bind names first: fields, lets and field aliases are visible in the whole literal.
         for d in decls {
             self.bind_decl(d);
         }
         let mut out = Vec::with_capacity(decls.len());
-        for d in decls {
-            if let Some(d) = self.decl(d) {
+        for (id, ad) in decls_ids.zip(decls) {
+            if let Some(d) = self.decl(ad) {
+                if let (
+                    AstDecl::Field(f),
+                    Decl::Field { value, .. } | Decl::Dynamic { value, .. },
+                ) = (ad, &d)
+                {
+                    self.record_meta(id, f, *value);
+                }
                 out.push(d);
             }
         }
         self.pop_frame();
-        let id = self.prog.add_struct(StructLit { decls: out, closed });
+        let id = self.prog.add_struct(StructLit {
+            decls: out,
+            closed,
+            legacy_embed: self.legacy_embed,
+        });
         self.add(Ir::Struct(id), pos)
+    }
+
+    /// Records the doc comment and attributes of field `f` (declaration `id`).
+    fn record_meta(&mut self, id: DeclId, f: &Field, value: ExprId) {
+        let doc = self.ast.doc_comment(id).map(|g| {
+            let lines: Vec<&str> = self.ast[g.comments]
+                .iter()
+                .map(|c| {
+                    let t = c.text(self.src);
+                    let t = t.strip_prefix("//").unwrap_or(t);
+                    t.strip_prefix(' ').unwrap_or(t)
+                })
+                .collect();
+            Arc::from(lines.join("\n"))
+        });
+        let attrs: Vec<_> = self.ast[f.attrs]
+            .iter()
+            .map(|a| (Arc::from(a.name(self.src)), Arc::from(a.body(self.src))))
+            .collect();
+        if doc.is_some() || !attrs.is_empty() {
+            self.prog.meta.insert(value, FieldMeta { doc, attrs });
+        }
     }
 
     fn bind_decl(&mut self, d: &AstDecl) {

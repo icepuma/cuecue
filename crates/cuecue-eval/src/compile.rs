@@ -75,6 +75,8 @@ pub(crate) struct Compiler<'a> {
     pub(crate) pkg: &'a str,
     pub(crate) imports: &'a dyn Fn(&str) -> Option<PkgId>,
     pub(crate) errors: Vec<CompileError>,
+    /// Compile for a language version before v0.18 (see `StructLit::legacy_embed`).
+    pub(crate) legacy_embed: bool,
     frames: Vec<Frame>,
     /// Top-level identifier labels of all files.
     file_scope: FxSet<Box<str>>,
@@ -103,6 +105,7 @@ impl<'a> Compiler<'a> {
             pkg,
             imports,
             errors: Vec::new(),
+            legacy_embed: false,
             frames: Vec::new(),
             file_scope: FxSet::default(),
             path: Vec::new(),

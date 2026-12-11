@@ -1,0 +1,204 @@
+//! Introspection: fields, docs, attributes, kinds, disjunctions, constraints and references
+//! of a value, for schema export and code generation (Go's `cue.Value` accessors).
+
+use crate::context::{Context, Value};
+use crate::error::Error;
+use cuecue_eval::{Attr, Constraint, Kind, Literal, Reference};
+
+/// A field of a struct or an element of a list.
+#[derive(Clone, Debug)]
+pub struct Field {
+    /// The name as written in data (`a`, `#A`, `_h`, `a b`; a list index as a number).
+    pub name: String,
+    /// The name as a CUE selector (`"a b"` quoted).
+    pub selector: String,
+    /// `a?:`
+    pub optional: bool,
+    /// `a!:`
+    pub required: bool,
+    pub value: Value,
+    /// The doc comment of the field's declarations.
+    pub doc: Option<String>,
+    /// Field attributes in source order.
+    pub attrs: Vec<Attr>,
+}
+
+impl Field {
+    /// `#a` (also `_#a`).
+    pub fn is_definition(&self) -> bool {
+        self.selector.starts_with('#') || self.selector.starts_with("_#")
+    }
+
+    /// `_a` (also `_#a`).
+    pub fn is_hidden(&self) -> bool {
+        self.selector.starts_with('_')
+    }
+}
+
+/// An unresolved disjunction.
+#[derive(Clone, Debug)]
+pub struct Disjunction {
+    pub values: Vec<Value>,
+    /// Index of the default, if exactly one alternative is marked `*`.
+    pub default: Option<usize>,
+}
+
+impl Context {
+    /// The fields of struct `v` (elements of a list) in order: regular, optional, required,
+    /// hidden fields and definitions.
+    pub fn fields(&mut self, v: Value) -> Vec<Field> {
+        self.rt
+            .fields(v.0)
+            .into_iter()
+            .map(|f| Field {
+                name: f.name,
+                selector: f.selector,
+                optional: f.optional,
+                required: f.required,
+                value: Value(f.value),
+                doc: f.doc,
+                attrs: f.attrs,
+            })
+            .collect()
+    }
+
+    /// The doc comment of field `v`.
+    pub fn doc(&self, v: Value) -> Option<String> {
+        self.rt.doc(v.0)
+    }
+
+    /// The body of field attribute `@name(...)` of `v`.
+    pub fn attribute(&self, v: Value, name: &str) -> Option<String> {
+        self.rt.attribute(v.0, name)
+    }
+
+    /// The kinds `v` can still take (Go `IncompleteKind`).
+    pub fn incomplete_kind(&mut self, v: Value) -> Kind {
+        self.rt.incomplete_kind(v.0)
+    }
+
+    /// The alternatives of `v` if it is an unresolved disjunction.
+    pub fn disjunction(&mut self, v: Value) -> Option<Disjunction> {
+        self.rt.disjunction(v.0).map(|d| Disjunction {
+            values: d.values.into_iter().map(Value).collect(),
+            default: d.default,
+        })
+    }
+
+    /// The default of disjunction `v`.
+    pub fn default(&mut self, v: Value) -> Option<Value> {
+        self.rt.default(v.0).map(Value)
+    }
+
+    /// The concrete scalar of `v` (default applied), if any.
+    pub fn literal(&mut self, v: Value) -> Option<Literal> {
+        self.rt.literal(v.0)
+    }
+
+    /// Bounds and validators of `v` besides its kind.
+    pub fn constraints(&mut self, v: Value) -> Vec<Constraint> {
+        self.rt.constraints(v.0)
+    }
+
+    /// The value any regular field of struct `v` must unify with (`[string]: T`).
+    pub fn any_field(&mut self, v: Value) -> Option<Value> {
+        self.rt.any_field(v.0).map(Value)
+    }
+
+    /// The value elements past the fixed ones of list `v` must unify with (`[...T]`).
+    pub fn any_element(&mut self, v: Value) -> Option<Value> {
+        self.rt.any_element(v.0).map(Value)
+    }
+
+    /// `Some(open)` if `v` is a list.
+    pub fn list_info(&mut self, v: Value) -> Option<bool> {
+        self.rt.list_info(v.0)
+    }
+
+    /// Whether struct `v` is closed.
+    pub fn is_closed(&mut self, v: Value) -> bool {
+        self.rt.is_closed(v.0)
+    }
+
+    /// Where `v` points if it is declared by exactly one reference (`x: #A`).
+    pub fn reference(&mut self, v: Value) -> Option<Reference> {
+        self.rt.reference(v.0)
+    }
+
+    /// Evaluates `v` fully, definitions included. With `concrete`, regular fields must be
+    /// concrete too (like `cue vet -c`).
+    pub fn validate(&mut self, v: Value, concrete: bool) -> Result<(), Error> {
+        let errs = self.rt.validate(v.0, concrete);
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(self.error(errs))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn introspection() {
+        let mut ctx = Context::new();
+        let src = r#"
+import "strings"
+
+#A: {
+	// The name.
+	name!: string & strings.MinRunes(3) @go(Name)
+	port?: int & >=1 & <=65535
+	mode: *"fast" | "slow"
+	tags: [...string]
+	labels: [string]: int
+	b: #B
+}
+#B: {x: 1}
+bad: #C
+#C: {a: int & "s"}
+"#;
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let a = ctx.lookup(root, "#A").unwrap();
+        assert!(ctx.is_closed(a));
+        let fs = ctx.fields(a);
+        let names: Vec<_> = fs.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["name", "port", "mode", "tags", "labels", "b"]);
+        let name = &fs[0];
+        assert!(name.required);
+        assert_eq!(name.doc.as_deref(), Some("The name."));
+        assert_eq!(ctx.attribute(name.value, "go").as_deref(), Some("Name"));
+        assert_eq!(ctx.incomplete_kind(name.value), Kind::STRING);
+        assert!(matches!(
+            ctx.constraints(name.value).as_slice(),
+            [Constraint::Validator { name, .. }] if name == "strings.MinRunes"
+        ));
+        let bounds: Vec<_> = ctx
+            .constraints(fs[1].value)
+            .into_iter()
+            .filter_map(|c| match c {
+                Constraint::Bound { op, .. } => Some(op),
+                Constraint::Validator { .. } => None,
+            })
+            .collect();
+        assert_eq!(bounds, [">=", "<="]);
+        let d = ctx.disjunction(fs[2].value).unwrap();
+        assert_eq!((d.values.len(), d.default), (2, Some(0)));
+        let def = ctx.default(fs[2].value).unwrap();
+        assert!(matches!(ctx.literal(def), Some(Literal::String(s)) if s == "fast"));
+        assert_eq!(ctx.list_info(fs[3].value), Some(true));
+        let el = ctx.any_element(fs[3].value).unwrap();
+        assert_eq!(ctx.incomplete_kind(el), Kind::STRING);
+        let any = ctx.any_field(fs[4].value).unwrap();
+        assert_eq!(ctx.incomplete_kind(any), Kind::INT);
+        let r = ctx.reference(fs[5].value).unwrap();
+        assert_eq!(r.path, ["#B"]);
+        assert!(ctx.validate(a, false).is_ok());
+        let e = ctx.validate(root, false).unwrap_err().to_string();
+        assert!(e.contains("conflicting values"), "{e}");
+    }
+}

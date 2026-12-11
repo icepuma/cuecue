@@ -15,14 +15,29 @@ use crate::store::VertexId;
 /// An evaluation runtime: all packages of one evaluation and their values.
 #[derive(Debug, Clone)]
 pub struct Runtime {
-    eng: Engine,
+    pub(crate) eng: Engine,
+    legacy_embed: bool,
 }
 
 impl Runtime {
     pub fn new(registry: Registry) -> Runtime {
         Runtime {
             eng: Engine::new(Arc::new(registry)),
+            legacy_embed: false,
         }
+    }
+
+    /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
+    /// compiled from now on. Versions before v0.18.0 use the old embedding rule: fields next to
+    /// an embedded definition are allowed. Unparsable versions count as current.
+    pub fn set_language_version(&mut self, version: &str) {
+        let mut parts = version.trim_start_matches('v').split('.');
+        let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+        let minor: u32 = parts
+            .next()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(u32::MAX);
+        self.legacy_embed = major == 0 && minor < 18;
     }
 
     /// Reserves a package id for an import path (so packages can be compiled in any order).
@@ -35,6 +50,7 @@ impl Runtime {
             path: path.to_owned(),
             files: Vec::new(),
             builtin,
+            scope: String::new(),
             root: None,
         });
         PkgId(u32::try_from(self.eng.pkgs.len() - 1).unwrap_or(u32::MAX))
@@ -79,11 +95,13 @@ impl Runtime {
                 imports,
                 &empty,
             );
+            c.legacy_embed = self.legacy_embed;
             let exprs = c.compile_files(files);
             (exprs, c.errors)
         };
         if let Some(p) = self.eng.pkgs.get_mut(id.0 as usize) {
             p.files.extend(exprs);
+            scope.clone_into(&mut p.scope);
         }
         errors
     }
@@ -98,12 +116,22 @@ impl Runtime {
         self.eng.export_json(v)
     }
 
-    /// Looks up a regular field or definition path below `v` (`a.b.#c`), evaluating only what
-    /// is needed.
+    /// Looks up a field path below `v` (`a.b.#c`, `_h` hidden fields of `v`'s package),
+    /// evaluating only what is needed.
     pub fn lookup_path(&mut self, v: VertexId, path: &[&str]) -> Option<VertexId> {
+        let mut root = v;
+        while let Some(p) = self.eng.store.v(root).parent {
+            root = p;
+        }
+        let scope = self
+            .eng
+            .pkgs
+            .iter()
+            .find(|p| p.root == Some(root))
+            .map_or_else(String::new, |p| p.scope.clone());
         let mut cur = v;
         for name in path {
-            let l = Label::ident(&mut self.eng.int, name, "");
+            let l = Label::ident(&mut self.eng.int, name, &scope);
             cur = self.eng.lookup(cur, l, Pos::NONE, false).ok()?;
         }
         Some(cur)

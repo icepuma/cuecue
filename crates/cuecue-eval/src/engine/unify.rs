@@ -6,7 +6,9 @@ use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, combine};
 use crate::ir::{ArcType, Comprehension, Decl, ExprId, Ir, Pos, StructId};
 use crate::label::Label;
-use crate::store::{CloseCtx, ConjExpr, Conjunct, DisjKey, EnvId, Pattern, Status, VertexId};
+use crate::store::{
+    CloseCtx, ConjExpr, Conjunct, DisjKey, EnvId, GroupId, Pattern, Status, VertexId,
+};
 use crate::value::Value;
 
 /// A disjunction found while expanding.
@@ -41,10 +43,15 @@ pub(crate) struct NodeCtx {
     pub(crate) pending: Vec<(Pending, Arc<Bottom>)>,
     pub(crate) comps: Vec<Pending>,
     pub(crate) disjunctions: Vec<Disj>,
-    /// Vertices already unified in. Keyed by vertex only: re-adding one under another
-    /// closedness context loops forever on recursive definitions (`#X: #A | #B`, `#A: {#X}`).
-    // ponytail: drops the second closedness context; track (vertex, def group) if a case needs it.
-    seen: Vec<VertexId>,
+    /// Vertices already unified in, with the closedness context. The same vertex spread
+    /// (`#Base...`) under a new context is unified again so its declarations land in that
+    /// group too, but only a few times: recursive definitions nest new groups forever.
+    /// Re-unifying closed references too is exponential on shared task graphs.
+    // ponytail: the cap is a heuristic; compare group chains if a case needs more depth.
+    seen: Vec<(VertexId, CloseCtx)>,
+    /// `(new, old)`: a vertex seen again under group `new` was unified only under `old`; what
+    /// `old` allows is copied to `new` once the node settles.
+    aliases: Vec<(GroupId, GroupId)>,
     pub(crate) progress: u64,
     /// The expression whose value is being added, to key value disjunctions stably.
     origin: Option<ExprId>,
@@ -76,6 +83,7 @@ impl Engine {
             comps: Vec::new(),
             disjunctions: Vec::new(),
             seen: Vec::new(),
+            aliases: Vec::new(),
             progress: 0,
             origin: None,
             occurrences: Vec::new(),
@@ -94,6 +102,9 @@ impl Engine {
         }
         self.apply_patterns(v);
         self.apply_list_rest(v);
+        for (new, old) in std::mem::take(&mut ctx.aliases) {
+            self.copy_allowed(v, new, old);
+        }
         self.check_closedness(v);
         self.check_list_len(v);
         if !ctx.disjunctions.is_empty() && self.store.v(v).err.is_none() {
@@ -350,8 +361,24 @@ impl Engine {
 
     /// Unifies the conjuncts of `w` into the vertex being expanded.
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
-        if w == ctx.v || ctx.seen.contains(&w) {
+        if w == ctx.v || ctx.seen.contains(&(w, close)) {
             ctx.progress += 1;
+            return;
+        }
+        let first = ctx.seen.iter().find(|(x, _)| *x == w).map(|&(_, c)| c);
+        if let Some(old) = first
+            && (!close.open || ctx.seen.iter().filter(|(x, _)| *x == w).count() >= 3)
+        {
+            // Unifying `w` again is exponential on shared graphs; its declarations only need
+            // to be allowed by the new groups too.
+            ctx.progress += 1;
+            for c in self.store.v(w).conjuncts.clone() {
+                let n = self.combine_ctx(c.close, close).group;
+                let o = self.combine_ctx(c.close, old).group;
+                if n != o && !n.is_none() && !ctx.aliases.contains(&(n, o)) {
+                    ctx.aliases.push((n, o));
+                }
+            }
             return;
         }
         if self.is_ancestor(w, ctx.v) {
@@ -359,7 +386,7 @@ impl Engine {
             self.add_err(ctx.v, b.arc());
             return;
         }
-        ctx.seen.push(w);
+        ctx.seen.push((w, close));
         ctx.progress += 1;
         if self.followed_above(ctx.v, w) {
             ctx.cyclic = true;
@@ -571,6 +598,7 @@ impl Engine {
             _ => false,
         });
         let closed_lit = lit.closed;
+        let legacy = lit.legacy_embed && has_embed;
         let n = lit.decls.len();
         if !has_embed || has_field {
             self.mark_struct(v, pos);
@@ -582,6 +610,7 @@ impl Engine {
             close.group = self.groups.nest(g, close.group);
         }
         self.ensure_groups(v, close.group);
+        let groups_before = self.store.v(v).allowed().len();
         for idx in 0..n {
             let decl = self.prog.strukt(sid).decls[idx].clone();
             match decl {
@@ -626,6 +655,43 @@ impl Engine {
                     env: env2,
                     close,
                 }),
+            }
+        }
+        if legacy {
+            self.allow_own_fields(v, sid, groups_before);
+        }
+    }
+
+    /// Before v0.18, a struct embedding a definition stays open to its own fields: declare
+    /// them in every group the embeddings brought in.
+    // ponytail: misses groups from embeddings deferred past this point; track per struct site
+    // if a case needs it.
+    fn allow_own_fields(&mut self, v: VertexId, sid: StructId, from: usize) {
+        let groups: Vec<_> = self.store.v(v).allowed()[from..]
+            .iter()
+            .map(|a| a.group)
+            .collect();
+        let decls = self.prog.strukt(sid).decls.clone();
+        for g in groups {
+            for d in &decls {
+                match d {
+                    Decl::Field { label, .. } => self.declare_label(v, g, *label),
+                    Decl::Dynamic { .. } | Decl::Comprehension(_) | Decl::Ellipsis => {
+                        self.declare_open(v, g);
+                    }
+                    Decl::Pattern { .. } => {
+                        let n = self
+                            .store
+                            .v(v)
+                            .extra
+                            .as_ref()
+                            .map_or(0, |e| e.patterns.len());
+                        for i in 0..n {
+                            self.declare_pattern(v, g, u32::try_from(i).unwrap_or(u32::MAX));
+                        }
+                    }
+                    Decl::Embed(_) => {}
+                }
             }
         }
     }

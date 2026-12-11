@@ -1,0 +1,399 @@
+//! Introspection of evaluated values, for schema export and code generation (Go's
+//! `cue.Value.Fields`, `Expr`, `Default`, `IncompleteKind`, `ReferencePath`, `Attribute`, ...).
+
+use crate::export::ExportError;
+use crate::ir::{ArcType, Ir};
+use crate::kind::{DefaultMode, Kind};
+use crate::label::Label;
+use crate::num::Num;
+use crate::runtime::Runtime;
+use crate::store::{ConjExpr, Conjunct, VertexId};
+use crate::value::Value;
+
+/// A field (or list element) of a struct, as listed by [`Runtime::fields`].
+#[derive(Clone, Debug)]
+pub struct FieldInfo {
+    pub label: Label,
+    /// The name as written in data (`a`, `#A`, `_h`, `a b`; list index as a number).
+    pub name: String,
+    /// The name as a CUE selector (`"a b"` quoted).
+    pub selector: String,
+    /// `a?:`
+    pub optional: bool,
+    /// `a!:`
+    pub required: bool,
+    pub value: VertexId,
+    pub doc: Option<String>,
+    pub attrs: Vec<Attr>,
+}
+
+impl FieldInfo {
+    /// `#a` (also `_#a`).
+    pub fn is_definition(&self) -> bool {
+        self.label.is_def()
+    }
+
+    /// `_a` (also `_#a`).
+    pub fn is_hidden(&self) -> bool {
+        self.label.is_hidden()
+    }
+}
+
+/// A field attribute `@name(body)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attr {
+    pub name: String,
+    pub body: String,
+}
+
+/// A concrete scalar.
+#[derive(Clone, Debug)]
+pub enum Literal {
+    Null,
+    Bool(bool),
+    Num(Num),
+    String(String),
+    Bytes(Vec<u8>),
+}
+
+/// A constraint of a value besides its kind: a bound (`>=1`, `=~"a"`, `!=null`) or a validator
+/// (`strings.MinRunes(3)`).
+#[derive(Clone, Debug)]
+pub enum Constraint {
+    /// `op` is the operator token: `<`, `<=`, `>`, `>=`, `!=`, `==`, `=~`, `!~`.
+    Bound { op: &'static str, value: Literal },
+    /// `name` is qualified with the import path (`strings.MinRunes`).
+    Validator { name: String, args: Vec<Literal> },
+}
+
+/// The alternatives of a disjunction.
+#[derive(Clone, Debug)]
+pub struct Disjunction {
+    pub values: Vec<VertexId>,
+    /// The index of the default, if exactly one alternative is marked.
+    pub default: Option<usize>,
+}
+
+/// Where a reference points: a path in a package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    /// The import path of the package holding the target (`""` for an unnamed root).
+    pub package: String,
+    /// Selectors from the package root (`["#Base", "env"]`).
+    pub path: Vec<String>,
+}
+
+impl Runtime {
+    fn resolved(&mut self, v: VertexId) -> VertexId {
+        self.eng.expand(v);
+        self.eng.store.deref(v)
+    }
+
+    /// The fields of a struct (or elements of a list) in declaration order, including
+    /// optional, required, hidden fields and definitions.
+    pub fn fields(&mut self, v: VertexId) -> Vec<FieldInfo> {
+        let w = self.resolved(v);
+        let arcs = self.eng.store.v(w).arcs.clone();
+        let mut out = Vec::with_capacity(arcs.len());
+        for a in arcs {
+            let x = self.eng.store.v(a);
+            let (label, at) = (x.label, x.arc_type);
+            if at == ArcType::NotPresent {
+                continue;
+            }
+            let (doc, attrs) = self.meta(a);
+            out.push(FieldInfo {
+                label,
+                name: label.name(&self.eng.int),
+                selector: label.selector(&self.eng.int),
+                optional: at == ArcType::Optional,
+                required: at == ArcType::Required,
+                value: a,
+                doc,
+                attrs,
+            });
+        }
+        out
+    }
+
+    /// The doc comment and attributes declared with the field `v`.
+    fn meta(&self, v: VertexId) -> (Option<String>, Vec<Attr>) {
+        let mut doc: Option<String> = None;
+        let mut attrs = Vec::new();
+        for c in &self.eng.store.v(v).conjuncts {
+            let ConjExpr::Expr(e) = c.expr else { continue };
+            let Some(m) = self.eng.prog.meta.get(&e) else {
+                continue;
+            };
+            if let Some(d) = &m.doc {
+                match &mut doc {
+                    Some(s) => {
+                        s.push('\n');
+                        s.push_str(d);
+                    }
+                    None => doc = Some(d.to_string()),
+                }
+            }
+            for (n, b) in &m.attrs {
+                attrs.push(Attr {
+                    name: n.to_string(),
+                    body: b.to_string(),
+                });
+            }
+        }
+        (doc, attrs)
+    }
+
+    /// The doc comments of the declarations of field `v`, joined.
+    pub fn doc(&self, v: VertexId) -> Option<String> {
+        self.meta(v).0
+    }
+
+    /// The body of the first field attribute `@name(...)` of `v`.
+    pub fn attribute(&self, v: VertexId, name: &str) -> Option<String> {
+        self.meta(v)
+            .1
+            .into_iter()
+            .find(|a| a.name == name)
+            .map(|a| a.body)
+    }
+
+    /// The kinds `v` can still take (Go `IncompleteKind`).
+    pub fn incomplete_kind(&mut self, v: VertexId) -> Kind {
+        self.eng.kind_of(&Value::Vertex(v))
+    }
+
+    /// The alternatives of `v` if it is an unresolved disjunction.
+    pub fn disjunction(&mut self, v: VertexId) -> Option<Disjunction> {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        if !x.is_disjunction {
+            return None;
+        }
+        let ds = x.disjuncts().to_vec();
+        let marked: Vec<usize> = (0..ds.len())
+            .filter(|&i| ds[i].mode == DefaultMode::Is)
+            .collect();
+        let values = ds
+            .into_iter()
+            .map(|d| self.eng.value_vertex(d.value))
+            .collect();
+        Some(Disjunction {
+            values,
+            default: (marked.len() == 1).then(|| marked[0]),
+        })
+    }
+
+    /// The default of a disjunction `v`, if it has exactly one.
+    pub fn default(&mut self, v: VertexId) -> Option<VertexId> {
+        let w = self.resolved(v);
+        if !self.eng.store.v(w).is_disjunction {
+            return None;
+        }
+        self.eng.default_vertex(w)
+    }
+
+    /// The concrete scalar value of `v`, if any (defaults applied).
+    pub fn literal(&mut self, v: VertexId) -> Option<Literal> {
+        let w = self.resolved(v);
+        let val = self.eng.value_of(w);
+        let val = match val {
+            Value::Vertex(d) if self.eng.store.v(self.eng.store.deref(d)).is_disjunction => {
+                let d = self.eng.store.deref(d);
+                let dv = self.eng.default_vertex(d)?;
+                let dv = self.resolved(dv);
+                self.eng.value_of(dv)
+            }
+            other => other,
+        };
+        literal(&val)
+    }
+
+    /// Bounds and validators constraining `v` that a concrete value has not settled.
+    pub fn constraints(&mut self, v: VertexId) -> Vec<Constraint> {
+        let w = self.resolved(v);
+        let cs = self.eng.store.v(w).constraints().to_vec();
+        let mut out = Vec::new();
+        for (c, _) in cs {
+            match c {
+                Value::Bound(op, b) => {
+                    if let Some(value) = literal(&b) {
+                        out.push(Constraint::Bound {
+                            op: op.token(),
+                            value,
+                        });
+                    }
+                }
+                Value::Validator(vd) => {
+                    let name = self
+                        .eng
+                        .registry
+                        .func(vd.func)
+                        .map_or_else(Default::default, |f| f.name.clone());
+                    out.push(Constraint::Validator {
+                        name,
+                        args: vd.args.iter().filter_map(literal).collect(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The constraint for any regular field of struct `v` (Go `LookupPath(AnyString)`): the
+    /// unified values of the patterns that match every string.
+    pub fn any_field(&mut self, v: VertexId) -> Option<VertexId> {
+        let w = self.resolved(v);
+        let ps = self.eng.store.v(w).patterns().to_vec();
+        let mut conj = Vec::new();
+        for p in ps {
+            let f = self.eng.eval_expr(p.filter, p.env);
+            let f = self.eng.concrete(&f);
+            let k = f.scalar_kind();
+            if matches!(f, Value::Top | Value::Basic(_)) && (k & Kind::STRING) == Kind::STRING {
+                conj.push(Conjunct {
+                    expr: ConjExpr::Expr(p.value),
+                    env: p.env,
+                    close: p.close,
+                });
+            }
+        }
+        self.child_of(w, conj)
+    }
+
+    /// The constraint for elements past the fixed ones of list `v` (`[...T]`, Go
+    /// `LookupPath(AnyIndex)`).
+    pub fn any_element(&mut self, v: VertexId) -> Option<VertexId> {
+        let w = self.resolved(v);
+        let rest = self
+            .eng
+            .store
+            .v(w)
+            .extra
+            .as_ref()
+            .map_or_else(Default::default, |e| e.list_rest.clone());
+        let conj = rest
+            .into_iter()
+            .map(|(e, env, close)| Conjunct {
+                expr: ConjExpr::Expr(e),
+                env,
+                close,
+            })
+            .collect();
+        self.child_of(w, conj)
+    }
+
+    fn child_of(&mut self, parent: VertexId, conj: Vec<Conjunct>) -> Option<VertexId> {
+        if conj.is_empty() {
+            return None;
+        }
+        let label = Label::string(&mut self.eng.int, "*");
+        let c = self.eng.store.new_vertex(label, Some(parent));
+        let x = self.eng.store.vm(c);
+        x.arc_type = ArcType::Member;
+        x.is_disjunct = true;
+        x.conjuncts = conj;
+        Some(c)
+    }
+
+    /// Whether `v` is a list, and whether it is open (`[...]`).
+    pub fn list_info(&mut self, v: VertexId) -> Option<bool> {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        x.is_list.then_some(x.list_open)
+    }
+
+    /// Whether struct `v` is closed (by a definition, `close()` or `#{}`).
+    pub fn is_closed(&mut self, v: VertexId) -> bool {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        let a = x.allowed();
+        !a.is_empty() && a.iter().all(|g| !g.open)
+    }
+
+    /// If `v` is declared by exactly one reference (`x: #A`, `x: pkg.#B`), where it points.
+    pub fn reference(&mut self, v: VertexId) -> Option<Reference> {
+        let cs = self.eng.store.v(v).conjuncts.clone();
+        let [c] = cs.as_slice() else { return None };
+        let ConjExpr::Expr(e) = c.expr else {
+            return None;
+        };
+        if !matches!(
+            self.eng.prog.ir(e),
+            Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Import(_)
+        ) {
+            return None;
+        }
+        let target = self.eng.resolve(e, c.env).ok()??;
+        let mut root = target;
+        while let Some(p) = self.eng.store.v(root).parent {
+            root = p;
+        }
+        let package = self
+            .eng
+            .pkgs
+            .iter()
+            .find(|p| p.root == Some(root))
+            .map_or_else(Default::default, |p| p.path.clone());
+        let path = self
+            .eng
+            .path_of(target)
+            .into_iter()
+            .map(|l| l.selector(&self.eng.int))
+            .collect();
+        Some(Reference { package, path })
+    }
+
+    /// Evaluates `v` fully, definitions and hidden fields included, and returns its errors.
+    /// With `concrete`, regular fields must also be concrete (as for export).
+    pub fn validate(&mut self, v: VertexId, concrete: bool) -> Vec<ExportError> {
+        let mut out = Vec::new();
+        let path = self.eng.path_of(v);
+        self.validate_into(v, path, &mut out);
+        if concrete && let Err(errs) = self.eng.export_json(v) {
+            for e in errs {
+                if !out
+                    .iter()
+                    .any(|o| o.path == e.path && o.err.msg == e.err.msg)
+                {
+                    out.push(e);
+                }
+            }
+        }
+        out
+    }
+
+    fn validate_into(&mut self, v: VertexId, path: Vec<Label>, out: &mut Vec<ExportError>) {
+        self.eng.finalize(v);
+        let w = self.eng.store.deref(v);
+        let x = self.eng.store.v(w);
+        if let Some(e) = x.err.clone() {
+            if !e.is_incomplete() {
+                out.push(ExportError { path, err: e });
+            }
+            return;
+        }
+        let arcs = x.arcs.clone();
+        for a in arcs {
+            let ax = self.eng.store.v(a);
+            if ax.arc_type != ArcType::Member {
+                continue;
+            }
+            let mut p = path.clone();
+            p.push(ax.label);
+            self.validate_into(a, p, out);
+        }
+    }
+}
+
+fn literal(v: &Value) -> Option<Literal> {
+    Some(match v {
+        Value::Null => Literal::Null,
+        Value::Bool(b) => Literal::Bool(*b),
+        Value::Num(n) => Literal::Num(n.clone()),
+        Value::Str(s) => Literal::String(s.to_string()),
+        Value::Bytes(b) => Literal::Bytes(b.to_vec()),
+        _ => return None,
+    })
+}

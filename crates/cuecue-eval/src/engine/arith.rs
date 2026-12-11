@@ -12,6 +12,28 @@ use crate::value::Value;
 
 impl Engine {
     pub(crate) fn binary(&mut self, op: BinOp, x: ExprId, y: ExprId, env: EnvId) -> Value {
+        // `x == _|_` / `x != _|_`: whether `x` is an error (an existence test).
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let is_bot = |e: ExprId| matches!(self.prog.ir(e), crate::ir::Ir::Bottom(_));
+            let other = match (is_bot(x), is_bot(y)) {
+                (false, true) => Some(x),
+                (true, false) => Some(y),
+                _ => None,
+            };
+            if let Some(o) = other {
+                let v = self.eval_expr(o, env);
+                let err = match &v {
+                    Value::Bottom(_) => true,
+                    Value::Vertex(w) => {
+                        self.expand(*w);
+                        let w = self.store.deref(*w);
+                        self.store.v(w).err.is_some()
+                    }
+                    _ => false,
+                };
+                return Value::Bool(err == (op == BinOp::Eq));
+            }
+        }
         let xv = self.eval_expr(x, env);
         // Short-circuit logical operators.
         if matches!(op, BinOp::And | BinOp::Or) {

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use cuecue_eval::builtin::Registry;
-use cuecue_eval::{Bottom, PkgId, Pos, Runtime, SourceFile, VertexId};
+use cuecue_eval::{Bottom, ExportError, Exported, PkgId, Pos, Runtime, SourceFile, VertexId};
 use cuecue_load::{FileSystem, Instance, Loader};
 use cuecue_syntax::SourceMap;
 
@@ -11,7 +11,7 @@ use crate::error::{Diagnostic, Error};
 
 /// A value in a [`Context`] (a cheap handle).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Value(VertexId);
+pub struct Value(pub(crate) VertexId);
 
 struct SrcFile {
     display: String,
@@ -20,7 +20,7 @@ struct SrcFile {
 
 /// Holds everything one evaluation needs. Values are handles into it.
 pub struct Context {
-    rt: Runtime,
+    pub(crate) rt: Runtime,
     files: Vec<SrcFile>,
     pkgs: HashMap<String, PkgId>,
     anon: u32,
@@ -65,14 +65,23 @@ impl Context {
         cwd: &str,
         args: &[String],
     ) -> Result<Vec<Value>, Error> {
-        let loader = Loader::new(fs, cwd);
-        let insts = loader.load_args(args).map_err(|e| Error::msg(e.0))?;
-        let mut out = Vec::new();
-        for inst in insts {
-            let id = self.compile_instance(&loader, &inst, None)?;
-            out.push(Value(self.rt.root(id)));
-        }
-        Ok(out)
+        self.load_with(&Loader::new(fs, cwd), args)
+    }
+
+    /// Loads instances with a configured loader (tags, package, overlay, resolver, cache:
+    /// see [`LoadConfig`](cuecue_load::LoadConfig)).
+    pub fn load_with(&mut self, loader: &Loader<'_>, args: &[String]) -> Result<Vec<Value>, Error> {
+        let insts = loader
+            .load_args(args)
+            .map_err(|e| Error::msg(e.to_string()))?;
+        insts.iter().map(|i| self.build(i)).collect()
+    }
+
+    /// Builds an instance loaded by the host (who may keep it for
+    /// [`Instance::fingerprint`]/[`Instance::dependencies`]).
+    pub fn build(&mut self, inst: &Instance) -> Result<Value, Error> {
+        let id = self.compile_instance(inst, None)?;
+        Ok(Value(self.rt.root(id)))
     }
 
     /// Compiles a single file without imports of non-builtin packages.
@@ -90,17 +99,27 @@ impl Context {
         self.rt.lookup_path(v.0, &parts).map(Value)
     }
 
+    /// Exports a value as data (bytes stay bytes), for encoders other than JSON.
+    pub fn export(&mut self, v: Value) -> Result<Exported, Error> {
+        self.rt
+            .engine()
+            .export(v.0)
+            .map_err(|errs| self.error(errs))
+    }
+
     /// Exports a value as compact JSON (`cue export --out json`).
     pub fn export_json(&mut self, v: Value) -> Result<String, Error> {
-        self.rt.export_json(v.0).map_err(|errs| {
-            let mut diagnostics = Vec::new();
-            for e in errs {
-                let path = e.err.path.as_deref().unwrap_or(&e.path);
-                let path = self.rt.path_string(path);
-                self.push_bottom(&mut diagnostics, &path, &e.err);
-            }
-            Error { diagnostics }
-        })
+        self.rt.export_json(v.0).map_err(|errs| self.error(errs))
+    }
+
+    pub(crate) fn error(&self, errs: Vec<ExportError>) -> Error {
+        let mut diagnostics = Vec::new();
+        for e in errs {
+            let path = e.err.path.as_deref().unwrap_or(&e.path);
+            let path = self.rt.path_string(path);
+            self.push_bottom(&mut diagnostics, &path, &e.err);
+        }
+        Error { diagnostics }
     }
 
     fn push_bottom(&self, out: &mut Vec<Diagnostic>, path: &str, b: &Bottom) {
@@ -108,6 +127,7 @@ impl Context {
             path: path.to_owned(),
             msg: b.msg.clone(),
             positions: self.positions(&b.pos),
+            incomplete: b.is_incomplete(),
         });
         for c in &b.children {
             self.push_bottom(out, path, c);
@@ -132,12 +152,7 @@ impl Context {
         v.into_iter().map(|x| x.2).collect()
     }
 
-    fn compile_instance(
-        &mut self,
-        loader: &Loader<'_>,
-        inst: &Instance,
-        key: Option<&str>,
-    ) -> Result<PkgId, Error> {
+    fn compile_instance(&mut self, inst: &Instance, key: Option<&str>) -> Result<PkgId, Error> {
         let key = if let Some(k) = key {
             k.to_owned()
         } else {
@@ -158,6 +173,7 @@ impl Context {
                         SourceMap::new(&f.src).line_col(d.span.start).line,
                         SourceMap::new(&f.src).line_col(d.span.start).col
                     )],
+                    incomplete: false,
                 });
             }
         }
@@ -170,15 +186,16 @@ impl Context {
                 if map.contains_key(imp) {
                     continue;
                 }
-                let pid = if let Some(&p) = self.pkgs.get(imp) {
+                let pid = if let Some(p) = self.rt.builtin_package(imp) {
                     p
-                } else if let Some(p) = self.rt.builtin_package(imp) {
-                    p
+                } else if let Some(dep) = inst.import(imp) {
+                    let k = dep.key();
+                    match self.pkgs.get(&k) {
+                        Some(&p) => p,
+                        None => self.compile_instance(dep, Some(&k))?,
+                    }
                 } else {
-                    let dep = loader
-                        .load_import(imp)
-                        .map_err(|e| Error::msg(format!("{e}")))?;
-                    self.compile_instance(loader, &dep, Some(imp))?
+                    return Err(Error::msg(format!("cannot find package \"{imp}\"")));
                 };
                 map.insert(imp.clone(), pid);
             }
@@ -205,6 +222,8 @@ impl Context {
         } else {
             inst.import_path.as_str()
         };
+        self.rt
+            .set_language_version(inst.language_version.as_deref().unwrap_or(""));
         let errs = self
             .rt
             .compile_package(id, scope, &srcs, &|p| map.get(p).copied());
@@ -215,6 +234,7 @@ impl Context {
                     path: e.path.clone(),
                     msg: e.msg.clone(),
                     positions: self.positions(&[e.pos]),
+                    incomplete: false,
                 })
                 .collect();
             return Err(Error { diagnostics });

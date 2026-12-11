@@ -47,6 +47,8 @@ pub(crate) struct PkgEntry {
     pub(crate) files: Vec<ExprId>,
     /// Index of the builtin package in the registry, if any.
     pub(crate) builtin: Option<usize>,
+    /// The scope hidden labels of the package are qualified with.
+    pub(crate) scope: String,
     /// The package value, created on first use.
     pub(crate) root: Option<VertexId>,
 }
