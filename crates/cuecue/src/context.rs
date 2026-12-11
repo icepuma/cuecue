@@ -41,9 +41,11 @@ impl Default for Context {
 }
 
 impl Context {
-    /// A context with the predeclared builtins.
+    /// A context with the predeclared builtins and the standard library.
     pub fn new() -> Context {
-        Context::with_registry(Registry::with_core())
+        let mut reg = Registry::with_core();
+        cuecue_pkg::register_all(&mut reg);
+        Context::with_registry(reg)
     }
 
     /// A context with the given builtin packages (stdlib, host packages).

@@ -165,6 +165,7 @@ version = "0.1.0"
 dependencies = [
  "cuecue-eval",
  "cuecue-load",
+ "cuecue-pkg",
  "cuecue-syntax",
 ]
 

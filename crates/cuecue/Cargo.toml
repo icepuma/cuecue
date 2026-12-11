@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 cuecue-eval = { path = "../cuecue-eval" }
 cuecue-load = { path = "../cuecue-load" }
+cuecue-pkg = { path = "../cuecue-pkg" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 
 [lints]

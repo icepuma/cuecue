@@ -62,6 +62,8 @@ struct Frame {
     names: FxMap<Box<str>, Binding>,
     /// Lets declared in this frame and whether they were used: (name, pos, used).
     lets: Vec<(Box<str>, Pos, LetId)>,
+    /// Imports of a file frame: (name, description for messages, position).
+    imports: Vec<(Box<str>, String, Pos)>,
 }
 
 /// Compiles the files of one package.
@@ -79,6 +81,7 @@ pub(crate) struct Compiler<'a> {
     /// The field path being compiled, for messages.
     path: Vec<String>,
     used_lets: FxSet<LetId>,
+    used_imports: FxSet<Box<str>>,
     file: u32,
     ast: &'a Ast,
     src: &'a str,
@@ -104,6 +107,7 @@ impl<'a> Compiler<'a> {
             file_scope: FxSet::default(),
             path: Vec::new(),
             used_lets: FxSet::default(),
+            used_imports: FxSet::default(),
             file: 0,
             ast: empty,
             src: "",
@@ -127,6 +131,7 @@ impl<'a> Compiler<'a> {
             self.file = f.file;
             self.ast = f.ast;
             self.src = f.src;
+            self.used_imports.clear();
             let mut frame = Frame::default();
             for spec in &f.ast[f.ast.file.imports] {
                 self.add_import(&mut frame, spec);
@@ -164,6 +169,12 @@ impl<'a> Compiler<'a> {
         };
         match (self.imports)(&path) {
             Some(pkg) => {
+                let what = match spec.name {
+                    Some(_) => format!("\"{path}\" as {name}"),
+                    None => format!("\"{path}\""),
+                };
+                let pos = self.pos(spec.span);
+                frame.imports.push((name.as_str().into(), what, pos));
                 frame.names.insert(name.into(), Binding::Import(pkg));
             }
             None => self.err_at(spec.path.start, format!("import failed: {path}")),
@@ -217,6 +228,15 @@ impl<'a> Compiler<'a> {
 
     fn pop_frame(&mut self) {
         if let Some(f) = self.frames.pop() {
+            for (name, what, pos) in f.imports {
+                if !self.used_imports.contains(&name) {
+                    self.errors.push(CompileError {
+                        path: String::new(),
+                        msg: format!("imported and not used: {what}"),
+                        pos,
+                    });
+                }
+            }
             for (name, pos, id) in f.lets {
                 if !self.used_lets.contains(&id) {
                     self.errors.push(CompileError {
@@ -258,7 +278,10 @@ impl<'a> Compiler<'a> {
             Some(Binding::LabelAlias) => Ir::LabelRef { up },
             Some(Binding::ValueAlias) => Ir::ValueRef { up },
             Some(Binding::LabelString(l)) => Ir::Str(Arc::from(l.name(self.int).as_str())),
-            Some(Binding::Import(p)) => Ir::Import(p),
+            Some(Binding::Import(p)) => {
+                self.used_imports.insert(name.into());
+                Ir::Import(p)
+            }
             None if self.file_scope.contains(name) => Ir::FieldRef {
                 up,
                 label: Label::ident(self.int, name, self.pkg),
