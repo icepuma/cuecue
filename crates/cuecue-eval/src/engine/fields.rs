@@ -193,8 +193,12 @@ impl Engine {
                         self.declare_open(v, close.group);
                     }
                 }
-                // Embeddings go after the fields, as in Go (field order depends on it).
-                Decl::Embed(_) => {}
+                // Go's `scheduleStruct`: in declaration order; what must wait (references,
+                // calls, operators) waits as a task (`sched.rs`).
+                Decl::Embed(x) => {
+                    let close = embed_ctx(self, Some(x));
+                    self.add_expr(ctx, x, env2, close);
+                }
                 Decl::Comprehension(c) => {
                     let close = embed_ctx(self, None);
                     ctx.comps.push(Pending::Comp {
@@ -202,29 +206,6 @@ impl Engine {
                         env: env2,
                         close,
                     });
-                }
-            }
-        }
-        for idx in 0..n {
-            if let Decl::Embed(x) = self.prog.strukt(sid).decls[idx] {
-                let close = embed_ctx(self, Some(x));
-                // An embedded disjunction or interpolation reads the vertex's own fields
-                // (`#parse: string, *#parse | "bug"`): evaluate it once the other conjuncts
-                // of the vertex are in, as Go's scheduler does.
-                if matches!(
-                    self.prog.ir(x),
-                    Ir::Disjunction { .. } | Ir::Interpolation { .. }
-                ) || self.reads_own_field(x, 0)
-                {
-                    let c = Conjunct {
-                        expr: ConjExpr::Expr(x),
-                        env: env2,
-                        close,
-                    };
-                    let b = Bottom::incomplete("embedded value not evaluated").arc();
-                    ctx.pending.push((Pending::Conj(c), b));
-                } else {
-                    self.add_expr(ctx, x, env2, close);
                 }
             }
         }
@@ -529,18 +510,5 @@ impl Engine {
         }
         path.reverse();
         (!path.is_empty()).then_some(path)
-    }
-
-    /// Whether embedded `x` is a field of the struct it is in (`#a` or `[#a][0]` next to
-    /// `#a: _`), whose other conjuncts may still come.
-    fn reads_own_field(&self, x: ExprId, up: u32) -> bool {
-        match self.prog.ir(x) {
-            Ir::FieldRef { up: u, .. } => *u == up,
-            Ir::Selector { x, .. } | Ir::Index { x, .. } => self.reads_own_field(*x, up),
-            Ir::List { elems, .. } => elems.iter().any(
-                |e| matches!(e, crate::ir::ListElem::Expr(e) if self.reads_own_field(*e, up + 1)),
-            ),
-            _ => false,
-        }
     }
 }

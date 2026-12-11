@@ -84,7 +84,18 @@ pub(crate) struct NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        // Go's `CycleInfo.Refs` travel with conjuncts: a field evaluated on demand starts with
+        // its own, only inline values continue the chain of the conjunct that made them.
+        let fresh = !self.inline_between(VertexId(0), v) && !self.store.v(v).is_disjunct;
+        let outer = if fresh {
+            std::mem::take(&mut self.copying)
+        } else {
+            Vec::new()
+        };
         crate::engine::grow_stack(|| self.expand_inner(v));
+        if fresh {
+            self.copying = outer;
+        }
     }
 
     fn expand_inner(&mut self, v: VertexId) {
