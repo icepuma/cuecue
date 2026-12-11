@@ -183,7 +183,16 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     if let (Some(p), true) = (&a.package, l.heads.iter().any(|h| h == SCHEMA)) {
         let _ = write!(out, "package {p}\n\n");
     }
+    // Go reports the error of a value, headed by its expression, and goes on to the next.
+    let mut errs = String::new();
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
+        if !ignore && let Err(e) = l.ctx.validate(v, EvalArgs::on(a.concrete)) {
+            if n > 1 {
+                let _ = writeln!(errs, "// {}", a.expression[i % n]);
+            }
+            let _ = writeln!(errs, "{e}");
+            continue;
+        }
         if n > 1 {
             out.push_str("// ");
             out.push_str(&a.expression[i % n]);
@@ -191,13 +200,17 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
         } else if i > 0 && (n == 0 || i % n == 0) {
             out.push_str("// ---\n");
         }
-        if !ignore {
-            l.ctx.validate(v, EvalArgs::on(a.concrete))?;
-        }
         let labels = resolve(&mut l.ctx, v, &place)?;
         out.push_str(&place_text(l.ctx.print(v, &popts), &labels, "    "));
     }
-    sink.write(&out)
+    if errs.is_empty() {
+        return sink.write(&out);
+    }
+    // The values printed so far go to stdout; an output file is not written.
+    if a.outfile.is_none() {
+        sink.write(&out)?;
+    }
+    Err(Fail::new(errs))
 }
 
 pub(crate) fn def(a: &EvalArgs) -> Result<()> {
