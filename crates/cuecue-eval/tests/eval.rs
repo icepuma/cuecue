@@ -1,0 +1,153 @@
+//! End-to-end evaluation of single-file programs.
+#![allow(clippy::panic, clippy::unwrap_used)]
+
+use cuecue_eval::builtin::Registry;
+use cuecue_eval::{Runtime, SourceFile};
+use cuecue_syntax::{FileId, parse_file};
+
+fn export(src: &str) -> Result<String, String> {
+    let p = parse_file(src, FileId(0));
+    if !p.diagnostics.is_empty() {
+        return Err(format!("parse: {:?}", p.diagnostics));
+    }
+    let mut rt = Runtime::new(Registry::with_core());
+    let id = rt.declare_package("main");
+    let files = [SourceFile {
+        file: 0,
+        ast: &p.ast,
+        src,
+    }];
+    let errs = rt.compile_package(id, "main", &files, &|_| None);
+    if let Some(e) = errs.first() {
+        return Err(format!("{}: {}", e.path, e.msg));
+    }
+    let root = rt.root(id);
+    rt.export_json(root).map_err(|es| {
+        es.iter()
+            .map(|e| format!("{}: {}", rt.path_string(&e.path), e.err.msg))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+#[track_caller]
+fn ok(src: &str, want: &str) {
+    match export(src) {
+        Ok(got) => assert_eq!(got, want, "\nsource:\n{src}"),
+        Err(e) => panic!("unexpected error for\n{src}\n{e}"),
+    }
+}
+
+#[track_caller]
+fn fails(src: &str, want: &str) {
+    match export(src) {
+        Ok(got) => panic!("expected error for\n{src}\ngot {got}"),
+        Err(e) => assert!(e.contains(want), "error {e:?} does not contain {want:?}"),
+    }
+}
+
+#[test]
+fn scalars_and_structs() {
+    ok(
+        "a: 1\nb: \"x\"\nc: true\nd: null",
+        r#"{"a":1,"b":"x","c":true,"d":null}"#,
+    );
+    ok("a: int & 1\nb: a + 1", r#"{"a":1,"b":2}"#);
+    ok("x: {a: 1, b: a}", r#"{"x":{"a":1,"b":1}}"#);
+    ok("a: b: c: 1\na: b: d: 2", r#"{"a":{"b":{"c":1,"d":2}}}"#);
+    fails("a: 1 & 2", "conflicting values 2 and 1");
+    fails("a: int", "incomplete value int");
+    ok(
+        "a: 10 / 4\nb: 7 / 7\nc: 1.5 * 2",
+        r#"{"a":2.5,"b":1,"c":3.0}"#,
+    );
+}
+
+#[test]
+fn references_rebind() {
+    ok(
+        "#D: {x: int, y: x + 1}\na: #D & {x: 2}",
+        r#"{"a":{"x":2,"y":3}}"#,
+    );
+    ok("a: b\nb: {c: 1}", r#"{"a":{"c":1},"b":{"c":1}}"#);
+}
+
+#[test]
+fn closedness() {
+    fails("#A: {a: int}\nx: #A & {b: 1}", "field not allowed");
+    fails(
+        "#A: {a: int}\nB: {#A, a: 2}\nx: B & {c: 1}",
+        "field not allowed",
+    );
+    ok(
+        "#A: {a: int, ...}\nx: #A & {a: 1, b: 1}",
+        r#"{"x":{"a":1,"b":1}}"#,
+    );
+    ok(
+        "#A: {a: int}\nx: #A & {a: 1, _h: 1, #d: 2}",
+        r#"{"x":{"a":1}}"#,
+    );
+    fails(
+        "#A: {a: {b: int}}\nx: #A & {a: {b: 1, c: 2}}",
+        "field not allowed",
+    );
+    fails("a: close({a: 1})\nb: a & {b: 1}", "field not allowed");
+    ok(
+        "#A: {a: int}\n#B: {#A..., b: int}\nx: #B & {a: 1, b: 2}",
+        r#"{"x":{"a":1,"b":2}}"#,
+    );
+}
+
+#[test]
+fn disjunctions_and_defaults() {
+    ok("a: *1 | 2", r#"{"a":1}"#);
+    ok("a: (*1 | 2) & 2", r#"{"a":2}"#);
+    ok("a: (1 | 2) & 2", r#"{"a":2}"#);
+    fails("a: 1 | 2", "incomplete value");
+    ok("a: *\"tcp\" | \"udp\"\nb: a", r#"{"a":"tcp","b":"tcp"}"#);
+    ok(
+        "#A: {k: \"a\", x: int} | {k: \"b\", y: int}\nv: #A & {k: \"b\", y: 1}",
+        r#"{"v":{"k":"b","y":1}}"#,
+    );
+    ok("a: (*1 | 2) + 1", r#"{"a":2}"#);
+}
+
+#[test]
+fn lists_patterns_comprehensions() {
+    ok(
+        "a: [1, 2, 3]\nb: a[1]\nc: len(a)",
+        r#"{"a":[1,2,3],"b":2,"c":3}"#,
+    );
+    ok("a: [...int] & [1, 2]", r#"{"a":[1,2]}"#);
+    fails("a: [1, 2] & [1]", "incompatible list lengths");
+    ok("m: [string]: {n: 1}\nm: x: {}", r#"{"m":{"x":{"n":1}}}"#);
+    ok("a: [for x in [1, 2] {x * 2}]", r#"{"a":[2,4]}"#);
+    ok(
+        "s: {a: 1, b: 2}\nt: {for k, v in s {\"\\(k)x\": v}}",
+        r#"{"s":{"a":1,"b":2},"t":{"ax":1,"bx":2}}"#,
+    );
+    ok("a: {if true {b: 1}}", r#"{"a":{"b":1}}"#);
+    ok("let x = 3\na: x", r#"{"a":3}"#);
+    ok("a: \"v\\(1+1)\"", r#"{"a":"v2"}"#);
+    ok(
+        "[string]~(X, _): {name: X}\nfoo: {}",
+        r#"{"foo":{"name":"foo"}}"#,
+    );
+}
+
+#[test]
+fn builtins() {
+    ok(
+        "a: div(7, 2)\nb: mod(-7, 2)\nc: quo(-7, 2)\nd: rem(-7, 2)",
+        r#"{"a":3,"b":1,"c":-3,"d":-1}"#,
+    );
+    ok("a: and([int, 1])\nb: or([1]) ", r#"{"a":1,"b":1}"#);
+    fails("a: error(\"boom\")", "boom");
+}
+
+#[test]
+fn cycles() {
+    fails("a: {b: a}", "structural cycle");
+    fails("a: b\nb: a", "incomplete");
+    ok("a: b\nb: a & {x: 1}", r#"{"a":{"x":1},"b":{"x":1}}"#);
+}

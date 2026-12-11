@@ -1,0 +1,354 @@
+//! The compiled intermediate representation.
+//!
+//! The compiler lowers syntax to this IR with every identifier resolved: a reference names the
+//! number of enclosing scopes to walk up ([`Ir::FieldRef::up`]) and the label to look up there,
+//! like Go's `adt.FieldReference`. IR nodes live in one [`Program`] arena per runtime (all files
+//! of all loaded packages) and are addressed by [`ExprId`]; they are immutable once compiled and
+//! shared by every evaluation of the program.
+
+use std::sync::Arc;
+
+use crate::builtin::FuncId;
+use crate::kind::Kind;
+use crate::label::Label;
+use crate::num::Num;
+pub(crate) use crate::num::NumKind;
+
+/// Index of an IR expression in the [`Program`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct ExprId(pub u32);
+
+/// Index of a struct literal in the [`Program`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct StructId(pub u32);
+
+/// Identifies a `let` declaration or clause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LetId(pub u32);
+
+/// Index of a package in the runtime's package table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PkgId(pub u32);
+
+/// A source position: file and byte offset. `file == u32::MAX` means unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Pos {
+    pub file: u32,
+    pub offset: u32,
+}
+
+impl Default for Pos {
+    fn default() -> Self {
+        Pos::NONE
+    }
+}
+
+impl Pos {
+    pub const NONE: Pos = Pos {
+        file: u32::MAX,
+        offset: 0,
+    };
+
+    pub fn is_none(self) -> bool {
+        self.file == u32::MAX
+    }
+}
+
+/// Field markers and presence (Go `adt.ArcType`), ordered from most to least specific.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub(crate) enum ArcType {
+    #[default]
+    Member,
+    Required,
+    Optional,
+    /// An arc created by a lookup that no declaration backs (yet).
+    NotPresent,
+}
+
+impl ArcType {
+    #[must_use]
+    pub(crate) fn unify(self, o: ArcType) -> ArcType {
+        self.min(o)
+    }
+}
+
+/// Bound and comparison-validator operators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BoundOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Ne,
+    Eq,
+    Match,
+    NotMatch,
+}
+
+impl BoundOp {
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            BoundOp::Lt => "<",
+            BoundOp::Le => "<=",
+            BoundOp::Gt => ">",
+            BoundOp::Ge => ">=",
+            BoundOp::Ne => "!=",
+            BoundOp::Eq => "==",
+            BoundOp::Match => "=~",
+            BoundOp::NotMatch => "!~",
+        }
+    }
+}
+
+/// Binary operators other than `&` and `|`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Match,
+    NotMatch,
+    And,
+    Or,
+}
+
+impl BinOp {
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::Match => "=~",
+            BinOp::NotMatch => "!~",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+        }
+    }
+}
+
+/// Unary operators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum UnOp {
+    Neg,
+    Pos,
+    Not,
+}
+
+/// An IR expression.
+#[derive(Clone, Debug)]
+pub(crate) enum Ir {
+    /// `_`
+    Top,
+    /// `_|_` or a compile error (with message).
+    Bottom(Option<Arc<str>>),
+    Null,
+    Bool(bool),
+    Num(Num),
+    Str(Arc<str>),
+    Bytes(Arc<[u8]>),
+    /// `int`, `string`, `number`, ...
+    Basic(Kind),
+    /// `"a\(x)b"`: `parts.len() == exprs.len() + 1`.
+    Interpolation {
+        parts: Vec<Arc<str>>,
+        exprs: Vec<ExprId>,
+        bytes: bool,
+    },
+    Struct(StructId),
+    List {
+        elems: Vec<ListElem>,
+        /// `...` or `...T`: the list is open; `Some(Some(t))` constrains further elements.
+        rest: Option<Option<ExprId>>,
+    },
+    /// A field in the `up`-th enclosing scope.
+    FieldRef {
+        up: u32,
+        label: Label,
+    },
+    /// The label of the field a pattern constraint is applied to (`[X=string]: ...`).
+    LabelRef {
+        up: u32,
+    },
+    /// The value of the field a pattern constraint is applied to (`[string]~(K,V)`).
+    ValueRef {
+        up: u32,
+    },
+    /// A `let` binding in the `up`-th enclosing scope.
+    LetRef {
+        up: u32,
+        id: LetId,
+    },
+    /// An imported package.
+    Import(PkgId),
+    /// A builtin function (predeclared or from a package).
+    Builtin(FuncId),
+    Selector {
+        x: ExprId,
+        label: Label,
+    },
+    Index {
+        x: ExprId,
+        index: ExprId,
+    },
+    Slice {
+        x: ExprId,
+        lo: Option<ExprId>,
+        hi: Option<ExprId>,
+    },
+    Call {
+        func: ExprId,
+        args: Vec<ExprId>,
+    },
+    Unary {
+        op: UnOp,
+        x: ExprId,
+    },
+    /// `<x`, `!=x`, `=~x`, ...
+    Bound {
+        op: BoundOp,
+        x: ExprId,
+    },
+    Binary {
+        op: BinOp,
+        x: ExprId,
+        y: ExprId,
+    },
+    /// `x & y`
+    Unify(ExprId, ExprId),
+    /// `a | *b | c`
+    Disjunction {
+        elems: Vec<(ExprId, bool)>,
+        has_defaults: bool,
+    },
+    /// Postfix `x...`: embed without closedness.
+    Open(ExprId),
+}
+
+/// A list literal element.
+#[derive(Clone, Debug)]
+pub(crate) enum ListElem {
+    Expr(ExprId),
+    Comprehension(Comprehension),
+}
+
+/// A struct literal.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StructLit {
+    pub decls: Vec<Decl>,
+    /// `#{...}`
+    pub closed: bool,
+}
+
+/// A declaration in a struct literal.
+#[derive(Clone, Debug)]
+pub(crate) enum Decl {
+    Field {
+        label: Label,
+        arc: ArcType,
+        value: ExprId,
+    },
+    /// `(expr): value` or `"\(x)": value`.
+    Dynamic {
+        key: ExprId,
+        arc: ArcType,
+        value: ExprId,
+        pos: Pos,
+    },
+    /// `[filter]: value`
+    Pattern {
+        filter: ExprId,
+        value: ExprId,
+    },
+    /// `...`
+    Ellipsis,
+    Embed(ExprId),
+    Comprehension(Comprehension),
+}
+
+/// `for ... if ... let ... { body }`
+#[derive(Clone, Debug)]
+pub(crate) struct Comprehension {
+    pub clauses: Vec<Clause>,
+    /// The struct literal body.
+    pub body: ExprId,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Clause {
+    For {
+        key: Option<Label>,
+        value: Label,
+        src: ExprId,
+    },
+    If(ExprId),
+    Let {
+        label: Label,
+        expr: ExprId,
+    },
+}
+
+/// A compiled expression and where it came from.
+#[derive(Clone, Debug)]
+pub(crate) struct Node {
+    pub ir: Ir,
+    pub pos: Pos,
+}
+
+/// All compiled IR of a runtime.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Program {
+    pub(crate) exprs: Vec<Node>,
+    pub(crate) structs: Vec<StructLit>,
+    /// Let expressions by [`LetId`].
+    pub(crate) lets: Vec<ExprId>,
+}
+
+impl Program {
+    pub(crate) fn add(&mut self, ir: Ir, pos: Pos) -> ExprId {
+        let id = ExprId(u32::try_from(self.exprs.len()).unwrap_or(u32::MAX));
+        self.exprs.push(Node { ir, pos });
+        id
+    }
+
+    pub(crate) fn add_struct(&mut self, s: StructLit) -> StructId {
+        let id = StructId(u32::try_from(self.structs.len()).unwrap_or(u32::MAX));
+        self.structs.push(s);
+        id
+    }
+
+    pub(crate) fn add_let(&mut self, e: ExprId) -> LetId {
+        let id = LetId(u32::try_from(self.lets.len()).unwrap_or(u32::MAX));
+        self.lets.push(e);
+        id
+    }
+
+    pub(crate) fn ir(&self, id: ExprId) -> &Ir {
+        &self.exprs[id.0 as usize].ir
+    }
+
+    pub(crate) fn pos(&self, id: ExprId) -> Pos {
+        self.exprs[id.0 as usize].pos
+    }
+
+    pub(crate) fn strukt(&self, id: StructId) -> &StructLit {
+        &self.structs[id.0 as usize]
+    }
+
+    pub(crate) fn let_expr(&self, id: LetId) -> ExprId {
+        self.lets[id.0 as usize]
+    }
+}

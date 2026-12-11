@@ -1,0 +1,196 @@
+//! Resolving references, selectors and index expressions to vertices.
+
+use crate::engine::Engine;
+use crate::error::{Bottom, EvalResult};
+use crate::ir::{ArcType, ExprId, Ir, Pos};
+use crate::kind::DefaultMode;
+use crate::label::Label;
+use crate::store::{EnvId, Status, VertexId};
+use crate::value::Value;
+
+impl Engine {
+    /// Resolves a reference-like expression to the vertex it denotes. `Ok(None)` means the
+    /// expression is not a reference and must be evaluated as a value.
+    pub(crate) fn resolve(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
+        let pos = self.prog.pos(e);
+        match self.prog.ir(e).clone() {
+            Ir::FieldRef { up, label } => {
+                let env = self.env_up(env, up);
+                let p = self.store.env(env).vertex;
+                self.lookup(p, label, pos, true).map(Some)
+            }
+            Ir::LetRef { up, id, .. } => {
+                let env = self.env_up(env, up);
+                Ok(Some(self.let_vertex(env, id)))
+            }
+            Ir::ValueRef { up } => {
+                let env = self.env_up(env, up);
+                let x = *self.store.env(env);
+                match x.label {
+                    Some(l) => self.lookup(x.vertex, l, pos, true).map(Some),
+                    None => Ok(Some(x.vertex)),
+                }
+            }
+            Ir::Import(p) => Ok(Some(self.pkg_root(p))),
+            Ir::Selector { x, label } => {
+                let w = self.resolve_vertex(x, env)?;
+                self.lookup(w, label, pos, false).map(Some)
+            }
+            Ir::Index { x, index } => {
+                let w = self.resolve_vertex(x, env)?;
+                let iv = self.eval_expr(index, env);
+                let iv = self.concrete(&iv);
+                let label = match iv {
+                    Value::Num(n) if n.is_int() => match crate::num::to_i64(&n) {
+                        Some(i) if i >= 0 => Label::index(u32::try_from(i).unwrap_or(u32::MAX)),
+                        _ => {
+                            return Err(Bottom::eval(format!(
+                                "invalid index {n} (index must be non-negative)"
+                            ))
+                            .at(pos)
+                            .arc());
+                        }
+                    },
+                    Value::Str(s) => Label::string(&mut self.int, &s),
+                    Value::Bottom(b) => return Err(b),
+                    other => {
+                        let s = self.fmt_value(&other);
+                        let b = if self.is_concrete_deep(&other) {
+                            Bottom::eval(format!("invalid index {s} (invalid type)"))
+                        } else {
+                            Bottom::incomplete(format!("invalid non-concrete index {s}"))
+                        };
+                        return Err(b.at(pos).arc());
+                    }
+                };
+                self.lookup(w, label, pos, false).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Resolves or evaluates `x` to a vertex (for selectors and indexing).
+    pub(crate) fn resolve_vertex(&mut self, x: ExprId, env: EnvId) -> EvalResult<VertexId> {
+        if let Some(w) = self.resolve(x, env)? {
+            return Ok(w);
+        }
+        match self.eval_expr(x, env) {
+            Value::Vertex(w) => Ok(w),
+            Value::Bottom(b) => Err(b),
+            other => {
+                let s = self.fmt_value(&other);
+                let pos = self.prog.pos(x);
+                let k = self.kind_of(&other);
+                let b = if self.is_concrete_deep(&other) {
+                    Bottom::eval(format!(
+                        "invalid operand {s} (found {}, want list or struct)",
+                        k.name()
+                    ))
+                } else {
+                    Bottom::incomplete(format!("{s} is not a struct or list"))
+                };
+                Err(b.at(pos).arc())
+            }
+        }
+    }
+
+    /// Looks up arc `label` of `p`, expanding `p` as needed. `lexical` lookups (plain
+    /// identifiers) see the arc even while `p` is still being expanded.
+    pub(crate) fn lookup(
+        &mut self,
+        p: VertexId,
+        label: Label,
+        pos: Pos,
+        lexical: bool,
+    ) -> EvalResult<VertexId> {
+        let _ = lexical;
+        self.expand(p);
+        let mut p = self.store.deref(p);
+        // Selecting into a disjunction uses its default.
+        if self.store.v(p).is_disjunction {
+            if let Some(d) = self.default_vertex(p) {
+                self.expand(d);
+                p = self.store.deref(d);
+            } else {
+                let s = self.fmt_value(&Value::Vertex(p));
+                return Err(Bottom::incomplete(format!(
+                    "unresolved disjunction {s} (type {})",
+                    self.kind_of(&Value::Vertex(p)).name()
+                ))
+                .at(pos)
+                .arc());
+            }
+        }
+        let px = self.store.v(p);
+        if let Some(e) = &px.err
+            && !e.is_incomplete()
+        {
+            return Err(e.clone());
+        }
+        let expanding = px.status == Status::Expanding;
+        let is_list = px.is_list;
+        let scalar = px.scalar.clone();
+        match self.store.arc(p, label) {
+            Some(a) => {
+                let at = self.store.v(a).arc_type;
+                match at {
+                    ArcType::Member => Ok(self.store.deref(a)),
+                    ArcType::NotPresent if expanding => Err(self.not_yet(label, pos)),
+                    _ => {
+                        let n = label.selector(&self.int);
+                        Err(
+                            Bottom::incomplete(format!("cannot reference optional field: {n}"))
+                                .at(pos)
+                                .arc(),
+                        )
+                    }
+                }
+            }
+            None if expanding => Err(self.not_yet(label, pos)),
+            None => {
+                if let Some(s) = scalar {
+                    let s = self.fmt_value(&s);
+                    let k = s.clone();
+                    let _ = k;
+                    return Err(Bottom::eval(format!(
+                        "invalid selector {}: {s} is not a struct or list",
+                        label.selector(&self.int)
+                    ))
+                    .at(pos)
+                    .arc());
+                }
+                if let (true, Some(i)) = (is_list, label.as_index()) {
+                    let n = self.store.v(p).arcs.len();
+                    return Err(
+                        Bottom::eval(format!("index out of range [{i}] with length {n}"))
+                            .at(pos)
+                            .arc(),
+                    );
+                }
+                let n = label.selector(&self.int);
+                Err(Bottom::incomplete(format!("undefined field: {n}"))
+                    .at(pos)
+                    .arc())
+            }
+        }
+    }
+
+    fn not_yet(&self, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
+        let n = label.selector(&self.int);
+        Bottom::incomplete(format!("undefined field: {n}"))
+            .at(pos)
+            .arc()
+    }
+
+    /// The single default (or only) disjunct of an evaluated disjunction.
+    pub(crate) fn default_vertex(&mut self, d: VertexId) -> Option<VertexId> {
+        let ds = self.store.v(d).disjuncts().to_vec();
+        let defaults: Vec<_> = ds.iter().filter(|x| x.mode == DefaultMode::Is).collect();
+        let pick = if defaults.len() == 1 {
+            Some(defaults[0].value.clone())
+        } else {
+            None
+        }?;
+        Some(self.value_vertex(pick))
+    }
+}

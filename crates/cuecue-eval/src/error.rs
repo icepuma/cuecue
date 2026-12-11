@@ -1,0 +1,94 @@
+//! Bottom values: evaluation errors with CUE-compatible messages and source positions.
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::ir::Pos;
+use crate::label::Label;
+
+/// The class of an error (Go `adt.ErrorCode`). The order matters: when several errors combine,
+/// the most severe code wins (`Eval` over `Incomplete`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ErrCode {
+    /// Not enough information yet (non-concrete values, unresolved references in progress).
+    Incomplete,
+    /// A reference cycle that did not resolve.
+    Cycle,
+    /// A definite error: conflicts, invalid operations.
+    Eval,
+    /// An explicit `_|_` or `error()`.
+    User,
+    /// An infinitely nested structure.
+    StructuralCycle,
+}
+
+/// An error value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bottom {
+    pub code: ErrCode,
+    pub msg: String,
+    /// Positions of the conjuncts involved, in report order.
+    pub pos: Vec<Pos>,
+    /// The path at which the error was detected, if known (set when reporting).
+    pub path: Option<Vec<Label>>,
+    /// Errors folded into this one (e.g. every failed disjunct).
+    pub children: Vec<Arc<Bottom>>,
+}
+
+impl Bottom {
+    pub fn new(code: ErrCode, msg: impl Into<String>) -> Bottom {
+        Bottom {
+            code,
+            msg: msg.into(),
+            pos: Vec::new(),
+            path: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn eval(msg: impl Into<String>) -> Bottom {
+        Bottom::new(ErrCode::Eval, msg)
+    }
+
+    pub fn incomplete(msg: impl Into<String>) -> Bottom {
+        Bottom::new(ErrCode::Incomplete, msg)
+    }
+
+    #[must_use]
+    pub fn at(mut self, p: Pos) -> Bottom {
+        if !p.is_none() && !self.pos.contains(&p) {
+            self.pos.push(p);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn at_all(mut self, ps: &[Pos]) -> Bottom {
+        for &p in ps {
+            self = self.at(p);
+        }
+        self
+    }
+
+    pub fn is_incomplete(&self) -> bool {
+        matches!(self.code, ErrCode::Incomplete | ErrCode::Cycle)
+    }
+
+    pub fn arc(self) -> Arc<Bottom> {
+        Arc::new(self)
+    }
+}
+
+impl fmt::Display for Bottom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+
+/// Combines two errors: the more severe one wins; equal severity keeps the first.
+pub(crate) fn combine(a: Arc<Bottom>, b: Arc<Bottom>) -> Arc<Bottom> {
+    if b.code > a.code { b } else { a }
+}
+
+/// Result alias used throughout the evaluator.
+pub(crate) type EvalResult<T> = Result<T, Arc<Bottom>>;

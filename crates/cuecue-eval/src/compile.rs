@@ -1,0 +1,314 @@
+//! The compiler: syntax trees to IR with resolved references.
+//!
+//! Identifiers are resolved lexically while compiling, using a stack of scope [`Frame`]s. Struct
+//! and list literals and `for`/`let` comprehension clauses open a runtime scope (`up` 1); field
+//! frames for pattern aliases do not (`up` 0). A reference compiles to "walk `up` environments,
+//! then look up this label", so evaluation never searches by name.
+//!
+//! Identifiers not bound in any enclosing literal resolve, in order, to: top-level fields of any
+//! file of the package, imports of the file, predeclared identifiers (`int`, `len`, ...).
+//! Errors (unresolved references, unused `let`s, invalid labels) are collected with the field
+//! path where they occur; `cue` reports them before evaluating.
+
+mod decl;
+mod expr;
+
+use std::sync::Arc;
+
+use cuecue_syntax::{Ast, ExprId as AstExpr, Span};
+
+use crate::builtin::Registry;
+use crate::hash::{FxMap, FxSet};
+use crate::ir::{ExprId, Ir, LetId, PkgId, Pos, Program};
+use crate::label::{Interner, Label};
+
+/// One parsed file of a package.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceFile<'a> {
+    /// Index used in [`Pos::file`].
+    pub file: u32,
+    pub ast: &'a Ast,
+    pub src: &'a str,
+}
+
+/// A compile error: message, field path and position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompileError {
+    pub path: String,
+    pub msg: String,
+    pub pos: Pos,
+}
+
+/// What an identifier is bound to.
+#[derive(Clone, Copy, Debug)]
+enum Binding {
+    /// A field of the struct this frame belongs to.
+    Field(Label),
+    Let(LetId),
+    /// A comprehension variable, stored as an arc of the clause environment.
+    Var(Label),
+    /// The label of the field a pattern applies to.
+    LabelAlias,
+    /// The value of the field a pattern applies to.
+    ValueAlias,
+    /// The label of a regular field, as a string (`a~(K,V)`'s `K`).
+    LabelString(Label),
+    Import(PkgId),
+}
+
+#[derive(Debug, Default)]
+struct Frame {
+    up: u32,
+    names: FxMap<Box<str>, Binding>,
+    /// Lets declared in this frame and whether they were used: (name, pos, used).
+    lets: Vec<(Box<str>, Pos, LetId)>,
+}
+
+/// Compiles the files of one package.
+pub(crate) struct Compiler<'a> {
+    pub(crate) prog: &'a mut Program,
+    pub(crate) int: &'a mut Interner,
+    pub(crate) registry: &'a Registry,
+    /// Scope for hidden labels.
+    pub(crate) pkg: &'a str,
+    pub(crate) imports: &'a dyn Fn(&str) -> Option<PkgId>,
+    pub(crate) errors: Vec<CompileError>,
+    frames: Vec<Frame>,
+    /// Top-level identifier labels of all files.
+    file_scope: FxSet<Box<str>>,
+    /// The field path being compiled, for messages.
+    path: Vec<String>,
+    used_lets: FxSet<LetId>,
+    file: u32,
+    ast: &'a Ast,
+    src: &'a str,
+}
+
+impl<'a> Compiler<'a> {
+    pub(crate) fn new(
+        prog: &'a mut Program,
+        int: &'a mut Interner,
+        registry: &'a Registry,
+        pkg: &'a str,
+        imports: &'a dyn Fn(&str) -> Option<PkgId>,
+        empty: &'a Ast,
+    ) -> Self {
+        Compiler {
+            prog,
+            int,
+            registry,
+            pkg,
+            imports,
+            errors: Vec::new(),
+            frames: Vec::new(),
+            file_scope: FxSet::default(),
+            path: Vec::new(),
+            used_lets: FxSet::default(),
+            file: 0,
+            ast: empty,
+            src: "",
+        }
+    }
+
+    /// Compiles every file to a struct literal expression; the package value is their
+    /// unification.
+    pub(crate) fn compile_files(&mut self, files: &[SourceFile<'a>]) -> Vec<ExprId> {
+        for f in files {
+            for d in &f.ast[f.ast.file.decls] {
+                if let cuecue_syntax::Decl::Field(field) = d
+                    && let cuecue_syntax::Label::Ident(id) = field.label
+                {
+                    self.file_scope.insert(f.ast.name(id.name).into());
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for f in files {
+            self.file = f.file;
+            self.ast = f.ast;
+            self.src = f.src;
+            let mut frame = Frame::default();
+            for spec in &f.ast[f.ast.file.imports] {
+                self.add_import(&mut frame, spec);
+            }
+            self.frames.push(frame);
+            let decls = f.ast.file.decls;
+            let span = Span::new(0, 0);
+            let e = self.struct_lit(decls, false, span, true);
+            self.pop_frame();
+            out.push(e);
+        }
+        out
+    }
+
+    fn add_import(&mut self, frame: &mut Frame, spec: &cuecue_syntax::ImportSpec) {
+        let raw = spec.path.text(self.src);
+        let Ok(Ok(path)) =
+            cuecue_syntax::literal::unquote(raw).map(cuecue_syntax::literal::Unquoted::into_string)
+        else {
+            self.err_at(spec.path.start, format!("invalid import path: {raw}"));
+            return;
+        };
+        let (base, qual) = match path.split_once(':') {
+            Some((b, q)) => (b, Some(q)),
+            None => (path.as_str(), None),
+        };
+        let name = match spec.name {
+            Some(id) => self.ast.name(id.name).to_owned(),
+            None => qual
+                .unwrap_or_else(|| base.rsplit('/').next().unwrap_or(base))
+                .split('@')
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+        };
+        match (self.imports)(&path) {
+            Some(pkg) => {
+                frame.names.insert(name.into(), Binding::Import(pkg));
+            }
+            None => self.err_at(spec.path.start, format!("import failed: {path}")),
+        }
+    }
+
+    pub(crate) fn pos(&self, span: Span) -> Pos {
+        Pos {
+            file: self.file,
+            offset: span.start,
+        }
+    }
+
+    pub(crate) fn pos_of(&self, e: AstExpr) -> Pos {
+        self.pos(self.ast[e].span)
+    }
+
+    pub(crate) fn add(&mut self, ir: Ir, pos: Pos) -> ExprId {
+        self.prog.add(ir, pos)
+    }
+
+    /// Records an error and returns a bottom expression in its place.
+    pub(crate) fn err(&mut self, pos: Pos, msg: impl Into<String>) -> ExprId {
+        let msg: String = msg.into();
+        self.errors.push(CompileError {
+            path: self.path.join("."),
+            msg: msg.clone(),
+            pos,
+        });
+        self.add(Ir::Bottom(Some(Arc::from(msg.as_str()))), pos)
+    }
+
+    fn err_at(&mut self, offset: u32, msg: String) {
+        let pos = Pos {
+            file: self.file,
+            offset,
+        };
+        self.errors.push(CompileError {
+            path: String::new(),
+            msg,
+            pos,
+        });
+    }
+
+    fn push_frame(&mut self, up: u32) {
+        self.frames.push(Frame {
+            up,
+            ..Frame::default()
+        });
+    }
+
+    fn pop_frame(&mut self) {
+        if let Some(f) = self.frames.pop() {
+            for (name, pos, id) in f.lets {
+                if !self.used_lets.contains(&id) {
+                    self.errors.push(CompileError {
+                        path: String::new(),
+                        msg: format!("unreferenced alias or let clause {name}"),
+                        pos,
+                    });
+                }
+            }
+        }
+    }
+
+    fn bind(&mut self, name: &str, b: Binding) {
+        if let Some(f) = self.frames.last_mut() {
+            f.names.insert(name.into(), b);
+        }
+    }
+
+    /// Resolves an identifier to an IR expression.
+    pub(crate) fn resolve(&mut self, name: &str, pos: Pos) -> ExprId {
+        if name == "_" {
+            return self.add(Ir::Top, pos);
+        }
+        let mut up = 0u32;
+        let mut found = None;
+        for f in self.frames.iter().rev() {
+            if let Some(b) = f.names.get(name) {
+                found = Some(*b);
+                break;
+            }
+            up += f.up;
+        }
+        let ir = match found {
+            Some(Binding::Field(label) | Binding::Var(label)) => Ir::FieldRef { up, label },
+            Some(Binding::Let(id)) => {
+                self.used_lets.insert(id);
+                Ir::LetRef { up, id }
+            }
+            Some(Binding::LabelAlias) => Ir::LabelRef { up },
+            Some(Binding::ValueAlias) => Ir::ValueRef { up },
+            Some(Binding::LabelString(l)) => Ir::Str(Arc::from(l.name(self.int).as_str())),
+            Some(Binding::Import(p)) => Ir::Import(p),
+            None if self.file_scope.contains(name) => Ir::FieldRef {
+                up,
+                label: Label::ident(self.int, name, self.pkg),
+            },
+            None => match self.predeclared(name, pos) {
+                Some(e) => return e,
+                None => return self.err(pos, format!("reference \"{name}\" not found")),
+            },
+        };
+        self.add(ir, pos)
+    }
+
+    /// The label of an identifier in the current package.
+    pub(crate) fn ident_label(&mut self, name: &str) -> Label {
+        Label::ident(self.int, name, self.pkg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cuecue_syntax::{FileId, parse_file};
+
+    fn compile(src: &str) -> (Program, Vec<CompileError>) {
+        let p = parse_file(src, FileId(0));
+        let mut prog = Program::default();
+        let mut int = Interner::default();
+        let reg = Registry::with_core();
+        let empty = Ast::default();
+        let imports = |_: &str| None;
+        let mut c = Compiler::new(&mut prog, &mut int, &reg, "", &imports, &empty);
+        c.compile_files(&[SourceFile {
+            file: 0,
+            ast: &p.ast,
+            src,
+        }]);
+        let errs = c.errors;
+        (prog, errs)
+    }
+
+    #[test]
+    fn resolves_and_reports() {
+        let (_, errs) = compile("a: 1\nb: a\nc: {d: a, e: d}");
+        assert!(errs.is_empty(), "{errs:?}");
+        let (_, errs) = compile("a: {b: c}");
+        assert_eq!(errs[0].msg, "reference \"c\" not found");
+        assert_eq!(errs[0].path, "a.b");
+        let (_, errs) = compile("let x = 1\na: 2");
+        assert_eq!(errs[0].msg, "unreferenced alias or let clause x");
+        let (_, errs) = compile("\"a\": 1\nb: a");
+        assert_eq!(errs.len(), 1);
+    }
+}

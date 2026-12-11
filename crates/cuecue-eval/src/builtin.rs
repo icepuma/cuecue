@@ -1,0 +1,579 @@
+//! The builtin interface: how builtin packages, functions and validators are registered and
+//! called. See `BUILTINS.md` for a guide to adding a package.
+//!
+//! A builtin is a pure Rust function over evaluated values:
+//!
+//! ```
+//! use cuecue_eval::builtin::{Call, CallError, Package, Val};
+//! use cuecue_eval::Kind;
+//!
+//! fn min_runes(c: &mut Call<'_>) -> Result<Val, CallError> {
+//!     let s = c.string(0)?;
+//!     let min = c.int(1)?;
+//!     Ok(Val::bool(s.chars().count() as i64 >= min))
+//! }
+//!
+//! let pkg = Package::new("strings")
+//!     .validator("MinRunes", &[Kind::STRING, Kind::INT], min_runes);
+//! assert_eq!(pkg.path(), "strings");
+//! ```
+//!
+//! Arguments are checked against the declared parameter kinds and must be concrete unless the
+//! function is registered with [`Package::raw_func`]. A function registered as a *validator*
+//! (result kind `bool`) may be called with one argument fewer than it declares:
+//! `strings.MinRunes(3)` is then a constraint, and unifying it with a value `v` calls
+//! `MinRunes(v, 3)`; `false` becomes the error `invalid value "ab" (does not satisfy
+//! strings.MinRunes(3))`. A validator with a single parameter can be used without a call at all
+//! (`time.Duration`).
+
+mod core;
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::engine::Engine;
+use crate::error::{Bottom, ErrCode};
+use crate::kind::Kind;
+use crate::num::Num;
+use crate::store::{ConjExpr, Conjunct, VertexId};
+use crate::value::Value;
+
+/// Identifies a registered builtin function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FuncId(pub u32);
+
+/// The implementation of a builtin.
+pub type BuiltinFn = fn(&mut Call<'_>) -> Result<Val, CallError>;
+
+/// A builtin function.
+#[derive(Clone)]
+pub struct Func {
+    /// Qualified name for messages, e.g. `strings.MinRunes` (or `len`).
+    pub name: String,
+    pub params: Vec<Kind>,
+    pub result: Kind,
+    /// Usable as a validator with one argument fewer.
+    pub validator: bool,
+    /// Arguments are passed as evaluated but possibly non-concrete values.
+    pub raw: bool,
+    pub imp: BuiltinFn,
+}
+
+impl fmt::Debug for Func {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Func")
+            .field("name", &self.name)
+            .field("params", &self.params)
+            .field("result", &self.result)
+            .field("validator", &self.validator)
+            .field("raw", &self.raw)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A constant member of a builtin package.
+#[derive(Clone, Debug)]
+pub enum Const {
+    Int(i64),
+    /// An integer or decimal in CUE literal syntax (arbitrary precision).
+    Number(&'static str, bool),
+    Str(&'static str),
+    Bool(bool),
+}
+
+#[derive(Clone, Debug)]
+enum Member {
+    Func(Func),
+    Const(Const),
+}
+
+/// A builtin package: functions, validators, constants, and optionally CUE source that is
+/// unified into the package (for definitions such as `list.Ascending`).
+#[derive(Clone, Debug)]
+pub struct Package {
+    path: String,
+    members: Vec<(String, Member)>,
+    cue: Option<String>,
+}
+
+impl Package {
+    pub fn new(path: impl Into<String>) -> Package {
+        Package {
+            path: path.into(),
+            members: Vec::new(),
+            cue: None,
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn qualified(&self, name: &str) -> String {
+        let last = self.path.rsplit('/').next().unwrap_or(&self.path);
+        if last.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{last}.{name}")
+        }
+    }
+
+    fn push(mut self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
+        let f = Func {
+            name: self.qualified(name),
+            params: params.to_vec(),
+            result,
+            validator: false,
+            raw: false,
+            imp,
+        };
+        self.members.push((name.to_owned(), Member::Func(f)));
+        self
+    }
+
+    fn last_func(&mut self) -> Option<&mut Func> {
+        match self.members.last_mut() {
+            Some((_, Member::Func(f))) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// A function with concrete arguments of the given kinds.
+    #[must_use]
+    pub fn func(self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
+        self.push(name, params, result, imp)
+    }
+
+    /// A function whose arguments are passed unchecked (possibly non-concrete).
+    #[must_use]
+    pub fn raw_func(mut self, name: &str, params: &[Kind], result: Kind, imp: BuiltinFn) -> Self {
+        self = self.push(name, params, result, imp);
+        if let Some(f) = self.last_func() {
+            f.raw = true;
+        }
+        self
+    }
+
+    /// A validator: a `bool` function whose first parameter is the validated value.
+    #[must_use]
+    pub fn validator(mut self, name: &str, params: &[Kind], imp: BuiltinFn) -> Self {
+        self = self.push(name, params, Kind::BOOL, imp);
+        if let Some(f) = self.last_func() {
+            f.validator = true;
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn constant(mut self, name: &str, c: Const) -> Self {
+        self.members.push((name.to_owned(), Member::Const(c)));
+        self
+    }
+
+    /// CUE source unified into the package value. It may refer to the package's builtins by
+    /// name.
+    #[must_use]
+    pub fn cue(mut self, src: &str) -> Self {
+        self.cue = Some(src.to_owned());
+        self
+    }
+}
+
+/// A registered package: path, members (name, value) and optional CUE source.
+type PackageEntry = (String, Vec<(String, Value)>, Option<String>);
+
+/// All registered builtins.
+#[derive(Debug, Default, Clone)]
+pub struct Registry {
+    funcs: Vec<Func>,
+    packages: Vec<PackageEntry>,
+}
+
+impl Registry {
+    /// A registry with the predeclared builtins (`len`, `close`, `and`, `or`, `div`, `mod`,
+    /// `quo`, `rem`, `error`).
+    pub fn with_core() -> Registry {
+        let mut r = Registry::default();
+        r.register(core::package());
+        r
+    }
+
+    /// Registers a package (host packages included). A later package with the same path
+    /// replaces the earlier one.
+    pub fn register(&mut self, pkg: Package) {
+        let mut members = Vec::new();
+        for (name, m) in pkg.members {
+            let v = match m {
+                Member::Func(f) => {
+                    let id = FuncId(u32::try_from(self.funcs.len()).unwrap_or(u32::MAX));
+                    self.funcs.push(f);
+                    Value::Func(id)
+                }
+                Member::Const(c) => const_value(&c),
+            };
+            members.push((name, v));
+        }
+        self.packages.retain(|(p, ..)| *p != pkg.path);
+        self.packages.push((pkg.path, members, pkg.cue));
+    }
+
+    pub fn func(&self, id: FuncId) -> Option<&Func> {
+        self.funcs.get(id.0 as usize)
+    }
+
+    /// Looks up a member function of a package (`""` for predeclared builtins).
+    pub fn lookup(&self, path: &str, name: &str) -> Option<FuncId> {
+        let (_, members, _) = self.packages.iter().find(|(p, ..)| p == path)?;
+        members.iter().find_map(|(n, v)| match v {
+            Value::Func(id) if n == name => Some(*id),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn package_index(&self, path: &str) -> Option<usize> {
+        self.packages.iter().position(|(p, ..)| p == path)
+    }
+
+    pub(crate) fn package_members(&self, idx: usize) -> &[(String, Value)] {
+        self.packages.get(idx).map_or(&[], |p| &p.1)
+    }
+
+    pub(crate) fn package_cue(&self, idx: usize) -> Option<&str> {
+        self.packages.get(idx).and_then(|p| p.2.as_deref())
+    }
+
+    pub fn has_package(&self, path: &str) -> bool {
+        self.package_index(path).is_some()
+    }
+}
+
+fn const_value(c: &Const) -> Value {
+    match c {
+        Const::Int(i) => Value::int(*i),
+        Const::Number(s, float) => {
+            let _ = float;
+            match crate::num::parse_literal(s) {
+                Ok(n) => Value::Num(n),
+                Err(_) => Value::bottom(Bottom::eval(format!("invalid constant {s}"))),
+            }
+        }
+        Const::Str(s) => Value::str(s),
+        Const::Bool(b) => Value::Bool(*b),
+    }
+}
+
+/// An error returned by a builtin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallError {
+    pub msg: String,
+    /// The error may go away when arguments become more concrete.
+    pub incomplete: bool,
+    /// Report the message as is, without the `error in call to F:` prefix.
+    pub raw: bool,
+}
+
+impl CallError {
+    pub fn new(msg: impl Into<String>) -> CallError {
+        CallError {
+            msg: msg.into(),
+            incomplete: false,
+            raw: false,
+        }
+    }
+
+    pub fn incomplete(msg: impl Into<String>) -> CallError {
+        CallError {
+            msg: msg.into(),
+            incomplete: true,
+            raw: false,
+        }
+    }
+
+    /// An error reported verbatim.
+    pub fn raw(msg: impl Into<String>) -> CallError {
+        CallError {
+            msg: msg.into(),
+            incomplete: false,
+            raw: true,
+        }
+    }
+}
+
+/// A value passed to or returned from a builtin. Cheap to clone.
+#[derive(Clone, Debug)]
+pub struct Val(pub(crate) Value);
+
+impl Val {
+    pub fn null() -> Val {
+        Val(Value::Null)
+    }
+    pub fn bool(b: bool) -> Val {
+        Val(Value::Bool(b))
+    }
+    pub fn int(i: i64) -> Val {
+        Val(Value::int(i))
+    }
+    /// A number (its kind says `int` or `float`).
+    pub fn num(n: Num) -> Val {
+        Val(Value::Num(n))
+    }
+    pub fn string(s: impl AsRef<str>) -> Val {
+        Val(Value::str(s.as_ref()))
+    }
+    pub fn bytes(b: &[u8]) -> Val {
+        Val(Value::Bytes(Arc::from(b)))
+    }
+    /// `_`
+    pub fn top() -> Val {
+        Val(Value::Top)
+    }
+    /// A kind constraint such as `int`.
+    pub fn kind(k: Kind) -> Val {
+        Val(Value::Basic(k))
+    }
+}
+
+/// A builtin invocation: typed access to the arguments and constructors for results.
+pub struct Call<'a> {
+    pub(crate) eng: &'a mut Engine,
+    pub(crate) args: Vec<Value>,
+    pub(crate) name: String,
+}
+
+impl fmt::Debug for Call<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Call").field("name", &self.name).finish()
+    }
+}
+
+impl Call<'_> {
+    /// Number of arguments.
+    pub fn len(&self) -> usize {
+        self.args.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.args.is_empty()
+    }
+
+    /// The qualified name of the builtin being called.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Argument `i` as is.
+    pub fn arg(&self, i: usize) -> Val {
+        Val(self.args.get(i).cloned().unwrap_or(Value::Top))
+    }
+
+    /// The kind of a value (`Kind::TOP` if not yet known).
+    pub fn kind_of(&mut self, v: &Val) -> Kind {
+        let c = self.eng.concrete(&v.0);
+        self.eng.kind_of(&c)
+    }
+
+    /// Whether a value is concrete (recursively for structs and lists).
+    pub fn is_concrete(&mut self, v: &Val) -> bool {
+        self.eng.is_concrete_deep(&v.0)
+    }
+
+    pub fn as_string(&mut self, v: &Val) -> Result<String, CallError> {
+        match self.eng.concrete(&v.0) {
+            Value::Str(s) => Ok(s.to_string()),
+            other => Err(self.mismatch(&other, Kind::STRING)),
+        }
+    }
+
+    pub fn as_bytes(&mut self, v: &Val) -> Result<Vec<u8>, CallError> {
+        match self.eng.concrete(&v.0) {
+            Value::Bytes(b) => Ok(b.to_vec()),
+            Value::Str(s) => Ok(s.as_bytes().to_vec()),
+            other => Err(self.mismatch(&other, Kind::BYTES)),
+        }
+    }
+
+    pub fn as_bool(&mut self, v: &Val) -> Result<bool, CallError> {
+        match self.eng.concrete(&v.0) {
+            Value::Bool(b) => Ok(b),
+            other => Err(self.mismatch(&other, Kind::BOOL)),
+        }
+    }
+
+    /// Any number.
+    pub fn as_num(&mut self, v: &Val) -> Result<Num, CallError> {
+        match self.eng.concrete(&v.0) {
+            Value::Num(n) => Ok(n),
+            other => Err(self.mismatch(&other, Kind::NUMBER)),
+        }
+    }
+
+    pub fn as_int(&mut self, v: &Val) -> Result<i64, CallError> {
+        match self.eng.concrete(&v.0) {
+            Value::Num(n) if n.is_int() => crate::num::to_i64(&n)
+                .ok_or_else(|| CallError::new(format!("int {n} overflows int64"))),
+            other => Err(self.mismatch(&other, Kind::INT)),
+        }
+    }
+
+    /// The elements of a list.
+    pub fn as_list(&mut self, v: &Val) -> Result<Vec<Val>, CallError> {
+        let c = self.eng.concrete(&v.0);
+        match self.eng.list_elems(&c) {
+            Some(elems) => Ok(elems.into_iter().map(|e| Val(Value::Vertex(e))).collect()),
+            None => Err(self.mismatch(&c, Kind::LIST)),
+        }
+    }
+
+    /// The regular fields of a struct, in order.
+    pub fn as_fields(&mut self, v: &Val) -> Result<Vec<(String, Val)>, CallError> {
+        let c = self.eng.concrete(&v.0);
+        match self.eng.struct_fields(&c) {
+            Some(fields) => Ok(fields
+                .into_iter()
+                .map(|(l, a)| (l.name(&self.eng.int), Val(Value::Vertex(a))))
+                .collect()),
+            None => Err(self.mismatch(&c, Kind::STRUCT)),
+        }
+    }
+
+    /// Argument `i` as a string.
+    pub fn string(&mut self, i: usize) -> Result<String, CallError> {
+        let v = self.arg(i);
+        self.as_string(&v)
+    }
+
+    pub fn bytes(&mut self, i: usize) -> Result<Vec<u8>, CallError> {
+        let v = self.arg(i);
+        self.as_bytes(&v)
+    }
+
+    pub fn bool(&mut self, i: usize) -> Result<bool, CallError> {
+        let v = self.arg(i);
+        self.as_bool(&v)
+    }
+
+    pub fn int(&mut self, i: usize) -> Result<i64, CallError> {
+        let v = self.arg(i);
+        self.as_int(&v)
+    }
+
+    pub fn num(&mut self, i: usize) -> Result<Num, CallError> {
+        let v = self.arg(i);
+        self.as_num(&v)
+    }
+
+    pub fn list(&mut self, i: usize) -> Result<Vec<Val>, CallError> {
+        let v = self.arg(i);
+        self.as_list(&v)
+    }
+
+    pub fn fields(&mut self, i: usize) -> Result<Vec<(String, Val)>, CallError> {
+        let v = self.arg(i);
+        self.as_fields(&v)
+    }
+
+    /// A list of strings.
+    pub fn strings(&mut self, i: usize) -> Result<Vec<String>, CallError> {
+        let l = self.list(i)?;
+        l.iter().map(|v| self.as_string(v)).collect()
+    }
+
+    /// Builds a list value.
+    pub fn make_list(&mut self, elems: Vec<Val>) -> Val {
+        Val(self.eng.make_list(elems.into_iter().map(|v| v.0).collect()))
+    }
+
+    /// Builds a struct value with regular fields.
+    pub fn make_struct(&mut self, fields: Vec<(String, Val)>) -> Val {
+        Val(self
+            .eng
+            .make_struct(fields.into_iter().map(|(k, v)| (k, v.0)).collect()))
+    }
+
+    /// The unification of values (`and`).
+    pub fn unify(&mut self, vals: Vec<Val>) -> Val {
+        let v = self
+            .eng
+            .store
+            .new_vertex(crate::label::Label::index(0), None);
+        let env = self.eng.root_env();
+        let vx = self.eng.store.vm(v);
+        vx.arc_type = crate::ir::ArcType::Member;
+        for x in vals {
+            vx.conjuncts.push(Conjunct {
+                expr: ConjExpr::Value(x.0),
+                env,
+                close: crate::store::CloseCtx::default(),
+            });
+        }
+        if vx.conjuncts.is_empty() {
+            return Val::top();
+        }
+        Val(Value::Vertex(v))
+    }
+
+    /// The disjunction of values (`or`); no defaults.
+    pub fn disjunction(&mut self, vals: Vec<Val>) -> Val {
+        Val(self
+            .eng
+            .make_disjunction(vals.into_iter().map(|v| v.0).collect()))
+    }
+
+    /// A value with closedness applied to its top level (`close`).
+    pub fn close(&mut self, v: &Val) -> Val {
+        Val(self.eng.close_value(&v.0))
+    }
+
+    fn mismatch(&mut self, got: &Value, want: Kind) -> CallError {
+        if let Value::Bottom(b) = got {
+            return CallError {
+                msg: b.msg.clone(),
+                incomplete: b.is_incomplete(),
+                raw: true,
+            };
+        }
+        let k = self.eng.kind_of(got);
+        if !self.eng.is_concrete_deep(got) && k.overlaps(want) {
+            let s = self.eng.fmt_value(got);
+            return CallError::incomplete(format!("non-concrete argument {s}"));
+        }
+        let s = self.eng.fmt_value(got);
+        CallError::new(format!(
+            "cannot use {s} (type {}) as {}",
+            k.name(),
+            want.name()
+        ))
+    }
+}
+
+impl Engine {
+    /// Turns a builtin error into a bottom value.
+    pub(crate) fn call_error(f: &Func, e: CallError) -> Bottom {
+        let code = if e.incomplete {
+            ErrCode::Incomplete
+        } else {
+            ErrCode::Eval
+        };
+        if e.raw {
+            Bottom::new(code, e.msg)
+        } else {
+            Bottom::new(code, format!("error in call to {}: {}", f.name, e.msg))
+        }
+    }
+
+    /// The elements of a (concrete) list value.
+    pub(crate) fn list_elems(&mut self, v: &Value) -> Option<Vec<VertexId>> {
+        let Value::Vertex(w) = v else { return None };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        if !self.store.v(w).is_list {
+            return None;
+        }
+        let arcs = self.store.v(w).arcs.clone();
+        Some(
+            arcs.into_iter()
+                .filter(|&a| self.store.v(a).label.as_index().is_some())
+                .collect(),
+        )
+    }
+}

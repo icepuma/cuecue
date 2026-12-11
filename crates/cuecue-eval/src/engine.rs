@@ -1,0 +1,287 @@
+//! The evaluation engine: owns the program, interner, builtin registry and value store, and
+//! drives evaluation of vertices.
+//!
+//! Evaluation of a vertex has two phases (see `README.md` for the full design):
+//!
+//! 1. **Expand** (`unify.rs`): process the vertex's conjuncts. Struct literals insert arcs (each
+//!    arc gets the field's value as a conjunct, unevaluated); references copy the target's
+//!    conjuncts; scalars meet into the vertex's scalar state; disjunctions and comprehensions are
+//!    collected and processed once the rest is known. Conjuncts that need information that is not
+//!    available yet (a field of a vertex that is itself being expanded) are retried until no more
+//!    progress is made.
+//! 2. **Finalize** (`finalize.rs`): expand, then finalize every regular arc, recursively.
+//!
+//! Lookups only expand, so evaluation is lazy: a reference evaluates exactly the vertices on its
+//! path.
+
+mod arith;
+mod call;
+mod closedness;
+mod comprehension;
+mod disjunction;
+mod expr;
+mod finalize;
+mod list;
+mod print;
+mod resolve;
+mod scalar;
+mod unify;
+
+use std::sync::Arc;
+
+use crate::builtin::Registry;
+use crate::error::{Bottom, ErrCode};
+use crate::hash::FxMap;
+use crate::ir::{ExprId, LetId, PkgId, Pos, Program};
+use crate::label::{Interner, Label};
+use crate::store::{ConjExpr, Conjunct, Env, EnvId, Store, VertexId};
+use crate::value::Value;
+
+pub(crate) use closedness::Groups;
+
+/// A package known to the engine.
+#[derive(Debug, Clone)]
+pub(crate) struct PkgEntry {
+    pub(crate) path: String,
+    /// Compiled files (struct literal expressions); empty for builtin-only packages.
+    pub(crate) files: Vec<ExprId>,
+    /// Index of the builtin package in the registry, if any.
+    pub(crate) builtin: Option<usize>,
+    /// The package value, created on first use.
+    pub(crate) root: Option<VertexId>,
+}
+
+/// Limits for one evaluation.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Maximum number of evaluation steps (conjuncts processed).
+    pub max_steps: u64,
+    /// Maximum nesting of vertex evaluation.
+    pub max_depth: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_steps: 50_000_000,
+            max_depth: 2_000,
+        }
+    }
+}
+
+/// The evaluation engine.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    pub(crate) prog: Program,
+    pub(crate) int: Interner,
+    pub(crate) registry: Arc<Registry>,
+    pub(crate) pkgs: Vec<PkgEntry>,
+    pub(crate) store: Store,
+    pub(crate) groups: Groups,
+    let_memo: FxMap<(EnvId, LetId), VertexId>,
+    regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
+    pub(crate) limits: Limits,
+    steps: u64,
+    depth: u32,
+    /// Set when the budget is exhausted; evaluation then fails fast.
+    exhausted: bool,
+}
+
+impl Engine {
+    pub fn new(registry: Arc<Registry>) -> Engine {
+        Engine {
+            prog: Program::default(),
+            int: Interner::default(),
+            registry,
+            pkgs: Vec::new(),
+            store: Store::default(),
+            groups: Groups::default(),
+            let_memo: FxMap::default(),
+            regexes: FxMap::default(),
+            limits: Limits::default(),
+            steps: 0,
+            depth: 0,
+            exhausted: false,
+        }
+    }
+
+    /// The root vertex of a package, created on first use.
+    pub(crate) fn pkg_root(&mut self, p: PkgId) -> VertexId {
+        let idx = p.0 as usize;
+        if let Some(r) = self.pkgs.get(idx).and_then(|e| e.root) {
+            return r;
+        }
+        let root = self.store.new_vertex(Label::index(0), None);
+        self.store.vm(root).arc_type = crate::ir::ArcType::Member;
+        if let Some(entry) = self.pkgs.get(idx).cloned() {
+            let env = self.store.new_env(Env {
+                up: None,
+                vertex: root,
+                label: None,
+            });
+            if let Some(b) = entry.builtin {
+                self.install_builtin_pkg(root, b, env);
+            }
+            for f in entry.files {
+                self.store.vm(root).conjuncts.push(Conjunct {
+                    expr: ConjExpr::Expr(f),
+                    env,
+                    close: crate::store::CloseCtx::default(),
+                });
+            }
+            self.pkgs[idx].root = Some(root);
+        }
+        root
+    }
+
+    /// Counts a step; returns an error once the budget is exhausted.
+    pub(crate) fn step(&mut self) -> Result<(), Arc<Bottom>> {
+        self.steps += 1;
+        if self.steps > self.limits.max_steps {
+            self.exhausted = true;
+        }
+        if self.exhausted {
+            return Err(Bottom::eval("evaluation step budget exhausted").arc());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn enter(&mut self) -> Result<(), Arc<Bottom>> {
+        self.depth += 1;
+        if self.depth > self.limits.max_depth {
+            self.depth -= 1;
+            return Err(Bottom::new(ErrCode::StructuralCycle, "structural cycle").arc());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Walks `up` environments up from `env`.
+    pub(crate) fn env_up(&self, mut env: EnvId, up: u32) -> EnvId {
+        for _ in 0..up {
+            match self.store.env(env).up {
+                Some(e) => env = e,
+                None => break,
+            }
+        }
+        env
+    }
+
+    pub(crate) fn new_env(&mut self, up: Option<EnvId>, vertex: VertexId) -> EnvId {
+        self.store.new_env(Env {
+            up,
+            vertex,
+            label: None,
+        })
+    }
+
+    /// The vertex holding the value of a `let`, created once per environment.
+    pub(crate) fn let_vertex(&mut self, env: EnvId, id: LetId) -> VertexId {
+        if let Some(&v) = self.let_memo.get(&(env, id)) {
+            return v;
+        }
+        let parent = self.store.env(env).vertex;
+        let v = self.store.new_vertex(Label::index(0), Some(parent));
+        let vx = self.store.vm(v);
+        vx.arc_type = crate::ir::ArcType::Member;
+        vx.is_disjunct = true;
+        vx.conjuncts.push(Conjunct {
+            expr: ConjExpr::Expr(self.prog.let_expr(id)),
+            env,
+            close: crate::store::CloseCtx::default(),
+        });
+        self.let_memo.insert((env, id), v);
+        v
+    }
+
+    /// A temporary vertex holding one conjunct.
+    pub(crate) fn temp_vertex(&mut self, expr: ConjExpr, env: EnvId) -> VertexId {
+        let v = self.store.new_vertex(Label::index(0), None);
+        let vx = self.store.vm(v);
+        vx.arc_type = crate::ir::ArcType::Member;
+        vx.conjuncts.push(Conjunct {
+            expr,
+            env,
+            close: crate::store::CloseCtx::default(),
+        });
+        v
+    }
+
+    /// A finished vertex holding a value (used for builtin results and bindings).
+    pub(crate) fn value_vertex(&mut self, value: Value) -> VertexId {
+        if let Value::Vertex(v) = value {
+            return v;
+        }
+        let env = self.root_env();
+        self.temp_vertex(ConjExpr::Value(value), env)
+    }
+
+    /// An environment with no scope, for values that do not refer to anything.
+    pub(crate) fn root_env(&mut self) -> EnvId {
+        if self.store.envs.is_empty() {
+            let v = self.store.new_vertex(Label::index(0), None);
+            return self.new_env(None, v);
+        }
+        EnvId(0)
+    }
+
+    /// Returns a compiled regular expression (cached).
+    pub(crate) fn regex(&mut self, pattern: &Arc<str>) -> Result<&regex::Regex, String> {
+        if !self.regexes.contains_key(pattern) {
+            let r = regex::Regex::new(pattern).map_err(|e| {
+                let msg = e.to_string();
+                msg.lines().last().unwrap_or(&msg).trim().to_owned()
+            });
+            self.regexes.insert(pattern.clone(), r);
+        }
+        match self.regexes.get(pattern) {
+            Some(Ok(r)) => Ok(r),
+            Some(Err(e)) => Err(e.clone()),
+            None => Err("regex cache".into()),
+        }
+    }
+
+    /// The path of labels from the package root to `v`, skipping disjunct and let vertices.
+    pub fn path_of(&self, v: VertexId) -> Vec<Label> {
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        let mut n = 0;
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+            n += 1;
+            if n > 100_000 {
+                break;
+            }
+        }
+        out.reverse();
+        out
+    }
+
+    /// Formats a path like `a.b.0."c-d"`.
+    pub fn path_string(&self, path: &[Label]) -> String {
+        path.iter()
+            .map(|l| l.selector(&self.int))
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    /// Positions of the conjuncts of `v`.
+    pub(crate) fn conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
+        self.store
+            .v(v)
+            .conjuncts
+            .iter()
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) => Some(self.prog.pos(e)),
+                ConjExpr::Value(_) => None,
+            })
+            .collect()
+    }
+}

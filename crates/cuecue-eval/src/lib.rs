@@ -1,0 +1,43 @@
+//! The CUE evaluator: value model, compiler from syntax to IR, unification, disjunctions,
+//! closedness, comprehensions, builtins and JSON export. Pure: no I/O.
+//!
+//! See `README.md` in this crate for the architecture and `BUILTINS.md` for adding builtin
+//! packages.
+
+// Evaluator code is dense with short-lived bindings (`v`, `w`, `a`, `e`) and wide dispatch
+// matches; these pedantic lints fight that style without catching bugs.
+#![allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::match_same_arms,
+    clippy::struct_excessive_bools,
+    clippy::too_many_lines,
+    clippy::option_option,
+    clippy::single_match_else
+)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]
+
+pub mod builtin;
+mod compile;
+mod engine;
+mod error;
+mod export;
+mod hash;
+mod ir;
+mod kind;
+mod label;
+mod num;
+mod runtime;
+mod store;
+mod value;
+
+pub use compile::{CompileError, SourceFile};
+pub use engine::{Engine, Limits};
+pub use error::{Bottom, ErrCode};
+pub use export::ExportError;
+pub use ir::{PkgId, Pos};
+pub use kind::{DefaultMode, Kind};
+pub use label::Label;
+pub use num::{Num, NumKind};
+pub use runtime::Runtime;
+pub use store::VertexId;

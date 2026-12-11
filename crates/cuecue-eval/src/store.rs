@@ -1,0 +1,288 @@
+//! The value store: arenas of vertices and environments addressed by `u32` ids.
+//!
+//! A [`Vertex`] is a node of the value graph (Go `adt.Vertex`): a field, list element, or
+//! temporary value. It holds its declared conjuncts (expression + environment + closedness
+//! context), and after evaluation its arcs, scalar state, closedness groups and status.
+//! [`Env`]s are the runtime scopes a struct literal is evaluated in: `up` links the lexical
+//! parent, `vertex` is the struct the literal was evaluated into, so a reference `up: n` finds its
+//! struct by walking `n` environments up.
+
+use std::sync::Arc;
+
+use crate::error::Bottom;
+use crate::hash::FxMap;
+use crate::ir::{ArcType, ExprId, Pos};
+use crate::kind::{DefaultMode, Kind};
+use crate::label::Label;
+use crate::value::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct VertexId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct EnvId(pub u32);
+
+/// A closedness group (see `closedness.rs`). `GroupId(0)` is "no group".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub(crate) struct GroupId(pub u32);
+
+impl GroupId {
+    pub(crate) const NONE: GroupId = GroupId(0);
+
+    pub(crate) fn is_none(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// The closedness context a conjunct is evaluated in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub(crate) struct CloseCtx {
+    /// The group the conjunct's declarations belong to.
+    pub group: GroupId,
+    /// Inside a spread (`x...`): closedness of referenced values is dropped at every level.
+    pub open: bool,
+}
+
+/// What a conjunct holds.
+#[derive(Clone, Debug)]
+pub(crate) enum ConjExpr {
+    Expr(ExprId),
+    /// An already evaluated value (builtin results, comprehension variables, values from the
+    /// host).
+    Value(Value),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Conjunct {
+    pub expr: ConjExpr,
+    pub env: EnvId,
+    pub close: CloseCtx,
+}
+
+/// Evaluation progress of a vertex.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Status {
+    Unprocessed,
+    /// Conjuncts are being processed; arcs found so far are visible.
+    Expanding,
+    /// All conjuncts processed: arcs, scalar state and disjunctions are known.
+    Expanded,
+    /// Children are being finalized.
+    Finalizing,
+    /// Fully evaluated, recursively.
+    Final,
+}
+
+/// A runtime scope.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Env {
+    pub up: Option<EnvId>,
+    pub vertex: VertexId,
+    /// For pattern constraints and dynamic fields: the label of the field being evaluated.
+    pub label: Option<Label>,
+}
+
+/// One alternative of an evaluated disjunction.
+#[derive(Clone, Debug)]
+pub(crate) struct Disjunct {
+    pub value: Value,
+    pub mode: DefaultMode,
+}
+
+/// A recorded pattern constraint `[filter]: value`.
+#[derive(Clone, Debug)]
+pub(crate) struct Pattern {
+    pub filter: ExprId,
+    pub value: ExprId,
+    pub env: EnvId,
+    pub close: CloseCtx,
+}
+
+/// Which labels a closedness group allows in one vertex.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Allowed {
+    pub group: GroupId,
+    pub labels: Vec<Label>,
+    /// Indices into the vertex's patterns.
+    pub patterns: Vec<u32>,
+    pub open: bool,
+}
+
+/// Rarely used vertex state, boxed to keep [`Vertex`] small.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Extra {
+    pub patterns: Vec<Pattern>,
+    pub allowed: Vec<Allowed>,
+    /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
+    pub constraints: Vec<(Value, Pos)>,
+    /// `...T` element constraints of open lists.
+    pub list_rest: Vec<(ExprId, EnvId, CloseCtx)>,
+    pub disjuncts: Vec<Disjunct>,
+    /// For disjunct vertices: the term chosen for each disjunction.
+    pub choices: Vec<(DisjKey, u32)>,
+    /// The length of a closed list.
+    pub list_len: Option<u32>,
+    /// `...T` element constraints with the index they start at.
+    pub list_rest_start: Vec<u32>,
+}
+
+/// Identifies a disjunction within a vertex's conjuncts, so disjunct vertices can pick one of
+/// its terms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum DisjKey {
+    Expr(ExprId, EnvId),
+    Value(VertexId),
+}
+
+/// A node of the value graph.
+#[derive(Clone, Debug)]
+pub(crate) struct Vertex {
+    pub label: Label,
+    pub parent: Option<VertexId>,
+    pub arc_type: ArcType,
+    pub status: Status,
+    pub conjuncts: Vec<Conjunct>,
+    pub arcs: Vec<VertexId>,
+    /// Basic kinds still possible.
+    pub kind: Kind,
+    /// The concrete scalar, if any.
+    pub scalar: Option<Value>,
+    /// The error, if the vertex evaluated to bottom.
+    pub err: Option<Arc<Bottom>>,
+    /// Set when the vertex was replaced by another (structure sharing, single disjunct).
+    pub forward: Option<VertexId>,
+    /// The vertex is an evaluated disjunction with several remaining disjuncts.
+    pub is_disjunction: bool,
+    /// List: the vertex had a list literal; `closed_len` is the length when no `...` was seen.
+    pub is_list: bool,
+    pub list_open: bool,
+    /// The vertex had a struct literal.
+    pub is_struct: bool,
+    /// The vertex is a disjunct being evaluated (not a field of the tree).
+    pub is_disjunct: bool,
+    /// Positions of the conjuncts that determined the value, for messages.
+    pub pos: Vec<Pos>,
+    pub extra: Option<Box<Extra>>,
+}
+
+impl Vertex {
+    pub(crate) fn new(label: Label, parent: Option<VertexId>) -> Vertex {
+        Vertex {
+            label,
+            parent,
+            arc_type: ArcType::NotPresent,
+            status: Status::Unprocessed,
+            conjuncts: Vec::new(),
+            arcs: Vec::new(),
+            kind: Kind::TOP,
+            scalar: None,
+            err: None,
+            forward: None,
+            is_disjunction: false,
+            is_list: false,
+            list_open: false,
+            is_struct: false,
+            is_disjunct: false,
+            pos: Vec::new(),
+            extra: None,
+        }
+    }
+
+    pub(crate) fn extra(&mut self) -> &mut Extra {
+        self.extra.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn patterns(&self) -> &[Pattern] {
+        self.extra.as_ref().map_or(&[], |e| &e.patterns)
+    }
+
+    pub(crate) fn disjuncts(&self) -> &[Disjunct] {
+        self.extra.as_ref().map_or(&[], |e| &e.disjuncts)
+    }
+
+    pub(crate) fn constraints(&self) -> &[(Value, Pos)] {
+        self.extra.as_ref().map_or(&[], |e| &e.constraints)
+    }
+
+    pub(crate) fn allowed(&self) -> &[Allowed] {
+        self.extra.as_ref().map_or(&[], |e| &e.allowed)
+    }
+}
+
+/// Arenas of one evaluation.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Store {
+    pub(crate) vertices: Vec<Vertex>,
+    pub(crate) envs: Vec<Env>,
+    /// Index from (parent, label) to arc for vertices with many arcs.
+    pub(crate) arc_index: FxMap<(VertexId, Label), VertexId>,
+}
+
+/// Arc count above which lookups go through `arc_index`.
+pub(crate) const INDEX_THRESHOLD: usize = 8;
+
+impl Store {
+    pub(crate) fn new_vertex(&mut self, label: Label, parent: Option<VertexId>) -> VertexId {
+        let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
+        self.vertices.push(Vertex::new(label, parent));
+        id
+    }
+
+    pub(crate) fn new_env(&mut self, env: Env) -> EnvId {
+        let id = EnvId(u32::try_from(self.envs.len()).unwrap_or(u32::MAX));
+        self.envs.push(env);
+        id
+    }
+
+    pub(crate) fn v(&self, id: VertexId) -> &Vertex {
+        &self.vertices[id.0 as usize]
+    }
+
+    pub(crate) fn vm(&mut self, id: VertexId) -> &mut Vertex {
+        &mut self.vertices[id.0 as usize]
+    }
+
+    pub(crate) fn env(&self, id: EnvId) -> &Env {
+        &self.envs[id.0 as usize]
+    }
+
+    /// Follows forwarding to the vertex that holds the value.
+    pub(crate) fn deref(&self, mut id: VertexId) -> VertexId {
+        let mut n = 0;
+        while let Some(f) = self.v(id).forward {
+            id = f;
+            n += 1;
+            if n > 1000 {
+                break;
+            }
+        }
+        id
+    }
+
+    /// The arc of `v` with `label`, without evaluating anything.
+    pub(crate) fn arc(&self, v: VertexId, label: Label) -> Option<VertexId> {
+        let vx = self.v(v);
+        if vx.arcs.len() > INDEX_THRESHOLD {
+            return self.arc_index.get(&(v, label)).copied();
+        }
+        vx.arcs.iter().copied().find(|&a| self.v(a).label == label)
+    }
+
+    /// Adds a new arc to `v`.
+    pub(crate) fn push_arc(&mut self, v: VertexId, label: Label) -> VertexId {
+        let a = self.new_vertex(label, Some(v));
+        let n = self.v(v).arcs.len();
+        if n == INDEX_THRESHOLD {
+            let arcs = self.v(v).arcs.clone();
+            for x in arcs {
+                let l = self.v(x).label;
+                self.arc_index.insert((v, l), x);
+            }
+        }
+        self.vm(v).arcs.push(a);
+        if n >= INDEX_THRESHOLD {
+            self.arc_index.insert((v, label), a);
+        }
+        a
+    }
+}

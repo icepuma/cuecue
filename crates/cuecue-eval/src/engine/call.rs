@@ -1,0 +1,160 @@
+//! Calling builtins and running validators.
+
+use std::sync::Arc;
+
+use crate::builtin::{Call, FuncId};
+use crate::engine::Engine;
+use crate::error::{Bottom, ErrCode};
+use crate::ir::ExprId;
+use crate::kind::Kind;
+use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
+use crate::value::{Validator, Value};
+
+impl Engine {
+    pub(crate) fn call(&mut self, func: ExprId, args: &[ExprId], env: EnvId) -> Value {
+        let fv = self.eval_expr(func, env);
+        let f = match self.concrete(&fv) {
+            Value::Func(f) => f,
+            b @ Value::Bottom(_) => return b,
+            other => {
+                let s = self.fmt_value(&other);
+                return Value::bottom(Bottom::eval(format!("cannot call non-function {s}")));
+            }
+        };
+        let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
+        self.call_func(f, vals)
+    }
+
+    /// Calls builtin `f` (or makes a validator of it when one argument is missing).
+    pub(crate) fn call_func(&mut self, f: FuncId, vals: Vec<Value>) -> Value {
+        let Some(func) = self.registry.func(f).cloned() else {
+            return Value::bottom(Bottom::eval("unknown builtin"));
+        };
+        let want = func.params.len();
+        if func.validator && vals.len() + 1 == want {
+            for v in &vals {
+                if let Value::Bottom(_) = v {
+                    return v.clone();
+                }
+            }
+            return Value::Validator(Arc::new(Validator {
+                func: f,
+                args: vals,
+            }));
+        }
+        if vals.len() != want {
+            let which = if vals.len() < want { "few" } else { "many" };
+            return Value::bottom(Bottom::eval(format!(
+                "too {which} arguments in call to {} (have {}, want {want})",
+                func.name,
+                vals.len()
+            )));
+        }
+        let mut args = Vec::with_capacity(vals.len());
+        for (i, v) in vals.into_iter().enumerate() {
+            if func.raw {
+                args.push(v);
+                continue;
+            }
+            let c = self.concrete(&v);
+            if let Value::Bottom(_) = c {
+                return c;
+            }
+            let k = self.kind_of(&c);
+            let pk = func.params[i];
+            if !self.is_concrete_deep(&c) {
+                if k.overlaps(pk) {
+                    let s = self.fmt_value(&c);
+                    return Value::bottom(Bottom::incomplete(format!(
+                        "non-concrete argument {s} in call to {}",
+                        func.name
+                    )));
+                }
+            } else if !k.leq(pk) && (pk != Kind::BYTES || k != Kind::STRING) {
+                let s = self.fmt_value(&c);
+                return Value::bottom(Bottom::eval(format!(
+                    "cannot use {s} (type {}) as {} in argument {} to {}",
+                    k.name(),
+                    pk.name(),
+                    i + 1,
+                    func.name
+                )));
+            }
+            args.push(c);
+        }
+        let name = func.name.clone();
+        let mut call = Call {
+            eng: self,
+            args,
+            name,
+        };
+        match (func.imp)(&mut call) {
+            Ok(v) => v.0,
+            Err(e) => {
+                let mut b = Engine::call_error(&func, e);
+                if func.name == "error" {
+                    b.code = ErrCode::User;
+                }
+                Value::bottom(b)
+            }
+        }
+    }
+
+    /// Checks a concrete value against a validator.
+    pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
+        let mut args = vec![val.clone()];
+        args.extend(vd.args.iter().cloned());
+        match self.call_func(vd.func, args) {
+            Value::Bool(true) => Ok(()),
+            Value::Bool(false) => Err(Bottom::eval(format!(
+                "invalid value {} (does not satisfy {})",
+                self.fmt_value(val),
+                self.fmt_value(&Value::Validator(Arc::new(vd.clone())))
+            ))),
+            Value::Bottom(b) => {
+                let mut b = (*b).clone();
+                if !b.is_incomplete() {
+                    b.msg = format!(
+                        "invalid value {} (does not satisfy {}): {}",
+                        self.fmt_value(val),
+                        self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
+                        b.msg
+                    );
+                }
+                Err(b)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Fills a package root vertex with the members of a builtin package.
+    pub(crate) fn install_builtin_pkg(&mut self, root: VertexId, idx: usize, env: EnvId) {
+        let members = self.registry.package_members(idx).to_vec();
+        for (name, v) in members {
+            let label = crate::label::Label::ident(&mut self.int, &name, "");
+            let a = self.store.push_arc(root, label);
+            let ax = self.store.vm(a);
+            ax.arc_type = crate::ir::ArcType::Member;
+            // A single-parameter validator is usable as a value: make it a validator.
+            let val = match v {
+                Value::Func(f)
+                    if self
+                        .registry
+                        .func(f)
+                        .is_some_and(|x| x.validator && x.params.len() == 1) =>
+                {
+                    Value::Validator(Arc::new(Validator {
+                        func: f,
+                        args: Vec::new(),
+                    }))
+                }
+                other => other,
+            };
+            self.store.vm(a).conjuncts.push(Conjunct {
+                expr: ConjExpr::Value(val),
+                env,
+                close: CloseCtx::default(),
+            });
+        }
+    }
+}

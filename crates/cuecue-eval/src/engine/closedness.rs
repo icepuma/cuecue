@@ -1,0 +1,244 @@
+//! Closedness with group ids (the "definition-ID set" design).
+//!
+//! Every conjunct carries a [`CloseCtx`]. A *group* is one closing point: a definition, a
+//! `close()` call or a `#{}` literal. Groups form a tree: a group referenced from inside another
+//! one (an embedded or unified definition) is *nested* under it. A struct literal evaluated in
+//! group `g` declares its labels, patterns and `...` in `g` and in every ancestor of `g`.
+//!
+//! A vertex records, per group that reaches it, what that group allows ([`Allowed`]). A regular
+//! field is allowed only if every group of the vertex allows it. Hidden fields and definitions
+//! are exempt. Group ids of child fields are derived deterministically (`child`), so all
+//! declarations of a definition for the same field land in the same group.
+
+use crate::engine::Engine;
+use crate::error::Bottom;
+use crate::hash::FxMap;
+use crate::label::Label;
+use crate::store::{Allowed, CloseCtx, GroupId, VertexId};
+
+#[derive(Debug, Clone, Copy)]
+struct Node {
+    parent: GroupId,
+    recursive: bool,
+}
+
+/// The group tree.
+#[derive(Debug, Clone)]
+pub(crate) struct Groups {
+    nodes: Vec<Node>,
+    child: FxMap<(GroupId, Label), GroupId>,
+    nest: FxMap<(GroupId, GroupId), GroupId>,
+    def_roots: FxMap<(u32, Label), GroupId>,
+}
+
+impl Default for Groups {
+    fn default() -> Self {
+        Groups {
+            // Index 0 is GroupId::NONE.
+            nodes: vec![Node {
+                parent: GroupId::NONE,
+                recursive: false,
+            }],
+            child: FxMap::default(),
+            nest: FxMap::default(),
+            def_roots: FxMap::default(),
+        }
+    }
+}
+
+impl Groups {
+    fn add(&mut self, parent: GroupId, recursive: bool) -> GroupId {
+        let id = GroupId(u32::try_from(self.nodes.len()).unwrap_or(u32::MAX));
+        self.nodes.push(Node { parent, recursive });
+        id
+    }
+
+    /// A fresh group (for `close()`: not recursive).
+    pub(crate) fn fresh(&mut self, recursive: bool) -> GroupId {
+        self.add(GroupId::NONE, recursive)
+    }
+
+    pub(crate) fn parent(&self, g: GroupId) -> GroupId {
+        self.nodes
+            .get(g.0 as usize)
+            .map_or(GroupId::NONE, |n| n.parent)
+    }
+
+    /// The group of field `label` of a value in group `g`.
+    pub(crate) fn child(&mut self, g: GroupId, label: Label) -> GroupId {
+        if g.is_none() {
+            return GroupId::NONE;
+        }
+        let node = self.nodes[g.0 as usize];
+        if !node.recursive {
+            return GroupId::NONE;
+        }
+        if let Some(&c) = self.child.get(&(g, label)) {
+            return c;
+        }
+        let parent = self.child(node.parent, label);
+        let c = self.add(parent, true);
+        self.child.insert((g, label), c);
+        c
+    }
+
+    /// `g` nested under `p`.
+    pub(crate) fn nest(&mut self, g: GroupId, p: GroupId) -> GroupId {
+        if g.is_none() {
+            return p;
+        }
+        if p.is_none() || g == p {
+            return g;
+        }
+        if let Some(&n) = self.nest.get(&(g, p)) {
+            return n;
+        }
+        let node = self.nodes[g.0 as usize];
+        let parent = if node.parent.is_none() {
+            p
+        } else {
+            self.nest(node.parent, p)
+        };
+        let n = self.add(parent, node.recursive);
+        self.nest.insert((g, p), n);
+        n
+    }
+
+    /// The group of a definition field declared in struct literal `site`.
+    pub(crate) fn def_root(&mut self, site: u32, label: Label) -> GroupId {
+        if let Some(&g) = self.def_roots.get(&(site, label)) {
+            return g;
+        }
+        let g = self.add(GroupId::NONE, true);
+        self.def_roots.insert((site, label), g);
+        g
+    }
+
+    /// The group and its ancestors.
+    fn chain(&self, mut g: GroupId) -> Vec<GroupId> {
+        let mut out = Vec::new();
+        while !g.is_none() && out.len() < 10_000 {
+            out.push(g);
+            g = self.parent(g);
+        }
+        out
+    }
+}
+
+impl Engine {
+    /// The closedness context for a field `label` declared by a conjunct in `ctx` inside struct
+    /// literal `site`.
+    pub(crate) fn child_ctx(&mut self, ctx: CloseCtx, label: Label, site: u32) -> CloseCtx {
+        let group = if label.is_def() && !ctx.open {
+            if ctx.group.is_none() {
+                self.groups.def_root(site, label)
+            } else {
+                let c = self.groups.child(ctx.group, label);
+                if c.is_none() {
+                    self.groups.def_root(site, label)
+                } else {
+                    c
+                }
+            }
+        } else {
+            self.groups.child(ctx.group, label)
+        };
+        CloseCtx {
+            group,
+            open: ctx.open,
+        }
+    }
+
+    /// The context of a conjunct `inner` copied through a reference made in context `outer`.
+    pub(crate) fn combine_ctx(&mut self, inner: CloseCtx, outer: CloseCtx) -> CloseCtx {
+        if outer.open {
+            return outer;
+        }
+        CloseCtx {
+            group: self.groups.nest(inner.group, outer.group),
+            open: inner.open,
+        }
+    }
+
+    fn allowed_entry(&mut self, v: VertexId, g: GroupId) -> &mut Allowed {
+        let ex = self.store.vm(v).extra();
+        let i = if let Some(i) = ex.allowed.iter().position(|a| a.group == g) {
+            i
+        } else {
+            ex.allowed.push(Allowed {
+                group: g,
+                ..Allowed::default()
+            });
+            ex.allowed.len() - 1
+        };
+        &mut ex.allowed[i]
+    }
+
+    /// Registers group `g` (and its ancestors) as applying to `v`.
+    pub(crate) fn ensure_groups(&mut self, v: VertexId, g: GroupId) {
+        for g in self.groups.chain(g) {
+            self.allowed_entry(v, g);
+        }
+    }
+
+    pub(crate) fn declare_label(&mut self, v: VertexId, g: GroupId, label: Label) {
+        for g in self.groups.chain(g) {
+            let a = self.allowed_entry(v, g);
+            if !a.labels.contains(&label) {
+                a.labels.push(label);
+            }
+        }
+    }
+
+    pub(crate) fn declare_pattern(&mut self, v: VertexId, g: GroupId, idx: u32) {
+        for g in self.groups.chain(g) {
+            self.allowed_entry(v, g).patterns.push(idx);
+        }
+    }
+
+    pub(crate) fn declare_open(&mut self, v: VertexId, g: GroupId) {
+        if let Some(&first) = self.groups.chain(g).first() {
+            self.allowed_entry(v, first).open = true;
+        }
+    }
+
+    /// Marks arcs that some group of `v` does not allow.
+    pub(crate) fn check_closedness(&mut self, v: VertexId) {
+        if self.store.v(v).allowed().is_empty() {
+            return;
+        }
+        let arcs = self.store.v(v).arcs.clone();
+        for a in arcs {
+            let label = self.store.v(a).label;
+            if !label.is_regular() {
+                continue;
+            }
+            if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent {
+                continue;
+            }
+            if !self.allows(v, label) {
+                let pos = self.conjunct_positions(a);
+                let b = Bottom::eval("field not allowed").at_all(&pos).arc();
+                let ax = self.store.vm(a);
+                ax.err = Some(b);
+            }
+        }
+    }
+
+    /// Whether every closedness group of `v` allows `label`.
+    pub(crate) fn allows(&mut self, v: VertexId, label: Label) -> bool {
+        let allowed = self.store.v(v).allowed().to_vec();
+        'groups: for a in &allowed {
+            if a.open || a.labels.contains(&label) {
+                continue;
+            }
+            for &p in &a.patterns {
+                if self.pattern_matches(v, p as usize, label) {
+                    continue 'groups;
+                }
+            }
+            return false;
+        }
+        true
+    }
+}

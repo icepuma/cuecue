@@ -18,6 +18,7 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 dashu-int = { version = "0.6", default-features = false, features = ["std"] }
 divan = "0.1"
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 
 [workspace.lints.rust]
