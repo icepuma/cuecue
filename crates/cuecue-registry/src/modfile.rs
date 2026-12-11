@@ -528,6 +528,73 @@ fn read_expr(ast: &Ast, src: &str, id: ExprId) -> Result<Lit, String> {
     })
 }
 
+impl ModFile {
+    /// Converts a legacy module file into one [`ModFile::parse_non_strict`] accepts (Go's
+    /// `modfile.FixLegacy`): it adds `language.version`, moves every field but `module` into
+    /// `custom.legacy`, and defaults an empty module path to `test.example`. A file that already
+    /// parses is returned as parsed.
+    pub fn fix_legacy(data: &[u8], filename: &str) -> Result<Self> {
+        if let Ok(f) = parse(data, filename, false) {
+            return Ok(f);
+        }
+        let err = |reason: String| Error::ModFile {
+            file: filename.to_owned(),
+            reason,
+        };
+        let src = std::str::from_utf8(data)
+            .map_err(|_| err("invalid module file syntax: invalid UTF-8".into()))?;
+        let value =
+            read_data_file(src).map_err(|e| err(format!("invalid module file syntax: {e}")))?;
+        let Lit::Struct(fields) = value else {
+            return Err(err("module file is not a struct".into()));
+        };
+        let mut module = "test.example".to_owned();
+        let mut legacy = Vec::new();
+        for (k, v) in fields {
+            if k != "module" {
+                legacy.push((k, v));
+                continue;
+            }
+            match v {
+                Lit::String(s) if !s.is_empty() => module = s,
+                Lit::String(_) => {}
+                other => {
+                    return Err(err(format!(
+                        "module field has unexpected type {}",
+                        go_type_name(&other)
+                    )));
+                }
+            }
+        }
+        let f = ModFile {
+            module,
+            // A legacy file is unlikely to use new language features (cuelang.org/issue/3222).
+            language: Some("v0.9.0".to_owned()),
+            custom: (!legacy.is_empty())
+                .then(|| Lit::Struct(vec![("legacy".to_owned(), Lit::Struct(legacy))])),
+            ..ModFile::default()
+        };
+        // Round-trip so the result is exactly what a later parse of the written file gives.
+        let fixed = f.format();
+        parse(fixed.as_bytes(), &format!("fixed-{filename}"), false).map_err(|e| {
+            Error::Resolve(format!("cannot parse resulting module file {fixed:?}: {e}"))
+        })
+    }
+}
+
+/// The Go type `cue.Value.Decode` gives a value decoded into `any`, for error messages.
+fn go_type_name(v: &Lit) -> &'static str {
+    match v {
+        Lit::Null => "<nil>",
+        Lit::Bool(_) => "bool",
+        Lit::Number(n) if n.contains(['.', 'e', 'E']) => "float64",
+        Lit::Number(_) => "int64",
+        Lit::String(_) => "string",
+        Lit::List(_) => "[]interface {}",
+        Lit::Struct(_) => "map[string]interface {}",
+    }
+}
+
 // ---- formatting ----
 
 enum Line {

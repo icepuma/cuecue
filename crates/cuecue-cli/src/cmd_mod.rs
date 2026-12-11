@@ -7,6 +7,8 @@ use cuecue_registry::{Dep, LANGUAGE_VERSION, ModFile, ModuleCache, check_path};
 
 use crate::{Fail, Result};
 
+mod rename;
+
 #[derive(Subcommand, Debug)]
 pub(crate) enum ModCmd {
     /// initialize new module in current directory
@@ -35,6 +37,10 @@ pub(crate) enum ModCmd {
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
         deps: Option<bool>,
     },
+    /// fix a legacy cue.mod/module.cue file
+    Fix,
+    /// rename the current module
+    Rename { new_module_path: String },
     /// edit cue.mod/module.cue
     Edit {
         #[arg(long = "drop-require")]
@@ -58,6 +64,14 @@ pub(crate) enum ModCmd {
 
 fn err(e: impl std::fmt::Display) -> Fail {
     Fail::new(e.to_string())
+}
+
+/// A module file error as Go prints it: the reason alone, without our file prefix.
+fn modfile_err(e: cuecue_registry::Error) -> Fail {
+    match e {
+        cuecue_registry::Error::ModFile { reason, .. } => Fail::new(reason),
+        e => err(e),
+    }
 }
 
 /// Go's `suggestModCommand`: point at `cue mod fix` or `cue mod tidy` where they would help.
@@ -249,8 +263,23 @@ fn resolve(modules: &[String], deps: bool) -> Result<()> {
     Ok(())
 }
 
+/// `cue mod fix` (Go's `runModFix`): rewrites a legacy module file, leaving an already valid
+/// one untouched when formatting would not change it.
+fn fix() -> Result<()> {
+    let path = module_file(&module_root()?);
+    let data = std::fs::read(&path).map_err(err)?;
+    let mf = ModFile::fix_legacy(&data, &path.display().to_string()).map_err(err)?;
+    let new = mf.format();
+    if new.as_bytes() == data {
+        return Ok(());
+    }
+    std::fs::write(&path, new).map_err(err)
+}
+
 pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
     match cmd {
+        ModCmd::Fix => fix(),
+        ModCmd::Rename { new_module_path } => rename::rename(new_module_path),
         ModCmd::Resolve { modules, deps } => resolve(modules, deps.unwrap_or(false)),
         ModCmd::Init {
             module,

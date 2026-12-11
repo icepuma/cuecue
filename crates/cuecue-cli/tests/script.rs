@@ -49,7 +49,7 @@ struct Background {
 }
 
 /// `cue mod` commands cuecue does not implement.
-const MOD_OUT_OF_SCOPE: &[&str] = &["fix", "mirror", "publish", "registry", "rename", "upgrade"];
+const MOD_OUT_OF_SCOPE: &[&str] = &["mirror", "publish", "registry", "upgrade"];
 
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &[
