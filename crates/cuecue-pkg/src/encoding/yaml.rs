@@ -40,7 +40,7 @@ pub fn package() -> Package {
                 check(c, &v, true)?;
                 docs.push(to_data(c, &v)?);
             }
-            let roots = docs.iter().filter_map(|d| d.root());
+            let roots = docs.iter().filter_map(cuecue_encoding::Data::root);
             Ok(Val::string(yaml::encode_stream(roots)))
         })
         .func("Unmarshal", &[bs], Kind::TOP, |c| {
