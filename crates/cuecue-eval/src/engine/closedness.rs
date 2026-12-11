@@ -299,6 +299,7 @@ impl Engine {
             if !self.allows(v, label) {
                 let pos = self.conjunct_positions(a);
                 let b = Bottom::eval("field not allowed").at_all(&pos).arc();
+                self.unshare(a);
                 let ax = self.store.vm(a);
                 ax.err = Some(b);
             }

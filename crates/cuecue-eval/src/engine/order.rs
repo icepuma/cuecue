@@ -54,6 +54,23 @@ impl Graph {
 }
 
 impl Engine {
+    /// The arcs of the value of `v` (following forwarding) in export order: a plain shared
+    /// vertex keeps its target's order, a typed shared one sorts by name (see `Vertex::sorted`).
+    pub(crate) fn export_order(&mut self, v: VertexId) -> Vec<VertexId> {
+        let mut sorted = false;
+        let mut c = v;
+        while let Some(f) = self.store.v(c).forward {
+            sorted |= self.store.v(c).sorted;
+            c = f;
+        }
+        if !sorted {
+            return self.field_order(c);
+        }
+        let mut arcs = self.store.v(c).arcs.clone();
+        arcs.sort_by(|&a, &b| self.cmp_label(self.store.v(a).label, self.store.v(b).label));
+        arcs
+    }
+
     /// The arcs of `v` in export order.
     pub(crate) fn field_order(&mut self, v: VertexId) -> Vec<VertexId> {
         let arcs = self.store.v(v).arcs.clone();

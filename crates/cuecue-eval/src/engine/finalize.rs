@@ -41,13 +41,18 @@ impl Engine {
         }
         self.store.vm(v).status = Status::Finalizing;
         let arcs = self.store.v(v).arcs.clone();
-        for a in arcs {
+        for &a in &arcs {
             if self.store.v(a).arc_type == ArcType::Member {
                 self.finalize(a);
             }
         }
         self.check_composite_validators(v);
-        self.store.vm(v).status = Status::Final;
+        let deep = arcs.iter().all(|&a| {
+            self.store.v(a).arc_type != ArcType::Member || self.store.v(self.store.deref(a)).deep
+        });
+        let vx = self.store.vm(v);
+        vx.status = Status::Final;
+        vx.deep = deep;
         self.leave();
     }
 }

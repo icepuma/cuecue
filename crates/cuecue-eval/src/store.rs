@@ -129,6 +129,8 @@ pub(crate) struct Extra {
     /// Vertices whose conjuncts were unified into this one through references (for
     /// structural cycle detection).
     pub followed: Vec<VertexId>,
+    /// Those of them unified outside a spread (`x...`), whose closedness applies here.
+    pub typed: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
@@ -180,6 +182,14 @@ pub(crate) struct Vertex {
     pub err: Option<Arc<Bottom>>,
     /// Set when the vertex was replaced by another (structure sharing, single disjunct).
     pub forward: Option<VertexId>,
+    /// `forward` is structure sharing (see `share.rs`).
+    pub shared: bool,
+    /// Its fields export sorted by name: Go evaluates this typed reference anew, its copied
+    /// struct literals form a cycle (see `share.rs`).
+    pub sorted: bool,
+    /// Final, and so is every member arc, recursively (a vertex can be marked final while a
+    /// descendant is still being finalized further up the stack).
+    pub deep: bool,
     /// The vertex is an evaluated disjunction with several remaining disjuncts.
     pub is_disjunction: bool,
     /// List: the vertex had a list literal; `closed_len` is the length when no `...` was seen.
@@ -207,6 +217,9 @@ impl Vertex {
             scalar: None,
             err: None,
             forward: None,
+            shared: false,
+            sorted: false,
+            deep: false,
             is_disjunction: false,
             is_list: false,
             list_open: false,

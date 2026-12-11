@@ -88,6 +88,19 @@ impl Engine {
         if let Some(p) = &mut self.probe {
             p.expanded.push(v);
         }
+        if let Some((w, typed)) = self.share_target(v) {
+            let vx = self.store.vm(v);
+            vx.forward = Some(w);
+            vx.shared = true;
+            vx.sorted = typed;
+            vx.status = Status::Expanded;
+            self.expand(w);
+            return;
+        }
+        if self.store.v(v).status != Status::Unprocessed {
+            // Evaluated while deciding, through a reference cycle.
+            return;
+        }
         if let Err(b) = self.enter() {
             let vx = self.store.vm(v);
             vx.err = Some(b);
@@ -95,6 +108,7 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Expanding;
+        self.expanding += 1;
         let mut ctx = NodeCtx {
             v,
             pending: Vec::new(),
@@ -140,6 +154,7 @@ impl Engine {
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
         }
+        self.expanding -= 1;
         self.leave();
     }
 
@@ -196,6 +211,7 @@ impl Engine {
     }
 
     pub(crate) fn add_err(&mut self, v: VertexId, b: Arc<Bottom>) {
+        self.unshare(v);
         let vx = self.store.vm(v);
         vx.err = Some(match vx.err.take() {
             Some(e) => combine(e, b),
@@ -363,7 +379,7 @@ impl Engine {
     /// unified `w` through a reference.
     // ponytail: walks the ancestor chain per reference, O(depth); keep a persistent set per
     // vertex if deep trees make this hot.
-    fn followed_above(&self, v: VertexId, w: VertexId) -> bool {
+    pub(crate) fn followed_above(&self, v: VertexId, w: VertexId) -> bool {
         let mut a = v;
         while self.store.v(a).is_disjunct {
             match self.store.v(a).parent {
@@ -399,7 +415,7 @@ impl Engine {
     }
 
     /// Whether `a` is `v` or one of its ancestors.
-    fn is_ancestor(&self, a: VertexId, v: VertexId) -> bool {
+    pub(crate) fn is_ancestor(&self, a: VertexId, v: VertexId) -> bool {
         let mut cur = Some(v);
         let mut n = 0;
         while let Some(c) = cur {
@@ -490,7 +506,11 @@ impl Engine {
         } else {
             ctx.noncyclic = true;
         }
-        self.store.vm(ctx.v).extra().followed.push(w);
+        let ex = self.store.vm(ctx.v).extra();
+        ex.followed.push(w);
+        if !close.open {
+            ex.typed.push(w);
+        }
         let conjuncts = self.store.v(w).conjuncts.clone();
         if conjuncts.is_empty() {
             self.add_computed(ctx, w, close);

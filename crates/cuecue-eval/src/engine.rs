@@ -27,6 +27,7 @@ mod order;
 mod print;
 mod resolve;
 mod scalar;
+mod share;
 mod unify;
 
 use std::sync::Arc;
@@ -101,6 +102,10 @@ pub struct Engine {
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
+    /// How many vertices are being expanded (on the evaluation stack).
+    pub(crate) expanding: u32,
+    /// Vertices deciding whether to share (see `share.rs`).
+    pub(crate) sharing: Vec<VertexId>,
     /// Disjunctions of the vertices whose disjuncts are being evaluated that come after the
     /// one being expanded (see `process_disjunctions`).
     pub(crate) disj_siblings: Vec<crate::store::DisjKey>,
@@ -125,6 +130,8 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
+            expanding: 0,
+            sharing: Vec::new(),
             disj_siblings: Vec::new(),
         }
     }
