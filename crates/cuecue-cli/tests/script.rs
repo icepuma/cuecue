@@ -37,6 +37,8 @@ struct Script {
     stdin: Option<String>,
     /// Commands started with a trailing `&`, collected by `wait`.
     background: Vec<Background>,
+    /// Registries started by `memregistry`, stopped when the script ends.
+    servers: Vec<registry::Server>,
 }
 
 /// A background `exec`: its command line, expectation and running thread.
@@ -49,19 +51,10 @@ struct Background {
 }
 
 /// `cue mod` commands cuecue does not implement.
-const MOD_OUT_OF_SCOPE: &[&str] = &["fix", "mirror", "publish", "registry", "rename", "upgrade"];
+const MOD_OUT_OF_SCOPE: &[&str] = &["registry", "upgrade"];
 
 /// `cue` commands cuecue does not implement.
-const OUT_OF_SCOPE: &[&str] = &[
-    "cmd",
-    "trim",
-    "login",
-    "lsp",
-    "exp",
-    "completion",
-    "add",
-    "refactor",
-];
+const OUT_OF_SCOPE: &[&str] = &["trim", "lsp", "exp", "completion", "add", "refactor"];
 
 const SUPPORTED: &[&str] = &[
     "exec",
@@ -88,6 +81,9 @@ const SUPPORTED: &[&str] = &[
     "find-files",
     "mod-time",
     "strconv-unquote",
+    "memregistry",
+    "get-manifest",
+    "oauthregistry",
 ];
 
 /// The program `exec` runs: the `cue` binary (also as Go's `cue_exitzero`, which ignores the
@@ -96,9 +92,15 @@ const SUPPORTED: &[&str] = &[
 fn program(name: &str, bin: &Path) -> Option<PathBuf> {
     match name {
         "cue" | "cue_exitzero" => Some(bin.to_path_buf()),
-        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" | "testcmd" => None,
+        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" => None,
+        "testcmd" => Some(test_bin().join("testcmd")),
         _ => lookpath(name),
     }
+}
+
+/// The commands Go's test binary provides (`testcmd`).
+fn test_bin() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bin")
 }
 
 /// `exec.LookPath` on the host `$PATH`.
@@ -414,7 +416,7 @@ impl Script {
                 } else {
                     self.read(&w[0])?
                 };
-                let re = Regex::new(&format!("(?m){pat}"))
+                let re = Regex::new(&format!("(?m){}", go_literal_braces(&pat)))
                     .map_err(|e| format!("bad regexp {pat}: {e}"))?;
                 let n = re.find_iter(&text).count();
                 let ok = count.map_or(n > 0, |c| n == c);
@@ -540,6 +542,40 @@ impl Script {
                     .as_nanos();
                 self.stdout = ns.to_string().into_bytes();
             }
+            "memregistry" => {
+                let (name, flags) = args.split_last().ok_or("usage: memregistry [-auth=username:password] [-error=CODE[:message]] <envvar-name>")?;
+                let s = match registry::memregistry(flags) {
+                    Ok(s) => s,
+                    Err(None) => return Err("usage: memregistry [-auth=username:password] [-error=CODE[:message]] <envvar-name>".into()),
+                    Err(Some(e)) if neg => {
+                        self.stderr = e.into_bytes();
+                        return Ok(false);
+                    }
+                    Err(Some(e)) => return Err(e),
+                };
+                self.env.push((name.clone(), s.host.clone()));
+                self.servers.push(s);
+            }
+            "oauthregistry" => {
+                let [mode] = args else {
+                    return Err("usage: oauthregistry <mode>".into());
+                };
+                if neg {
+                    return Err("usage: oauthregistry <mode>".into());
+                }
+                let s = registry::Server::oauth(mode)
+                    .map_err(|e| e.unwrap_or_else(|| format!("unknown mode: {mode:?}")))?;
+                self.env
+                    .push(("CUE_REGISTRY".into(), format!("{}+insecure", s.host)));
+                self.servers.push(s);
+            }
+            "get-manifest" => {
+                if args.len() != 2 {
+                    return Err("usage: get-manifest OCI-ref@tag dest-file".into());
+                }
+                let data = get_manifest(&args[0])?;
+                fs::write(self.path(&args[1]), data).map_err(|e| e.to_string())?;
+            }
             "strconv-unquote" => {
                 let mut out = Vec::new();
                 for a in args {
@@ -552,6 +588,60 @@ impl Script {
         }
         Ok(false)
     }
+}
+
+/// `get-manifest`: the manifest `host/repository:tag` refers to, fetched over plain HTTP from a
+/// test registry.
+/// Go's RE2 reads a `{` that does not start a repetition (`{n}`, `{n,}`, `{n,m}`) as a literal;
+/// Rust's `regex` rejects it, so escape those.
+fn go_literal_braces(pat: &str) -> String {
+    let rep = Regex::new(r"^\{\d+(,\d*)?\}").expect("regex");
+    let mut out = String::with_capacity(pat.len());
+    let mut chars = pat.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                if let Some((_, n)) = chars.next() {
+                    out.push(n);
+                }
+            }
+            '{' if !rep.is_match(&pat[i..]) => out.push_str("\\{"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn get_manifest(reference: &str) -> Result<Vec<u8>, String> {
+    use std::io::{Read as _, Write as _};
+    let bad = || format!("invalid OCI reference {reference:?}");
+    let (host, rest) = reference.split_once('/').ok_or_else(bad)?;
+    let (repo, tag) = rest
+        .rsplit_once(':')
+        .ok_or_else(|| format!("no tag in OCI reference {reference:?}"))?;
+    let mut conn = std::net::TcpStream::connect(host).map_err(|e| e.to_string())?;
+    write!(
+        conn,
+        "GET /v2/{repo}/manifests/{tag} HTTP/1.1\r\nHost: {host}\r\nAccept: application/vnd.oci.image.manifest.v1+json\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|e| e.to_string())?;
+    conn.shutdown(std::net::Shutdown::Write)
+        .map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    conn.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("malformed HTTP rawonse")?;
+    let head = String::from_utf8_lossy(&raw[..header_end]);
+    if !head.starts_with("HTTP/1.1 200") {
+        return Err(format!(
+            "get-manifest: {}",
+            head.lines().next().unwrap_or("")
+        ));
+    }
+    Ok(raw[header_end + 4..].to_vec())
 }
 
 /// Removes a work tree, first making everything in it writable: the module cache is read-only
@@ -668,7 +758,14 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
     let w = work.display().to_string();
     let mut env: Vec<(String, String)> = vec![
         ("WORK".into(), w.clone()),
-        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+        // Go's TestScript puts the commands of its test binary on `$PATH`.
+        (
+            "PATH".into(),
+            std::env::join_paths(std::iter::once(test_bin()).chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )))
+            .map_or(String::new(), |p| p.to_string_lossy().into_owned()),
+        ),
         ("HOME".into(), format!("{w}/.home")),
         ("TMPDIR".into(), format!("{w}/.tmp")),
         ("CUE_CONFIG_DIR".into(), format!("{w}/.config")),
@@ -678,6 +775,9 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         ("CUE_LANGUAGE_VERSION".into(), "v0.18.0".into()),
         ("CUE_LANGUAGE_VERSION_BUGFIX".into(), "v0.18.99".into()),
         ("CUE_REGISTRY".into(), "none".into()),
+        // `gotooltest.Setup`: the Go toolchain's target (`cmpenv` expands `$GOOS`).
+        ("GOOS".into(), go_os().into()),
+        ("GOARCH".into(), go_arch().into()),
     ];
     // Held until the script ends.
     let _servers = match registry::setup(&work) {
@@ -698,6 +798,7 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         stderr: Vec::new(),
         stdin: None,
         background: Vec::new(),
+        servers: Vec::new(),
     };
     for (n, line) in comment.lines().enumerate() {
         let mut l = line.trim();
@@ -844,5 +945,23 @@ fn scripts() -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{} scripts regressed", regressed.len()))
+    }
+}
+
+/// Go's `runtime.GOOS` for this host.
+fn go_os() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        o => o,
+    }
+}
+
+/// Go's `runtime.GOARCH` for this host.
+fn go_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        "x86" => "386",
+        a => a,
     }
 }

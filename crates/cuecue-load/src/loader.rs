@@ -218,7 +218,18 @@ impl<'a> Loader<'a> {
         }
         let dot = [".".to_owned()];
         let args = if args.is_empty() { &dot[..] } else { args };
-        let (pkgs, files) = crate::args::split_args(args);
+        // Go's `Config.normalizeArgs`: an absolute argument is made relative to the working
+        // directory, so `/m/pkg` loads like `./pkg`.
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| match crate::path::resolve("", a) {
+                Some(p) if a.starts_with('/') => {
+                    format!("./{}", crate::path::rel_path(&self.dir, &p))
+                }
+                _ => a.clone(),
+            })
+            .collect();
+        let (pkgs, files) = crate::args::split_args(&args);
         if let Some(abs) = self.absolute_package(&pkgs)? {
             let args: Vec<String> = args
                 .iter()

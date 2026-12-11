@@ -347,12 +347,47 @@ impl Engine {
         out
     }
 
+    /// The path Go gives an error that arises in `v` (`errNode`): an inline value such as
+    /// `(x & {a: 1}).a` is not rooted, so the path is relative to it.
+    pub(crate) fn err_path(&self, v: VertexId) -> Vec<Label> {
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                break;
+            }
+            if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+        }
+        out.reverse();
+        out
+    }
+
     /// Formats a path like `a.b.0."c-d"`.
     pub fn path_string(&self, path: &[Label]) -> String {
         path.iter()
             .map(|l| l.selector(&self.int))
             .collect::<Vec<_>>()
             .join(".")
+    }
+
+    /// The position of the value of `v` as Go's `Pos(v.Value())`: that of its single basic
+    /// type or constraint, none for a conjunction of several.
+    pub(crate) fn value_pos(&self, v: VertexId) -> Vec<Pos> {
+        let x = self.store.v(v);
+        let cs = x.constraints();
+        let implied = (cs.iter()).fold(crate::kind::Kind::TOP, |k, (c, _)| {
+            k & self.constraint_kind(c)
+        });
+        let basic = cs.is_empty() || x.kind != implied;
+        match (cs, basic) {
+            ([(_, p)], false) => vec![*p],
+            ([], true) => x.pos.first().copied().into_iter().collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Positions of the conjuncts of `v`.

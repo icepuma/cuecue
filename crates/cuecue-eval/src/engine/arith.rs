@@ -349,11 +349,16 @@ impl Engine {
             Value::Bytes(b) => b.len(),
             b @ Value::Bottom(_) => return b.clone(),
             Value::Vertex(w) if self.store.v(self.store.deref(*w)).is_disjunction => {
-                // Go: the subject evaluates to nothing (an unresolved disjunction).
+                // Go: evaluating the subject records getDefault's error and yields nothing,
+                // so both errors are reported, at the slice.
+                let d = self.fmt_value(&xv);
+                let k = self.kind_of(&xv).name();
+                let unresolved =
+                    Bottom::incomplete(format!("unresolved disjunction {d} (type {k})")).at(pos);
                 let s = self.fmt_expr(x);
-                return Value::bottom(
-                    Bottom::incomplete(format!("non-concrete slice subject {s}")).at(pos),
-                );
+                let mut b = Bottom::incomplete(format!("non-concrete slice subject {s}")).at(pos);
+                b.children.push(unresolved.arc());
+                return Value::bottom(b);
             }
             Value::Vertex(_) if self.list_elems(&xv).is_some() => {
                 self.list_elems(&xv).map_or(0, |e| e.len())
@@ -370,6 +375,11 @@ impl Engine {
         let mut index = |e: Option<ExprId>, dflt: u64, this: &mut Engine| -> u64 {
             let Some(e) = e else { return dflt };
             let v = this.eval_expr(e, env);
+            // Go's evalState yields the error already recorded, so a later index is only
+            // evaluated, not checked: only its own evaluation errors are added.
+            if err.is_some() && !matches!(this.concrete(&v), Value::Bottom(_)) {
+                return 0;
+            }
             let b = match this.concrete(&v) {
                 Value::Num(n) if n.is_int() => {
                     if n.value().is_negative() {

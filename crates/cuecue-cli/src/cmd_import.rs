@@ -495,7 +495,7 @@ fn write(path: &str, text: &str, force: bool, dry_run: bool, stdout: &mut String
         return Ok(());
     }
     if dry_run {
-        let cwd = crate::getwd().map_err(|e| Fail::new(e.to_string()))?;
+        let cwd = crate::input::getwd().map_err(|e| Fail::new(e.to_string()))?;
         let p = std::path::Path::new(path);
         let rel = p.strip_prefix(&cwd).unwrap_or(p);
         let _ = writeln!(std::io::stderr(), "importing into {}", rel.display());

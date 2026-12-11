@@ -187,9 +187,168 @@ impl Client {
 
     /// Sends a GET with whatever auth we have, answering one 401 challenge.
     fn get(&self, url: &str, loc: &Location, accept: &str) -> Result<Response<Body>> {
-        let scope = format!("repository:{}:pull", loc.repository);
-        let auth = self.auth_header(loc, &scope)?;
-        let resp = self.send(url, loc, accept, auth.as_deref())?;
+        self.request(&Req {
+            method: "GET",
+            url,
+            accept,
+            ..Req::pull(loc)
+        })
+    }
+
+    /// `HEAD /v2/<repo>/blobs/<digest>` (`ResolveBlob`): the blob's size, if the registry has
+    /// it.
+    pub(crate) fn resolve_blob(&self, loc: &Location, digest: &str) -> Result<Option<u64>> {
+        self.head(&format!("{}/blobs/{digest}", base(loc)), loc)
+    }
+
+    /// POSTs a form without registry auth (the OAuth endpoints): status and body.
+    pub(crate) fn post_form(
+        &self,
+        url: &str,
+        form: &[(&str, &str)],
+    ) -> std::result::Result<(u16, Vec<u8>), String> {
+        let mut resp = self
+            .agent
+            .post(url)
+            .send_form(form.iter().copied())
+            .map_err(|e| e.to_string())?;
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(1 << 20)
+            .read_to_vec()
+            .map_err(|e| e.to_string())?;
+        Ok((resp.status().as_u16(), body))
+    }
+
+    /// `HEAD /v2/<repo>/manifests/<digest>` (`ResolveManifest`): whether the registry has it.
+    pub(crate) fn has_manifest(&self, loc: &Location, digest: &str) -> Result<bool> {
+        Ok(self
+            .head(&format!("{}/manifests/{digest}", base(loc)), loc)?
+            .is_some())
+    }
+
+    fn head(&self, url: &str, loc: &Location) -> Result<Option<u64>> {
+        let resp = self.request(&Req {
+            method: "HEAD",
+            url,
+            accept: MANIFEST_ACCEPT,
+            ..Req::pull(loc)
+        })?;
+        if !resp.status().is_success() {
+            return Ok(None);
+        }
+        Ok(Some(
+            header(&resp, "content-length")
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(0),
+        ))
+    }
+
+    /// `Referrers`: the descriptors of the manifests whose subject is `digest`, from the
+    /// referrers API or, where the registry lacks it, the referrers tag (`sha256-<hex>`).
+    pub(crate) fn referrers(
+        &self,
+        loc: &Location,
+        module: &str,
+        digest: &str,
+    ) -> std::result::Result<Vec<Value>, String> {
+        let url = format!("{}/referrers/{digest}", base(loc));
+        let resp = self
+            .get(&url, loc, "application/vnd.oci.image.index.v1+json")
+            .map_err(|e| e.to_string())?;
+        let body = if resp.status().as_u16() == 404 {
+            let tag_loc = Location {
+                tag: digest.replacen(':', "-", 1),
+                ..loc.clone()
+            };
+            match self.get_manifest(&tag_loc, module) {
+                Ok(Some(m)) => m.bytes,
+                Ok(None) => return Ok(Vec::new()),
+                Err(e) => return Err(e.to_string()),
+            }
+        } else {
+            let mut resp = expect_status(resp, 200)?;
+            resp.body_mut()
+                .with_config()
+                .limit(MAX_MANIFEST)
+                .read_to_vec()
+                .map_err(|e| e.to_string())?
+        };
+        let v: Value = serde_json::from_slice(&body)
+            .map_err(|e| format!("cannot unmarshal referrers response: {e}"))?;
+        Ok(v.get("manifests")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// `PushBlob`: starts an upload with `POST /v2/<repo>/blobs/uploads/`, then `PUT`s the
+    /// content to the returned location. A failure is the registry's HTTP error message.
+    pub(crate) fn push_blob(
+        &self,
+        loc: &Location,
+        digest: &str,
+        data: &[u8],
+    ) -> std::result::Result<(), String> {
+        let url = format!("{}/blobs/uploads/", base(loc));
+        let resp = self
+            .request(&Req {
+                method: "POST",
+                url: &url,
+                ..Req::push(loc)
+            })
+            .map_err(|e| e.to_string())?;
+        let resp = expect_status(resp, 202)?;
+        let location =
+            header(&resp, "location").ok_or_else(|| "no Location found in response".to_owned())?;
+        let mut put = if location.starts_with('/') {
+            let scheme = if loc.insecure { "http" } else { "https" };
+            format!("{scheme}://{}{location}", loc.host)
+        } else {
+            location
+        };
+        query(&mut put, "digest", digest);
+        let range = format!("0-{}", data.len().saturating_sub(1));
+        let resp = self
+            .request(&Req {
+                method: "PUT",
+                url: &put,
+                content_type: Some("application/octet-stream"),
+                content_range: Some(range.as_str()),
+                body: Some(data),
+                ..Req::push(loc)
+            })
+            .map_err(|e| e.to_string())?;
+        expect_status(resp, 201).map(drop)
+    }
+
+    /// `PushManifest`: `PUT /v2/<repo>/manifests/<tag>`.
+    pub(crate) fn push_manifest(
+        &self,
+        loc: &Location,
+        tag: &str,
+        data: &[u8],
+        media_type: &str,
+    ) -> std::result::Result<(), String> {
+        let url = format!("{}/manifests/{tag}", base(loc));
+        let resp = self
+            .request(&Req {
+                method: "PUT",
+                url: &url,
+                content_type: Some(media_type),
+                body: Some(data),
+                ..Req::push(loc)
+            })
+            .map_err(|e| e.to_string())?;
+        expect_status(resp, 201).map(drop)
+    }
+
+    /// Sends a request with whatever auth we have for its scope, answering one 401 challenge.
+    fn request(&self, r: &Req<'_>) -> Result<Response<Body>> {
+        let (loc, scope) = (r.loc, r.scope.as_str());
+        let auth = self.auth_header(loc, scope)?;
+        let resp = self.send(r, auth.as_deref())?;
         if resp.status().as_u16() != 401 {
             return Ok(resp);
         }
@@ -197,9 +356,9 @@ impl Client {
         else {
             return Ok(resp);
         };
-        let (auth, acquired) = self.auth_from_challenge(loc, &scope, &challenge)?;
+        let (auth, acquired) = self.auth_from_challenge(loc, scope, &challenge)?;
         let Some(auth) = auth else { return Ok(resp) };
-        let resp = self.send(url, loc, accept, Some(&auth))?;
+        let resp = self.send(r, Some(&auth))?;
         if resp.status().as_u16() != 401 || !acquired {
             return Ok(resp);
         }
@@ -217,18 +376,25 @@ impl Client {
             .map_err(|e| net(loc, &e))
     }
 
-    fn send(
-        &self,
-        url: &str,
-        loc: &Location,
-        accept: &str,
-        auth: Option<&str>,
-    ) -> Result<Response<Body>> {
-        let mut req = self.agent.get(url).header("Accept", accept);
+    fn send(&self, r: &Req<'_>, auth: Option<&str>) -> Result<Response<Body>> {
+        let mut req = ureq::http::Request::builder()
+            .method(r.method)
+            .uri(r.url)
+            .header("Accept", r.accept);
         if let Some(a) = auth {
             req = req.header("Authorization", a);
         }
-        req.call().map_err(|e| net(loc, &e))
+        if let Some(ct) = r.content_type {
+            req = req.header("Content-Type", ct);
+        }
+        if let Some(cr) = r.content_range {
+            req = req.header("Content-Range", cr);
+        }
+        let res = match r.body {
+            Some(b) => req.body(b).map(|q| self.agent.run(q)),
+            None => req.body(()).map(|q| self.agent.run(q)),
+        };
+        res.map_err(|e| net(r.loc, &e))?.map_err(|e| net(r.loc, &e))
     }
 
     fn docker(&self) -> Result<Arc<DockerConfig>> {
@@ -506,6 +672,63 @@ impl Client {
     }
 }
 
+/// One registry request: its auth scope, headers and body.
+struct Req<'a> {
+    loc: &'a Location,
+    scope: String,
+    method: &'static str,
+    url: &'a str,
+    accept: &'a str,
+    content_type: Option<&'a str>,
+    content_range: Option<&'a str>,
+    body: Option<&'a [u8]>,
+}
+
+impl<'a> Req<'a> {
+    /// A request needing pull access to the repository.
+    fn pull(loc: &'a Location) -> Self {
+        Self::scoped(loc, format!("repository:{}:pull", loc.repository))
+    }
+
+    /// A request needing pull and push access to the repository.
+    fn push(loc: &'a Location) -> Self {
+        Self::scoped(loc, format!("repository:{}:pull,push", loc.repository))
+    }
+
+    fn scoped(loc: &'a Location, scope: String) -> Self {
+        Req {
+            loc,
+            scope,
+            method: "GET",
+            url: "",
+            accept: "*/*",
+            content_type: None,
+            content_range: None,
+            body: None,
+        }
+    }
+}
+
+/// The response if it has the status the request expects, else the registry's error as Go's
+/// `registryError` renders it.
+fn expect_status(
+    mut resp: Response<Body>,
+    want: u16,
+) -> std::result::Result<Response<Body>, String> {
+    let status = resp.status().as_u16();
+    if status == want {
+        return Ok(resp);
+    }
+    let retry_after = header(&resp, "retry-after");
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(1 << 20)
+        .read_to_vec()
+        .unwrap_or_default();
+    Err(http_error(status, &body, retry_after.as_deref()))
+}
+
 fn base(loc: &Location) -> String {
     let scheme = if loc.insecure { "http" } else { "https" };
     format!("{scheme}://{}/v2/{}", loc.host, loc.repository)
@@ -666,7 +889,7 @@ fn restates_status(s: &str, status: u16) -> bool {
 }
 
 /// Go's `http.StatusText` for the statuses registries answer with.
-fn status_text(status: u16) -> &'static str {
+pub fn status_text(status: u16) -> &'static str {
     match status {
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -819,7 +1042,6 @@ pub(crate) fn hex(b: &[u8]) -> String {
         })
 }
 
-#[cfg(test)]
 pub(crate) fn sha256_digest(b: &[u8]) -> String {
     format!("sha256:{}", hex(&Sha256::digest(b)))
 }

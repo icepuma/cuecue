@@ -11,11 +11,13 @@
     clippy::naive_bytecount
 )]
 
+mod cmd_cmd;
 mod cmd_eval;
 mod cmd_fix;
 mod cmd_fmt;
 mod cmd_get;
 mod cmd_import;
+mod cmd_login;
 mod cmd_mod;
 mod cuetext;
 mod deps;
@@ -23,6 +25,7 @@ mod encodings;
 mod help;
 mod input;
 mod output;
+mod tool;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -52,7 +55,7 @@ impl Fail {
 impl From<cuecue::Error> for Fail {
     /// Errors print sorted and deduplicated, as Go's `errors.Print` does.
     fn from(mut e: cuecue::Error) -> Fail {
-        if let Ok(cwd) = getwd() {
+        if let Ok(cwd) = crate::input::getwd() {
             e.sanitize(&cwd);
         }
         Fail::new(e.to_string())
@@ -63,24 +66,6 @@ pub(crate) type Result<T, E = Fail> = std::result::Result<T, E>;
 
 /// An OS error as Go prints it (`syscall.Errno.Error`: the C library's message starting
 /// lowercase, `permission denied`), else the error's own text.
-/// Go's `os.Getwd`: `$PWD` when it names the current directory (keeping a path through
-/// symlinks, as the shell shows it), else the operating system's answer.
-pub(crate) fn getwd() -> std::io::Result<std::path::PathBuf> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        if let Some(pwd) = std::env::var_os("PWD").map(std::path::PathBuf::from)
-            && pwd.is_absolute()
-            && let (Ok(a), Ok(b)) = (std::fs::metadata(&pwd), std::fs::metadata("."))
-            && a.dev() == b.dev()
-            && a.ino() == b.ino()
-        {
-            return Ok(pwd);
-        }
-    }
-    std::env::current_dir()
-}
-
 pub(crate) fn os_err(e: &std::io::Error) -> String {
     let s = e.to_string();
     let Some(code) = e.raw_os_error() else {
@@ -115,6 +100,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
+    /// run a user-defined workflow command
+    #[command(name = "cmd")]
+    Custom(cmd_cmd::CmdArgs),
     /// evaluate and print a configuration
     Eval(EvalArgs),
     /// output data in a standard format
@@ -139,6 +127,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: cmd_mod::ModCmd,
     },
+    /// log into a CUE registry
+    Login(cmd_login::LoginArgs),
     /// print the CUE version and build information
     Version,
     /// show help text for a command or topic
@@ -222,7 +212,7 @@ CUE language version v0.18.0
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     if let Some(path) = help::requested(&argv[1..]) {
-        return finish(help::print(&path));
+        return finish(help::print_flag(&path));
     }
     let cli = match Cli::try_parse_from(&argv) {
         Ok(c) => c,
@@ -246,6 +236,7 @@ fn main() -> ExitCode {
     }
     let res = match cli.cmd {
         None => help::print(&[]),
+        Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
         Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Export(a)) => cmd_eval::export(&a),
         Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
@@ -255,6 +246,7 @@ fn main() -> ExitCode {
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
+        Some(Cmd::Login(a)) => cmd_login::login(&a),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
     };
@@ -338,6 +330,8 @@ fn clap_error(e: &clap::Error) -> ExitCode {
                 Cli::command()
                     .get_subcommands()
                     .map(|s| s.get_name().to_owned())
+                    // Cobra's help command is not an available command, so never suggested.
+                    .filter(|n| n != "help")
                     .filter(|n| levenshtein(n, &c) <= 2 || n.starts_with(c.as_str()))
                     .collect()
             };
