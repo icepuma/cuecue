@@ -5,13 +5,13 @@ use std::sync::Arc;
 use crate::builtin::{Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ExprId;
+use crate::ir::{ExprId, Pos};
 use crate::kind::Kind;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{Validator, Value};
 
 impl Engine {
-    pub(crate) fn call(&mut self, func: ExprId, args: &[ExprId], env: EnvId) -> Value {
+    pub(crate) fn call(&mut self, func: ExprId, args: &[ExprId], env: EnvId, pos: Pos) -> Value {
         let fv = self.eval_expr(func, env);
         let f = match self.concrete(&fv) {
             Value::Func(f) => f,
@@ -37,7 +37,7 @@ impl Engine {
             }
         };
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
-        self.call_func_as(f, vals, false, args, env)
+        self.call_func_as(f, vals, false, args, env, pos)
     }
 
     /// The function of a vertex holding just a one-parameter validator (a package member).
@@ -57,6 +57,7 @@ impl Engine {
         validating: bool,
         exprs: &[ExprId],
         env: EnvId,
+        pos: Pos,
     ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
@@ -125,7 +126,7 @@ impl Engine {
                 e.raw |= validating;
                 let mut b = Engine::call_error(&func, e);
                 if !validating {
-                    b = b.primary();
+                    b = b.first_at(pos).primary();
                 }
                 if func.name == "error" {
                     b.code = ErrCode::User;
@@ -215,7 +216,7 @@ impl Engine {
             Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
             _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
         };
-        match self.call_func_as(vd.func, args, true, &[], EnvId(0)) {
+        match self.call_func_as(vd.func, args, true, &[], EnvId(0), Pos::NONE) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(
                 "invalid value {} (does not satisfy {shown})",

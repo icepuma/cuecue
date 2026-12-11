@@ -27,6 +27,9 @@
 //! (`time.Duration`).
 
 mod core;
+mod lit;
+
+pub use lit::Lit;
 
 use std::fmt;
 use std::sync::Arc;

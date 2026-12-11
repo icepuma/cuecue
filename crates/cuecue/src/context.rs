@@ -1098,17 +1098,25 @@ impl Context {
     /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
     /// name and offset.
     pub(crate) fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
-        let mut v: Vec<(String, u32, String)> = ps
+        // Go's token.Pos.Compare: absolute file names first (the configuration's files are
+        // keyed so), then by file name and offset.
+        let mut v: Vec<(bool, String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
                 let Some(f) = self.files.get(p.file as usize) else {
-                    // Go names the file of a builtin package by its import path.
-                    let (path, src) = self.rt.builtin_source(p.file)?;
+                    // Go names the file of a builtin package by its import path, and that of
+                    // data a builtin decoded as the builtin does ("json", or none).
+                    let (path, src) = self
+                        .rt
+                        .builtin_source(p.file)
+                        .or_else(|| self.rt.decoded_source(p.file))?;
                     let lc = SourceMap::new(src).line_col(p.offset);
+                    let sep = if path.is_empty() { "" } else { ":" };
                     return Some((
+                        true,
                         path.to_owned(),
                         p.offset,
-                        format!("{path}:{}:{}", lc.line, lc.col),
+                        format!("{path}{sep}{}:{}", lc.line, lc.col),
                     ));
                 };
                 let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
@@ -1124,8 +1132,8 @@ impl Context {
                 }
                 let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
-                // Go's token.Pos.Compare: by file name, then offset in the source.
                 Some((
+                    false,
                     if f.loaded {
                         abs_key(&f.key)
                     } else {
@@ -1139,7 +1147,7 @@ impl Context {
         let from = usize::from(primary && !v.is_empty());
         v[from..].sort();
         let mut out: Vec<String> = Vec::with_capacity(v.len());
-        for (_, _, s) in v {
+        for (_, _, _, s) in v {
             if !out.contains(&s) {
                 out.push(s);
             }

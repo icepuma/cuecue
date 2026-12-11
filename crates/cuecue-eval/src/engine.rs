@@ -134,7 +134,13 @@ pub struct Engine {
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
+    /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
+    pub(crate) decoded: Vec<(String, Arc<str>)>,
+    decoded_ids: FxMap<(String, Arc<str>), u32>,
 }
+
+/// The first file id of decoded sources (see [`Engine::decoded_file`]).
+pub(crate) const DECODED_FILES: u32 = 1 << 31;
 
 impl Engine {
     pub fn new(registry: Arc<Registry>) -> Engine {
@@ -162,7 +168,23 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: false,
+            decoded: Vec::new(),
+            decoded_ids: FxMap::default(),
         }
+    }
+
+    /// The file id of source `src` named `name`, which a builtin decoded values from (Go's
+    /// builtins that return an AST parsed from data, such as `json.Unmarshal`'s, whose
+    /// positions are in a file named "json").
+    pub(crate) fn decoded_file(&mut self, name: &str, src: &str) -> u32 {
+        let key = (name.to_owned(), Arc::<str>::from(src));
+        if let Some(&id) = self.decoded_ids.get(&key) {
+            return id;
+        }
+        let id = DECODED_FILES + u32::try_from(self.decoded.len()).unwrap_or(0);
+        self.decoded.push(key.clone());
+        self.decoded_ids.insert(key, id);
+        id
     }
 
     /// The root vertex of a package, created on first use.

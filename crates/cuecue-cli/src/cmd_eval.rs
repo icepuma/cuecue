@@ -175,15 +175,23 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     }
     let mut msgs = Vec::new();
     let mut incomplete = false;
+    // Go's `printError` for each instance: its errors sorted and deduplicated.
+    let cwd = crate::input::getwd().ok();
+    let text = |mut e: cuecue::Error| {
+        if let Some(cwd) = &cwd {
+            e.sanitize(cwd);
+        }
+        e.to_string()
+    };
     for e in errs {
         if concrete == Some(true) {
-            msgs.push(e.to_string());
+            msgs.push(text(e));
             continue;
         }
         let (inc, real): (Vec<_>, Vec<_>) = e.diagnostics.into_iter().partition(|d| d.incomplete);
         incomplete |= !inc.is_empty();
         if !real.is_empty() {
-            msgs.push(cuecue::Error { diagnostics: real }.to_string());
+            msgs.push(text(cuecue::Error { diagnostics: real }));
         }
     }
     if !msgs.is_empty() {
