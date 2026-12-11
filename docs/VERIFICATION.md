@@ -93,11 +93,22 @@ for proof work. `--allow-sorry-in-proof` helps while iterating but taints the re
 
 ## Status
 
-**Not yet machine-checked end to end.** The proofs are meant to be checked by the CI job, which
-has not run yet. Treat the claim as pending until a CI receipt shows `selected_unit_verified`
-with no taint.
+**Machine-checked in CI, untainted.** The first CI run (GitHub Actions run 48699650936, commit `2d5b001`,
+`cargo-anneal 0.2.0-alpha.17`, ubuntu-24.04 x86-64) produced Receipt v3 with status
+`selected_unit_verified`:
 
-What did run locally, in an x86-64 Lima VM (`cargo-anneal 0.2.0-alpha.17`, Lean sandbox Tier 2
+- taint: untainted; containment: sandboxed (`linux_bwrap`)
+- scope: `selected_unit`, 8 roots, 8 selected bodies
+- replay: multi-kernel (5273 declarations, also passed the independent `con-ron` kernel)
+- axioms: `[Quot.sound, propext]`, so no `sorry` and no extra axioms
+- qualified assurance: `correspondence=inapplicable` (the MIR-semantics correspondence to the
+  reference models is anneal's own repository-level claim, not checked per crate), and the alpha
+  `capture_alpha`/`mir_ast`/`mir_semantics` features are explicitly allowed in `cargo anneal inspect`
+
+So every theorem below, including the kind-lattice section, is kernel-checked against the MIR of the
+shipped `kernels.rs`. The usual alpha caveats in "Assumptions" still apply.
+
+History: before CI, verification ran locally, in an x86-64 Lima VM (`cargo-anneal 0.2.0-alpha.17`, Lean sandbox Tier 2
 `linux_landlock_seccomp`):
 
 - Capture of `kernels.rs` succeeds in **Profile v1** with all eight roots, and `Spec.lean`

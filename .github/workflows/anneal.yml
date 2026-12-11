@@ -42,7 +42,7 @@ jobs:
         run: >
           test -f receipt.json &&
           cargo anneal inspect receipt.json
-          --allow-anneal-unstable=mir_ast,mir_semantics,refinement
+          --allow-anneal-unstable=capture_alpha,mir_ast,mir_semantics,refinement
       - uses: actions/upload-artifact@v4
         if: always()
         with:
