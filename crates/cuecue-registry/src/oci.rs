@@ -1,0 +1,726 @@
+//! A blocking OCI distribution client with registry auth (Go's `ociclient` + `ociauth`).
+//!
+//! Only the read side is implemented: manifests by tag, blobs by digest (verified while
+//! streaming) and tag listing.
+
+use crate::auth::{self, Challenge, Creds, DockerConfig, Login};
+use crate::config::{Env, Location};
+use crate::error::{Error, Result};
+use serde_json::Value;
+use sha2::{Digest as _, Sha256, Sha512};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+use ureq::Body;
+use ureq::http::Response;
+
+const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json";
+/// Manifests larger than this are rejected (the OCI spec suggests registries cap at 4 MiB).
+const MAX_MANIFEST: u64 = 4 << 20;
+const OAUTH_CLIENT_ID: &str = "cuelabs-ociauth";
+
+#[derive(Default)]
+struct HostState {
+    creds: Option<Creds>,
+    challenge: Option<Challenge>,
+    /// (scope, token, expiry in Unix seconds).
+    tokens: Vec<(String, String, i64)>,
+    refresh_token: String,
+}
+
+#[derive(Default)]
+struct State {
+    docker: Option<Arc<DockerConfig>>,
+    logins: Option<BTreeMap<String, Login>>,
+    hosts: HashMap<String, HostState>,
+}
+
+/// HTTP client shared by all registries; holds per-host auth state.
+pub(crate) struct Client {
+    agent: ureq::Agent,
+    env: Env,
+    state: Mutex<State>,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client").finish_non_exhaustive()
+    }
+}
+
+/// A fetched manifest.
+pub(crate) struct Manifest {
+    pub bytes: Vec<u8>,
+    pub media_type: String,
+}
+
+impl Client {
+    // ring is deprecated in rustls 0.23.48 for lacking post-quantum key exchange; aws-lc-rs
+    // would need a C/CMake toolchain. ponytail: revisit when rustls ships a pure-Rust PQ provider.
+    #[allow(deprecated)]
+    pub(crate) fn new(env: Env) -> Self {
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::Rustls)
+            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .build();
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .tls_config(tls)
+            .user_agent(concat!("cuecue/", env!("CARGO_PKG_VERSION")))
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
+            .build()
+            .new_agent();
+        Client {
+            agent,
+            env,
+            state: Mutex::new(State::default()),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `GET /v2/<repo>/manifests/<tag>`; `None` if the registry says it does not exist.
+    pub(crate) fn get_manifest(&self, loc: &Location, module: &str) -> Result<Option<Manifest>> {
+        let url = format!("{}/manifests/{}", base(loc), loc.tag);
+        let mut resp = self.get(&url, loc, MANIFEST_ACCEPT)?;
+        if !resp.status().is_success() {
+            return not_found_or_err(resp, loc, module);
+        }
+        let media_type = header(&resp, "content-type").unwrap_or_default();
+        let expected = header(&resp, "docker-content-digest");
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(MAX_MANIFEST)
+            .read_to_vec()
+            .map_err(|e| net(loc, &e))?;
+        if let Some(want) = expected {
+            let mut v = Verifier::new(&want, "manifest")?;
+            v.update(&bytes);
+            v.finish(bytes.len() as u64, None)?;
+        }
+        Ok(Some(Manifest { bytes, media_type }))
+    }
+
+    /// `GET /v2/<repo>/blobs/<digest>`, streaming into `out` and verifying digest and size.
+    pub(crate) fn get_blob(
+        &self,
+        loc: &Location,
+        module: &str,
+        digest: &str,
+        size: u64,
+        out: &mut dyn Write,
+    ) -> Result<()> {
+        let mut v = Verifier::new(digest, &format!("blob {digest} of {module}"))?;
+        let url = format!("{}/blobs/{digest}", base(loc));
+        let resp = self.get(&url, loc, "*/*")?;
+        if !resp.status().is_success() {
+            not_found_or_err::<()>(resp, loc, module)?;
+            return Err(Error::NotFound {
+                module: module.to_owned(),
+                host: Some(loc.host.clone()),
+            });
+        }
+        // Read one byte past the declared size so oversized blobs are caught.
+        let mut r = resp.into_body().into_reader().take(size.saturating_add(1));
+        let mut buf = vec![0; 64 << 10];
+        let mut n_total = 0u64;
+        loop {
+            let n = r.read(&mut buf).map_err(|e| Error::Network {
+                host: loc.host.clone(),
+                message: e.to_string(),
+            })?;
+            if n == 0 {
+                break;
+            }
+            n_total += n as u64;
+            v.update(&buf[..n]);
+            out.write_all(&buf[..n])
+                .map_err(|e| Error::io("<blob>", e))?;
+        }
+        v.finish(n_total, Some(size))
+    }
+
+    /// `GET /v2/<repo>/tags/list`, following `Link` pagination. `None` if the repository does
+    /// not exist.
+    pub(crate) fn list_tags(&self, loc: &Location, module: &str) -> Result<Option<Vec<String>>> {
+        let scheme = if loc.insecure { "http" } else { "https" };
+        let mut url = format!("{}/tags/list", base(loc));
+        let mut tags = Vec::new();
+        loop {
+            let mut resp = self.get(&url, loc, "application/json")?;
+            if !resp.status().is_success() {
+                return not_found_or_err::<()>(resp, loc, module).map(|_| None);
+            }
+            let next = header(&resp, "link").and_then(|l| parse_next_link(&l));
+            let body = resp
+                .body_mut()
+                .with_config()
+                .limit(64 << 20)
+                .read_to_vec()
+                .map_err(|e| net(loc, &e))?;
+            let v: Value = serde_json::from_slice(&body)
+                .map_err(|e| registry_err(loc, module, 200, format!("invalid tag list: {e}")))?;
+            tags.extend(
+                v.get("tags")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(String::from),
+            );
+            match next {
+                Some(n) if n.starts_with('/') => url = format!("{scheme}://{}{n}", loc.host),
+                Some(n) => url = n,
+                None => return Ok(Some(tags)),
+            }
+        }
+    }
+
+    /// Sends a GET with whatever auth we have, answering one 401 challenge.
+    fn get(&self, url: &str, loc: &Location, accept: &str) -> Result<Response<Body>> {
+        let scope = format!("repository:{}:pull", loc.repository);
+        let auth = self.auth_header(loc, &scope)?;
+        let resp = self.send(url, loc, accept, auth.as_deref())?;
+        if resp.status().as_u16() != 401 {
+            return Ok(resp);
+        }
+        let Some(challenge) = header(&resp, "www-authenticate").and_then(|h| Challenge::parse(&h))
+        else {
+            return Ok(resp);
+        };
+        let (auth, acquired) = self.auth_from_challenge(loc, &scope, &challenge)?;
+        let Some(auth) = auth else { return Ok(resp) };
+        let resp = self.send(url, loc, accept, Some(&auth))?;
+        if resp.status().as_u16() == 401 && acquired {
+            return Err(Error::Auth {
+                host: loc.host.clone(),
+                message: "unauthorized response with freshly acquired auth token".into(),
+            });
+        }
+        Ok(resp)
+    }
+
+    fn send(
+        &self,
+        url: &str,
+        loc: &Location,
+        accept: &str,
+        auth: Option<&str>,
+    ) -> Result<Response<Body>> {
+        let mut req = self.agent.get(url).header("Accept", accept);
+        if let Some(a) = auth {
+            req = req.header("Authorization", a);
+        }
+        req.call().map_err(|e| net(loc, &e))
+    }
+
+    fn docker(&self) -> Result<Arc<DockerConfig>> {
+        if let Some(d) = &self.lock().docker {
+            return Ok(d.clone());
+        }
+        let d = Arc::new(DockerConfig::load(&self.env)?);
+        self.lock().docker = Some(d.clone());
+        Ok(d)
+    }
+
+    fn creds(&self, host: &str) -> Result<Creds> {
+        if let Some(c) = self.lock().hosts.get(host).and_then(|h| h.creds.clone()) {
+            return Ok(c);
+        }
+        let c = self.docker()?.entry_for_registry(&self.env, host)?;
+        let mut st = self.lock();
+        let h = st.hosts.entry(host.to_owned()).or_default();
+        if h.refresh_token.is_empty() {
+            h.refresh_token.clone_from(&c.refresh_token);
+        }
+        if !c.access_token.is_empty() {
+            h.tokens
+                .push((String::new(), c.access_token.clone(), i64::MAX));
+        }
+        h.creds = Some(c.clone());
+        Ok(c)
+    }
+
+    /// The `Authorization` header to send before any challenge.
+    fn auth_header(&self, loc: &Location, scope: &str) -> Result<Option<String>> {
+        let creds = self.creds(&loc.host)?;
+        let now = auth::now_unix();
+        let (challenge, refresh) = {
+            let mut st = self.lock();
+            let h = st.hosts.entry(loc.host.clone()).or_default();
+            h.tokens.retain(|t| t.2 > now + 1);
+            if let Some(t) = h.tokens.iter().find(|t| t.0.is_empty() || t.0 == scope) {
+                return Ok(Some(format!("Bearer {}", t.1)));
+            }
+            (h.challenge.clone(), h.refresh_token.clone())
+        };
+        if let Some(login) = self.cue_login(loc)? {
+            return Ok(Some(format!("Bearer {}", login.access_token)));
+        }
+        match challenge {
+            Some(c) if c.scheme == "bearer" && !refresh.is_empty() => Ok(Some(format!(
+                "Bearer {}",
+                self.acquire_token(loc, &c, &[scope], &creds)?
+            ))),
+            Some(c)
+                if c.scheme != "bearer"
+                    && !creds.username.is_empty()
+                    && !creds.password.is_empty() =>
+            {
+                Ok(Some(basic(&creds)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn auth_from_challenge(
+        &self,
+        loc: &Location,
+        scope: &str,
+        c: &Challenge,
+    ) -> Result<(Option<String>, bool)> {
+        let creds = self.creds(&loc.host)?;
+        self.lock()
+            .hosts
+            .entry(loc.host.clone())
+            .or_default()
+            .challenge = Some(c.clone());
+        if c.scheme == "bearer" {
+            let mut scopes = vec![scope];
+            if let Some(s) = c
+                .params
+                .get("scope")
+                .filter(|s| s.as_str() != scope && !s.is_empty())
+            {
+                scopes.insert(0, s);
+            }
+            return Ok((
+                Some(format!(
+                    "Bearer {}",
+                    self.acquire_token(loc, c, &scopes, &creds)?
+                )),
+                true,
+            ));
+        }
+        if !creds.username.is_empty() && !creds.password.is_empty() {
+            return Ok((Some(basic(&creds)), false));
+        }
+        Ok((None, false))
+    }
+
+    /// Fetches a token from the challenge's realm: a refresh-token POST if we have one, else a
+    /// GET with basic credentials (or anonymously).
+    fn acquire_token(
+        &self,
+        loc: &Location,
+        c: &Challenge,
+        scopes: &[&str],
+        creds: &Creds,
+    ) -> Result<String> {
+        let fail = |m: String| Error::Auth {
+            host: loc.host.clone(),
+            message: m,
+        };
+        let realm = c
+            .params
+            .get("realm")
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| fail("malformed Www-Authenticate header (missing realm)".into()))?;
+        let service = c.params.get("service").cloned().unwrap_or_default();
+        let scope_str = scopes.join(" ");
+        let refresh = self
+            .lock()
+            .hosts
+            .get(&loc.host)
+            .map_or_default(|h| h.refresh_token.clone());
+        let mut resp = None;
+        if !refresh.is_empty() {
+            let mut form = vec![("scope", scope_str.as_str())];
+            if !service.is_empty() {
+                form.push(("service", &service));
+            }
+            form.extend([
+                ("client_id", OAUTH_CLIENT_ID),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &refresh),
+            ]);
+            let r = self
+                .agent
+                .post(realm)
+                .send_form(form)
+                .map_err(|e| fail(e.to_string()))?;
+            if r.status().as_u16() != 404 {
+                resp = Some(r);
+            }
+        }
+        let mut resp = if let Some(r) = resp {
+            r
+        } else {
+            let mut url = realm.clone();
+            for s in scopes {
+                query(&mut url, "scope", s);
+            }
+            if !service.is_empty() {
+                query(&mut url, "service", &service);
+            }
+            let mut req = self.agent.get(&url);
+            if !creds.username.is_empty() && !creds.password.is_empty() {
+                req = req.header("Authorization", basic(creds));
+            }
+            req.call().map_err(|e| fail(e.to_string()))?
+        };
+        let status = resp.status().as_u16();
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(1 << 20)
+            .read_to_vec()
+            .map_err(|e| fail(e.to_string()))?;
+        if status != 200 {
+            return Err(fail(format!(
+                "token request failed: {status}: {}",
+                wire_message(&body)
+            )));
+        }
+        let v: Value = serde_json::from_slice(&body)
+            .map_err(|e| fail(format!("malformed JSON token in response: {e}")))?;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        let token = Some(s("token"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| s("access_token"));
+        if token.is_empty() {
+            return Err(fail("no access token found in auth server response".into()));
+        }
+        let expires_in = v
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .filter(|&e| e > 0)
+            .unwrap_or(60);
+        let mut st = self.lock();
+        let h = st.hosts.entry(loc.host.clone()).or_default();
+        if !s("refresh_token").is_empty() {
+            h.refresh_token = s("refresh_token");
+        }
+        for sc in scopes {
+            h.tokens.push((
+                (*sc).to_owned(),
+                token.clone(),
+                auth::now_unix() + expires_in,
+            ));
+        }
+        Ok(token)
+    }
+
+    /// The `cue login` token for this host, refreshed if expired.
+    fn cue_login(&self, loc: &Location) -> Result<Option<Login>> {
+        let path = auth::logins_path(&self.env);
+        let login = {
+            let mut st = self.lock();
+            if st.logins.is_none() {
+                st.logins = Some(match &path {
+                    Some(p) => auth::read_logins(p)?,
+                    None => BTreeMap::new(),
+                });
+            }
+            st.logins.as_ref().and_then(|l| l.get(&loc.host).cloned())
+        };
+        let Some(login) = login else { return Ok(None) };
+        let now = auth::now_unix();
+        if login.valid(now) {
+            return Ok(Some(login));
+        }
+        // OAuth2 refresh against the registry's token endpoint, as `cue login` set it up.
+        let fail = |m: String| Error::Auth {
+            host: loc.host.clone(),
+            message: format!("cannot refresh cue login token: {m}"),
+        };
+        if login.refresh_token.is_empty() {
+            return Err(fail("token expired; run 'cue login' again".into()));
+        }
+        let scheme = if loc.insecure { "http" } else { "https" };
+        let url = format!("{scheme}://{}/login/oauth/token", loc.host);
+        let mut resp = self
+            .agent
+            .post(&url)
+            .send_form([
+                ("grant_type", "refresh_token"),
+                ("refresh_token", login.refresh_token.as_str()),
+            ])
+            .map_err(|e| fail(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(1 << 20)
+            .read_to_vec()
+            .map_err(|e| fail(e.to_string()))?;
+        if status != 200 {
+            return Err(fail(format!(
+                "{status}: {}",
+                String::from_utf8_lossy(&body)
+            )));
+        }
+        let v: Value = serde_json::from_slice(&body).map_err(|e| fail(e.to_string()))?;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        let new = Login {
+            access_token: s("access_token"),
+            token_type: Some(s("token_type"))
+                .filter(|t| !t.is_empty())
+                .unwrap_or(login.token_type.clone()),
+            refresh_token: Some(s("refresh_token"))
+                .filter(|t| !t.is_empty())
+                .unwrap_or(login.refresh_token.clone()),
+            expiry: v
+                .get("expires_in")
+                .and_then(Value::as_i64)
+                .filter(|&e| e > 0)
+                .map(|e| now + e),
+        };
+        if new.access_token.is_empty() {
+            return Err(fail("server response missing access_token".into()));
+        }
+        if let Some(p) = &path {
+            auth::update_login(p, &loc.host, &new)?;
+        }
+        if let Some(l) = self.lock().logins.as_mut() {
+            l.insert(loc.host.clone(), new.clone());
+        }
+        Ok(Some(new))
+    }
+}
+
+fn base(loc: &Location) -> String {
+    let scheme = if loc.insecure { "http" } else { "https" };
+    format!("{scheme}://{}/v2/{}", loc.host, loc.repository)
+}
+
+fn header(resp: &Response<Body>, name: &str) -> Option<String> {
+    resp.headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(String::from)
+}
+
+fn basic(c: &Creds) -> String {
+    use base64::Engine as _;
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", c.username, c.password))
+    )
+}
+
+fn net(loc: &Location, e: &dyn std::fmt::Display) -> Error {
+    Error::Network {
+        host: loc.host.clone(),
+        message: e.to_string(),
+    }
+}
+
+fn registry_err(loc: &Location, module: &str, status: u16, message: String) -> Error {
+    Error::Registry {
+        module: module.to_owned(),
+        host: loc.host.clone(),
+        status,
+        message,
+    }
+}
+
+/// Maps a failed response to `Ok(None)` for "does not exist" (403, 404, `NAME_UNKNOWN`,
+/// `NAME_INVALID`, as Go's `isNotExist`), else to an error.
+fn not_found_or_err<T>(
+    mut resp: Response<Body>,
+    loc: &Location,
+    module: &str,
+) -> Result<Option<T>> {
+    let status = resp.status().as_u16();
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(1 << 20)
+        .read_to_vec()
+        .unwrap_or_default();
+    let code = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/errors/0/code")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .unwrap_or_default();
+    if matches!(status, 403 | 404) || code == "NAME_UNKNOWN" || code == "NAME_INVALID" {
+        return Ok(None);
+    }
+    Err(registry_err(loc, module, status, wire_message(&body)))
+}
+
+/// The message from an OCI error body, or the raw text.
+fn wire_message(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            let e = v.pointer("/errors/0")?;
+            let code = e.get("code").and_then(Value::as_str).unwrap_or("");
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("");
+            Some(format!(
+                "{}: {msg}",
+                code.to_ascii_lowercase().replace('_', " ")
+            ))
+        })
+        .unwrap_or_else(|| {
+            String::from_utf8_lossy(body)
+                .trim()
+                .chars()
+                .take(500)
+                .collect()
+        })
+}
+
+/// Extracts the URL from `Link: <url>; rel="next"`.
+fn parse_next_link(link: &str) -> Option<String> {
+    link.split(',').find_map(|part| {
+        let (url, params) = part.trim().split_once(';')?;
+        params.contains("rel=\"next\"").then(|| {
+            url.trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_owned()
+        })
+    })
+}
+
+fn query(url: &mut String, key: &str, val: &str) {
+    use std::fmt::Write as _;
+    url.push(if url.contains('?') { '&' } else { '?' });
+    url.push_str(key);
+    url.push('=');
+    for b in val.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            url.push(b as char);
+        } else {
+            let _ = write!(url, "%{b:02X}");
+        }
+    }
+}
+
+enum Hasher {
+    Sha256(Sha256),
+    Sha512(Sha512),
+}
+
+/// Checks content against an OCI digest (`sha256:<hex>` or `sha512:<hex>`) and size.
+pub(crate) struct Verifier {
+    hasher: Hasher,
+    want: String,
+    what: String,
+}
+
+impl Verifier {
+    pub(crate) fn new(digest: &str, what: &str) -> Result<Self> {
+        let hasher = match digest.split_once(':') {
+            Some(("sha256", h)) if h.len() == 64 => Hasher::Sha256(Sha256::new()),
+            Some(("sha512", h)) if h.len() == 128 => Hasher::Sha512(Sha512::new()),
+            _ => {
+                return Err(Error::Digest {
+                    what: what.to_owned(),
+                    expected: digest.to_owned(),
+                    actual: "unsupported digest".into(),
+                });
+            }
+        };
+        Ok(Verifier {
+            hasher,
+            want: digest.to_owned(),
+            what: what.to_owned(),
+        })
+    }
+
+    pub(crate) fn update(&mut self, b: &[u8]) {
+        match &mut self.hasher {
+            Hasher::Sha256(h) => h.update(b),
+            Hasher::Sha512(h) => h.update(b),
+        }
+    }
+
+    pub(crate) fn finish(self, got_size: u64, want_size: Option<u64>) -> Result<()> {
+        let (alg, hex) = match self.hasher {
+            Hasher::Sha256(h) => ("sha256", hex(&h.finalize())),
+            Hasher::Sha512(h) => ("sha512", hex(&h.finalize())),
+        };
+        let got = format!("{alg}:{hex}");
+        if let Some(w) = want_size
+            && w != got_size
+        {
+            return Err(Error::Digest {
+                what: self.what,
+                expected: format!("{w} bytes"),
+                actual: format!("{got_size} bytes"),
+            });
+        }
+        if got != self.want {
+            return Err(Error::Digest {
+                what: self.what,
+                expected: self.want,
+                actual: got,
+            });
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn hex(b: &[u8]) -> String {
+    b.iter()
+        .fold(String::with_capacity(b.len() * 2), |mut s, x| {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{x:02x}");
+            s
+        })
+}
+
+#[cfg(test)]
+pub(crate) fn sha256_digest(b: &[u8]) -> String {
+    format!("sha256:{}", hex(&Sha256::digest(b)))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic, clippy::many_single_char_names)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verifier() {
+        let d = sha256_digest(b"hello");
+        let mut v = Verifier::new(&d, "x").unwrap();
+        v.update(b"hello");
+        v.finish(5, Some(5)).unwrap();
+        let mut v = Verifier::new(&d, "x").unwrap();
+        v.update(b"hellO");
+        assert!(matches!(v.finish(5, Some(5)), Err(Error::Digest { .. })));
+        let mut v = Verifier::new(&d, "x").unwrap();
+        v.update(b"hello!");
+        assert!(v.finish(6, Some(5)).is_err());
+        assert!(Verifier::new("md5:abc", "x").is_err());
+    }
+
+    #[test]
+    fn links_and_queries() {
+        assert_eq!(
+            parse_next_link(r#"</v2/x/tags/list?n=2&last=b>; rel="next""#).as_deref(),
+            Some("/v2/x/tags/list?n=2&last=b")
+        );
+        assert_eq!(parse_next_link(r#"<a>; rel="prev""#), None);
+        let mut u = "https://a/token".to_owned();
+        query(&mut u, "scope", "repository:a/b:pull");
+        query(&mut u, "service", "r e");
+        assert_eq!(
+            u,
+            "https://a/token?scope=repository%3Aa%2Fb%3Apull&service=r%20e"
+        );
+        assert_eq!(
+            wire_message(br#"{"errors":[{"code":"DENIED","message":"no"}]}"#),
+            "denied: no"
+        );
+    }
+}

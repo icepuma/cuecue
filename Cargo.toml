@@ -10,6 +10,12 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/icepuma/cuecue"
 
 [workspace.dependencies]
+base64 = "0.23"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 dashu-int = { version = "0.6", default-features = false, features = ["std"] }
 divan = "0.1"
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
