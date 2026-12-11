@@ -457,7 +457,9 @@ fn qualifier(q: &str) -> Result<Scope, LoadError> {
         } else if let Some(f) = Form::from_qualifier(t) {
             sc.form.replace(f).is_some()
         } else {
-            return Err(LoadError::new(format!("unknown filetype {t}")));
+            // Go's `parseScope` names the tag without its `=value`.
+            let name = t.split_once('=').map_or(t, |(n, _)| n);
+            return Err(LoadError::new(format!("unknown filetype {name}")));
         };
         if dup {
             return Err(LoadError::new("invalid tag combination"));
