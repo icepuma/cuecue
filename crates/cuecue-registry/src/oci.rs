@@ -891,6 +891,10 @@ fn restates_status(s: &str, status: u16) -> bool {
 /// Go's `http.StatusText` for the statuses registries answer with.
 pub fn status_text(status: u16) -> &'static str {
     match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
         402 => "Payment Required",

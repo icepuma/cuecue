@@ -241,6 +241,7 @@ login_token
 login_unsupported
 merge_interaction
 mod_absolute_package
+mod_registry
 modedit_initial
 modedit_nomajorversion
 modedit_nonstrict
@@ -263,6 +264,7 @@ modload_dep_ancestor_files
 modload_parent_dir_imports
 modload_unreadable_file
 modmirror_modmode
+modmirror_nodeps
 modpublish_badpath
 modpublish_gitignored
 modpublish_invalid_version

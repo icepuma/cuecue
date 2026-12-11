@@ -9,6 +9,7 @@ use crate::{Fail, Result};
 
 mod mirror;
 mod publish;
+mod registry;
 mod rename;
 mod vcs;
 
@@ -82,6 +83,11 @@ pub(crate) enum ModCmd {
         /// write module contents to specified directory in OCI Image Layout format (implies --dry-run)
         #[arg(long)]
         out: Option<String>,
+    },
+    /// start a local in-memory module registry
+    Registry {
+        #[arg(value_name = "listen-address")]
+        addr: Option<String>,
     },
     /// rename the current module
     Rename { new_module_path: String },
@@ -347,6 +353,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
                 out: out.as_deref(),
             },
         ),
+        ModCmd::Registry { addr } => registry::registry(addr.as_deref()),
         ModCmd::Rename { new_module_path } => rename::rename(new_module_path),
         ModCmd::Resolve { modules, deps } => resolve(modules, deps.unwrap_or(false)),
         ModCmd::Init {
