@@ -124,6 +124,7 @@ exp_gengotypes_outfile
 exp_gengotypes_output
 exp_gengotypes_preamble_attrs
 exp_writefs
+experiment_error
 export
 export_compact
 export_cue
@@ -138,6 +139,7 @@ export_issue3341
 export_issue3368
 export_issue3371
 export_issue3511
+export_issue3616
 export_issue3999
 export_let_nested
 export_list
@@ -263,6 +265,7 @@ issue986
 json_syntax_error
 language_version_eval
 language_version_fix
+language_version_generate
 language_version_module
 load_module_context
 load_pkg
@@ -360,6 +363,7 @@ modupgrade_symlink_root
 modupgrade_unloadable
 modupgrade_unparseable
 modupgrade_version_args
+mtime_unchanged
 no_read_stdin
 numeric_ranges
 openapiv2
@@ -438,6 +442,7 @@ vet_hidden_import
 vet_issue1395
 vet_issue1926
 vet_issue2273
+vet_issue2511
 vet_issue2704
 vet_issue2778
 vet_issue3706

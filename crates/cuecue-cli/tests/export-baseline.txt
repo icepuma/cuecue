@@ -276,6 +276,7 @@ cmd/export_issue3371.4 msg
 cmd/export_issue3511.1
 cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
+cmd/export_issue3616.1 msg
 cmd/export_issue3986.1
 cmd/export_issue3999.1
 cmd/export_issue3999.1 msg
