@@ -1,9 +1,11 @@
 # Passing CLI scripts. Rewrite with CUECUE_BLESS=1.
 chdir
+def_issue2251
 def_issue3646
 dotfile
 empty_yaml
 eval_concrete
+eval_datapkg
 eval_e_hidden
 eval_e_hidden_nested
 eval_force

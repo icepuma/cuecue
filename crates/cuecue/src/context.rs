@@ -40,6 +40,8 @@ pub struct Context {
     pub(crate) rt: Runtime,
     files: Vec<SrcFile>,
     pkgs: HashMap<String, PkgId>,
+    /// The import path each imported package was first written as, by package key.
+    import_paths: HashMap<String, String>,
     anon: u32,
     /// Positions are shown relative to this directory of the loader's filesystem.
     dir: String,
@@ -75,6 +77,7 @@ impl Context {
             rt: Runtime::new(registry),
             files: Vec::new(),
             pkgs: HashMap::new(),
+            import_paths: HashMap::new(),
             anon: 0,
             dir: String::new(),
             os_root: None,
@@ -508,6 +511,12 @@ impl Context {
         v.into_iter().map(|x| x.2).collect()
     }
 
+    /// The import path a package key was imported as (`mod.test/a/pkg` for `/a/pkg:pkg`);
+    /// builtin packages are their own key.
+    pub(crate) fn import_path<'a>(&'a self, key: &'a str) -> &'a str {
+        self.import_paths.get(key).map_or(key, String::as_str)
+    }
+
     fn compile_instance(&mut self, inst: &Instance, key: Option<&str>) -> Result<PkgId, Error> {
         let key = if let Some(k) = key {
             k.to_owned()
@@ -546,6 +555,9 @@ impl Context {
                     p
                 } else if let Some(dep) = inst.import(imp) {
                     let k = dep.key();
+                    self.import_paths
+                        .entry(k.clone())
+                        .or_insert_with(|| imp.clone());
                     match self.pkgs.get(&k) {
                         Some(&p) => p,
                         None => self.compile_instance(dep, Some(&k))?,

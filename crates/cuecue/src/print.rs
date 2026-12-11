@@ -3,13 +3,11 @@
 //! The value is written as CUE text from the introspection API (fields, defaults, literals,
 //! bounds, validators) and laid out by `cuecue-format`.
 // ponytail: builds text and reformats it rather than a `cuecue_format::Tree`; same output, one
-// extra parse. Non-concrete expressions (`a + 1`) print as their kind: the API has no
-// expression syntax for values yet.
+// extra parse.
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use cuecue_eval::{Constraint, Kind, Literal};
+use cuecue_eval::{Clause, Constraint, Decl, Elem, Expr, Kind, Literal};
 
 use crate::context::{Context, Value};
 
@@ -60,7 +58,8 @@ struct Printer<'a> {
     ctx: &'a mut Context,
     opts: &'a PrintOptions,
     out: String,
-    imports: BTreeSet<String>,
+    /// Import paths in order of first use.
+    imports: Vec<String>,
 }
 
 impl Context {
@@ -72,13 +71,20 @@ impl Context {
             ctx: self,
             opts,
             out: String::new(),
-            imports: BTreeSet::new(),
+            imports: Vec::new(),
         };
-        let v = p.resolve(v);
-        if p.is_struct(v) {
-            p.fields(v, 0);
+        if opts.schema {
+            match p.ctx.def_syntax(v) {
+                Expr::Struct(ds) => p.decls(&ds, 0),
+                e => p.expr(&e, 0, 0),
+            }
         } else {
-            p.value(v, 0);
+            let v = p.resolve(v);
+            if p.is_struct(v) {
+                p.fields(v, 0);
+            } else {
+                p.value(v, 0);
+            }
         }
         p.out.push('\n');
         let mut src = String::new();
@@ -88,7 +94,7 @@ impl Context {
                 let _ = writeln!(
                     src,
                     "import {:?}\n",
-                    p.imports.first().unwrap_or(&String::new())
+                    p.imports.first().map_or("", String::as_str)
                 );
             }
             _ => {
@@ -241,6 +247,7 @@ impl Printer<'_> {
         self.out.push('}');
     }
 
+    #[allow(clippy::too_many_lines)] // one arm per kind of value
     fn value(&mut self, v: Value, depth: usize) {
         let v = self.resolve(v);
         if let Some(d) = self.ctx.disjunction(v) {
@@ -263,10 +270,14 @@ impl Printer<'_> {
                         ctx: &mut *self.ctx,
                         opts: self.opts,
                         out: String::new(),
-                        imports: BTreeSet::new(),
+                        imports: Vec::new(),
                     };
                     p.value(t, depth);
-                    self.imports.append(&mut p.imports);
+                    for i in p.imports {
+                        if !self.imports.contains(&i) {
+                            self.imports.push(i);
+                        }
+                    }
                     p.out
                 });
                 Some(t.filter(|t| t != "_").unwrap_or_default())
@@ -323,7 +334,9 @@ impl Printer<'_> {
                 Constraint::Validator { name, args } => {
                     if let Some((path, _)) = name.rsplit_once('.') {
                         let short = path.rsplit('/').next().unwrap_or(path);
-                        self.imports.insert(path.to_owned());
+                        if !self.imports.iter().any(|i| i == path) {
+                            self.imports.push(path.to_owned());
+                        }
                         let f = &name[path.len() + 1..];
                         let _ = write!(self.out, "{short}.{f}");
                     } else {
@@ -399,6 +412,342 @@ impl Printer<'_> {
             }
             Literal::Bytes(b) => self.out.push_str(&bytes(b)),
         }
+    }
+}
+
+/// Binding strength of a binary operator (CUE's precedence, `|` loosest).
+fn precedence(op: &str) -> u8 {
+    match op {
+        "|" => 1,
+        "&" => 2,
+        "||" => 3,
+        "&&" => 4,
+        "==" | "!=" | "<" | "<=" | ">" | ">=" | "=~" | "!~" => 5,
+        "+" | "-" => 6,
+        _ => 7,
+    }
+}
+
+impl Printer<'_> {
+    /// Struct declarations, one per line (`cue def`).
+    fn decls(&mut self, ds: &[Decl], depth: usize) {
+        for (i, d) in ds.iter().enumerate() {
+            if i > 0 {
+                self.out.push('\n');
+                if self.opts.docs && matches!(d, Decl::Field { doc: Some(_), .. }) {
+                    self.out.push('\n');
+                }
+                self.indent(depth);
+            }
+            self.decl(d, depth);
+        }
+    }
+
+    fn decl(&mut self, d: &Decl, depth: usize) {
+        match d {
+            Decl::Field {
+                label,
+                optional,
+                required,
+                value,
+                doc,
+                attrs,
+            } => {
+                if self.opts.docs
+                    && let Some(doc) = doc
+                {
+                    for l in doc.lines() {
+                        if l.is_empty() {
+                            self.out.push_str("//\n");
+                        } else {
+                            let _ = writeln!(self.out, "// {l}");
+                        }
+                        self.indent(depth);
+                    }
+                }
+                self.out.push_str(label);
+                self.out.push_str(match (optional, required) {
+                    (true, _) => "?",
+                    (_, true) => "!",
+                    _ => "",
+                });
+                self.out.push_str(": ");
+                // `a: b: c` for a struct of one plain field.
+                match value {
+                    Expr::Struct(inner)
+                        if matches!(inner.as_slice(), [Decl::Field { doc: None, .. }])
+                            || matches!(inner.as_slice(), [Decl::Field { .. }])
+                                && !self.opts.docs =>
+                    {
+                        self.decl(&inner[0], depth);
+                    }
+                    v => self.expr(v, depth, 0),
+                }
+                if self.opts.attributes {
+                    for a in attrs {
+                        let _ = write!(self.out, " @{}({})", a.name, a.body);
+                    }
+                }
+            }
+            Decl::Dynamic {
+                key,
+                optional,
+                required,
+                value,
+            } => {
+                if matches!(key, Expr::Interpolation { .. }) {
+                    self.expr(key, depth, 0);
+                } else {
+                    self.out.push('(');
+                    self.expr(key, depth, 0);
+                    self.out.push(')');
+                }
+                self.out.push_str(match (optional, required) {
+                    (true, _) => "?",
+                    (_, true) => "!",
+                    _ => "",
+                });
+                self.out.push_str(": ");
+                self.expr(value, depth, 0);
+            }
+            Decl::Pattern { filter, value } => {
+                self.out.push('[');
+                self.expr(filter, depth, 0);
+                self.out.push_str("]: ");
+                self.expr(value, depth, 0);
+            }
+            Decl::Ellipsis => self.out.push_str("..."),
+            Decl::Embed(e) => self.expr(e, depth, 0),
+            Decl::Comprehension { clauses, body } => {
+                self.clauses(clauses, depth);
+                self.expr(body, depth, 0);
+            }
+            _ => self.out.push('_'),
+        }
+    }
+
+    fn clauses(&mut self, cs: &[Clause], depth: usize) {
+        for c in cs {
+            match c {
+                Clause::For { key, value, source } => {
+                    self.out.push_str("for ");
+                    if let Some(k) = key {
+                        self.out.push_str(k);
+                        self.out.push_str(", ");
+                    }
+                    self.out.push_str(value);
+                    self.out.push_str(" in ");
+                    self.expr(source, depth, 0);
+                }
+                Clause::If(e) => {
+                    self.out.push_str("if ");
+                    self.expr(e, depth, 0);
+                }
+                Clause::Let { name, value } => {
+                    let _ = write!(self.out, "let {name} = ");
+                    self.expr(value, depth, 0);
+                }
+                _ => {}
+            }
+            self.out.push(' ');
+        }
+    }
+
+    /// An import path's package name (`mod.test/a/pkg:x` is `x`).
+    fn import(&mut self, key: &str) -> String {
+        let path = self.ctx.import_path(key).to_owned();
+        if !self.imports.contains(&path) {
+            self.imports.push(path.clone());
+        }
+        // A loaded package's key is `dir:name`; a builtin's is its import path.
+        match key.rsplit_once(':') {
+            Some((_, n)) => n.to_owned(),
+            None => path.rsplit('/').next().unwrap_or(&path).to_owned(),
+        }
+    }
+
+    /// `e` as CUE syntax; `outer` is the precedence of the enclosing operator.
+    #[allow(clippy::too_many_lines)] // one arm per kind of expression
+    fn expr(&mut self, e: &Expr, depth: usize, outer: u8) {
+        let bin = |p: &mut Self, op: &str, xs: &[&Expr]| {
+            let prec = precedence(op);
+            if prec < outer {
+                p.out.push('(');
+            }
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    let _ = write!(p.out, " {op} ");
+                }
+                // Right operands bind tighter so `a - (b - c)` keeps its parentheses.
+                p.expr(x, depth, if i > 0 && prec > 2 { prec + 1 } else { prec });
+            }
+            if prec < outer {
+                p.out.push(')');
+            }
+        };
+        match e {
+            Expr::Bottom => self.out.push_str("_|_"),
+            Expr::Null => self.out.push_str("null"),
+            Expr::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
+            Expr::Num(n) => self.out.push_str(&n.to_cue()),
+            Expr::String(s) => {
+                let s = string(s, depth, &self.opts.indent);
+                self.out.push_str(&s);
+            }
+            Expr::Bytes(b) => self.out.push_str(&bytes(b)),
+            Expr::Kind(k) => {
+                let k = kind(*k);
+                if k.contains('|') && outer > 1 {
+                    let _ = write!(self.out, "({k})");
+                } else {
+                    self.out.push_str(&k);
+                }
+            }
+            Expr::Type(t) => self.out.push_str(t),
+            Expr::Interpolation {
+                parts,
+                exprs,
+                bytes,
+            } => {
+                let q = if *bytes { '\'' } else { '"' };
+                self.out.push(q);
+                for (i, part) in parts.iter().enumerate() {
+                    escape(&mut self.out, part, false);
+                    if let Some(x) = exprs.get(i) {
+                        self.out.push_str("\\(");
+                        self.expr(x, depth, 0);
+                        self.out.push(')');
+                    }
+                }
+                self.out.push(q);
+            }
+            Expr::Struct(ds) => match ds.as_slice() {
+                [] => self.out.push_str("{}"),
+                [d @ (Decl::Field { doc: None, .. } | Decl::Embed(_))] => {
+                    let mark = self.out.len();
+                    self.out.push('{');
+                    self.decl(d, depth + 1);
+                    self.out.push('}');
+                    if self.out[mark..].contains('\n') {
+                        self.out.truncate(mark);
+                        self.block(ds, depth);
+                    }
+                }
+                _ => self.block(ds, depth),
+            },
+            Expr::List { elems, rest } => {
+                self.out.push('[');
+                for (i, el) in elems.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push_str(", ");
+                    }
+                    match el {
+                        Elem::Expr(x) => self.expr(x, depth, 0),
+                        Elem::Comprehension { clauses, body } => {
+                            self.clauses(clauses, depth);
+                            self.expr(body, depth, 0);
+                        }
+                        _ => self.out.push('_'),
+                    }
+                }
+                if let Some(r) = rest {
+                    if !elems.is_empty() {
+                        self.out.push_str(", ");
+                    }
+                    self.out.push_str("...");
+                    if let Some(t) = r {
+                        self.expr(t, depth, 8);
+                    }
+                }
+                self.out.push(']');
+            }
+            Expr::Ident(n) => self.out.push_str(n),
+            Expr::Import(path) => {
+                let n = self.import(path);
+                self.out.push_str(&n);
+            }
+            Expr::Builtin(name) => match name.rsplit_once('.') {
+                Some((path, f)) => {
+                    let n = self.import(path);
+                    let _ = write!(self.out, "{n}.{f}");
+                }
+                None => self.out.push_str(name),
+            },
+            Expr::Selector(x, sel) => {
+                self.expr(x, depth, 8);
+                self.out.push('.');
+                self.out.push_str(sel);
+            }
+            Expr::Index(x, i) => {
+                self.expr(x, depth, 8);
+                self.out.push('[');
+                self.expr(i, depth, 0);
+                self.out.push(']');
+            }
+            Expr::Slice(x, lo, hi) => {
+                self.expr(x, depth, 8);
+                self.out.push('[');
+                if let Some(lo) = lo {
+                    self.expr(lo, depth, 0);
+                }
+                self.out.push(':');
+                if let Some(hi) = hi {
+                    self.expr(hi, depth, 0);
+                }
+                self.out.push(']');
+            }
+            Expr::Call(f, args) => {
+                self.expr(f, depth, 8);
+                self.out.push('(');
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.expr(a, depth, 0);
+                }
+                self.out.push(')');
+            }
+            Expr::Unary(op, x) | Expr::Bound(op, x) => {
+                self.out.push_str(op);
+                self.expr(x, depth, 8);
+            }
+            Expr::Binary(op, x, y) => bin(self, op, &[x, y]),
+            Expr::And(xs) => bin(self, "&", &xs.iter().collect::<Vec<_>>()),
+            Expr::Or(xs) => {
+                if outer > 1 {
+                    self.out.push('(');
+                }
+                for (i, (x, def)) in xs.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push_str(" | ");
+                    }
+                    if *def {
+                        self.out.push('*');
+                        self.expr(x, depth, 8);
+                    } else {
+                        self.expr(x, depth, 1);
+                    }
+                }
+                if outer > 1 {
+                    self.out.push(')');
+                }
+            }
+            Expr::Open(x) => {
+                self.expr(x, depth, 8);
+                self.out.push_str("...");
+            }
+            // `Expr::Top` and kinds of expressions added later.
+            _ => self.out.push('_'),
+        }
+    }
+
+    fn block(&mut self, ds: &[Decl], depth: usize) {
+        self.out.push_str("{\n");
+        self.indent(depth + 1);
+        self.decls(ds, depth + 1);
+        self.out.push('\n');
+        self.indent(depth);
+        self.out.push('}');
     }
 }
 
