@@ -424,8 +424,10 @@ impl Engine {
     /// Embeds again what embedding an own field added to it (`t: {c, c: c: g: 1}` gives `t.c`
     /// a `g`, which `t` embeds too), until nothing changes.
     pub(crate) fn reembed(&mut self, ctx: &mut NodeCtx) {
-        // ponytail: bounded rounds; each round only adds conjuncts that appeared since.
-        for _ in 0..16 {
+        // Each round adds only the conjuncts that appeared since the last one; a field that
+        // keeps growing through its own embedding is a structural cycle, which unification
+        // reports and stops (`Engine::copying`).
+        loop {
             let mut changed = false;
             for k in 0..ctx.embeds.len() {
                 let (path, n, close) = ctx.embeds[k].clone();

@@ -403,6 +403,7 @@ impl<'a> Compiler<'a> {
                 }
                 // `up` reaches the struct holding the field, whose environment has no label.
                 let x = self.add(Ir::ValueRef { up }, pos);
+                self.prog.ref_names.insert(x, Arc::from(name));
                 Ir::Index { x, index }
             }
             Some(Binding::Import(p, alias)) => {

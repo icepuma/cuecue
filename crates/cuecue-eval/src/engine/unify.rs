@@ -158,7 +158,8 @@ impl Engine {
 
     /// Retries pending work and runs comprehensions until nothing changes.
     pub(crate) fn settle(&mut self, ctx: &mut NodeCtx) {
-        for _ in 0..10_000 {
+        // A fixpoint: each round either makes progress or ends the loop.
+        loop {
             let before = ctx.progress;
             let pending = std::mem::take(&mut ctx.pending);
             for (p, _) in pending {

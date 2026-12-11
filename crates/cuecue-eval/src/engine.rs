@@ -115,6 +115,8 @@ pub struct Engine {
     /// Validators running on a composite value, by function and position (see
     /// `check_composite_validators`).
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
+    /// Vertices being printed for a message (Go's `debug.printer.stack`).
+    pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
 }
@@ -132,6 +134,7 @@ impl Engine {
             probe: None,
             copying: Vec::new(),
             validating: Vec::new(),
+            printing: Vec::new(),
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
@@ -231,7 +234,8 @@ impl Engine {
 
     /// Whether `w` is `d` or below it.
     fn encloses(&self, d: VertexId, mut w: VertexId) -> bool {
-        for _ in 0..100_000 {
+        // Parent links point to vertices created earlier: the walk ends at the root.
+        loop {
             if w == d {
                 return true;
             }
@@ -240,7 +244,6 @@ impl Engine {
                 None => return false,
             }
         }
-        false
     }
 
     /// Walks `up` environments up from `env`.
@@ -329,17 +332,12 @@ impl Engine {
     pub fn path_of(&self, v: VertexId) -> Vec<Label> {
         let mut out = Vec::new();
         let mut cur = Some(v);
-        let mut n = 0;
         while let Some(c) = cur {
             let vx = self.store.v(c);
             if vx.parent.is_some() && !vx.is_disjunct {
                 out.push(vx.label);
             }
             cur = vx.parent;
-            n += 1;
-            if n > 100_000 {
-                break;
-            }
         }
         out.reverse();
         out
