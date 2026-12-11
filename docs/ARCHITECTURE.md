@@ -12,7 +12,6 @@ embeddable as a library so hosts like cuenv need no Go toolchain or FFI.
 | `cuecue-eval` | value model, compiler AST→IR, evaluator (unification, disjunction, defaults, closedness, comprehensions, cycles), builtin stdlib. Pure: no I/O. |
 | `cuecue-load` | file/module/package loading (`cue.mod`, imports, build tags) behind a filesystem trait. |
 | `cuecue` | public embedding API: load, lookup, decode, export JSON/YAML, errors with positions. |
-| `cuecue-cuengine` | drop-in replacement for cuenv's `cuengine` crate (same API, no Go). |
 | `cuecue-cli` | `cuecue eval/export/vet` binary, used for differential testing against `cue`. |
 
 ## Correctness strategy
@@ -44,11 +43,21 @@ cuenv today calls a Go fork of CUE (`rawkode/cue`, ≈v0.18) through cgo. To rep
   chains across packages must evaluate in about 1 s; stock v0.18 blows up. The evaluator shares
   structure by design, not as an afterthought.
 
-cuenv-specific behaviour (`_name` injection, `projects`, meta/reference maps, presence/export paths,
-instance sources, module dependency version, cross-dir `unify`, error envelope) lives in
-`crates/cuecue-cuengine`: a drop-in for cuenv's `cuengine` crate with the same public Rust API,
-built on `cuecue`. cuenv's bridge tests are its acceptance suite. The frozen-snapshot API is out of scope: nothing in cuenv calls it, and with immutable
-values "freeze" is keeping a value and "specialize" is `fill_path` on a copy.
+cuenv will be adapted to call `cuecue` directly. There is no `cuengine` look-alike. Each bridge feature
+becomes a general `cuecue` capability:
+
+| cuengine feature | `cuecue` capability |
+|---|---|
+| meta map (field file/line, definition origin) | `Value::source()` / `Value::origins()` (positions of every conjunct) |
+| `with_references` | `Value::reference_path()` incl. through `&` |
+| `instance_sources` | `Instance::dependencies()` (own, ancestor, imported files, `@embed` patterns) |
+| `module_dependency_version` | `Module::dependency(path)` from parsed `cue.mod/module.cue` |
+| `unify` other dirs | `Context::load` of several instances + `Value::unify` |
+| lenient export, export/presence paths | `ExportOptions { lenient, paths }`, `Value::exists()` |
+| `recursive`, `package_scope`, skipped dirs | `LoadConfig { recursive, packages, exclude }` with a report of skipped dirs |
+| `_name` injection, `projects` | `Value::fill_path` with package-scoped hidden labels, `Value::lookup` (a few lines in cuenv) |
+| error envelope, timeout | `cuecue::Error` diagnostics, `CancelToken` |
+
 
 ## Embedding API (`cuecue` crate)
 
