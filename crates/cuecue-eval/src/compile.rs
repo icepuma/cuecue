@@ -505,7 +505,15 @@ impl<'a> Compiler<'a> {
                 None => return self.err(pos, format!("reference \"{name}\" not found")),
             },
         };
-        let named = matches!(ir, Ir::LabelRef { .. } | Ir::ValueRef { .. });
+        // A field referred to by an alias (`X=a`, `a~X`, `a: X={...}`) keeps the alias name
+        // for printing.
+        let named = match (&ir, found) {
+            (Ir::LabelRef { .. } | Ir::ValueRef { .. }, _) => true,
+            (Ir::FieldRef { label, .. }, Some(Binding::Field(_))) => {
+                label.selector(self.int) != name
+            }
+            _ => false,
+        };
         let id = self.add(ir, pos);
         if named {
             self.prog.ref_names.insert(id, Arc::from(name));

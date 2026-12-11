@@ -371,6 +371,15 @@ impl Compiler<'_> {
                     let value = self.field_value(f);
                     self.path.pop();
                     self.prog.label_pos.insert(value, pos);
+                    let alias = f
+                        .alias
+                        .map(|a| a.name)
+                        .or_else(|| f.postfix_alias.map(|pa| pa.field.name))
+                        .map(|n| self.ast.name(n))
+                        .filter(|n| *n != "_");
+                    if let Some(n) = alias {
+                        self.prog.field_aliases.insert(value, Arc::from(n));
+                    }
                     return Some(Decl::Field { label, arc, value });
                 }
                 // Interpolated string label.
@@ -492,13 +501,19 @@ impl Compiler<'_> {
     /// before language version v0.18.0) names the field's value within `v`, like Go's
     /// `ValueReference`.
     fn field_value(&mut self, f: &Field) -> ExprId {
-        let mut v = self.field_value_ast(f);
+        let v0 = self.field_value_ast(f);
+        let mut v = v0;
         if !self.injections.is_empty() {
             let span = self.ast[f.value].span;
             for x in self.injected(span.start, false) {
                 let pos = self.pos(span);
                 v = self.add(Ir::Unify(v, x), pos);
             }
+        }
+        if v != v0
+            && let Some(n) = self.prog.value_aliases.remove(&v0)
+        {
+            self.prog.value_aliases.insert(v, n);
         }
         v
     }
@@ -518,6 +533,9 @@ impl Compiler<'_> {
         }
         let v = self.expr(expr);
         self.frames.pop();
+        if n != "_" {
+            self.prog.value_aliases.insert(v, Arc::from(n.as_str()));
+        }
         v
     }
 
