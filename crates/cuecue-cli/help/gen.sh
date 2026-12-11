@@ -16,7 +16,8 @@ emit() { # path
     # shellcheck disable=SC2086
     { cue help $1 zz-unknown-topic 2>&1 >/dev/null || true; } | tail -n +2 >>"$out"
 }
-queue=("")
+# Hidden commands are not listed, so their trees are walked from here too.
+queue=("" exp refactor "refactor imports")
 while ((${#queue[@]})); do
     p=${queue[0]}
     queue=("${queue[@]:1}")
