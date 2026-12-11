@@ -672,7 +672,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     if r.is_empty() {
                         if let Some(t) = root.lookup(&path) {
                             has_no_ref = true;
-                            values.push(t);
+                            push_unified(&mut values, t);
                         }
                         continue;
                     }
@@ -691,7 +691,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     continue;
                 }
                 has_no_ref = true;
-                values.push(c);
+                push_unified(&mut values, c);
             }
             is_ref = !has_no_ref && refs.len() == 1;
         }
@@ -1181,6 +1181,17 @@ fn format_range(f: &str) -> Option<(&'static str, &'static str)> {
         ),
         _ => return None,
     })
+}
+
+/// Go's `values = values.UnifyAccept(v, accept)`: the conjuncts that are not references
+/// make one value. `accept` is the value they all come from, so it allows every field of
+/// their unification.
+fn push_unified<V: SchemaValue>(values: &mut Vec<V>, c: V) {
+    if let Some(u) = values.last().and_then(|l| l.unify(&c)) {
+        *values.last_mut().expect("last") = u;
+    } else {
+        values.push(c);
+    }
 }
 
 fn value_type(k: Kind) -> &'static str {

@@ -151,4 +151,20 @@ mod tests {
         let want = r##""{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"T\",\"version\":\"1\"},\"paths\":{},\"components\":{\"schemas\":{\"A\":{\"description\":\"An A.\",\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"integer\",\"minimum\":0},\"b\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/B\"}}}},\"B\":{\"type\":\"string\",\"enum\":[\"x\",\"y\"]}}}}""##;
         assert_eq!(ctx.export_json(r).unwrap().trim_end(), want);
     }
+
+    /// Go's `UnifyAccept`: the conjuncts of a field reached through a let make one
+    /// enum, not an `allOf` (`cue export -e r`, v0.18).
+    #[test]
+    fn marshal_schema_unifies_conjuncts() {
+        let src = "import \"encoding/openapi\"\n\
+            #M: os!: \"W\" | \"L\" | \"X\"\n\
+            R: m: #M & {os?: \"L\" | \"W\"}\n\
+            let M = R.m\n\
+            r: openapi.MarshalSchema({version: \"3.0.0\", info: {title: \"T\", version: \"1\"}}, {#M: M})\n";
+        let mut ctx = Context::with_registry(crate::registry());
+        let v = ctx.compile_str("t.cue", src).unwrap();
+        let r = ctx.lookup(v, "r").unwrap();
+        let want = r#""{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"T\",\"version\":\"1\"},\"paths\":{},\"components\":{\"schemas\":{\"M\":{\"type\":\"object\",\"required\":[\"os\"],\"properties\":{\"os\":{\"type\":\"string\",\"enum\":[\"L\",\"W\"]}}}}}}""#;
+        assert_eq!(ctx.export_json(r).unwrap().trim_end(), want);
+    }
 }
