@@ -71,6 +71,9 @@ enum Binding {
     LabelAlias,
     /// The value of the field a pattern applies to.
     ValueAlias,
+    /// An old-style value alias of field `f: X=v` (Go's `ValueReference`): the vertex `v` is
+    /// evaluated in, as `f` of the instance being evaluated, not of where `v` is written.
+    FieldValue(Label),
     /// The label of a regular field, as a string (`a~(K,V)`'s `K`).
     LabelString(Label),
     /// An import; whether its name was written in the spec and differs from the default one.
@@ -587,6 +590,10 @@ impl<'a> Compiler<'a> {
             }
             Some(Binding::LabelAlias) => Ir::LabelRef { up },
             Some(Binding::ValueAlias) => Ir::ValueRef { up },
+            // Go: `Env(UpCount-1)`, the struct the value is evaluated in; with no struct
+            // between, the field itself.
+            Some(Binding::FieldValue(label)) if up == 0 => Ir::FieldRef { up, label },
+            Some(Binding::FieldValue(_)) => Ir::ValueRef { up: up - 1 },
             Some(Binding::LabelString(l)) => Ir::Str(Arc::from(l.name(self.int).as_str())),
             // Go's `LabelReference` for `K` outside the field's value (within it `K` is a
             // [`Binding::LabelAlias`]): the field is not on the stack, so it counts up through
@@ -640,7 +647,7 @@ impl<'a> Compiler<'a> {
         // for printing.
         let named = match (&ir, found) {
             (Ir::LabelRef { .. } | Ir::ValueRef { .. }, _) => true,
-            (Ir::FieldRef { label, .. }, Some(Binding::Field(_))) => {
+            (Ir::FieldRef { label, .. }, Some(Binding::Field(_) | Binding::FieldValue(_))) => {
                 label.selector(self.int) != name
             }
             _ => false,

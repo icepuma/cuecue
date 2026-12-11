@@ -296,7 +296,7 @@ impl Controller {
                 self.tasks[i].state = State::Ready;
             }
         }
-        if debug_tools_flow() {
+        if crate::DebugFlags::from_env().tools_flow {
             let g = self.mermaid_graph(ctx);
             eprint!("tools/flow task dependency graph:\n```mermaid\n{g}```\n");
         }
@@ -514,15 +514,4 @@ fn data_text(d: &Data, out: &mut String) {
             out.push('}');
         }
     }
-}
-
-/// Whether `CUE_DEBUG` sets `toolsflow` (Go's `cuedebug.Flags.ToolsFlow`).
-fn debug_tools_flow() -> bool {
-    std::env::var("CUE_DEBUG").is_ok_and(|s| {
-        s.split(',').any(|kv| {
-            let (k, v) = kv.split_once('=').unwrap_or((kv, "true"));
-            k.trim() == "toolsflow"
-                && matches!(v.trim(), "1" | "t" | "T" | "true" | "TRUE" | "True")
-        })
-    })
 }

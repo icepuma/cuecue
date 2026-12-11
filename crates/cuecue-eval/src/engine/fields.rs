@@ -44,6 +44,7 @@ impl Engine {
     pub(crate) fn reset(&mut self, v: VertexId) {
         let x = self.store.vm(v);
         let conjuncts = std::mem::take(&mut x.conjuncts);
+        let arcs = std::mem::take(&mut x.arcs);
         let (label, parent, at, dj) = (x.label, x.parent, x.arc_type, x.is_disjunct);
         let choices = x.extra.as_ref().map_or_default(|e| e.choices.clone());
         let deferred = x.extra.as_ref().map_or_default(|e| e.deferred.clone());
@@ -65,6 +66,7 @@ impl Engine {
         if attempt {
             x.extra().attempt_only = true;
         }
+        self.retired.extend(arcs);
     }
 
     /// Marks `v` as a struct, written as literal `lit` if known.
@@ -91,7 +93,11 @@ impl Engine {
         ctx.progress += 1;
         let v = ctx.v;
         let lit = self.prog.strukt(sid);
-        let has_embed = lit.decls.iter().any(|d| matches!(d, Decl::Embed(_)));
+        // Go's `hasEmbed`: an embedding or a comprehension.
+        let has_embed = lit
+            .decls
+            .iter()
+            .any(|d| matches!(d, Decl::Embed(_) | Decl::Comprehension(_)));
         let has_field = lit.decls.iter().any(|d| match d {
             Decl::Field { label, .. } => label.is_regular(),
             Decl::Dynamic { .. } => true,
@@ -104,26 +110,25 @@ impl Engine {
         let n = lit.decls.len();
         // A literal of only embeddings and comprehensions is what they yield
         // (`x: {if c {=~"^10"}}` is a string constraint); see `run_comprehension`.
-        let has_comp = lit
-            .decls
-            .iter()
-            .any(|d| matches!(d, Decl::Comprehension(_)));
-        if (!has_embed && !has_comp) || has_field {
+        if !has_embed || has_field {
             self.mark_struct(v, pos, Some(lit_expr), close.def.id);
         }
+        let env2 = self.new_env(Some(env), v);
         let ex = self.store.vm(v).extra();
         if let Some(r) = ex.structs.iter_mut().find(|r| r.sid == sid) {
             r.repeats += 1;
+            r.repeat_envs.push(env2);
         } else {
             ex.structs.push(crate::store::StructRec {
                 lit: lit_expr,
                 sid,
                 comp: ctx.comp,
                 repeats: 0,
+                env: env2,
+                repeat_envs: Vec::new(),
                 from_def: close.group != crate::store::GroupId::NONE,
             });
         }
-        let env2 = self.new_env(Some(env), v);
         let mut close = close;
         if closed_lit {
             let g = self.groups.fresh(false);
@@ -270,6 +275,22 @@ impl Engine {
                 }
             }
         }
+        // A comprehension is an embedding too (Go's `hasEmbed`): the fields it yielded are
+        // the struct's own, those it did not yield are not.
+        let mut i = 0;
+        while let Some(d) = decls.get(i) {
+            if let Decl::Comprehension(c) = d
+                && let Ir::Struct(body) = self.prog.ir(c.body)
+            {
+                let body = *body;
+                let yielded = (self.store.v(v).extra.as_ref())
+                    .is_some_and(|e| e.structs.iter().any(|r| r.sid == body && r.comp != 0));
+                if yielded {
+                    decls.extend(self.prog.strukt(body).decls.iter().cloned());
+                }
+            }
+            i += 1;
+        }
         for g in groups {
             for d in &decls {
                 match d {
@@ -289,7 +310,19 @@ impl Engine {
                             }
                         }
                     }
-                    Decl::Dynamic { .. } | Decl::Comprehension(_) | Decl::Ellipsis => {
+                    // The fields a dynamic field made, whatever their labels.
+                    Decl::Dynamic { value, .. } => {
+                        let arcs = self.store.v(v).arcs.clone();
+                        for a in arcs {
+                            let made = (self.store.v(a).conjuncts.iter())
+                                .any(|c| matches!(c.expr, ConjExpr::Expr(e) if e == *value));
+                            if made {
+                                let label = self.store.v(a).label;
+                                self.declare_label(v, g, label);
+                            }
+                        }
+                    }
+                    Decl::Ellipsis => {
                         self.declare_open(v, g);
                     }
                     Decl::Pattern { .. } => {
@@ -303,7 +336,7 @@ impl Engine {
                             self.declare_pattern(v, g, u32::try_from(i).unwrap_or(u32::MAX));
                         }
                     }
-                    Decl::Embed(_) => {}
+                    Decl::Embed(_) | Decl::Comprehension(_) => {}
                 }
             }
         }
@@ -334,8 +367,7 @@ impl Engine {
         let label = match kv {
             Value::Str(s) => Label::string(&mut self.int, &s),
             Value::Bottom(b) => {
-                let mut w = (*b).clone();
-                w.msg = format!("invalid dynamic field key: {}", b.msg);
+                let mut w = b.wrapped("invalid dynamic field key");
                 w.pos = vec![kpos];
                 self.defer(ctx, pending, w.at_all(&b.pos).primary().arc());
                 return;

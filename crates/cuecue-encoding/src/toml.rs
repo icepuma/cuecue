@@ -330,9 +330,18 @@ impl<'a> Decoder<'a> {
                 Task::Value { v, rkey, slot } => match vals[v].take() {
                     Some(PVal::Scalar(k, _)) => self.nodes[slot].kind = TKind::Scalar(k),
                     Some(PVal::Array(items, span)) => {
+                        // Each element at its own position, as Go's `nodePos`.
                         let ids: Vec<usize> = items
                             .iter()
-                            .map(|_| self.push(TKind::Scalar(Kind::Null), span))
+                            .map(|&v| {
+                                let at = match &vals[v] {
+                                    Some(
+                                        PVal::Scalar(_, s) | PVal::Array(_, s) | PVal::Inline(_, s),
+                                    ) => *s,
+                                    None => span,
+                                };
+                                self.push(TKind::Scalar(Kind::Null), at)
+                            })
                             .collect();
                         for (i, (&v, &slot)) in items.iter().zip(&ids).enumerate().rev() {
                             stack.push(Task::Value {

@@ -545,6 +545,13 @@ impl Engine {
         match (w, arg) {
             (Some(w), _) => {
                 let w = self.store.deref(w);
+                // A struct or list value has none: Go's `StructMarker` has no source and a
+                // `ListMarker`'s is only that of an ellipsis.
+                // ponytail: the ellipsis position of an open list is not tracked.
+                let x = self.store.v(w);
+                if x.is_struct || x.is_list {
+                    return Vec::new();
+                }
                 self.value_pos(w)
             }
             (None, Some((e, _))) => vec![self.prog.pos(e)],

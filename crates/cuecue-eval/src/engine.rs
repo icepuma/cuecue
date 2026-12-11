@@ -18,7 +18,7 @@ mod admission;
 mod arith;
 mod builtinsig;
 mod call;
-mod closedness;
+pub(crate) mod closedness;
 mod comprehension;
 mod debug;
 mod disjunction;
@@ -111,6 +111,9 @@ pub struct Engine {
     /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
     pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
+    /// Arcs dropped when their parent was evaluated again ([`Engine::reset`]): the parent
+    /// makes new ones for the same fields, which hold the value Go's single vertex has.
+    pub(crate) retired: crate::hash::FxSet<VertexId>,
     /// The vertices of `let` declarations (Go's let labels, `Feature.IsLet`).
     pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
@@ -128,6 +131,10 @@ pub struct Engine {
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
     /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
     /// waiting may yield into it.
+    /// Counts reads that Go's scheduler would wait on (a field not there yet in a value
+    /// still being evaluated, a value still in progress): a task that read none fails
+    /// rather than waits (`runTask`).
+    pub(crate) waits: std::cell::Cell<u64>,
     pub(crate) comp_cycle: Option<(
         crate::store::VertexId,
         Vec<crate::engine::comprehension::Yields>,
@@ -181,6 +188,7 @@ impl Engine {
             groups: Groups::default(),
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            waits: std::cell::Cell::new(0),
             comp_cycle: None,
             probe: None,
             copying: Vec::new(),
@@ -191,6 +199,7 @@ impl Engine {
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
+            retired: crate::hash::FxSet::default(),
             let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),

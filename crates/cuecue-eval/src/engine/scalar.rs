@@ -14,9 +14,24 @@ impl Engine {
     /// Unifies a non-vertex value into `v`'s scalar state.
     /// `def` is where the value came from (see `DefId`).
     pub(crate) fn meet(&mut self, v: VertexId, val: Value, pos: Pos, def: u32) {
+        self.meet_with(v, val, pos, def, &mut |_| {});
+    }
+
+    /// [`Engine::meet`], running `typed` once the value's kind is met and before the value
+    /// itself is (an error: first), as Go's `insertValueConjunct` unshares after
+    /// `updateNodeType`: the vertex shared until then comes after the new kind.
+    pub(crate) fn meet_with(
+        &mut self,
+        v: VertexId,
+        val: Value,
+        pos: Pos,
+        def: u32,
+        typed: &mut dyn FnMut(&mut Engine),
+    ) {
         match val {
             Value::Top => {}
             Value::Bottom(b) => {
+                typed(self);
                 let b = if b.pos.is_empty() {
                     Arc::new((*b).clone().at(pos))
                 } else {
@@ -27,7 +42,11 @@ impl Engine {
             Value::Vertex(_) => {}
             Value::Basic(k) => {
                 // A type adds nothing to the provenance of a concrete value already there.
-                if self.meet_kind(v, k, &val, pos, def) && self.store.v(v).scalar.is_none() {
+                if !self.meet_kind(v, k, &val, pos, def) {
+                    return;
+                }
+                typed(self);
+                if self.store.v(v).scalar.is_none() {
                     self.note_pos(v, pos);
                 }
             }
@@ -36,6 +55,7 @@ impl Engine {
                 if !self.meet_kind(v, k, &val, pos, def) {
                     return;
                 }
+                typed(self);
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if let Err(b) = self.check_constraint(&s, &val) {
                         // The scalar's positions: a type noted before it adds none (Go's
@@ -56,6 +76,7 @@ impl Engine {
                 if !self.meet_kind(v, k, &concrete, pos, def) {
                     return;
                 }
+                typed(self);
                 if let Some(s) = self.store.v(v).scalar.clone() {
                     if !scalar_eq(&s, &concrete) {
                         let msg = format!(
@@ -398,6 +419,8 @@ impl Engine {
         let existing = self.store.v(v).constraints().to_vec();
         for (i, (e, _)) in existing.iter().enumerate() {
             if Self::same_constraint(e, &c) {
+                // Go keeps the later of equal constraints: that is where the value is.
+                self.store.vm(v).extra().constraints[i].1 = pos;
                 return;
             }
             // Go's SimplifyBounds: `!=a` is implied by a bound of another kind that `a`
@@ -657,7 +680,9 @@ impl Engine {
 /// as `validateWithBuiltin`'s `NewPosf(src, …)`), then the positions it wraps and the value.
 fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
     match c {
-        Value::Bound(..) | Value::Validator(_) => b.first_at(cp).at_all(rest).primary(),
+        Value::Bound(..) => b.first_at(cp).at_all(rest).primary(),
+        // A bare validator (`uuid.Valid`) has no call, so no position of its own.
+        Value::Validator(vd) if !vd.src.is_none() => b.first_at(cp).at_all(rest).primary(),
         _ => b.at(cp).at_all(rest),
     }
 }

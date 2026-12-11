@@ -188,6 +188,7 @@ cmd/eval_incomplete.2
 cmd/eval_incomplete.2 msg
 cmd/eval_incomplete.3
 cmd/eval_incomplete.4
+cmd/eval_incomplete.4 msg
 cmd/eval_issue2944.1
 cmd/eval_issue2944.1 msg
 cmd/eval_issue4176.1
@@ -275,6 +276,7 @@ cmd/export_issue3371.4 msg
 cmd/export_issue3511.1
 cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
+cmd/export_issue3616.1 msg
 cmd/export_issue3986.1
 cmd/export_issue3999.1
 cmd/export_issue3999.1 msg
@@ -606,6 +608,7 @@ cmd/vet_issue2511.2 msg
 cmd/vet_issue2704.1
 cmd/vet_issue2704.1 yaml
 cmd/vet_issue2778.1
+cmd/vet_issue2778.1 msg
 cmd/vet_issue3706.1
 cmd/vet_issue3706.1 yaml
 cmd/vet_issue3726.1
@@ -811,6 +814,7 @@ cue/comprehensions/045_comprehension_and_skipped_field
 cue/comprehensions/045_comprehension_and_skipped_field yaml
 cue/comprehensions/checkdefined
 cue/comprehensions/closed
+cue/comprehensions/closed msg
 cue/comprehensions/deferfieldsetknown
 cue/comprehensions/deferfieldsetknown yaml
 cue/comprehensions/else
@@ -1235,6 +1239,7 @@ cue/eval/issue494 yaml
 cue/eval/issue500
 cue/eval/issue500 yaml
 cue/eval/issue545
+cue/eval/issue545 msg
 cue/eval/issue599
 cue/eval/issue599 yaml
 cue/eval/issue962
@@ -1545,6 +1550,7 @@ cue/resolve/009_optional_field_unification yaml
 cue/resolve/010_optional_field_resolves_to_incomplete
 cue/resolve/010_optional_field_resolves_to_incomplete msg
 cue/resolve/011_bounds
+cue/resolve/011_bounds msg
 cue/resolve/012_bound_conversions
 cue/resolve/012_bound_conversions msg
 cue/resolve/013_custom_validators
@@ -1642,6 +1648,7 @@ pkg/list/issue4171 msg
 pkg/list/issues
 pkg/list/issues msg
 pkg/list/list
+pkg/list/list msg
 pkg/list/matchn
 pkg/list/matchn yaml
 pkg/list/matchn_err

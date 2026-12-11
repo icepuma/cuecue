@@ -264,6 +264,17 @@ impl Context {
         self.rt.def_file_for(v.0, inline_imports, postfix_aliases)
     }
 
+    /// [`Context::def_file_for`] with what its references point at (see
+    /// [`cuecue_eval::Runtime::def_file_links`]).
+    pub fn def_file_links(
+        &mut self,
+        v: Value,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, cuecue_eval::LinkTarget)>) {
+        self.rt.def_file_links(v.0, inline_imports, postfix_aliases)
+    }
+
     /// [`Context::def_syntax`] for a target language version (see
     /// [`Context::def_file_for`]).
     pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
@@ -730,7 +741,7 @@ mod syntax_tests {
         let Expr::And(xs) = &def else {
             panic!("not a conjunction")
         };
-        assert!(matches!(&xs[0], Expr::Ident(i) if i == "#Def"));
+        assert!(matches!(&xs[0], Expr::Ref(i, _) if i == "#Def"));
         assert!(
             matches!(&xs[1], Expr::Struct(d) if matches!(d.as_slice(), [cuecue_eval::Decl::Embed(Expr::Num(_))]))
         );
@@ -973,6 +984,55 @@ mod syntax_tests {
     }
 
     #[test]
+    fn trim_for_binding() {
+        // `for` ranges over `s` and yields into it: `v` is the rooted `s.x`, also after `s`
+        // was evaluated again.
+        let mut ctx = Context::new();
+        let src = "d: port: 8080\ns: x: port: 8080\nfor k, v in s {\n\ts: (k): d\n\ts: (k): portCopy: v.port\n}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let s = ctx.lookup(root, "s").unwrap();
+        let x = ctx.lookup(s, "x").unwrap();
+        let port = ctx.lookup(x, "port").unwrap();
+        let pc = ctx.lookup(x, "portCopy").unwrap();
+        assert_eq!(ctx.base_vertex(pc), Some(port));
+        let [c] = ctx.leaf_conjuncts(pc).try_into().unwrap();
+        let refs = ctx.resolved_references(&c.conjunct);
+        assert_eq!(refs.iter().map(|r| r.1).collect::<Vec<_>>(), [port]);
+    }
+
+    #[test]
+    fn trim_lists_lets_disjuncts() {
+        let mut ctx = Context::new();
+        let src = "l: [1, ...int]\nlet s = {a: 1}\nx: s\ny: *1 | 2\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let at = |s: &str| u32::try_from(src.find(s).unwrap()).unwrap();
+        // `[1, ...int]` holds the pattern `>=1: int`.
+        let l = ctx.lookup(root, "l").unwrap();
+        let [p] = ctx.pattern_constraints(l).try_into().unwrap();
+        let [pc] = ctx.leaf_conjuncts(p).try_into().unwrap();
+        assert_eq!(
+            pc.field.map(|s| (s.offset, s.kind)),
+            Some((at("int"), SrcKind::Ident))
+        );
+        // The let is an arc, its conjunct declared by the `let`.
+        let arcs = ctx.arcs(root);
+        assert_eq!(arcs.len(), 4);
+        let [lc] = ctx.leaf_conjuncts(arcs[3]).try_into().unwrap();
+        assert_eq!(
+            lc.field.map(|s| (s.offset, s.kind)),
+            Some((at("let"), SrcKind::Let))
+        );
+        // The values of a disjunction have no conjuncts; the branches of its terms do.
+        let y = ctx.lookup(root, "y").unwrap();
+        let bs = ctx.disjunction_branches(y);
+        let n: Vec<usize> = bs
+            .into_iter()
+            .map(|b| ctx.leaf_conjuncts(b).len())
+            .collect();
+        assert_eq!(n, [0, 0, 1, 1]);
+    }
+
+    #[test]
     fn subsumption_and_closedness() {
         let mut ctx = Context::new();
         let src = "a: >=0\nb: >1\nc: int\n#D: {x: {y: int}}\nd: #D\ne: close({x: {}})\n";
@@ -984,5 +1044,59 @@ mod syntax_tests {
         assert!(ctx.is_closed_recursively(d));
         assert!(ctx.is_closed(e));
         assert!(!ctx.is_closed_recursively(e));
+    }
+
+    #[test]
+    fn def_links_references_as_go_exporter() {
+        // As Go's `linkIdentifier`/`linkField`: a reference points at the value of the
+        // field of the arc it resolves to, shared ones followed (`d` is `a.b`'s `1`); a
+        // reference to an aliased field at the field; a value alias at nothing; a
+        // predeclared type at `PREDECLARED`.
+        let src = "@version(v0.17.0)\n\na: {b: 1, c: b}\nd: a.c\ne: {f: d, g: a}\n\
+                   x: int\nF=y: {p: 1}\nz: F.p\nv: X={q: 1, r: X.q}\n";
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            indent: "\t".into(),
+            language_version: Some("v0.17.0".into()),
+            ..Default::default()
+        };
+        let out = ctx.print_linked(root, &opts);
+        let (mut t, r, links) = out.tree().unwrap();
+        let fo = cuecue_format::FormatOptions::default();
+        let text = cuecue_format::print(&mut t, r, &fo);
+        assert_eq!(text, ctx.print(root, &opts), "the tree prints as the text");
+        let got: Vec<String> = links
+            .iter()
+            .map(|&(i, n)| {
+                let name = match t.node(i) {
+                    cuecue_format::Node::Ident { name, .. } => t.text(*name).to_owned(),
+                    _ => String::new(),
+                };
+                let to = if n == crate::DefOutput::PREDECLARED {
+                    "predeclared".to_owned()
+                } else {
+                    match t.node(n) {
+                        cuecue_format::Node::BasicLit { .. } => "lit".into(),
+                        cuecue_format::Node::Struct { .. } => "struct".into(),
+                        cuecue_format::Node::Field(_) => "field".into(),
+                        n => format!("{n:?}"),
+                    }
+                };
+                format!("{name}->{to}")
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "b->lit",
+                "a->struct",
+                "d->lit",
+                "a->struct",
+                "int->predeclared",
+                "F->field"
+            ]
+        );
     }
 }
