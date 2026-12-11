@@ -88,16 +88,7 @@ impl Engine {
                         self.expand(dv);
                     }
                     self.leave_disjunct(v);
-                    let created = dv;
                     let dv = self.store.deref(dv);
-                    // A disjunct whose own disjunctions came down to one result carries their
-                    // choices on: like Go's cloned node, later steps keep them made.
-                    let choices = match self.store.v(dv).extra.as_ref() {
-                        Some(e) if dv != created && self.store.v(dv).is_disjunct => {
-                            e.choices.clone()
-                        }
-                        _ => choices,
-                    };
                     let err = if last {
                         self.hard_error(dv)
                     } else {
