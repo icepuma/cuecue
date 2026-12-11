@@ -45,8 +45,33 @@ impl Loader<'_> {
         }
     }
 
+    /// The error for a wildcard pattern that is not a local path. Go's `cutModulePrefix`:
+    /// a pattern inside the main module passes expansion but then matches nothing
+    /// (`matchPackages` is a stub); any other is an external package path.
+    fn non_local_pattern(&self, a: &str, path: &str) -> LoadError {
+        let mod_path = self.module.as_ref().map_or("", |m| m.path.as_str());
+        let (mp, mv) = mod_path.split_once('@').unwrap_or((mod_path, ""));
+        let (pp, pv) = path.split_once('@').unwrap_or((path, ""));
+        let inside = !mp.is_empty()
+            && pp
+                .strip_prefix(mp)
+                .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+            && (pv.is_empty() || mv.is_empty() || pv == mv || pp == mp);
+        if inside {
+            LoadError::new(format!("cue: {a:?} matched no packages"))
+        } else {
+            LoadError::new(format!(
+                "pattern not allowed in external package path {a:?}"
+            ))
+        }
+    }
+
     pub(crate) fn load_pkg_arg(&self, a: &str) -> Result<Vec<Instance>, LoadError> {
         let a = &clean_pattern(a);
+        // Go's meta packages (`isMetaPackage`) match nothing: `matchPackages` is unimplemented.
+        if matches!(a.as_str(), "std" | "cmd" | "all") {
+            return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
+        }
         let ip = ImportPath::parse(a);
         if ip.explicit && ip.qualifier == "_" {
             return Err(LoadError::new(format!(
@@ -69,9 +94,7 @@ impl Loader<'_> {
         };
         if !is_local(path) {
             if path.contains("...") {
-                return Err(LoadError::new(format!(
-                    "pattern not allowed in external package path {a:?}"
-                )));
+                return Err(self.non_local_pattern(a, path));
             }
             let inst = self.import(a)?;
             let mut i = (*inst).clone();
@@ -79,7 +102,12 @@ impl Loader<'_> {
             return Ok(vec![i]);
         }
         if path.contains("...") {
-            return self.match_fs(path, &mode, a);
+            let out = self.match_fs(path, &mode, a)?;
+            // Go's `warnUnmatched`.
+            if out.is_empty() {
+                return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
+            }
+            return Ok(out);
         }
         let Some(dir) = resolve(&self.dir, path) else {
             return Err(LoadError::new(format!("cannot find package {path:?}")));
