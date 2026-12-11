@@ -2,14 +2,26 @@
 //!
 //! The pipeline is a port of Go's `cue/format` + `internal/pretty`:
 //!
-//! 1. `parse` rebuilds the file as a Go-shaped [`Tree`], attaching comments exactly as Go's
-//!    parser does (the `cuecue-syntax` AST only validates the input and names experiments);
+//! 1. `cuecue-syntax` parses the file with [`ParseOptions::node_comments`], which records Go's
+//!    comment attachment to every node, and `lower` turns that AST into a Go-shaped [`Tree`];
 //! 2. `style` normalises relative positions (`ASTStyle`), plus `simplify` for `--simplify`;
 //! 3. `convert` turns the tree into a Wadler-Lindig `doc`;
 //! 4. `render` lays the document out into one output buffer.
 //!
 //! [`print()`] runs steps 2-4 on a [`Tree`] built by hand, which is how the evaluator prints
 //! values as CUE syntax.
+//!
+//! # Why a second tree
+//!
+//! There is one parser (`cuecue-syntax`), but the formatter keeps its own [`Tree`] rather than
+//! working on [`Ast`] directly. The passes are a line-by-line port of Go's `cue/format`, which
+//! reads and *rewrites* Go's `ast`: `ASTStyle` and `--simplify` change relative positions, move
+//! comments and replace nodes (unquoted labels, inlined structs), and [`print()`] must also accept
+//! trees built from scratch with only layout hints and strings that are not in any source (the
+//! evaluator printing values). [`Ast`] is an immutable, span-based arena tuned for parse speed and
+//! for the evaluator; giving it mutable positions, owned strings and Go's node shapes would slow
+//! the parser and reshape a public API other crates use. So the AST stays lean and [`Tree`] is the
+//! mutable, Go-shaped output tree; lowering one to the other is a single cheap walk.
 
 // The port keeps Go's short names and function shapes so it can be diffed against the source.
 #![allow(
@@ -24,8 +36,6 @@
 mod convert;
 mod doc;
 mod lower;
-#[cfg(test)]
-mod parse;
 mod render;
 mod simplify;
 mod style;
@@ -132,25 +142,4 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
     let mut out = String::with_capacity(tree.source().len() + 64);
     render::render(&c.d, &cfg, d, &mut out);
     out
-}
-
-#[cfg(test)]
-pub(crate) fn syntax_hints(ast: &Ast, src: &str) -> parse::Syntax {
-    let mut s = parse::Syntax::default();
-    #[allow(clippy::cast_possible_truncation)]
-    for i in 0..ast.expr_count() as u32 {
-        let e = &ast[ExprId(i)];
-        match e.kind {
-            ExprKind::Func(_) => s.functions = true,
-            ExprKind::List { closed: true, .. } => {
-                if let Some(off) = src[e.span.start as usize..].find('#') {
-                    #[allow(clippy::cast_possible_truncation)]
-                    s.closed_lists.push(e.span.start + off as u32);
-                }
-            }
-            _ => {}
-        }
-    }
-    s.closed_lists.sort_unstable();
-    s
 }

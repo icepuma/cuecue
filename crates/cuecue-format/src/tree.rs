@@ -6,8 +6,9 @@
 //! Strings are [`Str`] handles into the source text or the tree's own text buffer, so building a
 //! tree from source allocates no strings.
 //!
-//! [`Tree`] doubles as the builder for programmatic ASTs (the evaluator printing values as CUE):
-//! create nodes with [`Tree::push`] and strings with [`Tree::intern`], leave positions at
+//! Files are lowered to it from the `cuecue-syntax` AST (see the crate docs for why there are
+//! two trees). [`Tree`] doubles as the builder for programmatic ASTs (the evaluator printing
+//! values as CUE): create nodes with [`Tree::push`] and strings with [`Tree::intern`], leave positions at
 //! [`Pos::NONE`] (or set a [`RelPos`] to request a layout), and print with [`crate::print`].
 
 use cuecue_syntax::lexer::TokenKind;
@@ -460,13 +461,6 @@ impl<'a> Tree<'a> {
         match self.node(cg) {
             Node::CommentGroup { position, .. } => *position,
             _ => 0,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn cg_set_position(&mut self, cg: NodeId, p: i8) {
-        if let Node::CommentGroup { position, .. } = self.node_mut(cg) {
-            *position = p;
         }
     }
 
