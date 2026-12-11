@@ -254,6 +254,8 @@ pub(crate) struct LoadOpts<'a> {
     pub tags: &'a [String],
     /// `-T`
     pub tag_vars: bool,
+    /// `--language-version`: the version of input outside a module.
+    pub language_version: Option<&'a str>,
     /// `-I` and `-p`, for `.proto` files read as CUE.
     pub proto: (&'a [String], Option<&'a str>),
 }
@@ -485,6 +487,10 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     cfg.tags = opts.tags.to_vec();
     cfg.proto_paths = opts.proto.0.to_vec();
     cfg.proto_package = opts.proto.1.map(str::to_owned);
+    if let Some(v) = opts.language_version.filter(|v| !v.is_empty()) {
+        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
+        cfg.language_version = Some(v.to_owned());
+    }
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }
