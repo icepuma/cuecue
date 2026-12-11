@@ -36,7 +36,9 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-eval/src/inspect/syntax.rs:304,308` | `MAX_DEPTH` 64 and `MAX_INLINE` 256 | track values in progress (Go's export cycle handling) | inspect |
 | `cuecue-eval/src/inspect` `expr` | fresh `And` forever on index-pattern-only structs | fix `expr` | inspect |
 | blank lines in the printer | heuristic | source line breaks (`struct_sections`, 30b0c63) | inspect |
-| `cuecue-schema/src/generate.rs` | depth guard on `list_validators` (a1649b1) | remove once `expr` is fixed | schema |
+| `cuecue-schema/src/generate.rs:1153` | depth guard on `list_validators` (a1649b1) | remove once `expr` is fixed | schema |
+| `cuecue-schema/src/generate.rs:532` | `make_item` stops at `MAX_DEPTH` 200 (Go: none) | track references in progress, as Go's generator | schema |
+| `cuecue-schema/src/openapi/build.rs:365` | `schema` stops at `MAX_DEPTH` 100 (Go: none) | Go's `checkCycle` (needs `dependencies`) | schema |
 | field order under structure sharing | rule inferred from ~40 `cue` runs | port Go's ordering from source | perf |
 | `cuecue-syntax/src/parser.rs:17` | nesting capped at 500 (Go: 10,000) | grow the stack (or iterate) so 10,000 works | encoding |
 | `cuecue-encoding/src/toml/encode.rs:59,133` | float digits ≤ 19, big ints assumed decimal | exact decimal/big.Float formatting like Go | encoding |
