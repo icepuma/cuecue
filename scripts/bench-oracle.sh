@@ -13,7 +13,9 @@
 #
 # Environment: BENCH_TIMEOUT (default 60), BENCH_RUNS (default 3),
 # BENCH_MAX_RSS_MIB (default 4096; peak footprint on macOS, RSS on Linux),
-# BENCH_OUT (default tests/bench/oracle-timings.json). With hyperfine on PATH
+# BENCH_OUT (default tests/bench/oracle-timings.json), BENCH_CUE (another binary
+# with cue's `export` CLI, e.g. target/release/cuecue, to time it the same way;
+# skips the version check). With hyperfine on PATH
 # the wall time is hyperfine's mean over BENCH_RUNS runs, else the minimum.
 set -euo pipefail
 
@@ -24,8 +26,9 @@ MAX_RSS_KB=$((${BENCH_MAX_RSS_MIB:-4096} * 1024))
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${BENCH_OUT:-$root/tests/bench/oracle-timings.json}"
 
-version="$(cue version 2>/dev/null | awk 'NR == 1 { print $3 }')"
-if [[ "$version" != "$PINNED" ]]; then
+CUE="${BENCH_CUE:-cue}"
+version="$("$CUE" version 2>/dev/null | awk 'NR == 1 { print $3 }')"
+if [[ -z "${BENCH_CUE:-}" && "$version" != "$PINNED" ]]; then
 	echo "bench-oracle.sh: need cue $PINNED on PATH, found '${version:-none}'" >&2
 	exit 1
 fi
@@ -127,7 +130,7 @@ run_once() {
 	rm -f "$work/oom"
 	(cd "$work/src" && CUE_REGISTRY=none CUE_CACHE_DIR="$work/cache" \
 		exec /usr/bin/time "${time_args[@]}" -o "$work/time" \
-		timeout --kill-after=5 "$TIME_LIMIT" cue export --out json ${args[@]+"${args[@]}"}) \
+		timeout --kill-after=5 "$TIME_LIMIT" "$CUE" export --out json ${args[@]+"${args[@]}"}) \
 		>"$work/stdout" 2>"$work/stderr" &
 	pid=$!
 	watchdog "$pid" &
@@ -167,7 +170,7 @@ fi
 		best="$wall" peak="$rss"
 		if [[ "$status" == ok || "$status" == error || "$status" == panic ]]; then
 			if command -v hyperfine >/dev/null; then
-				cmd="cue export --out json$(printf ' %q' ${args[@]+"${args[@]}"})"
+				cmd="$CUE export --out json$(printf ' %q' ${args[@]+"${args[@]}"})"
 				(cd "$work/src" && CUE_REGISTRY=none CUE_CACHE_DIR="$work/cache" \
 					hyperfine -N -i -w 1 -r "$RUNS" --export-json "$work/hf.json" "$cmd") >/dev/null 2>&1
 				best="$(awk -F': ' '/"mean"/ { gsub(/,/, "", $2); print $2; exit }' "$work/hf.json")"

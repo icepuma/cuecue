@@ -188,6 +188,7 @@ dependencies = [
 name = "cuecue-bench"
 version = "0.1.0"
 dependencies = [
+ "cuecue",
  "cuecue-conformance",
  "divan",
  "gungraun",

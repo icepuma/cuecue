@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+cuecue = { path = "../cuecue" }
 cuecue-conformance = { path = "../cuecue-conformance" }
 serde_json.workspace = true
 
