@@ -9,6 +9,7 @@ def_issue2251
 def_issue2252
 def_issue3484
 def_issue3646
+def_issue4350
 def_jsonschema_from_cue
 def_openapi
 def_openapi_nodoc
@@ -43,6 +44,7 @@ eval_loaderr
 eval_mixedfiletypes
 eval_newline
 eval_notexistfatal
+eval_resolve
 eval_stdin
 eval_tags
 eval_tool

@@ -146,10 +146,8 @@ impl Context {
     /// Loads instances with a configured loader (tags, package, overlay, resolver, cache:
     /// see [`LoadConfig`](cuecue_load::LoadConfig)).
     pub fn load_with(&mut self, loader: &Loader<'_>, args: &[String]) -> Result<Vec<Value>, Error> {
-        let insts = loader
-            .load_args(args)
-            .map_err(|e| Error::msg(e.to_string()))?;
-        insts.iter().map(|i| self.build(i)).collect()
+        let built = self.load_instances(loader, args, &crate::ArgOptions::default())?;
+        Ok(built.values.into_iter().map(|s| s.value).collect())
     }
 
     /// Builds an instance loaded by the host (who may keep it for
@@ -442,7 +440,7 @@ impl Context {
 
     /// Evaluates `-l` label expression `l` in `scope` to labels: one for an expression, one
     /// per element of a full path (`a: "\(b)":`, identifiers taken literally).
-    fn label(&mut self, scope: Value, l: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn label(&mut self, scope: Value, l: &str) -> Result<Vec<String>, Error> {
         if l.trim_end().ends_with(':') {
             let mut out = Vec::new();
             for part in split_path(l) {

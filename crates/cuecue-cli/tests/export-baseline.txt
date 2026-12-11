@@ -190,6 +190,10 @@ cmd/eval_notexistfatal.1 msg
 cmd/eval_notexistincomplete.1
 cmd/eval_resolve.1
 cmd/eval_resolve.1 msg
+cmd/eval_resolve.2
+cmd/eval_resolve.2 msg
+cmd/eval_resolve.3
+cmd/eval_resolve.3 msg
 cmd/eval_resolve.4
 cmd/eval_resolve.4 yaml
 cmd/eval_tags.1
@@ -517,6 +521,7 @@ cmd/vet_embed.1 msg
 cmd/vet_embed.2
 cmd/vet_embed.2 msg
 cmd/vet_expr.1
+cmd/vet_expr.1 msg
 cmd/vet_file.1
 cmd/vet_file.2
 cmd/vet_func_contracts.1

@@ -188,8 +188,8 @@ fn data_files_and_old_entry_points() {
     let doc = insts[0].data[1].decode(cuecue_encoding::FileId(1)).unwrap();
     let (k, _) = doc.root().unwrap().entries().next().unwrap();
     assert_eq!(k.span().text(insts[0].data[1].text().unwrap()), "a");
-    // `load_args` is CUE-only.
-    assert!(l.load_args(&["d.json".into()]).is_err());
+    // `load_args` takes data files too.
+    assert_eq!(l.load_args(&["d.json".into()]).unwrap()[0].data.len(), 1);
     assert_eq!(l.load_args(&["s.cue".into()]).unwrap()[0].files.len(), 1);
 }
 
