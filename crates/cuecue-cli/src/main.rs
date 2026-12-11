@@ -26,6 +26,7 @@ mod encodings;
 mod help;
 mod input;
 mod output;
+mod signal;
 mod tool;
 
 use std::io::Write as _;
