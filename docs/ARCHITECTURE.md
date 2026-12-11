@@ -20,3 +20,27 @@ embeddable as a library so hosts like cuenv need no Go toolchain or FFI.
    output or error/no-error. Corpus: upstream `cue/testdata` txtar files plus cuenv's own schemas.
 2. **Formal proofs** (anneal, Lean 4) of lattice laws on `cuecue-kernels`. Runs in CI on
    x86-64 Linux (anneal does not support macOS). Kernels stay scalar-only (Profile v1).
+
+## Embedding requirements (from cuenv's `cuengine` bridge)
+
+cuenv today calls a Go fork of CUE (`rawkode/cue`, ≈v0.18) through cgo. To replace it, the
+`cuecue` crate must offer, as plain Rust API (no JSON envelopes):
+
+- **Loading:** a module root (`cue.mod/module.cue`) plus a target dir and package name. Same-package files in
+  ancestor dirs are unified in. In-module imports, `./...` recursion with CUE's skip rules (`.`/`_` dirs,
+  `testdata`, nested `cue.mod`), and all packages in a directory. Dependencies come from `cue.mod/pkg`,
+  `cue.mod/gen`, and registry modules already in the CUE cache. Network fetching is a host concern.
+- **Evaluation output:** strict export (concrete, final) and lenient export (non-concrete → `null`,
+  only real errors fail), exact numbers, regular fields only.
+- **Introspection:** field iteration with kinds (regular/optional/required/definition/hidden), source positions
+  of each field and of the definition it came from, `ReferencePath` of a value (incl. through `&`),
+  attributes (`@embed`, `@extern`), and lookup by CUE path.
+- **Mutation:** `fill_path` incl. hidden fields scoped to a package path.
+- **Validation:** `validate(concrete)` per path; errors carry positions relative to the module root and
+  CUE-compatible messages (`conflicting values`, `field not allowed`, `incomplete value`).
+- **`@embed`:** file/glob embedding, with file reads done by the host loader.
+- **Performance:** the fork's typed-reference *structure sharing* is load-bearing. Deep `dependsOn`
+  chains across packages must evaluate in about 1 s; stock v0.18 blows up. The evaluator shares
+  structure by design, not as an afterthought.
+
+cuenv-specific behaviour (`_name` injection, `projects`, meta maps) stays in cuenv as a thin adapter.
