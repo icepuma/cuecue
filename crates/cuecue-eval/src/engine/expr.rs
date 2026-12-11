@@ -215,6 +215,7 @@ impl Engine {
             {
                 return Value::Vertex(w);
             }
+            self.waits.set(self.waits.get() + 1);
             return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
         }
         if let Some(e) = &x.err {
@@ -743,8 +744,7 @@ impl Engine {
         }
         // Go wraps the error: `errors.Wrapf(err, Pos(x), "invalid interpolation")`.
         if let Some(b) = err {
-            let mut w = (*b).clone();
-            w.msg = format!("invalid interpolation: {}", b.msg);
+            let mut w = b.wrapped("invalid interpolation");
             w.pos = vec![self.prog.pos(e)];
             return Value::bottom(w.at_all(&b.pos).primary());
         }

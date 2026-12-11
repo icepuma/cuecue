@@ -374,6 +374,7 @@ impl Engine {
     /// from another conjunct or a later retry may resolve.
     /// (Go's `ArcPending` arc, reported by `reportFieldIndexError` with the cycle's code.)
     fn not_yet(&self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
+        self.waits.set(self.waits.get() + 1);
         let n = label.selector(&self.int);
         Bottom::new(ErrCode::Cycle, format!("undefined field: {n}"))
             .at(pos)
