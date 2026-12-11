@@ -372,7 +372,10 @@ impl Compiler<'_> {
                     _ => return None,
                 };
                 self.path.push(format!("let[{}]", ""));
+                let frame = self.frames.len() - 1;
+                self.let_stack.push((frame, id));
                 let e = self.expr(expr);
+                self.let_stack.pop();
                 self.path.pop();
                 self.prog.lets[id.0 as usize] = e;
                 return None;
