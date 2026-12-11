@@ -25,10 +25,7 @@ pub(crate) struct Out {
 
 /// Go's `token.Pos` set by `ast.SetPos` from a value in another file: a valid position with
 /// no layout hint of its own.
-// ponytail: cuecue-format has no public constructor for a valid position without a RelPos
-// (`Pos::scanned` is crate-private), so `Elided` stands in on struct braces, the one place where
-// validity matters; it also marks the struct as having a hint, which Go's does not.
-pub(crate) const VALID: Pos = Pos::rel_only(RelPos::Elided);
+pub(crate) const VALID: Pos = Pos::scanned(0, RelPos::None, false);
 
 impl Default for Out {
     fn default() -> Self {
@@ -273,13 +270,13 @@ impl Out {
         self.t.set_rel(n, rel);
     }
 
-    /// Go's `setPos`: the node gets a position from the input, without a layout hint. Only a
-    /// struct's brace tells a valid position from none (it keeps the braces), so other first
-    /// tokens just lose their hint.
+    /// Go's `setPos`: the node gets a position from the input, without a layout hint. Only
+    /// brackets tell a scanned position from none (braces are kept, a one-element list loses
+    /// its trailing comma), so other first tokens just lose their hint.
     pub(crate) fn set_pos(&mut self, n: NodeId) {
         let first = self.first_token(n);
         match self.t.node_mut(first) {
-            Node::Struct { lbrace: p, .. } => *p = VALID,
+            Node::Struct { lbrace: p, .. } | Node::List { lbrack: p, .. } => *p = VALID,
             _ => self.t.set_rel(first, RelPos::None),
         }
     }
@@ -308,14 +305,9 @@ impl Out {
         }
     }
 
-    /// Go's `ast.SetRelPos(n, token.NoRelPos)`: a valid position stays valid.
+    /// Go's `ast.SetRelPos(n, token.NoRelPos)`.
     pub(crate) fn clear_rel(&mut self, n: NodeId) {
-        let rel = if self.t.pos(n) == VALID {
-            VALID.rel()
-        } else {
-            RelPos::None
-        };
-        self.t.set_rel(n, rel);
+        self.t.set_rel(n, RelPos::None);
     }
 
     pub(crate) fn is_top(&self, n: NodeId) -> bool {

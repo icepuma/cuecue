@@ -120,17 +120,5 @@ fn go_testdata_txtar() {
         }
     }
     eprintln!("jsonschema txtar: {pass}/{total} agree; failing: {failed:?}");
-    let unexpected: Vec<_> = failed
-        .iter()
-        .filter(|f| !KNOWN_FAILURES.contains(&f.as_str()))
-        .collect();
-    assert!(unexpected.is_empty(), "new failures: {unexpected:?}");
+    assert_eq!(failed, Vec::<String>::new());
 }
-
-/// Go copies input positions into the output, and the printer leaves out the trailing comma
-/// of a one-element list whose bracket was scanned; `cuecue-format` has no public way to
-/// make a scanned position, so these keep the comma.
-const KNOWN_FAILURES: &[&str] = &[
-    "k8s_group_kind_version.txtar",
-    "k8s_group_kind_version_without_fields.txtar",
-];

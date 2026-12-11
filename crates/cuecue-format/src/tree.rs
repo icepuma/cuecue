@@ -79,8 +79,10 @@ impl Pos {
         }
     }
 
-    /// A scanned position at `off`.
-    pub(crate) fn scanned(off: u32, rel: RelPos, comma: bool) -> Pos {
+    /// A scanned position at `off` (as a scanner sets it; Go's positions from source), with a
+    /// comma after the token if `comma`. Tools that copy input positions into a built tree
+    /// use it so the printer treats the tokens like parsed ones.
+    pub const fn scanned(off: u32, rel: RelPos, comma: bool) -> Pos {
         Pos {
             off,
             bits: rel as u8 | SCANNED | if comma { COMMA } else { 0 },
