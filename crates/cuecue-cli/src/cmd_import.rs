@@ -41,7 +41,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         let exts: &[&str] = match m {
             "yaml" => &[".yaml", ".yml"],
             "jsonl" => &[".jsonl", ".ldjson", ".ndjson"],
-            "json" => &[".json"],
+            "json" => &[".json", ".jsonl", ".ndjson", ".ldjson"],
             _ => &[".toml"],
         };
         args.retain(|f| exts.iter().any(|e| f.ends_with(e)));
@@ -57,7 +57,8 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     let mut opts = cuecue::DataOptions::default();
     opts.path.clone_from(&a.path);
     opts.with_context = EvalArgs::on(a.with_context);
-    let mut stdout = String::new();
+    // Go decodes every file (`parseArgs`) before it writes any.
+    let mut pending: Vec<(&DataFile, String)> = Vec::new();
     let lang = language_version(&env, a.language_version.as_deref());
     for d in &inp.data {
         let data = d.decode()?;
@@ -69,7 +70,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         }
         if let Some(interp) = d.interp.or(detected) {
             let (text, _) = schema(&env, a, &opts, d, &data, interp, &lang)?;
-            out(a, d, &text, &mut stdout)?;
+            pending.push((d, text));
             continue;
         }
         let labels = if a.path.is_empty() {
@@ -162,6 +163,10 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             _ => {}
         }
         text.push_str(&body);
+        pending.push((d, text));
+    }
+    let mut stdout = String::new();
+    for (d, text) in pending {
         out(a, d, &text, &mut stdout)?;
     }
     output::stdout(&stdout)
@@ -251,19 +256,24 @@ pub(crate) fn split_schemas(a: &EvalArgs) -> Result<(Vec<SchemaInput>, Vec<Strin
 
 /// Writes an imported file: to stdout (collected in `stdout`) or next to the input.
 fn out(a: &EvalArgs, d: &DataFile, text: &str, stdout: &mut String) -> Result<()> {
-    match a.outfile.as_deref() {
-        Some("-") => stdout.push_str(text),
-        Some(f) => write(f, text, EvalArgs::on(a.force))?,
-        None if d.display == "-" => stdout.push_str(text),
+    let path = match a.outfile.as_deref() {
+        Some(f) => f.to_owned(),
+        None if d.display == "-" => "-".to_owned(),
         None => {
             let stem = d
                 .long_name
                 .rsplit_once('.')
                 .map_or(d.long_name.as_str(), |(s, _)| s);
-            write(&format!("{stem}.cue"), text, EvalArgs::on(a.force))?;
+            format!("{stem}.cue")
         }
-    }
-    Ok(())
+    };
+    write(
+        &path,
+        text,
+        EvalArgs::on(a.force),
+        EvalArgs::on(a.dry_run),
+        stdout,
+    )
 }
 
 /// The module's language version (else `--language-version`), which schema conversion
@@ -536,12 +546,24 @@ fn walk(dir: &std::path::Path, rec: bool, out: &mut Vec<String>) {
     }
 }
 
-fn write(path: &str, text: &str, force: bool) -> Result<()> {
-    if !force && std::path::Path::new(path).exists() {
+/// Go's `getFilename` and `writeFile`.
+fn write(path: &str, text: &str, force: bool, dry_run: bool, stdout: &mut String) -> Result<()> {
+    if path != "-" && !force && std::path::Path::new(path).exists() {
         let _ = writeln!(
             std::io::stderr(),
             "Skipping file \"{path}\": already exists.\nUse -f to override."
         );
+        return Ok(());
+    }
+    if dry_run {
+        let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+        let p = std::path::Path::new(path);
+        let rel = p.strip_prefix(&cwd).unwrap_or(p);
+        let _ = writeln!(std::io::stderr(), "importing into {}", rel.display());
+        return Ok(());
+    }
+    if path == "-" {
+        stdout.push_str(text);
         return Ok(());
     }
     std::fs::write(path, text).map_err(|e| Fail::new(format!("error writing \"{path}\": {e}")))
