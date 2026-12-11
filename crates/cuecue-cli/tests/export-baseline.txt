@@ -1438,6 +1438,7 @@ pkg/list/list
 pkg/list/matchn
 pkg/list/matchn yaml
 pkg/list/matchn_err
+pkg/list/matchn_err msg
 pkg/list/openlists
 pkg/list/openlists msg
 pkg/list/range_wide
