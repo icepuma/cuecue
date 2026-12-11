@@ -1,5 +1,7 @@
 //! The public entry point: register packages, compile them, evaluate and export.
 
+mod host;
+
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -12,6 +14,8 @@ use crate::export::ExportError;
 use crate::ir::{PkgId, Pos};
 use crate::label::Label;
 use crate::store::VertexId;
+
+pub use host::HostExpr;
 
 /// An evaluation runtime: all packages of one evaluation and their values.
 #[derive(Debug, Clone)]
