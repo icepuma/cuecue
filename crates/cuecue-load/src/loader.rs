@@ -190,7 +190,8 @@ impl<'a> Loader<'a> {
     }
 
     /// Like [`Loader::load`], for hosts that handle CUE only: data file arguments are an
-    /// error.
+    /// error. Unlike `load`, relative paths are relative to the filesystem root, not to the
+    /// loader's directory (which then only locates the module).
     pub fn load_args(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
         for a in args {
             if a.ends_with(':')
@@ -200,7 +201,8 @@ impl<'a> Loader<'a> {
                 return Err(LoadError::new(format!("unsupported data argument {a}")));
             }
         }
-        self.load(args)
+        let args: Vec<String> = args.iter().map(|a| from_root(&self.dir, a)).collect();
+        self.load(&args)
     }
 
     /// Loads an imported package (not a builtin one), with its own imports.
@@ -630,6 +632,34 @@ impl<'a> Loader<'a> {
     }
 }
 
+/// Rewrites a root-relative path argument (`./x`, `./x:pkg`, `x/y.cue`) relative to `dir`.
+fn from_root(dir: &str, arg: &str) -> String {
+    let file = arg.ends_with(".cue") && !arg.starts_with('/');
+    if dir.is_empty() || !(file || crate::path::is_local(arg)) {
+        return arg.to_owned();
+    }
+    let slash = arg.rfind('/').map_or(0, |i| i + 1);
+    let (p, qual) = match arg[slash..].rfind(':') {
+        Some(i) if !file => arg.split_at(slash + i),
+        _ => (arg, ""),
+    };
+    let Some(target) = resolve("", p) else {
+        return arg.to_owned();
+    };
+    let (d, t): (Vec<&str>, Vec<&str>) = (dir.split('/').collect(), target.split('/').collect());
+    let common = d.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    let mut out = if common == d.len() {
+        ".".to_owned()
+    } else {
+        vec![".."; d.len() - common].join("/")
+    };
+    for s in t.iter().skip(common).filter(|s| !s.is_empty()) {
+        out.push('/');
+        out.push_str(s);
+    }
+    out + qual
+}
+
 /// The nearest directory at or above `dir` holding `cue.mod` (Go's `findModRoot`).
 fn find_root(fs: &dyn FileSystem, dir: &str) -> Option<String> {
     let mut d = Some(dir.to_owned());
@@ -650,6 +680,17 @@ fn find_root(fs: &dyn FileSystem, dir: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_relative_args() {
+        assert_eq!(from_root("foo", "./foo"), ".");
+        assert_eq!(from_root("foo", "./foo/x.cue"), "./x.cue");
+        assert_eq!(from_root("foo", "_gen.cue"), "../_gen.cue");
+        assert_eq!(from_root("a/b", "./a/c:p"), "../c:p");
+        assert_eq!(from_root("foo", "./foo/..."), "./...");
+        assert_eq!(from_root("foo", "mod.com/x"), "mod.com/x");
+        assert_eq!(from_root("", "./x"), "./x");
+    }
 
     #[test]
     fn builtins() {

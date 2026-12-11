@@ -8,7 +8,7 @@ use crate::filetype::{FileKind, extension};
 use crate::fs::FileSystem;
 use crate::instance::{Content, DataFile, Instance};
 use crate::loader::{Loader, SkipReason, SkippedDir};
-use crate::package::{Built, Loc, Mode, Request, multiple_packages, sort_files};
+use crate::package::{Built, Loc, Mode, Request, multiple_packages};
 use crate::path::{ImportPath, base, is_local, join, rel, resolve, within};
 
 impl Loader<'_> {
@@ -367,7 +367,7 @@ impl Loader<'_> {
         {
             return Err(e);
         }
-        sort_files(&mut b.files);
+        // Go keeps command-line order here (no `normalizeFiles`).
         let mut inst = self.instance(&loc, b, &self.dir, "command-line-arguments", "");
         inst.data = data;
         Ok(inst)

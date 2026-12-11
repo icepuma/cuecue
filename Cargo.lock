@@ -316,7 +316,6 @@ dependencies = [
 name = "cuecue-schema"
 version = "0.1.0"
 dependencies = [
- "cuecue",
  "cuecue-encoding",
  "cuecue-format",
  "cuecue-stdlib",

@@ -80,7 +80,9 @@ impl FileKind {
 /// The extension of the last path element, with its dot (Go's `filepath.Ext`).
 pub(crate) fn extension(path: &str) -> String {
     let base = path.rsplit('/').next().unwrap_or(path);
+    // Go's `fileExt`: a dot file such as `.foo` has no extension.
     base.rfind('.')
+        .filter(|&i| i > 0)
         .map_or_else(String::new, |i| base[i..].to_owned())
 }
 
@@ -93,6 +95,7 @@ mod tests {
         assert_eq!(FileKind::of_path("a/b.yml"), Some(FileKind::Yaml));
         assert_eq!(FileKind::of_path("a.b/c"), None);
         assert_eq!(FileKind::from_qualifier("binary"), Some(FileKind::Binary));
-        assert_eq!(extension("x/.hidden"), ".hidden");
+        assert_eq!(extension("x/.hidden"), "");
+        assert_eq!(extension("x/.a.json"), ".json");
     }
 }
