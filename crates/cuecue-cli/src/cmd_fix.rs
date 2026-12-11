@@ -219,7 +219,7 @@ fn render(env: &Env, file: Option<(&str, &str)>, e: &cuecue_tools::Error) -> Str
 
 /// Go's `findModuleRoot`.
 fn find_module_root() -> Result<PathBuf> {
-    let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+    let cwd = crate::input::getwd().map_err(|e| Fail::new(e.to_string()))?;
     // Go's `modpkgload.InsideCueMod`.
     let parts: Vec<_> = cwd
         .components()

@@ -755,6 +755,9 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         ("CUE_LANGUAGE_VERSION".into(), "v0.18.0".into()),
         ("CUE_LANGUAGE_VERSION_BUGFIX".into(), "v0.18.99".into()),
         ("CUE_REGISTRY".into(), "none".into()),
+        // `gotooltest.Setup`: the Go toolchain's target (`cmpenv` expands `$GOOS`).
+        ("GOOS".into(), go_os().into()),
+        ("GOARCH".into(), go_arch().into()),
     ];
     // Held until the script ends.
     let _servers = match registry::setup(&work) {
@@ -922,5 +925,23 @@ fn scripts() -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{} scripts regressed", regressed.len()))
+    }
+}
+
+/// Go's `runtime.GOOS` for this host.
+fn go_os() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        o => o,
+    }
+}
+
+/// Go's `runtime.GOARCH` for this host.
+fn go_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        "x86" => "386",
+        a => a,
     }
 }

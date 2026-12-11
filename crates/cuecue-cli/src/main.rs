@@ -53,7 +53,7 @@ impl Fail {
 impl From<cuecue::Error> for Fail {
     /// Errors print sorted and deduplicated, as Go's `errors.Print` does.
     fn from(mut e: cuecue::Error) -> Fail {
-        if let Ok(cwd) = std::env::current_dir() {
+        if let Ok(cwd) = crate::input::getwd() {
             e.sanitize(&cwd);
         }
         Fail::new(e.to_string())

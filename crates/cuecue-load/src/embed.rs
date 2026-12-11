@@ -90,10 +90,8 @@ fn validate(body: &str) -> Result<Spec, String> {
         }),
         (true, false) => {
             let glob = clean(glob)?;
-            if path_match(&glob, "").is_err() {
-                return Err(format!(
-                    "invalid glob pattern {glob:?}: syntax error in pattern"
-                ));
+            if let Err(e) = path_match(&glob, "") {
+                return Err(format!("invalid glob pattern {glob:?}: {e}"));
             }
             if typ.is_none() {
                 let ext = extension(&glob);
@@ -315,11 +313,6 @@ fn read_known(
     };
     match kind {
         FileKind::Cue => return Err("encoding \"cue\" not (yet) supported".into()),
-        FileKind::Jsonl => {
-            return Err(
-                "encoding \"jsonl\" not (yet) supported: requires support for streaming".into(),
-            );
-        }
         FileKind::Unsupported("proto") | FileKind::Textproto => {
             return Err(format!(
                 "encoding {:?} not (yet) supported: requires support for schema-guided decoding",
@@ -331,6 +324,7 @@ fn read_known(
         }
         FileKind::Unsupported(e) => return Err(format!("encoding {e:?} not supported")),
         FileKind::Json
+        | FileKind::Jsonl
         | FileKind::Yaml
         | FileKind::Toml
         | FileKind::Ini(_)
@@ -341,6 +335,12 @@ fn read_known(
             if data.documents().len() > 1 {
                 return Err("streaming not implemented: found more than one value in file".into());
             }
+            // Go checks the encoding after decoding the first value.
+            if kind == FileKind::Jsonl {
+                return Err(
+                    "encoding \"jsonl\" not (yet) supported: requires support for streaming".into(),
+                );
+            }
         }
         FileKind::Text | FileKind::Binary => {}
     }
@@ -349,7 +349,7 @@ fn read_known(
 
 /// Go's `fs.Glob` relative to `dir`, then the hidden-file filter of `filterFsGlobResults`.
 fn glob_fs(fs: &dyn FileSystem, dir: &str, pattern: &str) -> Result<Vec<String>, String> {
-    let bad = || "failed to match glob: syntax error in pattern".to_owned();
+    let bad = |e: &str| format!("failed to match glob: {e}");
     let mut cur: Vec<String> = vec![String::new()];
     let elems: Vec<&str> = pattern.split('/').collect();
     for (i, el) in elems.iter().enumerate() {
@@ -370,7 +370,7 @@ fn glob_fs(fs: &dyn FileSystem, dir: &str, pattern: &str) -> Result<Vec<String>,
                 continue;
             };
             for e in entries {
-                if path_match(el, &e.name).map_err(|()| bad())? && (last || e.is_dir) {
+                if path_match(el, &e.name).map_err(bad)? && (last || e.is_dir) {
                     next.push(join(base, &e.name));
                 }
             }
@@ -386,29 +386,36 @@ fn glob_fs(fs: &dyn FileSystem, dir: &str, pattern: &str) -> Result<Vec<String>,
     Ok(cur)
 }
 
-/// Go's `path.Match`; `Err` for a malformed pattern.
-pub(crate) fn path_match(pattern: &str, name: &str) -> Result<bool, ()> {
+/// Go's `ErrBadPattern`.
+const BAD_PATTERN: &str = "syntax error in pattern";
+
+/// CUE's `pkg/path.Match` (Unix), which embedding uses: `Err` with Go's message for a
+/// malformed pattern or one with `**`.
+pub(crate) fn path_match(pattern: &str, name: &str) -> Result<bool, &'static str> {
     let p: Vec<char> = pattern.chars().collect();
     let n: Vec<char> = name.chars().collect();
-    let ok = match_at(&p, &n)?;
-    // Go validates the rest of the pattern even after a mismatch.
+    // Go reports the first error in the pattern whether or not the name matches.
     check(&p)?;
-    Ok(ok)
+    match_at(&p, &n).map_err(|()| BAD_PATTERN)
 }
 
-fn check(p: &[char]) -> Result<(), ()> {
+fn check(p: &[char]) -> Result<(), &'static str> {
     let mut i = 0;
     while i < p.len() {
         match p[i] {
             '\\' => {
                 if i + 1 >= p.len() {
-                    return Err(());
+                    return Err(BAD_PATTERN);
                 }
                 i += 2;
             }
             '[' => {
-                let (_, next) = class(p, i, None)?;
+                let (_, next) = class(p, i, None).map_err(|()| BAD_PATTERN)?;
                 i = next;
+            }
+            // `scanChunk`: `**` is reserved for future use.
+            '*' if p.get(i + 1) == Some(&'*') => {
+                return Err("'**' is not supported in patterns as of yet");
             }
             _ => i += 1,
         }
@@ -505,8 +512,13 @@ mod tests {
         assert_eq!(path_match("*.json", "a/b.json"), Ok(false));
         assert_eq!(path_match("[a-c]?.y*ml", "b1.yaml"), Ok(true));
         assert_eq!(path_match("[^a]x", "ax"), Ok(false));
-        assert_eq!(path_match("[a", "a"), Err(()));
-        assert_eq!(path_match("a\\", "a"), Err(()));
+        assert_eq!(path_match("[a", "a"), Err(BAD_PATTERN));
+        assert_eq!(path_match("a\\", "a"), Err(BAD_PATTERN));
+        assert_eq!(
+            path_match("**/*.json", "a/b.json"),
+            Err("'**' is not supported in patterns as of yet")
+        );
+        assert_eq!(path_match("[**]", "*"), Ok(true));
         assert_eq!(clean_path("a/./b/../c//"), "a/c");
         assert_eq!(clean_path("../x"), "../x");
     }

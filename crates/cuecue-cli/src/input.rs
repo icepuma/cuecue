@@ -41,7 +41,7 @@ pub(crate) struct Env {
 
 impl Env {
     pub(crate) fn new() -> Result<Env> {
-        let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+        let cwd = getwd().map_err(|e| Fail::new(e.to_string()))?;
         // The whole filesystem, so that `../data.json` outside the module loads too; the
         // loader finds the module root itself.
         let root = cwd.ancestors().last().unwrap_or(&cwd).to_path_buf();
@@ -51,6 +51,19 @@ impl Env {
         );
         Ok(Env { root, cwd: rel })
     }
+}
+
+/// Go's `os.Getwd`: `$PWD` when it names the working directory (keeping the symbolic links
+/// it was reached through, as `/var` for `/private/var`), else the resolved directory.
+pub(crate) fn getwd() -> std::io::Result<std::path::PathBuf> {
+    let cwd = std::env::current_dir()?;
+    if let Some(pwd) = std::env::var_os("PWD").map(std::path::PathBuf::from)
+        && pwd.is_absolute()
+        && std::fs::canonicalize(&pwd).ok() == std::fs::canonicalize(&cwd).ok()
+    {
+        return Ok(pwd);
+    }
+    Ok(cwd)
 }
 
 /// Reads the positional arguments with the loader: the data files, and whether there is CUE.
@@ -191,7 +204,7 @@ fn stat(args: &[String]) -> Result<()> {
         }
         let p = std::path::Path::new(name);
         if !p.exists() {
-            let abs = std::env::current_dir().map_or_else(|_| p.into(), |d| d.join(p));
+            let abs = getwd().map_or_else(|_| p.into(), |d| d.join(p));
             return Err(Fail::new(format!(
                 "stat {}: no such file or directory",
                 abs.display()
@@ -213,13 +226,12 @@ fn tag_vars(cfg: &mut LoadConfig, env: &Env) {
         "x86" => "386",
         a => a,
     };
-    let host = std::env::var("HOSTNAME").ok().or_else(|| {
-        std::process::Command::new("hostname")
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-    });
-    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
+    // Go's `os.Hostname` and `user.Current` ask the system, not the environment; without
+    // `unsafe` the system's own tools do that here.
+    let host = command_line("hostname", &[]).or_else(|| std::env::var("HOSTNAME").ok());
+    let user = command_line("id", &["-un"])
+        .or_else(|| std::env::var("USER").ok())
+        .or_else(|| std::env::var("USERNAME").ok());
     let rand = {
         use std::hash::{BuildHasher as _, Hasher as _};
         let h = |i: u64| {
@@ -242,7 +254,7 @@ fn tag_vars(cfg: &mut LoadConfig, env: &Env) {
     if let Some(h) = host {
         vars.push(("hostname", TagVar::String(h)));
     }
-    if let Ok(u) = user {
+    if let Some(u) = user {
         vars.push(("username", TagVar::String(u)));
     }
     for (k, v) in vars {
@@ -250,6 +262,14 @@ fn tag_vars(cfg: &mut LoadConfig, env: &Env) {
             .get_or_insert_with(Default::default)
             .insert(k.into(), v);
     }
+}
+
+/// The first line `cmd args` prints, if it succeeds.
+fn command_line(cmd: &str, args: &[&str]) -> Option<String> {
+    let o = std::process::Command::new(cmd).args(args).output().ok()?;
+    let s = String::from_utf8_lossy(&o.stdout);
+    let line = s.lines().next()?.trim();
+    (o.status.success() && !line.is_empty()).then(|| line.to_owned())
 }
 
 /// The current UTC time in RFC 3339 with nanoseconds (Go's `time.RFC3339Nano`).

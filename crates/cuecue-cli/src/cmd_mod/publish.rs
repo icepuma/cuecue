@@ -177,7 +177,7 @@ fn vcs_zip(kind: &str, root: &Path) -> Result<(Vec<u8>, Option<Metadata>)> {
 fn root_license(git: &Git) -> Result<Option<PathBuf>> {
     let l = git.root().join("LICENSE");
     let rel = || {
-        std::env::current_dir().map_or_else(
+        crate::input::getwd().map_or_else(
             |_| l.display().to_string(),
             |cwd| super::vcs::relative(&cwd, &l),
         )
