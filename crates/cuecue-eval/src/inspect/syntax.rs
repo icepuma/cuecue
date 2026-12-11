@@ -103,6 +103,9 @@ pub enum Decl {
         value: Expr,
         doc: Option<String>,
         attrs: Vec<Attr>,
+        /// Doc comments right before the closing brace of a struct this field ends, each with
+        /// whether it follows a blank line; they print after the field (Go's `extractDocs`).
+        trailing: Vec<(String, bool)>,
         /// The number keying the field in the links of [`Runtime::def_file_links`], if a
         /// reference may point at it.
         link: Option<u32>,
@@ -142,7 +145,7 @@ pub enum Decl {
         doc: Option<String>,
     },
     /// A blank line before the next declaration, kept from the source like Go does: before
-    /// a commented field or a comprehension written after one.
+    /// a commented or aliased field written after one.
     Blank,
 }
 
@@ -947,6 +950,7 @@ fn field(label: String, value: Expr) -> Decl {
         value,
         doc: None,
         attrs: Vec::new(),
+        trailing: Vec::new(),
         link: None,
     }
 }
@@ -1596,9 +1600,15 @@ impl Syn<'_> {
             // type (`x.arcType = a.ArcType`), so `#A & {f?: x}` shows `f!` if `#A` has `f!`.
             let arc = arc_v.map_or(arc, |a| self.rt.eng.store.v(a).arc_type);
             let (mut doc, mut attrs) = (None::<String>, Vec::new());
+            let mut trailing: Vec<(String, bool)> = Vec::new();
             let mut section = false;
             for (e, _) in &exprs {
                 if let Some(meta) = self.rt.eng.prog.meta.get(e) {
+                    if let Some((d, blank)) = &meta.trailing
+                        && !trailing.iter().any(|(t, _)| **t == **d)
+                    {
+                        trailing.push((d.to_string(), *blank));
+                    }
                     if let Some(d) = &meta.doc {
                         section |= doc.is_none() && meta.section;
                         match &mut doc {
@@ -1653,7 +1663,7 @@ impl Syn<'_> {
                 self.aliases.pop();
                 value = self.bind_value_alias(out, value);
             }
-            if section && !decls.is_empty() {
+            if section {
                 decls.push(Decl::Blank);
             }
             let link = arc_v.map(|a| {
@@ -1668,6 +1678,7 @@ impl Syn<'_> {
                 value,
                 doc,
                 attrs,
+                trailing,
                 link,
             });
         }
@@ -2142,9 +2153,8 @@ impl Syn<'_> {
                     let first = i == 0 && self.rt.eng.prog.first_sections.contains(&sid);
                     if match &decl {
                         IrDecl::Field { value, .. } => {
-                            (section && commented(value)) || ((section || first) && aliased(value))
+                            (section || first) && (commented(value) || aliased(value))
                         }
-                        IrDecl::Comprehension(_) => section,
                         _ => false,
                     } {
                         out.push(Decl::Blank);
@@ -2204,6 +2214,11 @@ impl Syn<'_> {
                                 doc: meta
                                     .as_ref()
                                     .and_then(|m| m.doc.as_ref().map(ToString::to_string)),
+                                trailing: (meta.as_ref())
+                                    .and_then(|m| m.trailing.as_ref())
+                                    .map(|(d, blank)| (d.to_string(), *blank))
+                                    .into_iter()
+                                    .collect(),
                                 attrs: meta.map_or_else(Vec::new, |m| {
                                     m.attrs
                                         .iter()

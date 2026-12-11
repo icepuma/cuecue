@@ -82,7 +82,10 @@ impl Compiler<'_> {
                     | Decl::Pattern { value, .. },
                 ) = (ad, &d)
                 {
-                    self.record_meta(f, *value, docs, section);
+                    // The doc comment keeps a blank line before it also as a struct's first
+                    // declaration, as Go's copied comment group keeps its position.
+                    let blank = section || (out.is_empty() && self.new_section(id, ad));
+                    self.record_meta(f, *value, docs, blank);
                     last = last.map(|(end, _)| (end, Some(*value)));
                 }
                 if section {

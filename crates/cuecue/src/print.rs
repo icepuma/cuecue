@@ -314,6 +314,43 @@ impl Printer<'_> {
     /// A doc comment group of `node`, each line a comment; `rel` is the layout before its
     /// first line (a section break for a blank line written before it).
     fn doc(&mut self, node: NodeId, doc: &str, rel: RelPos) {
+        self.comment_group(node, doc, rel, 0);
+    }
+
+    /// The doc comments of field `node`, if shown: `doc` before it, `trailing` after it.
+    fn field_docs(
+        &mut self,
+        node: NodeId,
+        doc: Option<&str>,
+        rel: RelPos,
+        trailing: &[(String, bool)],
+    ) {
+        if !self.opts.docs {
+            return;
+        }
+        if let Some(d) = doc {
+            self.doc(node, d, rel);
+        }
+        self.trailing(node, trailing);
+    }
+
+    /// The doc comments closing a struct, kept after its last field (`node`) as Go's
+    /// `extractDocs` keeps them: each a doc group placed after the field, with a blank line
+    /// before it if it had one.
+    fn trailing(&mut self, node: NodeId, groups: &[(String, bool)]) {
+        for (doc, blank) in groups {
+            let rel = if *blank {
+                RelPos::NewSection
+            } else {
+                RelPos::Newline
+            };
+            // Go keeps the group's source position, the number of the field's tokens before
+            // it, so it prints after the field; 5 is that of the shortest field, `a: 1`.
+            self.comment_group(node, doc, rel, 5);
+        }
+    }
+
+    fn comment_group(&mut self, node: NodeId, doc: &str, rel: RelPos, position: i8) {
         let mut list = Vec::new();
         for (i, l) in doc.lines().enumerate() {
             let text = if l.is_empty() {
@@ -330,7 +367,7 @@ impl Printer<'_> {
         let cg = self.t.push(Node::CommentGroup {
             doc: true,
             line: false,
-            position: 0,
+            position,
             list,
         });
         self.t.add_comment(node, cg);
@@ -530,7 +567,7 @@ impl Printer<'_> {
 
     fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) -> Vec<NodeId> {
         let mut out = Vec::new();
-        for (i, f) in fs.iter().enumerate() {
+        for f in fs {
             let v = self.resolve(f.value);
             let value = if let Some(e) = self.error(v) {
                 self.bottom(Some(&e))
@@ -559,17 +596,13 @@ impl Printer<'_> {
             };
             let label = self.label(&f.selector);
             let n = self.field(label, None, (f.optional, f.required), value, attrs);
-            if self.opts.docs
-                && let Some(d) = &f.doc
-            {
-                // A doc comment written after a blank line keeps it, as in Go.
-                let rel = if i > 0 && f.section {
-                    RelPos::NewSection
-                } else {
-                    RelPos::Newline
-                };
-                self.doc(n, d, rel);
-            }
+            // A doc comment written after a blank line keeps it, as in Go.
+            let rel = if f.section {
+                RelPos::NewSection
+            } else {
+                RelPos::Newline
+            };
+            self.field_docs(n, f.doc.as_deref(), rel, &f.trailing);
             out.push(n);
         }
         out
@@ -762,8 +795,8 @@ impl Printer<'_> {
                 blank = true;
                 continue;
             }
-            // The blank line is the doc comment's (or the comprehension's) in Go.
-            let rel = if blank && !out.is_empty() {
+            // The blank line is the doc comment's or the aliased label's in Go.
+            let rel = if blank {
                 RelPos::NewSection
             } else {
                 RelPos::Newline
@@ -790,7 +823,9 @@ impl Printer<'_> {
                 value,
                 doc,
                 attrs,
+                trailing,
                 link,
+                ..
             } => {
                 let postfix = self.postfix_aliases();
                 let mut l = self.label(label);
@@ -814,11 +849,7 @@ impl Printer<'_> {
                     Vec::new()
                 };
                 let n = self.field(l, field_alias, (*optional, *required), v, attrs);
-                if self.opts.docs
-                    && let Some(doc) = doc
-                {
-                    self.doc(n, doc, rel);
-                }
+                self.field_docs(n, doc.as_deref(), rel, trailing);
                 if let Some(l) = link
                     && self.linking
                 {
@@ -873,7 +904,7 @@ impl Printer<'_> {
                 rels,
                 body,
                 ..
-            } => self.comprehension(clauses, rels, body, depth, Some(rel)),
+            } => self.comprehension(clauses, rels, body, depth),
             _ => {
                 let x = self.ident("_");
                 self.embed(x)
@@ -941,23 +972,18 @@ impl Printer<'_> {
 
     /// A comprehension, each clause on a line of its own: Go copies the clauses' source
     /// positions, as written one per line. `rel` is the layout before the first.
-    /// Go's exporter copies each clause's source position (`copyMeta`); `rel` overrides the
-    /// first one's for a declaration placed by the struct layout.
+    /// Go's exporter copies each clause's source position (`copyMeta`), and with it the
+    /// layout before the clause.
     fn comprehension(
         &mut self,
         cs: &[Clause],
         rels: &[cuecue_syntax::RelPos],
         body: &Expr,
         depth: usize,
-        rel: Option<RelPos>,
     ) -> NodeId {
         let mut clauses = Vec::new();
         for (i, c) in cs.iter().enumerate() {
-            let src = rels.get(i).map_or(RelPos::Newline, |&r| r.into());
-            let pos = Pos::rel_only(match rel {
-                Some(r) if i == 0 => r,
-                _ => src,
-            });
+            let pos = Pos::rel_only(rels.get(i).map_or(RelPos::Newline, |&r| r.into()));
             let n = match c {
                 Clause::For { key, value, source } => {
                     let key = key.as_ref().map(|k| self.ident(k));
@@ -1139,7 +1165,7 @@ impl Printer<'_> {
                             rels,
                             body,
                             ..
-                        } => self.comprehension(clauses, rels, body, d, None),
+                        } => self.comprehension(clauses, rels, body, d),
                         _ => self.ident("_"),
                     };
                     elts.push(n);

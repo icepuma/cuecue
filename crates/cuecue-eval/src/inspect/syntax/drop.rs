@@ -55,7 +55,7 @@ impl Expr {
                         Decl::Pattern { filter, value, .. } => stack.extend([filter, value]),
                         Decl::Embed(e) => stack.push(e),
                         Decl::Comprehension { clauses, body, .. } => {
-                            clauses_and(clauses, body, stack)
+                            clauses_and(clauses, body, stack);
                         }
                         Decl::Ellipsis | Decl::Attr { .. } | Decl::Blank => {}
                     }
@@ -66,7 +66,7 @@ impl Expr {
                     match e {
                         Elem::Expr(e) => stack.push(e),
                         Elem::Comprehension { clauses, body, .. } => {
-                            clauses_and(clauses, body, stack)
+                            clauses_and(clauses, body, stack);
                         }
                     }
                 }
