@@ -37,9 +37,10 @@ pub use cuecue_num::Int;
 pub use engine::{Engine, Limits, grow_stack};
 pub use error::{Bottom, ErrCode};
 pub use export::{ExportError, Exported};
+pub use inspect::trim::{Conjunct, ConjunctInfo, Src, SrcKind};
 pub use inspect::{
-    Attr, Clause, Constraint, Decl, Disjunction, Elem, Expr, FieldInfo, Hoisted, Literal, Op,
-    Reference,
+    Attr, Clause, Constraint, Decl, Dependency, DependencyVisitor, Disjunction, Elem, Expr,
+    FieldInfo, Hoisted, Literal, Op, Reference,
 };
 pub use ir::{PkgId, Pos};
 pub use kind::{DefaultMode, Kind};

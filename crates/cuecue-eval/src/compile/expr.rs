@@ -8,7 +8,8 @@ use super::{CompileError, Compiler};
 use crate::ir::{BinOp, BoundOp, ExprId, Ir, ListElem, Pos, UnOp};
 use crate::kind::Kind;
 use crate::label::Label;
-use crate::num::{parse_literal, scan_literal};
+use crate::num::{Num, parse_literal, scan_literal};
+use crate::value::Value;
 
 impl Compiler<'_> {
     pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
@@ -34,18 +35,33 @@ impl Compiler<'_> {
                         let plain = text == "0"
                             || (!text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()));
                         if !plain {
-                            self.prog.num_texts.insert(id, Arc::from(text));
+                            self.prog.lit_texts.insert(id, Arc::from(text));
                         }
                         return id;
                     }
                     Err(e) => return self.err(pos, e),
                 }
             }
-            ExprKind::String => match literal::unquote(node.span.text(self.src)) {
-                Ok(literal::Unquoted::Str(s)) => Ir::Str(Arc::from(s.as_str())),
-                Ok(literal::Unquoted::Bytes(b)) => Ir::Bytes(Arc::from(b.as_slice())),
-                Err(err) => return self.err(pos, err.to_string()),
-            },
+            ExprKind::String => {
+                let text = node.span.text(self.src);
+                let (ir, plain) = match literal::unquote(text) {
+                    Ok(literal::Unquoted::Str(s)) => (
+                        Ir::Str(Arc::from(s.as_str())),
+                        text.starts_with('"')
+                            && !text.starts_with("\"\"\"")
+                            && !text.contains('\\')
+                            && !text.chars().any(char::is_control),
+                    ),
+                    Ok(literal::Unquoted::Bytes(b)) => (Ir::Bytes(Arc::from(b.as_slice())), false),
+                    Err(err) => return self.err(pos, err.to_string()),
+                };
+                let id = self.add(ir, pos);
+                // Go's export prints a literal as written (`extractBasic`).
+                if !plain {
+                    self.prog.lit_texts.insert(id, Arc::from(text));
+                }
+                return id;
+            }
             ExprKind::Interpolation { segments, exprs } => {
                 let ast = self.ast;
                 let parts = match literal::unquote_interpolation(self.src, &ast[segments]) {
@@ -194,9 +210,9 @@ impl Compiler<'_> {
         if let (UnOp::Neg, Ir::Num(n)) = (op, self.prog.ir(xe)) {
             let n = n.neg();
             let id = self.add(Ir::Num(n), pos);
-            if let Some(t) = self.prog.num_texts.get(&xe) {
+            if let Some(t) = self.prog.lit_texts.get(&xe) {
                 let t = Arc::from(format!("-{t}"));
-                self.prog.num_texts.insert(id, t);
+                self.prog.lit_texts.insert(id, t);
             }
             return id;
         }
@@ -335,6 +351,9 @@ impl Compiler<'_> {
             return Some(self.add(Ir::Builtin(f), pos));
         }
         let (lo, hi, k) = range(n)?;
+        // Go's range conjunction is synthesized: it has no source position.
+        let _ = pos;
+        let pos = Pos::NONE;
         let mut e = self.add(Ir::Basic(k), pos);
         for (op, text) in [(BoundOp::Ge, lo), (BoundOp::Le, hi)] {
             let Some(text) = text else { continue };
@@ -349,34 +368,81 @@ impl Compiler<'_> {
 
 type Range = (Option<&'static str>, Option<&'static str>, Kind);
 
+/// Go's `builtinRanges`, in its order: name, lower and upper bound, and whether the range
+/// is of ints.
+const RANGES: &[(&str, &str, Option<&str>, bool)] = &[
+    ("rune", "0", Some("1114111"), true),
+    ("int8", "-128", Some("127"), true),
+    ("int16", "-32768", Some("32767"), true),
+    ("int32", "-2147483648", Some("2147483647"), true),
+    (
+        "int64",
+        "-9223372036854775808",
+        Some("9223372036854775807"),
+        true,
+    ),
+    (
+        "int128",
+        "-170141183460469231731687303715884105728",
+        Some("170141183460469231731687303715884105727"),
+        true,
+    ),
+    ("uint", "0", None, true),
+    ("uint8", "0", Some("255"), true),
+    ("uint16", "0", Some("65535"), true),
+    ("uint32", "0", Some("4294967295"), true),
+    ("uint64", "0", Some("18446744073709551615"), true),
+    (
+        "uint128",
+        "0",
+        Some("340282366920938463463374607431768211455"),
+        true,
+    ),
+    (
+        "float32",
+        "-3.40282346638528859811704183484516925440e+38",
+        Some("3.40282346638528859811704183484516925440e+38"),
+        false,
+    ),
+    (
+        "float64",
+        "-1.797693134862315708145274237317043567981e+308",
+        Some("1.797693134862315708145274237317043567981e+308"),
+        false,
+    ),
+];
+
 fn range(name: &str) -> Option<Range> {
-    let int = |lo, hi| Some((Some(lo), hi, Kind::INT));
-    match name {
-        "rune" => int("0", Some("1114111")),
-        "int8" => int("-128", Some("127")),
-        "int16" => int("-32768", Some("32767")),
-        "int32" => int("-2147483648", Some("2147483647")),
-        "int64" => int("-9223372036854775808", Some("9223372036854775807")),
-        "int128" => int(
-            "-170141183460469231731687303715884105728",
-            Some("170141183460469231731687303715884105727"),
-        ),
-        "uint" => int("0", None),
-        "uint8" => int("0", Some("255")),
-        "uint16" => int("0", Some("65535")),
-        "uint32" => int("0", Some("4294967295")),
-        "uint64" => int("0", Some("18446744073709551615")),
-        "uint128" => int("0", Some("340282366920938463463374607431768211455")),
-        "float32" => Some((
-            Some("-3.40282346638528859811704183484516925440e+38"),
-            Some("3.40282346638528859811704183484516925440e+38"),
-            Kind::NUMBER,
-        )),
-        "float64" => Some((
-            Some("-1.797693134862315708145274237317043567981e+308"),
-            Some("1.797693134862315708145274237317043567981e+308"),
-            Kind::NUMBER,
-        )),
-        _ => None,
+    let &(_, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
+    Some((Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }))
+}
+
+/// Go's `compile.MatchBuiltinRange`: the predeclared range that the bounds `cs`, with an
+/// `int` type if `has_int`, precisely represent, as messages print it (`int8`).
+pub(crate) fn builtin_range_name(cs: &[&Value], has_int: bool) -> Option<&'static str> {
+    use std::cmp::Ordering;
+    let (mut lo, mut hi) = (None, None);
+    for c in cs {
+        let Value::Bound(op, v) = c else { return None };
+        let Value::Num(n) = &**v else { return None };
+        let slot = match op {
+            BoundOp::Ge => &mut lo,
+            BoundOp::Le => &mut hi,
+            _ => return None,
+        };
+        if slot.replace(n).is_some() {
+            return None;
+        }
     }
+    let lo = lo?;
+    let eq =
+        |n: &Num, text: &str| parse_literal(text).is_ok_and(|r| n.compare(&r) == Ordering::Equal);
+    RANGES.iter().find_map(|&(name, rlo, rhi, int)| {
+        let same_hi = match (hi, rhi) {
+            (None, None) => true,
+            (Some(h), Some(r)) => eq(h, r),
+            _ => false,
+        };
+        (int == has_int && same_hi && eq(lo, rlo)).then_some(name)
+    })
 }

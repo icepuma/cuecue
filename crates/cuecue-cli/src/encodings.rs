@@ -152,7 +152,7 @@ fn proto_files(args: &[String]) -> Vec<String> {
 
 /// The module root and path above the current directory, if any.
 fn module() -> Option<(std::path::PathBuf, String)> {
-    let cwd = std::env::current_dir().ok()?;
+    let cwd = crate::input::getwd().ok()?;
     let root = cwd
         .ancestors()
         .find(|d| d.join("cue.mod/module.cue").is_file())?
@@ -169,7 +169,7 @@ fn module() -> Option<(std::path::PathBuf, String)> {
 /// them inside the module, else under `cue.mod/gen`.
 pub(crate) fn import_proto(a: &crate::EvalArgs, args: &[String]) -> Result<()> {
     use cuecue_encoding::proto;
-    let cwd = std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?;
+    let cwd = crate::input::getwd().map_err(|e| Fail::new(e.to_string()))?;
     let (root, module) = module().unwrap_or_else(|| (cwd.clone(), String::new()));
     let root_s = root.to_string_lossy().into_owned();
     let mut paths = a.proto_path.clone();

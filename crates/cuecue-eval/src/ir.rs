@@ -12,7 +12,6 @@ use crate::builtin::FuncId;
 use crate::kind::Kind;
 use crate::label::Label;
 use crate::num::Num;
-pub(crate) use crate::num::NumKind;
 
 /// Index of an IR expression in the [`Program`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -348,7 +347,15 @@ pub(crate) struct Program {
     pub(crate) let_names: Vec<Arc<str>>,
     /// The `let` declarations of struct literals: (index in `decls` they precede, let).
     pub(crate) struct_lets: crate::hash::FxMap<StructId, Vec<(u32, LetId)>>,
-    /// Alias names of [`Ir::LabelRef`] and [`Ir::ValueRef`] expressions.
+    /// Value aliases (`a: X={...}`), by the field's value expression.
+    pub(crate) value_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// The struct literals of whole files (Go's `StructLit` whose `Src` is an `ast.File`).
+    pub(crate) file_lits: crate::hash::FxSet<ExprId>,
+    /// Field aliases (`X=a: ...`, `a~X: ...`) of fields with a fixed label, by the field's
+    /// value expression.
+    pub(crate) field_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Alias names of [`Ir::LabelRef`] and [`Ir::ValueRef`] expressions, and of
+    /// [`Ir::FieldRef`] expressions written as an alias.
     pub(crate) ref_names: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Declaration attributes of struct literals: (index in `decls` they precede, name, body).
     pub(crate) struct_attrs: crate::hash::FxMap<StructId, Vec<DeclAttr>>,
@@ -357,9 +364,10 @@ pub(crate) struct Program {
     /// The doc comment of each of [`Program::struct_attrs`], in the same order; only for
     /// literals where one has a doc comment.
     pub(crate) struct_attr_docs: crate::hash::FxMap<StructId, Vec<Option<Arc<str>>>>,
-    /// Source text of number literals not written as a plain decimal integer (`0x0000FF`,
-    /// `1_000`, `1.50`, `1e3`), by their [`Ir::Num`] expression.
-    pub(crate) num_texts: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// Source text of literals not written in their plain form: numbers other than decimal
+    /// integers (`0x0000FF`, `1_000`, `1.50`, `1e3`), strings other than `"…"` without
+    /// escapes, and all bytes, by their [`Ir::Num`], [`Ir::Str`] or [`Ir::Bytes`] expression.
+    pub(crate) lit_texts: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Indices in `decls` of struct literals of the declarations written after a blank line
     /// (Go's `token.NewSection`).
     pub(crate) struct_sections: crate::hash::FxMap<StructId, Vec<u32>>,
@@ -426,9 +434,9 @@ impl Program {
         self.struct_attr_docs.get(&id)?.get(i)?.as_ref()
     }
 
-    /// The source text of a number literal, if not a plain decimal integer.
-    pub(crate) fn num_text(&self, id: ExprId) -> Option<&str> {
-        self.num_texts.get(&id).map(|n| &**n)
+    /// The source text of a literal, if not written in its plain form (see `lit_texts`).
+    pub(crate) fn lit_text(&self, id: ExprId) -> Option<&str> {
+        self.lit_texts.get(&id).map(|n| &**n)
     }
 
     /// The indices in `decls` of a struct literal's declarations written after a blank line.

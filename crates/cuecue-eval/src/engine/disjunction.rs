@@ -10,8 +10,8 @@ use std::sync::Arc;
 use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, Pos};
-use crate::kind::DefaultMode;
+use crate::ir::{ArcType, Ir, Pos};
+use crate::kind::{DefaultMode, Kind};
 use crate::store::{ConjExpr, DisjKey, Disjunct, Status, VertexId};
 use crate::value::Value;
 
@@ -29,6 +29,15 @@ fn combine_default2(a: DefaultMode, b: DefaultMode, drop_a: bool, drop_b: bool) 
     let a = if drop_a { DefaultMode::Maybe } else { a };
     let b = if drop_b { DefaultMode::Maybe } else { b };
     a.unify(b)
+}
+
+/// See [`Engine::inserted`].
+struct Inserted {
+    kind: Kind,
+    has_top: bool,
+    scalars: Vec<Value>,
+    checks: Vec<Value>,
+    tasks: Vec<(u8, u32)>,
 }
 
 impl Engine {
@@ -79,7 +88,16 @@ impl Engine {
                         self.expand(dv);
                     }
                     self.leave_disjunct(v);
+                    let created = dv;
                     let dv = self.store.deref(dv);
+                    // A disjunct whose own disjunctions came down to one result carries their
+                    // choices on: like Go's cloned node, later steps keep them made.
+                    let choices = match self.store.v(dv).extra.as_ref() {
+                        Some(e) if dv != created && self.store.v(dv).is_disjunct => {
+                            e.choices.clone()
+                        }
+                        _ => choices,
+                    };
                     let err = if last {
                         self.hard_error(dv)
                     } else {
@@ -276,21 +294,14 @@ impl Engine {
         {
             return false;
         }
-        // Only an unevaluated vertex still has its conjuncts to evaluate; a disjunct's own are
-        // those of the disjunction's vertex.
+        // An unevaluated vertex: compare what Go would have inserted by now (its values
+        // and the expressions still to evaluate), not how it was written.
         if xs.status == Status::Unprocessed || ys.status == Status::Unprocessed {
-            let key = |c: &crate::store::Conjunct| match &c.expr {
-                ConjExpr::Expr(e) => (0, e.0),
-                ConjExpr::Value(Value::Vertex(w)) => (1, w.0),
-                ConjExpr::Value(_) => (2, 0),
-            };
-            let mut a: Vec<_> = xs.conjuncts.iter().map(key).collect();
-            let mut b: Vec<_> = ys.conjuncts.iter().map(key).collect();
-            a.sort_unstable();
-            b.sort_unstable();
-            if a != b || a.contains(&(2, 0)) {
+            if xs.status != ys.status {
                 return false;
             }
+            let (px, py) = (self.inserted(x), self.inserted(y));
+            return self.same_inserted(&px, &py);
         }
         let (ax, ay) = (xs.arcs.clone(), ys.arcs.clone());
         match (xs.scalar.clone(), ys.scalar.clone()) {
@@ -303,12 +314,9 @@ impl Engine {
             _ => return false,
         }
         for a in ax {
-            let la = (self.store.v(a).label, self.store.v(a).arc_type);
-            let Some(b) = ay
-                .iter()
-                .copied()
-                .find(|&b| (self.store.v(b).label, self.store.v(b).arc_type) == la)
-            else {
+            // By label only, like Go: an optional and a required field compare equal so far.
+            let la = self.store.v(a).label;
+            let Some(b) = ay.iter().copied().find(|&b| self.store.v(b).label == la) else {
                 return false;
             };
             if !self.equal_partial(a, b) {
@@ -318,18 +326,86 @@ impl Engine {
         true
     }
 
-    /// Whether `x` can be compared with another result: it is no partial disjunct whose
-    /// fields are not evaluated yet (Go compares those with `equalPartialNode`; here they are
-    /// kept apart, and the last step deduplicates them).
+    /// Go's view of an unevaluated vertex in `equalPartialNode`: the literal values
+    /// inserted at once and the expressions scheduled as tasks (`equalTasks` compares those
+    /// by expression only).
+    fn inserted(&mut self, v: VertexId) -> Inserted {
+        let mut r = Inserted {
+            kind: Kind::TOP,
+            has_top: false,
+            scalars: Vec::new(),
+            checks: Vec::new(),
+            tasks: Vec::new(),
+        };
+        for c in self.store.v(v).conjuncts.clone() {
+            match c.expr {
+                ConjExpr::Expr(e) => match self.prog.ir(e).clone() {
+                    Ir::Top => r.has_top = true,
+                    Ir::Basic(k) => r.kind = r.kind & k,
+                    Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => {
+                        let val = self.eval_expr(e, c.env);
+                        r.kind = r.kind & val.scalar_kind();
+                        r.scalars.push(val);
+                    }
+                    Ir::Bound { x, .. } if !self.is_task_expr(x) => {
+                        let val = self.eval_expr(e, c.env);
+                        r.checks.push(val);
+                    }
+                    _ => r.tasks.push((0, e.0)),
+                },
+                ConjExpr::Value(Value::Vertex(w)) => r.tasks.push((1, w.0)),
+                ConjExpr::Value(val) => {
+                    r.kind = r.kind & val.scalar_kind();
+                    r.scalars.push(val);
+                }
+            }
+        }
+        r.tasks.sort_unstable();
+        r.tasks.dedup();
+        r
+    }
+
+    /// Whether an expression is evaluated (Go schedules it as a task) rather than a literal.
+    fn is_task_expr(&self, e: crate::ir::ExprId) -> bool {
+        !matches!(
+            self.prog.ir(e),
+            Ir::Top
+                | Ir::Null
+                | Ir::Bool(_)
+                | Ir::Num(_)
+                | Ir::Str(_)
+                | Ir::Bytes(_)
+                | Ir::Basic(_)
+        )
+    }
+
+    fn same_inserted(&mut self, x: &Inserted, y: &Inserted) -> bool {
+        if x.kind != y.kind
+            || x.has_top != y.has_top
+            || x.tasks != y.tasks
+            || x.checks.len() != y.checks.len()
+        {
+            return false;
+        }
+        // Each side's literals unify to one scalar in Go; equal literals are one value.
+        let all_same = |e: &mut Self, a: &[Value], b: &[Value]| {
+            a.iter().all(|p| b.iter().any(|q| e.same_value(p, q)))
+        };
+        if !all_same(self, &x.scalars, &y.scalars) || !all_same(self, &y.scalars, &x.scalars) {
+            return false;
+        }
+        x.checks
+            .iter()
+            .zip(&y.checks)
+            .all(|(a, b)| self.same_value(a, b))
+    }
+
+    /// Whether `x` is complete (Go's `finalized`): otherwise it is a partial disjunct, which
+    /// Go compares with `equalPartialNode`.
     fn comparable(&self, x: &Value) -> bool {
         let Value::Vertex(w) = x else { return true };
         let w = self.store.deref(*w);
-        let wx = self.store.v(w);
-        wx.status >= Status::Finalizing
-            || wx
-                .arcs
-                .iter()
-                .all(|&a| self.store.v(a).status == Status::Final)
+        self.store.v(w).status >= Status::Finalizing
     }
 
     /// All terms of a disjunction failed.

@@ -117,6 +117,11 @@ impl Groups {
         c
     }
 
+    /// Whether `g` is a `close()` group, closing once (not a definition's).
+    pub(crate) fn closes_once(&self, g: GroupId) -> bool {
+        !g.is_none() && self.nodes.get(g.0 as usize).is_some_and(|n| !n.recursive)
+    }
+
     pub(crate) fn parent(&self, g: GroupId) -> GroupId {
         self.nodes
             .get(g.0 as usize)

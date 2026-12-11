@@ -58,6 +58,8 @@ pub enum Error {
     Resolve(String),
     /// `check_tidy` found that `module.cue` would change.
     NotTidy { reason: Option<String> },
+    /// Publishing or mirroring a module failed.
+    Publish(String),
 }
 
 impl fmt::Display for Error {
@@ -72,7 +74,7 @@ impl fmt::Display for Error {
             }
             Error::ModFile { file, reason } if file.is_empty() => f.write_str(reason),
             Error::ModFile { file, reason } => write!(f, "invalid module file {file}: {reason}"),
-            Error::Config(m) | Error::Resolve(m) => f.write_str(m),
+            Error::Config(m) | Error::Resolve(m) | Error::Publish(m) => f.write_str(m),
             Error::NotFound { module, host: None } => write!(f, "module {module} not found"),
             Error::NotFound {
                 module,

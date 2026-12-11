@@ -23,9 +23,14 @@ pub(crate) struct Descriptor {
 /// A module's manifest, validated to be a CUE module.
 #[derive(Clone, Debug)]
 pub(crate) struct ModuleManifest {
-    loc: Location,
+    pub loc: Location,
     zip: Descriptor,
     mod_file: Descriptor,
+    /// The manifest as served, and its digest.
+    pub contents: Vec<u8>,
+    pub digest: String,
+    /// Everything the manifest refers to: config, layers, subject (`manifestRefs`).
+    pub refs: Vec<Descriptor>,
 }
 
 /// Fetches modules from OCI registries, routed by `$CUE_REGISTRY`.
@@ -114,8 +119,19 @@ impl Registry {
             .get_blob(&m.loc, &mv.to_string(), &m.zip.digest, m.zip.size, w)
     }
 
+    /// The HTTP client, for publishing.
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// The zip and module file descriptors of a published module version (`GetModule`).
+    pub(crate) fn module_descriptors(&self, mv: &Version) -> Result<(Descriptor, Descriptor)> {
+        let m = self.manifest(mv)?;
+        Ok((m.zip.clone(), m.mod_file.clone()))
+    }
+
     /// `GetModule`: fetches and validates the manifest, memoised per process.
-    fn manifest(&self, mv: &Version) -> Result<Arc<ModuleManifest>> {
+    pub(crate) fn manifest(&self, mv: &Version) -> Result<Arc<ModuleManifest>> {
         if let Some(m) = self
             .manifests
             .lock()
@@ -191,10 +207,22 @@ impl Registry {
                 size,
             })
         };
+        let mut refs = Vec::new();
+        for l in v
+            .get("config")
+            .into_iter()
+            .chain(layers)
+            .chain(v.get("subject"))
+        {
+            refs.push(desc(l)?);
+        }
         let mm = Arc::new(ModuleManifest {
             zip: desc(&layers[0])?,
             mod_file: desc(&layers[1])?,
             loc,
+            digest: crate::oci::sha256_digest(&m.bytes),
+            contents: m.bytes,
+            refs,
         });
         self.manifests
             .lock()

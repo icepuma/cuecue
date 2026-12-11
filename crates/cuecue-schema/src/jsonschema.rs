@@ -14,7 +14,7 @@
 //! ```
 
 mod array;
-mod builder;
+pub(crate) mod builder;
 mod combinator;
 mod constraints;
 mod decode;
@@ -181,6 +181,9 @@ pub struct Config {
     /// Where schemas and `$ref` targets go in CUE; [`default_map_ref`] if unset.
     pub map_ref: Option<Box<MapRefFn>>,
     pub(crate) map: Option<MapFn>,
+    /// Go's experimental `Config.Base`: the skeleton of the output, whose fields come first,
+    /// in order; a `_` in it is a position a schema can be put at (via [`Config::map_ref`]).
+    pub(crate) base: Option<Vec<(String, builder::Base)>>,
     /// `StrictFeatures` and `StrictKeywords` together.
     pub strict: bool,
     /// Report unsupported features instead of ignoring them.
