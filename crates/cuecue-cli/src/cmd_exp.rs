@@ -22,6 +22,19 @@ pub(crate) enum ExpCmd {
         #[command(subcommand)]
         cmd: AstCmd,
     },
+    /// generate Go types from CUE definitions
+    Gengotypes(GengotypesArgs),
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct GengotypesArgs {
+    args: Vec<String>,
+    /// filename or - for stdout with optional file prefix
+    #[arg(short = 'o', long = "outfile")]
+    outfile: Option<String>,
+    /// fallback language version for input outside a module (for example, v0.17.0)
+    #[arg(long = "language-version")]
+    language_version: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -68,7 +81,51 @@ pub(crate) fn run(cmd: &ExpCmd) -> Result<()> {
         ExpCmd::Ast {
             cmd: AstCmd::Join(a),
         } => join(a),
+        ExpCmd::Gengotypes(a) => gengotypes(a),
     }
+}
+
+/// Go's `runExpGenGoTypes`.
+fn gengotypes(a: &GengotypesArgs) -> Result<()> {
+    let lang = language_version(a.language_version.as_deref())?;
+    let env = Env::new()?;
+    let opts = crate::input::LoadOpts {
+        language_version: lang.as_deref(),
+        ..crate::input::LoadOpts::default()
+    };
+    let (insts, mut ctx) = crate::input::instances(&env, &a.args, &opts)?;
+    let out = a.outfile.clone().unwrap_or_default();
+    if !out.is_empty() && insts.len() != 1 {
+        return Err(Fail::new(
+            "--outfile only allows for one package to be specified",
+        ));
+    }
+    let io_err = |e: std::io::Error| cuecue::Error {
+        diagnostics: vec![cuecue::Diagnostic {
+            path: String::new(),
+            msg: crate::os_err(&e),
+            positions: Vec::new(),
+            primary: false,
+            incomplete: false,
+        }],
+    };
+    let root = env.root.clone();
+    let mut write =
+        |inst: &cuecue::Instance, data: &[u8]| -> std::result::Result<(), cuecue::Error> {
+            if out == "-" {
+                return output::stdout(&String::from_utf8_lossy(data))
+                    .map_err(|f| io_err(std::io::Error::other(f.msg)));
+            }
+            if !out.is_empty() {
+                return std::fs::write(&out, data).map_err(io_err);
+            }
+            let path = root
+                .join(&inst.dir)
+                .join(cuecue_tools::gotypes::default_file_name(inst));
+            std::fs::write(path, data).map_err(io_err)
+        };
+    cuecue_tools::gotypes::generate(&mut ctx, insts, &mut write)?;
+    Ok(())
 }
 
 fn on(b: Option<bool>) -> bool {

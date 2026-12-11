@@ -108,6 +108,10 @@ eval_tags
 eval_tool
 eval_toplevel_layout
 exp_ast
+exp_gengotypes_default_ref
+exp_gengotypes_outfile
+exp_gengotypes_output
+exp_gengotypes_preamble_attrs
 exp_writefs
 export
 export_compact
