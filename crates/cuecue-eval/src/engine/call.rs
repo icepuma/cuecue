@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::builtin::{Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ExprId;
+use crate::ir::{ExprId, Pos};
 use crate::kind::Kind;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{Validator, Value};
@@ -102,7 +102,7 @@ impl Engine {
                 args.push(v);
                 continue;
             }
-            match self.check_arg(&func, i, &v) {
+            match self.check_arg(&func, i, &v, exprs.get(i).map(|&e| (e, env))) {
                 Ok(c) => args.push(c),
                 Err(b) => return b,
             }
@@ -133,7 +133,13 @@ impl Engine {
     /// Argument `i` of a call to `func`, checked as Go checks it before the call: its kind
     /// must fit the parameter's and a scalar must be concrete. A list or struct is passed as
     /// is; the builtin judges its contents (`json.Marshal` reports what is incomplete).
-    fn check_arg(&mut self, func: &Func, i: usize, v: &Value) -> Result<Value, Value> {
+    fn check_arg(
+        &mut self,
+        func: &Func,
+        i: usize,
+        v: &Value,
+        arg: Option<(ExprId, EnvId)>,
+    ) -> Result<Value, Value> {
         let c = self.concrete(v);
         if let Value::Bottom(_) = c {
             return Err(c);
@@ -155,13 +161,18 @@ impl Engine {
         };
         if !k.overlaps(pk) {
             let s = self.fmt_value(&c);
-            return Err(Value::bottom(Bottom::eval(format!(
-                "cannot use {s} (type {}) as {} in argument {} to {}",
-                k.name(),
-                func.params[i].name(),
-                i + 1,
-                func.name
-            ))));
+            let at = self.arg_pos(&c, arg);
+            return Err(Value::bottom(
+                Bottom::eval(format!(
+                    "cannot use {s} (type {}) as {} in argument {} to {}",
+                    k.name(),
+                    func.params[i].name(),
+                    i + 1,
+                    func.name
+                ))
+                .at_all(&at)
+                .primary(),
+            ));
         }
         if !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
             // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
@@ -190,14 +201,38 @@ impl Engine {
                 .map(|x| format!("{x:?}"))
                 .collect::<Vec<_>>()
                 .join(" | ");
-            return Err(Value::bottom(Bottom::eval(format!(
-                "cannot use {} as {default}{alts} in argument {} to {}",
-                self.fmt_value(&c),
-                i + 1,
-                func.name
-            ))));
+            let at = self.arg_pos(&c, arg);
+            return Err(Value::bottom(
+                Bottom::eval(format!(
+                    "cannot use {} as {default}{alts} in argument {} to {}",
+                    self.fmt_value(&c),
+                    i + 1,
+                    func.name
+                ))
+                .at_all(&at)
+                .primary(),
+            ));
         }
         Ok(c)
+    }
+
+    /// Go's `Pos(a)` of an argument value, the position of its errors in `Builtin.call`:
+    /// that of the value of the vertex it is or refers to, otherwise the argument
+    /// expression's.
+    fn arg_pos(&mut self, v: &Value, arg: Option<(ExprId, EnvId)>) -> Vec<Pos> {
+        let w = match (v, arg) {
+            (Value::Vertex(w), _) => Some(*w),
+            (_, Some((e, env))) => self.resolve(e, env).ok().flatten(),
+            (_, None) => None,
+        };
+        match (w, arg) {
+            (Some(w), _) => {
+                let w = self.store.deref(w);
+                self.value_pos(w)
+            }
+            (None, Some((e, _))) => vec![self.prog.pos(e)],
+            (None, None) => Vec::new(),
+        }
     }
 
     /// Checks a concrete value against a validator.
