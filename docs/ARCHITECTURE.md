@@ -49,3 +49,25 @@ instance sources, module dependency version, cross-dir `unify`, error envelope) 
 `crates/cuecue-cuengine`: a drop-in for cuenv's `cuengine` crate with the same public Rust API,
 built on `cuecue`. cuenv's bridge tests are its acceptance suite. The frozen-snapshot API is out of scope: nothing in cuenv calls it, and with immutable
 values "freeze" is keeping a value and "specialize" is `fill_path` on a copy.
+
+## Embedding API (`cuecue` crate)
+
+`cuecue` is the general embedding API for any Rust host. `cuecue-cuengine` is just one consumer
+of it. Design rules:
+
+- **Shape:** `Context` (owns interned strings and caches, cheap to clone) → `Instance`/`Value`
+  (immutable, `Clone` is O(1), `Send + Sync`). No global state, so several contexts can live in one process.
+- **Entry points:** `Context::compile_str`, `Context::load(LoadConfig)` (module root, dir, package, `./...`,
+  overlays), `Value::{lookup, fields, kind, unify, fill_path, validate, default, attributes, source,
+  reference_path}`.
+- **Serde:** `Value::decode::<T: DeserializeOwned>()` and `Context::encode(&T)` (Rust value → CUE value),
+  behind the default `serde` feature. JSON and YAML export are behind features (`json` on by default, `yaml`).
+- **Host I/O behind traits:** a `FileSystem` trait (std fs default, in-memory for tests and wasm) and a
+  `ModuleResolver` trait (cue.mod/pkg, gen, CUE cache, registry). `cuecue-eval` never touches I/O.
+- **Errors:** a `cuecue::Error` with a list of `Diagnostic { kind, message, span: path/line/col, cue_path }`,
+  CUE-compatible message text, and `Display` matching `cue`'s output. No panics on any input.
+- **Limits:** cooperative cancellation (`CancelToken`) plus step and depth budgets, so hosts can enforce
+  timeouts without threads.
+- **Stability:** a small public surface. Public enums and structs are `#[non_exhaustive]`, internals are
+  `pub(crate)`, a pinned MSRV, a documented semver policy, and `docs.rs` examples for every entry point.
+- **Targets:** builds for `wasm32-unknown-unknown` (no threads or fs needed in core).
