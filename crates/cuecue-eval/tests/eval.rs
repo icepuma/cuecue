@@ -611,3 +611,32 @@ fn dynamic_field_aliases_evaluate_the_label_in_the_field_scope() {
         r#"{"k":"a","a":{"v":1},"s":{"k":"b","y":1},"ax":"ax","m":"ax"}"#,
     );
 }
+
+#[test]
+fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
+    // cue/eval/issue4512: each level would otherwise finalize every candidate's `deps`.
+    let mut src = String::from(
+        "#Task: {\n\ttype?: _|_\n\tcmd?: string\n\tscript?: string\n\
+         \t({cmd!: string, script?: _|_} | {script!: string, cmd?: _|_})\n\tdeps?: [...#Node]\n}\n\
+         #Group: {\n\ttype: \"group\"\n\tdeps?: [...#Node]\n\t[!~\"^(type|deps)$\"]: #Task | #Group\n}\n\
+         #Node: #Task | #Group | [...#Node]\n\
+         tasks: [string]: ((#Task | #Group) & {_kind: \"task\"}) | [...#Node]\n\
+         tasks: n0: cmd: \"x\"\n",
+    );
+    for i in 1..7 {
+        let p = i - 1;
+        src += &[
+            "tasks: n",
+            &i.to_string(),
+            ": {cmd: \"x\", deps: [tasks.n",
+            &p.to_string(),
+            "]}\n",
+        ]
+        .concat();
+    }
+    let out = export(&src).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        out.contains(r#""n6":{"cmd":"x","deps":[{"cmd":"x","deps""#),
+        "{out}"
+    );
+}

@@ -28,6 +28,13 @@ pub(crate) enum ModCmd {
     },
     /// add and upgrade module dependencies
     Get { versions: Vec<String> },
+    /// Show how a module path resolves to a registry
+    Resolve {
+        modules: Vec<String>,
+        /// resolve all dependencies in the current module
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        deps: Option<bool>,
+    },
     /// edit cue.mod/module.cue
     Edit {
         #[arg(long = "drop-require")]
@@ -51,6 +58,21 @@ pub(crate) enum ModCmd {
 
 fn err(e: impl std::fmt::Display) -> Fail {
     Fail::new(e.to_string())
+}
+
+/// Go's `suggestModCommand`: point at `cue mod fix` or `cue mod tidy` where they would help.
+fn suggest(e: cuecue_registry::Error) -> Fail {
+    use cuecue_registry::Error;
+    match e {
+        Error::ModFile { reason, .. } if reason == "no language version declared in module.cue" => {
+            Fail::new(format!("{reason}; run 'cue mod fix'"))
+        }
+        Error::NotTidy { reason: None } => Fail::new("module is not tidy, use 'cue mod tidy'"),
+        Error::NotTidy { reason: Some(r) } => {
+            Fail::new(format!("module is not tidy, use 'cue mod tidy': {r}"))
+        }
+        e => err(e),
+    }
 }
 
 /// The directory holding `cue.mod`, searching up from the working directory.
@@ -148,14 +170,88 @@ fn validate(mf: &ModFile) -> Result<()> {
 fn source_kind(s: &str) -> Result<String> {
     match s {
         "self" | "git" => Ok(s.to_owned()),
-        _ => Err(Fail::new(format!(
-            "unrecognized source kind {s:?}; must be one of \"self\" or \"git\""
-        ))),
+        _ => Err(Fail::new(format!("unrecognized source kind {s:?}"))),
     }
+}
+
+/// `cue mod resolve` (Go's `runModResolve`): the OCI reference each module resolves to,
+/// worked out lexically from `$CUE_REGISTRY`.
+fn resolve(modules: &[String], deps: bool) -> Result<()> {
+    use std::io::Write as _;
+    let resolver = cuecue_registry::Resolver::from_cue_registry(
+        &std::env::var("CUE_REGISTRY").unwrap_or_default(),
+    )
+    .map_err(err)?;
+    // `resolveModuleToRegistry`: `host/repository[:tag]`, the tag only for a version.
+    let reference = |mpath: &str, vers: &str, arg: &str| -> Result<String> {
+        let loc = resolver
+            .resolve(mpath, vers)
+            .ok_or_else(|| Fail::new(format!("no registry found for module {arg:?}")))?;
+        let mut r = format!("{}/{}", loc.host, loc.repository);
+        if !vers.is_empty() {
+            r = format!("{r}:{}", loc.tag);
+        }
+        Ok(r)
+    };
+    let mut out = std::io::stdout().lock();
+    if deps {
+        if !modules.is_empty() {
+            return Err(Fail::new(
+                "cannot specify module arguments with --deps flag",
+            ));
+        }
+        let mf = read(&module_root()?)?;
+        let mut failed = false;
+        for (mod_path, dep) in &mf.deps {
+            let mpath = mod_path
+                .split_once('@')
+                .map_or(mod_path.as_str(), |(p, _)| p);
+            match reference(mpath, &dep.version, mod_path) {
+                Ok(r) => {
+                    let _ = writeln!(out, "{mod_path}: {r}");
+                }
+                Err(e) => {
+                    eprintln!("{mod_path}: {}", e.msg);
+                    failed = true;
+                }
+            }
+        }
+        return if failed { Err(Fail::new("")) } else { Ok(()) };
+    }
+    let dot = [".".to_owned()];
+    let modules = if modules.is_empty() {
+        &dot[..]
+    } else {
+        modules
+    };
+    let mut mf = None;
+    for arg in modules {
+        let arg = if arg == "." {
+            if mf.is_none() {
+                mf = Some(read(&module_root()?)?);
+            }
+            mf.as_ref().map_or_else(String::new, |m| m.module.clone())
+        } else {
+            arg.clone()
+        };
+        let (mpath, vers) = if let Some((p, v)) = arg.split_once('@') {
+            cuecue_registry::Version::parse(&arg)
+                .map_err(|e| Fail::new(format!("invalid module path: {e}")))?;
+            (p, v)
+        } else {
+            cuecue_registry::check_path_without_version(&arg)
+                .map_err(|e| Fail::new(format!("invalid module path: {e}")))?;
+            (arg.as_str(), "")
+        };
+        let r = reference(mpath, vers, &arg)?;
+        let _ = writeln!(out, "{r}");
+    }
+    Ok(())
 }
 
 pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
     match cmd {
+        ModCmd::Resolve { modules, deps } => resolve(modules, deps.unwrap_or(false)),
         ModCmd::Init {
             module,
             force,
@@ -186,16 +282,16 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
             let root = module_root()?;
             let cache = ModuleCache::from_env().map_err(err)?;
             if check.unwrap_or(false) {
-                return cuecue_registry::check_tidy(&cache, &root).map_err(err);
+                return cuecue_registry::check_tidy(&cache, &root).map_err(suggest);
             }
-            let mf = cuecue_registry::tidy(&cache, &root).map_err(err)?;
+            let mf = cuecue_registry::tidy(&cache, &root).map_err(suggest)?;
             write(&root, &mf)
         }
         ModCmd::Get { versions } => {
             let root = module_root()?;
             let cache = ModuleCache::from_env().map_err(err)?;
             let vs: Vec<&str> = versions.iter().map(String::as_str).collect();
-            let mf = cuecue_registry::get(&cache, &root, &vs).map_err(err)?;
+            let mf = cuecue_registry::get(&cache, &root, &vs).map_err(suggest)?;
             write(&root, &mf)
         }
         ModCmd::Edit {

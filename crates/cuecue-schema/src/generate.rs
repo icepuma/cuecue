@@ -174,6 +174,23 @@ pub trait SchemaValue: Clone {
     fn accepts_all_strings(&self) -> bool {
         false
     }
+    /// [`SchemaValue::subsumes`], also true when only pattern constraints could not be
+    /// compared (Go's `subsume.ErrInexact`).
+    fn subsumes_inexact(&self, other: &Self) -> bool {
+        self.subsumes(other)
+    }
+    /// The values `self`'s conjuncts reference (Go's `dep.Visit`, each `Dependency.Node`).
+    fn dependencies(&self) -> Vec<Self> {
+        Vec::new()
+    }
+    /// Whether `self` and `other` are the same node (Go compares `*adt.Vertex`).
+    fn same(&self, _other: &Self) -> bool {
+        false
+    }
+    /// Go's `Value.Path`, for messages.
+    fn path(&self) -> String {
+        String::new()
+    }
     /// Whether every instance of `other` is an instance of `self`, ignoring closedness and
     /// optionality (Go's `Subsume(other, cue.Schema())`).
     fn subsumes(&self, _other: &Self) -> bool {
@@ -228,9 +245,6 @@ impl Mode {
 }
 
 type I = usize;
-
-/// How deeply values may nest (a cycle the reference tracking misses ends here).
-const MAX_DEPTH: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Item {
@@ -359,7 +373,6 @@ struct Gen<'c, V> {
     /// The package of each of `defs`.
     def_pkgs: Vec<String>,
     errs: Vec<String>,
-    depth: usize,
     /// The names of `defs`, once assigned.
     names: Vec<String>,
     /// While a definition wrapping a non-definition is regenerated: references to the
@@ -463,7 +476,6 @@ impl<'c, V: SchemaValue> Gen<'c, V> {
             defs: Vec::new(),
             def_pkgs: Vec::new(),
             errs: Vec::new(),
-            depth: 0,
             names: Vec::new(),
             redirect: None,
             inlining_non_def: false,
@@ -529,13 +541,7 @@ impl<V: SchemaValue> Gen<'_, V> {
     }
 
     fn make_item(&mut self, v: &V, mode: Mode) -> I {
-        if self.depth > MAX_DEPTH {
-            self.errs.push("value nested too deeply".into());
-            return self.intern(Item::False);
-        }
-        self.depth += 1;
         let it = self.make_item0(v, mode);
-        self.depth -= 1;
         let mut i = self.intern(it);
         let docs = v.doc();
         let desc = match &self.cfg.description_func {
@@ -1149,16 +1155,7 @@ impl<V: SchemaValue> Gen<'_, V> {
         let mut out = Vec::new();
         for a in args {
             match a.expr() {
-                (Op::And, xs) => {
-                    if self.depth > MAX_DEPTH {
-                        self.errs.push("value nested too deeply".into());
-                        return None;
-                    }
-                    self.depth += 1;
-                    let vs = self.list_validators(&xs, mode);
-                    self.depth -= 1;
-                    out.extend(vs?);
-                }
+                (Op::And, xs) => out.extend(self.list_validators(&xs, mode)?),
                 (Op::Call, _) => out.push(self.make_item(a, mode)),
                 (Op::None | Op::Selector, _) => {
                     if a.reference().is_none() {

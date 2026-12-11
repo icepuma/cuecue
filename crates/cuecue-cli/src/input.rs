@@ -489,7 +489,8 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
-    let loader = Loader::with_config(&fs, cfg);
+    let deps = crate::deps::Deps::new(env.root.join(&env.cwd));
+    let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
     let mut ctx = cuecue::Context::new();
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));

@@ -31,6 +31,8 @@ pub struct ModuleCache {
     /// `<cache dir>/mod`.
     dir: PathBuf,
     registry: Option<Registry>,
+    /// Why there is no registry, for a lazily configured cache whose configuration is invalid.
+    config_err: Option<String>,
     mod_files: Mutex<HashMap<Version, Arc<ModFile>>>,
 }
 
@@ -61,10 +63,25 @@ impl ModuleCache {
         })
     }
 
+    /// Like [`Self::from_env`], but an invalid registry configuration is only reported when the
+    /// registry is needed (Go's `getLazyRegistry`).
+    pub fn lazy_from_env() -> Result<Self> {
+        let env = Env::process();
+        let dir = env.cache_dir()?;
+        Ok(match Registry::with_env(env) {
+            Ok(r) => Self::new(dir, r),
+            Err(e) => ModuleCache {
+                config_err: Some(e.to_string()),
+                ..Self::offline(dir)
+            },
+        })
+    }
+
     fn build(cache_dir: &Path, registry: Option<Registry>) -> Self {
         ModuleCache {
             dir: cache_dir.join("mod"),
             registry,
+            config_err: None,
             mod_files: Mutex::default(),
         }
     }
@@ -80,9 +97,14 @@ impl ModuleCache {
     }
 
     fn online(&self, mv: &Version) -> Result<&Registry> {
-        self.registry.as_ref().ok_or_else(|| Error::Offline {
-            module: mv.to_string(),
-        })
+        self.registry
+            .as_ref()
+            .ok_or_else(|| match &self.config_err {
+                Some(e) => Error::Config(e.clone()),
+                None => Error::Offline {
+                    module: mv.to_string(),
+                },
+            })
     }
 
     fn cache_path(&self, mv: &Version, suffix: &str) -> Result<PathBuf> {

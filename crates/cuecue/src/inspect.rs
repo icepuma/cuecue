@@ -606,6 +606,12 @@ mod syntax_tests {
         let (op, a) = ctx.eval_expr(e);
         assert_eq!((op, a.len()), (Op::Or, 4), "the cross product");
         assert_eq!(ctx.eval_expr(z), (Op::None, vec![z]));
+        let src = "#Port: {port: int, obj: [...int]}\n#D: #Port | *{port: 1}\n";
+        let root = ctx.compile_str("d.cue", src).unwrap();
+        let d = ctx.lookup(root, "#D").unwrap();
+        let (op, a) = ctx.eval_expr(d);
+        assert_eq!((op, a.len()), (Op::Or, 2), "the default first, as Go");
+        assert_eq!(ctx.fields(a[0]).len(), 1);
     }
 
     #[test]
