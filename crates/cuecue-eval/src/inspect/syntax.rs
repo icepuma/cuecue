@@ -5,7 +5,7 @@ use crate::inspect::{Attr, Constraint, Literal};
 use std::collections::{HashMap, HashSet};
 
 use crate::ir::{
-    ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, LetId, ListElem, UnOp,
+    ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, LetId, ListElem, Pos, UnOp,
 };
 use crate::kind::Kind;
 use crate::label::Label;
@@ -1471,6 +1471,26 @@ impl Syn<'_> {
         }
     }
 
+    /// Go's `cmpLeafNodes` key of operand `x` of conjunction `e`: its `typeOrder` and position.
+    fn leaf_order(&self, e: ExprId, x: ExprId) -> (u16, Pos) {
+        let prog = &self.rt.eng.prog;
+        // A predeclared range is an `adt.Conjunction` and an injected value a vertex: no
+        // position of their own.
+        if self.injected(e, x) || self.predeclared(x).is_some() {
+            return (25, Pos::NONE);
+        }
+        let t = match prog.ir(x) {
+            Ir::Top => 0,
+            Ir::Basic(_) => 1,
+            Ir::FieldRef { .. } => 2,
+            Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => 10,
+            Ir::Bound { .. } => 20,
+            Ir::Struct(_) | Ir::List { .. } => 500,
+            _ => 25,
+        };
+        (t, prog.pos(x))
+    }
+
     /// Whether `x`, beside `e`, is a value the host injected (`@embed`): it comes from
     /// another file.
     fn injected(&self, e: ExprId, x: ExprId) -> bool {
@@ -1966,20 +1986,49 @@ impl Syn<'_> {
                 if let Some(n) = self.predeclared(e) {
                     return Expr::Type(n);
                 }
-                if matches!(self.rt.eng.prog.ir(x), Ir::Top) && self.injected(x, y) {
-                    return self.ir_syntax(y, env, d);
-                }
-                let mut out = Vec::new();
-                for z in [x, y] {
-                    let mut e = self.inner(z, env, d);
-                    match &mut e {
-                        Expr::And(xs) if matches!(self.rt.eng.prog.ir(z), Ir::Unify(..)) => {
-                            out.append(xs);
+                // Go's `sortBinaryTree`: the operands flattened, ordered by kind and then by
+                // position, without `_`.
+                let mut leaves = Vec::new();
+                let mut stack = vec![y, x];
+                while let Some(z) = stack.pop() {
+                    match self.rt.eng.prog.ir(z) {
+                        Ir::Unify(a, b) if self.predeclared(z).is_none() => {
+                            stack.push(*b);
+                            stack.push(*a);
                         }
-                        _ => out.push(e),
+                        _ => leaves.push(z),
                     }
                 }
-                Expr::And(out)
+                let keys: Vec<(u16, Pos)> = leaves.iter().map(|&z| self.leaf_order(e, z)).collect();
+                let mut order: Vec<usize> = (0..leaves.len()).collect();
+                order.sort_by(|&i, &j| {
+                    let ((ta, pa), (tb, pb)) = (keys[i], keys[j]);
+                    ta.cmp(&tb).then_with(|| cmp_pos(pa, pb))
+                });
+                let mut out = Vec::new();
+                for i in order {
+                    let z = leaves[i];
+                    match self.rt.eng.prog.ir(z) {
+                        Ir::Top => {}
+                        Ir::Basic(k) if *k == Kind::TOP => {}
+                        // An injected value is a vertex, exported by merging its conjuncts.
+                        _ if self.injected(e, z) => out.push(self.merge(
+                            vec![Conjunct {
+                                expr: ConjExpr::Expr(z),
+                                env,
+                                close: CloseCtx::default(),
+                            }],
+                            None,
+                            d,
+                        )),
+                        _ => out.push(self.inner(z, env, d)),
+                    }
+                }
+                match out.len() {
+                    0 => Expr::Top,
+                    1 => out.remove(0),
+                    _ => Expr::And(out),
+                }
             }
             Ir::Disjunction { elems, .. } => Expr::Or(
                 elems
@@ -1990,5 +2039,17 @@ impl Syn<'_> {
             Ir::Open(x) => Expr::Open(b(self, x)),
             Ir::Func(_) => Expr::Func(self.rt.eng.prog.func_src(e).to_owned()),
         }
+    }
+}
+
+/// Go's `token.Pos.Compare`: unknown positions last. Files compare by their order in the
+/// program, which follows the order Go sorts their names in.
+fn cmp_pos(a: Pos, b: Pos) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a == Pos::NONE, b == Pos::NONE) {
+        _ if a == b => Ordering::Equal,
+        (true, _) => Ordering::Greater,
+        (_, true) => Ordering::Less,
+        _ => (a.file, a.offset).cmp(&(b.file, b.offset)),
     }
 }

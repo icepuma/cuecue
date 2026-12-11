@@ -76,6 +76,7 @@ dotfile
 embed
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
+embed_def
 embed_err
 embed_file_err
 embed_missing_extern
