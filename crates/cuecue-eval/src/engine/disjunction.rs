@@ -139,7 +139,7 @@ impl Engine {
                 }
             }
             if dst.is_empty() {
-                self.empty_disjunction(v, errs);
+                self.empty_disjunction(v, &errs);
                 return;
             }
             cross = dst;
@@ -233,8 +233,8 @@ impl Engine {
     }
 
     /// All terms of a disjunction failed.
-    fn empty_disjunction(&mut self, v: VertexId, errs: Vec<Arc<Bottom>>) {
-        let b = self.disjunct_error(v, &errs);
+    fn empty_disjunction(&mut self, v: VertexId, errs: &[Arc<Bottom>]) {
+        let b = self.disjunct_error(v, errs);
         self.add_err(v, b);
     }
 

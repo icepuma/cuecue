@@ -559,13 +559,15 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
             let mut data = opts.data.clone();
             data.schema = Some(schema);
             let docs = l.ctx.data(&inst, &data)?;
+            // `cue` unifies the data with the schema (`v.Unify(schema)`), in that order, which
+            // decides the order of operands in conflict messages.
             if opts.split {
                 docs.into_iter()
-                    .map(|d| l.ctx.unify(&[schema, d]))
+                    .map(|d| l.ctx.unify(&[d, schema]))
                     .collect()
             } else {
-                let mut all = vec![schema];
-                all.extend(docs);
+                let mut all = docs;
+                all.push(schema);
                 vec![l.ctx.unify(&all)]
             }
         };

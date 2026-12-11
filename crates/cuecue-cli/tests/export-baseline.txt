@@ -132,6 +132,7 @@ cmd/eval_e.2 yaml
 cmd/eval_e.3
 cmd/eval_e.3 msg
 cmd/eval_e.4
+cmd/eval_e.4 msg
 cmd/eval_e.5
 cmd/eval_e_hidden.1
 cmd/eval_e_hidden.1 yaml
@@ -607,6 +608,7 @@ cue/basicrewrite/014_disjunctions msg
 cue/basicrewrite/015_types
 cue/basicrewrite/016_comparison
 cue/basicrewrite/017_null
+cue/basicrewrite/017_null msg
 cue/basicrewrite/018_self-reference_cycles
 cue/basicrewrite/019_resolved_self-reference_cycles
 cue/basicrewrite/019_resolved_self-reference_cycles msg
@@ -1120,8 +1122,10 @@ cue/eval/openinline
 cue/eval/openinline msg
 cue/eval/required
 cue/eval/resolve_basic
+cue/eval/resolve_basic msg
 cue/eval/resolve_env
 cue/eval/selectors
+cue/eval/selectors msg
 cue/eval/sharing
 cue/eval/shortcircuit
 cue/eval/shortcircuit_noexp
@@ -1206,6 +1210,7 @@ cue/fulleval/003_field_templates yaml
 cue/fulleval/004_field_comprehension
 cue/fulleval/004_field_comprehension yaml
 cue/fulleval/005_conditional_field
+cue/fulleval/005_conditional_field msg
 cue/fulleval/006_referencing_field_in_field_comprehension
 cue/fulleval/006_referencing_field_in_field_comprehension yaml
 cue/fulleval/007_different_labels_for_templates
@@ -1230,6 +1235,7 @@ cue/fulleval/017_resolutions_in_struct_comprehension_keys
 cue/fulleval/017_resolutions_in_struct_comprehension_keys yaml
 cue/fulleval/018_recursive_evaluation_within_list
 cue/fulleval/020_complex_interaction_of_groundness
+cue/fulleval/020_complex_interaction_of_groundness msg
 cue/fulleval/021_complex_groundness_2
 cue/fulleval/022_references_from_template_to_concrete
 cue/fulleval/022_references_from_template_to_concrete yaml
