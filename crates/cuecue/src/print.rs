@@ -464,12 +464,11 @@ impl Printer<'_> {
         if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
             return false;
         }
-        let e = match &mut self.pivot {
-            Some(s) => self.ctx.rt.leaf_syntax_in(s, v.0),
-            None => {
-                let postfix = self.postfix_aliases();
-                self.ctx.leaf_syntax_for(v, postfix)
-            }
+        let e = if let Some(s) = &mut self.pivot {
+            self.ctx.rt.leaf_syntax_in(s, v.0)
+        } else {
+            let postfix = self.postfix_aliases();
+            self.ctx.leaf_syntax_for(v, postfix)
         };
         self.expr(&e, depth, 0);
         true
