@@ -195,7 +195,7 @@ pub(crate) struct Loaded {
     /// The loaded instances.
     pub instances: Vec<cuecue::Instance>,
     /// Per value: its instance, whose files' comments and package clause `cue def` prints
-    /// ([`cuecue::Context::file_text`]); `None` for `-e` values.
+    /// ([`cuecue::Context::add_file_head`]); `None` for `-e` values.
     pub heads: Vec<Option<usize>>,
     /// Per value: the instance value it was evaluated in, where its references resolve.
     pub roots: Vec<cuecue::Value>,

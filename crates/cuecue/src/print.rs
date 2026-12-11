@@ -95,8 +95,8 @@ struct Printer<'a> {
 /// [`DefOutput::tree`]).
 #[derive(Debug)]
 pub struct DefOutput {
-    tree: Tree<'static>,
-    root: NodeId,
+    pub(crate) tree: Tree<'static>,
+    pub(crate) root: NodeId,
     links: Vec<(NodeId, NodeId)>,
 }
 
@@ -124,6 +124,75 @@ impl DefOutput {
     pub fn tree(&self) -> Result<LinkedTree<'_>, FormatError> {
         Ok((self.tree.clone(), self.root, self.links.clone()))
     }
+
+    /// Places the output under the field path `labels` (`-l`), each a label as written (an
+    /// identifier or a quoted string): `a: b: {...}`, as Go exports a value placed there.
+    /// Imports stay in the file.
+    pub fn place(&mut self, labels: &[String]) {
+        if labels.is_empty() {
+            return;
+        }
+        let t = &mut self.tree;
+        let Node::File { decls } = t.node(self.root) else {
+            return;
+        };
+        let (imports, body): (Vec<NodeId>, Vec<NodeId>) = decls
+            .iter()
+            .partition(|&&d| matches!(t.node(d), Node::ImportDecl { .. }));
+        let mut x = t.push(Node::Struct {
+            hash: Pos::NONE,
+            lbrace: Pos::NONE,
+            elts: body,
+            rbrace: Pos::NONE,
+        });
+        for (i, l) in labels.iter().enumerate().rev() {
+            let label = if l.starts_with(['"', '\'']) {
+                let value = t.intern(l);
+                t.push(Node::BasicLit {
+                    pos: Pos::NONE,
+                    kind: T::String,
+                    value,
+                })
+            } else {
+                let name = t.intern(l);
+                t.push(Node::Ident {
+                    pos: Pos::NONE,
+                    name,
+                })
+            };
+            let f = t.push(Node::Field(FieldData {
+                label: Some(label),
+                value: Some(x),
+                ..FieldData::default()
+            }));
+            x = if i == 0 {
+                f
+            } else {
+                t.push(Node::Struct {
+                    hash: Pos::NONE,
+                    lbrace: Pos::NONE,
+                    elts: vec![f],
+                    rbrace: Pos::NONE,
+                })
+            };
+        }
+        let mut decls = imports;
+        decls.push(x);
+        *t.node_mut(self.root) = Node::File { decls };
+    }
+
+    /// The output laid out as [`Context::print`] lays it out with `opts`.
+    pub fn format(mut self, opts: &PrintOptions) -> String {
+        if opts.compact {
+            return self.source();
+        }
+        let fo = cuecue_format::FormatOptions {
+            indent: opts.indent.clone(),
+            simplify: opts.simplify,
+            ..cuecue_format::FormatOptions::default()
+        };
+        cuecue_format::print(&mut self.tree, self.root, &fo)
+    }
 }
 
 /// Go's `format.Compact`: no comments, no line breaks but those the syntax needs.
@@ -140,17 +209,7 @@ impl Context {
     /// expression. Defaults are applied and closed lists print without `...`, as `cue eval`
     /// does.
     pub fn print(&mut self, v: Value, opts: &PrintOptions) -> String {
-        let out = self.print_linked(v, opts);
-        if opts.compact {
-            return out.source();
-        }
-        let fo = cuecue_format::FormatOptions {
-            indent: opts.indent.clone(),
-            simplify: opts.simplify,
-            ..cuecue_format::FormatOptions::default()
-        };
-        let mut tree = out.tree;
-        cuecue_format::print(&mut tree, out.root, &fo)
+        self.print_linked(v, opts).format(opts)
     }
 
     /// [`Context::print`] as the tree before layout, with what the references of `cue

@@ -254,6 +254,10 @@ pub(crate) struct Extra {
     /// or deferred: they may still add conjuncts. Each is counted from when its struct
     /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
     pub comps_active: u32,
+    /// The vertex's error when it is only that of comprehensions still blocked when it was
+    /// expanded (Go keeps their tasks, and the error in `nodeContext.errs`, until the node is
+    /// finalized): a lookup before then reads the fields so far.
+    pub blocked_err: Option<std::sync::Arc<crate::error::Bottom>>,
     /// The field set was iterated over while still being evaluated (Go's
     /// `frozen&fieldSetKnown`): where, and the fields its comprehensions declared then
     /// (Go's pending arcs), the only ones that may still be added.
