@@ -1336,6 +1336,8 @@
 {"fn": "net.IPCIDR", "args": ["é/8"], "err": "netip.ParsePrefix(\"é/8\"): ParseAddr(\"é\"): unable to parse IP"}
 {"fn": "net.ParseCIDR", "args": ["é/8"], "err": "netip.ParsePrefix(\"é/8\"): ParseAddr(\"é\"): unable to parse IP"}
 {"fn": "net.IPCIDR", "args": [{"b": "31302e302e302e302f38"}], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/͸"], "err": "netip.ParsePrefix(\"1.2.3.4/\\u0378\"): bad bits after slash: \"\\u0378\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/é"], "err": "netip.ParsePrefix(\"1.2.3.4/é\"): bad bits after slash: \"é\""}
 {"fn": "net.InCIDR", "args": ["10.1.2.3", "10.0.0.0/8"], "ok": true}
 {"fn": "net.InCIDR", "args": ["11.1.2.3", "10.0.0.0/8"], "ok": false}
 {"fn": "net.InCIDR", "args": ["10.1.2.3", "10.1.2.3/32"], "ok": true}
@@ -1769,6 +1771,13 @@
 {"fn": "net.FQDN", "args": ["xn--a-ecp.ru"], "ok": false}
 {"fn": "net.FQDN", "args": ["zz--x.com"], "ok": false}
 {"fn": "net.FQDN", "args": ["xn--bcher-kva.xn--bcher-kva"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--ex-8tb.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--a-wbb.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--11b2ezcs70k.in"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--ab-j1t.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--a-pib.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--9ca68h.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-xbb.com"], "ok": false}
 {"fn": "net.URL", "args": ["http://example.com"], "ok": true}
 {"fn": "net.AbsURL", "args": ["http://example.com"], "ok": true}
 {"fn": "net.URL", "args": ["https://user:pass@host:8080/p/a/t/h?query=string#hash"], "ok": true}

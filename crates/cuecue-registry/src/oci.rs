@@ -737,7 +737,7 @@ impl Client {
                 .get("expires_in")
                 .and_then(Value::as_i64)
                 .filter(|&e| e > 0)
-                .map(|e| now + e),
+                .map(auth::expiry_in),
         };
         if new.access_token.is_empty() {
             return Err(fail("server response missing access_token".into()));
@@ -936,23 +936,28 @@ fn http_error(status: u16, body: &[u8], retry_after: Option<&str>) -> String {
         s.push_str(": ");
         s.push_str(&detail);
     }
-    // ponytail: only the delta-seconds form of Retry-After; render HTTP dates when a registry
-    // is seen sending them.
-    if let Some(secs) = retry_after
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|&n| n > 0)
-    {
-        let (h, m, sec) = (secs / 3600, secs / 60 % 60, secs % 60);
-        let d = if h > 0 {
-            format!("{h}h{m}m{sec}s")
-        } else if m > 0 {
-            format!("{m}m{sec}s")
-        } else {
-            format!("{sec}s")
-        };
-        let _ = std::fmt::Write::write_fmt(&mut s, format_args!(" (retry after {d})"));
+    if let Some(after) = retry_after.and_then(render_retry_after) {
+        let _ = std::fmt::Write::write_fmt(&mut s, format_args!(" (retry after {after})"));
     }
     s
+}
+
+/// `retryAfter`: a Retry-After header as a duration (delta-seconds) or an RFC 3339 UTC time
+/// (HTTP-date, as `http.ParseTime` reads it).
+fn render_retry_after(v: &str) -> Option<String> {
+    use cuecue_stdlib::time;
+    let v = v.trim_matches([' ', '\t']);
+    if v.is_empty() {
+        return None;
+    }
+    if let Ok(secs) = v.parse::<i64>() {
+        // `time.Duration(secs) * time.Second` wraps like Go's int64 arithmetic.
+        return (secs > 0).then(|| time::format_duration(secs.wrapping_mul(time::SECOND)));
+    }
+    ["Mon, 02 Jan 2006 15:04:05 GMT", time::RFC850, time::ANSIC]
+        .iter()
+        .find_map(|layout| time::parse(layout, v).ok())
+        .and_then(|t| time::format_string(time::RFC3339, &t).ok())
 }
 
 /// `restatesStatus`: `s` is only the status text, with or without the code.
@@ -1147,6 +1152,39 @@ pub(crate) fn sha256_digest(b: &[u8]) -> String {
 #[allow(clippy::unwrap_used, clippy::panic, clippy::many_single_char_names)]
 mod tests {
     use super::*;
+
+    /// Go's `retryAfter` (`mod/modregistry/httperror.go`) on these header values (go1.27.4).
+    #[test]
+    fn retry_after_like_go() {
+        let cases = [
+            ("600", "10m0s"),
+            ("1", "1s"),
+            ("0", ""),
+            ("-5", ""),
+            ("+90", "1m30s"),
+            ("86401", "24h0m1s"),
+            ("10000000000", "-2346317h47m53.709551616s"),
+            ("99999999999999999999", ""),
+            ("Wed, 21 Oct 2026 07:28:00 GMT", "2026-10-21T07:28:00Z"),
+            ("Wed, 21 Oct 2026 07:28:00.5 GMT", "2026-10-21T07:28:00Z"),
+            ("Wednesday, 21-Oct-26 07:28:00 GMT", "2026-10-21T07:28:00Z"),
+            ("Wednesday, 21-Oct-69 07:28:00 GMT", "1969-10-21T07:28:00Z"),
+            ("Wed Oct  1 07:28:00 2026", "2026-10-01T07:28:00Z"),
+            ("Wed, 21 Oct 2026 07:28:00 UTC", ""),
+            ("tomorrow", ""),
+        ];
+        for (v, want) in cases {
+            assert_eq!(render_retry_after(v).unwrap_or_default(), want, "{v}");
+        }
+        assert_eq!(
+            http_error(
+                429,
+                b"rate limit exceeded",
+                Some("Wed, 21 Oct 2026 07:28:00 GMT")
+            ),
+            "429 Too Many Requests: rate limit exceeded (retry after 2026-10-21T07:28:00Z)"
+        );
+    }
 
     #[test]
     fn verifier() {

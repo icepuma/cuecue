@@ -48,6 +48,7 @@ mod config;
 mod error;
 mod flate;
 mod httplog;
+mod localtime;
 mod login;
 mod mirror;
 mod modfile;

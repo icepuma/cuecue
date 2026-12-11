@@ -112,6 +112,15 @@ fn cue_fmt_simplify_agreement() {
 }
 
 /// Debug aid: `CUECUE_FMT_CASE=<name substring> cargo test -p cuecue-format show_case -- --nocapture`.
+/// Labels that are not identifiers are quoted with Go's `literal.Label`, where
+/// `strconv.IsPrint` decides what is escaped (output of `cue fmt` v0.18.0).
+#[test]
+fn label_quote_escapes_non_printables() {
+    let src = "#\"x\\#u0378\"#: 1\n#\"y\\#u00e9\"#: 2\n";
+    let got = format_source(src, &FormatOptions::default()).unwrap();
+    assert_eq!(got, "\"x\\u0378\": 1\n\"yé\":      2\n");
+}
+
 #[test]
 fn show_case() {
     let Ok(want_name) = std::env::var("CUECUE_FMT_CASE") else {

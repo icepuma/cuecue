@@ -1,7 +1,7 @@
 //! Unicode tables generated from Go's `unicode` and `strconv` packages (go1.27.4,
 //! as linked into `cue` v0.18.0). Do not edit by hand.
 
-pub(crate) static IS_PRINT: &[(u32, u32)] = &[
+pub(super) static IS_PRINT: &[(u32, u32)] = &[
     (0x20, 0x7E),
     (0xA1, 0xAC),
     (0xAE, 0x377),
@@ -744,7 +744,7 @@ pub(crate) static IS_PRINT: &[(u32, u32)] = &[
     (0x31350, 0x33479),
     (0xE0100, 0xE01EF),
 ];
-pub(crate) static IS_GRAPHIC_EXTRA: &[(u32, u32)] = &[
+pub(super) static IS_GRAPHIC_EXTRA: &[(u32, u32)] = &[
     (0xA0, 0xA0),
     (0x1680, 0x1680),
     (0x2000, 0x200A),

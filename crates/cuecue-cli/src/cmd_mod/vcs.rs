@@ -78,8 +78,6 @@ impl Git {
                     ))
                 })?;
                 rev.clone_into(&mut revision);
-                // ponytail: published as UTC, where Go marshals `time.Unix` in the local zone (same
-                // instant). Add zone lookup if a consumer compares the text.
                 commit_time = secs;
             }
             Err(e) if !uncommitted => return Err(e),
