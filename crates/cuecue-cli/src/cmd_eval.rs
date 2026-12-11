@@ -95,10 +95,11 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         return sink.write(&sink.cue(&texts));
     }
     if sink.format == Format::Textproto {
-        // Go's `textproto.Encoder` writes each value (already unified with any -d schema).
+        // Go's `textproto.Encoder` writes each value (already unified with any -d schema),
+        // placed at its `-l` labels.
         let mut out = String::new();
-        for (_, v) in l.values.clone() {
-            out.push_str(&l.ctx.textproto(v)?);
+        for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
+            out.push_str(&l.ctx.textproto(v, &l.places[i])?);
         }
         return sink.write(&out);
     }
