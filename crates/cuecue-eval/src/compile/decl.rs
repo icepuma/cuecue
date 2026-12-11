@@ -41,7 +41,9 @@ impl Compiler<'_> {
         let mut out = Vec::with_capacity(decls.len());
         let mut lets = Vec::new();
         let mut attrs = Vec::new();
+        let mut sections = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
+            let section = !out.is_empty() && self.new_section(id, ad);
             if let AstDecl::Attribute(a) = ad {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
                 attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
@@ -65,7 +67,10 @@ impl Compiler<'_> {
                     Decl::Field { value, .. } | Decl::Dynamic { value, .. },
                 ) = (ad, &d)
                 {
-                    self.record_meta(id, f, *value);
+                    self.record_meta(id, f, *value, section);
+                }
+                if section {
+                    sections.push(u32::try_from(out.len()).unwrap_or(u32::MAX));
                 }
                 out.push(d);
             }
@@ -81,6 +86,9 @@ impl Compiler<'_> {
         }
         if !attrs.is_empty() {
             self.prog.struct_attrs.insert(id, attrs);
+        }
+        if !sections.is_empty() {
+            self.prog.struct_sections.insert(id, sections);
         }
         self.add(Ir::Struct(id), pos)
     }
@@ -135,15 +143,45 @@ impl Compiler<'_> {
     }
 
     /// Records the doc comment and attributes of field `f` (declaration `id`).
-    fn record_meta(&mut self, id: DeclId, f: &Field, value: ExprId) {
+    fn record_meta(&mut self, id: DeclId, f: &Field, value: ExprId, section: bool) {
         let doc = self.ast.doc_comment(id).map(|g| self.comment_text(g));
         let attrs: Vec<_> = self.ast[f.attrs]
             .iter()
             .map(|a| (Arc::from(a.name(self.src)), Arc::from(a.body(self.src))))
             .collect();
-        if doc.is_some() || !attrs.is_empty() {
-            self.prog.meta.insert(value, FieldMeta { doc, attrs });
+        if doc.is_some() || !attrs.is_empty() || section {
+            self.prog.meta.insert(
+                value,
+                FieldMeta {
+                    doc,
+                    attrs,
+                    section,
+                },
+            );
         }
+    }
+
+    /// Whether a declaration follows a blank line (Go's `token.NewSection`), measured at its
+    /// doc comment if it has one.
+    fn new_section(&self, id: DeclId, d: &AstDecl) -> bool {
+        let start = match *d {
+            AstDecl::Field(f) => f.span.start,
+            AstDecl::Embed(e) | AstDecl::Comprehension(e) => self.ast[e].span.start,
+            AstDecl::Let { span, .. } | AstDecl::Ellipsis(span) => span.start,
+            _ => return false,
+        };
+        let start = self
+            .ast
+            .doc_comment(id)
+            .map_or(start, |g| g.span.start.min(start));
+        // At least two line breaks in the blanks before it.
+        self.src.as_bytes()[..start as usize]
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_whitespace())
+            .filter(|&&b| b == b'\n')
+            .count()
+            > 1
     }
 
     fn bind_decl(&mut self, d: &AstDecl) {
