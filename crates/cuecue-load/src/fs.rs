@@ -15,6 +15,12 @@ pub struct DirEntry {
 /// Read-only file access for the loader.
 pub trait FileSystem {
     fn read_file(&self, path: &str) -> io::Result<String>;
+
+    /// The raw bytes of a file (for `@embed(type=binary)`). Defaults to [`FileSystem::read_file`].
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.read_file(path).map(String::into_bytes)
+    }
+
     /// The entries of a directory, sorted by name.
     fn read_dir(&self, path: &str) -> io::Result<Vec<DirEntry>>;
 
@@ -23,7 +29,7 @@ pub trait FileSystem {
     }
 
     fn is_file(&self, path: &str) -> bool {
-        self.read_file(path).is_ok()
+        self.read_bytes(path).is_ok()
     }
 }
 
@@ -64,34 +70,39 @@ impl FileSystem for MemFs {
     }
 
     fn read_dir(&self, path: &str) -> io::Result<Vec<DirEntry>> {
-        let prefix = if path.is_empty() {
-            String::new()
-        } else {
-            format!("{path}/")
-        };
-        let mut out: Vec<DirEntry> = Vec::new();
-        for k in self.files.keys() {
-            let Some(rest) = k.strip_prefix(&prefix) else {
-                continue;
-            };
-            let (name, is_dir) = match rest.split_once('/') {
-                Some((d, _)) => (d, true),
-                None => (rest, false),
-            };
-            if out.last().is_none_or(|e| e.name != name) {
-                out.push(DirEntry {
-                    name: name.to_owned(),
-                    is_dir,
-                });
-            }
-        }
-        if out.is_empty() && !path.is_empty() {
-            return Err(not_found(path));
-        }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        out.dedup_by(|a, b| a.name == b.name);
-        Ok(out)
+        list_dir(&self.files, path)
     }
+}
+
+/// The entries of `path` in a map of file paths to contents.
+fn list_dir(files: &BTreeMap<String, String>, path: &str) -> io::Result<Vec<DirEntry>> {
+    let prefix = if path.is_empty() {
+        String::new()
+    } else {
+        format!("{path}/")
+    };
+    let mut out: Vec<DirEntry> = Vec::new();
+    for k in files.keys() {
+        let Some(rest) = k.strip_prefix(&prefix) else {
+            continue;
+        };
+        let (name, is_dir) = match rest.split_once('/') {
+            Some((d, _)) => (d, true),
+            None => (rest, false),
+        };
+        if out.last().is_none_or(|e| e.name != name) {
+            out.push(DirEntry {
+                name: name.to_owned(),
+                is_dir,
+            });
+        }
+    }
+    if out.is_empty() && !path.is_empty() {
+        return Err(not_found(path));
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.dedup_by(|a, b| a.name == b.name);
+    Ok(out)
 }
 
 /// The real filesystem below a root directory.
@@ -119,17 +130,69 @@ impl FileSystem for OsFs {
         std::fs::read_to_string(self.path(path))
     }
 
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        std::fs::read(self.path(path))
+    }
+
     fn read_dir(&self, path: &str) -> io::Result<Vec<DirEntry>> {
         let mut out = Vec::new();
         for e in std::fs::read_dir(self.path(path))? {
             let e = e?;
+            let mut ty = e.file_type()?;
+            if ty.is_symlink() {
+                // Follow links like `os.Stat`; skip broken ones.
+                let Ok(m) = std::fs::metadata(e.path()) else {
+                    continue;
+                };
+                ty = m.file_type();
+            }
             out.push(DirEntry {
                 name: e.file_name().to_string_lossy().into_owned(),
-                is_dir: e.file_type()?.is_dir(),
+                is_dir: ty.is_dir(),
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(out)
+    }
+}
+
+/// A filesystem with in-memory files laid over another one (`LoadConfig::overlay`).
+pub(crate) struct Overlay<'a> {
+    pub(crate) base: &'a dyn FileSystem,
+    pub(crate) files: BTreeMap<String, String>,
+}
+
+impl FileSystem for Overlay<'_> {
+    fn read_file(&self, path: &str) -> io::Result<String> {
+        match self.files.get(path) {
+            Some(s) => Ok(s.clone()),
+            None => self.base.read_file(path),
+        }
+    }
+
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        match self.files.get(path) {
+            Some(s) => Ok(s.clone().into_bytes()),
+            None => self.base.read_bytes(path),
+        }
+    }
+
+    fn read_dir(&self, path: &str) -> io::Result<Vec<DirEntry>> {
+        let base = self.base.read_dir(path);
+        if self.files.is_empty() {
+            return base;
+        }
+        let over = list_dir(&self.files, path);
+        match (base, over) {
+            (Err(e), Err(_)) => Err(e),
+            (Ok(v), Err(_)) | (Err(_), Ok(v)) => Ok(v),
+            (Ok(mut a), Ok(b)) => {
+                a.extend(b);
+                a.sort_by(|x, y| x.name.cmp(&y.name).then(y.is_dir.cmp(&x.is_dir)));
+                a.dedup_by(|x, y| x.name == y.name);
+                Ok(a)
+            }
+        }
     }
 }
 

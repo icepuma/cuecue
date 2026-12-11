@@ -1,0 +1,658 @@
+//! The loader: arguments and import paths to instances (Go's `load.Instances`).
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::{self, Write as _};
+use std::sync::Arc;
+
+use cuecue_syntax::literal::unquote;
+use cuecue_syntax::{Diagnostic, FileId, ParseOptions, SourceMap, parse_file_with};
+
+use crate::cache::ParseCache;
+use crate::config::LoadConfig;
+use crate::embed;
+use crate::error::{ErrorPos, LoadError};
+use crate::filetype::FileKind;
+use crate::fs::{FileSystem, Overlay};
+use crate::instance::{Embed, File, Instance};
+use crate::modfile::{Module, parse_module};
+use crate::package::{Built, Loc, Mode, Request};
+use crate::path::{ImportPath, base, join, parent, rel, resolve, within};
+use crate::resolver::{ModuleResolver, ResolvedPackage};
+
+/// Why a directory was not visited by a `./...` pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SkipReason {
+    /// The name starts with `.`.
+    Dot,
+    /// The name starts with `_`.
+    Underscore,
+    /// Named `testdata`.
+    Testdata,
+    /// Holds its own `cue.mod`.
+    NestedModule,
+    /// Could not be listed.
+    Unreadable,
+    /// Listed in [`LoadConfig::exclude`].
+    Excluded,
+}
+
+/// A directory with CUE files that a `./...` pattern skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SkippedDir {
+    /// Relative to the module root (or the working directory outside a module).
+    pub path: String,
+    pub reason: SkipReason,
+}
+
+/// Loads instances from a filesystem. One loader caches directory scans, parsed files and
+/// imported packages; create a new one (sharing a [`ParseCache`]) to see filesystem changes.
+pub struct Loader<'a> {
+    pub(crate) fs: Overlay<'a>,
+    pub(crate) cfg: LoadConfig,
+    /// The working directory.
+    pub(crate) dir: String,
+    /// The module root: the nearest directory with a `cue.mod`.
+    pub(crate) root: Option<String>,
+    pub(crate) module: Option<Arc<Module>>,
+    pub(crate) module_err: Option<LoadError>,
+    pub(crate) resolver: Option<&'a dyn ModuleResolver>,
+    pub(crate) cache: Arc<ParseCache>,
+    /// Parsed files of this load by path.
+    pub(crate) files: RefCell<HashMap<String, Arc<File>>>,
+    pub(crate) used_tags: RefCell<BTreeSet<String>>,
+    pub(crate) imports: RefCell<HashMap<String, Result<Arc<Instance>, LoadError>>>,
+    pub(crate) loading: RefCell<Vec<String>>,
+    pub(crate) skipped: RefCell<Vec<SkippedDir>>,
+}
+
+impl fmt::Debug for Loader<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Loader")
+            .field("dir", &self.dir)
+            .field("root", &self.root)
+            .field("module", &self.module)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Whether an import path names a builtin package (no dot in the first element).
+pub fn is_builtin(path: &str) -> bool {
+    let first = path.split('/').next().unwrap_or(path);
+    !first.is_empty() && !first.contains('.')
+}
+
+impl<'a> Loader<'a> {
+    /// A loader for the module containing directory `cwd` (or no module).
+    pub fn new(fs: &'a dyn FileSystem, cwd: &str) -> Loader<'a> {
+        Loader::with_config(fs, LoadConfig::new(cwd))
+    }
+
+    /// A loader with the given configuration. Problems with `cue.mod/module.cue` are reported
+    /// by the first load.
+    pub fn with_config(fs: &'a dyn FileSystem, mut cfg: LoadConfig) -> Loader<'a> {
+        let overlay = std::mem::take(&mut cfg.overlay);
+        let fs = Overlay {
+            base: fs,
+            files: overlay,
+        };
+        let dir = resolve("", &cfg.dir).unwrap_or_default();
+        let root = match &cfg.module_root {
+            Some(r) => Some(resolve("", r).unwrap_or_default()),
+            None => find_root(&fs, &dir),
+        };
+        let mut module = None;
+        let mut module_err = None;
+        if let Some(r) = &root {
+            let mf = join(&join(r, "cue.mod"), "module.cue");
+            if let Ok(src) = fs.read_file(&mf) {
+                match parse_module(r, &src, &mf) {
+                    Ok(m) => module = Some(Arc::new(m)),
+                    Err(e) => module_err = Some(e),
+                }
+            }
+        }
+        Loader {
+            fs,
+            cfg,
+            dir,
+            root,
+            module,
+            module_err,
+            resolver: None,
+            cache: Arc::new(ParseCache::default()),
+            files: RefCell::default(),
+            used_tags: RefCell::default(),
+            imports: RefCell::default(),
+            loading: RefCell::default(),
+            skipped: RefCell::default(),
+        }
+    }
+
+    /// Resolves imports of dependency modules (registry modules) with `r`.
+    #[must_use]
+    pub fn with_resolver(mut self, r: &'a dyn ModuleResolver) -> Self {
+        self.resolver = Some(r);
+        self
+    }
+
+    /// Shares a parse cache with other loads.
+    #[must_use]
+    pub fn with_cache(mut self, cache: Arc<ParseCache>) -> Self {
+        self.cache = cache;
+        self
+    }
+
+    /// The main module, if `cue.mod/module.cue` was found and valid.
+    pub fn module(&self) -> Option<&Arc<Module>> {
+        self.module.as_ref()
+    }
+
+    /// The module root (the directory holding `cue.mod`), if any.
+    pub fn module_root(&self) -> Option<&str> {
+        self.root.as_deref()
+    }
+
+    /// Directories with CUE files that `./...` patterns skipped so far, sorted by path.
+    pub fn skipped_dirs(&self) -> Vec<SkippedDir> {
+        let mut v = self.skipped.borrow().clone();
+        v.sort_by(|a, b| a.path.cmp(&b.path));
+        v.dedup();
+        v
+    }
+
+    /// Loads the instances named by `cue`-style arguments (Go's `load.Instances`): directories
+    /// (`.`, `./x`, `./x:pkg`, `./...`), import paths (`mod.com/x`), and files (`a.cue`,
+    /// `data.json`, `yaml: data.txt`), which together form one more instance. No arguments
+    /// means `.`. Imports are loaded too ([`Instance::imports`]), tags injected and `@embed`s
+    /// resolved.
+    pub fn load(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
+        if let Some(e) = &self.module_err {
+            return Err(e.clone());
+        }
+        let dot = [".".to_owned()];
+        let args = if args.is_empty() { &dot[..] } else { args };
+        let (pkgs, files) = crate::args::split_args(args);
+        let mut out = Vec::new();
+        for a in pkgs {
+            out.extend(self.load_pkg_arg(a)?);
+        }
+        if !files.is_empty() {
+            out.push(self.load_files(&files)?);
+        }
+        self.inject_tags(&mut out)?;
+        for inst in &mut out {
+            self.finish(inst)?;
+        }
+        Ok(out)
+    }
+
+    /// Like [`Loader::load`], for hosts that handle CUE only: data file arguments are an
+    /// error.
+    pub fn load_args(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
+        for a in args {
+            if a.ends_with(':')
+                || FileKind::of_path(a).is_some_and(|k| k != FileKind::Cue)
+                || (a.contains(':') && !a.starts_with('.') && !a.contains('/'))
+            {
+                return Err(LoadError::new(format!("unsupported data argument {a}")));
+            }
+        }
+        self.load(args)
+    }
+
+    /// Loads an imported package (not a builtin one), with its own imports.
+    pub fn load_import(&self, path: &str) -> Result<Instance, LoadError> {
+        if let Some(e) = &self.module_err {
+            return Err(e.clone());
+        }
+        self.import(path).map(|i| (*i).clone())
+    }
+
+    // ---- files ----
+
+    /// How `cue` shows a path: relative to the working directory, or under the module's
+    /// display root.
+    pub(crate) fn display(&self, loc: &Loc<'_>, path: &str) -> String {
+        if let Some(r) = loc.display_root {
+            return join(r, path);
+        }
+        if within(path, &self.dir) {
+            let r = rel(path, &self.dir);
+            return if r.is_empty() {
+                ".".into()
+            } else {
+                format!("./{r}")
+            };
+        }
+        let mut up = String::new();
+        let mut d = self.dir.as_str();
+        while !within(path, d) {
+            up.push_str("../");
+            d = parent(d).unwrap_or("");
+        }
+        format!("{up}{}", rel(path, d))
+    }
+
+    #[allow(clippy::unnecessary_wraps)] // callers pass it on as an optional position
+    pub(crate) fn pos(&self, loc: &Loc<'_>, file: &File, offset: u32) -> Option<ErrorPos> {
+        let lc = SourceMap::new(&file.src).line_col(offset);
+        let path = match loc.display_root {
+            Some(_) => file.path.clone(),
+            None => self.display(loc, &file.path),
+        };
+        Some(ErrorPos {
+            path,
+            line: lc.line,
+            col: lc.col,
+        })
+    }
+
+    pub(crate) fn syntax_error(&self, loc: &Loc<'_>, file: &File, d: &Diagnostic) -> LoadError {
+        LoadError::at(d.message.clone(), self.pos(loc, file, d.span.start))
+    }
+
+    pub(crate) fn main_loc(&self) -> Loc<'_> {
+        Loc {
+            fs: &self.fs,
+            display_root: None,
+            module: self.module.clone(),
+            version: self.version(),
+        }
+    }
+
+    fn version(&self) -> Option<String> {
+        match &self.module {
+            Some(m) => m.language_version.clone(),
+            None => self.cfg.language_version.clone(),
+        }
+    }
+
+    /// Reads and parses a CUE file (cached).
+    pub(crate) fn parse_file(&self, loc: &Loc<'_>, path: &str) -> Result<Arc<File>, LoadError> {
+        let key = match loc.display_root {
+            Some(r) => join(r, path),
+            None => path.to_owned(),
+        };
+        if let Some(f) = self.files.borrow().get(&key) {
+            return Ok(Arc::clone(f));
+        }
+        let src = loc
+            .fs
+            .read_file(path)
+            .map_err(|e| LoadError::new(format!("open {}: {e}", self.display(loc, path))))?;
+        let f = self.parse_src(key.clone(), src, loc.version.clone(), Vec::new());
+        self.files.borrow_mut().insert(key, Arc::clone(&f));
+        Ok(f)
+    }
+
+    pub(crate) fn parse_src(
+        &self,
+        path: String,
+        src: String,
+        version: Option<String>,
+        injected: Vec<cuecue_syntax::Span>,
+    ) -> Arc<File> {
+        if let Some(f) = self.cache.get(&path, &src, version.as_deref()) {
+            return f;
+        }
+        let mut opts = ParseOptions::default();
+        if let Some(v) = &version {
+            opts = opts.with_version(v.clone());
+        }
+        let parsed = parse_file_with(&src, FileId(0), &opts);
+        let ast = &parsed.ast;
+        let package = ast.file.package.map(|id| ast.name(id.name).to_owned());
+        let imports = ast[ast.file.imports]
+            .iter()
+            .filter_map(|s| unquote(s.path.text(&src)).ok()?.into_string().ok())
+            .collect();
+        let f = Arc::new(File {
+            path,
+            src,
+            parsed: Arc::new(parsed),
+            package,
+            imports,
+            injected,
+            language_version: version,
+        });
+        self.cache.insert(&f);
+        f
+    }
+
+    pub(crate) fn tag_is_set(&self, t: &str) -> bool {
+        self.used_tags.borrow_mut().insert(t.to_owned());
+        self.cfg.tags.iter().any(|x| x == t)
+    }
+
+    #[allow(clippy::unused_self)]
+    pub(crate) fn instance(
+        &self,
+        loc: &Loc<'_>,
+        b: Built,
+        dir: &str,
+        display: &str,
+        import_path: &str,
+    ) -> Instance {
+        Instance {
+            import_path: import_path.to_owned(),
+            display_path: display.to_owned(),
+            package: if b.name.is_empty() {
+                "_".into()
+            } else {
+                b.name
+            },
+            dir: match loc.display_root {
+                Some(r) => join(r, dir),
+                None => dir.to_owned(),
+            },
+            files: b.files.iter().map(|f| (**f).clone()).collect(),
+            module: loc.module.clone(),
+            language_version: loc.version.clone(),
+            imports: Vec::new(),
+            embeds: Vec::new(),
+            data: Vec::new(),
+            fingerprint: 0,
+        }
+    }
+
+    // ---- imports ----
+
+    /// Loads an import (cached), with cycle detection.
+    pub(crate) fn import(&self, path: &str) -> Result<Arc<Instance>, LoadError> {
+        if let Some(r) = self.imports.borrow().get(path) {
+            return r.clone();
+        }
+        if self.loading.borrow().iter().any(|p| p == path) {
+            return Err(LoadError::new("package import cycle not allowed"));
+        }
+        self.loading.borrow_mut().push(path.to_owned());
+        let r = self.import_uncached(path).map(Arc::new);
+        self.loading.borrow_mut().pop();
+        self.imports.borrow_mut().insert(path.to_owned(), r.clone());
+        r
+    }
+
+    #[allow(clippy::too_many_lines)] // mirrors Go's importFromModules
+    fn import_uncached(&self, path: &str) -> Result<Instance, LoadError> {
+        let ip = ImportPath::parse(path);
+        let unq = ip.unqualified();
+        if ip.qualifier.is_empty() {
+            return Err(LoadError::new(format!(
+                "cannot determine package name for {path:?}; set it explicitly with ':'"
+            )));
+        }
+        if ip.qualifier == "_" {
+            return Err(LoadError::new(format!(
+                "_ is not a valid import path qualifier in {path:?}"
+            )));
+        }
+        let (Some(root), Some(module)) = (&self.root, &self.module) else {
+            return Err(LoadError::new(
+                "imports are unavailable because there is no cue.mod/module.cue file",
+            ));
+        };
+        let not_found = |why: String| LoadError::new(format!("cannot find package {unq:?}: {why}"));
+        let has_cue = |fs: &dyn FileSystem, d: &str| {
+            fs.read_dir(d)
+                .is_ok_and(|es| es.iter().any(|e| !e.is_dir && e.name.ends_with(".cue")))
+        };
+        // Candidate locations: cue.mod/{gen,usr,pkg}, the main module, dependencies.
+        let mut found: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        let local: Vec<String> = ["gen", "usr", "pkg"]
+            .iter()
+            .map(|s| join(&join(&join(root, "cue.mod"), s), &ip.path))
+            .filter(|d| has_cue(&self.fs, d))
+            .collect();
+        if !local.is_empty() {
+            let dirs = ["gen", "pkg", "usr"]
+                .iter()
+                .map(|s| {
+                    let b = join(&join(root, "cue.mod"), s);
+                    (b.clone(), join(&b, &ip.path))
+                })
+                .collect();
+            found.push(("local".into(), dirs));
+        }
+        let mpath = module.path_unversioned();
+        let major = module.path.split_once('@').map(|(_, v)| v);
+        if (ip.version.is_empty() || major.is_none_or(|m| m == ip.version))
+            && (ip.path == mpath || within(&ip.path, mpath))
+        {
+            let sub = rel(&ip.path, mpath);
+            let dir = join(root, sub);
+            let nested = {
+                let mut d = dir.as_str();
+                let mut nested = false;
+                while d != root.as_str() && within(d, root) {
+                    if self.fs.is_file(&join(&join(d, "cue.mod"), "module.cue")) {
+                        nested = true;
+                        break;
+                    }
+                    d = parent(d).unwrap_or("");
+                }
+                nested
+            };
+            if !nested && has_cue(&self.fs, &dir) {
+                found.push((module.path.clone(), vec![(root.clone(), dir)]));
+            }
+        }
+        let mut external: Option<ResolvedPackage> = None;
+        if let Some(r) = self.resolver
+            && let Some(p) = r.resolve(path).map_err(&not_found)?
+        {
+            found.push((p.module.clone(), Vec::new()));
+            external = Some(p);
+        }
+        if found.len() > 1 {
+            let mut s = format!("ambiguous import: found package {unq} in multiple locations:");
+            for (m, dirs) in found.iter().rev() {
+                let d = dirs.first().map_or(String::new(), |d| d.1.clone());
+                let _ = write!(s, "\n\t{m} ({d})");
+            }
+            return Err(not_found(s));
+        }
+        let Some((_, dirs)) = found.pop() else {
+            return Err(not_found(format!(
+                "cannot find module providing package {unq}"
+            )));
+        };
+        let mode = Mode::Named(ip.qualifier.clone());
+        if let Some(p) = external {
+            let ext_fs = p.fs.clone();
+            let module = ext_fs
+                .read_file(&join(&join(&p.module_root, "cue.mod"), "module.cue"))
+                .ok()
+                .and_then(|src| parse_module(&p.module_root, &src, "module.cue").ok());
+            let loc = Loc {
+                fs: &*ext_fs,
+                display_root: Some(&p.display_root),
+                version: module.as_ref().and_then(|m| m.language_version.clone()),
+                module: module.map(Arc::new),
+            };
+            let req = Request {
+                loc: &loc,
+                dirs: vec![(p.module_root.clone(), p.dir.clone())],
+                mode,
+                ancestors: true,
+                rel_dir: p.dir.clone(),
+            };
+            let builts = self.import_pkg(&req)?;
+            return self.import_instance(&loc, builts, &p.dir, path, &ip, &not_found);
+        }
+        let loc = self.main_loc();
+        let loc_dir = dirs.first().map_or_default(|d| d.1.clone());
+        let req = Request {
+            loc: &loc,
+            dirs,
+            mode,
+            ancestors: true,
+            rel_dir: self.rel_dir(&loc_dir),
+        };
+        let builts = self.import_pkg(&req)?;
+        self.import_instance(&loc, builts, &loc_dir, path, &ip, &not_found)
+    }
+
+    fn import_instance(
+        &self,
+        loc: &Loc<'_>,
+        builts: Vec<Built>,
+        dir: &str,
+        path: &str,
+        ip: &ImportPath,
+        not_found: &dyn Fn(String) -> LoadError,
+    ) -> Result<Instance, LoadError> {
+        let b = builts.into_iter().next().unwrap_or_default();
+        if b.files.is_empty() {
+            let n = b.excluded();
+            let q = &ip.qualifier;
+            return Err(not_found(if n > 0 {
+                format!(
+                    "no files in package directory with package name {q:?} ({n} files were excluded)"
+                )
+            } else {
+                format!("no files in package directory with package name {q:?}")
+            }));
+        }
+        let mut inst = self.instance(loc, b, dir, path, path);
+        self.finish_with(loc, &mut inst)?;
+        Ok(inst)
+    }
+
+    // ---- finishing: embeds, imports, fingerprints ----
+
+    pub(crate) fn finish(&self, inst: &mut Instance) -> Result<(), LoadError> {
+        let loc = self.main_loc();
+        let r = self.finish_with(&loc, inst);
+        // `cue` prefixes errors of directory instances with their import path.
+        r.map_err(|mut e| {
+            if !inst.import_path.is_empty()
+                && e.0.starts_with("import failed")
+                && let Some(p) = self.canonical(inst)
+            {
+                e.0 = format!("{p}: {}", e.0);
+            }
+            e
+        })
+    }
+
+    /// `mod.com/x@v0` for an instance in directory `x` of module `mod.com`.
+    #[allow(clippy::many_single_char_names)]
+    fn canonical(&self, inst: &Instance) -> Option<String> {
+        let m = self.module.as_ref()?;
+        let root = self.root.as_deref()?;
+        if !within(&inst.dir, root) {
+            return None;
+        }
+        let r = rel(&inst.dir, root);
+        let (p, v) = m.path.split_once('@').unwrap_or((&m.path, "v0"));
+        let mut s = join(p, r);
+        s.push('@');
+        s.push_str(v);
+        if let Some((_, q)) = inst.import_path.rsplit_once(':') {
+            s.push(':');
+            s.push_str(q);
+        }
+        Some(s)
+    }
+
+    fn finish_with(&self, loc: &Loc<'_>, inst: &mut Instance) -> Result<(), LoadError> {
+        // Embeds.
+        let mut embeds = Vec::new();
+        for (i, f) in inst.files.iter().enumerate() {
+            let sites = embed::find(&f.parsed.ast, &f.src)
+                .map_err(|(m, off)| LoadError::at(m, self.pos(loc, f, off)))?;
+            for (attr, spec) in sites {
+                let fs_path = match loc.display_root {
+                    Some(r) => f
+                        .path
+                        .strip_prefix(r)
+                        .map_or(f.path.as_str(), |p| p.trim_start_matches('/')),
+                    None => f.path.as_str(),
+                };
+                let dir = parent(fs_path).unwrap_or("");
+                if loc.module.is_none() {
+                    // An error of the instance in `cue`, not of the field.
+                    return Err(LoadError::new("cannot embed files when not in a module"));
+                }
+                let value = spec.clone().and_then(|s| {
+                    if let (None, Some(root)) = (loc.display_root, &self.root)
+                        && !within(fs_path, root)
+                    {
+                        return Err(
+                            "cannot embed files from a file outside of the current module".into(),
+                        );
+                    }
+                    embed::resolve(loc.fs, dir, &s)
+                });
+                embeds.push(Embed {
+                    file: i,
+                    attr,
+                    pattern: spec.ok().map(|s| s.pattern),
+                    value: value.map_err(|m| LoadError::at(m, self.pos(loc, f, attr.start))),
+                });
+            }
+        }
+        inst.embeds = embeds;
+        // Imports.
+        let mut imports: BTreeMap<String, Arc<Instance>> = BTreeMap::new();
+        for f in &inst.files {
+            let ast = &f.parsed.ast;
+            for spec in &ast[ast.file.imports] {
+                let Some(p) = unquote(spec.path.text(&f.src))
+                    .ok()
+                    .and_then(|u| u.into_string().ok())
+                else {
+                    continue;
+                };
+                if is_builtin(&p) || imports.contains_key(&p) {
+                    continue;
+                }
+                match self.import(&p) {
+                    Ok(i) => {
+                        imports.insert(p, i);
+                    }
+                    Err(e) if !e.1.is_empty() => return Err(e),
+                    Err(e) => {
+                        return Err(LoadError::at(
+                            format!("import failed: {}", e.0),
+                            self.pos(loc, f, spec.path.start),
+                        ));
+                    }
+                }
+            }
+        }
+        inst.imports = imports.into_iter().collect();
+        inst.compute_fingerprint();
+        Ok(())
+    }
+}
+
+/// The nearest directory at or above `dir` holding `cue.mod` (Go's `findModRoot`).
+fn find_root(fs: &dyn FileSystem, dir: &str) -> Option<String> {
+    let mut d = Some(dir.to_owned());
+    while let Some(cur) = d {
+        let m = join(&cur, "cue.mod");
+        if fs.is_dir(&m) || fs.is_file(&m) {
+            return Some(cur);
+        }
+        let up = parent(&cur).map(str::to_owned);
+        if up.as_deref().is_some_and(|u| base(u) == "cue.mod") {
+            return None;
+        }
+        d = up;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtins() {
+        assert!(is_builtin("strings") && is_builtin("encoding/json") && !is_builtin("a.b/c"));
+    }
+}

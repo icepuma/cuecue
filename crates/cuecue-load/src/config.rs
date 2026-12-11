@@ -1,0 +1,92 @@
+//! Loader configuration, the counterpart of Go's `load.Config`.
+
+use std::collections::BTreeMap;
+
+/// A host-supplied value for `@tag(name, var=NAME)` (Go's `load.TagVar`). Values such as
+/// `now`, `os`, `cwd`, `username`, `hostname` and `rand` come from the host, so loading
+/// stays deterministic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TagVar {
+    /// A string, injected as a CUE string literal.
+    String(String),
+    /// An integer literal such as `42` or `0x1f` (`rand` is a 128-bit hex number in `cue`).
+    Int(String),
+}
+
+/// How to load instances (Go's `load.Config`). All paths are `/`-separated and relative to the
+/// [`FileSystem`](crate::FileSystem) root.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct LoadConfig {
+    /// The working directory; arguments are relative to it. `""` is the filesystem root.
+    pub dir: String,
+    /// The module root (the directory holding `cue.mod`). `None` searches upwards from `dir`.
+    pub module_root: Option<String>,
+    /// The package to load from directories without an explicit `:pkg` qualifier: a name,
+    /// `"_"` for files without a package clause, `"*"` for all packages, or `None` for the
+    /// package named like the directory (or the only one).
+    pub package: Option<String>,
+    /// `-t` values: `key=value` injects into `@tag(key)` fields, a bare `key` sets a build tag
+    /// for `@if(key)` (or selects a `short=` shorthand).
+    pub tags: Vec<String>,
+    /// Values for `@tag(name, var=X)` (`cue -T`). `None` leaves such fields alone.
+    pub tag_vars: Option<BTreeMap<String, TagVar>>,
+    /// Include `_test.cue` files.
+    pub tests: bool,
+    /// Include `_tool.cue` files.
+    pub tools: bool,
+    /// File contents that replace or add to what the filesystem holds, keyed by path.
+    pub overlay: BTreeMap<String, String>,
+    /// Directories (relative to the module root, else to `dir`) that `./...` patterns skip.
+    pub exclude: Vec<String>,
+    /// The language version for files outside any module (a module's `language.version` wins).
+    pub language_version: Option<String>,
+}
+
+impl LoadConfig {
+    /// A configuration loading relative to `dir`.
+    pub fn new(dir: impl Into<String>) -> LoadConfig {
+        LoadConfig {
+            dir: dir.into(),
+            ..LoadConfig::default()
+        }
+    }
+
+    #[must_use]
+    pub fn with_module_root(mut self, root: impl Into<String>) -> Self {
+        self.module_root = Some(root.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_package(mut self, package: impl Into<String>) -> Self {
+        self.package = Some(package.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_tags<I: IntoIterator<Item = S>, S: Into<String>>(mut self, tags: I) -> Self {
+        self.tags.extend(tags.into_iter().map(Into::into));
+        self
+    }
+
+    #[must_use]
+    pub fn with_tag_var(mut self, name: impl Into<String>, value: TagVar) -> Self {
+        self.tag_vars
+            .get_or_insert_with(BTreeMap::new)
+            .insert(name.into(), value);
+        self
+    }
+
+    #[must_use]
+    pub fn with_overlay(mut self, path: impl Into<String>, content: impl Into<String>) -> Self {
+        self.overlay.insert(path.into(), content.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_exclude(mut self, dir: impl Into<String>) -> Self {
+        self.exclude.push(dir.into());
+        self
+    }
+}
