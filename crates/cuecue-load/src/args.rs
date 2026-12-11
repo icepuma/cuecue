@@ -385,17 +385,11 @@ impl Loader<'_> {
                 return Err(LoadError::new("empty file name"));
             }
             let form = scope.form;
-            // `jsonschema:` and `openapi:` read JSON unless the file says otherwise
-            // (`encoding: *"json" | _`).
-            let schema_default = scope
-                .interpretation
-                .is_some_and(|i| i != Interpretation::Auto);
+            // Go's `encodingPinned`: `auto:`, `jsonschema:` and `openapi:` default their
+            // encoding to JSON (`encoding: *"json" | _`), so the file extension is not consulted.
             let kind = match scope.kind {
                 Some(k) => k,
-                None if schema_default => match FileKind::of_path(a) {
-                    Some(k @ (FileKind::Yaml | FileKind::Json)) => k,
-                    _ => FileKind::Json,
-                },
+                None if scope.interpretation.is_some() => FileKind::Json,
                 None if *a == "-" => FileKind::Cue,
                 None => FileKind::of_path(a).ok_or_else(|| {
                     let ext = extension(a);

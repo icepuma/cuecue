@@ -1029,11 +1029,21 @@ impl Syn<'_> {
         if m.ellipsis {
             decls.push(Decl::Ellipsis);
         }
-        let s = Expr::Struct(decls);
+        let elts = !decls.is_empty();
+        let mut s = Expr::Struct(decls);
+        // Go's `wrapCloseIfNecessary`: a struct closed by `close()` (`ClosedNonRecursive`)
+        // and without `...` prints wrapped in `close()`.
+        if !m.ellipsis
+            && let Some(v) = src
+            && (self.rt.eng.store.v(v).allowed().iter())
+                .any(|a| self.rt.eng.groups.closes_once(a.group))
+        {
+            s = Expr::Call(Box::new(Expr::Builtin("close".into())), vec![s]);
+        }
         if m.conjuncts.is_empty() {
             return s;
         }
-        if m.structs > 0 || matches!(&s, Expr::Struct(d) if !d.is_empty()) {
+        if m.structs > 0 || elts {
             m.conjuncts.push(s);
         }
         if m.conjuncts.len() == 1 {
