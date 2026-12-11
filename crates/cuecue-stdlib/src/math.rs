@@ -6,6 +6,13 @@
 //! `Abs`, `Copysign`, `Dim`, `Cbrt`, `Exp`, `Exp2`, `Log`, `Log10`, `Log2`, `Pow`, `Pow10`,
 //! `Signbit`, `Floor`, `Ceil`, `Trunc`, `Round`, `RoundToEven` and `MultipleOf`. `Jacobi` is on
 //! integers and lives here.
+//!
+//! Left to the evaluator binding, as `cue` v0.18.0 does it: arguments are converted with
+//! "cannot use 1E+400 (type float) as float64 in argument 0: value was rounded up" (or "down";
+//! argument numbers count from 0), magnitudes below the smallest subnormal become a signed zero
+//! silently, and integers outside `int64` fail with "int 9223372036854775808 overflows int in
+//! argument 0". NaN and infinite results print as `NaN.0` / `Infinity.0` (JSON export fails).
+//! The constants (`Phi`, `Ln10`, ...) are the decimal texts of the generated `pkg.go`.
 
 pub mod bits;
 mod float;

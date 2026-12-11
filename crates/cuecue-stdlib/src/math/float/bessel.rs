@@ -252,7 +252,7 @@ pub fn j1(x: f64) -> f64 {
         return 0.0;
     }
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     let z = if x >= 2.0 {
         let (ss, cc) = order1(x);
         if x > TWO129 {
@@ -339,7 +339,7 @@ pub fn jn(n: i64, x: f64) -> f64 {
         return j1(x);
     }
     let sign = x < 0.0 && n & 1 == 1;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     let b = if n as f64 <= x {
         if x >= TWO302 {
             let (s, c) = sincos(x);

@@ -188,11 +188,11 @@ fn log(x: f64) -> f64 {
     let s = f / (2.0 + f);
     let s2 = s * s;
     let s4 = s2 * s2;
-    let t1 = s2 * fma(s4, fma(s4, fma(s4, L7, L5), L3), L1);
-    let t2a = fma(s4, fma(s4, L6, L4), L2);
-    let r = fma(s4, t2a, t1); // t1 + t2, fusing t2 = s4*t2a
+    let t1a = fma(s4, fma(s4, fma(s4, L7, L5), L3), L1);
+    let t2 = s4 * fma(s4, fma(s4, L6, L4), L2);
+    let r = fma(s2, t1a, t2); // t1 + t2, fusing t1 = s2*t1a (objdump)
     let hf = 0.5 * f; // hfsq = hf*f, fused into each use
-    let inner = fma(k, LN2LO, s * fma(hf, f, r)); // s*(hfsq+R) + k*Ln2Lo
+    let inner = fma(s, fma(hf, f, r), k * LN2LO); // s*(hfsq+R) + k*Ln2Lo
     fma(k, LN2HI, -(fma(hf, f, -inner) - f))
 }
 
@@ -244,7 +244,7 @@ pub fn remainder(x: f64, y: f64) -> f64 {
         return x;
     }
     let sign = x < 0.0;
-    let (mut x, y) = (x.abs(), y.abs());
+    let (mut x, y) = (if sign { -x } else { x }, y.abs()); // Go negates, keeping -0
     if x == y {
         return if sign { -0.0 } else { 0.0 };
     }

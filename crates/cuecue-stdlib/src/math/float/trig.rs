@@ -198,7 +198,7 @@ pub fn asin(x: f64) -> f64 {
         return x;
     }
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     if x > 1.0 {
         return f64::NAN;
     }

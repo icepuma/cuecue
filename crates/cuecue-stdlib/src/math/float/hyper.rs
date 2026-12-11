@@ -33,7 +33,7 @@ pub fn sinh(x: f64) -> f64 {
         -0.6307673640497716991212077277e+6,
     ];
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     let temp = if x > 21.0 {
         exp(x) * 0.5
     } else if x > 0.5 {
@@ -87,7 +87,7 @@ pub fn asinh(x: f64) -> f64 {
         return x;
     }
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     let temp = if x > LARGE {
         log(x) + LN_2
     } else if x > 2.0 {
@@ -129,7 +129,7 @@ pub fn atanh(x: f64) -> f64 {
         return f64::INFINITY.copysign(x);
     }
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     let temp = if x < NEAR_ZERO {
         x
     } else if x < 0.5 {
@@ -210,11 +210,12 @@ pub fn expm1(x: f64) -> f64 {
         1.0,
     );
     let t = fma(-r1, hfx, 3.0);
-    let mut e = hxs * ((r1 - t) / fma(-x, t, 6.0));
+    let q = (r1 - t) / fma(-x, t, 6.0);
+    let mut e = hxs * q;
     if k == 0 {
         return x - fma(-x, hfx, x * e); // x*e - hxs
     }
-    e = fma(x, e - c, -c);
+    e = fma(x, fma(hxs, q, -c), -c); // x*(e-c) - c, fusing e = hxs*q
     e = fma(-x, hfx, e); // e -= hxs
     match k {
         -1 => return fma(0.5, x - e, -0.5),
@@ -331,7 +332,7 @@ pub fn log1p(x: f64) -> f64 {
     let s = f / (2.0 + f);
     let z = s * s;
     let p = LP[..6].iter().rev().fold(LP[6], |acc, &l| fma(z, acc, l));
-    let hfsq_r = fma(z, p, hf * f); // hfsq + R, fusing R = z*p
+    let hfsq_r = fma(hf, f, z * p); // hfsq + R, fusing hfsq = hf*f
     if k == 0 {
         return f - fma(-s, hfsq_r, hf * f);
     }

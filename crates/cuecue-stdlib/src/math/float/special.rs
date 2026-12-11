@@ -65,7 +65,7 @@ pub fn erf(x: f64) -> f64 {
         return 1f64.copysign(x);
     }
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     if x < 0.84375 {
         let temp = if x < SMALL {
             if x < VERY_TINY {
@@ -99,7 +99,7 @@ pub fn erfc(x: f64) -> f64 {
         return if x > 0.0 { 0.0 } else { 2.0 };
     }
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     if x < 0.84375 {
         let temp = if x < TINY {
             x
@@ -140,7 +140,7 @@ pub fn erfinv(x: f64) -> f64 {
         return f64::NAN;
     }
     let sign = x < 0.0;
-    let x = x.abs();
+    let x = if x < 0.0 { -x } else { x }; // Go negates, keeping -0
     let ans = if x <= 0.85 {
         let r = fma(-(0.25 * x), x, 0.180625);
         let z1 = ev(
