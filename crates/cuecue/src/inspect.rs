@@ -281,6 +281,12 @@ impl Context {
         self.rt.def_syntax_for(v.0, postfix_aliases)
     }
 
+    /// An incomplete value as `cue eval` prints it: its leaf conjuncts, ordered as Go's
+    /// fallback to expression mode orders them, joined by `&` (`#s & {}`).
+    pub fn leaf_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
+        self.rt.leaf_syntax_for(v.0, postfix_aliases)
+    }
+
     /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
     pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
         self.rt.subsumes(a.0, b.0)

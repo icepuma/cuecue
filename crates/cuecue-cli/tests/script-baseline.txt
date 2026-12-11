@@ -106,6 +106,7 @@ eval_hiddenfail
 eval_import
 eval_import_bad
 eval_import_unused
+eval_incomplete
 eval_issue1745
 eval_issue3376
 eval_issue4176
