@@ -53,7 +53,6 @@ const MOD_OUT_OF_SCOPE: &[&str] = &["fix", "mirror", "publish", "registry", "ren
 
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &[
-    "cmd",
     "trim",
     "fix",
     "login",
@@ -97,9 +96,15 @@ const SUPPORTED: &[&str] = &[
 fn program(name: &str, bin: &Path) -> Option<PathBuf> {
     match name {
         "cue" | "cue_exitzero" => Some(bin.to_path_buf()),
-        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" | "testcmd" => None,
+        "go" | "gofmt" | "cuectx_export" | "cue_stdinpipe" => None,
+        "testcmd" => Some(test_bin().join("testcmd")),
         _ => lookpath(name),
     }
+}
+
+/// The commands Go's test binary provides (`testcmd`).
+fn test_bin() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bin")
 }
 
 /// `exec.LookPath` on the host `$PATH`.
@@ -654,7 +659,14 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
     let w = work.display().to_string();
     let mut env: Vec<(String, String)> = vec![
         ("WORK".into(), w.clone()),
-        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+        // Go's TestScript puts the commands of its test binary on `$PATH`.
+        (
+            "PATH".into(),
+            std::env::join_paths(std::iter::once(test_bin()).chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )))
+            .map_or(String::new(), |p| p.to_string_lossy().into_owned()),
+        ),
         ("HOME".into(), format!("{w}/.home")),
         ("TMPDIR".into(), format!("{w}/.tmp")),
         ("CUE_CONFIG_DIR".into(), format!("{w}/.config")),
@@ -664,6 +676,25 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         ("CUE_LANGUAGE_VERSION".into(), "v0.18.0".into()),
         ("CUE_LANGUAGE_VERSION_BUGFIX".into(), "v0.18.99".into()),
         ("CUE_REGISTRY".into(), "none".into()),
+        // `gotooltest.Setup`.
+        (
+            "GOOS".into(),
+            match std::env::consts::OS {
+                "macos" => "darwin",
+                os => os,
+            }
+            .into(),
+        ),
+        (
+            "GOARCH".into(),
+            match std::env::consts::ARCH {
+                "aarch64" => "arm64",
+                "x86_64" => "amd64",
+                "x86" => "386",
+                a => a,
+            }
+            .into(),
+        ),
     ];
     // Held until the script ends.
     let _servers = match registry::setup(&work) {
