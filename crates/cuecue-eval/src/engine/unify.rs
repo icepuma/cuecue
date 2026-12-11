@@ -196,6 +196,7 @@ impl Engine {
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         if self.finish_sharing(&mut ctx) {
+            self.drop_comps(&mut ctx);
             self.stat_keep_infos(&mut ctx);
             self.leave();
             return;
@@ -230,12 +231,26 @@ impl Engine {
         if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
         }
+        self.drop_comps(&mut ctx);
         self.stat_keep_infos(&mut ctx);
         let vx = self.store.vm(v);
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
         }
         self.leave();
+    }
+
+    /// The comprehension tasks of `ctx` that never ran, dropped with it.
+    fn drop_comps(&mut self, ctx: &mut NodeCtx) {
+        let comps = std::mem::take(&mut ctx.comps).into_iter();
+        let pending = std::mem::take(&mut ctx.pending)
+            .into_iter()
+            .map(|(p, ..)| p);
+        for p in comps.chain(pending) {
+            if let Pending::Comp { .. } = p {
+                self.comp_done(ctx.v);
+            }
+        }
     }
 
     /// Runs the scheduled tasks, then the chosen disjunct terms, first come first served.
@@ -314,9 +329,20 @@ impl Engine {
         // A task that failed for good fails the node itself, before its disjunctions, which
         // inherit the error (Go's `runTask` adds it to the node).
         if !ctx.disjunctions.is_empty() {
-            ctx.pending.retain(|(.., failed)| *failed);
+            let (keep, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut ctx.pending)
+                .into_iter()
+                .partition(|(.., failed)| *failed);
+            ctx.pending = keep;
+            for (p, ..) in dropped {
+                if let Pending::Comp { .. } = p {
+                    self.comp_done(ctx.v);
+                }
+            }
         }
-        for (_, b, _) in std::mem::take(&mut ctx.pending) {
+        for (p, b, _) in std::mem::take(&mut ctx.pending) {
+            if let Pending::Comp { .. } = p {
+                self.comp_done(ctx.v);
+            }
             // A reference cycle through a vertex that has a concrete value from another
             // conjunct is resolved by that value (`z3: z1 - 3, z3: 8`).
             let x = self.store.v(ctx.v);
@@ -356,6 +382,9 @@ impl Engine {
         if b.is_incomplete() {
             ctx.pending.push((p, b, failed));
         } else {
+            if let Pending::Comp { .. } = p {
+                self.comp_done(ctx.v);
+            }
             self.add_err(ctx.v, b);
         }
     }
@@ -590,7 +619,12 @@ impl Engine {
 
     /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
-        let pos = self.prog.pos(e);
+        // A builtin has no source position (Go's `Builtin.Source` is nil).
+        let pos = if matches!(self.prog.ir(e), Ir::Builtin(_)) {
+            Pos::NONE
+        } else {
+            self.prog.pos(e)
+        };
         let waits = self.waits.get();
         let val = self.parked(ctx, |s| s.eval_expr(e, env));
         if let Value::Bottom(b) = &val

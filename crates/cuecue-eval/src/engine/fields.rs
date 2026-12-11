@@ -232,6 +232,7 @@ impl Engine {
                 }
                 Decl::Comprehension(c) => {
                     let close = embed_ctx(self, None);
+                    self.store.vm(ctx.v).extra().comps_active += 1;
                     ctx.comps.push(Pending::Comp {
                         comp: Box::new(c),
                         env: env2,

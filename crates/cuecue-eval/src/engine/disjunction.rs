@@ -494,6 +494,19 @@ impl Engine {
 
     /// Equality of evaluated values, including non-concrete ones (for deduplication).
     fn same_value(&mut self, a: &Value, b: &Value) -> bool {
+        // Go's `equalTerminal`: function values by `equalFuncValues`, builtins with their
+        // types.
+        let func = |e: &Self, v: &Value| match v {
+            Value::Vertex(x) => (e.store.v(e.store.deref(*x)).scalar.clone())
+                .filter(|s| matches!(s, Value::Fn(_) | Value::Func(..))),
+            Value::Fn(_) | Value::Func(..) => Some(v.clone()),
+            _ => None,
+        };
+        match (func(self, a), func(self, b)) {
+            (Some(Value::Fn(x)), Some(Value::Fn(y))) => return self.equal_func_values(&x, &y),
+            (Some(x), Some(y)) => return crate::value::scalar_eq(&x, &y),
+            _ => {}
+        }
         // `[]` and `[...T]` export alike but are different values.
         if let (Value::Vertex(x), Value::Vertex(y)) = (a, b) {
             let (x, y) = (self.store.deref(*x), self.store.deref(*y));

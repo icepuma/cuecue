@@ -651,6 +651,20 @@ mod recursion_tests {
     }
 
     #[test]
+    fn default_has_the_kind_of_its_value() {
+        // Go's `Value.Default().IncompleteKind()` is the default's kind, not the
+        // disjunction's (probed on v0.18).
+        let mut ctx = Context::new();
+        let src = "#D: inner: {type: \"A\" | \"B\", if type == \"A\" {value: number | *0}}\n\
+                   a: {inner: {type: \"A\"}} & #D\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let v = ctx.lookup(root, "a.inner.value").unwrap();
+        assert_eq!(ctx.incomplete_kind(v), Kind::NUMBER);
+        let d = ctx.default(v).unwrap();
+        assert_eq!(ctx.incomplete_kind(d), Kind::INT);
+    }
+
+    #[test]
     fn fields_in_go_order() {
         let mut ctx = Context::new();
         let src = "#Base: {id: uint64, ...}\n#Derived: {#Base, name: string}\n";
@@ -658,6 +672,19 @@ mod recursion_tests {
         let d = ctx.lookup(root, "#Derived").unwrap();
         let names: Vec<String> = ctx.fields(d).into_iter().map(|f| f.name).collect();
         assert_eq!(names, ["id", "name"]);
+    }
+
+    #[test]
+    fn merged_field_docs_are_separated_like_go() {
+        // Go's format mergeDocComments: an empty `//` line between the groups; Value.Doc
+        // groups stay joined by a newline.
+        let mut ctx = Context::new();
+        let src = "// One.\na: int\n// Two.\na: 1\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let fs = ctx.fields(root);
+        assert_eq!(fs[0].doc.as_deref(), Some("One.\n\nTwo."));
+        let a = ctx.lookup(root, "a").unwrap();
+        assert_eq!(ctx.doc(a).as_deref(), Some("One.\nTwo."));
     }
 
     #[test]
