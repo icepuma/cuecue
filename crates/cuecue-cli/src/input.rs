@@ -510,6 +510,20 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         values: Vec::new(),
         heads: Vec::new(),
     };
+    // Go's `parseArgs`: with files named, `-d` selects schemas for data files, so it needs
+    // some. The schemas are still checked first.
+    if !opts.schema.is_empty()
+        && insts.iter().any(|i| i.import_path.is_empty())
+        && insts.iter().all(|i| i.data.is_empty())
+    {
+        if let Some(inst) = insts.first() {
+            let root = l.ctx.build(inst)?;
+            for d in opts.schema {
+                l.ctx.compile_expr_as(root, d, "--schema")?;
+            }
+        }
+        return Err(Fail::new("-d/--schema flag requires non-CUE input files"));
+    }
     for inst in &insts {
         if let Some(p) = opts.package
             && !inst.data.is_empty()
