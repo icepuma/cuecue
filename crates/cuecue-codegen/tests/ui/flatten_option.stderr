@@ -1,0 +1,5 @@
+error: CueSchema does not support `#[serde(flatten)]` on an `Option`
+  --> tests/ui/flatten_option.rs:11:12
+   |
+11 |     inner: Option<Inner>,
+   |            ^^^^^^^^^^^^^

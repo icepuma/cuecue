@@ -25,6 +25,11 @@ dashu-int = { version = "0.6", default-features = false, features = ["std"] }
 divan = "0.1"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+syn = "2"
+quote = "1"
+proc-macro2 = "1"
+trybuild = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
