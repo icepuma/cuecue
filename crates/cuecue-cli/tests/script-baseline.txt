@@ -76,6 +76,7 @@ help_doc
 help_lsp
 help_registryconfig
 hidden
+import_binary
 import_context
 import_dir
 import_files
@@ -121,6 +122,7 @@ issue425
 issue473
 issue512
 issue749
+issue826
 issue986
 json_syntax_error
 load_module_context

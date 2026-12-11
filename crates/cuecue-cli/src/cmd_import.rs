@@ -20,6 +20,9 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
         }
         None => None,
     };
+    if let Some(("binary", rest)) = a.args.split_first().map(|(m, r)| (m.as_str(), r)) {
+        return crate::encodings::import_binary(a, rest);
+    }
     let env = Env::new()?;
     // `cue import [mode] [inputs]`: a leading mode keeps only files of that encoding.
     let (mode, rest) = match a.args.split_first() {
@@ -466,6 +469,8 @@ fn fmt_name(f: input::DataFmt) -> &'static str {
         input::DataFmt::Jsonl => "jsonl",
         input::DataFmt::Yaml => "yaml",
         input::DataFmt::Toml => "toml",
+        input::DataFmt::Koala => "xml",
+        input::DataFmt::Ini(_) => "ini",
     }
 }
 

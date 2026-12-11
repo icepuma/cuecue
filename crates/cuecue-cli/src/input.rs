@@ -18,6 +18,10 @@ pub(crate) enum DataFmt {
     Jsonl,
     Yaml,
     Toml,
+    /// `xml+koala:`
+    Koala,
+    /// `ini`, with its `flavor=` (`""` for the generic flavor).
+    Ini(&'static str),
 }
 
 /// One non-CUE input, decoded later.
@@ -58,6 +62,7 @@ fn data_fmt(q: &str) -> Option<DataFmt> {
         "jsonl" | "ldjson" | "ndjson" => DataFmt::Jsonl,
         "yaml" | "yml" => DataFmt::Yaml,
         "toml" => DataFmt::Toml,
+        "ini" => DataFmt::Ini(""),
         _ => return None,
     })
 }
@@ -126,6 +131,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             .filter(|_| !name.ends_with('/'));
         // `interp+tag+…`: an encoding (`openapi+yaml:` reads YAML whatever the extension)
         // or options such as `strict` and `strictKeywords=0`.
+        let full_q = q.clone();
         let mut parts = q.as_deref().map(|q| q.split('+')).into_iter().flatten();
         let q = parts.next().map(str::to_owned);
         let mut enc = None;
@@ -145,6 +151,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
             _ => None,
         };
         let fmt = match q.as_deref() {
+            _ if let Some(f) = crate::encodings::input_format(full_q.as_deref(), ext)? => Some(f),
             Some("cue") => None,
             Some(_) if interp.is_some() => Some(match enc.or(ext) {
                 Some("yaml" | "yml") => DataFmt::Yaml,
@@ -219,6 +226,12 @@ impl DataFile {
             DataFmt::Jsonl => json::decode_stream(&self.src, FileId(0)),
             DataFmt::Yaml => yaml::decode_stream(&self.src, FileId(0)),
             DataFmt::Toml => toml::decode(&self.src, FileId(0)),
+            DataFmt::Koala => cuecue_encoding::xml::decode_koala(&self.src, FileId(0)),
+            DataFmt::Ini(f) => cuecue_encoding::ini::decode(
+                &self.src,
+                FileId(0),
+                &cuecue_encoding::ini::Config::flavor(f).unwrap_or_default(),
+            ),
         };
         r.map_err(|e| {
             let mut m = e.cue_message(&self.long_name);

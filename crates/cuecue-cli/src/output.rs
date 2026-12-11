@@ -13,6 +13,10 @@ pub(crate) enum Format {
     Toml,
     Text,
     Cue,
+    /// `ini`, with its `flavor=` (`""`: generic).
+    Ini(&'static str),
+    /// Raw bytes of a string or bytes value.
+    Binary,
 }
 
 impl Format {
@@ -23,6 +27,8 @@ impl Format {
             "toml" => Format::Toml,
             "text" => Format::Text,
             "cue" => Format::Cue,
+            "binary" => Format::Binary,
+            _ if let Some(f) = crate::encodings::output_format(s)? => f,
             _ => return Err(Fail::new(format!("unknown file type \"{s}\""))),
         })
     }
@@ -35,6 +41,7 @@ impl Format {
             "toml" => Format::Toml,
             "txt" => Format::Text,
             "cue" => Format::Cue,
+            "ini" => Format::Ini(""),
             _ => return None,
         })
     }
@@ -84,6 +91,9 @@ impl Sink {
         escape: bool,
     ) -> Result<Sink> {
         let (out, opts) = match out {
+            Some(o) if let Ok(Some(_)) = crate::encodings::output_format(o) => {
+                (Some(o), Vec::new())
+            }
             Some(o) => {
                 let (f, opts) = split_opts(o)?;
                 (Some(f), opts)
@@ -191,6 +201,18 @@ impl Sink {
                     out.push_str(&toml::encode(root).map_err(|e| Fail::new(format!("toml: {e}")))?);
                 }
                 Format::Cue => return Err(Fail::new("internal: --out cue goes through Sink::cue")),
+                Format::Ini(f) => out.push_str(&crate::encodings::encode_ini(root, f)?),
+                Format::Binary => match root.kind() {
+                    Kind::String(s) => out.push_str(s),
+                    Kind::Bytes(b) => out.push_str(&String::from_utf8_lossy(b)),
+                    k => {
+                        return Err(Fail::new(format!(
+                            "cannot use value {} (type {}) as bytes",
+                            compact(root),
+                            kind_name(k)
+                        )));
+                    }
+                },
                 Format::Text => match root.kind() {
                     Kind::String(s) => {
                         out.push_str(s);
