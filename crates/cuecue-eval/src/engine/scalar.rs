@@ -25,7 +25,8 @@ impl Engine {
             }
             Value::Vertex(_) => {}
             Value::Basic(k) => {
-                if self.meet_kind(v, k, &val, pos) {
+                // A type adds nothing to the provenance of a concrete value already there.
+                if self.meet_kind(v, k, &val, pos) && self.store.v(v).scalar.is_none() {
                     self.note_pos(v, pos);
                 }
             }
