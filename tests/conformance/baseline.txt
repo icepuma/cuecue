@@ -996,6 +996,7 @@ pkg/encoding/toml/marshal
 pkg/encoding/yaml/gen
 pkg/encoding/yaml/issue2718
 pkg/encoding/yaml/validate
+pkg/list/equal
 pkg/list/gen
 pkg/list/issue2569
 pkg/list/issue4171

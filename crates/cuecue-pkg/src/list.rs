@@ -7,7 +7,7 @@ use cuecue_eval::builtin::{Call, CallError, Package, Val};
 use cuecue_num::Num;
 
 use crate::arg::{fail, nums, scalar_text, string_args, string_list, verr};
-use crate::equal::equal;
+use crate::equal::{contains, equal_pairs};
 
 type R = Result<Val, CallError>;
 
@@ -35,11 +35,7 @@ pub fn package() -> Package {
         .validator("MinItems", &[L, I], min_items)
         .validator("MaxItems", &[L, I], max_items)
         .validator("UniqueItems", &[L], unique_items)
-        .validator("Contains", &[L, T], |c| {
-            let l = c.list(0)?;
-            let v = c.arg(1);
-            Ok(Val::bool(l.iter().any(|e| equal(c, e, &v))))
-        })
+        .validator("Contains", &[L, T], |c| Ok(Val::bool(contains(c))))
         .raw_validator("MatchN", &[L, T, T], match_n)
         .func("Avg", &[L], N, avg)
         .func("Max", &[L], N, |c| extreme(c, Ordering::Less))
@@ -182,17 +178,14 @@ fn max_items(c: &mut Call<'_>) -> R {
 /// final (it could still become different); the search stops at the first final pair.
 fn unique_items(c: &mut Call<'_>) -> R {
     let l = c.list(0)?;
+    let (pairs, defaults) = equal_pairs(c);
     let mut pair = None;
     let mut is_final = false;
-    'outer: for i in 0..l.len() {
-        for j in i + 1..l.len() {
-            if equal(c, &l[i], &l[j]) {
-                pair = Some((i, j));
-                if c.is_final(&l[j]) {
-                    is_final = true;
-                    break 'outer;
-                }
-            }
+    for (i, j) in pairs {
+        pair = Some((i, j));
+        if c.is_final(&l[j]) {
+            is_final = true;
+            break;
         }
     }
     let Some((i, j)) = pair else {
@@ -202,7 +195,7 @@ fn unique_items(c: &mut Call<'_>) -> R {
         return Ok(Val::bool(false));
     }
     let k = c.kind_of(&l[i]);
-    let msg = if k == Kind::LIST || k == Kind::STRUCT || !c.is_concrete(&l[i]) {
+    let msg = if k == Kind::LIST || k == Kind::STRUCT || defaults[i] || !c.is_concrete(&l[i]) {
         format!("equal values at position {i} and {j}")
     } else {
         format!("equal value ({}) at position {i} and {j}", c.format(&l[i]))
