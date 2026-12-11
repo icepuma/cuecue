@@ -43,6 +43,10 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
 
 pub(crate) fn export(a: &EvalArgs) -> Result<()> {
     reject_unsupported(a)?;
+    // Go's encoder interprets the value as a schema for these outputs, as `def` does.
+    if let Some(target) = schema_target(a) {
+        return def_generate(a, &target);
+    }
     let mut sink = Sink::new(
         a.out.as_deref(),
         a.outfile.as_deref(),
@@ -345,11 +349,15 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
     )?;
     let env = Env::new()?;
     let loaded = input::load(&env, &a.args, &opts(a))?;
-    let Some(&(_, root)) = loaded.values.first() else {
+    let (Some(&(_, v)), Some(&root)) = (loaded.values.first(), loaded.roots.first()) else {
         return Ok(());
     };
-    let ctx = std::cell::RefCell::new(loaded.ctx);
-    let cv = CueValue::new(&ctx, root, root);
+    let mut lctx = loaded.ctx;
+    // Go's generators iterate the fields of the value, which fails on its errors.
+    lctx.validate(v, false)?;
+    let ctx = std::cell::RefCell::new(lctx);
+    // References of a `-e` value resolve in its instance.
+    let cv = CueValue::new(&ctx, root, v);
     let text = if t.openapi {
         openapi::generate(&cv, &openapi::GenConfig::default())
     } else {
@@ -408,6 +416,7 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
         ctx,
         values: Vec::new(),
         heads: Vec::new(),
+        roots: Vec::new(),
     };
     if a.expression.is_empty() {
         l.values.push((String::new(), v));
@@ -420,6 +429,7 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
         l.values.push(x);
     }
     l.heads = vec![SCHEMA.to_owned(); l.values.len()];
+    l.roots = vec![v; l.values.len()];
     Ok(l)
 }
 

@@ -272,6 +272,8 @@ pub(crate) struct Loaded {
     /// Per value: the file comments and `package` clause of its instance (`cue def`), or
     /// empty for `-e` values and files without a package.
     pub heads: Vec<String>,
+    /// Per value: the instance value it was evaluated in, where its references resolve.
+    pub roots: Vec<cuecue::Value>,
 }
 
 /// The comments before the package clauses of `inst`'s files and the clause itself, as
@@ -509,6 +511,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         ctx,
         values: Vec::new(),
         heads: Vec::new(),
+        roots: Vec::new(),
     };
     // Go's `parseArgs`: with files named, `-d` selects schemas for data files, so it needs
     // some. The schemas are still checked first.
@@ -581,6 +584,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
             if opts.exprs.is_empty() {
                 l.values.push((String::new(), v));
                 l.heads.push(head(inst));
+                l.roots.push(v);
             }
             for e in opts.exprs {
                 if is_path(e)
@@ -588,11 +592,13 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
                 {
                     l.values.push((e.clone(), x));
                     l.heads.push(String::new());
+                    l.roots.push(v);
                     continue;
                 }
                 let x = l.ctx.compile_expr(v, e)?;
                 l.values.push((String::new(), x));
                 l.heads.push(String::new());
+                l.roots.push(v);
             }
         }
     }

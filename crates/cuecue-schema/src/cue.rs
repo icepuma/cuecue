@@ -156,6 +156,13 @@ fn is_builtin(pkg: &str) -> bool {
 }
 
 impl SchemaValue for CueValue<'_> {
+    fn same_value(&self, other: &Self) -> bool {
+        match (&self.node, &other.node) {
+            (N::Value(a), N::Value(b)) => a == b,
+            _ => false,
+        }
+    }
+
     fn expr(&self) -> (Op, Vec<Self>) {
         match &self.node {
             N::Value(v) => {
