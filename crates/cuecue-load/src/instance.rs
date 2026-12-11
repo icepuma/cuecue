@@ -179,6 +179,9 @@ pub struct Instance {
     pub embeds: Vec<Embed>,
     /// Data files named on the command line, in order.
     pub data: Vec<DataFile>,
+    /// How `cue` identifies the instance (Go's `build.Instance.ID()`): the canonical import
+    /// path (`mod.com/x@v0`, `mod.com/x@v0:pkg`) of a package named on the command line.
+    pub id: String,
     pub(crate) fingerprint: u64,
 }
 

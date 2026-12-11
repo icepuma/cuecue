@@ -269,6 +269,9 @@ pub(crate) struct Loaded {
     pub heads: Vec<String>,
     /// Per value: the `-l` labels it is placed under ([`cuecue::Selected::placement`]).
     pub places: Vec<Vec<String>>,
+    /// Per value: its instance's ID (Go's `build.Instance.ID()`) when there are several
+    /// instances, else empty; `cue eval` heads its errors with it.
+    pub ids: Vec<String>,
 }
 
 /// The comments before the package clauses of `inst`'s files and the clause itself, as
@@ -500,9 +503,16 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         values: Vec::new(),
         heads: Vec::new(),
         places: Vec::new(),
+        ids: Vec::new(),
     };
+    let several = built.instances.len() > 1;
     for s in built.values {
         l.places.push(s.placement);
+        l.ids.push(if several {
+            built.instances[s.instance].id.clone()
+        } else {
+            String::new()
+        });
         // `-e` values have no package head.
         l.heads.push(if opts.build.exprs.is_empty() {
             head(&built.instances[s.instance])

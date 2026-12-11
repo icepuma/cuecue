@@ -398,6 +398,7 @@ impl<'a> Loader<'a> {
             imports: Vec::new(),
             embeds: Vec::new(),
             data: Vec::new(),
+            id: String::new(),
             fingerprint: 0,
         }
     }
@@ -599,6 +600,7 @@ impl<'a> Loader<'a> {
 
     pub(crate) fn finish(&self, inst: &mut Instance) -> Result<(), LoadError> {
         let loc = self.main_loc();
+        inst.id = self.id(inst);
         let r = self.finish_with(&loc, inst);
         // `cue` prefixes errors of directory instances with their import path.
         r.map_err(|mut e| {
@@ -611,6 +613,31 @@ impl<'a> Loader<'a> {
             }
             e
         })
+    }
+
+    /// Go's `build.Instance.ID()`: the canonical import path, else the import path, else
+    /// `_` without a package, else `module:package`.
+    fn id(&self, inst: &Instance) -> String {
+        if !inst.import_path.is_empty() {
+            let Some(mut s) = self.canonical(inst) else {
+                return inst.import_path.clone();
+            };
+            // The package found, written when it differs from the qualifier the path implies
+            // (`ImportPath.Canonical`).
+            if !inst.import_path.contains(':') && inst.package != "_" {
+                let path = s.rsplit_once('@').map_or(s.as_str(), |(p, _)| p);
+                if implied_qualifier(path) != inst.package {
+                    s.push(':');
+                    s.push_str(&inst.package);
+                }
+            }
+            return s;
+        }
+        if inst.package == "_" {
+            return "_".into();
+        }
+        let m = inst.module.as_ref().map_or("", |m| m.path.as_str());
+        format!("{m}:{}", inst.package)
     }
 
     /// `mod.com/x@v0` for an instance in directory `x` of module `mod.com`.
@@ -826,6 +853,21 @@ fn find_root(fs: &dyn FileSystem, dir: &str) -> Option<String> {
         d = up;
     }
     None
+}
+
+/// Go's `ast.impliedQualifier`: the last element of `path` if it is a valid identifier other
+/// than `_` and not a definition name, else `""`.
+fn implied_qualifier(path: &str) -> &str {
+    let q = path.rsplit('/').next().unwrap_or(path);
+    let letter = |c: char| c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic());
+    let digit = |c: char| c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric());
+    let rest = q.strip_prefix('_').unwrap_or(q);
+    let valid = !q.is_empty()
+        && !q.starts_with('#')
+        && q != "_"
+        && (q.starts_with('_') || !rest.chars().next().is_some_and(digit))
+        && rest.chars().all(|c| letter(c) || digit(c) || c == '_' || c == '$');
+    if valid { q } else { "" }
 }
 
 #[cfg(test)]

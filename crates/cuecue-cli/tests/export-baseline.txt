@@ -2,6 +2,7 @@
 cmd/cmd_embed.1
 cmd/cmd_embed.1 yaml
 cmd/cmd_filetypes.1
+cmd/cmd_filetypes.1 msg
 cmd/cmd_filetypes.2
 cmd/cmd_filetypes.2 msg
 cmd/cmd_filetypes.3
