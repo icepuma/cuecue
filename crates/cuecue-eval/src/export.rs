@@ -158,6 +158,10 @@ impl Exporter<'_> {
     }
 
     fn vertex(&mut self, v: VertexId, path: &[Label]) -> Exported {
+        crate::engine::grow_stack(|| self.vertex_inner(v, path))
+    }
+
+    fn vertex_inner(&mut self, v: VertexId, path: &[Label]) -> Exported {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
         let x = self.eng.store.v(w);

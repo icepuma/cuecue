@@ -16,7 +16,14 @@ cmd/cmd_filetypes.7
 cmd/cmd_filetypes.7 yaml
 cmd/cmd_filetypes.8
 cmd/cmd_filetypes.8 yaml
+cmd/cmd_jsonpb.1
+cmd/cmd_jsonpb.1 yaml
+cmd/cmd_jsonpb.2
+cmd/cmd_jsonpb.2 yaml
 cmd/cmd_jsonpb.3
+cmd/cmd_jsonpb.3 msg
+cmd/cmd_jsonpb.4
+cmd/cmd_jsonpb.4 yaml
 cmd/cmd_many.1
 cmd/cmd_many.1 yaml
 cmd/cmd_textproto.3
@@ -275,7 +282,12 @@ cmd/filetypes_matrix.7
 cmd/filetypes_matrix.7 yaml
 cmd/filetypes_matrix.8
 cmd/filetypes_matrix.8 yaml
+cmd/filetypes_pb.1
+cmd/filetypes_pb.1 yaml
+cmd/filetypes_pb.2
+cmd/filetypes_pb.2 yaml
 cmd/filetypes_pb.3
+cmd/filetypes_pb.3 msg
 cmd/import_yaml_numbers.1
 cmd/import_yaml_numbers.1 yaml
 cmd/inject.1

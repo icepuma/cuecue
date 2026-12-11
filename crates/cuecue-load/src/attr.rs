@@ -4,54 +4,168 @@
 use cuecue_syntax::literal::unquote;
 use cuecue_syntax::{Ast, Attribute, BinaryOp, Decl, ExprId, ExprKind, UnaryOp, parse_file};
 
-/// One comma-separated element of an attribute body: `key=value` or a bare `value`.
+/// One comma-separated element of an attribute body: `key=value` or a bare `value` (Go's
+/// `internal.KeyValue`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AttrField {
-    pub(crate) key: Option<String>,
-    /// The value, unquoted if it is a string literal.
-    pub(crate) value: String,
+pub struct AttrField {
+    /// The key before `=`, trimmed; `None` for a bare value.
+    pub key: Option<String>,
+    /// The value, trimmed and unquoted if it is quoted (Go's `KeyValue.Value`).
+    pub value: String,
+    /// The element as written (Go's `KeyValue.Text`).
+    pub text: String,
 }
 
-/// Splits an attribute body at top-level commas, respecting quotes and brackets.
-pub(crate) fn parse_body(body: &str) -> Vec<AttrField> {
-    let mut parts = Vec::new();
-    let (mut depth, mut quote, mut start) = (0i32, None::<char>, 0usize);
-    let mut chars = body.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        match (quote, c) {
-            (Some(_), '\\') => {
-                chars.next();
+/// A parsed attribute body (Go's `internal.ParseAttr`): its fields, and the error if the body
+/// does not scan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedAttr {
+    /// The comma-separated fields.
+    pub fields: Vec<AttrField>,
+    /// Why the body does not scan, if it does not.
+    pub err: Option<String>,
+}
+
+impl ParsedAttr {
+    /// Go's `Attr.Lookup(pos, key)`: the value of the first field from `pos` on with `key`.
+    ///
+    /// # Errors
+    ///
+    /// The body's scan error, or `field does not exist` if there are fewer than `pos` fields.
+    pub fn lookup(&self, pos: usize, key: &str) -> Result<Option<&str>, String> {
+        if let Some(e) = &self.err {
+            return Err(e.clone());
+        }
+        if pos > self.fields.len() {
+            return Err("field does not exist".into());
+        }
+        Ok(lookup(&self.fields, pos, key))
+    }
+}
+
+/// Go's `internal.ParseAttr` of an attribute body (the text between the parentheses): fields
+/// split at top-level commas, `key=value` split at the first top-level `=`, scanned as CUE
+/// tokens so that strings and brackets nest.
+pub fn parse_attr(body: &str) -> ParsedAttr {
+    use cuecue_syntax::lexer::{Scanner, TokenKind as T};
+    let mut a = ParsedAttr {
+        fields: Vec::new(),
+        err: None,
+    };
+    let push = |a: &mut ParsedAttr, k: &str, v: &str, text: &str| {
+        let k = k.trim();
+        a.fields.push(AttrField {
+            key: (!k.is_empty()).then(|| k.to_owned()),
+            value: maybe_unquote(v.trim()),
+            text: text.to_owned(),
+        });
+    };
+    let mut sc = Scanner::new(body, cuecue_syntax::FileId(0));
+    let mut start = 0;
+    loop {
+        let tok = match scan_attr_tokens(&mut sc, &[T::Comma, T::Bind, T::Eof]) {
+            Ok(t) => t,
+            Err(e) => {
+                a.err = Some(e);
+                return a;
             }
-            (Some(q), c) if c == q => quote = None,
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(' | '[' | '{') => depth += 1,
-            (None, ')' | ']' | '}') => depth -= 1,
-            (None, ',') if depth == 0 => {
-                parts.push(&body[start..i]);
-                start = i + 1;
+        };
+        match tok.kind {
+            T::Eof => {
+                push(&mut a, "", &body[start..], &body[start..]);
+                return a;
+            }
+            T::Comma => {
+                let v = &body[start..tok.span.start as usize];
+                push(&mut a, "", v, v);
+                start = tok.span.end as usize;
+                continue;
+            }
+            _ => {}
+        }
+        let key = &body[start..tok.span.start as usize];
+        let val_start = tok.span.end as usize;
+        let end = match scan_attr_tokens(&mut sc, &[T::Comma, T::Eof]) {
+            Ok(t) => t,
+            Err(e) => {
+                a.err = Some(e);
+                return a;
+            }
+        };
+        let val_end = if end.kind == T::Eof {
+            body.len()
+        } else {
+            end.span.start as usize
+        };
+        push(
+            &mut a,
+            key,
+            &body[val_start..val_end],
+            &body[start..val_end],
+        );
+        if end.kind == T::Eof {
+            return a;
+        }
+        start = end.span.end as usize;
+    }
+}
+
+/// Go's `scanAttributeTokens`: the next token of `close` at this nesting level.
+fn scan_attr_tokens(
+    sc: &mut cuecue_syntax::lexer::Scanner<'_>,
+    close: &[cuecue_syntax::lexer::TokenKind],
+) -> Result<cuecue_syntax::lexer::Token, String> {
+    use cuecue_syntax::lexer::TokenKind as T;
+    loop {
+        let tok = sc.scan();
+        if !sc.take_errors().is_empty() {
+            return Err("error scanning attribute text".into());
+        }
+        // Go scans with `DontInsertCommas`.
+        if tok.is_inserted_comma() {
+            continue;
+        }
+        if close.contains(&tok.kind) {
+            return Ok(tok);
+        }
+        match tok.kind {
+            T::Eof => {
+                let names: Vec<String> = close.iter().map(ToString::to_string).collect();
+                return Err(format!("attribute missing '{}'", names.join("|")));
+            }
+            T::LParen => {
+                scan_attr_tokens(sc, &[T::RParen])?;
+            }
+            T::LBrace => {
+                scan_attr_tokens(sc, &[T::RBrace])?;
+            }
+            T::LBrack => {
+                scan_attr_tokens(sc, &[T::RBrack])?;
+            }
+            T::RParen | T::RBrack | T::RBrace => {
+                return Err(format!("unexpected '{}'", tok.kind));
             }
             _ => {}
         }
     }
-    parts.push(&body[start..]);
-    parts
-        .into_iter()
-        .map(|p| {
-            let (key, value) = match p.split_once('=') {
-                Some((k, v)) if is_ident(k.trim()) => (Some(k.trim().to_owned()), v.trim()),
-                _ => (None, p.trim()),
-            };
-            let value = if value.starts_with(['"', '\'', '#']) {
-                unquote(value)
-                    .ok()
-                    .and_then(|u| u.into_string().ok())
-                    .unwrap_or_else(|| value.to_owned())
-            } else {
-                value.to_owned()
-            };
-            AttrField { key, value }
-        })
-        .collect()
+}
+
+/// Go's `internal.MaybeUnquote`: `s` unquoted if it starts and ends with the same quote
+/// character (`"`, `'` or `#`) and unquotes.
+fn maybe_unquote(s: &str) -> String {
+    let b = s.as_bytes();
+    if b.len() < 2 || b[0] != b[b.len() - 1] || !matches!(b[0], b'#' | b'"' | b'\'') {
+        return s.to_owned();
+    }
+    unquote(s)
+        .ok()
+        .and_then(|u| u.into_string().ok())
+        .unwrap_or_else(|| s.to_owned())
+}
+
+/// The fields of an attribute body, ignoring a scan error (see [`parse_attr`]).
+pub(crate) fn parse_body(body: &str) -> Vec<AttrField> {
+    parse_attr(body).fields
 }
 
 /// The value of `key=` among the fields from index `from` on (Go's `Attr.Lookup`).
@@ -242,11 +356,21 @@ mod tests {
             f[0],
             AttrField {
                 key: None,
-                value: "env".into()
+                value: "env".into(),
+                text: "env".into(),
             }
         );
+        assert_eq!(f[1].text, " type=int");
         assert_eq!(lookup(&f, 1, "type"), Some("int"));
         assert_eq!(lookup(&f, 1, "short"), Some("a|b"));
         assert_eq!(lookup(&f, 0, "file"), Some("x,y.json"));
+        // Go's `ParseAttr`: `=` and `,` inside brackets do not split; `MaybeUnquote` needs
+        // matching quotes.
+        let a = parse_attr(r#",tag="!T", k=f(a=1, b), x=#y"#);
+        assert_eq!(a.lookup(1, "tag"), Ok(Some("!T")));
+        assert_eq!(a.lookup(1, "k"), Ok(Some("f(a=1, b)")));
+        assert_eq!(a.lookup(1, "x"), Ok(Some("#y")));
+        assert_eq!(a.lookup(5, "x"), Err("field does not exist".to_owned()));
+        assert!(parse_attr("a, b)").err.is_some());
     }
 }

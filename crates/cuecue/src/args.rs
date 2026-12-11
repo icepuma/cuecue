@@ -151,7 +151,9 @@ impl Context {
             // `cue` takes the documents of separate files in path order.
             inst.data.sort_by(|a, b| a.path.cmp(&b.path));
         }
-        let docs = self.data(&inst, &opts.data)?;
+        let mut data = opts.data.clone();
+        data.schema = Some(schema);
+        let docs = self.data(&inst, &data)?;
         // With `-d`, the documents are Go's orphaned values, each unified with the schema on
         // its own (`streamingIterator`).
         Ok(if opts.split || !opts.schema.is_empty() {

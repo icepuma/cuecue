@@ -67,13 +67,24 @@ pub struct Limits {
 }
 
 impl Default for Limits {
+    /// No depth limit, as Go has none: the stack grows (see [`grow_stack`]). Hosts evaluating
+    /// untrusted input opt in to limits.
+    // ponytail: the step and vertex budgets stay on by default until disjunctions fold left
+    // like Go's (`cue/benchmarks/mergeddisjunction` explodes without it); then all are off.
     fn default() -> Self {
         Limits {
             max_steps: 5_000_000,
-            max_depth: 2_000,
+            max_depth: u32::MAX,
             max_vertices: 4_000_000,
         }
     }
+}
+
+/// Runs `f`, first moving to a fresh stack segment if little stack is left. Go evaluates on
+/// a growable goroutine stack; the recursive parts of evaluation, export and printing run
+/// through this so input Go evaluates does not overflow ours.
+pub fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
 }
 
 /// The evaluation engine.

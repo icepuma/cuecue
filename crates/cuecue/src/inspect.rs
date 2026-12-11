@@ -19,6 +19,8 @@ pub struct Field {
     pub value: Value,
     /// The doc comment of the field's declarations.
     pub doc: Option<String>,
+    /// The doc comment was written after a blank line.
+    pub section: bool,
     /// Field attributes in source order.
     pub attrs: Vec<Attr>,
 }
@@ -59,6 +61,7 @@ impl Context {
                 required: f.required,
                 value: Value(f.value),
                 doc: f.doc,
+                section: f.section,
                 attrs: f.attrs,
             })
             .collect()
@@ -161,6 +164,15 @@ impl Context {
         (op, a.into_iter().map(Value).collect())
     }
 
+    /// [`Context::expr`] of `v`'s evaluated value (Go's `v.Eval().Expr()`): an unresolved
+    /// disjunction is `Or` of its alternatives (also when it came from embedded
+    /// disjunctions), bounds come simplified (`int32 & >10 & <1000` is
+    /// `(And, [int, >10, <1000])`, a lone `>0` is `(Greater, [0])`); others `(None, [v])`.
+    pub fn eval_expr(&mut self, v: Value) -> (Op, Vec<Value>) {
+        let (op, a) = self.rt.eval_expr(v.0);
+        (op, a.into_iter().map(Value).collect())
+    }
+
     /// The kind of `v` if it is concrete (Go's `Value.Kind`): structs and lists count, a
     /// value with only bounds or validators is `BOTTOM`.
     pub fn kind(&mut self, v: Value) -> Kind {
@@ -189,6 +201,11 @@ impl Context {
         self.rt.is_incomplete(v.0)
     }
 
+    /// The message of the incomplete error of `v`, if [`is_incomplete`](Self::is_incomplete).
+    pub fn incomplete_error(&mut self, v: Value) -> Option<String> {
+        self.rt.incomplete_error(v.0)
+    }
+
     /// `v` as the file `cue def` prints (Go's `export.Def`): its declarations, and the `let`s
     /// hoisted for references that leave it. Self-contained when `v` is not a package root
     /// (`cue def -e x`, given as the compiled expression) or with `inline_imports`
@@ -203,9 +220,28 @@ impl Context {
     }
 
     /// [`Context::subsumes`] in schema mode (Go's `a.Subsume(b, cue.Schema())`): closedness
-    /// and optionality are ignored, so `{}` subsumes `{x: string}` even in a definition.
+    /// is ignored, so `{}` subsumes `{x: string}` even in a definition.
     pub fn subsumes_schema(&mut self, a: Value, b: Value) -> bool {
         self.rt.subsumes_schema(a.0, b.0)
+    }
+
+    /// [`Context::subsumes_schema`], also true when the check failed only inexactly:
+    /// pattern constraints could not be compared (Go's `subsume.ErrInexact`).
+    pub fn subsumes_schema_inexact(&mut self, a: Value, b: Value) -> bool {
+        self.rt.subsumes_schema_inexact(a.0, b.0)
+    }
+
+    /// Whether `a` and `b` are the same value (Go's `Value.Equals`): defaults taken,
+    /// optional fields ignored, non-concrete values compared as written (`int`, `>0`).
+    pub fn equals(&mut self, a: Value, b: Value) -> bool {
+        self.rt.equals(a.0, b.0)
+    }
+
+    /// The values the conjuncts of `v` reference, in order (Go's `dep.Visit` with no
+    /// config, each `Dependency.Node`): not those inside its fields' values (except in call
+    /// arguments) nor names local to a literal; `let`s are looked through.
+    pub fn dependencies(&mut self, v: Value) -> Vec<Value> {
+        self.rt.dependencies(v.0).into_iter().map(Value).collect()
     }
 
     /// Whether `v` is closed through a definition, recursively (Go's
@@ -451,6 +487,18 @@ mod syntax_tests {
         let (_, arms) = ctx.expr(xs[0]);
         let c = ctx.fields(arms[1])[0].value;
         assert_eq!(path(&mut ctx, c), Some(vec!["#D".into(), "#H".into()]));
+        // Fields beside an embedding, reached through `expr`'s remade conjuncts.
+        let src = "#S: {\n\t#T: int\n\ta?: #T\n\t{b?: #T}\n}\n";
+        let root = ctx.compile_str("n.cue", src).unwrap();
+        let s = ctx.lookup(root, "#S").unwrap();
+        let (_, xs) = ctx.expr(s);
+        for x in xs {
+            for f in ctx.fields(x).into_iter().filter(|f| f.selector != "#T") {
+                let r = ctx.reference(f.value).unwrap();
+                assert_eq!(r.path, ["#S", "#T"], "{}", f.selector);
+                assert_ne!(r.package, "");
+            }
+        }
     }
 
     #[test]
@@ -492,6 +540,108 @@ mod syntax_tests {
     }
 
     #[test]
+    fn subsumes_recursive_values() {
+        let mut ctx = Context::new();
+        let src = "#T: {a?: #T, b: int}\n#U: {a?: #U, b: int}\n#V: {a?: #V, b: string}\n\
+            #W: {a?: #T, b: 1}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let [t, u, v, w] = ["#T", "#U", "#V", "#W"].map(|n| ctx.lookup(root, n).unwrap());
+        assert!(ctx.subsumes(t, u) && ctx.subsumes(u, t));
+        assert!(!ctx.subsumes(t, v) && !ctx.subsumes(v, t));
+        // As Go: `#T`'s own `a` is a structural cycle (bottom), which `#W.a` is not.
+        assert!(!ctx.subsumes(t, w) && !ctx.subsumes(w, t));
+    }
+
+    #[test]
+    fn dependencies_as_go() {
+        let mut ctx = Context::new();
+        let src = "import \"list\"\n#A: {b?: #B, #C}\n#B: int\n#C: {x: 1}\n#D: [...#B]\n\
+            let L = #B\ne: L | #C\nf: {g: #B}\nh: list.Concat([[#B], [#C]])\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let [a, b, c, d, e, f, h] =
+            ["#A", "#B", "#C", "#D", "e", "f", "h"].map(|n| ctx.lookup(root, n).unwrap());
+        let deps = |ctx: &mut Context, v| {
+            let ds = ctx.dependencies(v);
+            ds.into_iter()
+                .map(|d| u8::from(ctx.equals(d, b)) + 2 * u8::from(ctx.equals(d, c)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(deps(&mut ctx, a), [2], "only the embedding");
+        assert_eq!(deps(&mut ctx, d), Vec::<u8>::new());
+        assert_eq!(deps(&mut ctx, e), [1, 2], "through the let");
+        assert_eq!(deps(&mut ctx, f), Vec::<u8>::new());
+        // As Go: the function `list.Concat` too.
+        assert_eq!(deps(&mut ctx, h), [0, 1, 2], "call arguments in full");
+    }
+
+    #[test]
+    fn embedded_disjunction_sees_sibling_fields() {
+        let mut ctx = Context::new();
+        let root = ctx
+            .compile_str("in.cue", "#D: { {} | {c: #H}, #H: {} | {h: string} }\n")
+            .unwrap();
+        let d = ctx.lookup(root, "#D").unwrap();
+        let (op, xs) = ctx.expr(d);
+        assert_eq!((op, xs.len()), (Op::And, 2));
+        let (op, arms) = ctx.expr(xs[0]);
+        assert_eq!((op, arms.len()), (Op::Or, 2));
+        let c = ctx.fields(arms[1])[0].value;
+        assert_eq!(ctx.reference(c).unwrap().path, ["#D", "#H"]);
+        assert_eq!(ctx.incomplete_kind(c), Kind::STRUCT);
+        assert_eq!(ctx.disjunction(c).unwrap().values.len(), 2);
+    }
+
+    #[test]
+    fn eval_expr_as_go() {
+        let mut ctx = Context::new();
+        let src = "x: int32 & >10 & <1000\ny: >0\n\
+            e: {a?: int, {} | {b: int}, {} | {d: int}}\nz: {a: 1}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let [x, y, e, z] = ["x", "y", "e", "z"].map(|n| ctx.lookup(root, n).unwrap());
+        let (op, a) = ctx.eval_expr(x);
+        assert_eq!(op, Op::And);
+        let a: Vec<_> = a.into_iter().map(|v| ctx.expr(v).0).collect();
+        assert_eq!(a, [Op::None, Op::Greater, Op::Less], "int, >10, <1000");
+        assert_eq!(ctx.eval_expr(y).0, Op::Greater);
+        let (op, a) = ctx.eval_expr(e);
+        assert_eq!((op, a.len()), (Op::Or, 4), "the cross product");
+        assert_eq!(ctx.eval_expr(z), (Op::None, vec![z]));
+    }
+
+    #[test]
+    fn equals_as_go() {
+        let mut ctx = Context::new();
+        let src = "a: {x: 1, y?: int}\nb: {x: 1.0}\nc: {x: 1, z: 2}\n\
+            d: int & >0\ne: >0 & int\nf: *1 | 2\ng: 1\nh: 1 | 2\ni: 1 | 2\n\
+            #T: {a?: #T, b: int}\n#U: {a?: #U, b: int}\nj: [1, 2]\nk: [1, 2]\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let [a, b, c, d, e, f, g, h, i, t, u, j, k] = [
+            "a", "b", "c", "d", "e", "f", "g", "h", "i", "#T", "#U", "j", "k",
+        ]
+        .map(|n| ctx.lookup(root, n).unwrap());
+        assert!(ctx.equals(a, b), "optional fields ignored, 1 == 1.0");
+        assert!(!ctx.equals(a, c));
+        assert!(ctx.equals(d, e));
+        assert!(ctx.equals(f, g), "default taken");
+        assert!(ctx.equals(h, i) && !ctx.equals(g, h));
+        assert!(ctx.equals(t, u));
+        assert!(ctx.equals(j, k) && !ctx.equals(a, j));
+    }
+
+    #[test]
+    fn subsumes_inexactly_with_patterns() {
+        let mut ctx = Context::new();
+        let src = "a: {shared: [string]: int, extra: int}\nb: {shared: [string]: int}\n\
+            c: {[=~\"x\"]: int}\nd: {[=~\"y\"]: int}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|n| ctx.lookup(root, n).unwrap());
+        // `extra` is missing from `b`, but comparing `shared`'s patterns was inexact.
+        assert!(!ctx.subsumes_schema(a, b));
+        assert!(!ctx.subsumes_schema(c, d) && ctx.subsumes_schema_inexact(c, d));
+        assert!(ctx.subsumes_schema(b, b));
+    }
+
+    #[test]
     fn subsumes_schema_ignores_closedness() {
         let mut ctx = Context::new();
         let root = ctx
@@ -504,8 +654,11 @@ mod syntax_tests {
         );
         assert!(!ctx.subsumes(a, b));
         assert!(ctx.subsumes_schema(a, b));
+        // Go's `Schema()` ignores closedness only: a regular field does not subsume an
+        // optional one.
         assert!(!ctx.subsumes(b, c));
-        assert!(ctx.subsumes_schema(b, c));
+        assert!(!ctx.subsumes_schema(b, c));
+        assert!(ctx.subsumes_schema(c, b));
         // A field `b` lacks is still required.
         assert!(!ctx.subsumes_schema(b, a));
     }

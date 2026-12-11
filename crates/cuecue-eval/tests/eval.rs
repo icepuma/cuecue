@@ -549,3 +549,30 @@ fn embedded_own_field_embeds_what_the_embedding_adds() {
         r#"{"t":{"e":{"g":1,"f":1},"c":{"d":{"e":{"g":1},"c":{"d":{"e":{"g":1}}}}}}}"#,
     );
 }
+
+#[test]
+fn repeat_counts_are_bounded_like_go() {
+    fails(
+        "a: \"ab\" * 1000001",
+        "string multiplication count 1000001 exceeds limit of 1000000",
+    );
+    fails("a: \"ab\" * -1", "cannot convert negative number to uint64");
+    ok("a: 'ab' * 2", r#"{"a":"YWJhYg=="}"#);
+    fails("a: [1] * 2", "superseded by list.Repeat");
+}
+
+#[test]
+fn long_reference_chains_do_not_overflow() {
+    use std::fmt::Write as _;
+    let mut src = String::from("a0: 1\n");
+    for i in (1..=20_000).rev() {
+        let _ = writeln!(src, "a{i}: a{} + 1", i - 1);
+    }
+    src.push_str("out: a20000\n");
+    let mut want = String::from("{\"a0\":1");
+    for i in (1..=20_000).rev() {
+        let _ = write!(want, ",\"a{i}\":{}", i + 1);
+    }
+    want.push_str(",\"out\":20001}");
+    ok(&src, &want);
+}

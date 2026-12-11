@@ -11,6 +11,7 @@ mod context;
 mod data;
 mod error;
 mod inspect;
+mod jsonpb;
 mod print;
 
 pub use args::{ArgOptions, Built, Selected};
