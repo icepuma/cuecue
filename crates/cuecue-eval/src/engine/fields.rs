@@ -334,8 +334,7 @@ impl Engine {
         let label = match kv {
             Value::Str(s) => Label::string(&mut self.int, &s),
             Value::Bottom(b) => {
-                let mut w = (*b).clone();
-                w.msg = format!("invalid dynamic field key: {}", b.msg);
+                let mut w = b.wrapped("invalid dynamic field key");
                 w.pos = vec![kpos];
                 self.defer(ctx, pending, w.at_all(&b.pos).primary().arc());
                 return;

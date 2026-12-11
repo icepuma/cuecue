@@ -39,7 +39,9 @@ pub(crate) enum Pending {
 #[derive(Debug)]
 pub(crate) struct NodeCtx {
     pub(crate) v: VertexId,
-    pub(crate) pending: Vec<(Pending, Arc<Bottom>)>,
+    /// Work that could not complete, with its error and whether it failed for good (it
+    /// read nothing that was still being evaluated: Go's task fails rather than waits).
+    pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
     pub(crate) comps: Vec<Pending>,
     pub(crate) disjunctions: Vec<Disj>,
     /// Pre-v0.18 struct literals embedding a definition: (literal, first group index, env).
@@ -208,7 +210,8 @@ impl Engine {
             self.check_closedness(v);
         }
         self.check_list_len(v);
-        if !ctx.disjunctions.is_empty() && self.store.v(v).err.is_none() && self.init_arcs(v) {
+        // Go's Disjunctions task runs whatever errors the node has: the disjuncts inherit them.
+        if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
         }
         let vx = self.store.vm(v);
@@ -270,7 +273,7 @@ impl Engine {
                 }
             }
             let pending = std::mem::take(&mut ctx.pending);
-            for (p, _) in pending {
+            for (p, ..) in pending {
                 self.run_pending(ctx, p);
             }
             self.drain(ctx);
@@ -290,10 +293,12 @@ impl Engine {
         // Every disjunct evaluates the conjuncts again, with its term: work that is incomplete
         // here may complete there (`if type == "bar"` beside `{type: "foo"} | {type: "bar"}`),
         // or the disjunct fails first (Go copies the blocked tasks into each disjunct).
+        // A task that failed for good fails the node itself, before its disjunctions, which
+        // inherit the error (Go's `runTask` adds it to the node).
         if !ctx.disjunctions.is_empty() {
-            ctx.pending.clear();
+            ctx.pending.retain(|(.., failed)| *failed);
         }
-        for (_, b) in std::mem::take(&mut ctx.pending) {
+        for (_, b, _) in std::mem::take(&mut ctx.pending) {
             // A reference cycle through a vertex that has a concrete value from another
             // conjunct is resolved by that value (`z3: z1 - 3, z3: 8`).
             let x = self.store.v(ctx.v);
@@ -321,8 +326,13 @@ impl Engine {
     }
 
     pub(crate) fn defer(&mut self, ctx: &mut NodeCtx, p: Pending, b: Arc<Bottom>) {
+        self.defer_failed(ctx, p, b, false);
+    }
+
+    /// [`Engine::defer`], with whether the work failed for good.
+    fn defer_failed(&mut self, ctx: &mut NodeCtx, p: Pending, b: Arc<Bottom>, failed: bool) {
         if b.is_incomplete() {
-            ctx.pending.push((p, b));
+            ctx.pending.push((p, b, failed));
         } else {
             self.add_err(ctx.v, b);
         }
@@ -513,7 +523,20 @@ impl Engine {
     /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let pos = self.prog.pos(e);
+        let waits = self.waits.get();
         let val = self.eval_expr(e, env);
+        if let Value::Bottom(b) = &val
+            && b.is_incomplete()
+        {
+            let p = Pending::Conj(Conjunct {
+                expr: ConjExpr::Expr(e),
+                env,
+                close,
+            });
+            let failed = self.waits.get() == waits;
+            self.defer_failed(ctx, p, b.clone(), failed);
+            return;
+        }
         self.add_value_or_defer(ctx, val, e, env, close, pos);
     }
 

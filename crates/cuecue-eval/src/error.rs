@@ -41,6 +41,9 @@ pub struct Bottom {
     pub sorted_children: bool,
     /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
     pub close_check: bool,
+    /// For an error wrapping another (Go's `errors.Wrapf`): the length of its own text,
+    /// which `msg` continues with `: ` and the wrapped message.
+    pub wrap: Option<usize>,
 }
 
 impl Bottom {
@@ -54,7 +57,28 @@ impl Bottom {
             primary: false,
             sorted_children: false,
             close_check: false,
+            wrap: None,
         }
+    }
+
+    /// This error wrapped in one with message `own` (Go's `errors.Wrapf`).
+    #[must_use]
+    pub fn wrapped(&self, own: &str) -> Bottom {
+        let mut w = self.clone();
+        w.msg = format!("{own}: {}", self.msg);
+        w.wrap = Some(own.len());
+        w
+    }
+
+    /// Go's one-element `errors.list` of this error: its message is the error's own
+    /// (`list.Msg`), without what it wraps (a list does not unwrap).
+    #[must_use]
+    pub fn listed(&self) -> Bottom {
+        let mut b = self.clone();
+        if let Some(n) = b.wrap.take() {
+            b.msg.truncate(n);
+        }
+        b
     }
 
     pub fn eval(msg: impl Into<String>) -> Bottom {

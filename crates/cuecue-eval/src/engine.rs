@@ -121,6 +121,10 @@ pub struct Engine {
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
     /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
     /// waiting may yield into it.
+    /// Counts reads that Go's scheduler would wait on (a field not there yet in a value
+    /// still being evaluated, a value still in progress): a task that read none fails
+    /// rather than waits (`runTask`).
+    pub(crate) waits: std::cell::Cell<u64>,
     pub(crate) comp_cycle: Option<(
         crate::store::VertexId,
         Vec<crate::engine::comprehension::Yields>,
@@ -159,6 +163,7 @@ impl Engine {
             groups: Groups::default(),
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            waits: std::cell::Cell::new(0),
             comp_cycle: None,
             probe: None,
             copying: Vec::new(),

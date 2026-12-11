@@ -459,6 +459,18 @@ impl Engine {
     /// All terms of a disjunction failed.
     fn empty_disjunction(&mut self, v: VertexId, errs: &[Arc<Bottom>]) {
         let b = self.disjunct_error(v, errs);
+        // The disjuncts inherited the error of a task that failed on `v` and failed with it
+        // alone: Go's `CombineErrors` of two bottoms sharing that error is the one-element
+        // list of it.
+        if let Some(e) = self.store.v(v).err.clone()
+            && e.msg == b.msg
+            && e.pos == b.pos
+            && e.children.is_empty()
+            && b.children.is_empty()
+        {
+            self.store.vm(v).err = Some(e.listed().arc());
+            return;
+        }
         self.add_err(v, b);
     }
 
