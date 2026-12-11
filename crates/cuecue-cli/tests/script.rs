@@ -793,7 +793,8 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             if OUT_OF_SCOPE.contains(&sub) {
                 return Outcome::Unsupported(format!("cue {sub}"));
             }
-            if sub == "exp" && !matches!(ws.clone().next(), Some("ast" | "gengotypes")) {
+            if sub == "exp" && !matches!(ws.clone().next(), Some("ast" | "gengotypes" | "writefs"))
+            {
                 return Outcome::Unsupported(format!("cue exp {}", ws.next().unwrap_or_default()));
             }
             if sub == "get" && ws.next() == Some("go") {
@@ -833,9 +834,9 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         // Go's TestScript puts the commands of its test binary on `$PATH`.
         (
             "PATH".into(),
-            std::env::join_paths(std::iter::once(test_bin()).chain(std::env::split_paths(
-                &std::env::var_os("PATH").unwrap_or_default(),
-            )))
+            std::env::join_paths([tmp.join("bin"), test_bin()].into_iter().chain(
+                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+            ))
             .map_or(String::new(), |p| p.to_string_lossy().into_owned()),
         ),
         ("HOME".into(), format!("{w}/.home")),
@@ -939,6 +940,11 @@ fn scripts() -> Result<(), String> {
     names.sort();
     let filter = std::env::var("CUECUE_SCRIPT").ok();
     let tmp = std::env::temp_dir().join(format!("cuecue-script-{}", std::process::id()));
+    // Go's testscript runs `cue` from the scripts' `$PATH` as the binary under test, so
+    // `cue cmd` tasks that run `cue` (such as `exec.Run & {cmd: ["cue", ...]}`) use it too.
+    let _ = fs::create_dir_all(tmp.join("bin"));
+    #[cfg(unix)]
+    let _ = std::os::unix::fs::symlink(&bin, tmp.join("bin").join("cue"));
     let results: Vec<(String, Outcome)> = std::thread::scope(|sc| {
         let chunks: Vec<Vec<String>> = (0..4)
             .map(|i| names.iter().skip(i).step_by(4).cloned().collect())
