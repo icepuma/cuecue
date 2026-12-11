@@ -525,3 +525,15 @@ fn index_patterns_beside_an_embedded_list() {
         "conflicting values 1 and string",
     );
 }
+
+#[test]
+fn schema_validator_embedded_in_the_value_it_validates() {
+    ok(
+        "#S: {\n\tmatchN(1, [#x])\n\t#x: t?: \"all\"\n}\ndata: t: \"all\"\ndata: #S",
+        r#"{"data":{"t":"all"}}"#,
+    );
+    fails(
+        "#S: {\n\tmatchN(1, [#x])\n\t#x: t?: \"all\"\n}\ndata: t: \"none\"\ndata: #S",
+        "0 matched, expected 1",
+    );
+}

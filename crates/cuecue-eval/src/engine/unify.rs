@@ -64,9 +64,6 @@ pub(crate) struct NodeCtx {
     noncyclic: bool,
 }
 
-/// How deeply unifying one vertex's conjuncts may nest others' (see `Engine::copying`).
-const MAX_COPY_DEPTH: usize = 256;
-
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
@@ -526,10 +523,7 @@ impl Engine {
             self.add_computed(ctx, w, close);
             return;
         }
-        // ponytail: a fixed nesting limit also stops chains of fresh copies (a validator
-        // re-applied to each copy it validates, `matchN(1, [#x])` embedded in the value); track
-        // validators in progress if a real configuration nests deeper.
-        if self.copying.contains(&w) || self.copying.len() >= MAX_COPY_DEPTH {
+        if self.copying.contains(&w) {
             // Inside an inline value (`total: list.Sum([for v in s {v}])` inside `s`) the
             // cycle only builds new copies: structural. Otherwise a reference cycle, which a
             // concrete conjunct may still resolve (`X: b1, X: 5.0`).
@@ -616,7 +610,17 @@ impl Engine {
                     self.add_vertex(ctx, w, close, pos);
                 }
             }
-            other => self.meet(ctx.v, other, pos),
+            other => {
+                // A validator taking schemas (`matchN`) leaves the fields to them: Go opens the
+                // struct it is in.
+                if let Value::Validator(vd) = &other
+                    && !close.group.is_none()
+                    && self.registry.func(vd.func).is_some_and(|f| f.raw)
+                {
+                    self.declare_open(ctx.v, close.group);
+                }
+                self.meet(ctx.v, other, pos);
+            }
         }
     }
 

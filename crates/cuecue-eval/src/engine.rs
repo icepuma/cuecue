@@ -103,6 +103,9 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// Validators running on a composite value, by function and position (see
+    /// `check_composite_validators`).
+    pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
     /// Disjunctions of the vertices whose disjuncts are being evaluated that come after the
@@ -122,6 +125,7 @@ impl Engine {
             next_comp: 0,
             probe: None,
             copying: Vec::new(),
+            validating: Vec::new(),
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),

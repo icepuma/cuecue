@@ -21,7 +21,16 @@ impl Engine {
             })
             .collect();
         for (vd, p) in vds {
-            if let Err(b) = self.run_validator(&vd, &crate::value::Value::Vertex(v)) {
+            // A validator that unifies the value with a schema (`matchN(1, [#x])` embedded in
+            // the value) meets itself on that copy: only the outer application checks.
+            let key = (vd.func, p);
+            if self.validating.contains(&key) {
+                continue;
+            }
+            self.validating.push(key);
+            let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
+            self.validating.pop();
+            if let Err(b) = r {
                 self.add_err(v, b.at(p).arc());
                 return;
             }
