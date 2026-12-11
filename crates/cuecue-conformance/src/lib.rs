@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 /// Something that can export a case like `cue export --out json ARGS`.
-pub trait Runner {
+///
+/// `Sync` because [`run_corpus`] runs cases on several threads.
+pub trait Runner: Sync {
     /// Evaluates `case.files` with `case.args` and returns the exported JSON
     /// documents (one per instance), or the error message.
     fn export(&self, case: &Case) -> Result<Vec<Value>, String>;
@@ -231,10 +233,45 @@ pub struct Report {
     pub failures: Vec<(String, String)>,
 }
 
+/// Runs every case and tallies the results per suite, in corpus order.
+///
+/// # Panics
+///
+/// If a worker thread panics outside a runner (runners catch their own panics).
 pub fn run_corpus(runner: Option<&dyn Runner>, cases: &[Case]) -> Report {
+    // Cases are independent: run them on a few threads, keep the report in corpus order.
+    // `CUECUE_JOBS` overrides the thread count (capped at 4 by default to bound memory).
+    let jobs = std::env::var("CUECUE_JOBS")
+        .ok()
+        .and_then(|j| j.parse().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
+        .max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<_> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..jobs)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(case) = cases.get(i) else { break };
+                        out.push((i, run_case(runner, case)));
+                    }
+                    out
+                })
+            })
+            .collect();
+        let mut all: Vec<_> = workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("corpus worker panicked"))
+            .collect();
+        all.sort_unstable_by_key(|(i, _)| *i);
+        all
+    });
+
     let mut r = Report::default();
-    for case in cases {
-        let (outcome, agree) = run_case(runner, case);
+    for (i, (outcome, agree)) in results {
+        let case = &cases[i];
         let row = r.suites.entry(case.suite().to_owned()).or_default();
         row.total += 1;
         match outcome {
