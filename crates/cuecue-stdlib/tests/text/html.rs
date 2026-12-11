@@ -6,7 +6,7 @@ fn call(f: &str, a: &[Value]) -> Option<Outcome> {
     match f {
         "Escape" => ok(html::escape(s(&a[0]))),
         "Unescape" => ok(html::unescape(s(&a[0]))),
-        _ => None,
+        _ => unreachable!("unknown function {f}"),
     }
 }
 

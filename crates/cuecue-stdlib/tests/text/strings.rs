@@ -45,7 +45,7 @@ fn call(f: &str, a: &[Value]) -> Option<Outcome> {
         "TrimPrefix" => ok(st::trim_prefix(s(&a[0]), s(&a[1]))),
         "TrimSuffix" => ok(st::trim_suffix(s(&a[0]), s(&a[1]))),
         "Replace" => ok(st::replace(s(&a[0]), s(&a[1]), s(&a[2]), i(&a[3]))),
-        _ => None,
+        _ => unreachable!("unknown function {f}"),
     }
 }
 

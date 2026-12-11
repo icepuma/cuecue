@@ -68,6 +68,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuecue-format"
+version = "0.1.0"
+dependencies = [
+ "cuecue-syntax",
+ "divan",
+]
+
+[[package]]
+name = "cuecue-kernels"
+version = "0.1.0"
+
+[[package]]
 name = "cuecue-num"
 version = "0.1.0"
 dependencies = [
@@ -80,6 +92,8 @@ dependencies = [
 name = "cuecue-stdlib"
 version = "0.1.0"
 dependencies = [
+ "cuecue-syntax",
+ "dashu-int",
  "serde_json",
 ]
 

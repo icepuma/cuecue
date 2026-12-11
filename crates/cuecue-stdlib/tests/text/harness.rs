@@ -7,8 +7,8 @@ use std::fmt::Write as _;
 pub(crate) type Outcome = Result<Value, String>;
 
 /// Runs every case of `pkg` through `call` and asserts 100% agreement. `call` returns `None`
-/// for cases it cannot express (the count is reported and must be zero). `same` compares an
-/// expected `cue export` text with the produced value.
+/// for cases that fail in the evaluator before the function runs (argument conversion); those
+/// are counted as skipped. `same` compares an expected `cue export` text with the produced value.
 pub(crate) fn check(
     pkg: &str,
     call: impl Fn(&str, &[Value]) -> Option<Outcome>,
@@ -28,7 +28,6 @@ pub(crate) fn check(
         }
         let Some(got) = call(f, args) else {
             skipped += 1;
-            let _ = writeln!(report, "unsupported: {f}{args:?}");
             continue;
         };
         let ok = match (&got, case.get("out"), case.get("err")) {

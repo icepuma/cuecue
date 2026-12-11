@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cuecue-syntax = { path = "../cuecue-syntax" }
+dashu-int = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

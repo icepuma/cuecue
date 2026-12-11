@@ -64,7 +64,7 @@ def run(pkg, fn, args):
 
 def main():
     pkgs = sys.argv[1:] or list(cases.CASES)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         for pkg in pkgs:
             todo = cases.CASES[pkg]
             out = list(ex.map(lambda c: run(pkg, c[0], list(c[1:])), todo))

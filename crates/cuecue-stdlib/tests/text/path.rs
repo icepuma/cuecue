@@ -23,7 +23,7 @@ fn call(f: &str, a: &[Value]) -> Option<Outcome> {
         "Dir" => ok(p::dir(s(&a[0]), os(1, Os::Unix))),
         "IsAbs" => ok(p::is_abs(s(&a[0]), os(1, Os::Unix))),
         "VolumeName" => ok(p::volume_name(s(&a[0]), os(1, Os::Windows))),
-        _ => None,
+        _ => unreachable!("unknown function {f}"),
     }
 }
 

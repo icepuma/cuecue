@@ -5,5 +5,6 @@
 
 pub mod html;
 pub mod path;
+pub mod strconv;
 pub mod strings;
 mod unicode;
