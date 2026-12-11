@@ -86,6 +86,7 @@ encoding_toml
 encoding_xml_koala
 eval_concrete
 eval_datapkg
+eval_e
 eval_e_hidden
 eval_e_hidden_nested
 eval_errs
