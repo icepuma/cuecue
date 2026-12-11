@@ -37,6 +37,8 @@ Errors:
 - `CallError::new(msg)` → `error in call to strings.Repeat: msg`
 - `CallError::raw(msg)` → `msg` verbatim
 - `CallError::incomplete(msg)` → incomplete error (may resolve once arguments get concrete)
+- `children`: further errors reported with it, each prefixed the same way (`Call::check_final`
+  returns every error it finds this way)
 
 ## 2. Register the package
 
@@ -57,8 +59,11 @@ reg.register(strings());
 let rt = cuecue_eval::Runtime::new(reg);
 ```
 
-- `func`: arguments are checked against the declared kinds and must be concrete; otherwise
-  the call stays incomplete (`non-concrete argument ...`) or fails (`cannot use ... as ...`).
+- `func`: arguments are checked as Go checks them: the kind must fit the parameter's
+  (`cannot use 1 (type int) as string in argument 1 to strings.ToUpper`), a disjunction must
+  be resolved, and a scalar must be concrete (`non-concrete value string`, incomplete). Lists
+  and structs are passed as they are; the builtin judges their contents (`check_final`).
+  `.choices(&[...])` restricts the last parameter to some strings (`path`'s `os`).
 - `raw_func`: arguments are passed unchecked, possibly non-concrete (`len`, `close`, `and`).
 - `validator`: a `bool` function whose first parameter is the validated value.
   `strings.MinRunes(3)` (one argument short) is a constraint; unifying it with `"ab"` calls

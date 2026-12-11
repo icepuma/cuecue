@@ -100,6 +100,8 @@ pub struct Func {
     pub raw: bool,
     /// Defaults for trailing parameters (`path.Base(p)` means `path.Base(p, "unix")`).
     pub defaults: Vec<Const>,
+    /// The strings the last parameter accepts, if restricted (`path`'s `os`).
+    pub choices: Vec<&'static str>,
     pub imp: Imp,
 }
 
@@ -181,6 +183,7 @@ impl Package {
             validator,
             raw: matches!(mode, Mode::Raw | Mode::RawValidator),
             defaults: Vec::new(),
+            choices: Vec::new(),
             imp,
         };
         self.members.push((name.to_owned(), Member::Func(f)));
@@ -217,6 +220,17 @@ impl Package {
     pub fn defaults(mut self, defaults: &[Const]) -> Self {
         if let Some((_, Member::Func(f))) = self.members.last_mut() {
             f.defaults = defaults.to_vec();
+        }
+        self
+    }
+
+    /// Restricts the last parameter of the function added last to these strings, as a
+    /// disjunction (`path`'s `os`: `cannot use "foo" as *"unix" | "windows" | … in argument 2`).
+    /// With a default for that parameter, the first choice is marked as the default.
+    #[must_use]
+    pub fn choices(mut self, choices: &[&'static str]) -> Self {
+        if let Some((_, Member::Func(f))) = self.members.last_mut() {
+            f.choices = choices.to_vec();
         }
         self
     }
@@ -339,6 +353,9 @@ pub struct CallError {
     pub incomplete: bool,
     /// Report the message as is, without the `error in call to F:` prefix.
     pub raw: bool,
+    /// Further errors reported with this one (each failed disjunct, every error found by
+    /// [`Call::check_final`]); prefixed like it.
+    pub children: Vec<CallError>,
 }
 
 impl CallError {
@@ -347,6 +364,7 @@ impl CallError {
             msg: msg.into(),
             incomplete: false,
             raw: false,
+            children: Vec::new(),
         }
     }
 
@@ -355,6 +373,7 @@ impl CallError {
             msg: msg.into(),
             incomplete: true,
             raw: false,
+            children: Vec::new(),
         }
     }
 
@@ -364,6 +383,21 @@ impl CallError {
             msg: msg.into(),
             incomplete: false,
             raw: true,
+            children: Vec::new(),
+        }
+    }
+
+    /// An error value as a builtin error, verbatim, with the errors folded into it.
+    pub(crate) fn from_bottom(b: &Bottom) -> CallError {
+        CallError {
+            msg: b.msg.clone(),
+            incomplete: b.is_incomplete(),
+            raw: true,
+            children: b
+                .children
+                .iter()
+                .map(|c| CallError::from_bottom(c))
+                .collect(),
         }
     }
 }
@@ -631,15 +665,16 @@ impl Call<'_> {
         match self.eng.export(w) {
             Ok(_) => Ok(()),
             Err(errs) => {
-                let hard = errs.iter().find(|e| !e.err.is_incomplete());
-                let e = hard
-                    .or(errs.first())
-                    .map_or_else(String::new, |e| e.err.msg.clone());
-                if hard.is_some() {
-                    Err(CallError::new(e))
-                } else {
-                    Err(CallError::incomplete(e))
-                }
+                // Go's `Validate` reports every error; it is incomplete only if all are.
+                let incomplete = errs.iter().all(|e| e.err.is_incomplete());
+                let mut all = errs.iter().map(|e| CallError {
+                    raw: false,
+                    incomplete,
+                    ..CallError::from_bottom(&e.err)
+                });
+                let mut first = all.next().unwrap_or_else(|| CallError::new(""));
+                first.children.extend(all);
+                Err(first)
             }
         }
     }
@@ -720,11 +755,7 @@ impl Call<'_> {
 
     fn mismatch(&mut self, got: &Value, want: Kind) -> CallError {
         if let Value::Bottom(b) = got {
-            return CallError {
-                msg: b.msg.clone(),
-                incomplete: b.is_incomplete(),
-                raw: true,
-            };
+            return CallError::from_bottom(b);
         }
         let k = self.eng.kind_of(got);
         if !self.eng.is_concrete_deep(got) && k.overlaps(want) {
@@ -748,11 +779,18 @@ impl Engine {
         } else {
             ErrCode::Eval
         };
-        if e.raw {
-            Bottom::new(code, e.msg)
+        let msg = if e.raw {
+            e.msg
         } else {
-            Bottom::new(code, format!("error in call to {}: {}", f.name, e.msg))
-        }
+            format!("error in call to {}: {}", f.name, e.msg)
+        };
+        let mut b = Bottom::new(code, msg);
+        b.children = e
+            .children
+            .into_iter()
+            .map(|c| Arc::new(Engine::call_error(f, CallError { raw: e.raw, ..c })))
+            .collect();
+        b
     }
 
     /// The elements of a (concrete) list value.

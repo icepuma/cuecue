@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::builtin::{Call, FuncId};
+use crate::builtin::{Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::ExprId;
@@ -90,40 +90,10 @@ impl Engine {
                 args.push(v);
                 continue;
             }
-            let c = self.concrete(&v);
-            if let Value::Bottom(_) = c {
-                return c;
+            match self.check_arg(&func, i, &v) {
+                Ok(c) => args.push(c),
+                Err(b) => return b,
             }
-            let k = self.kind_of(&c);
-            let pk = func.params[i];
-            if let Value::Vertex(w) = c
-                && self.store.v(self.store.deref(w)).is_disjunction
-            {
-                let s = self.fmt_value(&c);
-                return Value::bottom(Bottom::incomplete(format!(
-                    "unresolved disjunction {s} (type {})",
-                    k.name()
-                )));
-            }
-            if !self.is_concrete_deep(&c) {
-                if k.overlaps(pk) {
-                    let s = self.fmt_value(&c);
-                    return Value::bottom(Bottom::incomplete(format!(
-                        "error in call to {}: non-concrete value {s}",
-                        func.name
-                    )));
-                }
-            } else if !k.leq(pk) && (pk != Kind::BYTES || k != Kind::STRING) {
-                let s = self.fmt_value(&c);
-                return Value::bottom(Bottom::eval(format!(
-                    "cannot use {s} (type {}) as {} in argument {} to {}",
-                    k.name(),
-                    pk.name(),
-                    i + 1,
-                    func.name
-                )));
-            }
-            args.push(c);
         }
         let name = func.name.clone();
         let mut call = Call {
@@ -142,6 +112,68 @@ impl Engine {
                 Value::bottom(b)
             }
         }
+    }
+
+    /// Argument `i` of a call to `func`, checked as Go checks it before the call: its kind
+    /// must fit the parameter's and a scalar must be concrete. A list or struct is passed as
+    /// is; the builtin judges its contents (`json.Marshal` reports what is incomplete).
+    fn check_arg(&mut self, func: &Func, i: usize, v: &Value) -> Result<Value, Value> {
+        let c = self.concrete(v);
+        if let Value::Bottom(_) = c {
+            return Err(c);
+        }
+        let k = self.kind_of(&c);
+        if let Value::Vertex(w) = c
+            && self.store.v(self.store.deref(w)).is_disjunction
+        {
+            let s = self.fmt_value(&c);
+            return Err(Value::bottom(Bottom::incomplete(format!(
+                "unresolved disjunction {s} (type {})",
+                k.name()
+            ))));
+        }
+        // A string is accepted where bytes are (Go declares those `bytes | string`).
+        let pk = match func.params[i] {
+            Kind::BYTES => Kind::BYTES | Kind::STRING,
+            pk => pk,
+        };
+        if !k.overlaps(pk) {
+            let s = self.fmt_value(&c);
+            return Err(Value::bottom(Bottom::eval(format!(
+                "cannot use {s} (type {}) as {} in argument {} to {}",
+                k.name(),
+                func.params[i].name(),
+                i + 1,
+                func.name
+            ))));
+        }
+        if !k.leq(Kind::COMPOSITE) && !self.is_concrete_deep(&c) {
+            return Err(Value::bottom(Bottom::incomplete(format!(
+                "error in call to {}: non-concrete value {}",
+                func.name,
+                (k & pk).name()
+            ))));
+        }
+        if i + 1 == func.params.len()
+            && !func.choices.is_empty()
+            && let Value::Str(x) = &c
+            && !func.choices.contains(&&**x)
+        {
+            let default = if func.defaults.is_empty() { "" } else { "*" };
+            let alts = func
+                .choices
+                .iter()
+                .map(|x| format!("{x:?}"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            return Err(Value::bottom(Bottom::eval(format!(
+                "cannot use {} as {default}{alts} in argument {} to {}",
+                self.fmt_value(&c),
+                i + 1,
+                func.name
+            ))));
+        }
+        Ok(c)
     }
 
     /// Checks a concrete value against a validator.
