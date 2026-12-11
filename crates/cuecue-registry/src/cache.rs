@@ -226,8 +226,10 @@ impl ModuleCache {
             return Ok(m.clone());
         }
         let data = self.mod_file_data(mv)?;
-        let mf = ModFile::parse(&data, "cue.mod/module.cue")
-            .map_err(|e| Error::Resolve(format!("module {mv}: {e}")))?;
+        let mf = ModFile::parse(&data, "cue.mod/module.cue").map_err(|e| Error::Module {
+            module: mv.to_string(),
+            reason: e.to_string(),
+        })?;
         let mf = Arc::new(mf);
         self.mod_files
             .lock()

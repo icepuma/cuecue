@@ -428,17 +428,17 @@ impl Runtime {
     }
 
     /// The constraint for elements past the fixed ones of list `v` (`[...T]`, Go
-    /// `LookupPath(AnyIndex)`).
+    /// `LookupPath(AnyIndex)`): top for `[...]`, none without an ellipsis (also for a list
+    /// that is open data under `@experiment(openlists)`).
     pub fn any_element(&mut self, v: VertexId) -> Option<VertexId> {
         let w = self.resolved(v);
-        let rest = self
-            .eng
-            .store
-            .v(w)
+        let x = self.eng.store.v(w);
+        let ellipsis = x.is_list && x.list_open;
+        let rest = x
             .extra
             .as_ref()
             .map_or_else(Default::default, |e| e.list_rest.clone());
-        let conj = rest
+        let mut conj: Vec<Conjunct> = rest
             .into_iter()
             .map(|(e, env, close)| Conjunct {
                 expr: ConjExpr::Expr(e),
@@ -446,6 +446,13 @@ impl Runtime {
                 close,
             })
             .collect();
+        if conj.is_empty() && ellipsis {
+            conj.push(Conjunct {
+                expr: ConjExpr::Value(Value::Top),
+                env: self.eng.new_env(None, w),
+                close: crate::store::CloseCtx::default(),
+            });
+        }
         self.child_of(w, conj)
     }
 

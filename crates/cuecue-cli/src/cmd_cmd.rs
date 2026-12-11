@@ -21,6 +21,8 @@ pub(crate) struct CmdArgs {
     pub inject: Vec<String>,
     #[arg(short = 'T', long = "inject-vars", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub inject_vars: Option<bool>,
+    #[arg(long = "language-version")]
+    pub language_version: Option<String>,
 }
 
 pub(crate) fn run(a: &CmdArgs) -> Result<()> {
@@ -53,6 +55,7 @@ fn build_tools(env: &Env, a: &CmdArgs, args: &[String]) -> Result<Option<(Contex
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
         proto: (&[], None),
+        language_version: a.language_version.as_deref(),
         tools: true,
     };
     let (insts, mut ctx) = input::instances(env, args, &opts)?;

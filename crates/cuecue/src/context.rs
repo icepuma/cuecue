@@ -16,6 +16,13 @@ use crate::error::{Diagnostic, Error};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Value(pub(crate) VertexId);
 
+impl Value {
+    /// The value as a builtin result (see [`Context::in_call`]).
+    pub fn to_builtin(self) -> crate::builtin::Val {
+        crate::builtin::Val::vertex(self.0)
+    }
+}
+
 struct SrcFile {
     display: String,
     map: SourceMap,
@@ -78,12 +85,41 @@ impl Default for Context {
     }
 }
 
+/// The predeclared builtins and the standard library: what [`Context::new`] registers, to
+/// which hosts add their own packages for [`Context::with_registry`].
+pub fn registry() -> Registry {
+    let mut reg = Registry::with_core();
+    cuecue_pkg::register_all(&mut reg);
+    reg
+}
+
 impl Context {
     /// A context with the predeclared builtins and the standard library.
     pub fn new() -> Context {
-        let mut reg = Registry::with_core();
-        cuecue_pkg::register_all(&mut reg);
-        Context::with_registry(reg)
+        Context::with_registry(registry())
+    }
+
+    /// Runs `f` on the arguments of builtin call `call` with a context over the evaluator
+    /// running it: how a host builtin package (registered with [`Context::with_registry`])
+    /// inspects its arguments with this API, as Go's builtins work on `cue.Value`s. The values
+    /// are only valid during `f`; positions are not shown relative to any directory.
+    pub fn in_call<R>(
+        call: &mut cuecue_eval::builtin::Call<'_>,
+        f: impl FnOnce(&mut Context, &[Value]) -> R,
+    ) -> R {
+        call.with_runtime(|rt, args| {
+            let mut ctx = Context::with_registry(Registry::default());
+            std::mem::swap(&mut ctx.rt, rt);
+            let args: Vec<Value> = args.iter().map(|&v| Value(v)).collect();
+            let r = f(&mut ctx, &args);
+            std::mem::swap(&mut ctx.rt, rt);
+            r
+        })
+    }
+
+    /// The package or file value `v` is part of, which references within it are relative to.
+    pub fn root_of(&self, v: Value) -> Value {
+        Value(self.rt.root_of(v.0))
     }
 
     /// A context with the given builtin packages (stdlib, host packages).
@@ -123,7 +159,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    pub(crate) fn display(&self, path: &str) -> String {
+    pub fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -304,9 +340,12 @@ impl Context {
                     None
                 };
                 let mut t = crate::data::Text::default();
-                match &pb {
-                    Some(node) => node.render(&mut t),
-                    None => t.append(&orig),
+                if let Some(node) = &pb {
+                    node.render(&mut t);
+                } else if let Some(s) = self.interpret_document(df, &data, doc, src, inst, opts)? {
+                    t = s;
+                } else {
+                    t.append(&orig);
                 }
                 let labels = if opts.path.is_empty() {
                     Some(Vec::new())
@@ -963,7 +1002,21 @@ impl Context {
             incomplete: b.is_incomplete(),
             primary: b.primary,
         });
-        for c in &b.children {
+        let mut children: Vec<&Bottom> = b.children.iter().map(|c| &**c).collect();
+        if b.sorted_children {
+            // Go's `errors.Sanitize`: by position (none first; file name, then offset), then
+            // path, then message.
+            let key = |c: &Bottom| {
+                let pos = c.pos.first().filter(|_| c.primary).and_then(|p| {
+                    let f = self.files.get(p.file as usize)?;
+                    Some((f.display.clone(), p.offset))
+                });
+                let path = c.path.as_deref().map(|p| self.rt.path_string(p));
+                (pos, path, c.msg.clone())
+            };
+            children.sort_by_cached_key(|c| key(c));
+        }
+        for c in children {
             // A listed error keeps the path of the field it occurred in.
             match &c.path {
                 Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),

@@ -447,7 +447,8 @@ fn syntax_errors() {
 fn error_recovery() {
     let src = "a: 1\nb: ]\nc: {d: 1 x}\ne: 3\n";
     let r = parse_file(src, FileId(0));
-    assert_eq!(r.diagnostics.len(), 2, "{:?}", r.diagnostics);
+    // Like Go, recovery from a bad operand skips to the end of the file (see `sync_expr`).
+    assert_eq!(r.diagnostics.len(), 1, "{:?}", r.diagnostics);
     assert_eq!(r.diagnostics[0].span.start, 8);
     let names: Vec<_> = r.ast[r.ast.file.decls]
         .iter()
@@ -459,7 +460,7 @@ fn error_recovery() {
             _ => None,
         })
         .collect();
-    assert_eq!(names, ["a", "b", "c", "e"]);
+    assert_eq!(names, ["a", "b"]);
 }
 
 #[test]

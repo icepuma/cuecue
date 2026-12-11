@@ -42,7 +42,11 @@ fn from_node(n: NodeRef<'_, '_>) -> R<V> {
         Kind::Null => V::Null,
         Kind::Empty => V::Empty,
         Kind::Bool(b) => V::Bool(*b),
+        // A float written like an integer (YAML `!!float 1`) is Go's `number & 1`: an int.
         Kind::Int(t) => V::Int(canonical_int(t)?),
+        Kind::Float(t) if !t.contains(['.', 'e', 'E', 'i', 'I', 'n', 'N']) => {
+            V::Int(canonical_int(t)?)
+        }
         Kind::Float(t) => {
             let (c, k) = canonical_float(t)?;
             V::Float(c, k)

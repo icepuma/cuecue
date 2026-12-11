@@ -123,14 +123,15 @@ fn go_testdata_txtar() {
     assert_eq!(failed, Vec::<String>::new());
 }
 
-/// `extract_with_map` points each constraint of the CUE text at the keyword it came from.
+/// `extract_with_map` points each constraint of the CUE text at the keyword it came from;
+/// text Go gives no position maps to `u32::MAX`.
 #[test]
 fn extract_map_points_at_keywords() {
     let src = r#"{"type": "object", "properties": {"a": {"type": "integer", "minimum": 5}, "b": {"enum": ["x", "y"]}}}"#;
     let (cue, map) = jsonschema::extract_str_with_map("p.json", src, &Config::default()).unwrap();
     let pairs: Vec<(&str, &str)> = map
         .iter()
-        .map(|&(o, i)| (&cue[o as usize..], &src[i as usize..]))
+        .map(|&(o, i)| (&cue[o as usize..], src.get(i as usize..).unwrap_or("-")))
         .map(|(o, i)| {
             (
                 o.split_whitespace().next().unwrap(),
@@ -140,4 +141,6 @@ fn extract_map_points_at_keywords() {
         .collect();
     assert!(pairs.contains(&(">=5", "minimum\"")), "{cue}\n{pairs:?}");
     assert!(pairs.contains(&("int", "type\"")), "{cue}\n{pairs:?}");
+    // Text Go leaves unpositioned (the `&` joining them) maps to no position.
+    assert!(pairs.contains(&("&", "-")), "{cue}\n{pairs:?}");
 }

@@ -54,7 +54,6 @@ const MOD_OUT_OF_SCOPE: &[&str] = &["fix", "mirror", "publish", "registry", "ren
 /// `cue` commands cuecue does not implement.
 const OUT_OF_SCOPE: &[&str] = &[
     "trim",
-    "fix",
     "login",
     "lsp",
     "exp",

@@ -11,6 +11,9 @@ use cuecue_syntax::lexer::TokenKind as T;
 
 use crate::lit;
 
+/// The input offset of output text that has no position (Go's `token.NoPos`).
+pub(crate) const NOPOS: u32 = u32::MAX;
+
 /// Called for each identifier with the label scopes around it.
 type RefVisitor<'a> = dyn FnMut(&Out, NodeId, &[HashSet<String>]) + 'a;
 
@@ -537,7 +540,8 @@ impl Out {
 
     /// Like [`Out::print`], plus where the marked nodes are: pairs of an offset in the output
     /// (the node's first token) and the offset in the input it was decoded from, ordered by
-    /// output offset. Empty if the tokens of the output cannot be matched with the tree.
+    /// output offset; other text maps to [`NOPOS`]. Empty if the tokens of the output cannot
+    /// be matched with the tree.
     pub(crate) fn print_with_map(&mut self, root: NodeId) -> (String, Vec<(u32, u32)>) {
         let text = self.print(root);
         // The printer keeps the tree's leaves (identifiers, literals, attributes) in order,
@@ -573,27 +577,28 @@ impl Out {
         if starts.len() != leaves.len() {
             return (text, Vec::new());
         }
-        // Per marked node: its first leaf, and the tokens printed before that leaf (`>=` of
-        // `>=5`, `[` of a list).
-        let mut first: HashMap<NodeId, (usize, u32)> = HashMap::new();
+        // Per marked node: its first token, found from its first leaf and the tokens printed
+        // before that leaf (`>=` of `>=5`, `[` of a list). The first mark of a token wins.
+        let leaf_token: HashMap<NodeId, usize> = leaves.iter().copied().zip(starts).collect();
+        let mut at: HashMap<u32, u32> = HashMap::new();
         for &(n, input) in &self.marks {
             let mut l = Vec::new();
             self.leaves(n, &mut l);
-            if let Some(&f) = l.first() {
-                first
-                    .entry(f)
-                    .or_insert((self.tokens_before_leaf(n), input));
+            if let Some(&i) = l.first().and_then(|f| leaf_token.get(f)) {
+                let k = self.tokens_before_leaf(n);
+                at.entry(tokens[i.saturating_sub(k)].span.start)
+                    .or_insert(input);
             }
         }
-        let mut map: Vec<(u32, u32)> = leaves
-            .iter()
-            .zip(&starts)
-            .filter_map(|(l, &i)| {
-                let &(k, input) = first.get(l)?;
-                Some((tokens[i.saturating_sub(k)].span.start, input))
-            })
-            .collect();
+        // Every other token has no position, as its node has none in Go: it must not take
+        // the position of the marked text before it.
+        for t in &tokens {
+            at.entry(t.span.start).or_insert(NOPOS);
+        }
+        let mut map: Vec<(u32, u32)> = at.into_iter().collect();
         map.sort_unstable();
+        // Consecutive tokens without a position are one stretch.
+        map.dedup_by(|b, a| a.1 == NOPOS && b.1 == NOPOS);
         (text, map)
     }
 

@@ -161,6 +161,13 @@ impl Context {
         self.rt.reference(v.0)
     }
 
+    /// Go's `cue.Dereference`: what `v` refers to when its single conjunct is a reference
+    /// (resolved in that conjunct's environment, so it works below an unresolved
+    /// disjunction), else `v`. `None` when the reference does not resolve.
+    pub fn dereference(&mut self, v: Value) -> Option<Value> {
+        self.rt.dereference(v.0).map(Value)
+    }
+
     /// The top-level operation of `v` as written and its operands (Go's `Value.Expr`):
     /// `#Score & >0` is `(And, [#Score, >0])`, `>0` is `(Greater, [0])`, a call
     /// `(Call, [function, args...])`, a value with several conjuncts `And` of them.
@@ -592,6 +599,9 @@ mod syntax_tests {
         assert_eq!((op, arms.len()), (Op::Or, 2));
         let c = ctx.fields(arms[1])[0].value;
         assert_eq!(ctx.reference(c).unwrap().path, ["#D", "#H"]);
+        let h = ctx.dereference(c).unwrap();
+        assert_eq!(ctx.disjunction(h).unwrap().values.len(), 2);
+        assert_eq!(ctx.dereference(d), Some(d));
         assert_eq!(ctx.incomplete_kind(c), Kind::STRUCT);
         assert_eq!(ctx.disjunction(c).unwrap().values.len(), 2);
     }
