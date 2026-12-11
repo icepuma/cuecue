@@ -804,6 +804,7 @@ cue/comprehensions/else_on_error
 cue/comprehensions/else_on_error msg
 cue/comprehensions/errors
 cue/comprehensions/fields
+cue/comprehensions/fields msg
 cue/comprehensions/for
 cue/comprehensions/for msg
 cue/comprehensions/iferror

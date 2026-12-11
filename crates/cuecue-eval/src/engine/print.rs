@@ -455,7 +455,9 @@ impl Engine {
     fn write_comprehension(&self, s: &mut String, c: &Comprehension, depth: u32) {
         for clause in &c.clauses {
             match clause {
-                Clause::For { key, value, src } => {
+                Clause::For {
+                    key, value, src, ..
+                } => {
                     s.push_str("for ");
                     if let Some(k) = key {
                         s.push_str(&k.selector(&self.int));

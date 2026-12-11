@@ -1483,7 +1483,9 @@ impl Syn<'_> {
         let mut out = Vec::with_capacity(cs.len());
         for c in cs {
             out.push(match c {
-                IrClause::For { key, value, src } => {
+                IrClause::For {
+                    key, value, src, ..
+                } => {
                     let source = self.inner(*src, env, depth + 1);
                     env = self.frame(env, None);
                     Clause::For {
