@@ -27,9 +27,7 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 
 | Where | Shortcut | Root-cause fix | Owner |
 |---|---|---|---|
-| `cuecue-eval/src/engine/unify.rs:49` | re-unify cap on `seen` (heuristic) | compare closedness group chains, as Go does | perf |
 | `cuecue-eval/src/engine/comprehension.rs:94` | mutually waiting comprehensions run in source order | Go's task scheduler semantics | evaluator |
-| field order under structure sharing | rule inferred from ~40 `cue` runs | port Go's ordering from source | perf |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call

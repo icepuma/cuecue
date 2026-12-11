@@ -212,6 +212,7 @@ impl Engine {
             open: ctx.open,
             via: ctx.via,
             cyclic: ctx.cyclic,
+            optional: ctx.optional,
         }
     }
 
@@ -238,6 +239,7 @@ impl Engine {
             open: inner.open,
             via: outer.via.or(inner.via),
             cyclic: outer.cyclic,
+            optional: outer.optional,
         }
     }
 
@@ -357,6 +359,7 @@ impl Engine {
                     })
                     .collect();
                 let b = Bottom::eval("field not allowed").at_all(&pos).arc();
+                self.unshare(a);
                 let ax = self.store.vm(a);
                 ax.err = Some(b);
             }

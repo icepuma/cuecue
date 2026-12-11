@@ -27,6 +27,7 @@ mod order;
 mod print;
 mod resolve;
 mod scalar;
+mod share;
 mod unify;
 
 use std::sync::Arc;
