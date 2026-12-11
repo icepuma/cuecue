@@ -34,7 +34,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-schema/src/generate.rs:532` | `make_item` stops at `MAX_DEPTH` 200 (Go: none) | track references in progress, as Go's generator | schema |
 | `cuecue-schema/src/openapi/build.rs:365` | `schema` stops at `MAX_DEPTH` 100 (Go: none) | Go's `checkCycle` (needs `dependencies`) | schema |
 | field order under structure sharing | rule inferred from ~40 `cue` runs | port Go's ordering from source | perf |
-| `cuecue-cli/src/cmd_import.rs:373,402` | splits on every `:`; line-based file split | real label/file parsing | encoding |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
