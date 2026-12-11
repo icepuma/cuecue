@@ -13,6 +13,7 @@ use crate::num::{Num, parse_literal};
 use crate::runtime::Runtime;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 
+mod arcs;
 mod drop;
 
 /// A CUE expression, as written or as [`Runtime::def_syntax`] merges it.
@@ -357,6 +358,9 @@ struct Merge {
     fields: Vec<MergedField>,
     ellipsis: bool,
     structs: usize,
+    /// The field labels of each merged literal that has fields, for their order (Go's
+    /// `extractFeatures(e.structs)`).
+    fronts: Vec<Vec<Label>>,
     /// `let` declarations of the merged literals, in order.
     lets: Vec<(LetId, EnvId)>,
     /// Declaration attributes of the merged literals with their doc comments, in order.
@@ -364,58 +368,6 @@ struct Merge {
     /// The declarations of files too complex to merge, spliced in rather than embedded, as
     /// files share the package scope (Go's `conjuncts.decls`).
     decls: Vec<Decl>,
-    /// The field labels of each merged literal, in declaration order (Go's
-    /// `extractFeatures(e.structs)`), which order the merged fields.
-    fronts: Vec<Vec<Label>>,
-}
-
-/// Go's `export.sortArcs`: a topological sort of the labels of `fronts` (a variant of Kahn's
-/// algorithm). Labels with a higher number sort first.
-fn sort_arcs(fronts: &[Vec<Label>]) -> HashMap<Label, i64> {
-    let mut counts: HashMap<Label, i64> = HashMap::new();
-    for a in fronts {
-        if a.len() > 1 {
-            for &f in &a[1..] {
-                *counts.entry(f).or_default() += 1;
-            }
-        }
-    }
-    // The heads of the lists (Go reslices them).
-    let mut heads = vec![0; fronts.len()];
-    let mut index = -1;
-    'outer: loop {
-        for (a, h) in fronts.iter().zip(&mut heads) {
-            if let Some(&f) = a.get(*h) {
-                let n = counts.get(&f).copied().unwrap_or(0);
-                if n > 0 {
-                    continue;
-                }
-                // Advance the list and decrease the dependency.
-                *h += 1;
-                if a.len() - *h > 1
-                    && let Some(c) = counts.get_mut(&a[*h])
-                    && *c > 0
-                {
-                    *c -= 1;
-                }
-                if n == 0 {
-                    // May be the head of other lists as well.
-                    counts.insert(f, index);
-                    index -= 1;
-                }
-                continue 'outer;
-            }
-        }
-        // A cycle: fire at will to make progress.
-        for (a, &h) in fronts.iter().zip(&heads) {
-            if let Some(&f) = a.get(h) {
-                counts.insert(f, 0);
-                continue 'outer;
-            }
-        }
-        break;
-    }
-    counts
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -1434,10 +1386,11 @@ impl Syn<'_> {
             self.rt.eng.expand(s);
         }
         let src = src.map(|s| self.rt.eng.store.deref(s));
-        // Go's `sortArcs(extractFeatures(e.structs))`: fields of no literal go last.
-        let order = sort_arcs(&m.fronts);
+        // Go's `sortArcs(extractFeatures(e.structs))`, the highest rank first: fields of no
+        // literal go last.
+        let rank = arcs::sort_arcs(m.fronts.iter().map(Vec::as_slice).collect());
         m.fields
-            .sort_by_key(|f| std::cmp::Reverse(order.get(&f.0).copied().unwrap_or(i64::MIN)));
+            .sort_by_key(|f| std::cmp::Reverse(rank.get(&f.0).copied().unwrap_or(i64::MIN)));
         for (label, arc, exprs) in m.fields {
             let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
             // Go's `mergeValues`: a field of the exported vertex takes the evaluated arc's
@@ -1572,6 +1525,15 @@ impl Syn<'_> {
                     return;
                 }
                 m.structs += 1;
+                let labels: Vec<Label> = (lit.decls.iter())
+                    .filter_map(|d| match d {
+                        IrDecl::Field { label, .. } => Some(*label),
+                        _ => None,
+                    })
+                    .collect();
+                if !labels.is_empty() {
+                    m.fronts.push(labels);
+                }
                 let prog = &self.rt.eng.prog;
                 for (i, (_, n, b)) in prog.struct_attrs(sid).iter().enumerate() {
                     if shown(n)
@@ -1593,15 +1555,6 @@ impl Syn<'_> {
                     if !m.lets.iter().any(|l| l.0 == id) {
                         m.lets.push((id, f));
                     }
-                }
-                let labels: Vec<Label> = (lit.decls.iter())
-                    .filter_map(|d| match d {
-                        IrDecl::Field { label, .. } => Some(*label),
-                        _ => None,
-                    })
-                    .collect();
-                if !labels.is_empty() {
-                    m.fronts.push(labels);
                 }
                 for d in lit.decls {
                     match d {

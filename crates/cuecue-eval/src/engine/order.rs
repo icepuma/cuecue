@@ -24,6 +24,8 @@ struct Meta {
 
 #[derive(Default)]
 struct Graph {
+    /// Go's `GraphBuilder.allowEdges`: off under `sortfields`, leaving only the name order.
+    allow_edges: bool,
     labels: Vec<Label>,
     index: FxMap<Label, usize>,
     /// Struct literal that placed the node, if any.
@@ -47,7 +49,7 @@ impl Graph {
 
     fn edge(&mut self, from: Label, to: Label) {
         let (a, b) = (self.node(from), self.node(to));
-        if self.edge_set.insert((a, b)) {
+        if self.allow_edges && self.edge_set.insert((a, b)) {
             self.edges[a].push(b);
         }
     }
@@ -135,7 +137,10 @@ impl Engine {
         let_arcs_sorted.sort_by_key(|l| (l.1, first(l.0)));
         let let_arcs = let_arcs_sorted;
         let mut lets = let_arcs.iter().peekable();
-        let mut graph = Graph::default();
+        let mut graph = Graph {
+            allow_edges: !self.sort_fields,
+            ..Graph::default()
+        };
         let mut dyn_labels: FxMap<ExprId, VecDeque<Label>> = FxMap::default();
         let mut place = |e: ExprId, p: Pos, via: Option<ExprId>, metas: &mut Vec<Meta>| {
             let Some(ms) = fields.get(&e).cloned() else {
