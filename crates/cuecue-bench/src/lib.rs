@@ -13,10 +13,48 @@ use std::path::{Path, PathBuf};
 pub use cuecue_conformance::{Case, Expect, Runner};
 use serde_json::Value;
 
-/// The implementation under test. None until the evaluator can export; every
-/// bench target and the `compare` binary skip while this is None.
+/// The implementation under test: cuecue through its embedding API.
 pub fn runner() -> Option<Box<dyn Runner>> {
-    None
+    Some(Box::new(Cuecue))
+}
+
+/// Exports a case like `cue export --out json ARGS` (only `-e` among the flags).
+struct Cuecue;
+
+impl Runner for Cuecue {
+    fn export(&self, case: &Case) -> Result<Vec<Value>, String> {
+        let mut positional = Vec::new();
+        let mut exprs = Vec::new();
+        let mut args = case.args.iter();
+        while let Some(a) = args.next() {
+            if a == "-e" || a == "--expression" {
+                exprs.push(args.next().cloned().unwrap_or_default());
+            } else if a.starts_with('-') {
+                return Err(format!("unsupported flag {a}"));
+            } else {
+                positional.push(a.clone());
+            }
+        }
+        let fs: cuecue::MemFs = case.files.iter().cloned().collect();
+        let mut ctx = cuecue::Context::new();
+        let insts = ctx.load(&fs, "", &positional).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for v in insts {
+            let vals = if exprs.is_empty() {
+                vec![v]
+            } else {
+                exprs
+                    .iter()
+                    .map(|e| ctx.lookup(v, e).ok_or_else(|| format!("{e} not found")))
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for v in vals {
+                let json = ctx.export_json(v).map_err(|e| e.to_string())?;
+                out.push(serde_json::from_str(&json).map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// `tests/bench` of this workspace.
