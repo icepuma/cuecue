@@ -323,6 +323,15 @@ impl Engine {
 
     pub(crate) fn add_err(&mut self, v: VertexId, b: Arc<Bottom>) {
         self.unshare(v);
+        // An error keeps the path of the vertex it arose in (Go's `errNode`), also where a
+        // reference carries it to another field.
+        let b = if b.path.is_none() && b.code != ErrCode::Cycle {
+            let mut e = (*b).clone();
+            e.path = Some(self.err_path(v));
+            e.arc()
+        } else {
+            b
+        };
         let vx = self.store.vm(v);
         vx.err = Some(match vx.err.take() {
             Some(e) => combine(e, b),

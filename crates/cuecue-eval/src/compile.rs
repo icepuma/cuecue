@@ -12,6 +12,7 @@
 
 mod decl;
 mod expr;
+pub(crate) use expr::builtin_range_name;
 
 use std::sync::Arc;
 

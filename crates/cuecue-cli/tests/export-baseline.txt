@@ -271,8 +271,10 @@ cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
 cmd/export_issue3986.1
 cmd/export_issue3999.1
+cmd/export_issue3999.1 msg
 cmd/export_issue3999.2
 cmd/export_issue3999.3
+cmd/export_issue3999.3 msg
 cmd/export_list.1
 cmd/export_list.1 yaml
 cmd/export_required.1
@@ -556,10 +558,12 @@ cmd/vet_file.1
 cmd/vet_file.2
 cmd/vet_func_contracts.1
 cmd/vet_hidden_import.1
+cmd/vet_hidden_import.1 msg
 cmd/vet_issue1319.1
 cmd/vet_issue1319.1 msg
 cmd/vet_issue1319.2
 cmd/vet_issue1319.3
+cmd/vet_issue1319.3 msg
 cmd/vet_issue1319.4
 cmd/vet_issue1319.5
 cmd/vet_issue1395.1
@@ -698,6 +702,7 @@ cue/benchmarks/mergeddisjunction yaml
 cue/benchmarks/share
 cue/benchmarks/share yaml
 cue/benchmarks/sharefg
+cue/benchmarks/sharefg msg
 cue/benchmarks/sort
 cue/benchmarks/sort yaml
 cue/benchmarks/typocheck
@@ -839,6 +844,7 @@ cue/comprehensions/lists
 cue/comprehensions/multi
 cue/comprehensions/multi yaml
 cue/comprehensions/nested
+cue/comprehensions/nested msg
 cue/comprehensions/nested2
 cue/comprehensions/nestembed
 cue/comprehensions/nestembed yaml
@@ -993,6 +999,7 @@ cue/definitions/issue317
 cue/definitions/issue320
 cue/definitions/issue320 msg
 cue/definitions/issue342
+cue/definitions/issue342 msg
 cue/definitions/issue359
 cue/definitions/issue359 yaml
 cue/definitions/issue367
@@ -1052,6 +1059,7 @@ cue/definitions/typocheck
 cue/definitions/visibility
 cue/definitions/visibility msg
 cue/disjunctions/019_ips
+cue/disjunctions/019_ips msg
 cue/disjunctions/confluence
 cue/disjunctions/confluence yaml
 cue/disjunctions/crossembed
@@ -1114,6 +1122,7 @@ cue/eval/disjselfcycle
 cue/eval/disjunctioncross
 cue/eval/disjunctions
 cue/eval/dynamic_field
+cue/eval/dynamic_field msg
 cue/eval/embed
 cue/eval/errunifiy
 cue/eval/expressions
@@ -1178,6 +1187,7 @@ cue/eval/issue545
 cue/eval/issue599
 cue/eval/issue599 yaml
 cue/eval/issue962
+cue/eval/issue962 msg
 cue/eval/let
 cue/eval/letjoin
 cue/eval/letjoin msg
@@ -1232,6 +1242,7 @@ cue/export/010 msg
 cue/export/011
 cue/export/011 yaml
 cue/export/012
+cue/export/012 msg
 cue/export/013
 cue/export/013 msg
 cue/export/014
@@ -1254,6 +1265,7 @@ cue/export/022 yaml
 cue/export/023
 cue/export/023 yaml
 cue/export/024
+cue/export/024 msg
 cue/export/025
 cue/export/025 msg
 cue/export/026
@@ -1274,6 +1286,7 @@ cue/export/issue2119 yaml
 cue/export/issue2244
 cue/export/issue2244 yaml
 cue/export/issue854
+cue/export/issue854 msg
 cue/fulleval/000_detect_conflicting_value
 cue/fulleval/000_detect_conflicting_value msg
 cue/fulleval/001_conflicts_in_optional_fields_are_okay_
@@ -1309,9 +1322,11 @@ cue/fulleval/016_struct_comprehension_with_template yaml
 cue/fulleval/017_resolutions_in_struct_comprehension_keys
 cue/fulleval/017_resolutions_in_struct_comprehension_keys yaml
 cue/fulleval/018_recursive_evaluation_within_list
+cue/fulleval/018_recursive_evaluation_within_list msg
 cue/fulleval/020_complex_interaction_of_groundness
 cue/fulleval/020_complex_interaction_of_groundness msg
 cue/fulleval/021_complex_groundness_2
+cue/fulleval/021_complex_groundness_2 msg
 cue/fulleval/022_references_from_template_to_concrete
 cue/fulleval/022_references_from_template_to_concrete yaml
 cue/fulleval/024_Issue_#23
@@ -1383,6 +1398,7 @@ cue/inlinetest/struct_eq yaml
 cue/inlinetest/structural
 cue/inlinetest/structural msg
 cue/inlinetest/validators
+cue/inlinetest/validators msg
 cue/interpolation/041_interpolation
 cue/interpolation/041_interpolation msg
 cue/interpolation/042_multiline_interpolation
@@ -1395,6 +1411,7 @@ cue/interpolation/issue487 yaml
 cue/interpolation/scalars
 cue/interpolation/scalars yaml
 cue/lists/019_list_types
+cue/lists/019_list_types msg
 cue/lists/020_list_compilefail
 cue/lists/020_list_compilefail msg
 cue/lists/021_list_equality
@@ -1418,6 +1435,7 @@ cue/packages/issue398 yaml
 cue/packages/sub
 cue/packages/sub yaml
 cue/references/alias
+cue/references/alias msg
 cue/references/alias_err
 cue/references/alias_err_old
 cue/references/embed_self
@@ -1459,6 +1477,7 @@ cue/resolve/010_optional_field_resolves_to_incomplete
 cue/resolve/010_optional_field_resolves_to_incomplete msg
 cue/resolve/011_bounds
 cue/resolve/012_bound_conversions
+cue/resolve/012_bound_conversions msg
 cue/resolve/013_custom_validators
 cue/resolve/014_null_coalescing
 cue/resolve/014_null_coalescing yaml
@@ -1469,6 +1488,7 @@ cue/resolve/017_disjunctions_of_lists msg
 cue/resolve/018_slice
 cue/resolve/018_slice msg
 cue/resolve/022_list_unification
+cue/resolve/022_list_unification msg
 cue/resolve/023_correct_error_messages
 cue/resolve/023_correct_error_messages msg
 cue/resolve/024_structs
@@ -1486,6 +1506,7 @@ cue/resolve/031_definitions_with_disjunctions_recurisive yaml
 cue/resolve/033_top-level_definition_with_struct_and_disjunction
 cue/resolve/033_top-level_definition_with_struct_and_disjunction yaml
 cue/resolve/034_closing_structs
+cue/resolve/034_closing_structs msg
 cue/resolve/035_excluded_embedding_from_closing
 cue/resolve/035_excluded_embedding_from_closing msg
 cue/resolve/038_incomplete_comprehensions
@@ -1500,6 +1521,7 @@ cue/resolve/044_field_templates
 cue/resolve/044_field_templates yaml
 cue/resolve/045_range_unification
 cue/resolve/046_predefined_ranges
+cue/resolve/046_predefined_ranges msg
 cue/resolve/046_predefined_ranges_error
 cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
@@ -1507,6 +1529,7 @@ cue/resolve/048_builtins
 cue/scalars/embed
 cue/scalars/embed msg
 cue/scalars/embed_bound
+cue/scalars/embed_bound msg
 cue/scalars/emptystruct
 cue/scalars/yield
 cue/scalars/yield msg

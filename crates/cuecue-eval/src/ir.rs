@@ -12,7 +12,6 @@ use crate::builtin::FuncId;
 use crate::kind::Kind;
 use crate::label::Label;
 use crate::num::Num;
-pub(crate) use crate::num::NumKind;
 
 /// Index of an IR expression in the [`Program`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

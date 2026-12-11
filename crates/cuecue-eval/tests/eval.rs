@@ -291,7 +291,8 @@ fn len_of_list_being_evaluated() {
 
 #[test]
 fn selecting_into_error_fails() {
-    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "n: undefined field: c");
+    // As cue, the error keeps the path of `b`, where it arose.
+    fails("a: {}\nb: a.c & {o: 1}\nn: b.o", "b: undefined field: c");
 }
 
 #[test]
@@ -418,6 +419,14 @@ fn builtin_api_extras() {
     assert_eq!(
         run(&format!("{imp}a: [1] & list.MinItems(1)")).unwrap(),
         r#"{"a":[1]}"#
+    );
+    // A package reached through a let is a struct like the import itself.
+    assert_eq!(
+        run(&format!(
+            "{imp}let L = list\na: L.Base(\"x\")\nb: \"a\" & L.IsA"
+        ))
+        .unwrap(),
+        r#"{"a":"x/unix","b":"a"}"#
     );
 }
 
