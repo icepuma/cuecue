@@ -192,10 +192,6 @@ impl Engine {
         match self.yield_envs(comp, env) {
             Ok(envs) => {
                 ctx.progress += 1;
-                if envs.is_empty() {
-                    // Yielding nothing still makes the enclosing literal a struct.
-                    self.mark_struct(ctx.v, crate::ir::Pos::NONE, None);
-                }
                 self.next_comp += 1;
                 let prev = std::mem::replace(&mut ctx.comp, self.next_comp);
                 for e in envs {
@@ -231,18 +227,7 @@ impl Engine {
                             Value::Bool(true) => next.push(e),
                             Value::Bool(false) => {}
                             Value::Bottom(b) => return Err(b),
-                            other => {
-                                let s = self.fmt_value(&other);
-                                let pos = self.prog.pos(*cond);
-                                let b = if self.is_concrete_deep(&other) {
-                                    Bottom::eval(format!("cannot use {s} as type bool"))
-                                } else {
-                                    Bottom::incomplete(format!(
-                                        "incomplete condition {s} in if clause"
-                                    ))
-                                };
-                                return Err(b.at(pos).arc());
-                            }
+                            other => return Err(self.bool_error(*cond, e, &other).arc()),
                         }
                     }
                     Clause::Let { label, expr } => {
@@ -268,28 +253,13 @@ impl Engine {
                             Value::Vertex(w) => self.store.deref(w),
                             Value::Bottom(b) => return Err(b),
                             other => {
-                                let s = self.fmt_value(&other);
-                                let k = self.kind_of(&other);
-                                let b = if self.is_concrete_deep(&other) {
-                                    Bottom::eval(format!(
-                                        "cannot range over {s} (found {}, want list or struct)",
-                                        k.name()
-                                    ))
-                                } else {
-                                    Bottom::incomplete(format!(
-                                        "cannot range over {s} (incomplete type {})",
-                                        k.name()
-                                    ))
-                                };
-                                return Err(b.at(pos).arc());
+                                return Err(self.range_error(*src, &other).at(pos).primary().arc());
                             }
                         };
                         let wx = self.store.v(w);
                         if !(wx.is_struct || wx.is_list) {
-                            let s = self.fmt_value(&Value::Vertex(w));
-                            return Err(Bottom::incomplete(format!("cannot range over {s}"))
-                                .at(pos)
-                                .arc());
+                            let b = self.range_error(*src, &Value::Vertex(w));
+                            return Err(b.at(pos).primary().arc());
                         }
                         if let Some(pr) = &mut self.probe {
                             pr.read(w, None, Some(w));
@@ -336,5 +306,70 @@ impl Engine {
             env,
             close: CloseCtx::default(),
         });
+    }
+}
+
+impl Engine {
+    /// A `for` source that is not a struct or list (Go's `ForClause.yield`): incomplete while
+    /// it may still become one, an error otherwise. Go names the source expression.
+    fn range_error(&mut self, src: ExprId, v: &Value) -> Bottom {
+        let s = self.fmt_expr(src);
+        let k = self.kind_of(v);
+        if k.overlaps(crate::kind::Kind::COMPOSITE) {
+            Bottom::incomplete(format!(
+                "cannot range over {s} (incomplete type {})",
+                k.name()
+            ))
+        } else {
+            // Here Go prints the source (`x.Source()`), whose operators are not parenthesized.
+            // ponytail: only the outer parentheses are dropped; nested operators keep theirs.
+            let s = match self.prog.ir(src) {
+                Ir::Binary { .. } | Ir::Unify(..) => s
+                    .strip_prefix('(')
+                    .and_then(|t| t.strip_suffix(')'))
+                    .map_or(s.clone(), str::to_owned),
+                _ => s,
+            };
+            Bottom::eval(format!(
+                "cannot range over {s} (found {}, want list or struct)",
+                k.name()
+            ))
+        }
+    }
+
+    /// An `if` condition that is not a boolean (Go's `typeError`), reported at the value.
+    fn bool_error(&mut self, cond: ExprId, env: EnvId, v: &Value) -> Bottom {
+        let s = self.fmt_value(v);
+        let k = self.kind_of(v);
+        let b = if !self.is_concrete_deep(v) && k.overlaps(crate::kind::Kind::BOOL) {
+            Bottom::incomplete(format!("incomplete bool: {s}"))
+        } else {
+            Bottom::eval(format!("cannot use {s} (type {}) as type bool", k.name()))
+        };
+        // Go's `Pos(v)`: where the value comes from.
+        let refers = matches!(
+            self.prog.ir(cond),
+            Ir::FieldRef { .. }
+                | Ir::Selector { .. }
+                | Ir::Index { .. }
+                | Ir::LetRef { .. }
+                | Ir::ValueRef { .. }
+                | Ir::Import(_)
+        );
+        if !refers {
+            return b.at(self.prog.pos(cond)).primary();
+        }
+        match self.resolve(cond, env) {
+            Ok(Some(w)) => {
+                let w = self.store.deref(w);
+                let pos = self.store.v(w).pos.clone();
+                if pos.is_empty() {
+                    b
+                } else {
+                    b.at_all(&pos).primary()
+                }
+            }
+            _ => b,
+        }
     }
 }

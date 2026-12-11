@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, combine};
-use crate::ir::{Comprehension, ExprId, Ir, Pos, StructId};
+use crate::ir::{BoundOp, Comprehension, ExprId, Ir, Pos, StructId};
+use crate::kind::Kind;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, DisjKey, EnvId, GroupId, Status, VertexId};
 use crate::value::Value;
 
@@ -65,6 +66,8 @@ pub(crate) struct NodeCtx {
     /// Own fields (or fields below them) embedded here (`t: {c, c: c: g: 1}`) with how many of their conjuncts were
     /// unified; what the embedding adds to them is embedded too (`reembed`).
     pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
+    /// A `_` (or a validator of any kind) was unified in (Go's `nodeContext.hasTop`).
+    has_top: bool,
 }
 
 impl Engine {
@@ -117,6 +120,7 @@ impl Engine {
             cyclic: false,
             noncyclic: false,
             embeds: Vec::new(),
+            has_top: false,
         };
         let conjuncts = self.store.v(v).conjuncts.clone();
         for c in conjuncts {
@@ -124,9 +128,9 @@ impl Engine {
         }
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
+        self.mark_embedding_struct(&ctx);
         if ctx.cyclic && !ctx.noncyclic {
-            let pos = self.conjunct_positions(v);
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
         for (sid, from, env) in std::mem::take(&mut ctx.legacy) {
@@ -154,6 +158,25 @@ impl Engine {
             vx.status = Status::Expanded;
         }
         self.leave();
+    }
+
+    /// Go's `validateValue`: a struct literal whose embeddings and comprehensions yielded no
+    /// value (`{if false {1}}`) makes the vertex a struct, unless something top-like was
+    /// unified in or the vertex is still waiting on work.
+    fn mark_embedding_struct(&mut self, ctx: &NodeCtx) {
+        let x = self.store.v(ctx.v);
+        let structs = x.extra.as_ref().is_some_and(|e| !e.structs.is_empty());
+        if structs
+            && !ctx.has_top
+            && ctx.pending.is_empty()
+            && ctx.disjunctions.is_empty()
+            && x.err.is_none()
+            && x.scalar.is_none()
+            && !(x.is_struct || x.is_list || x.is_disjunction)
+            && x.kind.overlaps(Kind::STRUCT)
+        {
+            self.mark_struct(ctx.v, Pos::NONE, None);
+        }
     }
 
     /// Retries pending work and runs comprehensions until nothing changes.
@@ -251,7 +274,10 @@ impl Engine {
             ctx.noncyclic = true;
         }
         match self.prog.ir(e) {
-            Ir::Top => ctx.progress += 1,
+            Ir::Top => {
+                ctx.progress += 1;
+                ctx.has_top = true;
+            }
             Ir::Struct(sid) => {
                 let sid = *sid;
                 self.add_struct(ctx, sid, e, env, close, pos);
@@ -512,7 +538,7 @@ impl Engine {
             return;
         }
         if self.is_ancestor(w, ctx.v) && !self.inline_between(w, ctx.v) {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(ctx.v, b.arc());
             return;
         }
@@ -523,7 +549,7 @@ impl Engine {
         // else (no data below `tail: #list | *null`), only unrolls further.
         if cyclic && close.cyclic && (self.store.v(ctx.v).conjuncts.iter()).all(|c| c.close.cyclic)
         {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at(pos);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(ctx.v, b.arc());
             return;
         }
@@ -589,7 +615,7 @@ impl Engine {
         ctx.progress += 1;
         let origin = ctx.origin.take();
         match val {
-            Value::Top => {}
+            Value::Top => ctx.has_top = true,
             Value::Vertex(w) => {
                 if !self.store.v(w).conjuncts.is_empty() && self.store.v(w).forward.is_none() {
                     // A value with conjuncts (temporary or field): unify its conjuncts.
@@ -640,6 +666,19 @@ impl Engine {
                 }
             }
             other => {
+                // Go's `insertValueConjunct`: `!=null` and validators of any kind are
+                // top-like, so an enclosing literal with embeddings is not made a struct.
+                if match &other {
+                    Value::Bound(BoundOp::Ne, x) => matches!(**x, Value::Null),
+                    // Go's `BuiltinValidator.Kind`: the kind of its first parameter.
+                    Value::Validator(vd) => self
+                        .registry
+                        .func(vd.func)
+                        .is_some_and(|f| f.params.first() == Some(&Kind::TOP)),
+                    _ => false,
+                } {
+                    ctx.has_top = true;
+                }
                 // A validator taking schemas (`matchN`) leaves the fields to them: Go opens the
                 // struct it is in.
                 if let Value::Validator(vd) = &other

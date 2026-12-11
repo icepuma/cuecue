@@ -2,6 +2,8 @@
 chdir
 cl-1204137
 cmd_jsonpb
+cmd_textproto
+cmd_textproto_required_optional
 cyclecomp
 def_basic
 def_force
@@ -11,6 +13,7 @@ def_issue2252
 def_issue3484
 def_issue3646
 def_issue4350
+def_jsonschema
 def_jsonschema_from_cue
 def_openapi
 def_openapi_nodoc
@@ -35,10 +38,12 @@ eval_concrete
 eval_datapkg
 eval_e_hidden
 eval_e_hidden_nested
+eval_expr
 eval_force
 eval_hidden
 eval_hiddenfail
 eval_import
+eval_import_bad
 eval_import_unused
 eval_issue1745
 eval_issue3376
@@ -82,6 +87,7 @@ fmt_files
 fmt_filetypes
 fmt_import_no_module
 fmt_issue1553
+fmt_issue1791
 fmt_issue2672
 fmt_issue3329
 fmt_multi
@@ -129,6 +135,7 @@ issue304
 issue312
 issue3144
 issue3147
+issue315
 issue322
 issue3228
 issue324
