@@ -335,6 +335,8 @@ cmd/load_pkg.5 msg
 cmd/load_underscore.1
 cmd/load_underscore.2
 cmd/load_underscore.2 msg
+cmd/modupgrade.1
+cmd/modupgrade.1 yaml
 cmd/modupgrade_gen.1
 cmd/modupgrade_gen.1 yaml
 cmd/modupgrade_pkg_intermediate.1
@@ -508,6 +510,8 @@ cue/basicrewrite/016_comparison
 cue/basicrewrite/017_null
 cue/basicrewrite/018_self-reference_cycles
 cue/basicrewrite/019_resolved_self-reference_cycles
+cue/basicrewrite/020_resolved_self-reference_cycles__Issue_19
+cue/basicrewrite/020_resolved_self-reference_cycles__Issue_19 yaml
 cue/basicrewrite/aliases/aliases
 cue/basicrewrite/aliases/aliases yaml
 cue/benchmarks/builtincallslabeled
@@ -616,6 +620,8 @@ cue/comprehensions/incomplete
 cue/comprehensions/issue2171
 cue/comprehensions/issue2171 yaml
 cue/comprehensions/issue2481
+cue/comprehensions/issue287
+cue/comprehensions/issue287 yaml
 cue/comprehensions/issue293
 cue/comprehensions/issue3007
 cue/comprehensions/issue3762
@@ -665,6 +671,7 @@ cue/cycle/021_delayed_constraint_failure
 cue/cycle/023_reentrance
 cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
 cue/cycle/049_self-reference_cycles_conflicts_with_strings
+cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
 cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
@@ -673,6 +680,8 @@ cue/cycle/compbottom2
 cue/cycle/compbottomnofinal
 cue/cycle/comprehension
 cue/cycle/constraints
+cue/cycle/cycle_with_bounds
+cue/cycle/cycle_with_bounds yaml
 cue/cycle/disjunction
 cue/cycle/evaluate
 cue/cycle/freeze
@@ -682,6 +691,8 @@ cue/cycle/issue1446
 cue/cycle/issue1446 msg
 cue/cycle/issue1960
 cue/cycle/issue241
+cue/cycle/issue242
+cue/cycle/issue242 yaml
 cue/cycle/issue2526
 cue/cycle/issue2627
 cue/cycle/issue2766
@@ -699,6 +710,8 @@ cue/cycle/issue4203 yaml
 cue/cycle/issue4210
 cue/cycle/issue4228
 cue/cycle/issue4231
+cue/cycle/issue4244
+cue/cycle/issue4244 yaml
 cue/cycle/issue429
 cue/cycle/issue4357
 cue/cycle/issue4366
@@ -723,6 +736,8 @@ cue/cycle/structural
 cue/cycle/with_defaults
 cue/cycle/with_defaults msg
 cue/definitions/026_combined_definitions
+cue/definitions/028_recursive_closing_starting_at_non-definition
+cue/definitions/028_recursive_closing_starting_at_non-definition yaml
 cue/definitions/032_definitions_with_embedding
 cue/definitions/033_Issue_#153
 cue/definitions/036_closing_with_failed_optional
@@ -732,6 +747,8 @@ cue/definitions/036_optionals_in_open_structs yaml
 cue/definitions/037_closing_with_comprehensions
 cue/definitions/037_conjunction_of_optional_sets
 cue/definitions/038_continue_recursive_closing_for_optionals
+cue/definitions/039_augment_closed_optionals
+cue/definitions/039_augment_closed_optionals yaml
 cue/definitions/comprehensions
 cue/definitions/defembed
 cue/definitions/embed
@@ -775,6 +792,8 @@ cue/definitions/issue539 yaml
 cue/definitions/list
 cue/definitions/root1
 cue/definitions/root1 yaml
+cue/definitions/root10
+cue/definitions/root10 yaml
 cue/definitions/root11
 cue/definitions/root11 yaml
 cue/definitions/root2
@@ -784,6 +803,12 @@ cue/definitions/root4
 cue/definitions/root5
 cue/definitions/root5 yaml
 cue/definitions/root6
+cue/definitions/root7
+cue/definitions/root7 yaml
+cue/definitions/root8
+cue/definitions/root8 yaml
+cue/definitions/root9
+cue/definitions/root9 yaml
 cue/definitions/selectclosed
 cue/definitions/typocheck
 cue/definitions/visibility
@@ -827,6 +852,8 @@ cue/eval/comprehensions
 cue/eval/conflicts
 cue/eval/conjuncts
 cue/eval/counters
+cue/eval/cycles_ref
+cue/eval/cycles_ref yaml
 cue/eval/deref
 cue/eval/deref yaml
 cue/eval/discontinuous
@@ -891,6 +918,8 @@ cue/eval/let
 cue/eval/letjoin
 cue/eval/lists
 cue/eval/lists yaml
+cue/eval/merge
+cue/eval/merge yaml
 cue/eval/nonrooted
 cue/eval/notify
 cue/eval/openinline
