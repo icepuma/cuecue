@@ -90,6 +90,9 @@ struct Frame {
     names: FxMap<Box<str>, Binding>,
     /// Lets declared in this frame and whether they were used: (name, pos, used).
     lets: Vec<(Box<str>, Pos, LetId)>,
+    /// Field aliases (`a~X`, `X=a`) declared in this frame: (name, pos, used). Go's
+    /// `insertAlias` entries, reported when unused as lets are.
+    aliases: Vec<(Box<str>, Pos, bool)>,
     /// Imports of a file frame: (name, description for messages, position).
     imports: Vec<(Box<str>, String, Pos)>,
 }
@@ -442,16 +445,27 @@ impl<'a> Compiler<'a> {
                     });
                 }
             }
-            for (name, pos, id) in f.lets {
-                if !self.used_lets.contains(&id) {
-                    // Go reports it at the struct whose scope is closed (`c.path()`).
-                    self.errors.push(CompileError {
-                        path: self.path.join("."),
-                        prev: None,
-                        msg: format!("unreferenced alias or let clause {name}"),
-                        pos,
-                    });
-                }
+            // Go's popScope: the unused aliases and lets, in source order.
+            let mut unused: Vec<(Pos, Box<str>)> = f
+                .lets
+                .into_iter()
+                .filter(|(_, _, id)| !self.used_lets.contains(id))
+                .map(|(name, pos, _)| (pos, name))
+                .chain(
+                    (f.aliases.into_iter())
+                        .filter(|a| !a.2)
+                        .map(|(name, pos, _)| (pos, name)),
+                )
+                .collect();
+            unused.sort_by(|a, b| (a.0.file, a.0.offset, &a.1).cmp(&(b.0.file, b.0.offset, &b.1)));
+            for (pos, name) in unused {
+                // Go reports it at the struct whose scope is closed (`c.path()`).
+                self.errors.push(CompileError {
+                    path: self.path.join("."),
+                    prev: None,
+                    msg: format!("unreferenced alias or let clause {name}"),
+                    pos,
+                });
             }
         }
     }
@@ -470,10 +484,14 @@ impl<'a> Compiler<'a> {
         let mut up = 0u32;
         let mut found = None;
         let mut frame = 0;
-        for (i, f) in self.frames.iter().enumerate().rev() {
+        for (i, f) in self.frames.iter_mut().enumerate().rev() {
             if let Some(b) = f.names.get(name) {
                 found = Some(*b);
                 frame = i;
+                // Go's lookupAlias marks the alias used.
+                if let Some(a) = f.aliases.iter_mut().find(|a| &*a.0 == name) {
+                    a.2 = true;
+                }
                 break;
             }
             up += f.up;

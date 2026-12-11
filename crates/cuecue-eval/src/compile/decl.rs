@@ -257,6 +257,20 @@ impl Compiler<'_> {
     fn bind_decl(&mut self, d: &AstDecl) {
         match d {
             AstDecl::Field(f) => {
+                // Go's markAlias: the aliases of a field, reported if unused.
+                let alias = f.alias.map(|a| (a.name, a.span));
+                let postfix = (f.postfix_alias)
+                    .filter(|_| !matches!(f.label, AstLabel::Pattern(_)))
+                    .map(|pa| (pa.field.name, pa.span));
+                for (n, span) in alias.into_iter().chain(postfix) {
+                    let n = self.ast.name(n).to_owned();
+                    if n != "_" {
+                        let pos = self.pos(span);
+                        if let Some(fr) = self.frames.last_mut() {
+                            fr.aliases.push((n.into(), pos, false));
+                        }
+                    }
+                }
                 let label = self.static_label(f.label);
                 if let AstLabel::Ident(id) = f.label {
                     let name = self.ast.name(id.name).to_owned();
