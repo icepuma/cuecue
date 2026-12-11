@@ -57,16 +57,31 @@ impl std::fmt::Debug for ResolvedPackage {
 /// module and of `cue.mod/{gen,pkg,usr}` are found by the loader itself.
 pub trait ModuleResolver {
     /// The package for an import path (`foo.com/bar`, `foo.com/bar@v1:baz`), or `Ok(None)` if
-    /// no dependency provides it. Errors are messages like `cue`'s (`ambiguous import: ...`).
+    /// no dependency provides it. An import path without a major version takes the main
+    /// module's default. Errors are messages like `cue`'s (`ambiguous import: ...`).
     fn resolve(&self, import_path: &str) -> Result<Option<ResolvedPackage>, String>;
+
+    /// How a package of dependency `importer` refers to `import_path`, so that every importer
+    /// shares one instance per package (Go's `Package.CanonicalImportPath`): the canonical
+    /// path, with the major version of the module providing it. By default, `import_path`.
+    fn canonical_import(&self, importer: &str, import_path: &str) -> Result<String, String> {
+        let _ = importer;
+        Ok(import_path.to_owned())
+    }
+
+    /// Text appended to "cannot find module providing package" errors, such as Go's hint for
+    /// a dependency that `cue.mod/local-module.cue` drops; empty by default.
+    fn missing_hint(&self, import_path: &str) -> String {
+        let _ = import_path;
+        String::new()
+    }
 }
 
 #[cfg(feature = "registry")]
 mod registry {
-    use std::path::Path;
     use std::sync::Arc;
 
-    use cuecue_registry::{Imports, ModFile, ModuleCache};
+    use cuecue_registry::{Imports, MainModule, ModuleCache, Version};
 
     use super::{ModuleResolver, ResolvedPackage};
     use crate::fs::OsFs;
@@ -76,40 +91,72 @@ mod registry {
     pub struct RegistryResolver {
         cache: ModuleCache,
         imports: Imports,
+        main: Option<MainModule>,
     }
 
     impl RegistryResolver {
         pub fn new(cache: ModuleCache, imports: Imports) -> RegistryResolver {
-            RegistryResolver { cache, imports }
+            RegistryResolver {
+                cache,
+                imports,
+                main: None,
+            }
         }
 
-        /// Resolves imports through the dependencies of a main module file (the bytes of
-        /// `cue.mod/module.cue`); modules are fetched as imports need them.
-        pub fn for_module(
+        /// Resolves imports through the dependencies of a main module (see
+        /// [`MainModule::load`]), with its module replaces; modules are fetched as imports
+        /// need them.
+        pub fn for_main(
             cache: ModuleCache,
-            module_cue: &[u8],
+            main: MainModule,
         ) -> Result<RegistryResolver, cuecue_registry::Error> {
-            let mf = ModFile::parse_non_strict(module_cue, "cue.mod/module.cue")?;
-            let imports = cache.imports(&mf)?;
-            Ok(RegistryResolver { cache, imports })
+            let imports = cache.main_imports(&main)?;
+            Ok(RegistryResolver {
+                cache,
+                imports,
+                main: Some(main),
+            })
+        }
+
+        /// A module as [`ResolvedPackage::module`] names it: `path@vX.Y.Z`, or `path@vN` for a
+        /// replace-only dependency without a version.
+        fn module(m: &str) -> Result<Version, String> {
+            Version::parse(m)
+                .or_else(|_| Version::new(m, ""))
+                .map_err(|e| e.to_string())
         }
     }
 
     impl ModuleResolver for RegistryResolver {
         fn resolve(&self, import_path: &str) -> Result<Option<ResolvedPackage>, String> {
-            let Some((m, dir)) = self.imports.locate_package(&self.cache, import_path)? else {
+            let Some(l) = self
+                .imports
+                .locate_package(&self.cache, None, import_path)?
+            else {
                 return Ok(None);
             };
-            let root = self.cache.fetch(&m).map_err(|e| e.to_string())?;
-            let rel = dir
-                .strip_prefix(&root)
-                .unwrap_or(Path::new(""))
+            let rel = l
+                .dir
+                .strip_prefix(&l.root)
+                .unwrap_or(std::path::Path::new(""))
                 .to_string_lossy()
                 .replace('\\', "/");
             Ok(Some(
-                ResolvedPackage::new(m.to_string(), Arc::new(OsFs::new(&root)), "", rel)
-                    .with_display_root(root.to_string_lossy()),
+                ResolvedPackage::new(l.module.to_string(), Arc::new(OsFs::new(&l.root)), "", rel)
+                    .with_display_root(l.root.to_string_lossy()),
             ))
+        }
+
+        fn canonical_import(&self, importer: &str, import_path: &str) -> Result<String, String> {
+            let importer = Self::module(importer)?;
+            self.imports
+                .canonical_import(&self.cache, &importer, import_path)
+        }
+
+        fn missing_hint(&self, import_path: &str) -> String {
+            self.main
+                .as_ref()
+                .map_or_default(|m| m.missing_hint(import_path))
         }
     }
 }

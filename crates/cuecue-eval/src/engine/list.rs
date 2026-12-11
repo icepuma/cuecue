@@ -49,8 +49,27 @@ impl Engine {
         ctx.progress += 1;
         self.mark_list(v, pos, Some(e));
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        // Go's `processListLit`: a trailing `..._|_` limits the length like a list without an
+        // ellipsis. Under the OpenLists experiment only that and a closed literal (`#[...]`)
+        // limit it; other lists are open data, and a list in a definition or `close` is closed
+        // by the check that closes structs, on its integer labels. Open data has no ellipsis
+        // (`list_open`, Go's `AnyIndex`): it only has no fixed length.
+        let by_bottom = matches!(rest, Some(Some(t)) if matches!(self.prog.ir(t), Ir::Bottom(_)));
+        let rest = if by_bottom { None } else { rest };
+        let open_lists = self.prog.open_lists.contains(&pos.file);
+        let closed = by_bottom || !open_lists || self.prog.closed_lists.contains(&e);
+        if open_lists && !close.group.is_none() {
+            self.ensure_groups(v, close.group);
+            if rest.is_some() {
+                self.declare_open(v, close.group);
+            }
+            for i in 0..n {
+                self.declare_label(v, close.group, Label::index(i));
+            }
+        }
         match rest {
-            None => self.set_list_len(v, n, pos, false),
+            None if closed => self.set_list_len(v, n, pos, false),
+            None => {}
             Some(t) => {
                 self.store.vm(v).list_open = true;
                 if let Some(t) = t {

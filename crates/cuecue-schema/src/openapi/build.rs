@@ -24,6 +24,11 @@ pub struct GenConfig {
     pub name_func: Option<Box<crate::generate::NameFn>>,
     /// The description of a value, instead of its doc comments.
     pub description_func: Option<Box<crate::generate::DescriptionFn>>,
+    /// The info section, instead of the one the root value declares or implies (Go's
+    /// `Config.Info`, as marshalled to JSON).
+    pub info: Option<Literal>,
+    /// Go's deprecated `Config.SelfContained`, which has no effect.
+    pub self_contained: bool,
 }
 
 impl std::fmt::Debug for GenConfig {
@@ -79,6 +84,27 @@ fn lit(l: &Literal) -> J {
 /// Generates the `OpenAPI` document for the definitions of `root` as JSON indented like Go's
 /// test (`json.Encoder` with a three-space indent).
 pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, String> {
+    let top = document(root, cfg)?;
+    let mut out = String::new();
+    write_json(&mut out, &top, 0);
+    out.push('\n');
+    Ok(out)
+}
+
+/// The `OpenAPI` document as compact JSON without HTML escaping (Go's `internal/encoding/json`
+/// `Marshal` of the generated value, as `encoding/openapi.MarshalSchema` returns it).
+///
+/// # Errors
+///
+/// As [`generate`].
+pub fn generate_compact<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, String> {
+    let top = document(root, cfg)?;
+    let mut out = String::new();
+    write_compact(&mut out, &top);
+    Ok(out)
+}
+
+fn document<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<J, String> {
     let version = if cfg.version.is_empty() {
         "3.0.0"
     } else {
@@ -111,6 +137,7 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
         Some(re)
     };
     let mut c = Ctx {
+        top: root.clone(),
         cfg,
         exclusive_bool,
         filter,
@@ -157,15 +184,16 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
         return Err(e.clone());
     }
     let schemas = std::mem::take(&mut c.schemas);
-    let top = compose(root, version, schemas)?;
-    let mut out = String::new();
-    write_json(&mut out, &J::Obj(top), 0);
-    out.push('\n');
-    Ok(out)
+    Ok(J::Obj(compose(root, version, cfg.info.as_ref(), schemas)?))
 }
 
 /// Go's `Config.compose`.
-fn compose<V: SchemaValue>(root: &V, version: &str, schemas: Obj) -> Result<Obj, String> {
+fn compose<V: SchemaValue>(
+    root: &V,
+    version: &str,
+    given: Option<&Literal>,
+    schemas: Obj,
+) -> Result<Obj, String> {
     let mut title = String::new();
     let mut ver = String::new();
     let mut info: Option<Obj> = None;
@@ -216,9 +244,27 @@ fn compose<V: SchemaValue>(root: &V, version: &str, schemas: Obj) -> Result<Obj,
             })
             .unwrap_or_else(|| "no version".into());
     }
-    let mut info = info.unwrap_or_default();
-    set(&mut info, "title", J::Str(title));
-    set(&mut info, "version", J::Str(ver));
+    let info = match given {
+        // Go's `toCUE` of the marshalled `Config.Info`.
+        Some(Literal::Struct(fs)) => fs.iter().map(|(k, v)| (k.clone(), lit(v))).collect(),
+        Some(l) => {
+            // Go names the type of the extracted syntax (`%T`).
+            let ty = if matches!(l, Literal::List(_)) {
+                "*ast.ListLit"
+            } else {
+                "*ast.BasicLit"
+            };
+            return Err(format!(
+                "Info field supplied must marshal to a struct but got {ty}"
+            ));
+        }
+        None => {
+            let mut info = info.unwrap_or_default();
+            set(&mut info, "title", J::Str(title));
+            set(&mut info, "version", J::Str(ver));
+            info
+        }
+    };
     Ok(vec![
         ("openapi".into(), J::Str(version.into())),
         ("info".into(), J::Obj(info)),
@@ -228,6 +274,8 @@ fn compose<V: SchemaValue>(root: &V, version: &str, schemas: Obj) -> Result<Obj,
 }
 
 struct Ctx<'c, V> {
+    /// The value schemas are generated for (Go's `buildContext.inst`).
+    top: V,
     cfg: &'c GenConfig,
     /// Schemas referenced in other packages and builtins, built after the definitions
     /// (Go's `externalRefs`): name, value, whether it is a builtin.
@@ -633,7 +681,8 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     }
                     refs.push(r.clone());
                     add_ref(b, &r, self.structural());
-                    if !root.package().is_empty()
+                    // Go's `addRef`: a reference rooted outside the value is external.
+                    if (!root.package().is_empty() || !root.same_value(&self.top))
                         && let Some(t) = root.lookup(&path)
                     {
                         self.externals.entry(r).or_insert((t, false));
@@ -1189,10 +1238,9 @@ fn eval_arm<V: SchemaValue>(v: &V) -> V {
 
 /// Go's `cue.Dereference`.
 fn deref<V: SchemaValue>(v: &V) -> V {
-    match v.reference() {
-        Some((root, path)) if !path.0.is_empty() => root.lookup(&path).unwrap_or_else(|| v.clone()),
-        _ => v.clone(),
-    }
+    // ponytail: an unresolvable reference stays as written; Go gets an error value there,
+    // which the evaluation reports anyway.
+    v.dereference().unwrap_or_else(|| v.clone())
 }
 
 /// Go's `appendSplit`: the operands of nested `op`.
@@ -1261,6 +1309,35 @@ fn write_json(out: &mut String, v: &J, depth: usize) {
             pad(out, depth);
             out.push('}');
         }
+    }
+}
+
+/// [`write_json`] without whitespace (Go's `json.Marshal`).
+fn write_compact(out: &mut String, v: &J) {
+    match v {
+        J::List(xs) => {
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_compact(out, x);
+            }
+            out.push(']');
+        }
+        J::Obj(m) => {
+            out.push('{');
+            for (i, (k, x)) in m.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                quote(out, k);
+                out.push(':');
+                write_compact(out, x);
+            }
+            out.push('}');
+        }
+        scalar => write_json(out, scalar, 0),
     }
 }
 

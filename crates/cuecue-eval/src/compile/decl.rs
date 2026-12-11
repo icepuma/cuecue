@@ -42,6 +42,7 @@ impl Compiler<'_> {
         let mut lets = Vec::new();
         let mut attrs = Vec::new();
         let mut attr_pos = Vec::new();
+        let mut attr_docs = Vec::new();
         let mut sections = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
             let section = !out.is_empty() && self.new_section(id, ad);
@@ -49,6 +50,7 @@ impl Compiler<'_> {
                 let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
                 attrs.push((at, Arc::from(a.name(self.src)), Arc::from(a.body(self.src))));
                 attr_pos.push(self.pos(a.span));
+                attr_docs.push(self.ast.doc_comment(id).map(|g| self.comment_text(g)));
                 if !self.injections.is_empty() {
                     for x in self.injected(a.span.start, true) {
                         out.push(Decl::Embed(x));
@@ -95,6 +97,9 @@ impl Compiler<'_> {
         if !attrs.is_empty() {
             self.prog.struct_attrs.insert(id, attrs);
             self.prog.struct_attr_pos.insert(id, attr_pos);
+            if attr_docs.iter().any(Option::is_some) {
+                self.prog.struct_attr_docs.insert(id, attr_docs);
+            }
         }
         if !sections.is_empty() {
             self.prog.struct_sections.insert(id, sections);

@@ -42,9 +42,35 @@ impl Text {
             let s = src
                 .get(sp.start as usize..sp.end as usize)
                 .unwrap_or("null");
+            let o = self.off();
             self.source(s, sp.start);
+            self.json_labels(n, o, sp.start);
         } else {
             self.value(n);
+        }
+    }
+
+    /// Go's `json.PatchExpr` turns labels that need no quotes into identifiers starting one
+    /// past the opening quote, so they are reported there.
+    fn json_labels(&mut self, n: NodeRef<'_, '_>, text: u32, src: u32) {
+        match n.kind() {
+            Kind::List(_) => {
+                for it in n.items() {
+                    self.json_labels(it, text, src);
+                }
+            }
+            Kind::Map(_) => {
+                for (k, v) in n.entries() {
+                    if !label_needs_quoting(k.as_str().unwrap_or_default()) {
+                        let at = k.span().start;
+                        let t = text + (at - src);
+                        self.map.push((t, at + 1));
+                        self.map.push((t + 1, at + 1));
+                    }
+                    self.json_labels(v, text, src);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -144,6 +170,14 @@ pub(crate) fn place(out: &mut Text, labels: &[String], value: &Text) {
     }
     out.append(value);
     out.text.push('\n');
+}
+
+/// Go's `ast.StringLabelNeedsQuoting`.
+fn label_needs_quoting(s: &str) -> bool {
+    let mut cs = s.chars();
+    s.starts_with(['#', '_'])
+        || !cs.next().is_some_and(|c| c.is_alphabetic() || c == '$')
+        || !cs.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
 /// Whether `s` is a CUE identifier (a label written without quotes).

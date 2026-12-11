@@ -61,7 +61,7 @@ fn err(e: impl std::fmt::Display) -> Fail {
 }
 
 /// Go's `suggestModCommand`: point at `cue mod fix` or `cue mod tidy` where they would help.
-fn suggest(e: cuecue_registry::Error) -> Fail {
+pub(crate) fn suggest(e: cuecue_registry::Error) -> Fail {
     use cuecue_registry::Error;
     match e {
         Error::ModFile { reason, .. } if reason == "no language version declared in module.cue" => {
@@ -276,16 +276,32 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
             std::fs::write(dir.join("module.cue"), mf.format()).map_err(err)
         }
         ModCmd::Tidy { check, local_only } => {
-            if local_only.unwrap_or(false) {
-                return Err(Fail::unsupported("mod tidy --local-only"));
-            }
+            let local_only = local_only.unwrap_or(false);
             let root = module_root()?;
             let cache = ModuleCache::from_env().map_err(err)?;
             if check.unwrap_or(false) {
-                return cuecue_registry::check_tidy(&cache, &root).map_err(suggest);
+                return cuecue_registry::check_tidy(&cache, &root, local_only).map_err(suggest);
             }
-            let mf = cuecue_registry::tidy(&cache, &root).map_err(suggest)?;
-            write(&root, &mf)
+            let res = cuecue_registry::tidy(&cache, &root, local_only).map_err(suggest)?;
+            if let Some(mf) = &res.module {
+                write(&root, mf)?;
+            }
+            let local_path = root.join("cue.mod/local-module.cue");
+            match &res.local {
+                // local-module.cue omits what module.cue (as written) already says.
+                Some(local) => {
+                    let base = match res.module {
+                        Some(m) => m,
+                        None => read(&root)?,
+                    };
+                    std::fs::write(&local_path, local.format_local(&base)).map_err(err)
+                }
+                // No module replaces remain: the file serves no purpose.
+                None => match std::fs::remove_file(&local_path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+                    _ => Ok(()),
+                },
+            }
         }
         ModCmd::Get { versions } => {
             let root = module_root()?;
@@ -304,9 +320,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
             replace,
             drop_replace,
         } => {
-            if !replace.is_empty() || !drop_replace.is_empty() {
-                return Err(Fail::unsupported("mod edit --replace/--drop-replace"));
-            }
+            let replaces = replace_edits(replace, drop_replace)?;
             let root = module_root()?;
             let mut mf = read(&root)?;
             if let Some(m) = module {
@@ -350,7 +364,78 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
                 mf.deps.remove(&key);
             }
             validate(&mf)?;
-            write(&root, &mf)
+            write(&root, &mf)?;
+            if replaces.is_empty() {
+                return Ok(());
+            }
+            edit_local(&root, &mf, &replaces)
         }
     }
+}
+
+/// A `--replace` (module path, replacement) or `--drop-replace` (module path, `None`) edit.
+type ReplaceEdit = (String, Option<String>);
+
+/// Go's `flagReplace` and `flagDropReplace` argument checks.
+fn replace_edits(replace: &[String], drop_replace: &[String]) -> Result<Vec<ReplaceEdit>> {
+    let flag_err = |flag: &str, a: &str, e: &dyn std::fmt::Display| {
+        Fail::new(format!("invalid argument {a:?} for \"--{flag}\" flag: {e}"))
+    };
+    let mut out = Vec::new();
+    for a in replace {
+        let Some((old, repl)) = a.split_once('=') else {
+            return Err(flag_err(
+                "replace",
+                a,
+                &format!("invalid replace {a:?}: missing '=' (want path@majorversion=replacement)"),
+            ));
+        };
+        let v = cuecue_registry::Version::new(old, "").map_err(|e| flag_err("replace", a, &e))?;
+        cuecue_registry::check_replacement(repl)
+            .map_err(|e| flag_err("replace", a, &format!("invalid replacement {repl:?}: {e}")))?;
+        out.push((v.path().to_owned(), Some(repl.to_owned())));
+    }
+    for a in drop_replace {
+        let v =
+            cuecue_registry::Version::new(a, "").map_err(|e| flag_err("drop-replace", a, &e))?;
+        out.push((v.path().to_owned(), None));
+    }
+    Ok(out)
+}
+
+/// Go's `runLocalEdits`: applies replace edits to `cue.mod/local-module.cue`, which lists
+/// every dependency of the main-module view; `base` is the edited `module.cue`.
+fn edit_local(root: &Path, base: &ModFile, edits: &[ReplaceEdit]) -> Result<()> {
+    let path = root.join("cue.mod/local-module.cue");
+    let mut local = match std::fs::read(&path) {
+        Ok(data) => ModFile::parse_local(&data, &path.display().to_string(), base).map_err(err)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => base.clone(),
+        Err(e) => return Err(err(e)),
+    };
+    for (mpath, repl) in edits {
+        match repl {
+            Some(r) => local
+                .deps
+                .entry(mpath.clone())
+                .or_default()
+                .replace_with
+                .clone_from(r),
+            None => {
+                if let Some(d) = local.deps.get_mut(mpath) {
+                    d.replace_with.clear();
+                    // A replace-only placeholder means nothing without its replace.
+                    if d.version.is_empty() {
+                        local.deps.remove(mpath);
+                    }
+                }
+            }
+        }
+    }
+    if !local.has_replace() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+            _ => Ok(()),
+        };
+    }
+    std::fs::write(&path, local.format_local(base)).map_err(err)
 }

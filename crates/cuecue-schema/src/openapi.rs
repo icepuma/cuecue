@@ -4,7 +4,10 @@
 
 mod build;
 
-pub use build::{GenConfig, generate};
+mod builtin;
+
+pub use build::{GenConfig, generate, generate_compact};
+pub use builtin::package;
 
 use cuecue_encoding::{Data, FileId};
 use cuecue_format::{Constraint, Node, NodeId, RelPos};

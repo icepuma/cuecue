@@ -21,6 +21,9 @@ pub(crate) struct Loc<'f> {
     pub(crate) display_root: Option<&'f str>,
     pub(crate) module: Option<Arc<Module>>,
     pub(crate) version: Option<String>,
+    /// The dependency module (`path@version`, as the resolver names it) whose files these are;
+    /// `None` for the main module.
+    pub(crate) dep: Option<&'f str>,
 }
 
 impl Loc<'_> {

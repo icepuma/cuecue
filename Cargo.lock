@@ -220,6 +220,7 @@ dependencies = [
  "cuecue-registry",
  "cuecue-schema",
  "cuecue-syntax",
+ "cuecue-tools",
  "flate2",
  "regex",
  "serde_json",
@@ -368,6 +369,16 @@ version = "0.1.0"
 dependencies = [
  "divan",
  "stacker",
+]
+
+[[package]]
+name = "cuecue-tools"
+version = "0.1.0"
+dependencies = [
+ "cuecue-eval",
+ "cuecue-format",
+ "cuecue-pkg",
+ "cuecue-syntax",
 ]
 
 [[package]]
