@@ -959,38 +959,9 @@ pub(crate) fn is_valid_ident(ident: &str) -> bool {
         .all(|c| letter(c) || digit(c) || c == '_' || c == '$')
 }
 
-/// Go's `literal.Label.Quote`: a double-quoted single-line string.
-// ponytail: approximates Go's isPrint with !is_control; exotic non-printables differ.
+/// Go's `literal.Label.Quote` (the same form as `literal.String`).
 pub(crate) fn quote_label(s: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' | '\\' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\u{7}' => out.push_str("\\a"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{b}' => out.push_str("\\v"),
-            c if c.is_control() => {
-                let n = c as u32;
-                if n < 0x10000 {
-                    let _ = write!(out, "\\u{n:04x}");
-                } else {
-                    let _ = write!(out, "\\U{n:08x}");
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    cuecue_syntax::literal::quote(s)
 }
 
 pub(crate) fn ident_name<'t>(t: &'t Tree<'_>, id: NodeId) -> &'t str {

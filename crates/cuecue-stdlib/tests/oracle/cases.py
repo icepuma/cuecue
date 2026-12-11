@@ -112,6 +112,8 @@ def net_cases():
     for p in PREFIXES:
         c += [("net.IPCIDR", [p]), ("net.ParseCIDR", [p])]
     c.append(("net.IPCIDR", [B(b"10.0.0.0/8")]))
+    # Quoted with Go's `strconv.IsPrint` tables: U+0378 is unassigned, U+00E9 printable.
+    c += [("net.ParseCIDR", ["1.2.3.4/\u0378"]), ("net.ParseCIDR", ["1.2.3.4/\u00e9"])]
     for ip, p in [("10.1.2.3", "10.0.0.0/8"), ("11.1.2.3", "10.0.0.0/8"), ("10.1.2.3", "10.1.2.3/32"),
                   ("1.2.3.4", "0.0.0.0/0"), ("::ffff:10.1.2.3", "10.0.0.0/8"), ("10.1.2.3", "::ffff:10.0.0.0/104"),
                   ("2001:db8::5", "2001:db8::/32"), ("2001:db9::5", "2001:db8::/32"), ("fe80::1%eth0", "fe80::/10"),

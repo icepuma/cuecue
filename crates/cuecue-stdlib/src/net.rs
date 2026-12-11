@@ -17,8 +17,6 @@ use dashu_int::{IBig, UBig};
 use std::fmt::Write as _;
 
 /// Go's `strconv.Quote` of possibly invalid UTF-8.
-// ponytail: non-ASCII runes count as printable unless `char::is_control`; Go uses `unicode.IsPrint`
-// tables. Switch to the `text` package's `strconv.Quote` once it lands.
 pub(crate) fn quote(s: &[u8]) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -39,7 +37,7 @@ pub(crate) fn quote(s: &[u8]) -> String {
                 c if c < ' ' || c == '\x7f' => {
                     let _ = write!(out, "\\x{:02x}", u32::from(c));
                 }
-                c if !is_print(c) => {
+                c if !cuecue_syntax::literal::is_print(c) => {
                     let _ = match u32::from(c) {
                         n @ ..0x10000 => write!(out, "\\u{n:04x}"),
                         n => write!(out, "\\U{n:08x}"),
@@ -54,13 +52,6 @@ pub(crate) fn quote(s: &[u8]) -> String {
     }
     out.push('"');
     out
-}
-
-fn is_print(c: char) -> bool {
-    c.is_ascii()
-        || !(c.is_control()
-            || c.is_whitespace()
-            || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}'))
 }
 
 /// A CUE `#IP` argument.
