@@ -1381,6 +1381,15 @@ mod tests {
     }
 
     #[test]
+    fn conflicts_list_the_references_their_values_came_through() {
+        // Go's AddClosedPositions: `a` at 2:4 brought in the 1.
+        let e = export_err("a: 1\nb: a\nb: 2\n");
+        let (msg, pos) = &e[0];
+        assert!(msg.contains("conflicting values"), "{msg}");
+        assert!(pos.iter().any(|p| p.ends_with("2:4")), "{pos:?}");
+    }
+
+    #[test]
     fn failed_bound_is_reported_at_the_bound_first() {
         let e = export_err("b: 5\nb: <3\n");
         let (msg, pos) = &e[0];

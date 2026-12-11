@@ -35,7 +35,7 @@ impl GroupId {
 }
 
 /// The closedness context a conjunct is evaluated in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CloseCtx {
     /// The group the conjunct's declarations belong to.
     pub group: GroupId,
@@ -50,6 +50,25 @@ pub(crate) struct CloseCtx {
     /// Reached through a disjunction term (Go's `IsOptional` cycle type), inherited by child
     /// fields.
     pub optional: bool,
+    /// Where the conjunct came from (Go's `posInfo.defID`): an entry of
+    /// [`crate::engine::Engine::defs`], inherited by child fields. Only for error positions,
+    /// so not part of equality.
+    pub def: u32,
+}
+
+impl PartialEq for CloseCtx {
+    fn eq(&self, o: &Self) -> bool {
+        (self.group, self.open, self.via, self.cyclic, self.optional)
+            == (o.group, o.open, o.via, o.cyclic, o.optional)
+    }
+}
+
+impl Eq for CloseCtx {}
+
+impl std::hash::Hash for CloseCtx {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        (self.group, self.open, self.via, self.cyclic, self.optional).hash(h);
+    }
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
@@ -159,6 +178,10 @@ pub(crate) struct Extra {
     pub attempt_only: bool,
     /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
     pub kind_conflict: bool,
+    /// Where the conjunct that set the scalar came from (Go's `scalarID`).
+    pub scalar_def: u32,
+    /// Where the conjunct that last restricted the kind came from (Go's `kindID`).
+    pub kind_def: u32,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
     /// The length of a closed list.

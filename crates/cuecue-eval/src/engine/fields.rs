@@ -108,7 +108,9 @@ impl Engine {
             .iter()
             .any(|d| matches!(d, Decl::Comprehension(_)));
         if (!has_embed && !has_comp) || has_field {
+            let outer = std::mem::replace(&mut self.cur_def, close.def);
             self.mark_struct(v, pos, Some(lit_expr));
+            self.cur_def = outer;
         }
         let ex = self.store.vm(v).extra();
         if let Some(r) = ex.structs.iter_mut().find(|r| r.sid == sid) {

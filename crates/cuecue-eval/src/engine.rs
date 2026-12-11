@@ -113,6 +113,11 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// Go's containments: for each [`crate::store::CloseCtx::def`], the position of the
+    /// reference that started it and its parent (index 0 is none).
+    pub(crate) defs: Vec<(crate::ir::Pos, u32)>,
+    /// The `def` of the conjunct whose value is being met, for conflict positions.
+    pub(crate) cur_def: u32,
     /// Validators running on a composite value, by function and position (see
     /// `check_composite_validators`).
     pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
@@ -136,6 +141,8 @@ impl Engine {
             next_comp: 0,
             probe: None,
             copying: Vec::new(),
+            defs: vec![(crate::ir::Pos::NONE, 0)],
+            cur_def: 0,
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),
             printing: Vec::new(),

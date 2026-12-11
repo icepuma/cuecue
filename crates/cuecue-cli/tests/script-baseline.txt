@@ -42,6 +42,7 @@ eval_concrete
 eval_datapkg
 eval_e_hidden
 eval_e_hidden_nested
+eval_errs
 eval_expr
 eval_flags
 eval_force

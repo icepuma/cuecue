@@ -58,7 +58,9 @@ impl Engine {
                         );
                         let mut ps = self.store.v(v).pos.clone();
                         ps.push(pos);
-                        self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
+                        let d = self.store.v(v).extra.as_ref().map_or(0, |e| e.scalar_def);
+                        self.closed_positions(&mut ps, d);
+                        self.err_at(v, msg, &ps);
                     }
                     return;
                 }
@@ -70,10 +72,14 @@ impl Engine {
                         return;
                     }
                 }
+                let d = self.cur_def;
                 let vx = self.store.vm(v);
                 vx.scalar = Some(concrete);
                 if !pos.is_none() {
                     vx.pos.push(pos);
+                }
+                if d != 0 || vx.extra.is_some() {
+                    vx.extra().scalar_def = d;
                 }
             }
         }
@@ -119,12 +125,42 @@ impl Engine {
                 ps.push(self.prog.pos(e));
             }
             ps.push(pos);
-            self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
+            let d = self.store.v(v).extra.as_ref().map_or(0, |e| e.kind_def);
+            self.closed_positions(&mut ps, d);
+            self.err_at(v, msg, &ps);
             self.store.vm(v).extra().kind_conflict = true;
             return false;
         }
         self.store.vm(v).kind = new;
+        self.note_kind_def(v);
         true
+    }
+
+    /// Go's `kindID`: the conjunct that last restricted the kind.
+    fn note_kind_def(&mut self, v: VertexId) {
+        let d = self.cur_def;
+        let vx = self.store.vm(v);
+        if d != 0 || vx.extra.is_some() {
+            vx.extra().kind_def = d;
+        }
+    }
+
+    /// Go's `AddClosedPositions` for a conflict: the references the two conflicting
+    /// conjuncts came through (`AncestorPositions` of `d` and of the current conjunct).
+    fn closed_positions(&self, ps: &mut Vec<Pos>, d: u32) {
+        for mut d in [d, self.cur_def] {
+            while d != 0 {
+                let (p, parent) = self.defs[d as usize];
+                if !p.is_none() && !ps.contains(&p) {
+                    ps.push(p);
+                }
+                d = parent;
+            }
+        }
+    }
+
+    fn err_at(&mut self, v: VertexId, msg: String, ps: &[Pos]) {
+        self.add_err(v, Bottom::eval(msg).at_all(ps).arc());
     }
 
     /// The struct or list literal that set the kind of `v`, when it describes `v`.
@@ -150,11 +186,14 @@ impl Engine {
             );
             let mut ps = self.store.v(v).pos.clone();
             ps.push(pos);
-            self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
+            let d = self.store.v(v).extra.as_ref().map_or(0, |e| e.kind_def);
+            self.closed_positions(&mut ps, d);
+            self.err_at(v, msg, &ps);
             self.store.vm(v).extra().kind_conflict = true;
             return;
         }
         self.store.vm(v).kind = new;
+        self.note_kind_def(v);
         if let Some(e) = lit {
             self.store.vm(v).extra().literal.get_or_insert(e);
         }

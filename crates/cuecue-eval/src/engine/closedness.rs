@@ -213,6 +213,7 @@ impl Engine {
             via: ctx.via,
             cyclic: ctx.cyclic,
             optional: ctx.optional,
+            def: ctx.def,
         }
     }
 
@@ -234,12 +235,14 @@ impl Engine {
         } else {
             self.groups.nest(inner.group, outer.group)
         };
+        // Go schedules the referenced conjuncts with the reference's `CloseInfo`.
         CloseCtx {
             group,
             open: inner.open,
             via: outer.via.or(inner.via),
             cyclic: outer.cyclic,
             optional: outer.optional,
+            def: outer.def,
         }
     }
 
