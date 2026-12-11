@@ -255,15 +255,6 @@ impl Context {
             } else {
                 let postfix = p.postfix_aliases();
                 p.pivot = p.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
-                if p.pivot.is_some() {
-                    // The first pass counts the references leaving `v`.
-                    p.data(v);
-                    p.t = Tree::new("");
-                    p.imports.clear();
-                    if let Some(s) = &mut p.pivot {
-                        p.ctx.rt.pivot_counted(s);
-                    }
-                }
                 let mut decls = p.data(v);
                 if let Some(mut s) = p.pivot.take() {
                     let lets = p.ctx.rt.pivot_lets(&mut s);

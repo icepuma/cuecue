@@ -67,6 +67,7 @@ def_functions
 def_inline
 def_issue2251
 def_issue2252
+def_issue3476
 def_issue3484
 def_issue3646
 def_issue4350
@@ -114,6 +115,7 @@ eval_import_bad
 eval_import_unused
 eval_incomplete
 eval_issue1745
+eval_issue2944
 eval_issue3376
 eval_issue4176
 eval_issue4449

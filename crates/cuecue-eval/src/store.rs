@@ -240,6 +240,10 @@ pub(crate) enum KindExpr {
 pub(crate) struct Extra {
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// The vertex this one shares in Go, though its conjuncts were unified in here as a
+    /// temporary's lookups look through sharing (see `Engine::finish_sharing`): Go's vertex
+    /// has no arcs of its own then.
+    pub inline_shared: Option<VertexId>,
     /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
     /// the result take the path of the call site followed by their path within the
     /// result; errors at or under the arguments take the path of the call site.

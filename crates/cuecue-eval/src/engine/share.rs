@@ -36,10 +36,10 @@ impl Engine {
         // The vertex would take its closedness from `w` (Go: an open value is not shared into
         // a closed node). An opened reference shares (Go's `OpenExpr` schedules its operand),
         // marking the vertex `opened_shared`.
-        if !close.group.is_none() {
+        let t = self.store.deref(w);
+        if !close.group.is_none() && !self.store.v(t).label.is_def() {
             return false;
         }
-        let t = self.store.deref(w);
         !self.store.v(w).conjuncts.is_empty()
             && t != v
             && !self.is_ancestor(t, v)
@@ -162,6 +162,9 @@ impl Engine {
         // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in as well, though held
         // till here as Go holds it, so that what came after it is unified in first.
         if self.inline_between(VertexId(0), v) || !self.store.v(v).arcs.is_empty() {
+            if self.store.v(v).arcs.is_empty() {
+                self.store.vm(v).extra().inline_shared = Some(w);
+            }
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);
