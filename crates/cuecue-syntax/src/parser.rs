@@ -19,7 +19,7 @@ pub(crate) const MAX_NEST: u32 = 10_000;
 /// Go's `maxChainLevel`: the deepest nesting of syntax built iteratively (chained fields,
 /// binary expressions, selectors, indexes and calls).
 pub(crate) const MAX_CHAIN: u32 = 100_000;
-/// Like Go: give up after this many (deduplicated) errors.
+/// Like Go: give up at the next error once this many (deduplicated) errors are recorded.
 const MAX_ERRORS: usize = 11;
 /// Hard cap on error reports, deduplicated or not, as a termination guarantee.
 const MAX_ERROR_CALLS: u32 = 10_000;
@@ -50,6 +50,9 @@ pub struct ParseOptions {
     /// Also record Go's comment attachment to every node, for [`crate::Ast::node_comments`]
     /// (what a formatter needs). Off by default: it costs time on files with comments.
     pub node_comments: bool,
+    /// Print a trace of the parsed productions and tokens to stdout, like Go's `parser.Trace`
+    /// mode (what `CUE_DEBUG=parsertrace=1` turns on in `cue`).
+    pub trace: bool,
 }
 
 impl ParseOptions {
@@ -63,6 +66,13 @@ impl ParseOptions {
     #[must_use]
     pub fn with_node_comments(mut self) -> Self {
         self.node_comments = true;
+        self
+    }
+
+    /// Sets [`ParseOptions::trace`].
+    #[must_use]
+    pub fn with_trace(mut self) -> Self {
+        self.trace = true;
         self
     }
 }
@@ -144,8 +154,6 @@ struct Parser<'a> {
     bail: bool,
 
     closers: Vec<T>,
-    sync_pos: i64,
-    sync_cnt: u32,
     nest: u32,
     chain: u32,
     no_func_syntax_before: u32,
@@ -165,6 +173,30 @@ struct Parser<'a> {
     scratch_args: Vec<Arg>,
     scratch_params: Vec<Param>,
     scratch_spans: Vec<Span>,
+
+    /// Go's `trace` and `indent`: see [`ParseOptions::trace`].
+    trace: bool,
+    indent: usize,
+    /// While tracing, the token to print in place of `tok` at the next `next0` (Go prints the
+    /// `)` that ends an interpolated expression, not the resumed string segment).
+    trace_as: Option<Token>,
+    /// The position and depth at [`Parser::stop`].
+    trace_stop: (u32, usize),
+}
+
+/// Go's `defer un(trace(p, name))` around a parse function's body.
+macro_rules! traced {
+    ($self:ident, $name:literal, $body:expr) => {{
+        let trace = $self.trace;
+        if trace {
+            $self.trace_open($name);
+        }
+        let r = $body;
+        if trace {
+            $self.trace_close();
+        }
+        r
+    }};
 }
 
 macro_rules! commit {
@@ -208,8 +240,6 @@ impl<'a> Parser<'a> {
             err_calls: 0,
             bail: false,
             closers: Vec::new(),
-            sync_pos: -1,
-            sync_cnt: 0,
             nest: 0,
             chain: 0,
             no_func_syntax_before: 0,
@@ -226,6 +256,10 @@ impl<'a> Parser<'a> {
             scratch_args: Vec::new(),
             scratch_params: Vec::new(),
             scratch_spans: Vec::new(),
+            trace: opts.trace,
+            indent: 0,
+            trace_as: None,
+            trace_stop: (0, 0),
         };
         p.ast.exprs.reserve(src.len() / 8);
         p.next();
@@ -241,7 +275,7 @@ impl<'a> Parser<'a> {
         }
         self.err_calls += 1;
         if self.err_calls > MAX_ERROR_CALLS {
-            self.bail = true;
+            self.stop();
             return;
         }
         let map = self
@@ -251,14 +285,24 @@ impl<'a> Parser<'a> {
         if self.last_err_line == Some(line) {
             return; // discard - likely a spurious error
         }
+        if self.diags.len() >= MAX_ERRORS {
+            self.stop(); // Go panics out of the parse: "too many errors"
+            return;
+        }
         self.last_err_line = Some(line);
         self.diags.push(Diagnostic {
             file: self.file,
             span: Span::new(pos, pos),
             message: msg.into(),
         });
-        if self.diags.len() >= MAX_ERRORS {
+    }
+
+    /// Go's panic out of the parse: from here on every token reads as EOF. A trace ends as Go's
+    /// deferred `un` calls end it: closing what is open, at the current position.
+    fn stop(&mut self) {
+        if !self.bail {
             self.bail = true;
+            self.trace_stop = (self.pos(), self.indent);
         }
     }
 
@@ -307,7 +351,90 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Go's `printTrace`: the current position, indentation dots, then `msg`.
+    #[cold]
+    #[inline(never)]
+    fn print_trace(&mut self, msg: &str) {
+        use std::io::Write;
+        const DOTS: &str = ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ";
+        let pos = if self.bail {
+            self.trace_stop.0
+        } else {
+            self.pos()
+        };
+        let map = self
+            .line_map
+            .get_or_insert_with(|| SourceMap::new(self.src));
+        // Go's token.File has no line starting at the end of the file.
+        let lc = if pos as usize == self.src.len() && self.src.ends_with('\n') {
+            let lc = map.line_col(pos - 1);
+            crate::LineCol {
+                line: lc.line,
+                col: lc.col + 1,
+            }
+        } else {
+            map.line_col(pos)
+        };
+        let mut out = format!("{:5}:{:3}: ", lc.line, lc.col);
+        let mut i = 2 * self.indent;
+        while i > DOTS.len() {
+            out.push_str(DOTS);
+            i -= DOTS.len();
+        }
+        out.push_str(&DOTS[..i]);
+        out.push_str(msg);
+        out.push('\n');
+        let _ = std::io::stdout().lock().write_all(out.as_bytes());
+    }
+
+    /// Go's `trace`.
+    #[cold]
+    #[inline(never)]
+    fn trace_open(&mut self, name: &str) {
+        if !self.bail {
+            self.print_trace(&format!("{name} ("));
+        }
+        self.indent += 1;
+    }
+
+    /// Go's `un`.
+    #[cold]
+    #[inline(never)]
+    fn trace_close(&mut self) {
+        self.indent -= 1;
+        if !self.bail || self.indent < self.trace_stop.1 {
+            self.print_trace(")");
+        }
+    }
+
+    /// The token printing at the start of Go's `next0`.
+    #[cold]
+    #[inline(never)]
+    fn trace_token(&mut self) {
+        if self.tok.kind == T::Illegal && self.tok.span == Span::default() {
+            return; // like Go, not the initial (unset) token
+        }
+        if self.bail {
+            return;
+        }
+        let tok = self.trace_as.take().unwrap_or(self.tok);
+        let k = tok.kind;
+        let msg = if k.is_literal() {
+            format!("{k} {}", tok.span.text(self.src))
+        } else if k.is_operator() || k.is_keyword() {
+            format!("\"{k}\"")
+        } else {
+            k.to_string()
+        };
+        let saved = std::mem::replace(&mut self.tok, tok);
+        self.print_trace(&msg);
+        self.tok = saved;
+    }
+
     fn next0(&mut self) {
+        if self.trace {
+            self.trace_token();
+        }
         if self.bail {
             self.tok = self.eof_token();
             return;
@@ -393,24 +520,11 @@ impl<'a> Parser<'a> {
         true
     }
 
+    /// Go's `syncExpr`. Its progress check at a comma compares against `syncPos`, which starts
+    /// as `token.NoPos`; `NoPos` sorts after every valid position, so the check never passes,
+    /// `syncPos` is never set, and Go skips to the end of the file. So do we.
     fn sync_expr(&mut self) {
-        loop {
-            match self.tok.kind {
-                T::Comma => {
-                    let pos = i64::from(self.pos());
-                    if pos == self.sync_pos && self.sync_cnt < 10 {
-                        self.sync_cnt += 1;
-                        return;
-                    }
-                    if self.sync_pos < pos {
-                        self.sync_pos = pos;
-                        self.sync_cnt = 0;
-                        return;
-                    }
-                }
-                T::Eof => return,
-                _ => {}
-            }
+        while self.tok.kind != T::Eof {
             self.next();
         }
     }

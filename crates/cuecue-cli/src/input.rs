@@ -6,65 +6,29 @@ use std::fmt::Write as _;
 use std::io::{self, Read as _};
 
 use cuecue::{DataOptions, LoadConfig, Loader, OsFs};
-use cuecue_encoding::{Data, FileId, json, toml, yaml};
-use cuecue_load::TagVar;
+use cuecue_encoding::{Data, FileId, json, yaml};
+use cuecue_load::{FileKind, Interpretation, TagVar};
 
 use crate::{Fail, Result};
 
-/// The data formats `cue` reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DataFmt {
-    Json,
-    Jsonl,
-    Yaml,
-    Toml,
-    /// `xml+koala:`
-    Koala,
-    /// `ini`, with its `flavor=` (`""` for the generic flavor).
-    Ini(&'static str),
-}
-
-/// One non-CUE input, decoded later.
+/// One data file argument, read by the loader (its qualifier handling: `json:`,
+/// `jsonschema+strict:`, `ini+flavor=git:`, ...).
 #[derive(Debug)]
 pub(crate) struct DataFile {
     /// As `cue` names it in positions: `./a.json` or `-`.
     pub display: String,
     /// As `cue` names it in decode errors that carry no position (an absolute path or `-`).
     pub long_name: String,
-    pub fmt: DataFmt,
-    pub src: String,
-    /// `jsonschema:` or `openapi:`: the data is a schema to convert.
-    pub interp: Option<Interp>,
-    /// Options of the interpretation (`jsonschema+strict:`): name and value.
-    pub interp_opts: Vec<(String, bool)>,
+    /// The file; an `openapi+cue:` schema is converted to JSON.
+    pub file: cuecue_load::DataFile,
 }
 
-/// How a data file is interpreted (`cue`'s `jsonschema:` and `openapi:` qualifiers).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Interp {
-    JsonSchema,
-    OpenApi,
-}
-
-/// The classified positional arguments.
+/// The positional arguments as the loader reads them.
 #[derive(Debug, Default)]
 pub(crate) struct Inputs {
-    /// Packages, directories and `.cue` files, relative to the filesystem root.
-    pub cue: Vec<String>,
     pub data: Vec<DataFile>,
-    /// CUE read from stdin.
-    pub stdin_cue: Option<String>,
-}
-
-fn data_fmt(q: &str) -> Option<DataFmt> {
-    Some(match q {
-        "json" => DataFmt::Json,
-        "jsonl" | "ldjson" | "ndjson" => DataFmt::Jsonl,
-        "yaml" | "yml" => DataFmt::Yaml,
-        "toml" => DataFmt::Toml,
-        "ini" => DataFmt::Ini(""),
-        _ => return None,
-    })
+    /// CUE files or packages are among them.
+    pub cue: bool,
 }
 
 /// The filesystem view: rooted at the module root (or the working directory), with the
@@ -88,124 +52,47 @@ impl Env {
         );
         Ok(Env { root, cwd: rel })
     }
-
-    /// A path relative to the filesystem root.
-    pub(crate) fn path(&self, arg: &str) -> String {
-        if self.cwd.is_empty() {
-            return arg.to_owned();
-        }
-        let a = arg.strip_prefix("./").unwrap_or(arg);
-        if a == "." {
-            format!("./{}", self.cwd)
-        } else {
-            format!("./{}/{a}", self.cwd)
-        }
-    }
 }
 
-/// Splits positional arguments into CUE and data inputs and reads the data.
+/// Reads the positional arguments with the loader: the data files, and whether there is CUE.
 pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
     let mut inp = Inputs::default();
-    let mut qual: Option<String> = None;
-    for a in args {
-        let (q, name) = match a.split_once(':') {
-            Some((q, n))
-                if !q.is_empty()
-                    && !q.contains(['/', '.'])
-                    && q.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '=')) =>
-            {
-                (Some(q.to_owned()), n)
-            }
-            _ => (None, a.as_str()),
-        };
-        if name.is_empty() {
-            qual = q;
-            continue;
-        }
-        // A standalone qualifier applies to all files after it.
-        let q = q.or_else(|| qual.clone());
-        let ext = name
-            .rsplit_once('.')
-            .map(|(_, e)| e)
-            .filter(|_| !name.ends_with('/'));
-        // `interp+tag+…`: an encoding (`openapi+yaml:` reads YAML whatever the extension)
-        // or options such as `strict` and `strictKeywords=0`.
-        let full_q = q.clone();
-        let mut parts = q.as_deref().map(|q| q.split('+')).into_iter().flatten();
-        let q = parts.next().map(str::to_owned);
-        let mut enc = None;
-        let mut interp_opts = Vec::new();
-        for t in parts {
-            match t {
-                "yaml" | "json" | "cue" => enc = Some(t),
-                _ => {
-                    let (k, v) = t.split_once('=').unwrap_or((t, "true"));
-                    interp_opts.push((k.to_owned(), !matches!(v, "0" | "false")));
-                }
-            }
-        }
-        let interp = match q.as_deref() {
-            Some("jsonschema") => Some(Interp::JsonSchema),
-            Some("openapi") => Some(Interp::OpenApi),
-            _ => None,
-        };
-        let fmt = match q.as_deref() {
-            _ if let Some(f) = crate::encodings::input_format(full_q.as_deref(), ext)? => Some(f),
-            Some("cue") => None,
-            Some(_) if interp.is_some() => Some(match enc.or(ext) {
-                Some("yaml" | "yml") => DataFmt::Yaml,
-                _ => DataFmt::Json,
-            }),
-            Some(q) => Some(data_fmt(q).ok_or_else(|| Fail::new(format!("unknown filetype {q}")))?),
-            None => ext.and_then(data_fmt),
-        };
-        let Some(fmt) = fmt else {
-            if name == "-" {
-                inp.stdin_cue = Some(read_stdin()?);
-            } else if q.is_some() || ext == Some("cue") {
-                inp.cue.push(env.path(name));
+    if args.is_empty() {
+        return Ok(inp);
+    }
+    stat(args)?;
+    let mut cfg = LoadConfig::new(env.cwd.clone());
+    if args.iter().any(|a| a == "-") {
+        cfg.stdin = Some(read_stdin()?);
+    }
+    let fs = OsFs::new(&env.root);
+    let insts = Loader::with_config(&fs, cfg)
+        .load(args)
+        .map_err(|e| Fail::new(e.to_string()))?;
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
+    ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
+    for inst in insts {
+        inp.cue |= !inst.files.is_empty();
+        for mut file in inst.data {
+            let display = ctx.display(&file.path);
+            let long_name = if display == "-" {
+                display.clone()
             } else {
-                // Packages, directories, `./...` and `dir:pkg` keep their qualifier.
-                inp.cue.push(env.path(a));
+                let p = file.path.trim_start_matches("./");
+                env.root.join(p).display().to_string()
+            };
+            // `openapi+cue:`: a schema written as CUE, converted through its JSON value.
+            if file.kind == FileKind::Cue && file.interpretation.is_some() {
+                let v = ctx.compile_source(&display, file.text().unwrap_or_default())?;
+                file.content = cuecue_load::Content::Text(ctx.export_json(v)?);
+                file.kind = FileKind::Json;
             }
-            continue;
-        };
-        let (src, display, long_name) = if name == "-" {
-            (read_stdin()?, "-".to_owned(), "-".to_owned())
-        } else {
-            let abs = std::env::current_dir().map_or_else(|_| name.into(), |d| d.join(name));
-            let src = std::fs::read_to_string(name).map_err(|e| {
-                Fail::new(if e.kind() == io::ErrorKind::NotFound {
-                    format!("stat {}: no such file or directory", abs.display())
-                } else {
-                    format!("open {}: {e}", abs.display())
-                })
-            })?;
-            let display =
-                if name.starts_with("./") || name.starts_with("../") || name.starts_with('/') {
-                    name.to_owned()
-                } else {
-                    format!("./{name}")
-                };
-            (src, display, abs.display().to_string())
-        };
-        // `openapi+cue:`: a schema written as CUE, converted through its JSON value.
-        let src = if interp.is_some() && enc == Some("cue") {
-            let mut ctx = cuecue::Context::new();
-            let v = ctx.compile_source(&display, &src)?;
-            ctx.export_json(v)?
-        } else {
-            src
-        };
-        inp.data.push(DataFile {
-            display,
-            long_name,
-            fmt,
-            src,
-            interp,
-            interp_opts,
-        });
+            inp.data.push(DataFile {
+                display,
+                long_name,
+                file,
+            });
+        }
     }
     Ok(inp)
 }
@@ -219,26 +106,38 @@ fn read_stdin() -> Result<String> {
 }
 
 impl DataFile {
+    pub(crate) fn src(&self) -> &str {
+        self.file.text().unwrap_or_default()
+    }
+
+    pub(crate) fn kind(&self) -> FileKind {
+        self.file.kind
+    }
+
+    /// The explicit interpretation (`jsonschema:`, `openapi:`), if any.
+    pub(crate) fn interp(&self) -> Option<Interpretation> {
+        self.file
+            .interpretation
+            .filter(|i| *i != Interpretation::Auto)
+    }
+
+    /// The qualifier that reads the file the same way (`yaml:`, `ini+flavor=git:`).
+    pub(crate) fn qualifier(&self) -> String {
+        match self.kind() {
+            FileKind::XmlKoala => "koala:".to_owned(),
+            FileKind::Ini(Some(f)) => format!("ini+flavor={f}:"),
+            k => format!("{}:", k.encoding()),
+        }
+    }
+
     /// Decodes the file, with errors as `cue` prints them.
     pub(crate) fn decode(&self) -> Result<Data<'_>> {
-        let r = match self.fmt {
-            DataFmt::Json => json::decode(&self.src, FileId(0)),
-            DataFmt::Jsonl => json::decode_stream(&self.src, FileId(0)),
-            DataFmt::Yaml => yaml::decode_stream(&self.src, FileId(0)),
-            DataFmt::Toml => toml::decode(&self.src, FileId(0)),
-            DataFmt::Koala => cuecue_encoding::xml::decode_koala(&self.src, FileId(0)),
-            DataFmt::Ini(f) => cuecue_encoding::ini::decode(
-                &self.src,
-                FileId(0),
-                &cuecue_encoding::ini::Config::flavor(f).unwrap_or_default(),
-            ),
-        };
-        r.map_err(|e| {
+        self.file.decode(FileId(0)).map_err(|e| {
             let mut m = e.cue_message(&self.long_name);
             if e.location == cuecue_encoding::Location::Span
                 && let Some(sp) = e.span
             {
-                let lc = cuecue_encoding::line_col(&self.src, sp);
+                let lc = cuecue_encoding::line_col(self.src(), sp);
                 m = format!("{m}:\n    {}:{}:{}", self.display, lc.line, lc.col);
             }
             Fail::new(m)
@@ -267,6 +166,8 @@ pub(crate) struct Loaded {
     /// Per value: the file comments and `package` clause of its instance (`cue def`), or
     /// empty for `-e` values and files without a package.
     pub heads: Vec<String>,
+    /// Per value: the instance value it was evaluated in, where its references resolve.
+    pub roots: Vec<cuecue::Value>,
     /// Per value: the `-l` labels it is placed under ([`cuecue::Selected::placement`]).
     pub places: Vec<Vec<String>>,
     /// Per value: its instance's ID (Go's `build.Instance.ID()`) when there are several
@@ -476,6 +377,19 @@ fn embed_schema(
     })
 }
 
+/// Go's `cuedebug.Flags.ParserTrace` from `CUE_DEBUG`: comma-separated `name[=bool]` flags.
+fn parser_trace(debug: &str) -> bool {
+    debug
+        .split(',')
+        .fold(false, |on, f| match f.split_once('=') {
+            Some((k, v)) if k.eq_ignore_ascii_case("parsertrace") => {
+                matches!(v, "1" | "t" | "T" | "true" | "TRUE" | "True")
+            }
+            None if f.eq_ignore_ascii_case("parsertrace") => true,
+            _ => on,
+        })
+}
+
 /// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
 /// `-e` expressions applied.
 pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
@@ -485,6 +399,7 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
     cfg.tags = opts.tags.to_vec();
     cfg.proto_paths = opts.proto.0.to_vec();
     cfg.proto_package = opts.proto.1.map(str::to_owned);
+    cfg.parser_trace = parser_trace(&std::env::var("CUE_DEBUG").unwrap_or_default());
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }
@@ -492,10 +407,10 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
-    let deps = crate::deps::Deps::new(env.root.join(&env.cwd));
+    let deps = crate::deps::Deps::new(&env.root.join(&env.cwd)).map_err(Fail::new)?;
     let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_interpreter(cuecue_schema::interpreter());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let built = ctx.build_instances(insts, &opts.build)?;
@@ -503,12 +418,14 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         ctx,
         values: Vec::new(),
         heads: Vec::new(),
+        roots: Vec::new(),
         places: Vec::new(),
         ids: Vec::new(),
     };
     let several = built.instances.len() > 1;
     for s in built.values {
         l.places.push(s.placement);
+        l.roots.push(s.root);
         l.ids.push(if several {
             built.instances[s.instance].id.clone()
         } else {
@@ -534,7 +451,7 @@ pub(crate) fn data_labels(
     let fs = OsFs::new(&env.root);
     let loader = Loader::with_config(&fs, LoadConfig::new(env.cwd.clone()));
     let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
-    let mut ctx = cuecue::Context::new();
+    let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let mut out = Vec::new();
     for i in &insts {

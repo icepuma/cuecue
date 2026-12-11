@@ -877,8 +877,12 @@ impl Syn<'_> {
     }
 
     fn merge(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
-        // A value that contains itself is a structural cycle, as Go's evaluator reports.
-        let key = src.map(|v| self.rt.resolved(v));
+        // A value that contains itself is a structural cycle, as Go's evaluator reports. One
+        // sharing another stands for itself (it is not inside the value it shares).
+        let key = src.map(|v| {
+            self.rt.resolved(v);
+            self.rt.eng.store.deref_unshared(v)
+        });
         if let Some(k) = key {
             if self.merging.contains(&k) {
                 return Expr::Error("structural cycle".into());

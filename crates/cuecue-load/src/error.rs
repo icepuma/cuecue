@@ -71,3 +71,13 @@ impl fmt::Display for LoadError {
 }
 
 impl std::error::Error for LoadError {}
+
+/// An I/O error as Go's `syscall.Errno` reads: the OS message in lower case, without Rust's
+/// ` (os error N)` suffix.
+pub(crate) fn go_io_error(e: &std::io::Error) -> String {
+    let s = e.to_string();
+    let s = s.split(" (os error ").next().unwrap_or(&s);
+    let mut c = s.chars();
+    c.next()
+        .map_or_default(|f| f.to_lowercase().chain(c).collect())
+}

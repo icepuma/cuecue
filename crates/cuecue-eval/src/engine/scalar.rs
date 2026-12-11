@@ -104,7 +104,7 @@ impl Engine {
     fn meet_kind(&mut self, v: VertexId, k: Kind, val: &Value, pos: Pos) -> bool {
         let old = self.store.v(v).kind;
         // Go's updateNodeType: once the kinds conflicted, later values add no conflict.
-        if old.is_bottom() {
+        if self.kind_conflicted(v) {
             return false;
         }
         let new = old.meet(k);
@@ -124,11 +124,15 @@ impl Engine {
             }
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
-            self.store.vm(v).kind = Kind::BOTTOM;
+            self.store.vm(v).extra().kind_conflict = true;
             return false;
         }
         self.store.vm(v).kind = new;
         true
+    }
+
+    fn kind_conflicted(&self, v: VertexId) -> bool {
+        (self.store.v(v).extra.as_ref()).is_some_and(|e| e.kind_conflict)
     }
 
     /// The struct or list literal that set the kind of `v`, when it describes `v`.
@@ -143,7 +147,7 @@ impl Engine {
     /// Kind restriction from a struct or list literal.
     pub(crate) fn meet_kind_only(&mut self, v: VertexId, k: Kind, lit: Option<ExprId>, pos: Pos) {
         let old = self.store.v(v).kind;
-        if old.is_bottom() {
+        if self.kind_conflicted(v) {
             return;
         }
         let new = old.meet(k);
@@ -158,7 +162,7 @@ impl Engine {
             let mut ps = self.store.v(v).pos.clone();
             ps.push(pos);
             self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());
-            self.store.vm(v).kind = Kind::BOTTOM;
+            self.store.vm(v).extra().kind_conflict = true;
             return;
         }
         self.store.vm(v).kind = new;

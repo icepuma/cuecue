@@ -12,7 +12,7 @@ use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, Pos};
 use crate::kind::DefaultMode;
-use crate::store::{DisjKey, Disjunct, Status, VertexId};
+use crate::store::{ConjExpr, DisjKey, Disjunct, Status, VertexId};
 use crate::value::Value;
 
 /// A result of the cross product so far (Go's disjunct `nodeContext`): the terms chosen,
@@ -42,6 +42,9 @@ impl Engine {
         let disjs = ctx.disjunctions.clone();
         let ex = self.store.v(v).extra.as_ref();
         let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
+        // Within a disjunct, the disjunctions it leaves to later steps of the enclosing cross
+        // product stay left out in its own disjuncts.
+        let inherited: Vec<DisjKey> = ex.map_or_default(|e| e.deferred.clone());
         let left = ex.map_or(DefaultMode::Maybe, |e| e.left_mode);
         let mut cross = vec![Partial {
             choices: base.clone(),
@@ -49,9 +52,14 @@ impl Engine {
             orig: DefaultMode::Maybe,
             value: Value::Vertex(v),
         }];
+        // Go: within a disjunct that is only attempted (an earlier step of an enclosing cross
+        // product), no step finalizes, as more conjuncts may still come.
+        let outer_attempt = self.outer_attempt_only(v);
         for (k, d) in disjs.iter().enumerate() {
-            let last = k + 1 == disjs.len();
-            let deferred: Vec<DisjKey> = disjs[k + 1..].iter().map(|x| x.key).collect();
+            let last = k + 1 == disjs.len() && !outer_attempt;
+            let deferred: Vec<DisjKey> = (inherited.iter().copied())
+                .chain(disjs[k + 1..].iter().map(|x| x.key))
+                .collect();
             let mut errs: Vec<Arc<Bottom>> = Vec::new();
             let mut tmp: Vec<(Partial, VertexId)> = Vec::new();
             let (mut left_drops, mut right_drops) = (true, true);
@@ -60,7 +68,7 @@ impl Engine {
                     let m = DefaultMode::of_term(d.has_defaults, *marked);
                     let mut choices = p.choices.clone();
                     choices.push((d.key, u32::try_from(j).unwrap_or(u32::MAX)));
-                    let dv = self.disjunct_vertex(v, choices.clone(), &deferred, p.mode);
+                    let dv = self.disjunct_vertex(v, choices.clone(), &deferred, p.mode, !last);
                     // Until the last step a disjunct misses the deferred disjunctions: like
                     // Go's `attemptOnly`, it is only expanded, and only its own errors that no
                     // further conjunct can resolve eliminate it.
@@ -186,6 +194,7 @@ impl Engine {
         choices: Vec<(DisjKey, u32)>,
         deferred: &[DisjKey],
         left: DefaultMode,
+        attempt_only: bool,
     ) -> VertexId {
         let dv = self.store.new_vertex(self.store.v(v).label, Some(v));
         let conjuncts = self.store.v(v).conjuncts.clone();
@@ -198,17 +207,35 @@ impl Engine {
         ex.choices = choices;
         ex.deferred = deferred.to_vec();
         ex.left_mode = left;
+        ex.attempt_only = attempt_only;
         dv
+    }
+
+    /// Whether the nearest disjunct at or above `v` is only attempted (Go's `outerRunMode`).
+    fn outer_attempt_only(&self, v: VertexId) -> bool {
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let x = self.store.v(c);
+            if x.is_disjunct {
+                return x.extra.as_ref().is_some_and(|e| e.attempt_only);
+            }
+            cur = x.parent;
+        }
+        false
     }
 
     /// Go's `appendDisjunct`: adds `x` unless an equal result is there, whose default mode
     /// then becomes `Is` if `x`'s is.
     fn append_disjunct(&mut self, out: &mut Vec<Partial>, x: Partial) {
         for d in out.iter_mut() {
-            if self.comparable(&d.value)
-                && self.comparable(&x.value)
-                && self.same_value(&d.value, &x.value)
-            {
+            let same = if self.comparable(&d.value) && self.comparable(&x.value) {
+                self.same_value(&d.value, &x.value)
+            } else if let (Value::Vertex(a), Value::Vertex(b)) = (&d.value, &x.value) {
+                self.equal_partial(*a, *b)
+            } else {
+                false
+            };
+            if same {
                 if x.mode == DefaultMode::Is {
                     d.mode = DefaultMode::Is;
                 }
@@ -216,6 +243,79 @@ impl Engine {
             }
         }
         out.push(x);
+    }
+
+    /// Go's `equalPartialNode`: whether two disjuncts that are not finalized yet are equal so
+    /// far. Their values so far are equal, they have the same fields, and the conjuncts still
+    /// to evaluate are the same expressions (Go's `equalTasks`).
+    fn equal_partial(&mut self, x: VertexId, y: VertexId) -> bool {
+        let (x, y) = (self.store.deref(x), self.store.deref(y));
+        if x == y {
+            return true;
+        }
+        let (xs, ys) = (self.store.v(x), self.store.v(y));
+        match (
+            xs.status >= Status::Finalizing,
+            ys.status >= Status::Finalizing,
+        ) {
+            (true, true) => return self.same_value(&Value::Vertex(x), &Value::Vertex(y)),
+            (false, false) => {}
+            _ => return false,
+        }
+        if xs.err.is_some()
+            || ys.err.is_some()
+            || xs.kind != ys.kind
+            || xs.is_struct != ys.is_struct
+            || xs.is_list != ys.is_list
+            || xs.list_open != ys.list_open
+            || xs.is_disjunction
+            || ys.is_disjunction
+            || xs.arcs.len() != ys.arcs.len()
+            || xs.patterns().len() != ys.patterns().len()
+            || xs.allowed().len() != ys.allowed().len()
+        {
+            return false;
+        }
+        // Only an unevaluated vertex still has its conjuncts to evaluate; a disjunct's own are
+        // those of the disjunction's vertex.
+        if xs.status == Status::Unprocessed || ys.status == Status::Unprocessed {
+            let key = |c: &crate::store::Conjunct| match &c.expr {
+                ConjExpr::Expr(e) => (0, e.0),
+                ConjExpr::Value(Value::Vertex(w)) => (1, w.0),
+                ConjExpr::Value(_) => (2, 0),
+            };
+            let mut a: Vec<_> = xs.conjuncts.iter().map(key).collect();
+            let mut b: Vec<_> = ys.conjuncts.iter().map(key).collect();
+            a.sort_unstable();
+            b.sort_unstable();
+            if a != b || a.contains(&(2, 0)) {
+                return false;
+            }
+        }
+        let (ax, ay) = (xs.arcs.clone(), ys.arcs.clone());
+        match (xs.scalar.clone(), ys.scalar.clone()) {
+            (None, None) => {}
+            (Some(a), Some(b)) => {
+                if !self.same_value(&a, &b) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        for a in ax {
+            let la = (self.store.v(a).label, self.store.v(a).arc_type);
+            let Some(b) = ay
+                .iter()
+                .copied()
+                .find(|&b| (self.store.v(b).label, self.store.v(b).arc_type) == la)
+            else {
+                return false;
+            };
+            if !self.equal_partial(a, b) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether `x` can be compared with another result: it is no partial disjunct whose
@@ -393,6 +493,7 @@ impl Engine {
         )
         .at_all(&extra);
         b.children = disjuncts;
+        b.sorted_children = true;
         b.arc()
     }
 

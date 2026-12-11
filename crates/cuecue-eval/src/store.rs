@@ -47,6 +47,9 @@ pub(crate) struct CloseCtx {
     /// Reached through a reference cycle (Go's `CloseInfo.IsCyclic`), inherited by child
     /// fields: such a conjunct does not make its vertex non-cyclic.
     pub cyclic: bool,
+    /// Reached through a disjunction term (Go's `IsOptional` cycle type), inherited by child
+    /// fields.
+    pub optional: bool,
 }
 
 /// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
@@ -151,6 +154,11 @@ pub(crate) struct Extra {
     /// For disjunct vertices: the default mode of the cross product so far (Go's
     /// `defaultMode` handed to a disjunct).
     pub left_mode: crate::kind::DefaultMode,
+    /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
+    /// step before the last of the cross product. Disjunctions within it do not finalize.
+    pub attempt_only: bool,
+    /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
+    pub kind_conflict: bool,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
     /// The length of a closed list.
@@ -194,6 +202,8 @@ pub(crate) struct Vertex {
     pub err: Option<Arc<Bottom>>,
     /// Set when the vertex was replaced by another (structure sharing, single disjunct).
     pub forward: Option<VertexId>,
+    /// `forward` is structure sharing (see `share.rs`).
+    pub shared: bool,
     /// The vertex is an evaluated disjunction with several remaining disjuncts.
     pub is_disjunction: bool,
     /// List: the vertex had a list literal; `closed_len` is the length when no `...` was seen.
@@ -221,6 +231,7 @@ impl Vertex {
             scalar: None,
             err: None,
             forward: None,
+            shared: false,
             is_disjunction: false,
             is_list: false,
             list_open: false,
@@ -298,6 +309,16 @@ impl Store {
             if n > 1000 {
                 break;
             }
+        }
+        id
+    }
+
+    /// [`Store::deref`] up to a vertex that shares another (Go's `DerefNonShared`).
+    pub(crate) fn deref_unshared(&self, mut id: VertexId) -> VertexId {
+        while !self.v(id).shared
+            && let Some(f) = self.v(id).forward
+        {
+            id = f;
         }
         id
     }

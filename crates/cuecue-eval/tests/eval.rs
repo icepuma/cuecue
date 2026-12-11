@@ -520,7 +520,7 @@ fn recursive_list_with_data_ends_at_default() {
     let start = std::time::Instant::now();
     ok(
         "#l: {\n\tv~(V): int\n\tt~(T): #l | *null\n\tif T != null {s: V + T.s}\n\tif T == null {s: V}\n}\nx: #l & {v: 1, t: {v: 2}}",
-        r#"{"x":{"s":3,"v":1,"t":{"s":2,"v":2,"t":null}}}"#,
+        r#"{"x":{"s":3,"v":1,"t":{"v":2,"t":null,"s":2}}}"#,
     );
     assert!(start.elapsed() < std::time::Duration::from_secs(2));
 }
@@ -570,6 +570,14 @@ fn disjuncts_failing_alike_report_one_error() {
         !e.contains('\n') && e.starts_with("x.t: conflicting values"),
         "{e}"
     );
+}
+
+/// A comprehension that yields nothing in one iteration does not make the literal a struct
+/// when another iteration yields a scalar (Go's validateValue marks it at the end).
+#[test]
+fn empty_comprehension_yields_leave_the_kind_open() {
+    ok("e: {for k in [1, 2] {if k == 2 {k}}}", r#"{"e":2}"#);
+    ok("a: {if false {1}}", r#"{"a":{}}"#);
 }
 
 #[test]
@@ -631,7 +639,7 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
          tasks: [string]: ((#Task | #Group) & {_kind: \"task\"}) | [...#Node]\n\
          tasks: n0: cmd: \"x\"\n",
     );
-    for i in 1..7 {
+    for i in 1..25 {
         let p = i - 1;
         src += &[
             "tasks: n",
@@ -644,7 +652,32 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
     }
     let out = export(&src).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        out.contains(r#""n6":{"cmd":"x","deps":[{"cmd":"x","deps""#),
+        out.contains(r#""n24":{"cmd":"x","deps":[{"cmd":"x","deps""#),
         "{out}"
+    );
+}
+
+#[test]
+fn close_all_and_reclose_close_like_go() {
+    fails(
+        "a: __closeAll({x: {y: 1}})\nb: a & {x: {z: 1}}",
+        "field not allowed",
+    );
+    fails(
+        "r: close({rr: 3})\ns: __reclose({r..., y: 2})\nt: s & {z: 1}",
+        "field not allowed",
+    );
+    ok(
+        "q: {n: {}}\ns: __reclose({q..., w: 1})\nt: s & {z: 1}",
+        r#"{"q":{"n":{}},"s":{"n":{},"w":1},"t":{"n":{},"w":1,"z":1}}"#,
+    );
+    fails(
+        "#A: a: int\ng: __closeAll(#A)",
+        "argument must be a struct or list literal",
+    );
+    // A comprehension in the closed literal reads the fields unified with the call.
+    fails(
+        "#D: {k: int, y?: int}\ns: close({#D, k: _, if k == 1 {y: 1}})\nd: s & {k: 1, z: 2}",
+        "field not allowed",
     );
 }

@@ -54,6 +54,9 @@ pub struct LoadConfig {
     /// The package name of `.proto` files read as CUE (`cue -p`); `None`: the last component
     /// of the proto package.
     pub proto_package: Option<String>,
+    /// Parse with [`cuecue_syntax::ParseOptions::trace`], printing a trace of every parsed file
+    /// to stdout (what `cue` does for `CUE_DEBUG=parsertrace=1`).
+    pub parser_trace: bool,
 }
 
 /// `(type, content, path relative to the embedding file's directory)` to CUE source, or the
