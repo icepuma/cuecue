@@ -44,15 +44,15 @@ impl DebugFlags {
                     errs.push(format!("value needed for {kind} flag {name:?}"));
                     continue;
                 }
-                (Some(v), false) => match parse_bool(v) {
-                    Some(b) => b,
-                    None => {
+                (Some(v), false) => {
+                    let Some(b) = parse_bool(v) else {
                         errs.push(format!(
                             "invalid {kind} value for {name}: strconv.ParseBool: parsing {v:?}: invalid syntax"
                         ));
                         continue;
-                    }
-                },
+                    };
+                    b
+                }
                 (Some(v), true) => {
                     if let Err(e) = atoi(v) {
                         errs.push(format!(
