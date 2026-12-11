@@ -343,6 +343,25 @@ impl Engine {
         out
     }
 
+    /// The path Go gives an error that arises in `v` (`errNode`): an inline value such as
+    /// `(x & {a: 1}).a` is not rooted, so the path is relative to it.
+    pub(crate) fn err_path(&self, v: VertexId) -> Vec<Label> {
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                break;
+            }
+            if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+        }
+        out.reverse();
+        out
+    }
+
     /// Formats a path like `a.b.0."c-d"`.
     pub fn path_string(&self, path: &[Label]) -> String {
         path.iter()
