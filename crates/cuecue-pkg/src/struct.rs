@@ -28,6 +28,6 @@ pub fn package() -> Package {
 }
 
 fn count(c: &mut Call<'_>) -> Result<(i64, i64), CallError> {
-    let n = c.fields(0)?.len();
+    let n = c.struct_len(0)?;
     Ok((i64::try_from(n).unwrap_or(i64::MAX), c.int(1)?))
 }

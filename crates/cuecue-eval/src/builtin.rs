@@ -705,6 +705,16 @@ impl Call<'_> {
         }
     }
 
+    /// The number of regular, non-constraint fields of struct argument `i` (Go's
+    /// `pkg.Struct.Len`).
+    pub fn struct_len(&mut self, i: usize) -> Result<usize, CallError> {
+        let v = self.arg(i);
+        let c = self.eng.concrete(&v.0);
+        self.eng
+            .struct_len(&c)
+            .ok_or_else(|| self.mismatch(&c, Kind::STRUCT))
+    }
+
     /// Argument `i` as a string.
     pub fn string(&mut self, i: usize) -> Result<String, CallError> {
         let v = self.arg(i);

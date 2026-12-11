@@ -355,6 +355,26 @@ impl Engine {
         Some(out)
     }
 
+    /// Go's `pkg.Struct.Len`: the number of regular fields of struct `v` that are not
+    /// constraints (optional or required).
+    pub(crate) fn struct_len(&mut self, v: &Value) -> Option<usize> {
+        let Value::Vertex(w) = v else { return None };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        if !self.store.v(w).is_struct {
+            return None;
+        }
+        let arcs = self.field_order(w);
+        Some(
+            arcs.into_iter()
+                .filter(|&a| {
+                    let ax = self.store.v(a);
+                    ax.label.is_regular() && ax.arc_type == ArcType::Member
+                })
+                .count(),
+        )
+    }
+
     /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,
     /// recursively, and no closedness; other values are kept as they are.
     pub(crate) fn data_all(&mut self, v: VertexId) -> Value {
