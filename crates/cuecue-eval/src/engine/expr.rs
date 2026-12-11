@@ -30,9 +30,11 @@ impl Engine {
                     msg.as_deref()
                         .unwrap_or("explicit error (_|_ literal) in source"),
                 );
-                // Go reports a `_|_` literal without a path.
+                // Go reports a `_|_` literal without a path, at the literal (compile's
+                // `errors.Newf(n.Pos(), …)`).
                 if msg.is_none() {
                     b.path = Some(Vec::new());
+                    b.primary = true;
                 }
                 Value::bottom(b)
             }
