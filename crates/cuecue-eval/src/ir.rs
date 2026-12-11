@@ -382,13 +382,11 @@ impl Program {
 
     /// The declaration attributes of a struct literal: (index in `decls` they precede, name,
     /// body).
-    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
     pub(crate) fn struct_attrs(&self, id: StructId) -> &[DeclAttr] {
         self.struct_attrs.get(&id).map_or(&[], Vec::as_slice)
     }
 
     /// The source text of a number literal, if not a plain decimal integer.
-    #[allow(dead_code)] // for `inspect`'s syntax printing (`cue def`)
     pub(crate) fn num_text(&self, id: ExprId) -> Option<&str> {
         self.num_texts.get(&id).map(|n| &**n)
     }

@@ -26,6 +26,8 @@ pub enum Expr {
     Null,
     Bool(bool),
     Num(Num),
+    /// A number literal as written when not a plain decimal integer (`0x0000FF`, `1.50`).
+    NumText(Num, String),
     String(String),
     Bytes(Vec<u8>),
     /// A basic type: `int`, `string`, `int | string`.
@@ -105,6 +107,8 @@ pub enum Decl {
         name: String,
         value: Expr,
     },
+    /// A declaration attribute: `@name(body)`.
+    Attr(Attr),
 }
 
 /// A list literal element.
@@ -194,7 +198,7 @@ impl Decl {
                 }
                 body.walk(f);
             }
-            Decl::Ellipsis => {}
+            Decl::Ellipsis | Decl::Attr(_) => {}
         }
     }
 }
@@ -293,6 +297,10 @@ fn builtin_range(cs: &[Constraint], int: bool, number: bool) -> Option<&'static 
 /// How deep syntax conversion follows lets and nested literals.
 const MAX_DEPTH: u32 = 64;
 
+/// How many referenced values [`Runtime::def_file`] inlines at most, so that recursive
+/// values cannot expand without bound.
+const MAX_INLINE: u32 = 256;
+
 /// A field of merged literals: label, arc type, and the value expressions with the
 /// environment of their literal, in declaration order.
 type MergedField = (Label, ArcType, Vec<(ExprId, EnvId)>);
@@ -310,6 +318,8 @@ struct Merge {
     structs: usize,
     /// `let` declarations of the merged literals, in order.
     lets: Vec<(LetId, EnvId)>,
+    /// Declaration attributes of the merged literals, in order.
+    attrs: Vec<Attr>,
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -348,6 +358,10 @@ struct Pivot {
     /// them stay as written.
     scopes: Vec<VertexId>,
     hoisted: Vec<Hoist>,
+    /// The hoisted value being printed (Go's `exporting`).
+    exporting: Option<VertexId>,
+    /// Values inlined so far; past [`MAX_INLINE`] references are hoisted instead.
+    inlined: u32,
     in_def: u32,
     in_expr: u32,
     /// The vertex of the environments of literal frames, which have no vertex here.
@@ -426,6 +440,8 @@ impl Runtime {
                     counted: HashSet::new(),
                     scopes: vec![root],
                     hoisted: Vec::new(),
+                    exporting: None,
+                    inlined: 0,
                     in_def: u32::from(closed),
                     in_expr: 0,
                     dummy,
@@ -448,6 +464,7 @@ impl Runtime {
                 i += 1;
                 if let Some(p) = &mut s.piv {
                     p.scopes.push(hv);
+                    p.exporting = Some(hv);
                     (p.in_def, p.in_expr) = (0, 0);
                 }
                 let cs = s.rt.eng.store.v(hv).conjuncts.clone();
@@ -460,7 +477,10 @@ impl Runtime {
                 }
                 let mut labels = Vec::new();
                 let mut x = hv;
-                while let Some(p) = s.rt.eng.store.v(x).parent {
+                // Up to the root, or to a computed value (not an arc of its parent).
+                while let Some(p) = s.rt.eng.store.v(x).parent
+                    && s.rt.eng.store.v(s.rt.eng.store.deref(p)).arcs.contains(&x)
+                {
                     labels.push(s.rt.eng.store.v(x).label);
                     x = p;
                 }
@@ -558,6 +578,12 @@ impl Runtime {
     }
 }
 
+/// Whether a declaration attribute is printed: not an injection kind (`@embed`), whose
+/// value is part of the output already (Go's `isInjectionKind`).
+fn shown(name: &str) -> bool {
+    name != "embed"
+}
+
 fn field(label: String, value: Expr) -> Decl {
     Decl::Field {
         label,
@@ -628,13 +654,20 @@ impl Syn<'_> {
                 }
                 Some(entry.path.clone())
             }
+            // ponytail: a selection from a computed value (`(#b & {x: _}).x`) stays as
+            // written; resolving it evaluates a new value each time, which defeats the
+            // recursion guard below.
             _ => return None,
         };
         let t = self.rt.eng.resolve(e, env).ok()??;
         let t = self.rt.resolved(t);
-        if p.scopes.iter().any(|&s| self.rt.under(t, s)) {
+        // References into the values being exported stay; one to an inlined value itself
+        // is hoisted instead (Go's `inlining` guard for recursive definitions).
+        let (root, rest) = p.scopes.split_first()?;
+        if self.rt.under(t, *root) || rest.iter().any(|&s| s != t && self.rt.under(t, s)) {
             return None;
         }
+        let recursive = rest.contains(&t);
         let Some(p) = &mut self.piv else {
             return None;
         };
@@ -655,6 +688,7 @@ impl Syn<'_> {
             return Some(Expr::Top);
         }
         let (n, in_def, in_expr) = (p.counts.get(&t).copied().unwrap_or(1), p.in_def, p.in_expr);
+        let (exporting, inlined) = (p.exporting, p.inlined);
         let closed = self.rt.rec_closed(t);
         let concrete = self.rt.literal(t).is_some() || {
             let x = self.rt.eng.store.v(t);
@@ -662,7 +696,13 @@ impl Syn<'_> {
         };
         let x = self.rt.eng.store.v(t);
         let (err, no_arcs) = (x.err.is_some(), x.arcs.is_empty());
-        let inline = (in_def > 0 || !closed)
+        if closed && exporting == Some(t) {
+            // A hoisted definition refers to itself by its inner label.
+            return Some(Expr::Ident("#x".into()));
+        }
+        let inline = !recursive
+            && inlined < MAX_INLINE
+            && (in_def > 0 || !closed)
             && !err
             && (concrete || in_expr == 0)
             && depth < MAX_DEPTH
@@ -670,6 +710,7 @@ impl Syn<'_> {
         if inline {
             if let Some(p) = &mut self.piv {
                 p.scopes.push(t);
+                p.inlined += 1;
             }
             let cs = self.rt.eng.store.v(t).conjuncts.clone();
             let r = self.merge(cs, Some(t), depth + 1);
@@ -760,14 +801,41 @@ impl Syn<'_> {
             }
         }
         if !m.values.is_empty() {
+            // A number keeps its source text (Go's `extractBasic`): `0x0000FF`.
+            let texts: Vec<(Num, String)> = m
+                .values
+                .iter()
+                .filter_map(|c| match c.expr {
+                    ConjExpr::Expr(e) => match self.rt.eng.prog.ir(e) {
+                        Ir::Num(n) => self
+                            .rt
+                            .eng
+                            .prog
+                            .num_text(e)
+                            .map(|t| (n.clone(), t.to_owned())),
+                        _ => None,
+                    },
+                    ConjExpr::Value(_) => None,
+                })
+                .collect();
             let t = self.rt.eng.store.new_vertex(Label::index(0), None);
             let tx = self.rt.eng.store.vm(t);
             tx.arc_type = ArcType::Member;
             tx.conjuncts = std::mem::take(&mut m.values);
-            let e = self.value_syntax(t, depth);
-            m.embeds.push(e);
+            let mut e = self.value_syntax(t, depth);
+            if let Expr::Num(n) = &e
+                && let Some((_, text)) = texts
+                    .into_iter()
+                    .find(|(x, _)| x.compare(n) == std::cmp::Ordering::Equal)
+            {
+                e = Expr::NumText(n.clone(), text);
+            }
+            // `_` adds nothing to other conjuncts (Go skips `Top`).
+            if !matches!(e, Expr::Top) || m.structs + m.conjuncts.len() + m.embeds.len() == 0 {
+                m.embeds.push(e);
+            }
         }
-        if m.fields.is_empty() && !m.ellipsis && m.lets.is_empty() {
+        if m.fields.is_empty() && !m.ellipsis && m.lets.is_empty() && m.attrs.is_empty() {
             match m.embeds.len() + m.conjuncts.len() {
                 0 if m.structs > 0 => return Expr::Struct(Vec::new()),
                 0 => return Expr::Top,
@@ -781,7 +849,10 @@ impl Syn<'_> {
                 _ => {}
             }
         }
-        let mut decls: Vec<Decl> = Vec::new();
+        let mut decls: Vec<Decl> = std::mem::take(&mut m.attrs)
+            .into_iter()
+            .map(Decl::Attr)
+            .collect();
         for (id, env) in std::mem::take(&mut m.lets) {
             decls.push(self.let_decl(id, env, depth));
         }
@@ -804,10 +875,15 @@ impl Syn<'_> {
                             None => doc = Some(d.to_string()),
                         }
                     }
-                    attrs.extend(meta.attrs.iter().map(|(n, b)| Attr {
-                        name: n.to_string(),
-                        body: b.to_string(),
-                    }));
+                    attrs.extend(
+                        meta.attrs
+                            .iter()
+                            .filter(|a| shown(&a.0))
+                            .map(|(n, b)| Attr {
+                                name: n.to_string(),
+                                body: b.to_string(),
+                            }),
+                    );
                 }
             }
             let cs = exprs
@@ -868,6 +944,14 @@ impl Syn<'_> {
                     return;
                 }
                 m.structs += 1;
+                for (_, n, b) in self.rt.eng.prog.struct_attrs(sid) {
+                    if shown(n) && !m.attrs.iter().any(|a| *a.name == **n && *a.body == **b) {
+                        m.attrs.push(Attr {
+                            name: n.to_string(),
+                            body: b.to_string(),
+                        });
+                    }
+                }
                 let f = self.frame(env, src);
                 for &(_, id) in self.rt.eng.prog.struct_lets(sid) {
                     if !m.lets.iter().any(|l| l.0 == id) {
@@ -909,6 +993,14 @@ impl Syn<'_> {
                 }
             }
         }
+    }
+
+    /// Whether `x`, beside `e`, is a value the host injected (`@embed`): it comes from
+    /// another file.
+    fn injected(&self, e: ExprId, x: ExprId) -> bool {
+        let prog = &self.rt.eng.prog;
+        let (a, b) = (prog.pos(e), prog.pos(x));
+        a != crate::ir::Pos::NONE && b != crate::ir::Pos::NONE && a.file != b.file
     }
 
     fn self_contained(&self, e: ExprId) -> bool {
@@ -1120,7 +1212,10 @@ impl Syn<'_> {
             )),
             Ir::Null => Expr::Null,
             Ir::Bool(x) => Expr::Bool(x),
-            Ir::Num(n) => Expr::Num(n),
+            Ir::Num(n) => match self.rt.eng.prog.num_text(e) {
+                Some(t) => Expr::NumText(n, t.to_owned()),
+                None => Expr::Num(n),
+            },
             Ir::Str(s) => Expr::String(s.to_string()),
             Ir::Bytes(x) => Expr::Bytes(x.to_vec()),
             Ir::Basic(k) => Expr::Kind(k),
@@ -1136,10 +1231,20 @@ impl Syn<'_> {
             Ir::Struct(sid) => {
                 let lit = self.rt.eng.prog.strukt(sid).clone();
                 let lets = self.rt.eng.prog.struct_lets(sid).to_vec();
+                let mut attrs = self.rt.eng.prog.struct_attrs(sid).to_vec();
+                attrs.retain(|a| shown(&a.1));
                 let f = self.frame(env, None);
+                let attr = |(_, n, b): &crate::ir::DeclAttr| {
+                    Decl::Attr(Attr {
+                        name: n.to_string(),
+                        body: b.to_string(),
+                    })
+                };
                 let mut out = Vec::with_capacity(lit.decls.len() + lets.len());
+                let mut tail = Vec::new();
                 let n = lit.decls.len();
                 for (i, decl) in lit.decls.into_iter().enumerate() {
+                    out.extend(attrs.iter().filter(|a| a.0 as usize == i).map(attr));
                     for &(_, id) in lets.iter().filter(|(at, _)| *at as usize == i) {
                         out.push(self.let_decl(id, f, d));
                     }
@@ -1157,6 +1262,7 @@ impl Syn<'_> {
                                 attrs: meta.map_or_else(Vec::new, |m| {
                                     m.attrs
                                         .iter()
+                                        .filter(|a| shown(&a.0))
                                         .map(|(n, b)| Attr {
                                             name: n.to_string(),
                                             body: b.to_string(),
@@ -1178,13 +1284,23 @@ impl Syn<'_> {
                             value: self.ir_syntax(value, f, d),
                         },
                         IrDecl::Ellipsis => Decl::Ellipsis,
+                        IrDecl::Embed(x) if self.injected(e, x) => match self.ir_syntax(x, f, d) {
+                            // Its fields follow the literal's own declarations, as in Go.
+                            Expr::Struct(ds) => {
+                                tail.extend(ds);
+                                continue;
+                            }
+                            x => Decl::Embed(x),
+                        },
                         IrDecl::Embed(x) => Decl::Embed(self.ir_syntax(x, f, d)),
                         IrDecl::Comprehension(c) => self.comprehension(&c, f, d),
                     });
                 }
+                out.extend(attrs.iter().filter(|a| a.0 as usize >= n).map(attr));
                 for &(_, id) in lets.iter().filter(|(at, _)| *at as usize >= n) {
                     out.push(self.let_decl(id, f, d));
                 }
+                out.extend(tail);
                 Expr::Struct(out)
             }
             Ir::List { elems, rest } => {
@@ -1258,6 +1374,9 @@ impl Syn<'_> {
             Ir::Unify(x, y) => {
                 if let Some(n) = self.predeclared(e) {
                     return Expr::Type(n);
+                }
+                if matches!(self.rt.eng.prog.ir(x), Ir::Top) && self.injected(x, y) {
+                    return self.ir_syntax(y, env, d);
                 }
                 let mut out = Vec::new();
                 for z in [x, y] {

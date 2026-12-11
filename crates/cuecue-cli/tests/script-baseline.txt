@@ -1,10 +1,12 @@
 # Passing CLI scripts. Rewrite with CUECUE_BLESS=1.
 chdir
+cl-1204137
 cyclecomp
 def_basic
 def_force
 def_inline
 def_issue2251
+def_issue2252
 def_issue3484
 def_issue3646
 def_jsonschema_from_cue
@@ -13,6 +15,7 @@ def_openapi_nodoc
 def_openapi_strict
 def_package
 dotfile
+embed_allowEmptyGlob
 embed_allowEmptyGlob_err
 embed_file_err
 embed_missing_extern

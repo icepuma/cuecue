@@ -168,6 +168,15 @@ impl Runtime {
             .map(|a| a.body)
     }
 
+    /// Whether `v` itself is incomplete (its value is an incomplete error, such as an
+    /// unresolved comprehension or a non-concrete operand): Go's printers then show its
+    /// conjuncts as written.
+    pub fn is_incomplete(&mut self, v: VertexId) -> bool {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        !x.conjuncts.is_empty() && x.err.as_ref().is_some_and(|e| e.is_incomplete())
+    }
+
     /// The kinds `v` can still take (Go `IncompleteKind`).
     pub fn incomplete_kind(&mut self, v: VertexId) -> Kind {
         if let Some(d) = self.expr_disjunction(v) {
@@ -440,10 +449,25 @@ impl Runtime {
     pub fn reference(&mut self, v: VertexId) -> Option<Reference> {
         let cs = self.eng.store.v(v).conjuncts.clone();
         let [c] = cs.as_slice() else { return None };
-        let ConjExpr::Expr(e) = c.expr else {
+        let ConjExpr::Expr(mut e) = c.expr else {
             return None;
         };
-        self.expr_reference(e, c.env)
+        let mut env = c.env;
+        // Like Go's `ReferencePath`: a file holding a single embedding is that embedding,
+        // and a disjunction with one surviving term (`*{port: 1} | #P`) is that term.
+        if let Ir::Struct(sid) = self.eng.prog.ir(e)
+            && self.eng.store.v(v).parent.is_none()
+            && let [crate::ir::Decl::Embed(x)] = self.eng.prog.strukt(*sid).decls.as_slice()
+        {
+            e = *x;
+            env = self.eng.new_env(Some(env), v);
+        }
+        if let Ir::Disjunction { elems, .. } = self.eng.prog.ir(e).clone()
+            && let [x] = self.surviving(&elems, env, c.close).as_slice()
+        {
+            e = *x;
+        }
+        self.expr_reference(e, env)
     }
 
     fn expr_reference(
@@ -451,29 +475,59 @@ impl Runtime {
         e: crate::ir::ExprId,
         env: crate::store::EnvId,
     ) -> Option<Reference> {
-        if !matches!(
-            self.eng.prog.ir(e),
-            Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Import(_)
-        ) {
-            return None;
+        // A name or import, possibly with selectors; not a selection from an inline
+        // expression (`({a: 1} & {}).a`).
+        let mut base = e;
+        let mut sels = Vec::new();
+        while let Ir::Selector { x, label } = self.eng.prog.ir(base) {
+            sels.push(*label);
+            base = *x;
         }
+        sels.reverse();
+        let pkg_of = |rt: &Self, mut root: VertexId| {
+            while let Some(p) = rt.eng.store.v(root).parent {
+                root = p;
+            }
+            rt.eng
+                .pkgs
+                .iter()
+                .find(|p| p.root == Some(root))
+                .map_or_else(String::new, |p| p.path.clone())
+        };
+        let sel = |rt: &Self, ls: Vec<Label>| -> Vec<String> {
+            ls.into_iter().map(|l| l.selector(&rt.eng.int)).collect()
+        };
+        match self.eng.prog.ir(base).clone() {
+            // The path as written (Go's `ReferencePath`): the frame the name is found in,
+            // the name and the selectors. It needs no evaluation, so it also works where
+            // the frame is an unresolved disjunction.
+            Ir::FieldRef { up, label } => {
+                let fe = self.eng.env_up(env, up);
+                let fv = self.eng.store.env(fe).vertex;
+                // Not a comprehension variable's frame or a value made by `expr` (detached
+                // vertices), which have no path.
+                if self.eng.store.v(fv).parent.is_some()
+                    || self.eng.pkgs.iter().any(|p| p.root == Some(fv))
+                {
+                    let package = pkg_of(self, fv);
+                    let mut ls = self.eng.path_of(fv);
+                    ls.push(label);
+                    ls.extend(sels);
+                    let path = sel(self, ls);
+                    return Some(Reference { package, path });
+                }
+            }
+            Ir::Import(p) => {
+                let package = self.eng.pkgs.get(p.0 as usize)?.path.clone();
+                let path = sel(self, sels);
+                return Some(Reference { package, path });
+            }
+            _ => return None,
+        }
+        // A frame outside any package (a comprehension variable): the resolved target.
         let target = self.eng.resolve(e, env).ok()??;
-        let mut root = target;
-        while let Some(p) = self.eng.store.v(root).parent {
-            root = p;
-        }
-        let package = self
-            .eng
-            .pkgs
-            .iter()
-            .find(|p| p.root == Some(root))
-            .map_or_else(Default::default, |p| p.path.clone());
-        let path = self
-            .eng
-            .path_of(target)
-            .into_iter()
-            .map(|l| l.selector(&self.eng.int))
-            .collect();
+        let package = pkg_of(self, target);
+        let path = sel(self, self.eng.path_of(target));
         Some(Reference { package, path })
     }
 

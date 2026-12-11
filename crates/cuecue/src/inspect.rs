@@ -183,6 +183,12 @@ impl Context {
         self.rt.def_syntax(v.0)
     }
 
+    /// Whether `v` itself is incomplete (an unresolved comprehension, a non-concrete
+    /// operand): `cue eval` then prints its conjuncts as written.
+    pub fn is_incomplete(&mut self, v: Value) -> bool {
+        self.rt.is_incomplete(v.0)
+    }
+
     /// `v` as the file `cue def` prints (Go's `export.Def`): its declarations, and the `let`s
     /// hoisted for references that leave it. Self-contained when `v` is not a package root
     /// (`cue def -e x`, given as the compiled expression) or with `inline_imports`
@@ -421,6 +427,33 @@ mod syntax_tests {
     use super::*;
 
     #[test]
+    fn references_as_written() {
+        let mut ctx = Context::new();
+        let src = "#D: {\n\t{} | {c: #H}\n\t#H: {} | {h: string}\n}\n\
+            #E: ({a: *\"x\" | \"y\"} & {}).a\n#S: {\n\t#T: int\n\ta?: #T\n\tc?: [...#T]\n}\n\
+            #P: {port: int}\n#Q: *{port: 1} | #P\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let path = |ctx: &mut Context, v| ctx.reference(v).map(|r| r.path);
+        let e = ctx.lookup(root, "#E").unwrap();
+        assert_eq!(path(&mut ctx, e), None);
+        let q = ctx.lookup(root, "#Q").unwrap();
+        assert_eq!(path(&mut ctx, q), Some(vec!["#P".to_owned()]));
+        let s = ctx.lookup(root, "#S").unwrap();
+        let fs = ctx.fields(s);
+        let a = fs.iter().find(|f| f.selector == "a").unwrap().value;
+        assert_eq!(path(&mut ctx, a), Some(vec!["#S".into(), "#T".into()]));
+        let c = fs.iter().find(|f| f.selector == "c").unwrap().value;
+        let el = ctx.any_element(c).unwrap();
+        assert_eq!(path(&mut ctx, el), Some(vec!["#S".into(), "#T".into()]));
+        // A field of a disjunction arm, which does not resolve on its own.
+        let d = ctx.lookup(root, "#D").unwrap();
+        let (_, xs) = ctx.expr(d);
+        let (_, arms) = ctx.expr(xs[0]);
+        let c = ctx.fields(arms[1])[0].value;
+        assert_eq!(path(&mut ctx, c), Some(vec!["#D".into(), "#H".into()]));
+    }
+
+    #[test]
     fn expr_splits_conjuncts() {
         let mut ctx = Context::new();
         let src = "#Score: number\ns: #Score & >0\nn: int32\nx: #Def & {5}\n#Def: int\n";
@@ -473,6 +506,8 @@ mod syntax_tests {
         assert!(ctx.subsumes_schema(a, b));
         assert!(!ctx.subsumes(b, c));
         assert!(ctx.subsumes_schema(b, c));
+        // A field `b` lacks is still required.
+        assert!(!ctx.subsumes_schema(b, a));
     }
 
     #[test]
