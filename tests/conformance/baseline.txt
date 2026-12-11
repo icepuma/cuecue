@@ -637,6 +637,7 @@ cue/eval/expressions
 cue/eval/fields
 cue/eval/incomplete
 cue/eval/incompleteperm
+cue/eval/insertion
 cue/eval/issue1640
 cue/eval/issue1886
 cue/eval/issue2146
@@ -659,6 +660,7 @@ cue/eval/issue3801
 cue/eval/issue3805
 cue/eval/issue3813
 cue/eval/issue3905
+cue/eval/issue3919
 cue/eval/issue4392
 cue/eval/issue4512
 cue/eval/issue4526

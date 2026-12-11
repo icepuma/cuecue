@@ -317,8 +317,8 @@ impl Compiler<'_> {
                     return;
                 }
                 // The expression is compiled later; reserve the id now so references resolve.
-                let id = self.prog.add_let(ExprId(u32::MAX), &name);
                 let pos = self.pos(*span);
+                let id = self.prog.add_let(ExprId(u32::MAX), &name, pos);
                 let _ = expr;
                 if let Some(f) = self.frames.last_mut() {
                     f.names.insert(name.as_str().into(), Binding::Let(id));
