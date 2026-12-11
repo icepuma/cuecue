@@ -912,7 +912,8 @@ impl Call<'_> {
             match ax.arc_type {
                 ArcType::Member => self.partial_errors(a, out),
                 ArcType::Required => {
-                    out.push(CallError::incomplete("field is required but not present"));
+                    let b = self.eng.required_not_present(a);
+                    out.push(CallError::from_bottom(&b));
                 }
                 _ => {}
             }

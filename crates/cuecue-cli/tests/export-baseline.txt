@@ -1630,6 +1630,7 @@ pkg/encoding/csv/gen yaml
 pkg/encoding/hex/gen
 pkg/encoding/hex/gen msg
 pkg/encoding/json/gen
+pkg/encoding/json/gen msg
 pkg/encoding/json/issue2782
 pkg/encoding/json/marshalerror
 pkg/encoding/json/marshalerror msg
