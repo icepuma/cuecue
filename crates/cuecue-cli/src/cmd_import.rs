@@ -89,14 +89,19 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             .zip(labels)
             .filter_map(|(doc, ls)| Some((doc, ls?)))
             .unzip();
+        let json = matches!(
+            d.kind(),
+            cuecue_load::FileKind::Json | cuecue_load::FileKind::Jsonl
+        );
         let mut g = Gen {
             src: Some(d.src()),
             hoist: EvalArgs::on(a.recursive).then(cuetext::Hoist::default),
+            reflow: json.then(Vec::new),
             ..Gen::default()
         };
         let body = if EvalArgs::on(a.files) {
             docs.iter()
-                .map(|doc| cuetext::document(*doc, Some(d.src())))
+                .map(|doc| cuetext::document(*doc, Some(d.src()), json))
                 .collect::<String>()
         } else if list {
             // One list per label path, in order of first appearance.
@@ -118,27 +123,30 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                 }
                 g.out.push_str("]\n");
             }
-            cuetext::format(&g.out)
+            // Go builds the list and the fields of the label paths without positions.
+            g.finish(true)
         } else if !a.path.is_empty() {
             for (doc, ls) in docs.iter().zip(&labels) {
                 head(&mut g, ls);
                 g.field_value(*doc, 0);
                 g.out.push('\n');
             }
-            cuetext::format(&g.out)
+            g.finish(true)
         } else if let ([doc], Some(_)) = (docs.as_slice(), &g.hoist) {
             g.hoist = Some(cuetext::Hoist::new(*doc));
-            if doc.entries().len() > 0 {
+            let root = if doc.entries().len() > 0 {
                 g.fields(*doc, 0);
+                g.reflows(*doc)
             } else {
                 g.value(*doc, 0);
-            }
+                true
+            };
             g.out.push('\n');
-            cuetext::format(&g.out)
+            g.finish(root)
         } else if let ([doc], cuecue_load::FileKind::Ini(_)) = (docs.as_slice(), d.kind()) {
             cuetext::document_plain(*doc)
         } else if let [doc] = docs.as_slice() {
-            cuetext::document(*doc, Some(d.src()))
+            cuetext::document(*doc, Some(d.src()), json)
         } else {
             return Err(Fail::new(format!(
                 "path, list, or files flag needed to handle multiple objects in file {}",
