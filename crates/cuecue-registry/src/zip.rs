@@ -259,18 +259,15 @@ fn create(files: &[ZipFile]) -> std::result::Result<Vec<u8>, String> {
         (a.path.matches('/').count(), &a.path).cmp(&(b.path.matches('/').count(), &b.path))
     });
     let valid = check_files(&files)?;
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let opts = zip::write::SimpleFileOptions::default();
+    let mut w = crate::ZipWriter::new();
     for (f, size) in valid {
         let data = std::fs::read(&f.abs).map_err(|e| e.to_string())?;
         if data.len() as u64 > size {
             return Err(format!("file {:?} is larger than declared size", f.path));
         }
-        w.start_file(f.path.as_str(), opts)
-            .map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut w, &data).map_err(|e| e.to_string())?;
+        w.add(&f.path, &data)?;
     }
-    Ok(w.finish().map_err(|e| e.to_string())?.into_inner())
+    Ok(w.finish())
 }
 
 /// `checkFiles`: the valid files with their sizes, or `CheckedFiles.Err`.
@@ -438,16 +435,14 @@ fn list_files_in_dir(root: &Path, dir: &Path, out: &mut Vec<ZipFile>) -> std::io
 #[allow(clippy::unwrap_used, clippy::panic, clippy::many_single_char_names)]
 pub(crate) mod tests {
     use super::*;
-    use std::io::{Cursor, Write};
+    use std::io::Cursor;
 
     pub(crate) fn make_zip(files: &[(&str, &str)]) -> Vec<u8> {
-        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let mut w = crate::ZipWriter::new();
         for (name, body) in files {
-            w.start_file(*name, zip::write::SimpleFileOptions::default())
-                .unwrap();
-            w.write_all(body.as_bytes()).unwrap();
+            w.add(name, body.as_bytes()).unwrap();
         }
-        w.finish().unwrap().into_inner()
+        w.finish()
     }
 
     fn check(files: &[(&str, &str)]) -> Result<usize> {

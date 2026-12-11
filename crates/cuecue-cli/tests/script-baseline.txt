@@ -273,6 +273,7 @@ modinit_withsource
 modload_dep_ancestor_files
 modload_parent_dir_imports
 modload_unreadable_file
+modmirror_initial
 modmirror_modmode
 modmirror_nodeps
 modpublish_badpath
