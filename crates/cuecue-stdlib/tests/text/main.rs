@@ -4,5 +4,6 @@
 mod harness;
 mod html;
 mod path;
+mod regexp;
 mod strconv;
 mod strings;

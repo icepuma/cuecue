@@ -153,3 +153,46 @@ for s in ['"abc"', "'abc'", '"a\\nb"', '"\\u00e9"', '"\\U0001F600"', '"\\x41"', 
           '"\\uD83D\\uDE00"', '"""\n  a\n b\n  """', '"\\/"']:
     strconv.append(("Unquote", s))
 CASES["strconv"] = strconv
+
+# regexp
+PATS = [r"f\w\w", r"f(\w)(\w)", r"f(?P<A>\w)(?P<B>\w)", r"f(?P<A>optional)?", r"a*", r"a+", r"a?", r"a*?", r"a+?",
+        r"(a|ab)(c|bcd)(d*)", r"(a+)(b+)?", r"x*", r"", r"^", r"$", r"^$", r"(?m)^\w+$", r"(?m)$", r"(?s).+", r".+",
+        r"\bfoo\b", r"\Bo\B", r"\d+", r"\D+", r"\s+", r"\S+", r"\w+", r"\W+", r"[[:alpha:]]+", r"[[:^alpha:]]+",
+        r"[^a-c]+", r"[a-c-]+", r"[]a]", r"[^]a]+", r"\pL+", r"\p{Greek}+", r"\PL+", r"\p{^L}+", r"\p{Letter}+",
+        r"\p{greek}", r"(?i)straße", r"(?i)k", r"(?i)[k]", r"(?i)\W", r"(?i)ǆ", r"(?U)a+", r"(?U)a+?", r"(a)|b",
+        r"(?:a|b)+", r"(a)(?:b)(c)", r"(?P<x>a)(?P<x>b)", r"(?<n>\d)", r"\Qa.b\E+", r"\Qa.b", r"a{2}", r"a{2,}",
+        r"a{2,3}", r"a{,3}", r"a{3,2}", r"a{1001}", r"(a{500}){3}", r"\x41\x{1F600}\101\0", r"\.\*\+", r"[\d\s]+",
+        r"[\D]", r"\A\w", r"\w\z", r"é+", r"日本", r"(?i)É", r"[à-ä]+", r"(a*)+", r"(a*)*", r"(|a)+", r"(a|)+", r"a|",
+        r"|", r"()", r"(?i)(?-i:a)A", r"(?i:a)a", r"\$\d", r"[\-]", r"[a\]]+", r"\p{Cs}", r"[\x{D800}-\x{E000}]",
+        r"\x{D800}", r"\pN", r"\p{Nd}+", r"[\p{Lu}\d]+", r"(?i)\p{Lu}+", r"\p{Han}+", r"\p{Any}", r"\p{Assigned}+",
+        r"\p{Ascii}+", r"[[:word:]]+", r"[[:space:]]+", r"[[:punct:]]+", r".", r"(?s:.)", r"\n", r"(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)",
+        r"^*", r"\b*", r"(?i)*", r"(?i)a*", r"a(?i)*", r"a**", r"a*+", r"a*??", r"a??", r"*", r"+a", r"a|*", r"(*)",
+        r"(", r")", r"a)", r"(a", r"[a", r"[a-", r"[z-a]", r"[a-\d]", r"\8", r"\1", r"\12", r"\C", r"\X", r"\p",
+        r"\p{", r"\p{Foo}", r"\pX", r"(?x)", r"(?P<>a)", r"(?P<a-b>x)", r"(?P<1>x)", r"(?P=a)", r"(?<a", r"(?",
+        r"(?i", r"(?-)", r"(?i-)", r"(?i-i)", r"(?)", r"(?:", r"[[:foo:]]", r"[[:alpha:]", r"[[:^^alpha:]]",
+        r"\x", r"\x{", r"\x{}", r"\x{110000}", r"\xZ", r"\xZZ", r"\x4", "\\", r"a\\", r"x{2}{3}", r"x{2}*",
+        r"{", r"a{", r"a{1", r"a{1,", r"a{01}", r"a{100000000}", r"\z+", r"(?m)^$", r"\pL\pN", r"[\pL&&\pN]",
+        r"[a&&b]", r"[a--b]", r"[a~~b]", r"[[a]]", r"[#]", r"#", r" ", r"\ ", r"\#", r"\<", r"\e", r"\cA",
+        r"(\w+)@(\w+)\.com", r"(?P<first>\w+)\s(?P<last>\w+)", r"(\d+)-(\d+)", r"(a)|(b)", r"x(y)?z"]
+SUBJECTS = ["", "afoot afloat from", "baaac", "aaa", "abcd", "abc\ndef\n", "foo food barfoo foo", "STRASSE straße Straße",
+            "KKk", "ǅǆǄ", "x1 y22 z333", "日本語 日本", "é É é", "a.b a.b", "AaAa", "ßẞ",
+            "john@example.com jane@test.com", "John Smith, Jane Doe", "10-20 30-40", "xz xyz", "αβγ ΑΒΓ abc", "\U0001F600A\x00",
+            "$1 $22", "  \t\n "]
+regexp = []
+for p in PATS:
+    regexp.append(("Valid", p))
+    regexp.append(("QuoteMeta", p))
+    regexp.append(("FindSubmatch", p, "afoot afloat from"))
+    regexp.append(("FindNamedSubmatch", p, "John Smith, Jane Doe"))
+    for s in SUBJECTS:
+        regexp.append(("Match", p, s))
+        regexp.append(("FindAllSubmatch", p, s, -1))
+        regexp.append(("ReplaceAll", p, s, "[$1|${2}|$A|${A}|$x|$$|$|${|$1a|${1}a|$01|$10]"))
+    for s in SUBJECTS[:6]:
+        regexp.append(("Find", p, s))
+        regexp.append(("FindAllNamedSubmatch", p, s, -1))
+        regexp.append(("ReplaceAllLiteral", p, s, "$1"))
+        for n in [0, 1, 2]:
+            regexp.append(("FindAll", p, s, n))
+    regexp.append(("ReplaceAll", p, "John Smith, Jane Doe", "${last} ${first}"))
+CASES["regexp"] = regexp
