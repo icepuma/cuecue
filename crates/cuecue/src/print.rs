@@ -224,8 +224,12 @@ impl Printer<'_> {
             .filter(|m| m.starts_with("required field missing"))
     }
 
+    /// A struct value: not a list, nor an unresolved disjunction of structs, which Go
+    /// exports as the disjunction (`{x: 1} | {x: 2, y: 3}`).
     fn is_struct(&mut self, v: Value) -> bool {
-        self.ctx.list_info(v).is_none() && self.ctx.incomplete_kind(v) == Kind::STRUCT
+        self.ctx.list_info(v).is_none()
+            && self.ctx.incomplete_kind(v) == Kind::STRUCT
+            && self.ctx.disjunction(v).is_none()
     }
 
     fn shown(&mut self, v: Value) -> Vec<crate::Field> {
@@ -545,7 +549,10 @@ impl Printer<'_> {
                 let s = string(s, depth, &self.opts.indent);
                 self.out.push_str(&s);
             }
-            Literal::Bytes(b) => self.out.push_str(&bytes(b)),
+            Literal::Bytes(b) => {
+                let s = bytes(b, depth, &self.opts.indent);
+                self.out.push_str(&s);
+            }
         }
     }
 }
@@ -802,7 +809,10 @@ impl Printer<'_> {
                 let s = string(s, depth, &self.opts.indent);
                 self.out.push_str(&s);
             }
-            Expr::Bytes(b) => self.out.push_str(&bytes(b)),
+            Expr::Bytes(b) => {
+                let s = bytes(b, depth, &self.opts.indent);
+                self.out.push_str(&s);
+            }
             Expr::Kind(k) => {
                 let k = kind(*k);
                 if k.contains('|') && outer > 1 {
@@ -1090,21 +1100,93 @@ fn string(s: &str, depth: usize, unit: &str) -> String {
     o
 }
 
-fn bytes(b: &[u8]) -> String {
-    let mut o = String::from("'");
-    for &c in b {
-        match c {
-            b'\'' => o.push_str("\\'"),
-            b'\\' => o.push_str("\\\\"),
-            b'\n' => o.push_str("\\n"),
-            0x20..=0x7e => o.push(char::from(c)),
-            _ => {
-                let _ = write!(o, "\\x{c:02x}");
+/// Go's `literal.Bytes.WithOptionalTabIndent(depth).Quote`: single-line with `\xNN` for
+/// bytes that are not UTF-8 and escapes for runes `strconv.IsPrint` rejects; multi-line
+/// (with as many `#` as a `'''` in the data needs) when the data has a newline.
+fn bytes(b: &[u8], depth: usize, unit: &str) -> String {
+    let multiline = b.contains(&b'\n');
+    let hash = "#".repeat(if multiline { triple_quote_hashes(b) } else { 0 });
+    let pad = unit.repeat(depth + 1);
+    let mut o = hash.clone();
+    if multiline {
+        o.push_str("'''\n");
+        if b[0] != b'\n' {
+            o.push_str(&pad);
+        }
+    } else {
+        o.push('\'');
+    }
+    let esc = |o: &mut String| {
+        o.push('\\');
+        o.push_str(&hash);
+    };
+    let mut at = 0;
+    for chunk in b.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            at += c.len_utf8();
+            if multiline && c == '\n' {
+                o.push('\n');
+                if b.get(at).is_some_and(|&n| n != b'\n') {
+                    o.push_str(&pad);
+                }
+                continue;
             }
+            if (!multiline && c == '\'') || c == '\\' {
+                esc(&mut o);
+                o.push(c);
+                continue;
+            }
+            if cuecue_stdlib::text::strconv::is_print(i64::from(u32::from(c))) {
+                o.push(c);
+                continue;
+            }
+            esc(&mut o);
+            let _ = match c {
+                '\u{7}' => write!(o, "a"),
+                '\u{8}' => write!(o, "b"),
+                '\u{c}' => write!(o, "f"),
+                '\n' => write!(o, "n"),
+                '\r' => write!(o, "r"),
+                '\t' => write!(o, "t"),
+                '\u{b}' => write!(o, "v"),
+                c if u32::from(c) < 0x20 || c == '\u{7f}' => write!(o, "x{:02x}", u32::from(c)),
+                c if u32::from(c) < 0x10000 => write!(o, "u{:04x}", u32::from(c)),
+                c => write!(o, "U{:08x}", u32::from(c)),
+            };
+        }
+        for &x in chunk.invalid() {
+            at += 1;
+            esc(&mut o);
+            let _ = write!(o, "x{x:02x}");
         }
     }
-    o.push('\'');
+    if multiline {
+        o.push('\n');
+        o.push_str(&pad);
+        o.push_str("'''");
+    } else {
+        o.push('\'');
+    }
+    o.push_str(&hash);
     o
+}
+
+/// Go's `requiredHashCount`: one more `#` than follows any `'''` in `b`.
+fn triple_quote_hashes(b: &[u8]) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while let Some(j) = b[i..].windows(3).position(|w| w == b"'''") {
+        i += j + 3;
+        while b.get(i) == Some(&b'\'') {
+            i += 1;
+        }
+        let e = i - 1;
+        while b.get(i) == Some(&b'#') {
+            i += 1;
+        }
+        n = n.max(i - e);
+    }
+    n
 }
 
 #[cfg(test)]
@@ -1126,5 +1208,24 @@ mod tests {
         assert!(out.contains("foo?: Foo"), "{out}");
         let out = eval("a: {b?: int & string, c: 1}\n");
         assert!(out.contains("b?: int & string"), "{out}");
+    }
+
+    #[test]
+    fn bytes_quote_as_go() {
+        assert_eq!(
+            super::bytes("Hello, 世界".as_bytes(), 0, "\t"),
+            "'Hello, 世界'"
+        );
+        assert_eq!(super::bytes(b"\xff\x00'x\\", 0, "\t"), r"'\xff\x00\'x\\'");
+        assert_eq!(
+            super::bytes(b"l1\n\xfe '''#", 0, "\t"),
+            "##'''\n\tl1\n\t\\##xfe '''#\n\t'''##"
+        );
+    }
+
+    #[test]
+    fn unresolved_struct_disjunction_prints_its_arms() {
+        let out = eval("d: {x: 1 | 2} & ({x: 1} | {x: 2, y: 3})\n");
+        assert!(out.starts_with("d: {x: 1} | {"), "{out}");
     }
 }

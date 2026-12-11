@@ -14,6 +14,7 @@ cuecue-format = { path = "../cuecue-format" }
 cuecue-load = { path = "../cuecue-load" }
 cuecue-num = { path = "../cuecue-num" }
 cuecue-pkg = { path = "../cuecue-pkg" }
+cuecue-stdlib = { path = "../cuecue-stdlib" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 
 [lints]

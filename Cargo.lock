@@ -191,6 +191,7 @@ dependencies = [
  "cuecue-load",
  "cuecue-num",
  "cuecue-pkg",
+ "cuecue-stdlib",
  "cuecue-syntax",
 ]
 
