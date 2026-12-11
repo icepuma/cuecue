@@ -205,6 +205,20 @@ impl Engine {
             if Self::same_constraint(e, &c) {
                 return;
             }
+            // Go's SimplifyBounds: `!=a` is implied by a bound of another kind that `a`
+            // does not satisfy (`!="b" & =~"c"` is `=~"c"`).
+            if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c)
+                && (*eo == BoundOp::Ne) != (*co == BoundOp::Ne)
+            {
+                if *eo == BoundOp::Ne {
+                    if !self.bound_holds(*co, ev, cv).unwrap_or(false) {
+                        self.store.vm(v).extra().constraints[i] = (c, pos);
+                        return;
+                    }
+                } else if !self.bound_holds(*eo, cv, ev).unwrap_or(false) {
+                    return;
+                }
+            }
             if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c)
                 && let (Value::Num(en), Value::Num(cn)) = (&**ev, &**cv)
             {
