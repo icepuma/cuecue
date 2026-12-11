@@ -181,6 +181,7 @@ import_quoting
 import_yaml_numbers
 injecterr
 inside_cuemod
+invalid_tag_pos
 issue-2945
 issue-2945-with-modules
 issue116

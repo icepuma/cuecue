@@ -27,7 +27,7 @@ mod out;
 mod path;
 mod url;
 
-pub use interpret::{convert, interpreter};
+pub use interpret::{convert, experiment, interpreter};
 
 /// [`cuecue::registry`] with the builtin packages built on this crate (`encoding/openapi`),
 /// for [`cuecue::Context::with_registry`]: the standard library as `cue` has it.
