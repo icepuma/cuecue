@@ -678,6 +678,7 @@ cue/basicrewrite/014_disjunctions msg
 cue/basicrewrite/015_types
 cue/basicrewrite/015_types msg
 cue/basicrewrite/016_comparison
+cue/basicrewrite/016_comparison msg
 cue/basicrewrite/017_null
 cue/basicrewrite/017_null msg
 cue/basicrewrite/018_self-reference_cycles
