@@ -705,3 +705,14 @@ fn close_all_and_reclose_close_like_go() {
         "field not allowed",
     );
 }
+
+#[test]
+fn ambiguous_nested_disjuncts_collapse_like_go() {
+    // Go's equalPartialNode compares fields by label: `script?` and `script!` are equal so
+    // far, so the nested disjunction comes down to its first term.
+    ok(
+        "#T: {cmd?: string, script?: string, ({cmd!: string} | {script!: string})}\n\
+         _n0: (#T | [...]) & {cmd: \"x\"}\ne: [#T] & [_n0]",
+        r#"{"e":[{"cmd":"x"}]}"#,
+    );
+}

@@ -178,13 +178,11 @@ impl Engine {
         }
         for idx in 0..n {
             if let Decl::Embed(x) = self.prog.strukt(sid).decls[idx] {
-                // An embedded disjunction or interpolation reads the vertex's own fields
-                // (`#parse: string, *#parse | "bug"`): evaluate it once the other conjuncts
-                // of the vertex are in, as Go's scheduler does.
-                if matches!(
-                    self.prog.ir(x),
-                    Ir::Disjunction { .. } | Ir::Interpolation { .. }
-                ) || self.reads_own_field(x, 0)
+                // An embedded interpolation reads the vertex's own fields: evaluate it once
+                // the other conjuncts of the vertex are in, as Go's scheduler does. An
+                // embedded disjunction is only recorded here (Go's `scheduleDisjunction`), in
+                // order with the vertex's other disjunctions; its terms are evaluated later.
+                if matches!(self.prog.ir(x), Ir::Interpolation { .. }) || self.reads_own_field(x, 0)
                 {
                     let c = Conjunct {
                         expr: ConjExpr::Expr(x),
