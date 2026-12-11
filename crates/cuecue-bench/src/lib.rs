@@ -99,19 +99,18 @@ mod tests {
     #[test]
     fn corpus_loads() -> Result<(), String> {
         let cases = load_bench()?;
-        assert!(cases.len() > 90, "only {} bench cases", cases.len());
+        assert!(cases.len() > 80, "only {} bench cases", cases.len());
         assert!(cases.iter().all(|c| !c.files.is_empty()));
-        // Vendored files are mounted for cuenv cases.
-        let chain = cases
-            .iter()
-            .find(|c| c.id == "cuenv/chain-tasks.small")
-            .ok_or("missing cuenv/chain-tasks.small")?;
-        assert!(
-            chain
-                .files
-                .iter()
-                .any(|(p, _)| p.starts_with("cue.mod/pkg/github.com/cuenv/cuenv/schema/"))
-        );
+        // Vendored files are mounted for cuenv cases. Those are AGPL-3.0 and only present after
+        // `scripts/fetch-cuenv-fixtures.sh`.
+        if let Some(chain) = cases.iter().find(|c| c.id == "cuenv/chain-tasks.small") {
+            assert!(
+                chain
+                    .files
+                    .iter()
+                    .any(|(p, _)| p.starts_with("cue.mod/pkg/github.com/cuenv/cuenv/schema/"))
+            );
+        }
         assert!(cases.iter().any(|c| !in_gate(c)));
         Ok(())
     }

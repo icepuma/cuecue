@@ -222,6 +222,15 @@ def harvest_cuenv(cuenv):
 
 
 def main():
+    if sys.argv[1:2] == ["--cuenv-only"]:
+        # cuenv is AGPL-3.0: its fixtures are fetched, never committed
+        # (scripts/fetch-cuenv-fixtures.sh).
+        cuenv = Path(sys.argv[2])
+        shutil.rmtree(CASES / "cuenv", ignore_errors=True)
+        harvest_cuenv(cuenv)
+        for src, why in skipped:
+            print(f"skip {src}: {why}")
+        return
     cue_src, cuenv = Path(sys.argv[1]), Path(sys.argv[2])
     shutil.rmtree(CASES, ignore_errors=True)
     harvest_cuetxtar("cue", cue_src / "cue/testdata", "**/*.txtar")

@@ -61,6 +61,17 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      # cuenv (AGPL-3.0) fixtures are never committed: fetch them at a pinned commit and compute
+      # their expectations with the pinned `cue`.
+      - name: Install cue v0.18.0
+        shell: bash
+        run: |
+          os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m); [ "$arch" = x86_64 ] && arch=amd64
+          curl -fsSL "https://github.com/cue-lang/cue/releases/download/v0.18.0/cue_v0.18.0_${os}_${arch}.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" cue
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Fetch cuenv fixtures
+        run: scripts/fetch-cuenv-fixtures.sh
       # nextest runs test binaries in parallel processes; the conformance ratchet is one of them.
       - run: cargo nextest run --workspace --all-features --locked --profile ci
       - run: cargo test --workspace --doc --all-features --locked

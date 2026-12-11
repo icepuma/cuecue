@@ -766,23 +766,29 @@ def thirdparty():
 
 def main():
     fetch = None
+    if sys.argv[1:2] == ["--cuenv"] and len(sys.argv) == 3:
+        # cuenv is AGPL-3.0: these cases are fetched, never committed
+        # (scripts/fetch-cuenv-fixtures.sh).
+        shutil.rmtree(CASES / "cuenv", ignore_errors=True)
+        (BENCH / "licenses").mkdir(parents=True, exist_ok=True)
+        cuenv()
+        cuenv_repo(Path(sys.argv[2]))
+        return
     if sys.argv[1:2] == ["--fetch"] and len(sys.argv) == 3:
         fetch = Path(sys.argv[2])
     elif len(sys.argv) != 1:
         sys.exit(__doc__)
     # Drop stale cases; fetched ones survive an offline run.
     fetched = {"issues/3185", "issues/3654", "cuenv/repo"}
-    for sub in ("upstream", "issues", "cuenv"):
+    for sub in ("upstream", "issues"):
         for p in (CASES / sub).rglob("*.txtar"):
             if fetch or str(p.relative_to(CASES).with_suffix("")) not in fetched:
                 p.unlink()
     upstream()
     issues()
-    cuenv()
     if fetch:
         (BENCH / "licenses").mkdir(parents=True, exist_ok=True)
         shutil.rmtree(CASES / "thirdparty", ignore_errors=True)
-        cuenv_repo(fetch)
         fetch_3654()
         fetch_3185()
         thirdparty()

@@ -43,6 +43,8 @@ anneal result is a bug. Within that constraint, every design choice is judged on
 
 1. **Differential tests** against the pinned `cue` v0.18.0 binary: same inputs, compare exported
    output or error/no-error. Corpus: upstream `cue/testdata` txtar files plus cuenv's own schemas.
+   cuenv is AGPL-3.0, so its fixtures are never committed: `scripts/fetch-cuenv-fixtures.sh` regenerates them
+   into gitignored paths from a pinned commit (CI runs it before the tests).
 2. **Formal proofs** (anneal, Lean 4) of lattice laws on `cuecue-kernels`. Runs in CI on
    x86-64 Linux (anneal does not support macOS). Kernels stay scalar-only (Profile v1).
 

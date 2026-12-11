@@ -1,1 +1,8 @@
 /target
+
+# cuenv (AGPL-3.0) fixtures: fetched by scripts/fetch-cuenv-fixtures.sh, never committed.
+/tests/external/
+/tests/conformance/cases/cuenv/
+/tests/conformance/vendor/github.com/cuenv/
+/tests/bench/cases/cuenv/
+/tests/bench/licenses/cuenv.LICENSE
