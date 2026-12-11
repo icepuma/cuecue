@@ -391,6 +391,34 @@ impl Engine {
             .all(|(a, b)| self.same_value(a, b))
     }
 
+    /// Go's `initArcs`: false if a regular field at or below `v` failed already, in which
+    /// case the disjunctions of `v` are not processed (the field's error is the result).
+    /// A field not evaluated yet has failed if the literal values Go would have inserted
+    /// into it conflict.
+    pub(crate) fn init_arcs(&mut self, v: VertexId) -> bool {
+        for a in self.store.v(v).arcs.clone() {
+            let x = self.store.v(a);
+            let member = x.arc_type == ArcType::Member;
+            let failed = if x.status == Status::Unprocessed {
+                let r = self.inserted(a);
+                let s = r.scalars;
+                r.kind.is_bottom()
+                    || s.split_first()
+                        .is_some_and(|(p, rest)| rest.iter().any(|q| !self.same_value(p, q)))
+            } else {
+                x.err.as_ref().is_some_and(|e| !e.is_incomplete())
+            };
+            if failed {
+                if member {
+                    return false;
+                }
+            } else if !self.init_arcs(a) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Whether `x` is complete (Go's `finalized`): otherwise it is a partial disjunct, which
     /// Go compares with `equalPartialNode`.
     fn comparable(&self, x: &Value) -> bool {
