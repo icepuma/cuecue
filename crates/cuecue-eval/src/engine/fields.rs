@@ -3,7 +3,7 @@
 use crate::engine::Engine;
 use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::Bottom;
-use crate::ir::{ArcType, Decl, Ir, Pos, StructId};
+use crate::ir::{ArcType, BoundOp, Decl, Ir, Pos, StructId};
 use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, Pattern, Status, VertexId};
 use crate::value::Value;
@@ -316,6 +316,7 @@ impl Engine {
         if n == 0 {
             return;
         }
+        self.check_pattern_filters(v);
         let arcs = self.store.v(v).arcs.clone();
         for a in arcs {
             let label = self.store.v(a).label;
@@ -344,6 +345,33 @@ impl Engine {
     }
 
     /// Whether pattern `i` of `v` matches `label`.
+    /// Reports a pattern filter that is not a valid constraint (`[=~"BAD)"]: _`) on `v`,
+    /// whether or not a field matches it.
+    fn check_pattern_filters(&mut self, v: VertexId) {
+        let ps = self.store.v(v).patterns().to_vec();
+        for p in ps {
+            let filter = self.eval_expr(p.filter, p.env);
+            let bounds = match filter {
+                Value::Vertex(w) => {
+                    let w = self.store.deref(w);
+                    let cs = self.store.v(w).constraints().iter();
+                    cs.map(|(c, _)| c.clone()).collect()
+                }
+                other => vec![other],
+            };
+            for b in bounds {
+                if let Value::Bound(BoundOp::Match | BoundOp::NotMatch, re) = &b
+                    && let Value::Str(re) = &**re
+                    && let Err(msg) = self.regex(re)
+                {
+                    let pos = self.prog.pos(p.value);
+                    self.add_err(v, Bottom::eval(msg).at(pos).arc());
+                    return;
+                }
+            }
+        }
+    }
+
     pub(crate) fn pattern_matches(&mut self, v: VertexId, i: usize, label: Label) -> bool {
         let Some(p) = self.store.v(v).patterns().get(i).cloned() else {
             return false;

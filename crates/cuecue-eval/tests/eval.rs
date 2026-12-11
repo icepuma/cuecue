@@ -190,6 +190,14 @@ fn references_into_own_disjunct() {
 }
 
 #[test]
+fn invalid_pattern_regexp() {
+    fails(
+        "x: {[=~\"BAD)\" & =~\"x\"]: string, y: 123}",
+        "invalid regexp: error parsing regexp: unexpected ): `BAD)`",
+    );
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");
