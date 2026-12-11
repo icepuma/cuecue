@@ -25,6 +25,7 @@ cuecue-schema = { path = "../cuecue-schema" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 cuecue-tools = { path = "../cuecue-tools" }
 regex = { workspace = true }
+stacker = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }

@@ -225,6 +225,7 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2",
+ "stacker",
  "zip",
 ]
 
@@ -284,6 +285,7 @@ version = "0.1.0"
 dependencies = [
  "cuecue-syntax",
  "divan",
+ "stacker",
 ]
 
 [[package]]
@@ -297,6 +299,7 @@ dependencies = [
  "cuecue-encoding",
  "cuecue-registry",
  "cuecue-syntax",
+ "stacker",
 ]
 
 [[package]]

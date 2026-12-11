@@ -194,6 +194,9 @@ impl Sink {
             let j;
             let data = if self.format == Format::Json {
                 j = e.to_json();
+                // Go's json.Encoder checks MarshalJSON output with compact (its scanner), whose
+                // errors (such as "exceeded max depth" past 10,000 levels) print as they are.
+                json::compact(j.as_bytes()).map_err(|e| Fail::new(e.message))?;
                 json::decode(&j, FileId(0)).map_err(|e| Fail::new(e.to_string()))?
             } else {
                 let mut b = Builder::new(FileId(0));
@@ -356,6 +359,16 @@ fn build<'a>(
     path: &mut Vec<usize>,
     tags: &[(Vec<usize>, String)],
 ) -> NodeId {
+    // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || build_inner(b, e, path, tags))
+}
+
+fn build_inner<'a>(
+    b: &mut Builder<'a>,
+    e: &'a cuecue::Exported,
+    path: &mut Vec<usize>,
+    tags: &[(Vec<usize>, String)],
+) -> NodeId {
     use cuecue::Exported as E;
     let sp = Span::new(0, 0);
     let id = match e {
@@ -394,4 +407,33 @@ fn build<'a>(
         b.tag(id, t.as_str());
     }
     id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 12,000-field chain encodes as YAML and TOML on a 2 MiB thread (YAML and TOML output
+    /// grows quadratically with depth, so this stays small); as JSON it fails like Go's
+    /// json.Encoder, past its scanner's 10,000 levels.
+    #[test]
+    fn deep_values_encode() {
+        let h = std::thread::spawn(|| {
+            let mut e = cuecue::Exported::Null;
+            for _ in 0..12_000 {
+                e = cuecue::Exported::Struct(vec![("a".into(), e)]);
+            }
+            let mut b = Builder::new(FileId(0));
+            let root = build(&mut b, &e, &mut Vec::new(), &[]);
+            b.document(root);
+            let data = b.finish();
+            let root = data.root().expect("root");
+            assert!(yaml::encode(root, false).ends_with("a: null\n"));
+            assert!(toml::encode(root).is_ok());
+            let j = e.to_json();
+            let err = json::compact(j.as_bytes()).expect_err("too deep");
+            assert_eq!(err.message, "exceeded max depth");
+        });
+        assert!(h.join().is_ok());
+    }
 }
