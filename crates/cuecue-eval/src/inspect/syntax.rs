@@ -344,16 +344,6 @@ fn builtin_range(cs: &[Constraint], int: bool, number: bool) -> Option<&'static 
         .map(|(n, ..)| *n)
 }
 
-/// The identity of a value for self-contained export: where its path starts (a package
-/// root, or the source expressions of a computed value) and the labels from there. Go's
-/// exporter tracks vertices; with structure sharing a computed value is one vertex there,
-/// while resolving it here makes a new one each time, so the path stands in for it.
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Origin {
-    Vertex(VertexId),
-    Exprs(Vec<ExprId>),
-}
-
 /// A field of merged literals: label, arc type, and the value expressions with the
 /// environment of their literal, in declaration order.
 type MergedField = (Label, ArcType, Vec<(ExprId, EnvId)>);
@@ -395,14 +385,6 @@ pub struct Hoisted {
     pub value: Expr,
 }
 
-struct Hoist {
-    v: VertexId,
-    name: String,
-    /// The value is closed: it is wrapped as `{#x: value}` and referenced as `NAME.#x`.
-    def: bool,
-    pkg: Option<String>,
-}
-
 /// The pivot of a `cue eval` export (see [`Runtime::eval_pivot`]).
 pub struct PivotSession {
     piv: Option<Pivot>,
@@ -418,35 +400,103 @@ impl std::fmt::Debug for PivotSession {
     }
 }
 
+/// A value referenced from the exported value (Go's `depData`).
+struct DepData {
+    node: VertexId,
+    /// The package of an imported value, as an import key.
+    pkg: Option<String>,
+    /// The furthest ancestor that is referenced too (Go's `parent`).
+    parent: Option<usize>,
+    /// The `let` name and, for a closed value, `#x` (Go's `path`); the name is set for an
+    /// external value that has no referenced ancestor (Go's `isExternalRoot`).
+    path: Vec<String>,
+    use_count: u32,
+    /// Within the exported value (Go's `included`).
+    included: bool,
+    /// Found by the dependency walk (Go's `deps`), not only by `markIncluded`.
+    listed: bool,
+    need_top: bool,
+    exported: bool,
+}
+
 /// Self-contained export state (Go's `pivotter`).
 struct Pivot {
-    /// References leaving the root are external (the root is not a package root).
-    nested: bool,
     /// References into imported non-builtin packages are external.
     inline_imports: bool,
-    /// The first pass only counts the uses of each external value.
-    counting: bool,
-    counts: HashMap<VertexId, u32>,
-    counted: HashSet<ExprId>,
-    /// What each reference was found to stand for (Go's `refMap`, keyed by the resolver):
-    /// written again in an exporter frame, where it does not resolve, it stands for the same.
-    refs: HashMap<ExprId, VertexId>,
-    /// The values being exported (the root, inlined and hoisted values): references into
-    /// them stay as written.
-    scopes: Vec<VertexId>,
-    hoisted: Vec<Hoist>,
-    /// The hoisted value being printed (Go's `exporting`).
-    exporting: Option<VertexId>,
-    /// The first vertex seen for each value identity ([`Origin`] and labels).
-    canon: HashMap<(Origin, Vec<Label>), VertexId>,
-
-    /// Labels of the exported value and the hoisted ones, which hoisted names avoid (Go's
-    /// `markUsedFeatures`).
-    used: HashSet<String>,
+    deps: Vec<DepData>,
+    deps_map: HashMap<VertexId, usize>,
+    /// What each reference stands for (Go's `refMap`, keyed by the resolver).
+    ref_map: HashMap<ExprId, usize>,
+    /// Values being inlined (Go's `inlining`), against recursion.
+    inlining: HashSet<VertexId>,
+    /// The external value being exported (Go's `exporting`).
+    exporting: Option<usize>,
     in_def: u32,
     in_expr: u32,
     /// The vertex of the environments of literal frames, which have no vertex here.
     dummy: VertexId,
+}
+
+impl Pivot {
+    /// Go's `getParent`.
+    fn top(&self, mut i: usize) -> usize {
+        while let Some(p) = self.deps[i].parent {
+            i = p;
+        }
+        i
+    }
+}
+
+/// Collects the dependencies of the exported value (Go's `markDeps`).
+struct DepCollector<'p> {
+    p: &'p mut Pivot,
+}
+
+impl crate::inspect::DependencyVisitor for DepCollector<'_> {
+    fn dependency(&mut self, rt: &mut Runtime, d: crate::inspect::Dependency) -> bool {
+        let p = &mut *self.p;
+        if p.ref_map.contains_key(&d.reference) {
+            return false;
+        }
+        let mut pkg = None;
+        if let Some(k) = d.pkg {
+            // Only values of imported packages are external when inlining imports; never
+            // those of builtin packages.
+            let entry = &rt.eng.pkgs[k];
+            if !p.inline_imports || entry.builtin.is_some() {
+                return false;
+            }
+            pkg = Some(entry.path.clone());
+        }
+        let (i, new) = match p.deps_map.get(&d.node) {
+            Some(&i) => (i, !p.deps[i].listed),
+            None => {
+                p.deps.push(DepData {
+                    node: d.node,
+                    pkg: None,
+                    parent: None,
+                    path: Vec::new(),
+                    use_count: 0,
+                    included: false,
+                    listed: false,
+                    need_top: false,
+                    exported: false,
+                });
+                p.deps_map.insert(d.node, p.deps.len() - 1);
+                (p.deps.len() - 1, true)
+            }
+        };
+        let x = &mut p.deps[i];
+        if new {
+            x.listed = true;
+            x.pkg = pkg;
+        }
+        x.use_count += 1;
+        p.ref_map.insert(d.reference, i);
+        new
+    }
+
+    fn recursed(&mut self, _: &mut Runtime, _: VertexId) {}
 }
 
 /// Syntax conversion, self-contained when `piv` is set.
@@ -693,49 +743,147 @@ impl Runtime {
 }
 
 impl Syn<'_> {
-    /// Exports the values hoisted so far, and those they hoist in turn (Go's
-    /// `completePivot`).
-    fn export_hoisted(&mut self) -> Vec<Hoisted> {
-        let s = self;
-        let mut lets = Vec::new();
-        let mut i = 0;
-        while let Some((hv, name, def, pkg)) = s
-            .piv
-            .as_ref()
-            .and_then(|p| p.hoisted.get(i))
-            .map(|h| (h.v, h.name.clone(), h.def, h.pkg.clone()))
+    /// The labels from the top of `v` (Go's `Path`): to its package root, or to a value
+    /// computed in place (not an arc of its parent).
+    fn node_path(&self, v: VertexId) -> Vec<Label> {
+        let st = &self.rt.eng.store;
+        let mut labels = Vec::new();
+        let mut x = v;
+        while let Some(p) = st.v(x).parent
+            && st.v(st.deref(p)).arcs.contains(&x)
         {
-            i += 1;
-            if let Some(p) = &mut s.piv {
-                p.scopes.push(hv);
-                p.exporting = Some(hv);
+            labels.push(st.v(x).label);
+            x = p;
+        }
+        labels.reverse();
+        labels
+    }
+
+    /// Go's `linkDependencies`: what each reference of `root` and of the values it
+    /// references stands for, how often each is referenced, and the `let` names of those
+    /// that may be hoisted.
+    fn link_dependencies(&mut self, root: VertexId) {
+        let Some(mut p) = self.piv.take() else { return };
+        self.rt.visit_descend(root, &mut DepCollector { p: &mut p });
+        // Go's `markIncluded`.
+        let mut stack = vec![root];
+        while let Some(v) = stack.pop() {
+            let i = match p.deps_map.get(&v) {
+                Some(&i) => i,
+                None => {
+                    p.deps.push(DepData {
+                        node: v,
+                        pkg: None,
+                        parent: None,
+                        path: Vec::new(),
+                        use_count: 0,
+                        included: false,
+                        listed: false,
+                        need_top: false,
+                        exported: false,
+                    });
+                    p.deps_map.insert(v, p.deps.len() - 1);
+                    p.deps.len() - 1
+                }
+            };
+            p.deps[i].included = true;
+            // `v.Arcs`: a vertex sharing another value has no arcs of its own.
+            stack.extend(self.rt.eng.store.v(v).arcs.iter().rev());
+        }
+        // Go's `markParentsPass1`: the furthest referenced ancestor.
+        for i in 0..p.deps.len() {
+            let mut n = self.rt.eng.store.v(p.deps[i].node).parent;
+            while let Some(x) = n {
+                if let Some(&j) = p.deps_map.get(&x) {
+                    p.deps[i].parent = Some(j);
+                }
+                n = self.rt.eng.store.v(x).parent;
+            }
+        }
+        for i in 0..p.deps.len() {
+            if p.deps[i].parent.is_some() {
+                let t = p.top(i);
+                p.deps[i].parent = Some(t);
+                p.deps[t].use_count += 1;
+            }
+        }
+        // Go's `markUsedFeatures` of each referenced value, for the names below.
+        self.init_used();
+        for d in &p.deps {
+            if d.listed {
+                let mut used = self.used.take().unwrap_or_default();
+                self.labels_into(d.node, &mut used);
+                self.used = Some(used);
+            }
+        }
+        // Go's `makeParentPath`.
+        for i in 0..p.deps.len() {
+            let d = &p.deps[i];
+            if !d.listed || d.parent.is_some() || d.included || !d.path.is_empty() {
+                continue;
+            }
+            let node = d.node;
+            let base = if let Some(&l) = self.node_path(node).last() {
+                match l.as_index() {
+                    Some(i) => format!("Index{i}"),
+                    None => hoist_name(&l.name(&self.rt.eng.int)),
+                }
+            } else if let Some(k) = &d.pkg {
+                hoist_name(k.rsplit([':', '/']).next().unwrap_or(k))
+            } else {
+                // An internal value, such as a comprehension scope.
+                continue;
+            };
+            let name = self.unique_alias(&base);
+            let mut path = vec![name];
+            if self.rt.rec_closed(node) {
+                path.push("#x".into());
+            }
+            p.deps[i].path = path;
+        }
+        self.piv = Some(p);
+    }
+
+    /// Go's `completePivot`: the `let`s of the external values referenced, exported in
+    /// turn until no more are needed.
+    fn complete_pivot(&mut self) -> Vec<Hoisted> {
+        let mut lets = Vec::new();
+        loop {
+            let mut progress = false;
+            let n = self.piv.as_ref().map_or(0, |p| p.deps.len());
+            for i in 0..n {
+                let Some(p) = &mut self.piv else { break };
+                let d = &mut p.deps[i];
+                if d.exported || d.path.is_empty() || !d.need_top {
+                    continue;
+                }
+                d.exported = true;
+                progress = true;
+                let (node, path, pkg) = (d.node, d.path.clone(), d.pkg.clone());
+                let saved = p.exporting.replace(i);
+                let saved_ctx = (p.in_def, p.in_expr);
                 (p.in_def, p.in_expr) = (0, 0);
+                let w = self.rt.resolved(node);
+                let cs = self.rt.eng.store.v(w).conjuncts.clone();
+                let mut value = self.merge(cs, Some(w), 0);
+                if let Some(p) = &mut self.piv {
+                    p.exporting = saved;
+                    (p.in_def, p.in_expr) = saved_ctx;
+                }
+                if let Some(l) = path.get(1) {
+                    value = Expr::Struct(vec![field(l.clone(), value)]);
+                }
+                let labels = self.node_path(node);
+                lets.push(Hoisted {
+                    name: path[0].clone(),
+                    pkg,
+                    path: self.rt.path_string(&labels),
+                    value,
+                });
             }
-            let cs = s.rt.eng.store.v(hv).conjuncts.clone();
-            let mut value = s.merge(cs, Some(hv), 0);
-            if let Some(p) = &mut s.piv {
-                p.scopes.pop();
+            if !progress {
+                break;
             }
-            if def {
-                value = Expr::Struct(vec![field("#x".into(), value)]);
-            }
-            let mut labels = Vec::new();
-            let mut x = hv;
-            // Up to the root, or to a computed value (not an arc of its parent).
-            while let Some(p) = s.rt.eng.store.v(x).parent
-                && s.rt.eng.store.v(s.rt.eng.store.deref(p)).arcs.contains(&x)
-            {
-                labels.push(s.rt.eng.store.v(x).label);
-                x = p;
-            }
-            labels.reverse();
-            let path = s.rt.path_string(&labels);
-            lets.push(Hoisted {
-                name,
-                pkg,
-                path,
-                value,
-            });
         }
         lets
     }
@@ -879,7 +1027,7 @@ impl Runtime {
         let closed = self.rec_closed(root);
         let mut lets = Vec::new();
         let (body, links) = if pivot || inline_imports {
-            let piv = self.new_pivot(root, pivot, inline_imports, closed);
+            let piv = self.new_pivot(inline_imports, closed);
             let cs = self.eng.store.v(root).conjuncts.clone();
             let lv = if leaves {
                 self.leaf_conjuncts_sorted(root)
@@ -897,23 +1045,13 @@ impl Runtime {
                 files: Vec::new(),
                 root: Some(root),
             };
-            if leaves {
-                s.leaf_join(lv.clone());
-            } else {
-                s.merge(cs.clone(), Some(root), 0);
-            }
-            if let Some(p) = &mut s.piv {
-                p.counting = false;
-                p.counted.clear();
-                p.hoisted.clear();
-            }
-            s.links = Links::default();
+            s.link_dependencies(root);
             let body = if leaves {
                 s.leaf_join(lv)
             } else {
                 s.merge(cs, Some(root), 0)
             };
-            lets = s.export_hoisted();
+            lets = s.complete_pivot();
             (body, s.links)
         } else if leaves {
             (
@@ -942,29 +1080,18 @@ impl Runtime {
         (decls, lets, links)
     }
 
-    /// Go's `initPivotter` state for exporting `root`.
-    fn new_pivot(
-        &mut self,
-        root: VertexId,
-        nested: bool,
-        inline_imports: bool,
-        closed: bool,
-    ) -> Pivot {
+    /// Go's `initPivotter` state for exporting `root`; [`Syn::link_dependencies`] fills it.
+    fn new_pivot(&mut self, inline_imports: bool, closed: bool) -> Pivot {
         let dummy = self.eng.store.new_vertex(Label::index(0), None);
         // Go's exporter frames have no node: nothing evaluated there counts.
         self.eng.stat_detached(dummy);
         Pivot {
-            nested,
             inline_imports,
-            counting: true,
-            counts: HashMap::new(),
-            counted: HashSet::new(),
-            refs: HashMap::new(),
-            scopes: vec![root],
-            hoisted: Vec::new(),
+            deps: Vec::new(),
+            deps_map: HashMap::new(),
+            ref_map: HashMap::new(),
+            inlining: HashSet::new(),
             exporting: None,
-            canon: HashMap::new(),
-            used: HashSet::new(),
             in_def: u32::from(closed),
             in_expr: 0,
             dummy,
@@ -973,9 +1100,8 @@ impl Runtime {
 
     /// The pivot of `cue eval` exporting `v` (Go's `Profile.Vertex` with `initPivot`): `None`
     /// for a package root without inlined imports. The incomplete values within `v` are
-    /// exported with [`Runtime::leaf_syntax_in`], once to count the references that leave
-    /// `v` and, after [`Runtime::pivot_counted`], once more to print them; then
-    /// [`Runtime::pivot_lets`] gives the `let`s hoisted.
+    /// exported with [`Runtime::leaf_syntax_in`]; then [`Runtime::pivot_lets`] gives the
+    /// `let`s hoisted.
     pub fn eval_pivot(
         &mut self,
         v: VertexId,
@@ -988,13 +1114,17 @@ impl Runtime {
             return None;
         }
         self.eng.new_op_context();
-        let closed = self.rec_closed(root);
-        let piv = self.new_pivot(root, nested, inline_imports, closed);
-        Some(PivotSession {
+        // Go's `Profile.Vertex` exports outside any definition.
+        let piv = self.new_pivot(inline_imports, false);
+        let mut s = PivotSession {
             piv: Some(piv),
             root,
             postfix: postfix_aliases,
-        })
+        };
+        let mut syn = self.pivot_syn(&mut s);
+        syn.link_dependencies(root);
+        s.piv = syn.piv.take();
+        Some(s)
     }
 
     /// [`Runtime::leaf_syntax_for`] within the pivot `s`.
@@ -1006,19 +1136,10 @@ impl Runtime {
         e
     }
 
-    /// Ends the counting pass of `s`.
-    pub fn pivot_counted(&mut self, s: &mut PivotSession) {
-        if let Some(p) = &mut s.piv {
-            p.counting = false;
-            p.counted.clear();
-            p.hoisted.clear();
-        }
-    }
-
-    /// The `let`s hoisted by the printing pass of `s`.
+    /// The `let`s hoisted for the references that left the value (Go's `completePivot`).
     pub fn pivot_lets(&mut self, s: &mut PivotSession) -> Vec<Hoisted> {
         let mut syn = self.pivot_syn(s);
-        let lets = syn.export_hoisted();
+        let lets = syn.complete_pivot();
         s.piv = syn.piv.take();
         lets
     }
@@ -1054,48 +1175,52 @@ impl Runtime {
         self.resolved(v)
     }
 
-    /// Whether `v` is closed recursively in Go's sense: it is or lies in a definition, or is
-    /// unified with a reference to one.
+    /// Whether `v` is closed recursively in Go's sense (`ClosedRecursive`): it is a
+    /// definition, its parent is closed recursively, or it is unified with a reference to
+    /// such a vertex.
     fn rec_closed(&mut self, v: VertexId) -> bool {
-        let mut x = Some(self.eng.store.deref(v));
-        while let Some(y) = x {
-            let vx = self.eng.store.v(y);
-            if vx.label.is_def() {
-                return true;
-            }
-            x = vx.parent;
+        let mut seen = HashSet::new();
+        self.rec_closed_in(v, &mut seen)
+    }
+
+    fn rec_closed_in(&mut self, v: VertexId, seen: &mut HashSet<VertexId>) -> bool {
+        let v = self.eng.store.deref(v);
+        if !seen.insert(v) {
+            return false;
         }
-        let cs = self.eng.store.v(v).conjuncts.clone();
-        let mut stack: Vec<ExprId> = cs
+        let vx = self.eng.store.v(v);
+        if vx.label.is_def() {
+            return true;
+        }
+        let parent = vx.parent;
+        let cs = vx.conjuncts.clone();
+        let mut stack: Vec<(ExprId, EnvId)> = cs
             .iter()
             .filter_map(|c| match c.expr {
-                ConjExpr::Expr(e) => Some(e),
+                ConjExpr::Expr(e) => Some((e, c.env)),
                 ConjExpr::Value(_) => None,
             })
             .collect();
-        while let Some(e) = stack.pop() {
+        while let Some((e, env)) = stack.pop() {
             match self.eng.prog.ir(e) {
-                Ir::Unify(a, b) => stack.extend([*a, *b]),
+                Ir::Unify(a, b) => stack.extend([(*a, env), (*b, env)]),
                 Ir::FieldRef { label, .. } | Ir::Selector { label, .. } if label.is_def() => {
                     return true;
+                }
+                Ir::FieldRef { .. }
+                | Ir::Selector { .. }
+                | Ir::Index { .. }
+                | Ir::LetRef { .. } => {
+                    if let Ok(Some(t)) = self.eng.resolve(e, env)
+                        && self.rec_closed_in(t, seen)
+                    {
+                        return true;
+                    }
                 }
                 _ => {}
             }
         }
-        false
-    }
-
-    /// Whether `v` lies in `scope` (or is it).
-    fn under(&self, v: VertexId, scope: VertexId) -> bool {
-        let scope = self.eng.store.deref(scope);
-        let mut x = Some(v);
-        while let Some(y) = x {
-            if self.eng.store.deref(y) == scope {
-                return true;
-            }
-            x = self.eng.store.v(y).parent;
-        }
-        false
+        parent.is_some_and(|p| self.rec_closed_in(p, seen))
     }
 }
 
@@ -1103,6 +1228,27 @@ impl Runtime {
 /// value is part of the output already (Go's `isInjectionKind`).
 fn shown(name: &str) -> bool {
     name != "embed"
+}
+
+/// Go's `makeParentPath` name for a label: letters, digits and `$` kept, upper case,
+/// without leading underscores, a valid identifier.
+fn hoist_name(raw: &str) -> String {
+    let s: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '$' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let s = s.trim_start_matches('_').to_uppercase();
+    if crate::label::is_identifier(&s) {
+        s
+    } else {
+        format!("X{s}")
+    }
 }
 
 fn field(label: String, value: Expr) -> Decl {
@@ -1188,6 +1334,20 @@ impl Syn<'_> {
     /// A name from `base` the output does not use yet (Go's `uniqueAlias`): `base`, else
     /// `base_1`, `base_2`, ... It is used from then on.
     fn unique_alias(&mut self, base: &str) -> String {
+        self.init_used();
+        let used = self.used.get_or_insert_default();
+        let mut name = base.to_owned();
+        let mut i = 0;
+        while used.contains(&name) {
+            i += 1;
+            name = format!("{base}_{i}");
+        }
+        used.insert(name.clone());
+        name
+    }
+
+    /// Go's `markUsedFeatures` of the exported value, once.
+    fn init_used(&mut self) {
         if self.used.is_none() {
             let mut used = HashSet::new();
             if let Some(r) = self.root {
@@ -1217,15 +1377,6 @@ impl Syn<'_> {
             // A let's feature is not an identifier's, so let names are not taken.
             self.used = Some(used);
         }
-        let used = self.used.get_or_insert_default();
-        let mut name = base.to_owned();
-        let mut i = 0;
-        while used.contains(&name) {
-            i += 1;
-            name = format!("{base}_{i}");
-        }
-        used.insert(name.clone());
-        name
     }
 
     /// `value` with the value alias `name` bound to it (Go's `bindValueAlias`): `name=value`
@@ -1270,248 +1421,145 @@ impl Syn<'_> {
 
     /// The replacement of a reference that leaves the exported value (Go's `refExpr`):
     /// the referenced value inlined, or a reference to a hoisted `let`.
-    fn pivot_ref(&mut self, e: ExprId, env: EnvId, depth: u32) -> Option<Expr> {
+    fn pivot_ref(&mut self, e: ExprId, _env: EnvId, depth: u32) -> Option<Expr> {
         let p = self.piv.as_ref()?;
-        let prog = &self.rt.eng.prog;
-        let mut base = e;
-        while let Ir::Selector { x, .. } | Ir::Index { x, .. } = prog.ir(base) {
-            base = *x;
-        }
-        let mut known = None;
-        let pkg = match prog.ir(base) {
-            Ir::FieldRef { up, .. } => {
-                let fe = self.rt.eng.env_up(env, *up);
-                if !p.nested {
-                    return None;
-                }
-                known = p.refs.get(&e).copied();
-                if known.is_none() && self.rt.eng.store.env(fe).vertex == p.dummy {
-                    return None;
-                }
-                None
-            }
-            Ir::Import(pk) => {
-                let entry = self.rt.eng.pkgs.get(pk.0 as usize)?;
-                if !p.inline_imports || entry.builtin.is_some() {
-                    return None;
-                }
-                Some(entry.path.clone())
-            }
-            // A selection from a computed value: `(#b & {x: _}).x`.
-            _ if base != e && p.nested => None,
-            _ => return None,
-        };
-        let mut t = match known {
-            Some(t) => t,
-            None => {
-                let t = self.rt.eng.resolve(e, env).ok()??;
-                self.rt.resolved(t)
-            }
-        };
-        // Go's `reportDependency` under a top reference: a field of a value computed in
-        // place stands for the first rooted value its conjuncts reference.
-        if known.is_none() && self.rt.is_detached(t) {
-            let cs = self.rt.eng.store.v(t).conjuncts.clone();
-            for c in cs {
-                let ConjExpr::Expr(x) = c.expr else { continue };
-                if !matches!(
-                    self.rt.eng.prog.ir(x),
-                    Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Index { .. }
-                ) {
-                    continue;
-                }
-                if let Ok(Some(d)) = self.rt.eng.resolve(x, c.env)
-                    && !self.rt.is_detached(d)
-                {
-                    t = self.rt.resolved(d);
-                    break;
-                }
-            }
-            // Nothing rooted: Go reports no dependency, and the reference stays as written.
-            if self.rt.is_detached(t) {
-                return None;
-            }
-        }
-        let t = self.canonical(t);
-        if let Some(p) = &mut self.piv {
-            p.refs.insert(e, t);
-        }
-        let p = self.piv.as_ref()?;
-        // References into the values being exported stay; one to an inlined value itself
-        // is hoisted instead (Go's `inlining` guard for recursive definitions).
-        let (root, rest) = p.scopes.split_first()?;
-        if self.rt.under(t, *root) || rest.iter().any(|&s| s != t && self.rt.under(t, s)) {
-            return None;
-        }
-        let recursive = rest.contains(&t);
-        let Some(p) = &mut self.piv else {
-            return None;
-        };
-        if p.counting {
-            if p.counted.insert(e) {
-                let n = p.counts.entry(t).or_default();
-                *n += 1;
-                if *n == 1 && !recursive {
-                    // Count the references of the value too (Go's `Recurse`).
-                    p.scopes.push(t);
-                    let cs = self.rt.eng.store.v(t).conjuncts.clone();
-                    self.merge(cs, Some(t), depth + 1);
-                    if let Some(p) = &mut self.piv {
-                        p.scopes.pop();
-                    }
-                }
-            }
-            return Some(Expr::Top);
-        }
-        let (n, in_def, in_expr) = (p.counts.get(&t).copied().unwrap_or(1), p.in_def, p.in_expr);
-        let exporting = p.exporting;
-        let closed = self.rt.rec_closed(t);
-        let concrete = self.rt.literal(t).is_some() || {
-            let x = self.rt.eng.store.v(t);
+        let i = *p.ref_map.get(&e)?;
+        let n = p.deps[i].node;
+        let included = p.deps[i].included;
+        let usage = p.deps[p.top(i)].use_count;
+        let (in_def, in_expr) = (p.in_def, p.in_expr);
+        let inlining = p.inlining.contains(&n);
+        let closed = self.rt.rec_closed(n);
+        let w = self.rt.resolved(n);
+        let concrete = self.rt.literal(w).is_some() || {
+            let x = self.rt.eng.store.v(w);
             x.is_struct || x.is_list
         };
-        let x = self.rt.eng.store.v(t);
-        let (err, no_arcs) = (x.err.is_some(), x.arcs.is_empty());
-        if closed && exporting == Some(t) {
-            // A hoisted definition refers to itself by its inner label.
-            return Some(Expr::Ident("#x".into()));
-        }
-        let inline = !recursive
+        // Go's `len(n.Arcs) == 0`: a field sharing another value has no arcs of its own.
+        let no_arcs = self.rt.eng.store.v(n).arcs.is_empty()
+            || (self.rt.eng.store.v(n).extra.as_ref()).is_some_and(|x| x.inline_shared.is_some());
+        let err = self.rt.eng.store.v(w).err.is_some();
+        // Inline a value only when this cannot expand exponentially: used once, or a
+        // simple scalar.
+        let inline = !included
             && (in_def > 0 || !closed)
+            && usage != 0
             && !err
             && (concrete || in_expr == 0)
-            && ((n == 1 && in_expr == 0) || (concrete && no_arcs));
+            && !inlining
+            && ((usage == 1 && in_expr == 0) || (concrete && no_arcs));
         if inline {
             if let Some(p) = &mut self.piv {
-                p.scopes.push(t);
+                p.inlining.insert(n);
             }
-            let cs = self.rt.eng.store.v(t).conjuncts.clone();
-            let r = self.merge(cs, Some(t), depth + 1);
+            let cs = self.rt.eng.store.v(w).conjuncts.clone();
+            let r = self.merge(cs, Some(w), depth + 1);
             if let Some(p) = &mut self.piv {
-                p.scopes.pop();
+                p.inlining.remove(&n);
             }
             return Some(r);
         }
-        let name = self.hoist(t, closed, pkg);
-        Some(if closed {
-            Expr::Selector(Box::new(Expr::Ident(name)), "#x".into())
-        } else {
-            Expr::Ident(name)
-        })
-    }
-
-    /// The name of the `let` holding `t` (Go's `makeParentPath`): its label, upper case,
-    /// made unique against the labels of the output (Go's `uniqueFeature`).
-    /// The first vertex seen with the identity of `t` ([`Origin`]).
-    fn canonical(&mut self, t: VertexId) -> VertexId {
-        let mut labels = Vec::new();
-        let mut x = t;
-        // Up to the root, or to a computed value (not an arc of its parent).
-        while let Some(p) = self.rt.eng.store.v(x).parent
-            && self
-                .rt
-                .eng
-                .store
-                .v(self.rt.eng.store.deref(p))
-                .arcs
-                .contains(&x)
-        {
-            labels.push(self.rt.eng.store.v(x).label);
-            x = p;
-        }
-        labels.reverse();
-        let origin = if self.rt.eng.store.v(x).parent.is_none()
-            && self.rt.eng.pkgs.iter().any(|p| p.root == Some(x))
-        {
-            Origin::Vertex(x)
-        } else {
-            Origin::Exprs(
-                self.rt
-                    .eng
-                    .store
-                    .v(x)
-                    .conjuncts
-                    .iter()
-                    .filter_map(|c| match c.expr {
-                        ConjExpr::Expr(e) => Some(e),
-                        ConjExpr::Value(_) => None,
-                    })
-                    .collect(),
-            )
-        };
-        let Some(p) = &mut self.piv else { return t };
-        *p.canon.entry((origin, labels)).or_insert(t)
-    }
-
-    fn hoist(&mut self, t: VertexId, def: bool, pkg: Option<String>) -> String {
-        let p = self.piv.as_ref();
-        if let Some(h) = p.and_then(|p| p.hoisted.iter().find(|h| h.v == t)) {
-            return h.name.clone();
-        }
-        let x = self.rt.eng.store.v(t);
-        let base = if let Some(i) = x.label.as_index().filter(|_| x.parent.is_some()) {
-            format!("Index{i}")
-        } else {
-            let raw = if x.parent.is_some() {
-                x.label.name(&self.rt.eng.int)
-            } else {
-                // A package root: its name.
-                pkg.as_deref()
-                    .map_or("", |k| k.rsplit([':', '/']).next().unwrap_or(k))
-                    .to_owned()
-            };
-            let s: String = raw
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '$' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let s = s.trim_start_matches('_').to_uppercase();
-            if crate::label::is_identifier(&s) {
-                s
-            } else {
-                format!("X{s}")
-            }
-        };
-        if p.is_some_and(|p| p.used.is_empty()) {
-            let root = p.and_then(|p| p.scopes.first().copied());
-            let mut used = HashSet::new();
-            if let Some(r) = root {
-                self.labels_into(r, &mut used);
-            }
-            used.insert(String::new());
-            if let Some(p) = &mut self.piv {
-                p.used = used;
-            }
-        }
-        let mut used = self
-            .piv
-            .as_mut()
-            .map_or_default(|p| std::mem::take(&mut p.used));
-        self.labels_into(t, &mut used);
-        let p = self.piv.as_ref();
-        let taken =
-            |n: &str| used.contains(n) || p.is_some_and(|p| p.hoisted.iter().any(|h| h.name == n));
-        let mut name = base.clone();
-        let mut i = 0;
-        while taken(&name) {
-            i += 1;
-            name = format!("{base}_{i}");
-        }
+        let r = self.alternative_ref(i, e)?;
         if let Some(p) = &mut self.piv {
-            p.used = used;
-            p.hoisted.push(Hoist {
-                v: t,
-                name: name.clone(),
-                def,
-                pkg,
-            });
+            let t = p.top(i);
+            p.deps[t].need_top = true;
         }
-        name
+        Some(r)
+    }
+
+    /// Go's `makeAlternativeReference`: the reference rooted at the `let` of the
+    /// referenced value's furthest referenced ancestor.
+    fn alternative_ref(&mut self, i: usize, e: ExprId) -> Option<Expr> {
+        let p = self.piv.as_ref()?;
+        let d = &p.deps[i];
+        // A hoisted definition refers to itself by its inner label.
+        if p.exporting == Some(i) && d.parent.is_none() && d.path.len() > 1 {
+            return d.path.last().map(|n| Expr::Ident(n.clone()));
+        }
+        let (names, labels) = match d.parent {
+            None => (d.path.clone(), Vec::new()),
+            Some(t) => {
+                let (len, pkg_ref) = self.rel_path_length(e);
+                let path = self.node_path(d.node);
+                let parent = p.deps[t].node;
+                let mut count = 0;
+                let mut x = Some(d.node);
+                while let Some(y) = x
+                    && y != parent
+                {
+                    count += 1;
+                    x = self.rt.eng.store.v(y).parent;
+                }
+                if d.included {
+                    // Inside the exported value.
+                    if count > len {
+                        return None;
+                    }
+                } else if !pkg_ref && count >= len {
+                    // Inside a hoisted value.
+                    return None;
+                }
+                let tail = path.get(path.len().checked_sub(count)?..)?.to_vec();
+                (p.deps[t].path.clone(), tail)
+            }
+        };
+        let mut names = names.into_iter();
+        let mut x = match names.next() {
+            Some(n) => Expr::Ident(n),
+            None => match labels.first() {
+                Some(_) => Expr::Ident(String::new()),
+                None => Expr::Ident("ROOT".into()),
+            },
+        };
+        for n in names {
+            x = Expr::Selector(Box::new(x), n);
+        }
+        let mut labels = labels.into_iter();
+        if matches!(&x, Expr::Ident(n) if n.is_empty()) {
+            let l = labels.next()?;
+            x = Expr::Ident(l.selector(&self.rt.eng.int));
+        }
+        for l in labels {
+            x = match l.as_index() {
+                Some(n) => Expr::Index(Box::new(x), Box::new(Expr::Num(Num::int(i64::from(n))))),
+                None => Expr::Selector(Box::new(x), l.selector(&self.rt.eng.int)),
+            };
+        }
+        Some(x)
+    }
+
+    /// Go's `relPathLength`: the number of selections of reference `e`, and whether it
+    /// starts at an import.
+    fn rel_path_length(&self, mut e: ExprId) -> (usize, bool) {
+        let mut n = 0;
+        loop {
+            match self.rt.eng.prog.ir(e) {
+                Ir::Import(_) => return (n, true),
+                Ir::Selector { x, .. } | Ir::Index { x, .. } => {
+                    n += 1;
+                    if !matches!(
+                        self.rt.eng.prog.ir(*x),
+                        Ir::FieldRef { .. }
+                            | Ir::LetRef { .. }
+                            | Ir::ValueRef { .. }
+                            | Ir::LabelRef { .. }
+                            | Ir::Import(_)
+                            | Ir::Selector { .. }
+                            | Ir::Index { .. }
+                    ) {
+                        return (n, false);
+                    }
+                    e = *x;
+                }
+                Ir::FieldRef { .. }
+                | Ir::LetRef { .. }
+                | Ir::ValueRef { .. }
+                | Ir::LabelRef { .. } => {
+                    return (n + 1, false);
+                }
+                _ => return (n, false),
+            }
+        }
     }
 
     /// Adds the labels of the fields under `v` to `out`.
