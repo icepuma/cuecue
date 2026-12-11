@@ -101,6 +101,9 @@ pub(crate) struct Compiler<'a> {
     pub(crate) errors: Vec<CompileError>,
     /// Compile for a language version before v0.18 (see `StructLit::legacy_embed`).
     pub(crate) legacy_embed: bool,
+    /// Files without a package clause declare their fields across files too (the synthetic
+    /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
+    pub(crate) anon_file_scope: bool,
     frames: Vec<Frame>,
     /// Top-level identifier labels of all files.
     file_scope: FxSet<Box<str>>,
@@ -141,6 +144,7 @@ impl<'a> Compiler<'a> {
             imports,
             errors: Vec::new(),
             legacy_embed: false,
+            anon_file_scope: false,
             frames: Vec::new(),
             file_scope: FxSet::default(),
             path: Vec::new(),
@@ -177,10 +181,10 @@ impl<'a> Compiler<'a> {
     /// unification.
     pub(crate) fn compile_files(&mut self, files: &[SourceFile<'a>]) -> Vec<ExprId> {
         for f in files {
-            // References never resolve to files of an anonymous package (no package or
-            // `package _`).
-            let anonymous = f.ast.file.package.is_none_or(|p| f.ast.name(p.name) == "_");
-            if anonymous {
+            // Go's `compileFiles`: an anonymous file (no package or `package _`) declares
+            // nothing for other files.
+            let anon = f.ast.file.package.is_none_or(|p| f.ast.name(p.name) == "_");
+            if anon && !self.anon_file_scope {
                 continue;
             }
             for d in &f.ast[f.ast.file.decls] {

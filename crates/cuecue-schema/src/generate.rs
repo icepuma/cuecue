@@ -153,6 +153,12 @@ pub trait SchemaValue: Clone {
     fn package(&self) -> String {
         String::new()
     }
+    /// Whether `self` and `other` are the same value (Go's `cue.Value` equality). The
+    /// `OpenAPI` generator treats a reference whose root is not the value it generates for as
+    /// external. Implementations that cannot tell say yes.
+    fn same_value(&self, _other: &Self) -> bool {
+        true
+    }
     /// Whether every instance of `other` is an instance of `self`, as written (Go's
     /// `Subsume(other, cue.Raw())`).
     fn subsumes_raw(&self, _other: &Self) -> bool {

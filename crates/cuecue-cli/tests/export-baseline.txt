@@ -157,6 +157,7 @@ cmd/eval_flags.1 msg
 cmd/eval_flags.2
 cmd/eval_flags.2 msg
 cmd/eval_flags.3
+cmd/eval_flags.3 msg
 cmd/eval_hidden.1
 cmd/eval_hidden.1 yaml
 cmd/eval_hidden.2
@@ -395,6 +396,7 @@ cmd/issue3250.2 yaml
 cmd/issue3281.1
 cmd/issue3281.1 msg
 cmd/issue3282.1
+cmd/issue3282.1 msg
 cmd/issue3640.1
 cmd/issue3640.1 yaml
 cmd/issue3640.2
@@ -410,6 +412,7 @@ cmd/issue4201.1 yaml
 cmd/issue425.1
 cmd/issue425.1 yaml
 cmd/issue4477.1
+cmd/issue4477.1 msg
 cmd/issue473.1
 cmd/issue473.1 yaml
 cmd/issue749.1
@@ -515,6 +518,7 @@ cmd/sortfields.1 yaml
 cmd/stdin_read_once.1
 cmd/stdin_read_once.1 yaml
 cmd/unknown_filetype_attrval.1
+cmd/unknown_filetype_attrval.1 msg
 cmd/vet.1
 cmd/vet.1 msg
 cmd/vet_altdata.1
@@ -532,7 +536,9 @@ cmd/vet_disjunction.1 yaml
 cmd/vet_disjunction.2
 cmd/vet_disjunction.2 yaml
 cmd/vet_disjunction.3
+cmd/vet_disjunction.3 msg
 cmd/vet_disjunction.4
+cmd/vet_disjunction.4 msg
 cmd/vet_disjunction.5
 cmd/vet_disjunction.5 yaml
 cmd/vet_disjunction.6

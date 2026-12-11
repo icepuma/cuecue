@@ -111,6 +111,7 @@ pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, Str
         Some(re)
     };
     let mut c = Ctx {
+        top: root.clone(),
         cfg,
         exclusive_bool,
         filter,
@@ -228,6 +229,8 @@ fn compose<V: SchemaValue>(root: &V, version: &str, schemas: Obj) -> Result<Obj,
 }
 
 struct Ctx<'c, V> {
+    /// The value schemas are generated for (Go's `buildContext.inst`).
+    top: V,
     cfg: &'c GenConfig,
     /// Schemas referenced in other packages and builtins, built after the definitions
     /// (Go's `externalRefs`): name, value, whether it is a builtin.
@@ -633,7 +636,8 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     }
                     refs.push(r.clone());
                     add_ref(b, &r, self.structural());
-                    if !root.package().is_empty()
+                    // Go's `addRef`: a reference rooted outside the value is external.
+                    if (!root.package().is_empty() || !root.same_value(&self.top))
                         && let Some(t) = root.lookup(&path)
                     {
                         self.externals.entry(r).or_insert((t, false));

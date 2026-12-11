@@ -166,6 +166,8 @@ pub(crate) struct Loaded {
     /// Per value: the file comments and `package` clause of its instance (`cue def`), or
     /// empty for `-e` values and files without a package.
     pub heads: Vec<String>,
+    /// Per value: the instance value it was evaluated in, where its references resolve.
+    pub roots: Vec<cuecue::Value>,
     /// Per value: the `-l` labels it is placed under ([`cuecue::Selected::placement`]).
     pub places: Vec<Vec<String>>,
     /// Per value: its instance's ID (Go's `build.Instance.ID()`) when there are several
@@ -402,12 +404,14 @@ pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Lo
         ctx,
         values: Vec::new(),
         heads: Vec::new(),
+        roots: Vec::new(),
         places: Vec::new(),
         ids: Vec::new(),
     };
     let several = built.instances.len() > 1;
     for s in built.values {
         l.places.push(s.placement);
+        l.roots.push(s.root);
         l.ids.push(if several {
             built.instances[s.instance].id.clone()
         } else {
