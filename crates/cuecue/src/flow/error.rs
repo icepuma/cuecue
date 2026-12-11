@@ -246,8 +246,8 @@ impl Context {
 
     /// Go's `Value.Err`: the error `v` evaluated to, if any.
     pub fn value_err(&mut self, v: Value) -> Option<TaskError> {
-        let b = self.rt.bottom(v.0)?;
-        Some(self.bottom_error(v, &b))
+        let (x, b) = self.rt.child_error(v.0)?;
+        Some(self.bottom_error(Value(x), &b))
     }
 
     /// Go's `Value.checkKind` after `Default`: an error unless `v` is a concrete value of

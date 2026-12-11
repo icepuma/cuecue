@@ -388,8 +388,32 @@ impl Runtime {
         Some(
             self.eng
                 .resolve(e, env)
-                .map(|w| w.map(|w| self.field_of(w))),
+                .map(|w| w.map(|w| self.arc_of(e, env, w))),
         )
+    }
+
+    /// The field reference `e` selects, whose value is `w` (Go's `Resolve` returns the
+    /// field; lookups return the value it shares, which may be another field's, such as a
+    /// package member for `env: os.Environ`).
+    fn arc_of(&mut self, e: ExprId, env: EnvId, w: VertexId) -> VertexId {
+        let parent = match self.eng.prog.ir(e).clone() {
+            Ir::FieldRef { up, label } => {
+                let env = self.eng.env_up(env, up);
+                Some((self.eng.store.env(env).vertex, label))
+            }
+            Ir::Selector { x, label } => match self.eng.resolve(x, env) {
+                Ok(Some(p)) => Some((p, label)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((p, label)) = parent
+            && let Some(a) = self.eng.store.arc(self.eng.store.deref(p), label)
+            && self.eng.store.deref(a) == w
+        {
+            return a;
+        }
+        self.field_of(w)
     }
 
     /// The field whose value `w` is: lookups return the value a field shares, such as
