@@ -89,13 +89,14 @@ pub(crate) struct Doc<'d, 'a> {
 }
 
 impl<'d, 'a> Doc<'d, 'a> {
+    /// The value `root` of `data` (a document, or a value in one) and what is below it.
     pub(crate) fn new(
         data: &'d Data<'a>,
+        root: V,
         name: &'d str,
         src: &'d str,
         format: Format,
-    ) -> Option<Self> {
-        let root = data.root()?.id();
+    ) -> Self {
         let mut doc = Doc {
             data,
             name,
@@ -127,7 +128,7 @@ impl<'d, 'a> Doc<'d, 'a> {
                 stack.push(v.id());
             }
         }
-        Some(doc)
+        doc
     }
 
     pub(crate) fn root(&self) -> V {

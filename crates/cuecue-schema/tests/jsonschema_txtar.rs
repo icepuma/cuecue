@@ -6,36 +6,13 @@
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+mod common;
+
 use std::path::Path;
 
+use common::{parse_txtar, tag};
+
 use cuecue_schema::jsonschema::{self, Config, CuePath, Selector, Version};
-
-pub fn parse_txtar(text: &str) -> (String, Vec<(String, String)>) {
-    let mut comment = String::new();
-    let mut sections: Vec<(String, String)> = Vec::new();
-    for line in text.split_inclusive('\n') {
-        let l = line.trim_end_matches('\n');
-        if let Some(name) = l.strip_prefix("-- ").and_then(|r| r.strip_suffix(" --")) {
-            sections.push((name.trim().to_owned(), String::new()));
-        } else if let Some((_, body)) = sections.last_mut() {
-            body.push_str(line);
-        } else {
-            comment.push_str(line);
-        }
-    }
-    (comment, sections)
-}
-
-fn tag<'a>(comment: &'a str, name: &str) -> Option<&'a str> {
-    comment.lines().find_map(|l| {
-        let rest = l.strip_prefix('#')?.strip_prefix(name)?;
-        if rest.is_empty() {
-            Some("")
-        } else {
-            rest.strip_prefix(':').map(str::trim)
-        }
-    })
-}
 
 fn last_def(loc: &jsonschema::SchemaLoc) -> Result<(String, CuePath), String> {
     match loc.path.selectors().last() {

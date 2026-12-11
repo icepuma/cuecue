@@ -18,7 +18,7 @@ mod builder;
 mod combinator;
 mod constraints;
 mod decode;
-mod doc;
+pub(crate) mod doc;
 mod object;
 mod refs;
 mod scalar;
@@ -291,7 +291,8 @@ pub fn extract(
     format: Format,
     cfg: &Config,
 ) -> Result<String, Error> {
-    let doc = Doc::new(data, name, src, format).ok_or_else(|| Error::msg("empty input"))?;
+    let root = data.root().ok_or_else(|| Error::msg("empty input"))?.id();
+    let doc = Doc::new(data, root, name, src, format);
     let (mut out, file) = extract_tree(&doc, doc.root(), cfg, |_, _| Vec::new())?;
     Ok(out.print(file))
 }

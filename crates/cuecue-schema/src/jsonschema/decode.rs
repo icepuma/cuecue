@@ -236,7 +236,7 @@ pub(crate) fn extract_tree(
         doc,
         o: Out::default(),
         errs: Vec::new(),
-        root: doc.root(),
+        root: v,
         root_id,
         def_for_value: HashMap::new(),
         dangling_refs: 0,

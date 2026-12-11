@@ -3,6 +3,7 @@
 //!
 //! - [`jsonschema::extract`]: JSON Schema (draft 4 to 2020-12, `OpenAPI` 3.0 schema objects,
 //!   Kubernetes API and CRD schemas) to CUE source, as `cue import jsonschema:` produces it.
+//! - [`crd::extract`]: Kubernetes CRDs to CUE packages, as `cue get crd` writes them.
 #![allow(
     clippy::many_single_char_names,
     clippy::similar_names,
@@ -13,6 +14,7 @@
 )]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]
 
+pub mod crd;
 pub mod jsonschema;
 mod lit;
 mod out;
