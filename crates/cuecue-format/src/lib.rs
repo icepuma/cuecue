@@ -105,6 +105,14 @@ pub fn format(ast: &Ast, src: &str, opts: &FormatOptions) -> Result<String, Form
     Ok(print(&mut tree, root, opts))
 }
 
+/// Lowers a parse of `src` to a [`Tree`] and returns it with its [`Node::File`], for tools
+/// that rewrite a file before printing it with [`print()`] (Go's `ast.File` + `format.Node`).
+///
+/// `ast` must come from a parse with [`ParseOptions::node_comments`] and no diagnostics.
+pub fn lower<'a>(ast: &Ast, src: &'a str) -> (Tree<'a>, NodeId) {
+    lower::lower(ast, src)
+}
+
 /// Parses and formats `src`. `cue fmt` refuses files with syntax errors, and so does this.
 ///
 /// # Errors

@@ -172,6 +172,42 @@ impl<'a> Loader<'a> {
     /// means `.`. Imports are loaded too ([`Instance::imports`]), tags injected and `@embed`s
     /// resolved.
     pub fn load(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
+        let mut out = self.unfinished(args)?;
+        for inst in &mut out {
+            self.finish(inst)?;
+        }
+        Ok(out)
+    }
+
+    /// Like [`Loader::load`], but each instance comes with the errors of its own loading
+    /// (Go's `build.Instance.Err`) rather than failing the others: a file that does not parse
+    /// is left out of [`Instance::files`] and reported, and so is an import nobody provides.
+    /// An argument that names no instance still fails the whole load.
+    pub fn load_each(
+        &self,
+        args: &[String],
+    ) -> Result<Vec<(Instance, Option<LoadError>)>, LoadError> {
+        let loc = self.main_loc();
+        let mut out = Vec::new();
+        for mut inst in self.unfinished(args)? {
+            let mut errs = Vec::new();
+            inst.files.retain(|f| match f.parsed.diagnostics.first() {
+                Some(d) => {
+                    errs.push(self.syntax_error(&loc, f, d));
+                    false
+                }
+                None => true,
+            });
+            if let Err(e) = self.finish(&mut inst) {
+                errs.push(e);
+            }
+            out.push((inst, LoadError::join(errs)));
+        }
+        Ok(out)
+    }
+
+    /// The instances `args` name, with tags injected but imports and embeds not resolved.
+    fn unfinished(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
         if let Some(e) = &self.module_err {
             return Err(e.clone());
         }
@@ -191,9 +227,6 @@ impl<'a> Loader<'a> {
             out.push(self.load_files(&files)?);
         }
         self.inject_tags(&mut out)?;
-        for inst in &mut out {
-            self.finish(inst)?;
-        }
         Ok(out)
     }
 
