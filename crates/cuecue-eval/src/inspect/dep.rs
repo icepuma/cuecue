@@ -343,6 +343,14 @@ impl Runtime {
             }
             return;
         }
+        // Go's `hasLetParent`: a value within a let is no dependency of its own.
+        let mut p = Some(arc);
+        while let Some(x) = p {
+            if self.eng.store.v(x).is_let {
+                return;
+            }
+            p = self.eng.store.v(x).parent;
+        }
         self.eng.expand(w);
         let Some(cb) = s.cb.take() else {
             s.out.push(w);
@@ -411,9 +419,23 @@ impl Runtime {
             && let Some(a) = self.eng.store.arc(self.eng.store.deref(p), label)
             && self.eng.store.deref(a) == w
         {
-            return a;
+            return self.deref_non_rooted(a);
         }
         self.field_of(w)
+    }
+
+    /// Go's `Vertex.DerefNonRooted`, which `OpContext.Resolve` applies: indirections that
+    /// are not structure sharing (a `for` value binding) are followed to the vertex they
+    /// stand for.
+    fn deref_non_rooted(&self, mut v: VertexId) -> VertexId {
+        let st = &self.eng.store;
+        while let Some(f) = st.v(v).forward
+            && !st.v(f).is_disjunct
+            && !st.v(v).shared
+        {
+            v = f;
+        }
+        v
     }
 
     /// The field whose value `w` is: lookups return the value a field shares, such as

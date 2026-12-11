@@ -229,6 +229,8 @@ pub(crate) struct Vertex {
     pub is_struct: bool,
     /// The vertex is a disjunct being evaluated (not a field of the tree).
     pub is_disjunct: bool,
+    /// The vertex holds the value of a `let` (Go's let label, `Feature.IsLet`).
+    pub is_let: bool,
     /// Positions of the conjuncts that determined the value, for messages.
     pub pos: Vec<Pos>,
     pub extra: Option<Box<Extra>>,
@@ -254,6 +256,7 @@ impl Vertex {
             list_open: false,
             is_struct: false,
             is_disjunct: false,
+            is_let: false,
             pos: Vec::new(),
             extra: None,
         }

@@ -322,6 +322,7 @@ impl Engine {
         let vx = self.store.vm(v);
         vx.arc_type = crate::ir::ArcType::Member;
         vx.is_disjunct = true;
+        vx.is_let = true;
         vx.conjuncts.push(Conjunct {
             expr: ConjExpr::Expr(self.prog.let_expr(id)),
             env,
