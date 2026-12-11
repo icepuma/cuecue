@@ -37,6 +37,15 @@ fn node_inner(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<Nod
         }
         return Ok(b.map(&entries, sp));
     }
+    // Go's `appendJSON`: a value that is not concrete is reported as such, where it is.
+    if !k.is_bottom() && !c.is_concrete(v) {
+        let mut e = CallError::incomplete(format!(
+            "cannot convert incomplete value {} to JSON",
+            cuecue_stdlib::text::strconv::quote(&c.format(v))
+        ));
+        e.at_all(&c.positions(v));
+        return Err(e);
+    }
     let kind = if k == Kind::NULL {
         D::Null
     } else if k == Kind::BOOL {
