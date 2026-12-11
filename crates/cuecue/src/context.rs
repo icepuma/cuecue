@@ -123,7 +123,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    pub(crate) fn display(&self, path: &str) -> String {
+    pub fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -302,7 +302,20 @@ impl Context {
                 let mut t = crate::data::Text::default();
                 match &pb {
                     Some(node) => node.render(&mut t),
-                    None => t.append(&orig),
+                    None => match self.interpret_document(
+                        df,
+                        &data,
+                        doc,
+                        src,
+                        inst.language_version.as_deref(),
+                    )? {
+                        // Go's `placeOrphans` places the file as an expression.
+                        Some(s) if !opts.path.is_empty() || opts.list || opts.with_context => {
+                            t = crate::interpret::to_expr(&s, inst.language_version.as_deref());
+                        }
+                        Some(s) => t = s,
+                        None => t.append(&orig),
+                    },
                 }
                 let labels = if opts.path.is_empty() {
                     Some(Vec::new())

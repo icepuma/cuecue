@@ -227,6 +227,72 @@ impl Context {
         }
         Ok(Some(files))
     }
+
+    /// A document of a data file that is read as data (its first document is no schema)
+    /// but is itself a detected schema, converted to CUE: Go's decoder interprets each
+    /// document it streams.
+    pub(crate) fn interpret_document(
+        &mut self,
+        df: &DataFile,
+        data: &Data<'_>,
+        doc: NodeRef<'_, '_>,
+        src: &str,
+        language_version: Option<&str>,
+    ) -> Result<Option<crate::data::Text>, Error> {
+        if df.interpretation != Some(Interpretation::Auto) {
+            return Ok(None);
+        }
+        let (Some(interpreter), Some(interpretation)) = (self.interpreter.clone(), detect(doc))
+        else {
+            return Ok(None);
+        };
+        let name = self.display(&df.path);
+        let schema = Schema {
+            interpretation,
+            tags: df.tags.resolved(),
+            data,
+            document: doc.id(),
+            src,
+            name: &name,
+            yaml: df.kind == FileKind::Yaml,
+            package: "",
+            language_version: language_version.unwrap_or_default(),
+        };
+        let (text, map) = (interpreter.0)(&schema).map_err(Error::msg)?;
+        Ok(Some(crate::data::Text { text, map }))
+    }
+}
+
+/// Go's `internal.ToExpr` of a converted file, for placing it (`-l`, `--list`): the
+/// declarations after its preamble (package clause and imports) as a struct literal.
+pub(crate) fn to_expr(t: &crate::data::Text, language_version: Option<&str>) -> crate::data::Text {
+    let f = File::parse(
+        String::new(),
+        t.text.clone(),
+        language_version.map(str::to_owned),
+    );
+    let ast = &f.parsed.ast;
+    let start = if ast.file.package.is_none() && ast.file.imports.len == 0 {
+        0
+    } else {
+        ast.file
+            .decls
+            .ids()
+            .next()
+            .map_or(t.text.len(), |d| ast.decl_span(ast.decl(d)).start as usize)
+    };
+    let start32 = u32::try_from(start).unwrap_or(u32::MAX);
+    let mut out = crate::data::Text::default();
+    out.text.push('{');
+    if let Some(&(_, s)) = t.map.iter().rev().find(|(g, _)| *g <= start32) {
+        out.map.push((1, s));
+    }
+    for &(g, s) in t.map.iter().filter(|(g, _)| *g > start32) {
+        out.map.push((g - start32 + 1, s));
+    }
+    out.text.push_str(&t.text[start..]);
+    out.text.push_str("\n}");
+    out
 }
 
 #[cfg(test)]
