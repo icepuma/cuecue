@@ -375,7 +375,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
         ModCmd::Tidy { check, local_only } => {
             let local_only = local_only.unwrap_or(false);
             let root = module_root()?;
-            let cache = ModuleCache::from_env().map_err(err)?;
+            let cache = ModuleCache::lazy_from_env().map_err(err)?;
             if check.unwrap_or(false) {
                 return cuecue_registry::check_tidy(&cache, &root, local_only).map_err(suggest);
             }
