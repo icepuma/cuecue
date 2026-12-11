@@ -20,6 +20,7 @@ ed25519-dalek = { version = "2", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 hmac = "0.12"
 md-5 = "0.10"
+nix = { version = "0.32", default-features = false, features = ["resource"] }
 proc-macro2 = "1"
 quote = "1"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
@@ -30,6 +31,7 @@ sha1 = "0.10"
 sha2 = "0.10"
 signal-hook = "0.4"
 stacker = "0.1"
+stats_alloc = "0.1"
 syn = "2"
 trybuild = "1"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

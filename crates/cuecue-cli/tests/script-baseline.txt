@@ -412,6 +412,7 @@ registry_with_pkg
 registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
+stats
 stdin_read_once
 symlink
 test_files
