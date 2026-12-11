@@ -270,6 +270,7 @@ impl<'a> Compiler<'a> {
         };
         let mut attrs = Vec::new();
         let mut pos = Vec::new();
+        let mut docs = Vec::new();
         let mut version = false;
         for a in &f.ast[f.ast.file.attrs] {
             let name = a.name(self.src);
@@ -280,9 +281,23 @@ impl<'a> Compiler<'a> {
             }
             attrs.push((0, Arc::from(name), Arc::from(a.body(self.src))));
             pos.push(self.pos(a.span));
+            let groups = self.ast.comments();
+            docs.push(
+                groups
+                    .iter()
+                    .find(|g| self.documents(g, a.span))
+                    .map(|g| self.comment_text(g)),
+            );
         }
         if attrs.is_empty() {
             return;
+        }
+        let n_old = self.prog.struct_attrs.get(&sid).map_or(0, Vec::len);
+        if docs.iter().any(Option::is_some) || self.prog.struct_attr_docs.contains_key(&sid) {
+            let mut old = self.prog.struct_attr_docs.remove(&sid).unwrap_or_default();
+            old.resize(n_old, None);
+            docs.extend(old);
+            self.prog.struct_attr_docs.insert(sid, docs);
         }
         let old = self.prog.struct_attrs.remove(&sid).unwrap_or_default();
         let old_pos = self.prog.struct_attr_pos.remove(&sid).unwrap_or_default();
