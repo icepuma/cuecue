@@ -232,6 +232,35 @@ impl ModFile {
         render_lines(&lines)
     }
 
+    /// Formats the file as `cue.mod/local-module.cue` (`modfile.FormatLocal`): only `deps`,
+    /// without the versions and `default` markers that `base` (`module.cue`) already gives.
+    pub fn format_local(&self, base: &ModFile) -> String {
+        if self.deps.is_empty() {
+            return String::new();
+        }
+        let deps = self
+            .deps
+            .iter()
+            .map(|(path, d)| {
+                let bdep = base.deps.get(path);
+                let mut f = Vec::new();
+                if bdep.is_none_or(|b| b.version != d.version) && !d.version.is_empty() {
+                    f.push(("v".to_owned(), Lit::String(d.version.clone())));
+                }
+                if d.default && !bdep.is_some_and(|b| b.default) {
+                    f.push(("default".into(), Lit::Bool(true)));
+                }
+                if !d.replace_with.is_empty() {
+                    f.push(("replaceWith".into(), Lit::String(d.replace_with.clone())));
+                }
+                (path.clone(), Lit::Struct(f))
+            })
+            .collect();
+        let mut lines = Vec::new();
+        emit_field(&mut lines, 0, quote_label("deps"), 1, &Lit::Struct(deps));
+        render_lines(&lines)
+    }
+
     /// Validates derived invariants (`File.init`).
     pub(crate) fn init(&self, strict: bool) -> Result<(), String> {
         match split_path_version(&self.module) {

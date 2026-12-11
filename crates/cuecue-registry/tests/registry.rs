@@ -315,16 +315,19 @@ fn tidy_and_get() {
     let cache = ModuleCache::with_env(env(&srv, &home, &[]), false).unwrap();
 
     assert!(matches!(
-        cuecue_registry::check_tidy(&cache, &root),
+        cuecue_registry::check_tidy(&cache, &root, false),
         Err(Error::NotTidy { .. })
     ));
-    let mf = cuecue_registry::tidy(&cache, &root).unwrap();
+    let mf = cuecue_registry::tidy(&cache, &root, false)
+        .unwrap()
+        .module
+        .unwrap();
     assert_eq!(
         mf.format(),
         "module: \"main.example\"\nlanguage: version: \"v0.9.0\"\ndeps: {\n\t\"g.example/lib@v0\": {\n\t\tv:       \"v0.2.0\"\n\t\tdefault: true\n\t}\n\t\"g.example/util@v0\": v: \"v0.2.0\"\n}\n"
     );
     std::fs::write(root.join("cue.mod/module.cue"), mf.format()).unwrap();
-    cuecue_registry::check_tidy(&cache, &root).unwrap();
+    cuecue_registry::check_tidy(&cache, &root, false).unwrap();
 
     let mf = cuecue_registry::get(&cache, &root, &["g.example/lib@v0.1.0"]).unwrap();
     let deps: Vec<_> = mf

@@ -376,9 +376,15 @@ pub struct Imports {
 }
 
 /// The module files of an [`Imports`], with replaces applied (Go's `replacingRegistry`).
-struct Replacing<'a> {
+pub(crate) struct Replacing<'a> {
     cache: &'a ModuleCache,
     main: Option<&'a MainModule>,
+}
+
+impl<'a> Replacing<'a> {
+    pub(crate) fn new(cache: &'a ModuleCache, main: Option<&'a MainModule>) -> Self {
+        Replacing { cache, main }
+    }
 }
 
 impl ModFiles for Replacing<'_> {
@@ -464,7 +470,11 @@ impl Imports {
                 }
             }
             match found.len() {
-                0 if !use_graph => use_graph = true,
+                // Go loads the whole graph before the second pass, whatever it needs.
+                0 if !use_graph => {
+                    self.graph(cache)?;
+                    use_graph = true;
+                }
                 0 => return Ok(None),
                 1 => return Ok(found.pop()),
                 _ => {

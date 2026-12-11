@@ -210,6 +210,12 @@ pub(crate) fn replace_target(s: &str) -> std::result::Result<Target, String> {
     }
 }
 
+/// Checks a `replaceWith` value: a directory, or a module path with an optional major or full
+/// version (Go's `ReplaceTarget`).
+pub fn check_replacement(s: &str) -> std::result::Result<(), String> {
+    replace_target(s).map(|_| ())
+}
+
 /// `isReplaceDirectoryPath`: starts with `.` or `/`, or with a Windows volume name.
 fn is_directory_path(s: &str) -> bool {
     let b = s.as_bytes();
@@ -271,6 +277,19 @@ impl MainModule {
             }
         }
         Ok(main)
+    }
+
+    /// The main module with the effective module file `file` (a view of `base` with module
+    /// replaces), as `cue mod tidy` resolves it.
+    pub(crate) fn with_file(root: &Path, base: ModFile, file: ModFile) -> Result<Self> {
+        let replacements = Replacements::new(&file).map_err(Error::Resolve)?;
+        Ok(MainModule {
+            root: root.to_owned(),
+            base,
+            file,
+            local: true,
+            replacements,
+        })
     }
 
     /// The module root directory.
