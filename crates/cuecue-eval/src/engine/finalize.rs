@@ -68,6 +68,19 @@ impl Engine {
         }
     }
 
+    /// Go's `unifyNode` check: a finalized vertex whose field failed reads as that error
+    /// (`AddChildError` made it its `BaseValue`); none before finalization.
+    pub(crate) fn finalized_fault(&self, v: VertexId) -> Option<std::sync::Arc<Bottom>> {
+        let x = self.store.v(self.store.deref(v));
+        if x.status != Status::Final || x.err.is_some() {
+            return None;
+        }
+        x.extra
+            .as_ref()
+            .and_then(|e| e.child_err.as_ref())
+            .map(|(_, b)| b.clone())
+    }
+
     fn finalize_inner(&mut self, v: VertexId) {
         self.expand(v);
         let t = self.store.deref(v);

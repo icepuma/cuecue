@@ -830,7 +830,7 @@ impl Context {
                 ));
             }
         }
-        let (prefix, r) = self.rt.compile_expr(scope.0, file, expr);
+        let (prefix, r) = self.rt.resolve_expr(scope.0, file, expr);
         self.files[fi].remap = vec![(prefix, 0)];
         r.map(Value).map_err(|errs| self.compile_errors(&errs))
     }

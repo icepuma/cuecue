@@ -350,6 +350,8 @@ pub(crate) struct Program {
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,
+    /// Where each `let` clause is written (Go's `LetField` source), by [`LetId`].
+    pub(crate) let_pos: Vec<Pos>,
     /// The `let` declarations of struct literals: (index in `decls` they precede, let).
     pub(crate) struct_lets: crate::hash::FxMap<StructId, Vec<(u32, LetId)>>,
     /// Value aliases (`a: X={...}`), by the field's value expression.
@@ -411,10 +413,11 @@ impl Program {
         id
     }
 
-    pub(crate) fn add_let(&mut self, e: ExprId, name: &str) -> LetId {
+    pub(crate) fn add_let(&mut self, e: ExprId, name: &str, pos: Pos) -> LetId {
         let id = LetId(u32::try_from(self.lets.len()).unwrap_or(u32::MAX));
         self.lets.push(e);
         self.let_names.push(Arc::from(name));
+        self.let_pos.push(pos);
         id
     }
 

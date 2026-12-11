@@ -220,6 +220,9 @@ pub(crate) struct Extra {
     pub kind_constraint: Option<Value>,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
+    /// The `let` clauses of those literals, as Go's let arcs: (let, how many arcs there
+    /// were when its first conjunct came, the reference the literal came through).
+    pub let_arcs: Vec<(crate::ir::LetId, u32, Option<ExprId>)>,
     /// The length of a closed list.
     pub list_len: Option<u32>,
     /// Where a computed list (a builtin result) set `list_len`: Go reports length conflicts
