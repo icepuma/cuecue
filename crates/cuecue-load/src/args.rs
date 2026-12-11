@@ -374,7 +374,10 @@ impl Loader<'_> {
         {
             return Err(e);
         }
-        // Go keeps command-line order here (no `normalizeFiles`).
+        // Go's `normalizeFiles`: parent directories first, then by name.
+        let key = |p: &str| (p.matches('/').count(), p.to_owned());
+        b.files.sort_by_cached_key(|f| key(&f.path));
+        data.sort_by_cached_key(|d| key(&d.path));
         let mut inst = self.instance(&loc, b, &self.dir, "command-line-arguments", "");
         inst.data = data;
         Ok(inst)
