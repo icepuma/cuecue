@@ -1,0 +1,3906 @@
+# source: https://github.com/cue-lang/cue/issues/3185
+# attachment https://github.com/user-attachments/files/15509326/grpc_reproducer.txt
+-- in/grpc.cue --
+package grpc
+
+import "strings"
+
+#APIAudience: "x" | "y" | "z"
+
+#APIName: "x" | "y" | "t" | "u" | "v"
+
+#APIVersion: "v1"
+
+#APIDescriptor: {
+	audience!: #APIAudience
+	name?:     #APIName
+	version!:  #APIVersion
+
+	#nameSegment: *"\(name)." | ""
+	packageName:  "prefix.\(audience).\(#nameSegment)\(version)"
+}
+
+#CamelCaseString: =~"[A-Z][a-zA-Z0-9]*"
+#ServiceName:     #CamelCaseString & strings.HasSuffix("Service")
+
+#ServiceDescriptor: {
+	apiDescriptor!: #APIDescriptor
+	name!:          #ServiceName
+
+	qualifiedName: "\(apiDescriptor.packageName).\(name)"
+}
+
+#MethodName: #CamelCaseString
+
+#MethodDescriptor: {
+	serviceDescriptor!: #ServiceDescriptor
+	isStreamingClient!: bool
+	isStreamingServer!: bool
+	name!:              #MethodName
+
+	qualifiedName: "\(serviceDescriptor.qualifiedName)/\(name)"
+}
+
+#apiDescriptorList: [...#APIDescriptor]
+#apiDescriptorList: [
+	for method in #methods {
+		method.serviceDescriptor.apiDescriptor
+	},
+]
+x: len(#apiDescriptorList)
+
+apiDescriptors: [string]: #APIDescriptor
+apiDescriptors: {
+	for descriptor in #apiDescriptorList {
+		(descriptor.packageName): descriptor
+	}
+}
+
+#methods: [...#MethodDescriptor]
+#methods: [
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: true
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "z"
+				name:     "u"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "z"
+				name:     "u"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "v"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "v"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "z"
+				name:     "u"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "z"
+				name:     "u"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "z"
+				name:     "u"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "z"
+				name:     "u"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "t"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: true
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "v"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "v"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "v"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "v"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "v"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "y"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+	{
+		serviceDescriptor: {
+			apiDescriptor: {
+				audience: "x"
+				name:     "x"
+				version:  "v1"
+			}
+			name: "SomeAnonymizedService"
+		}
+		isStreamingClient: false
+		isStreamingServer: false
+		name:              "SomeAnonymizedMethodName"
+	},
+]

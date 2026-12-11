@@ -1,0 +1,229 @@
+# source: generated
+# dependsOn chain of 200 tasks in one project
+arg: ./app
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Base...
+-- in/app/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+
+)
+
+schema.#Project
+
+name: "app"
+
+let _tasks = tasks
+
+tasks: {
+	t0: {command: "true"}
+	t1: {command: "true", dependsOn: [_tasks.t0]}
+	t2: {command: "true", dependsOn: [_tasks.t1]}
+	t3: {command: "true", dependsOn: [_tasks.t2]}
+	t4: {command: "true", dependsOn: [_tasks.t3]}
+	t5: {command: "true", dependsOn: [_tasks.t4]}
+	t6: {command: "true", dependsOn: [_tasks.t5]}
+	t7: {command: "true", dependsOn: [_tasks.t6]}
+	t8: {command: "true", dependsOn: [_tasks.t7]}
+	t9: {command: "true", dependsOn: [_tasks.t8]}
+	t10: {command: "true", dependsOn: [_tasks.t9]}
+	t11: {command: "true", dependsOn: [_tasks.t10]}
+	t12: {command: "true", dependsOn: [_tasks.t11]}
+	t13: {command: "true", dependsOn: [_tasks.t12]}
+	t14: {command: "true", dependsOn: [_tasks.t13]}
+	t15: {command: "true", dependsOn: [_tasks.t14]}
+	t16: {command: "true", dependsOn: [_tasks.t15]}
+	t17: {command: "true", dependsOn: [_tasks.t16]}
+	t18: {command: "true", dependsOn: [_tasks.t17]}
+	t19: {command: "true", dependsOn: [_tasks.t18]}
+	t20: {command: "true", dependsOn: [_tasks.t19]}
+	t21: {command: "true", dependsOn: [_tasks.t20]}
+	t22: {command: "true", dependsOn: [_tasks.t21]}
+	t23: {command: "true", dependsOn: [_tasks.t22]}
+	t24: {command: "true", dependsOn: [_tasks.t23]}
+	t25: {command: "true", dependsOn: [_tasks.t24]}
+	t26: {command: "true", dependsOn: [_tasks.t25]}
+	t27: {command: "true", dependsOn: [_tasks.t26]}
+	t28: {command: "true", dependsOn: [_tasks.t27]}
+	t29: {command: "true", dependsOn: [_tasks.t28]}
+	t30: {command: "true", dependsOn: [_tasks.t29]}
+	t31: {command: "true", dependsOn: [_tasks.t30]}
+	t32: {command: "true", dependsOn: [_tasks.t31]}
+	t33: {command: "true", dependsOn: [_tasks.t32]}
+	t34: {command: "true", dependsOn: [_tasks.t33]}
+	t35: {command: "true", dependsOn: [_tasks.t34]}
+	t36: {command: "true", dependsOn: [_tasks.t35]}
+	t37: {command: "true", dependsOn: [_tasks.t36]}
+	t38: {command: "true", dependsOn: [_tasks.t37]}
+	t39: {command: "true", dependsOn: [_tasks.t38]}
+	t40: {command: "true", dependsOn: [_tasks.t39]}
+	t41: {command: "true", dependsOn: [_tasks.t40]}
+	t42: {command: "true", dependsOn: [_tasks.t41]}
+	t43: {command: "true", dependsOn: [_tasks.t42]}
+	t44: {command: "true", dependsOn: [_tasks.t43]}
+	t45: {command: "true", dependsOn: [_tasks.t44]}
+	t46: {command: "true", dependsOn: [_tasks.t45]}
+	t47: {command: "true", dependsOn: [_tasks.t46]}
+	t48: {command: "true", dependsOn: [_tasks.t47]}
+	t49: {command: "true", dependsOn: [_tasks.t48]}
+	t50: {command: "true", dependsOn: [_tasks.t49]}
+	t51: {command: "true", dependsOn: [_tasks.t50]}
+	t52: {command: "true", dependsOn: [_tasks.t51]}
+	t53: {command: "true", dependsOn: [_tasks.t52]}
+	t54: {command: "true", dependsOn: [_tasks.t53]}
+	t55: {command: "true", dependsOn: [_tasks.t54]}
+	t56: {command: "true", dependsOn: [_tasks.t55]}
+	t57: {command: "true", dependsOn: [_tasks.t56]}
+	t58: {command: "true", dependsOn: [_tasks.t57]}
+	t59: {command: "true", dependsOn: [_tasks.t58]}
+	t60: {command: "true", dependsOn: [_tasks.t59]}
+	t61: {command: "true", dependsOn: [_tasks.t60]}
+	t62: {command: "true", dependsOn: [_tasks.t61]}
+	t63: {command: "true", dependsOn: [_tasks.t62]}
+	t64: {command: "true", dependsOn: [_tasks.t63]}
+	t65: {command: "true", dependsOn: [_tasks.t64]}
+	t66: {command: "true", dependsOn: [_tasks.t65]}
+	t67: {command: "true", dependsOn: [_tasks.t66]}
+	t68: {command: "true", dependsOn: [_tasks.t67]}
+	t69: {command: "true", dependsOn: [_tasks.t68]}
+	t70: {command: "true", dependsOn: [_tasks.t69]}
+	t71: {command: "true", dependsOn: [_tasks.t70]}
+	t72: {command: "true", dependsOn: [_tasks.t71]}
+	t73: {command: "true", dependsOn: [_tasks.t72]}
+	t74: {command: "true", dependsOn: [_tasks.t73]}
+	t75: {command: "true", dependsOn: [_tasks.t74]}
+	t76: {command: "true", dependsOn: [_tasks.t75]}
+	t77: {command: "true", dependsOn: [_tasks.t76]}
+	t78: {command: "true", dependsOn: [_tasks.t77]}
+	t79: {command: "true", dependsOn: [_tasks.t78]}
+	t80: {command: "true", dependsOn: [_tasks.t79]}
+	t81: {command: "true", dependsOn: [_tasks.t80]}
+	t82: {command: "true", dependsOn: [_tasks.t81]}
+	t83: {command: "true", dependsOn: [_tasks.t82]}
+	t84: {command: "true", dependsOn: [_tasks.t83]}
+	t85: {command: "true", dependsOn: [_tasks.t84]}
+	t86: {command: "true", dependsOn: [_tasks.t85]}
+	t87: {command: "true", dependsOn: [_tasks.t86]}
+	t88: {command: "true", dependsOn: [_tasks.t87]}
+	t89: {command: "true", dependsOn: [_tasks.t88]}
+	t90: {command: "true", dependsOn: [_tasks.t89]}
+	t91: {command: "true", dependsOn: [_tasks.t90]}
+	t92: {command: "true", dependsOn: [_tasks.t91]}
+	t93: {command: "true", dependsOn: [_tasks.t92]}
+	t94: {command: "true", dependsOn: [_tasks.t93]}
+	t95: {command: "true", dependsOn: [_tasks.t94]}
+	t96: {command: "true", dependsOn: [_tasks.t95]}
+	t97: {command: "true", dependsOn: [_tasks.t96]}
+	t98: {command: "true", dependsOn: [_tasks.t97]}
+	t99: {command: "true", dependsOn: [_tasks.t98]}
+	t100: {command: "true", dependsOn: [_tasks.t99]}
+	t101: {command: "true", dependsOn: [_tasks.t100]}
+	t102: {command: "true", dependsOn: [_tasks.t101]}
+	t103: {command: "true", dependsOn: [_tasks.t102]}
+	t104: {command: "true", dependsOn: [_tasks.t103]}
+	t105: {command: "true", dependsOn: [_tasks.t104]}
+	t106: {command: "true", dependsOn: [_tasks.t105]}
+	t107: {command: "true", dependsOn: [_tasks.t106]}
+	t108: {command: "true", dependsOn: [_tasks.t107]}
+	t109: {command: "true", dependsOn: [_tasks.t108]}
+	t110: {command: "true", dependsOn: [_tasks.t109]}
+	t111: {command: "true", dependsOn: [_tasks.t110]}
+	t112: {command: "true", dependsOn: [_tasks.t111]}
+	t113: {command: "true", dependsOn: [_tasks.t112]}
+	t114: {command: "true", dependsOn: [_tasks.t113]}
+	t115: {command: "true", dependsOn: [_tasks.t114]}
+	t116: {command: "true", dependsOn: [_tasks.t115]}
+	t117: {command: "true", dependsOn: [_tasks.t116]}
+	t118: {command: "true", dependsOn: [_tasks.t117]}
+	t119: {command: "true", dependsOn: [_tasks.t118]}
+	t120: {command: "true", dependsOn: [_tasks.t119]}
+	t121: {command: "true", dependsOn: [_tasks.t120]}
+	t122: {command: "true", dependsOn: [_tasks.t121]}
+	t123: {command: "true", dependsOn: [_tasks.t122]}
+	t124: {command: "true", dependsOn: [_tasks.t123]}
+	t125: {command: "true", dependsOn: [_tasks.t124]}
+	t126: {command: "true", dependsOn: [_tasks.t125]}
+	t127: {command: "true", dependsOn: [_tasks.t126]}
+	t128: {command: "true", dependsOn: [_tasks.t127]}
+	t129: {command: "true", dependsOn: [_tasks.t128]}
+	t130: {command: "true", dependsOn: [_tasks.t129]}
+	t131: {command: "true", dependsOn: [_tasks.t130]}
+	t132: {command: "true", dependsOn: [_tasks.t131]}
+	t133: {command: "true", dependsOn: [_tasks.t132]}
+	t134: {command: "true", dependsOn: [_tasks.t133]}
+	t135: {command: "true", dependsOn: [_tasks.t134]}
+	t136: {command: "true", dependsOn: [_tasks.t135]}
+	t137: {command: "true", dependsOn: [_tasks.t136]}
+	t138: {command: "true", dependsOn: [_tasks.t137]}
+	t139: {command: "true", dependsOn: [_tasks.t138]}
+	t140: {command: "true", dependsOn: [_tasks.t139]}
+	t141: {command: "true", dependsOn: [_tasks.t140]}
+	t142: {command: "true", dependsOn: [_tasks.t141]}
+	t143: {command: "true", dependsOn: [_tasks.t142]}
+	t144: {command: "true", dependsOn: [_tasks.t143]}
+	t145: {command: "true", dependsOn: [_tasks.t144]}
+	t146: {command: "true", dependsOn: [_tasks.t145]}
+	t147: {command: "true", dependsOn: [_tasks.t146]}
+	t148: {command: "true", dependsOn: [_tasks.t147]}
+	t149: {command: "true", dependsOn: [_tasks.t148]}
+	t150: {command: "true", dependsOn: [_tasks.t149]}
+	t151: {command: "true", dependsOn: [_tasks.t150]}
+	t152: {command: "true", dependsOn: [_tasks.t151]}
+	t153: {command: "true", dependsOn: [_tasks.t152]}
+	t154: {command: "true", dependsOn: [_tasks.t153]}
+	t155: {command: "true", dependsOn: [_tasks.t154]}
+	t156: {command: "true", dependsOn: [_tasks.t155]}
+	t157: {command: "true", dependsOn: [_tasks.t156]}
+	t158: {command: "true", dependsOn: [_tasks.t157]}
+	t159: {command: "true", dependsOn: [_tasks.t158]}
+	t160: {command: "true", dependsOn: [_tasks.t159]}
+	t161: {command: "true", dependsOn: [_tasks.t160]}
+	t162: {command: "true", dependsOn: [_tasks.t161]}
+	t163: {command: "true", dependsOn: [_tasks.t162]}
+	t164: {command: "true", dependsOn: [_tasks.t163]}
+	t165: {command: "true", dependsOn: [_tasks.t164]}
+	t166: {command: "true", dependsOn: [_tasks.t165]}
+	t167: {command: "true", dependsOn: [_tasks.t166]}
+	t168: {command: "true", dependsOn: [_tasks.t167]}
+	t169: {command: "true", dependsOn: [_tasks.t168]}
+	t170: {command: "true", dependsOn: [_tasks.t169]}
+	t171: {command: "true", dependsOn: [_tasks.t170]}
+	t172: {command: "true", dependsOn: [_tasks.t171]}
+	t173: {command: "true", dependsOn: [_tasks.t172]}
+	t174: {command: "true", dependsOn: [_tasks.t173]}
+	t175: {command: "true", dependsOn: [_tasks.t174]}
+	t176: {command: "true", dependsOn: [_tasks.t175]}
+	t177: {command: "true", dependsOn: [_tasks.t176]}
+	t178: {command: "true", dependsOn: [_tasks.t177]}
+	t179: {command: "true", dependsOn: [_tasks.t178]}
+	t180: {command: "true", dependsOn: [_tasks.t179]}
+	t181: {command: "true", dependsOn: [_tasks.t180]}
+	t182: {command: "true", dependsOn: [_tasks.t181]}
+	t183: {command: "true", dependsOn: [_tasks.t182]}
+	t184: {command: "true", dependsOn: [_tasks.t183]}
+	t185: {command: "true", dependsOn: [_tasks.t184]}
+	t186: {command: "true", dependsOn: [_tasks.t185]}
+	t187: {command: "true", dependsOn: [_tasks.t186]}
+	t188: {command: "true", dependsOn: [_tasks.t187]}
+	t189: {command: "true", dependsOn: [_tasks.t188]}
+	t190: {command: "true", dependsOn: [_tasks.t189]}
+	t191: {command: "true", dependsOn: [_tasks.t190]}
+	t192: {command: "true", dependsOn: [_tasks.t191]}
+	t193: {command: "true", dependsOn: [_tasks.t192]}
+	t194: {command: "true", dependsOn: [_tasks.t193]}
+	t195: {command: "true", dependsOn: [_tasks.t194]}
+	t196: {command: "true", dependsOn: [_tasks.t195]}
+	t197: {command: "true", dependsOn: [_tasks.t196]}
+	t198: {command: "true", dependsOn: [_tasks.t197]}
+	t199: {command: "true", dependsOn: [_tasks.t198]}
+}

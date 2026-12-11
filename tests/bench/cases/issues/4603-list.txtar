@@ -1,0 +1,9 @@
+# source: https://github.com/cue-lang/cue/issues/4603
+# Go v0.18.0 hangs here
+arg: -e
+arg: r
+arg: in.cue
+-- in/in.cue --
+a: {r?: int} | int
+a: {}
+r: [if true {a}][0].r != _|_

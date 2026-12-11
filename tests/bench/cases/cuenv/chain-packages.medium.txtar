@@ -1,0 +1,863 @@
+# source: generated
+# dependsOn chain across 50 packages
+arg: ./p49
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Base...
+-- in/p0/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+
+)
+
+schema.#Project
+
+name: "p0"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", inputs: ["src/**"], outputs: ["out/0"]}
+}
+-- in/p1/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p0:cuenv"
+)
+
+schema.#Project
+
+name: "p1"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/1"]}
+}
+-- in/p2/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p1:cuenv"
+)
+
+schema.#Project
+
+name: "p2"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/2"]}
+}
+-- in/p3/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p2:cuenv"
+)
+
+schema.#Project
+
+name: "p3"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/3"]}
+}
+-- in/p4/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p3:cuenv"
+)
+
+schema.#Project
+
+name: "p4"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/4"]}
+}
+-- in/p5/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p4:cuenv"
+)
+
+schema.#Project
+
+name: "p5"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/5"]}
+}
+-- in/p6/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p5:cuenv"
+)
+
+schema.#Project
+
+name: "p6"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/6"]}
+}
+-- in/p7/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p6:cuenv"
+)
+
+schema.#Project
+
+name: "p7"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/7"]}
+}
+-- in/p8/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p7:cuenv"
+)
+
+schema.#Project
+
+name: "p8"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/8"]}
+}
+-- in/p9/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p8:cuenv"
+)
+
+schema.#Project
+
+name: "p9"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/9"]}
+}
+-- in/p10/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p9:cuenv"
+)
+
+schema.#Project
+
+name: "p10"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/10"]}
+}
+-- in/p11/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p10:cuenv"
+)
+
+schema.#Project
+
+name: "p11"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/11"]}
+}
+-- in/p12/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p11:cuenv"
+)
+
+schema.#Project
+
+name: "p12"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/12"]}
+}
+-- in/p13/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p12:cuenv"
+)
+
+schema.#Project
+
+name: "p13"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/13"]}
+}
+-- in/p14/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p13:cuenv"
+)
+
+schema.#Project
+
+name: "p14"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/14"]}
+}
+-- in/p15/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p14:cuenv"
+)
+
+schema.#Project
+
+name: "p15"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/15"]}
+}
+-- in/p16/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p15:cuenv"
+)
+
+schema.#Project
+
+name: "p16"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/16"]}
+}
+-- in/p17/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p16:cuenv"
+)
+
+schema.#Project
+
+name: "p17"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/17"]}
+}
+-- in/p18/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p17:cuenv"
+)
+
+schema.#Project
+
+name: "p18"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/18"]}
+}
+-- in/p19/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p18:cuenv"
+)
+
+schema.#Project
+
+name: "p19"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/19"]}
+}
+-- in/p20/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p19:cuenv"
+)
+
+schema.#Project
+
+name: "p20"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/20"]}
+}
+-- in/p21/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p20:cuenv"
+)
+
+schema.#Project
+
+name: "p21"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/21"]}
+}
+-- in/p22/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p21:cuenv"
+)
+
+schema.#Project
+
+name: "p22"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/22"]}
+}
+-- in/p23/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p22:cuenv"
+)
+
+schema.#Project
+
+name: "p23"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/23"]}
+}
+-- in/p24/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p23:cuenv"
+)
+
+schema.#Project
+
+name: "p24"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/24"]}
+}
+-- in/p25/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p24:cuenv"
+)
+
+schema.#Project
+
+name: "p25"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/25"]}
+}
+-- in/p26/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p25:cuenv"
+)
+
+schema.#Project
+
+name: "p26"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/26"]}
+}
+-- in/p27/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p26:cuenv"
+)
+
+schema.#Project
+
+name: "p27"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/27"]}
+}
+-- in/p28/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p27:cuenv"
+)
+
+schema.#Project
+
+name: "p28"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/28"]}
+}
+-- in/p29/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p28:cuenv"
+)
+
+schema.#Project
+
+name: "p29"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/29"]}
+}
+-- in/p30/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p29:cuenv"
+)
+
+schema.#Project
+
+name: "p30"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/30"]}
+}
+-- in/p31/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p30:cuenv"
+)
+
+schema.#Project
+
+name: "p31"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/31"]}
+}
+-- in/p32/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p31:cuenv"
+)
+
+schema.#Project
+
+name: "p32"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/32"]}
+}
+-- in/p33/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p32:cuenv"
+)
+
+schema.#Project
+
+name: "p33"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/33"]}
+}
+-- in/p34/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p33:cuenv"
+)
+
+schema.#Project
+
+name: "p34"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/34"]}
+}
+-- in/p35/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p34:cuenv"
+)
+
+schema.#Project
+
+name: "p35"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/35"]}
+}
+-- in/p36/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p35:cuenv"
+)
+
+schema.#Project
+
+name: "p36"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/36"]}
+}
+-- in/p37/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p36:cuenv"
+)
+
+schema.#Project
+
+name: "p37"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/37"]}
+}
+-- in/p38/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p37:cuenv"
+)
+
+schema.#Project
+
+name: "p38"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/38"]}
+}
+-- in/p39/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p38:cuenv"
+)
+
+schema.#Project
+
+name: "p39"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/39"]}
+}
+-- in/p40/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p39:cuenv"
+)
+
+schema.#Project
+
+name: "p40"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/40"]}
+}
+-- in/p41/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p40:cuenv"
+)
+
+schema.#Project
+
+name: "p41"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/41"]}
+}
+-- in/p42/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p41:cuenv"
+)
+
+schema.#Project
+
+name: "p42"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/42"]}
+}
+-- in/p43/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p42:cuenv"
+)
+
+schema.#Project
+
+name: "p43"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/43"]}
+}
+-- in/p44/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p43:cuenv"
+)
+
+schema.#Project
+
+name: "p44"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/44"]}
+}
+-- in/p45/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p44:cuenv"
+)
+
+schema.#Project
+
+name: "p45"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/45"]}
+}
+-- in/p46/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p45:cuenv"
+)
+
+schema.#Project
+
+name: "p46"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/46"]}
+}
+-- in/p47/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p46:cuenv"
+)
+
+schema.#Project
+
+name: "p47"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/47"]}
+}
+-- in/p48/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p47:cuenv"
+)
+
+schema.#Project
+
+name: "p48"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/48"]}
+}
+-- in/p49/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+	prev "example.com/consumer/p48:cuenv"
+)
+
+schema.#Project
+
+name: "p49"
+
+let _tasks = tasks
+
+tasks: {
+	build: {command: "true", dependsOn: [prev.tasks.build], inputs: ["src/**"], outputs: ["out/49"]}
+}

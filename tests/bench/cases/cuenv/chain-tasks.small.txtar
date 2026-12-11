@@ -1,0 +1,39 @@
+# source: generated
+# dependsOn chain of 10 tasks in one project
+arg: ./app
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Base...
+-- in/app/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+
+)
+
+schema.#Project
+
+name: "app"
+
+let _tasks = tasks
+
+tasks: {
+	t0: {command: "true"}
+	t1: {command: "true", dependsOn: [_tasks.t0]}
+	t2: {command: "true", dependsOn: [_tasks.t1]}
+	t3: {command: "true", dependsOn: [_tasks.t2]}
+	t4: {command: "true", dependsOn: [_tasks.t3]}
+	t5: {command: "true", dependsOn: [_tasks.t4]}
+	t6: {command: "true", dependsOn: [_tasks.t5]}
+	t7: {command: "true", dependsOn: [_tasks.t6]}
+	t8: {command: "true", dependsOn: [_tasks.t7]}
+	t9: {command: "true", dependsOn: [_tasks.t8]}
+}

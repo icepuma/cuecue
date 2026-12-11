@@ -1,0 +1,15 @@
+# source: https://github.com/cue-lang/cue/issues/4595
+# field added by a comprehension, first read by a for loop
+arg: -e
+arg: out
+arg: p.cue
+-- in/cue.mod/module.cue --
+module: "example.com/repro"
+language: version: "v0.16.0"
+-- in/p.cue --
+out: #R.data
+c: t: k: "v"
+#R: {
+	values: {if true {T: c.t}}
+	data: [for k, v in values {v.k}]
+}

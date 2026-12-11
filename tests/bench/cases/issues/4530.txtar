@@ -1,0 +1,14 @@
+# source: https://github.com/cue-lang/cue/issues/4530
+# default and a forward reference that excludes it
+arg: x.cue
+-- in/x.cue --
+package p
+
+#A: {x: 1}
+#B: {x: 2}
+D: *#A | #B
+
+#E: c: D
+e: #E
+e: c: b
+b: #B

@@ -1,0 +1,6 @@
+# source: https://github.com/cue-lang/cue/issues/4603
+# Go v0.18.0 hangs here (v0.16.1 prints n: true)
+arg: in.cue
+-- in/in.cue --
+#M: {b: _, c: {for k, v in b {h: v}}}
+n: len((#M & {b: {y: 2}}).c) == 1

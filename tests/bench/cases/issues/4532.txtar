@@ -1,0 +1,37 @@
+# source: https://github.com/cue-lang/cue/issues/4532
+# let built by an empty comprehension
+-- in/cue.mod/module.cue --
+module: "example.com/repro"
+language: version: "v0.16.1"
+-- in/x.cue --
+package repro
+
+#Lookup: {
+	key: string
+
+	let _resolved = {role: string | *"a"} & {role: "b"}
+
+	names: {for k, v in _resolved if v != "" {(k): v}}
+}
+
+#Select: {
+	#config: {
+		key: string
+		wanted: [string]: {}
+	}
+
+	let _lookup = #Lookup & {key: #config.key}
+
+	let _picked = {
+		for k, _ in #config.wanted if _lookup.names[k] != _|_ {
+			(_lookup.names[k]): true
+		}
+	}
+
+	out: [for k, _ in _picked {k}]
+}
+
+x: (#Select & {#config: {
+	key: "k"
+	wanted: other: {}
+}}).out

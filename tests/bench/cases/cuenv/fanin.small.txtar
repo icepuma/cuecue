@@ -1,0 +1,39 @@
+# source: generated
+# dependsOn fan-in, two tasks per level, depth 4
+arg: ./app
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Base...
+-- in/app/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+
+)
+
+schema.#Project
+
+name: "app"
+
+let _tasks = tasks
+
+tasks: {
+	a0: {command: "true"}
+	b0: {command: "true"}
+	a1: {command: "true", dependsOn: [_tasks.a0, _tasks.b0]}
+	b1: {command: "true", dependsOn: [_tasks.a0, _tasks.b0]}
+	a2: {command: "true", dependsOn: [_tasks.a1, _tasks.b1]}
+	b2: {command: "true", dependsOn: [_tasks.a1, _tasks.b1]}
+	a3: {command: "true", dependsOn: [_tasks.a2, _tasks.b2]}
+	b3: {command: "true", dependsOn: [_tasks.a2, _tasks.b2]}
+	a4: {command: "true", dependsOn: [_tasks.a3, _tasks.b3]}
+	b4: {command: "true", dependsOn: [_tasks.a3, _tasks.b3]}
+}

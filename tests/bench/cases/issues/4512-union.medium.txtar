@@ -1,0 +1,29 @@
+# source: https://github.com/cue-lang/cue/issues/4512
+# reduced cuenv union, depth; parameter = 6
+arg: in.cue
+-- in/in.cue --
+#Task: {
+	type?:   _|_
+	cmd?:    string
+	script?: string
+	({cmd!: string, script?: _|_} | {script!: string, cmd?: _|_})
+	env?: [string]: string | {secret: string}
+	deps?: [...#Node]
+}
+#Group: {
+	type: "group"
+	deps?: [...#Node]
+	[!~"^(type|deps)$"]: #Task | #Group
+}
+#Sequence: [...#Node]
+#Node: #Task | #Group | #Sequence
+tasks: [string]: ((#Task | #Group) & {_kind: "task"}) | #Sequence
+tasks: {
+	n0: {cmd: "x"}
+	n1: {cmd: "x", deps: [n0]}
+	n2: {cmd: "x", deps: [n1]}
+	n3: {cmd: "x", deps: [n2]}
+	n4: {cmd: "x", deps: [n3]}
+	n5: {cmd: "x", deps: [n4]}
+	n6: {cmd: "x", deps: [n5]}
+}

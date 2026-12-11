@@ -1,0 +1,34 @@
+# source: https://github.com/cue-lang/cue/issues/4512
+# chain with embedded disjunction, depth; parameter = 20
+arg: in.cue
+-- in/in.cue --
+#T: {
+	cmd?:    string
+	script?: string
+	({cmd!: string, script?: _|_} | {script!: string, cmd?: _|_})
+	deps?: [...#T]
+}
+tasks: [string]: #T
+tasks: {
+	n0: {cmd: "x"}
+	n1: {cmd: "x", deps: [n0]}
+	n2: {cmd: "x", deps: [n1]}
+	n3: {cmd: "x", deps: [n2]}
+	n4: {cmd: "x", deps: [n3]}
+	n5: {cmd: "x", deps: [n4]}
+	n6: {cmd: "x", deps: [n5]}
+	n7: {cmd: "x", deps: [n6]}
+	n8: {cmd: "x", deps: [n7]}
+	n9: {cmd: "x", deps: [n8]}
+	n10: {cmd: "x", deps: [n9]}
+	n11: {cmd: "x", deps: [n10]}
+	n12: {cmd: "x", deps: [n11]}
+	n13: {cmd: "x", deps: [n12]}
+	n14: {cmd: "x", deps: [n13]}
+	n15: {cmd: "x", deps: [n14]}
+	n16: {cmd: "x", deps: [n15]}
+	n17: {cmd: "x", deps: [n16]}
+	n18: {cmd: "x", deps: [n17]}
+	n19: {cmd: "x", deps: [n18]}
+	n20: {cmd: "x", deps: [n19]}
+}

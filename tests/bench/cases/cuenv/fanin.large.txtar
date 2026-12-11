@@ -1,0 +1,55 @@
+# source: generated
+# dependsOn fan-in, two tasks per level, depth 12
+arg: ./app
+vendor: github.com/cuenv/cuenv
+-- in/cue.mod/module.cue --
+module: "example.com/consumer"
+language: version: "v0.18.0"
+-- in/project.cue --
+package cuenv
+
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Base...
+-- in/app/project.cue --
+package cuenv
+
+import (
+	"github.com/cuenv/cuenv/schema"
+
+)
+
+schema.#Project
+
+name: "app"
+
+let _tasks = tasks
+
+tasks: {
+	a0: {command: "true"}
+	b0: {command: "true"}
+	a1: {command: "true", dependsOn: [_tasks.a0, _tasks.b0]}
+	b1: {command: "true", dependsOn: [_tasks.a0, _tasks.b0]}
+	a2: {command: "true", dependsOn: [_tasks.a1, _tasks.b1]}
+	b2: {command: "true", dependsOn: [_tasks.a1, _tasks.b1]}
+	a3: {command: "true", dependsOn: [_tasks.a2, _tasks.b2]}
+	b3: {command: "true", dependsOn: [_tasks.a2, _tasks.b2]}
+	a4: {command: "true", dependsOn: [_tasks.a3, _tasks.b3]}
+	b4: {command: "true", dependsOn: [_tasks.a3, _tasks.b3]}
+	a5: {command: "true", dependsOn: [_tasks.a4, _tasks.b4]}
+	b5: {command: "true", dependsOn: [_tasks.a4, _tasks.b4]}
+	a6: {command: "true", dependsOn: [_tasks.a5, _tasks.b5]}
+	b6: {command: "true", dependsOn: [_tasks.a5, _tasks.b5]}
+	a7: {command: "true", dependsOn: [_tasks.a6, _tasks.b6]}
+	b7: {command: "true", dependsOn: [_tasks.a6, _tasks.b6]}
+	a8: {command: "true", dependsOn: [_tasks.a7, _tasks.b7]}
+	b8: {command: "true", dependsOn: [_tasks.a7, _tasks.b7]}
+	a9: {command: "true", dependsOn: [_tasks.a8, _tasks.b8]}
+	b9: {command: "true", dependsOn: [_tasks.a8, _tasks.b8]}
+	a10: {command: "true", dependsOn: [_tasks.a9, _tasks.b9]}
+	b10: {command: "true", dependsOn: [_tasks.a9, _tasks.b9]}
+	a11: {command: "true", dependsOn: [_tasks.a10, _tasks.b10]}
+	b11: {command: "true", dependsOn: [_tasks.a10, _tasks.b10]}
+	a12: {command: "true", dependsOn: [_tasks.a11, _tasks.b11]}
+	b12: {command: "true", dependsOn: [_tasks.a11, _tasks.b11]}
+}
