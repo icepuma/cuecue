@@ -706,6 +706,7 @@ cue/benchmarks/deduparc yaml
 cue/benchmarks/dedupelem
 cue/benchmarks/dedupelem msg
 cue/benchmarks/disjunctelim
+cue/benchmarks/disjunctelim msg
 cue/benchmarks/disjunction
 cue/benchmarks/disjunction yaml
 cue/benchmarks/functions

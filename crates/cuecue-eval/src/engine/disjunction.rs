@@ -349,6 +349,14 @@ impl Engine {
             }
             _ => return false,
         }
+        // Go's `isEqualNodeValue`: the same bounds and checks.
+        let cx = self.store.v(x).constraints().to_vec();
+        let cy = self.store.v(y).constraints().to_vec();
+        if cx.len() != cy.len()
+            || !(cx.iter()).all(|(a, _)| cy.iter().any(|(b, _)| self.same_value(a, b)))
+        {
+            return false;
+        }
         for a in ax {
             // By label only, like Go: an optional and a required field compare equal so far.
             let la = self.store.v(a).label;
