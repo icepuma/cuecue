@@ -530,7 +530,9 @@ fn deep_structs_load() {
         let n = 9_990;
         let src = format!("package x\nx: {}1{}\n", "{a: ".repeat(n), "}".repeat(n));
         let m = fs(&[("x/a.cue", &src)]);
-        let insts = Loader::with_config(&m, LoadConfig::new("x")).load(&[]).unwrap();
+        let insts = Loader::with_config(&m, LoadConfig::new("x"))
+            .load(&[])
+            .unwrap();
         assert_eq!(insts.len(), 1);
     });
     assert!(h.join().is_ok());

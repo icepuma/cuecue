@@ -11,6 +11,8 @@
 //! values as CUE): create nodes with [`Tree::push`] and strings with [`Tree::intern`], leave positions at
 //! [`Pos::NONE`] (or set a [`RelPos`] to request a layout), and print with [`crate::print`].
 
+use std::collections::HashMap;
+
 use cuecue_syntax::lexer::TokenKind;
 
 /// Whitespace before a token, like Go's `token.RelPos`. The order matters: later variants are
@@ -225,6 +227,7 @@ pub struct Comment {
 pub enum Node {
     BadExpr {
         from: Pos,
+        to: Pos,
     },
     Bottom {
         pos: Pos,
@@ -382,6 +385,7 @@ pub enum Node {
     },
     BadDecl {
         from: Pos,
+        to: Pos,
     },
     Package {
         pos: Pos,
@@ -409,7 +413,7 @@ impl Node {
     /// Comments and comprehension clauses keep theirs.
     pub(crate) fn unposition(&mut self) {
         let ps: Vec<&mut Pos> = match self {
-            Node::BadExpr { from: p } | Node::BadDecl { from: p } => vec![p],
+            Node::BadExpr { from, to } | Node::BadDecl { from, to } => vec![from, to],
             Node::Bottom { pos }
             | Node::Ident { pos, .. }
             | Node::BasicLit { pos, .. }
@@ -693,8 +697,8 @@ impl<'a> Tree<'a> {
             (
                 Node::Struct { lbrace: p, .. }
                 | Node::List { lbrack: p, .. }
-                | Node::BadExpr { from: p }
-                | Node::BadDecl { from: p }
+                | Node::BadExpr { from: p, .. }
+                | Node::BadDecl { from: p, .. }
                 | Node::Bottom { pos: p }
                 | Node::Ident { pos: p, .. }
                 | Node::BasicLit { pos: p, .. }
@@ -724,8 +728,8 @@ impl<'a> Tree<'a> {
             (
                 Node::Struct { lbrace: p, .. }
                 | Node::List { lbrack: p, .. }
-                | Node::BadExpr { from: p }
-                | Node::BadDecl { from: p }
+                | Node::BadExpr { from: p, .. }
+                | Node::BadDecl { from: p, .. }
                 | Node::Bottom { pos: p }
                 | Node::Ident { pos: p, .. }
                 | Node::BasicLit { pos: p, .. }
@@ -829,6 +833,13 @@ impl<'a> Tree<'a> {
             Node::If { cond, .. } => out.push(*cond),
             Node::Fallback { body, .. } => out.push(*body),
             _ => {}
+        }
+    }
+
+    /// Removes `child` from the declarations of file or struct `id`.
+    pub fn remove_child(&mut self, id: NodeId, child: NodeId) {
+        if let Node::File { decls: elts } | Node::Struct { elts, .. } = self.node_mut(id) {
+            elts.retain(|&e| e != child);
         }
     }
 
@@ -971,6 +982,136 @@ impl<'a> Tree<'a> {
     /// The source text the tree's [`Str`]s refer to.
     pub fn source(&self) -> &'a str {
         self.src
+    }
+
+    /// Copies the subtree `id` of `from`, with its comments, into this tree. `from`'s source
+    /// must appear in this tree's source at offset `base`: source strings and positions are
+    /// moved by it, so that files joined into one tree keep their positions apart. `map` records
+    /// the new node of every node copied.
+    pub fn graft(
+        &mut self,
+        from: &Tree<'_>,
+        id: NodeId,
+        base: u32,
+        map: &mut HashMap<NodeId, NodeId>,
+    ) -> NodeId {
+        let mut node = from.node(id).clone();
+        node.shift_pos(base);
+        match &mut node {
+            Node::Ident { name: s, .. }
+            | Node::BasicLit { value: s, .. }
+            | Node::Attribute { text: s, .. } => *s = self.graft_str(from, *s, base),
+            Node::CommentGroup { list, .. } => {
+                for c in list {
+                    c.text = self.graft_str(from, c.text, base);
+                }
+            }
+            _ => {}
+        }
+        let n = self.push(node);
+        let mut kids = Vec::new();
+        from.children(id, &mut kids);
+        // Through placeholders no node has, so that a new id equal to an old one is not
+        // replaced again.
+        for (i, &k) in kids.iter().enumerate() {
+            #[allow(clippy::cast_possible_truncation)]
+            self.replace_child(n, k, NodeId(u32::MAX - i as u32));
+        }
+        for (i, &k) in kids.iter().enumerate() {
+            let new = self.graft(from, k, base, map);
+            #[allow(clippy::cast_possible_truncation)]
+            self.replace_child(n, NodeId(u32::MAX - i as u32), new);
+        }
+        let cgs: Vec<NodeId> = from
+            .comments(id)
+            .iter()
+            .map(|&cg| self.graft(from, cg, base, map))
+            .collect();
+        self.set_comments(n, cgs);
+        map.insert(id, n);
+        n
+    }
+
+    fn graft_str(&mut self, from: &Tree<'_>, s: Str, base: u32) -> Str {
+        if s.start & EXTRA == 0 {
+            Str {
+                start: s.start + base,
+                len: s.len,
+            }
+        } else {
+            self.intern(from.text(s))
+        }
+    }
+}
+
+impl Node {
+    /// Moves every position of the node by `n` bytes ([`Pos::offset_by`]).
+    fn shift_pos(&mut self, n: u32) {
+        let ps: Vec<&mut Pos> = match self {
+            Node::BadExpr { from, to } | Node::BadDecl { from, to } => vec![from, to],
+            Node::Bottom { pos }
+            | Node::Ident { pos, .. }
+            | Node::BasicLit { pos, .. }
+            | Node::Ellipsis { pos, .. }
+            | Node::Unary { pos, .. }
+            | Node::Binary { pos, .. }
+            | Node::Postfix { pos, .. }
+            | Node::Attribute { pos, .. }
+            | Node::Package { pos, .. }
+            | Node::For { pos, .. }
+            | Node::If { pos, .. }
+            | Node::Let { pos, .. }
+            | Node::Try { pos, .. }
+            | Node::Fallback { pos, .. }
+            | Node::PostfixAlias { tilde: pos, .. } => vec![pos],
+            Node::Func {
+                func,
+                lparen,
+                ellipsis,
+                rparen,
+                ..
+            } => vec![func, lparen, ellipsis, rparen],
+            Node::FuncParam(f) | Node::Field(f) => vec![&mut f.token_pos, &mut f.equal],
+            Node::Struct {
+                hash,
+                lbrace,
+                rbrace,
+                ..
+            } => vec![hash, lbrace, rbrace],
+            Node::List {
+                hash,
+                lbrack,
+                rbrack,
+                ..
+            } => vec![hash, lbrack, rbrack],
+            Node::Paren { lparen, rparen, .. } => vec![lparen, rparen],
+            Node::Index { lbrack, rbrack, .. } | Node::Slice { lbrack, rbrack, .. } => {
+                vec![lbrack, rbrack]
+            }
+            Node::Call {
+                lparen,
+                ellipsis,
+                rparen,
+                ..
+            } => vec![lparen, ellipsis, rparen],
+            Node::ImportDecl {
+                import,
+                lparen,
+                rparen,
+                ..
+            } => vec![import, lparen, rparen],
+            Node::CommentGroup { list, .. } => list.iter_mut().map(|c| &mut c.slash).collect(),
+            Node::Interpolation { .. }
+            | Node::Selector { .. }
+            | Node::Alias { .. }
+            | Node::Comprehension { .. }
+            | Node::ImportSpec { .. }
+            | Node::Embed { .. }
+            | Node::File { .. } => Vec::new(),
+        };
+        for p in ps {
+            *p = p.offset_by(n);
+        }
     }
 }
 

@@ -51,17 +51,9 @@ pub fn convert(s: &Schema<'_>) -> Result<cuecue::Converted, String> {
     r.map_err(|e| e.details().trim_end().to_owned())
 }
 
-/// Whether `CUE_EXPERIMENT` (comma-separated `name[=bool]`) enables experiment `name`, as
-/// Go's `cueexperiment` reads it. Go also rejects unknown names and bad values at startup;
-/// that check belongs to the command, not to a conversion.
+/// Whether `CUE_EXPERIMENT` enables experiment `name`, as Go's `cueexperiment` reads it
+/// (an invalid setting enables none; the command reports it at startup).
 pub fn experiment(name: &str) -> bool {
     let env = std::env::var("CUE_EXPERIMENT").unwrap_or_default();
-    let mut on = false;
-    for elem in env.split(',') {
-        let (n, v) = elem.split_once('=').unwrap_or((elem, ""));
-        if n == name {
-            on = v.is_empty() || matches!(v, "1" | "t" | "T" | "TRUE" | "true" | "True");
-        }
-    }
-    on
+    cuecue_syntax::version::global_experiments(&env).is_ok_and(|e| e.contains(&name))
 }

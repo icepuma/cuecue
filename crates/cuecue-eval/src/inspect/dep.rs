@@ -343,6 +343,14 @@ impl Runtime {
             }
             return;
         }
+        // Go's `hasLetParent`: a value within a `let` is not reported.
+        let mut p = Some(arc);
+        while let Some(x) = p {
+            if self.eng.let_vertices.contains(&x) {
+                return;
+            }
+            p = self.eng.store.v(x).parent;
+        }
         self.eng.expand(w);
         let Some(cb) = s.cb.take() else {
             s.out.push(w);
@@ -388,8 +396,42 @@ impl Runtime {
         Some(
             self.eng
                 .resolve(e, env)
-                .map(|w| w.map(|w| self.field_of(w))),
+                .map(|w| w.map(|w| self.arc_of(e, env, w))),
         )
+    }
+
+    /// The field reference `e` selects, whose value is `w` (Go's `Resolve` returns the
+    /// field; lookups return the value it shares, which may be another field's, such as a
+    /// package member for `env: os.Environ`).
+    fn arc_of(&mut self, e: ExprId, env: EnvId, w: VertexId) -> VertexId {
+        let parent = match self.eng.prog.ir(e).clone() {
+            Ir::FieldRef { up, label } => {
+                let env = self.eng.env_up(env, up);
+                Some((self.eng.store.env(env).vertex, label))
+            }
+            Ir::Selector { x, label } => match self.eng.resolve(x, env) {
+                Ok(Some(p)) => Some((p, label)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((p, label)) = parent
+            && let Some(a) = self.eng.store.arc(self.eng.store.deref(p), label)
+            && self.eng.store.deref(a) == w
+            && self.rooted(a)
+        {
+            return a;
+        }
+        self.field_of(w)
+    }
+
+    /// Whether `v` is a field of a package value: not of a scope of its own, such as the
+    /// value a comprehension binds (`for v in x`), which stands for the field it shares.
+    fn rooted(&self, mut v: VertexId) -> bool {
+        while let Some(p) = self.eng.store.v(v).parent {
+            v = p;
+        }
+        self.eng.pkgs.iter().any(|p| p.root == Some(v))
     }
 
     /// The field whose value `w` is: lookups return the value a field shares, such as

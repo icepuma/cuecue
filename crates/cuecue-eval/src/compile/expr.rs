@@ -357,9 +357,25 @@ impl Compiler<'_> {
             return Some(self.add(Ir::SelfRef, pos));
         }
         if let Some(f) = self.registry.lookup("", n) {
+            // Go's `verifyVersion`: a file at an earlier language version than the one that
+            // added the builtin cannot use it; one without a version has the latest.
+            let added = self.registry.func(f).and_then(|x| x.added);
+            let exp = self.ast.experiments();
+            let v = exp.language_version();
+            if let Some(added) = added
+                && !v.is_empty()
+                && cuecue_syntax::version::compare(added, v).is_gt()
+            {
+                return Some(self.err(
+                    pos,
+                    format!(
+                        "builtin {n:?} is not available in version {v}; it was added in version {added:?}"
+                    ),
+                ));
+            }
             return Some(self.add(Ir::Builtin(f), pos));
         }
-        let (lo, hi, k) = range(n)?;
+        let (name, (lo, hi, k)) = range(n)?;
         // Go's range conjunction is synthesized: it has no source position.
         let _ = pos;
         let pos = Pos::NONE;
@@ -371,6 +387,7 @@ impl Compiler<'_> {
             let b = self.add(Ir::Bound { op, x: v }, pos);
             e = self.add(Ir::Unify(e, b), pos);
         }
+        self.prog.ranges.insert(e, name);
         Some(e)
     }
 }
@@ -421,9 +438,12 @@ const RANGES: &[(&str, &str, Option<&str>, bool)] = &[
     ),
 ];
 
-fn range(name: &str) -> Option<Range> {
-    let &(_, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
-    Some((Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }))
+fn range(name: &str) -> Option<(&'static str, Range)> {
+    let &(name, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
+    Some((
+        name,
+        (Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }),
+    ))
 }
 
 /// Go's `compile.MatchBuiltinRange`: the predeclared range that the bounds `cs`, with an

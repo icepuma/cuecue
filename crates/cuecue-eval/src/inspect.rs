@@ -317,6 +317,27 @@ impl Runtime {
         self.eng.default_vertex(w)
     }
 
+    /// How the scalar `v` was written, when not in its canonical form (`0x1`, `"r\n"`):
+    /// the text of its first literal conjunct (Go's `extractBasic`). The conjuncts of an
+    /// element of a list literal are its literals; those of a field are not (Go's conjunct
+    /// source is then the field).
+    pub fn literal_text(&mut self, v: VertexId) -> Option<String> {
+        let prog = &self.eng.prog;
+        self.eng
+            .store
+            .v(v)
+            .conjuncts
+            .iter()
+            .find_map(|c| match c.expr {
+                ConjExpr::Expr(e)
+                    if matches!(prog.ir(e), Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_)) =>
+                {
+                    Some(prog.lit_text(e).map(ToOwned::to_owned))
+                }
+                _ => None,
+            })?
+    }
+
     /// The concrete scalar value of `v`, if any (defaults applied).
     pub fn literal(&mut self, v: VertexId) -> Option<Literal> {
         let w = self.resolved(v);
@@ -515,13 +536,26 @@ impl Runtime {
         e: crate::ir::ExprId,
         env: crate::store::EnvId,
     ) -> Option<Reference> {
-        // A name or import, possibly with selectors; not a selection from an inline
-        // expression (`({a: 1} & {}).a`).
+        // A name or import, possibly with selectors and indices (Go's `reference` follows
+        // `IndexExpr` with the label of the evaluated index); not a selection from an
+        // inline expression (`({a: 1} & {}).a`).
         let mut base = e;
         let mut sels = Vec::new();
-        while let Ir::Selector { x, label } = self.eng.prog.ir(base) {
-            sels.push(*label);
-            base = *x;
+        loop {
+            match self.eng.prog.ir(base).clone() {
+                Ir::Selector { x, label } => {
+                    sels.push(label);
+                    base = x;
+                }
+                Ir::Index { x, index } => {
+                    // Go's `valueToSel`: a string or integer index, else no reference.
+                    let raw = self.eng.eval_expr(index, env);
+                    let pos = self.eng.prog.pos(index);
+                    sels.push(self.eng.index_label(index, &raw, env, pos).ok()?);
+                    base = x;
+                }
+                _ => break,
+            }
         }
         sels.reverse();
         let pkg_of = |rt: &Self, mut root: VertexId| {

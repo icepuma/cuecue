@@ -272,7 +272,7 @@ fn schema(
             match &ctx.export(value) {
                 Ok(cuecue::Exported::String(name)) => vs.push(name.clone()),
                 Ok(other) => return Err(fail(&other.to_json())),
-                Err(e) => return Err(fail(&first(&e))),
+                Err(e) => return Err(fail(&first(e))),
             }
         }
         vs

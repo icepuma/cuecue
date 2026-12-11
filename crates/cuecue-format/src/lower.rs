@@ -91,6 +91,17 @@ impl Lower<'_, '_> {
     // ------------------------------------------------------------------
     // Source positions
 
+    /// The position of a bad node's bound: as [`Self::pos`], but a comma the scanner inserted
+    /// at a newline is elided.
+    fn bad_pos(&self, off: u32) -> Pos {
+        let p = self.pos(off);
+        if self.byte(off) == b'\n' {
+            p.with_rel(RelPos::Elided)
+        } else {
+            p
+        }
+    }
+
     fn byte(&self, off: u32) -> u8 {
         self.src.as_bytes().get(off as usize).copied().unwrap_or(0)
     }
@@ -274,9 +285,13 @@ impl Lower<'_, '_> {
             ),
             Decl::Attribute(a) => self.attribute(a.span),
             Decl::Bad(span) => self.tree.push(Node::BadDecl {
-                from: self.pos(span.start),
+                from: self.bad_pos(span.start),
+                to: self.bad_pos(self.next_tok(span.end)),
             }),
-            _ => self.tree.push(Node::BadDecl { from: Pos::NONE }),
+            _ => self.tree.push(Node::BadDecl {
+                from: Pos::NONE,
+                to: Pos::NONE,
+            }),
         }
     }
 
@@ -333,7 +348,27 @@ impl Lower<'_, '_> {
             let ident = self.ident(a);
             label = self.tree.push(Node::Alias { ident, expr: label });
         }
-        let token_pos = self.colon(end, f.postfix_alias, f.constraint);
+        // The `:` before the value: Go's parser takes it after all it read as the label,
+        // which is more than the label kept when it recovers from an error (`X=a:` as of
+        // v0.18.0 keeps `X`).
+        let before = self
+            .prev_tok_end(self.span(f.value).start)
+            .saturating_sub(1);
+        let token_pos = if before >= end && self.byte(before) == b':' {
+            self.pos(before)
+        } else {
+            self.colon(end, f.postfix_alias, f.constraint)
+        };
+        if let Label::Pattern(_) = f.label
+            && f.alias.is_none()
+            && self.byte(f.span.start) == b'['
+        {
+            // Likewise the `[` of `[X=string]` as of v0.18.0, which keeps only `string`.
+            let p = self.pos(f.span.start);
+            if let Node::List { lbrack, .. } = self.tree.node_mut(label) {
+                *lbrack = p;
+            }
+        }
         let alias = self.postfix_alias(f.postfix_alias);
         let value = self.expr(f.value);
         let ast = self.ast;
@@ -410,11 +445,18 @@ impl Lower<'_, '_> {
             }
             Label::Bad(span) => (
                 self.tree.push(Node::BadExpr {
-                    from: self.pos(span.start),
+                    from: self.bad_pos(span.start),
+                    to: self.bad_pos(self.next_tok(span.end)),
                 }),
                 span.end,
             ),
-            _ => (self.tree.push(Node::BadExpr { from: Pos::NONE }), 0),
+            _ => (
+                self.tree.push(Node::BadExpr {
+                    from: Pos::NONE,
+                    to: Pos::NONE,
+                }),
+                0,
+            ),
         }
     }
 
@@ -467,7 +509,13 @@ impl Lower<'_, '_> {
                 };
                 (n, span)
             }
-            _ => (Node::BadDecl { from: Pos::NONE }, Span::default()),
+            _ => (
+                Node::BadDecl {
+                    from: Pos::NONE,
+                    to: Pos::NONE,
+                },
+                Span::default(),
+            ),
         };
         let id = self.tree.push(n);
         self.attach(id, NodeKind::Clause, span);
@@ -532,7 +580,8 @@ impl Lower<'_, '_> {
             ExprKind::Binary { .. } => return self.binary(id),
             ExprKind::Bad => {
                 return self.tree.push(Node::BadExpr {
-                    from: self.pos(start),
+                    from: self.bad_pos(start),
+                    to: self.bad_pos(self.next_tok(end)),
                 });
             }
             ExprKind::Bottom => Node::Bottom {
@@ -745,7 +794,8 @@ impl Lower<'_, '_> {
                 }
             }
             _ => Node::BadExpr {
-                from: self.pos(start),
+                from: self.bad_pos(start),
+                to: self.bad_pos(self.next_tok(end)),
             },
         };
         self.push_expr(n, span)

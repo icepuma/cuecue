@@ -53,6 +53,29 @@ impl Refs {
         };
     }
 
+    /// Adds the resolution `from` holds for the nodes `map` copied into this tree, as Go's
+    /// nodes keep theirs when moved into another file.
+    pub fn extend_mapped(&mut self, from: &Refs, map: &HashMap<NodeId, NodeId>) {
+        // A node left behind has no id in this tree.
+        let at = |n: &NodeId| {
+            if *n == PREDECLARED {
+                Some(*n)
+            } else {
+                map.get(n).copied()
+            }
+        };
+        for (k, v) in &from.node {
+            if let (Some(&k), Some(v)) = (map.get(k), at(v)) {
+                self.node.insert(k, v);
+            }
+        }
+        for (k, v) in &from.scope {
+            if let (Some(&k), Some(v)) = (map.get(k), at(v)) {
+                self.scope.insert(k, v);
+            }
+        }
+    }
+
     /// Points every reference to a key of `m` at its value (Go's fix-up after `Apply`).
     pub(crate) fn remap(&mut self, m: &HashMap<NodeId, NodeId>) {
         for v in self.node.values_mut() {
@@ -255,6 +278,55 @@ pub fn is_regular_field(t: &Tree<'_>, field: NodeId) -> bool {
         .is_none_or(|n| !n.starts_with(['#', '_']))
 }
 
+/// The position of the token `tok` that follows `after` in the tree's source, where Go's
+/// parser records a position the [`Tree`] does not keep; invalid if `after` is invalid or the
+/// token is not there.
+pub fn tok_after(t: &Tree<'_>, after: Pos, tok: &str) -> Pos {
+    let Some(off) = after.offset() else {
+        return Pos::NONE;
+    };
+    let src = t.source();
+    let b = src.as_bytes();
+    let mut i = off as usize;
+    loop {
+        match b.get(i) {
+            Some(b' ' | b'\t' | b'\r' | b'\n') => i += 1,
+            Some(b'/') if b.get(i + 1) == Some(&b'/') => {
+                while !matches!(b.get(i), None | Some(b'\n')) {
+                    i += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    if !src.get(i..).is_some_and(|s| s.starts_with(tok)) {
+        return Pos::NONE;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let i = i as u32;
+    let rel = match cuecue_syntax::RelPos::of(src, i) {
+        cuecue_syntax::RelPos::NoSpace => RelPos::NoSpace,
+        cuecue_syntax::RelPos::Blank => RelPos::Blank,
+        cuecue_syntax::RelPos::Newline => RelPos::Newline,
+        cuecue_syntax::RelPos::NewSection => RelPos::NewSection,
+    };
+    Pos::scanned(i, rel, false)
+}
+
+/// The `(` of a parenthesized postfix alias `~(X)` or `~(K,V)`.
+pub fn postfix_alias_lparen(t: &Tree<'_>, tilde: Pos) -> Pos {
+    tok_after(t, tilde.offset_by(1), "(")
+}
+
+/// The `)` of a parenthesized postfix alias.
+pub fn postfix_alias_rparen(t: &Tree<'_>, tilde: Pos, field: NodeId) -> Pos {
+    if postfix_alias_lparen(t, tilde).is_valid() {
+        tok_after(t, end_pos(t, field), ")")
+    } else {
+        Pos::NONE
+    }
+}
+
 /// Go's `n.End()`: the position just past the node's last token.
 pub fn end_pos(t: &Tree<'_>, id: NodeId) -> Pos {
     #[allow(clippy::cast_possible_truncation)]
@@ -284,21 +356,46 @@ pub fn end_pos(t: &Tree<'_>, id: NodeId) -> Pos {
         Node::Alias { expr, .. } | Node::Let { expr, .. } | Node::Embed { expr } => {
             end_pos(t, *expr)
         }
-        Node::PostfixAlias { field, .. } => end_pos(t, *field),
+        Node::PostfixAlias { tilde, field, .. } => {
+            let rparen = postfix_alias_rparen(t, *tilde, *field);
+            if rparen.is_valid() {
+                rparen.offset_by(1)
+            } else {
+                end_pos(t, *field)
+            }
+        }
         Node::Comprehension {
             value, fallback, ..
         } => end_pos(t, fallback.unwrap_or(*value)),
-        Node::BadExpr { from } | Node::BadDecl { from } => *from,
+        Node::BadExpr { to, .. } | Node::BadDecl { to, .. } => *to,
         Node::Ident { pos, name } => pos.offset_by(len(t.text(*name))),
         Node::BasicLit { pos, value, .. } => pos.offset_by(len(t.text(*value))),
         Node::Interpolation { elts } => elts.last().map_or(Pos::NONE, |&e| end_pos(t, e)),
         Node::Func {
-            rparen, ret, body, ..
-        } => match (body, ret) {
-            (Some(b), _) => end_pos(t, *b),
-            (None, Some(r)) => end_pos(t, *r),
-            _ => rparen.offset_by(1),
-        },
+            func,
+            lparen,
+            params,
+            ellipsis,
+            rparen,
+            ret,
+            body,
+        } => {
+            if let Some(x) = body.or(*ret) {
+                end_pos(t, x)
+            } else if rparen.is_valid() {
+                rparen.offset_by(1)
+            } else if let Some(&p) = params.last() {
+                end_pos(t, p)
+            } else if ellipsis.is_valid() {
+                ellipsis.offset_by(3)
+            } else if lparen.is_valid() {
+                lparen.offset_by(1)
+            } else if func.is_valid() {
+                func.offset_by(4)
+            } else {
+                Pos::NONE
+            }
+        }
         Node::Struct {
             lbrace,
             elts,

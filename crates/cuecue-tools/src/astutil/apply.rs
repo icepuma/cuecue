@@ -21,6 +21,7 @@ pub struct Cursor<'c, 'a> {
     stack: Vec<Frame>,
     mapping: HashMap<NodeId, NodeId>,
     stopped: bool,
+    deleted: bool,
 }
 
 impl Cursor<'_, '_> {
@@ -46,6 +47,15 @@ impl Cursor<'_, '_> {
         if self.tree.comments(n).is_empty() {
             copy_comments(self.tree, n, old);
             self.tree.set_comments(old, Vec::new());
+        }
+    }
+
+    /// Go's `Cursor.Delete`: removes the current node from the declarations of the file or
+    /// struct holding it, the only lists [`apply`] deletes from.
+    pub fn delete(&mut self) {
+        self.deleted = true;
+        if let Some(f) = self.stack.last_mut() {
+            f.modified = true;
         }
     }
 
@@ -84,6 +94,7 @@ pub fn apply<'a>(
         stack: Vec::new(),
         mapping: HashMap::new(),
         stopped: false,
+        deleted: false,
     };
     let (mut before, mut after) = (before, after);
     let new_root = visit(&mut c, &mut before, &mut after, root);
@@ -115,12 +126,17 @@ fn visit<'a>(
         node: id,
         modified: false,
     });
-    let descend = !c.stopped && before.as_mut().is_none_or(|b| b(c)) && c.node() == id;
+    let descend =
+        !c.stopped && before.as_mut().is_none_or(|b| b(c)) && c.node() == id && !c.deleted;
     if descend {
         let mut kids = c.tree.comments(id).to_vec();
         c.tree.children(id, &mut kids);
         for k in kids {
             let nk = visit(c, before, after, k);
+            if std::mem::take(&mut c.deleted) {
+                c.tree.remove_child(id, k);
+                continue;
+            }
             if nk != k {
                 c.tree.replace_child(id, k, nk);
                 c.mapping.insert(k, nk);

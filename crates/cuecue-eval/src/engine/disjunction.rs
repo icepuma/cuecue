@@ -90,10 +90,11 @@ impl Engine {
                     self.leave_disjunct(v);
                     let created = dv;
                     let dv = self.store.deref(dv);
-                    // A disjunct whose own disjunctions came down to one result carries their
-                    // choices on: like Go's cloned node, later steps keep them made.
+                    // A disjunct whose own disjunctions came down to one of its disjuncts
+                    // carries their choices on: like Go's cloned node, later steps keep them
+                    // made.
                     let choices = match self.store.v(dv).extra.as_ref() {
-                        Some(e) if dv != created && self.store.v(dv).is_disjunct => {
+                        Some(e) if self.store.v(dv).is_disjunct && self.below(dv, created) => {
                             e.choices.clone()
                         }
                         _ => choices,
@@ -117,9 +118,18 @@ impl Engine {
                     if m == DefaultMode::Is {
                         right_drops = false;
                     }
+                    // The disjunct's own disjunctions may have set its mode (Go's
+                    // `n.defaultMode` of the disjunct node).
+                    let own = self
+                        .store
+                        .v(created)
+                        .extra
+                        .as_ref()
+                        .and_then(|e| e.own_mode);
+                    let mode = own.unwrap_or(p.mode);
                     let r = Partial {
                         choices,
-                        mode: p.mode,
+                        mode,
                         orig: m,
                         value: Value::Vertex(dv),
                     };
@@ -178,21 +188,19 @@ impl Engine {
             })
             .collect();
         match results.len() {
-            // Inside an outer disjunct, a sole survivor still carries its default mode
-            // (`(*1 | 2) & (1 | *2)`): keep it a disjunction for the outer one to flatten.
-            1 if !base.is_empty() && results[0].mode != DefaultMode::Maybe => {
-                let vx = self.store.vm(v);
-                vx.is_disjunction = true;
-                vx.extra().disjuncts = results;
-            }
             1 => {
+                // Go: `if n.defaultMode == maybeDefault { n.defaultMode = cross[0].defaultMode }`,
+                // the mode the enclosing cross product continues with for this disjunct.
+                if left == DefaultMode::Maybe && self.store.v(v).is_disjunct {
+                    self.store.vm(v).extra().own_mode = Some(results[0].mode);
+                }
                 let r = results.pop().map(|d| d.value);
                 match r {
                     Some(Value::Vertex(x)) => {
                         let vx = self.store.vm(v);
                         vx.forward = Some(x);
                     }
-                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE),
+                    Some(other) => self.meet(v, other, crate::ir::Pos::NONE, 0),
                     None => {}
                 }
             }
@@ -227,6 +235,18 @@ impl Engine {
         ex.left_mode = left;
         ex.attempt_only = attempt_only;
         dv
+    }
+
+    /// Whether `x` lies strictly below `v`.
+    fn below(&self, x: VertexId, v: VertexId) -> bool {
+        let mut cur = self.store.v(x).parent;
+        while let Some(c) = cur {
+            if c == v {
+                return true;
+            }
+            cur = self.store.v(c).parent;
+        }
+        false
     }
 
     /// Whether the nearest disjunct at or above `v` is only attempted (Go's `outerRunMode`).
@@ -400,6 +420,34 @@ impl Engine {
             .all(|(a, b)| self.same_value(a, b))
     }
 
+    /// Go's `initArcs`: false if a regular field at or below `v` failed already, in which
+    /// case the disjunctions of `v` are not processed (the field's error is the result).
+    /// A field not evaluated yet has failed if the literal values Go would have inserted
+    /// into it conflict.
+    pub(crate) fn init_arcs(&mut self, v: VertexId) -> bool {
+        for a in self.store.v(v).arcs.clone() {
+            let x = self.store.v(a);
+            let member = x.arc_type == ArcType::Member;
+            let failed = if x.status == Status::Unprocessed {
+                let r = self.inserted(a);
+                let s = r.scalars;
+                r.kind.is_bottom()
+                    || s.split_first()
+                        .is_some_and(|(p, rest)| rest.iter().any(|q| !self.same_value(p, q)))
+            } else {
+                x.err.as_ref().is_some_and(|e| !e.is_incomplete())
+            };
+            if failed {
+                if member {
+                    return false;
+                }
+            } else if !self.init_arcs(a) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Whether `x` is complete (Go's `finalized`): otherwise it is a partial disjunct, which
     /// Go compares with `equalPartialNode`.
     fn comparable(&self, x: &Value) -> bool {
@@ -431,7 +479,10 @@ impl Engine {
         }
         let ca = self.is_concrete_deep(a);
         let cb = self.is_concrete_deep(b);
-        if ca && cb {
+        // Go's `Equal` with `CheckStructural` compares the fields of nested structs too, so
+        // concrete structs are compared field by field below, not as data.
+        let structs = matches!((a, b), (Value::Vertex(_), Value::Vertex(_)));
+        if ca && cb && !structs {
             return self.values_equal(a, b);
         }
         if ca != cb {

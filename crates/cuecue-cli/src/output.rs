@@ -360,7 +360,9 @@ fn build<'a>(
     tags: &[(Vec<usize>, String)],
 ) -> NodeId {
     // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
-    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || build_inner(b, e, path, tags))
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
+        build_inner(b, e, path, tags)
+    })
 }
 
 fn build_inner<'a>(

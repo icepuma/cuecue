@@ -346,6 +346,9 @@ struct Merge {
     lets: Vec<(LetId, EnvId)>,
     /// Declaration attributes of the merged literals with their doc comments, in order.
     attrs: Vec<(Attr, Option<String>)>,
+    /// The declarations of files too complex to merge, spliced in rather than embedded, as
+    /// files share the package scope (Go's `conjuncts.decls`).
+    decls: Vec<Decl>,
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -418,6 +421,22 @@ struct Syn<'r> {
 }
 
 impl Runtime {
+    /// The evaluated scalar `v` as simplified export prints it (Go's `exporter.value`): its
+    /// literal, or its kind and bounds, a predeclared type when they are exactly one
+    /// (`int64`, `uint & >0`), and validators.
+    pub fn scalar_syntax(&mut self, v: VertexId) -> Expr {
+        Syn {
+            rt: self,
+            piv: None,
+            merging: HashSet::new(),
+            postfix: true,
+            aliases: Vec::new(),
+            used: None,
+            root: Some(v),
+        }
+        .value_syntax(v)
+    }
+
     /// The conjuncts of `v` as written (Go's `Value.Source`, one per conjunct): `k: #D & {h:
     /// 1}` gives `[And([#D, {h: 1}])]`. References keep their names, struct literals all their
     /// declarations, `let`s included.
@@ -1070,7 +1089,12 @@ impl Syn<'_> {
                 m.embeds.push(e);
             }
         }
-        if m.fields.is_empty() && !m.ellipsis && m.lets.is_empty() && m.attrs.is_empty() {
+        if m.fields.is_empty()
+            && !m.ellipsis
+            && m.lets.is_empty()
+            && m.attrs.is_empty()
+            && m.decls.is_empty()
+        {
             match m.embeds.len() + m.conjuncts.len() {
                 0 if m.structs > 0 => return Expr::Struct(Vec::new()),
                 0 => return Expr::Top,
@@ -1091,6 +1115,7 @@ impl Syn<'_> {
         for (id, env) in std::mem::take(&mut m.lets) {
             decls.push(self.let_decl(id, env, depth));
         }
+        decls.append(&mut m.decls);
         decls.extend(m.embeds.into_iter().map(Decl::Embed));
         if let Some(s) = src {
             self.rt.eng.expand(s);
@@ -1098,6 +1123,9 @@ impl Syn<'_> {
         let src = src.map(|s| self.rt.eng.store.deref(s));
         for (label, arc, exprs) in m.fields {
             let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
+            // Go's `mergeValues`: a field of the exported vertex takes the evaluated arc's
+            // type (`x.arcType = a.ArcType`), so `#A & {f?: x}` shows `f!` if `#A` has `f!`.
+            let arc = arc_v.map_or(arc, |a| self.rt.eng.store.v(a).arc_type);
             let (mut doc, mut attrs) = (None::<String>, Vec::new());
             let mut section = false;
             for (e, _) in &exprs {
@@ -1205,15 +1233,23 @@ impl Syn<'_> {
         match self.rt.eng.prog.ir(e).clone() {
             Ir::Struct(sid) => {
                 let lit = self.rt.eng.prog.strukt(sid).clone();
-                let complex = lit.decls.iter().any(|d| {
-                    matches!(
-                        d,
-                        IrDecl::Pattern { .. } | IrDecl::Dynamic { .. } | IrDecl::Comprehension(_)
-                    )
+                // Go's `isComplexStruct`: also a field with an alias (`a~X`), whose
+                // references the merged fields could not keep.
+                let prog = &self.rt.eng.prog;
+                let complex = lit.decls.iter().any(|d| match d {
+                    IrDecl::Pattern { .. } | IrDecl::Dynamic { .. } | IrDecl::Comprehension(_) => {
+                        true
+                    }
+                    IrDecl::Field { value, .. } => prog.field_aliases.contains_key(value),
+                    _ => false,
                 });
                 if complex {
                     let s = self.ir_syntax(e, env, depth);
-                    m.embeds.push(s);
+                    match s.into_decls() {
+                        Ok(ds) if self.rt.eng.prog.file_lits.contains(&e) => m.decls.extend(ds),
+                        Ok(ds) => m.embeds.push(Expr::Struct(ds)),
+                        Err(s) => m.embeds.push(s),
+                    }
                     return;
                 }
                 m.structs += 1;
@@ -1450,7 +1486,9 @@ impl Syn<'_> {
         let mut out = Vec::with_capacity(cs.len());
         for c in cs {
             out.push(match c {
-                IrClause::For { key, value, src } => {
+                IrClause::For {
+                    key, value, src, ..
+                } => {
                     let source = self.inner(*src, env, depth + 1);
                     env = self.frame(env, None);
                     Clause::For {
@@ -1502,10 +1540,8 @@ impl Syn<'_> {
             )),
             Ir::Null => Expr::Null,
             Ir::Bool(x) => Expr::Bool(x),
-            Ir::Num(n) => match self.rt.eng.prog.lit_text(e) {
-                Some(t) => Expr::NumText(n, t.to_owned()),
-                None => Expr::Num(n),
-            },
+            // Go's expression path exports a value without its conjuncts: canonically.
+            Ir::Num(n) => Expr::Num(n),
             Ir::Str(s) => Expr::String(s.to_string()),
             Ir::Bytes(x) => Expr::Bytes(x.to_vec()),
             Ir::Basic(k) => Expr::Kind(k),
@@ -1620,14 +1656,16 @@ impl Syn<'_> {
                             }
                         }
                         IrDecl::Ellipsis => Decl::Ellipsis,
-                        IrDecl::Embed(x) if self.injected(e, x) => match self.ir_syntax(x, f, d).into_decls() {
-                            // Its fields follow the literal's own declarations, as in Go.
-                            Ok(ds) => {
-                                tail.extend(ds);
-                                continue;
+                        IrDecl::Embed(x) if self.injected(e, x) => {
+                            match self.ir_syntax(x, f, d).into_decls() {
+                                // Its fields follow the literal's own declarations, as in Go.
+                                Ok(ds) => {
+                                    tail.extend(ds);
+                                    continue;
+                                }
+                                Err(x) => Decl::Embed(x),
                             }
-                            Err(x) => Decl::Embed(x),
-                        },
+                        }
                         IrDecl::Embed(x) => Decl::Embed(self.ir_syntax(x, f, d)),
                         IrDecl::Comprehension(c) => self.comprehension(&c, f, d),
                     });
@@ -1746,4 +1784,3 @@ impl Syn<'_> {
         }
     }
 }
-

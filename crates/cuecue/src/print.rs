@@ -6,9 +6,10 @@
 //! formatter the layout.
 // ponytail: builds text and re-parses it rather than a `cuecue_format::Tree`; one extra parse.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use cuecue_eval::{Clause, Constraint, Decl, Elem, Expr, Kind, Literal};
+use cuecue_eval::{Clause, Decl, Elem, Expr, Kind, Literal};
 
 use crate::context::{Context, Value};
 
@@ -72,6 +73,13 @@ struct Printer<'a> {
     out: String,
     /// Import paths in order of first use.
     imports: Vec<String>,
+    /// Layouts being tried (a one-line struct or list) that may be rendered again.
+    trying: u32,
+    /// While `trying`: values rendered at a depth and column, so that rendering a
+    /// layout again costs no more than the first time, at any level of nesting.
+    rendered: HashMap<(Value, usize, usize), String>,
+    /// A position in `out` with the display width of its line so far.
+    col: (usize, usize),
 }
 
 impl Context {
@@ -94,6 +102,9 @@ impl Context {
             opts,
             out: String::new(),
             imports: Vec::new(),
+            trying: 0,
+            rendered: HashMap::new(),
+            col: (0, 0),
         };
         if opts.schema {
             p.file(v);
@@ -350,7 +361,7 @@ impl Printer<'_> {
                     self.field_list(&inner, depth);
                     continue;
                 }
-                self.strukt(&inner, depth, false);
+                self.strukt(&inner, depth);
             } else {
                 self.value(v, depth);
             }
@@ -362,8 +373,8 @@ impl Printer<'_> {
         }
     }
 
-    /// A struct literal; a single field stays on one line when `inline` and it fits.
-    fn strukt(&mut self, fs: &[crate::Field], depth: usize, inline: bool) {
+    /// A struct literal; a single field stays on one line when it fits.
+    fn strukt(&mut self, fs: &[crate::Field], depth: usize) {
         if fs.is_empty() {
             self.out.push_str("{}");
             return;
@@ -374,16 +385,25 @@ impl Printer<'_> {
             self.out.push('}');
             return;
         }
-        if fs.len() == 1 || inline {
-            let mark = self.out.len();
-            self.out.push('{');
-            self.field_list(fs, depth + 1);
-            self.out.push('}');
-            if fs.len() == 1 && !self.out[mark..].contains('\n') {
-                return;
-            }
-            self.out.truncate(mark);
+        // Only a single field can stay on one line: rendering more to find out would be
+        // thrown away, at every level of nesting.
+        if fs.len() == 1 {
+            self.try_layout(|p| {
+                let mark = p.out.len();
+                p.out.push('{');
+                p.field_list(fs, depth + 1);
+                p.out.push('}');
+                if p.out[mark..].contains('\n') {
+                    p.truncate(mark);
+                    p.broken_struct(fs, depth);
+                }
+            });
+        } else {
+            self.broken_struct(fs, depth);
         }
+    }
+
+    fn broken_struct(&mut self, fs: &[crate::Field], depth: usize) {
         self.out.push_str("{\n");
         self.indent(depth + 1);
         self.field_list(fs, depth + 1);
@@ -392,8 +412,48 @@ impl Printer<'_> {
         self.out.push('}');
     }
 
+    /// Renders a layout that may be thrown away and rendered again: the values rendered
+    /// meanwhile are kept, as the second rendering meets them again.
+    fn try_layout(&mut self, f: impl FnOnce(&mut Self)) {
+        self.trying += 1;
+        f(self);
+        self.trying -= 1;
+        if self.trying == 0 {
+            self.rendered.clear();
+        }
+    }
+
+    fn truncate(&mut self, at: usize) {
+        self.out.truncate(at);
+        if self.col.0 > at {
+            self.col = (0, 0);
+        }
+    }
+
+    /// The display width of the current line.
+    fn column(&mut self) -> usize {
+        let (from, w) = self.col;
+        let tail = &self.out[from..];
+        let w = match tail.rfind('\n') {
+            Some(i) => width(&tail[i + 1..]),
+            None => w + width(tail),
+        };
+        self.col = (self.out.len(), w);
+        w
+    }
+
     fn value(&mut self, v: Value, depth: usize) {
+        if self.trying == 0 {
+            return cuecue_eval::grow_stack(|| self.value_inner(v, depth));
+        }
+        let key = (v, depth, self.column());
+        if let Some(t) = self.rendered.get(&key) {
+            self.out.push_str(t);
+            return;
+        }
+        let mark = self.out.len();
         cuecue_eval::grow_stack(|| self.value_inner(v, depth));
+        self.rendered.insert(key, self.out[mark..].to_owned());
     }
 
     #[allow(clippy::too_many_lines)] // one arm per kind of value
@@ -442,6 +502,9 @@ impl Printer<'_> {
                         opts: self.opts,
                         out: String::new(),
                         imports: Vec::new(),
+                        trying: 0,
+                        rendered: HashMap::new(),
+                        col: (0, 0),
                     };
                     p.value(t, depth);
                     for i in p.imports {
@@ -455,76 +518,30 @@ impl Printer<'_> {
             } else {
                 None
             };
-            let mark = self.out.len();
-            self.list(&elems, rest.as_deref(), depth, false);
-            // Like Go's printer: a list that does not fit in the line width breaks.
-            let line = &self.out[self.out[..mark].rfind('\n').map_or(0, |i| i + 1)..];
-            let width: usize = line.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
-            if !line.contains('\n') && width > 120 && !elems.is_empty() && !self.opts.compact {
-                self.out.truncate(mark);
-                self.list(&elems, rest.as_deref(), depth, true);
-            }
+            self.try_layout(|p| {
+                let mark = p.out.len();
+                p.list(&elems, rest.as_deref(), depth, false);
+                // Like Go's printer: a list that does not fit in the line width breaks.
+                let line = &p.out[p.out[..mark].rfind('\n').map_or(0, |i| i + 1)..];
+                if !line.contains('\n') && width(line) > 120 && !elems.is_empty() && !p.opts.compact
+                {
+                    p.truncate(mark);
+                    p.list(&elems, rest.as_deref(), depth, true);
+                }
+            });
             return;
         }
         if self.is_struct(v) {
             let fs = self.shown(v);
-            self.strukt(&fs, depth, true);
+            self.strukt(&fs, depth);
             return;
         }
         if let Some(l) = self.ctx.literal(v) {
             self.literal(&l, depth);
             return;
         }
-        let k = self.ctx.incomplete_kind(v);
-        let cs = self.ctx.constraints(v);
-        if cs.is_empty() {
-            self.out.push_str(&kind(k));
-            return;
-        }
-        let implied = cs.iter().fold(Kind::BOTTOM, |acc, c| match c {
-            Constraint::Bound { op, value } => match (*op, value) {
-                ("=~" | "!~", _) | (_, Literal::String(_)) => acc | Kind::STRING,
-                ("!=" | "==", _) => acc,
-                _ => acc | Kind::NUMBER,
-            },
-            Constraint::Validator { .. } => acc,
-        });
-        if implied != Kind::BOTTOM && implied != k {
-            self.out.push_str(&kind(k));
-            self.out.push_str(" & ");
-        }
-        for (i, c) in cs.iter().enumerate() {
-            if i > 0 {
-                self.out.push_str(" & ");
-            }
-            match c {
-                Constraint::Bound { op, value } => {
-                    self.out.push_str(op);
-                    self.literal(value, depth);
-                }
-                Constraint::Validator { name, args } => {
-                    if let Some((path, _)) = name.rsplit_once('.') {
-                        let short = path.rsplit('/').next().unwrap_or(path);
-                        let spec = format!("{path:?}");
-                        if !self.imports.contains(&spec) {
-                            self.imports.push(spec);
-                        }
-                        let f = &name[path.len() + 1..];
-                        let _ = write!(self.out, "{short}.{f}");
-                    } else {
-                        self.out.push_str(name);
-                    }
-                    self.out.push('(');
-                    for (j, a) in args.iter().enumerate() {
-                        if j > 0 {
-                            self.out.push_str(", ");
-                        }
-                        self.literal(a, depth);
-                    }
-                    self.out.push(')');
-                }
-            }
-        }
+        let e = self.ctx.scalar_syntax(v);
+        self.expr(&e, depth, 0);
     }
 
     fn list(&mut self, elems: &[crate::Field], rest: Option<&str>, depth: usize, broken: bool) {
@@ -548,7 +565,13 @@ impl Printer<'_> {
             }
             if self.is_struct(x) {
                 let fs = self.shown(x);
-                self.strukt(&fs, d, true);
+                self.strukt(&fs, d);
+            } else if !self.opts.schema
+                && self.ctx.literal(x).is_some()
+                && let Some(t) = self.ctx.literal_text(e.value)
+            {
+                // Go's `extractBasic`: an element as written.
+                self.out.push_str(&t);
             } else {
                 self.value(x, d);
             }
@@ -793,7 +816,7 @@ impl Printer<'_> {
     fn ends_line(&mut self) -> bool {
         let t = self.out.trim_end_matches('\t').len();
         if self.out[..t].ends_with('\n') {
-            self.out.truncate(t);
+            self.truncate(t);
             true
         } else {
             false
@@ -902,14 +925,21 @@ impl Printer<'_> {
                     | Decl::Ellipsis
                     | Decl::Pattern { .. }),
                 ] => {
+                    // Syntax prints the same at any column: a declaration that spans
+                    // lines moves into the block as printed, not printed again.
                     let mark = self.out.len();
                     self.out.push('{');
                     self.decl(d, depth + 1);
-                    self.out.push('}');
-                    if self.out[mark..].contains('\n') {
-                        self.out.truncate(mark);
-                        self.block(ds, depth);
+                    if !self.opts.compact && self.out[mark..].contains('\n') {
+                        let d = self.out.split_off(mark + 1);
+                        self.truncate(mark + 1);
+                        self.out.push('\n');
+                        self.indent(depth + 1);
+                        self.out.push_str(&d);
+                        self.newline();
+                        self.indent(depth);
                     }
+                    self.out.push('}');
                 }
                 _ => self.block(ds, depth),
             },
@@ -1060,6 +1090,11 @@ impl Printer<'_> {
 }
 
 /// A kind as a CUE expression (`int`, `int | string`, `_`).
+/// The display width of `s`, a tab counting 4.
+fn width(s: &str) -> usize {
+    s.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
+}
+
 fn kind(k: Kind) -> String {
     if k == Kind::BOTTOM {
         return "_".into();
@@ -1292,7 +1327,7 @@ mod tests {
                 };
                 assert!(ctx.print(v, &def).ends_with("1\n"));
                 let e = ctx.export(v).unwrap();
-                assert!(ctx.yaml_tags(v, &e).unwrap().is_empty());
+                assert_eq!(ctx.yaml_tags(v, &e).unwrap(), Vec::new());
             }
         });
         assert!(h.join().is_ok());
@@ -1336,7 +1371,28 @@ mod tests {
     }
 
     #[test]
+    fn def_splices_a_file_too_complex_to_merge() {
+        // Go's `isComplexStruct` file: its declarations print as written, an alias by its
+        // own name.
+        let mut ctx = crate::Context::new();
+        let src = "@version(v0.17.0)\n\n[=~\"^x\"]: int\nk: Y={c: 1, d: Y.c}\nq: [string]: {r: 1}\nq: t: {}\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            hidden: true,
+            indent: "\t".into(),
+            ..crate::PrintOptions::default()
+        };
+        assert_eq!(
+            ctx.print(v, &opts),
+            "[=~\"^x\"]: int\nk: {\n\tlet Y = self\n\tc: 1\n\td: Y.c\n}\nq: [string]: r: 1\nq: t: {}\n"
+        );
+    }
+
+    #[test]
     fn def_binds_aliases_for_the_target_version() {
+        // The field alias makes the file too complex to merge: aliases keep their names.
+        // (Go's v0.17.0 output also hoists `_alias` into a `let`: astutil.Sanitize.)
         let mut ctx = crate::Context::new();
         let src =
             "@version(v0.17.0)\n\n_alias: X={a: 1, b: X.a}\nout: _alias.b\nF=g: {a: 2}\nh: F.a\n";
@@ -1349,12 +1405,12 @@ mod tests {
         };
         assert_eq!(
             ctx.print(v, &opts),
-            "_alias: {\n\tlet X_1 = self\n\ta: 1\n\tb: X_1.a\n}\nout: _alias.b\ng~(F): a: 2\nh: F.a\n"
+            "_alias: {\n\tlet X = self\n\ta: 1\n\tb: X.a\n}\nout: _alias.b\ng~(F): a: 2\nh: F.a\n"
         );
         opts.language_version = Some("v0.17.0".into());
         assert_eq!(
             ctx.print(v, &opts),
-            "_alias: X_1={\n\ta: 1\n\tb: X_1.a\n}\nout: _alias.b\nF=g: a: 2\nh: F.a\n"
+            "_alias: X={\n\ta: 1\n\tb: X.a\n}\nout: _alias.b\nF=g: a: 2\nh: F.a\n"
         );
     }
 
@@ -1376,5 +1432,27 @@ mod tests {
     fn unresolved_struct_disjunction_prints_its_arms() {
         let out = eval("d: {x: 1 | 2} & ({x: 1} | {x: 2, y: 3})\n");
         assert!(out.starts_with("d: {x: 1} | {"), "{out}");
+    }
+
+    #[test]
+    fn deep_nesting_prints_in_linear_time() {
+        // Each level tries a one-line layout and breaks: exponential if redone per level.
+        let n = 40;
+        let deep = |open: &str, end: &str| format!("{}{end}{}", open.repeat(n), "}".repeat(n));
+        let src = format!(
+            "a: {}\nb: {}\n#c: {}\n",
+            deep("{x: ", "{p: 1, q: [1, 2]}"),
+            deep("[\"0123456789\", ", "\"x\"").replace('}', "]"),
+            deep("{y: ", "{p: int, q: int}"),
+        );
+        let out = eval(&src);
+        assert!(out.contains("p: 1") && out.contains("\"x\""), "{out}");
+        let mut ctx = crate::Context::new();
+        let v = ctx.compile_str("x.cue", &src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            ..crate::PrintOptions::default()
+        };
+        assert!(ctx.print(v, &opts).contains("p: int"));
     }
 }

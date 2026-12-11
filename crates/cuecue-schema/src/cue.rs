@@ -385,6 +385,14 @@ impl SchemaValue for CueValue<'_> {
         v
     }
 
+    fn unify(&self, other: &Self) -> Option<Self> {
+        let (a, b) = (self.value()?, other.value()?);
+        let u = self.ctx.borrow_mut().unify_at(a, b);
+        let mut v = self.with(N::Value(u));
+        v.evaluated = false;
+        Some(v)
+    }
+
     fn package(&self) -> String {
         self.pkg.as_deref().unwrap_or("").to_owned()
     }
@@ -588,8 +596,11 @@ fn exported(mut e: cuecue::Exported) -> Literal {
         cuecue::Exported::String(s) => Literal::String(take(s)),
         cuecue::Exported::Bytes(b) => Literal::Bytes(take(b)),
         cuecue::Exported::List(xs) => Literal::List(take(xs).into_iter().map(exported).collect()),
-        cuecue::Exported::Struct(fs) => {
-            Literal::Struct(take(fs).into_iter().map(|(k, v)| (k, exported(v))).collect())
-        }
+        cuecue::Exported::Struct(fs) => Literal::Struct(
+            take(fs)
+                .into_iter()
+                .map(|(k, v)| (k, exported(v)))
+                .collect(),
+        ),
     }
 }

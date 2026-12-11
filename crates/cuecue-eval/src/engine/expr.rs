@@ -106,18 +106,7 @@ impl Engine {
             }
             Ir::Bound { op, x } => {
                 let (op, x) = (*op, *x);
-                let xv = self.eval_expr(x, env);
-                match self.concrete(&xv) {
-                    b @ Value::Bottom(_) => b,
-                    c if c.is_concrete_scalar() => Value::Bound(op, Arc::new(c)),
-                    other => {
-                        let s = self.fmt_value(&other);
-                        Value::bottom(Bottom::incomplete(format!(
-                            "non-concrete value {s} for bound {}",
-                            op.token()
-                        )))
-                    }
-                }
+                self.bound_expr(op, x, env)
             }
             Ir::Binary { op, x, y } => {
                 let (op, x, y) = (*op, *x, *y);
@@ -321,24 +310,70 @@ impl Engine {
     }
 
     /// Regular fields of a struct value, in order.
-    pub(crate) fn struct_fields(&mut self, v: &Value) -> Option<Vec<(Label, VertexId)>> {
+    pub(crate) fn struct_fields(&mut self, v: &Value) -> Option<Vec<(Label, Value)>> {
         let Value::Vertex(w) = v else { return None };
         self.expand(*w);
         let w = self.store.deref(*w);
         if !self.store.v(w).is_struct {
             return None;
         }
-        // In Go's field order, as `Value.Fields` iterates them.
+        // In Go's field order, as `Value.Fields` iterates them; a required field is
+        // there as the error that it is not present.
         let arcs = self.field_order(w);
-        Some(
-            arcs.into_iter()
-                .filter_map(|a| {
-                    let ax = self.store.v(a);
-                    (ax.label.is_regular() && ax.arc_type == ArcType::Member)
-                        .then_some((ax.label, a))
-                })
-                .collect(),
-        )
+        let mut out = Vec::with_capacity(arcs.len());
+        for a in arcs {
+            let (label, at) = {
+                let ax = self.store.v(a);
+                (ax.label, ax.arc_type)
+            };
+            if !label.is_regular() {
+                continue;
+            }
+            match at {
+                ArcType::Member => out.push((label, Value::Vertex(a))),
+                ArcType::Required => {
+                    let pos = self.conjunct_positions(a);
+                    let b = crate::error::Bottom::incomplete("field is required but not present")
+                        .at_all(&pos);
+                    out.push((label, Value::Bottom(std::sync::Arc::new(b))));
+                }
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+
+    /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,
+    /// recursively, and no closedness; other values are kept as they are.
+    pub(crate) fn data_all(&mut self, v: VertexId) -> Value {
+        self.expand(v);
+        let w = self.store.deref(v);
+        let (is_struct, is_list, err) = {
+            let x = self.store.v(w);
+            (x.is_struct, x.is_list, x.err.is_some())
+        };
+        if err || !(is_struct || is_list) {
+            return Value::Vertex(v);
+        }
+        let arcs = self.data_arcs(w);
+        let elems: Vec<(Label, Value)> = arcs
+            .into_iter()
+            .map(|(l, a)| (l, self.data_all(a)))
+            .collect();
+        let x = self.store.new_vertex(Label::index(0), None);
+        {
+            let xm = self.store.vm(x);
+            xm.is_struct = is_struct;
+            xm.is_list = is_list;
+            xm.kind = if is_list { Kind::LIST } else { Kind::STRUCT };
+            xm.arc_type = ArcType::Member;
+        }
+        for (l, e) in elems {
+            let a = self.store.push_arc(x, l);
+            self.fill_value(a, e);
+        }
+        self.store.vm(x).status = Status::Expanded;
+        Value::Vertex(x)
     }
 
     /// Builds a finished list value.
@@ -432,6 +467,7 @@ impl Engine {
                 via: None,
                 cyclic: false,
                 optional: false,
+                def: crate::store::DefId::default(),
             },
         });
         self.ensure_groups(t, g);
@@ -459,6 +495,7 @@ impl Engine {
                     via: None,
                     cyclic: false,
                     optional: false,
+                    def: crate::store::DefId::default(),
                 },
             });
         } else {
@@ -471,6 +508,7 @@ impl Engine {
                         via: c.close.via,
                         cyclic: c.close.cyclic,
                         optional: c.close.optional,
+                        def: c.close.def,
                     },
                     ..c
                 })
@@ -522,6 +560,74 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// A bound `op x` (Go's `BoundExpr.evaluate`): ordered bounds take numbers, strings and
+    /// bytes; `==` and `!=` also null, bools, lists and structs.
+    fn bound_expr(&mut self, op: crate::ir::BoundOp, x: ExprId, env: EnvId) -> Value {
+        use crate::ir::BoundOp;
+        let xv = self.eval_expr(x, env);
+        let c = self.concrete(&xv);
+        if let Value::Bottom(_) = c {
+            return c;
+        }
+        let at = self.prog.pos(x);
+        let k = self.kind_of(&c);
+        let eq = matches!(op, BoundOp::Eq | BoundOp::Ne);
+        let ordered = [
+            Kind::INT,
+            Kind::FLOAT,
+            Kind::NUMBER,
+            Kind::STRING,
+            Kind::BYTES,
+        ];
+        let unordered = [Kind::NULL, Kind::STRUCT, Kind::LIST, Kind::BOOL];
+        let non_concrete = |this: &Self| {
+            let s = this.fmt_expr(x);
+            Value::bottom(
+                Bottom::incomplete(format!("non-concrete value {s} for bound {}", op.token()))
+                    .at(at),
+            )
+        };
+        if unordered.contains(&k) {
+            if !eq {
+                let msg = format!("cannot use {} for bound {}", k.name(), op.token());
+                return Value::bottom(Bottom::eval(msg).at(at));
+            }
+        } else if !ordered.contains(&k) {
+            let mut mask = Kind::NUMBER | Kind::STRING | Kind::BYTES;
+            if eq {
+                mask = mask | Kind::NULL | Kind::STRUCT | Kind::LIST | Kind::BOOL;
+            }
+            if k.overlaps(mask) {
+                return non_concrete(self);
+            }
+            let msg = format!(
+                "invalid value {} (type {}) for bound {}",
+                self.fmt_value(&c),
+                k.name(),
+                op.token()
+            );
+            return Value::bottom(Bottom::eval(msg).at(at));
+        }
+        // A struct or list is concrete as a bound value; a scalar must be.
+        let concrete = k.leq(Kind::STRUCT | Kind::LIST) || c.is_concrete_scalar();
+        if !concrete {
+            if matches!(
+                self.prog.ir(x),
+                Ir::Top
+                    | Ir::Basic(_)
+                    | Ir::Null
+                    | Ir::Bool(_)
+                    | Ir::Num(_)
+                    | Ir::Str(_)
+                    | Ir::Bytes(_)
+            ) {
+                return Value::bottom(Bottom::eval("bound has fixed non-concrete value"));
+            }
+            return non_concrete(self);
+        }
+        Value::Bound(op, Arc::new(c))
     }
 
     fn interpolate(&mut self, e: ExprId, env: EnvId) -> Value {

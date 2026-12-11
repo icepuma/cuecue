@@ -49,7 +49,11 @@ impl Controller {
             }
         }
         let mut err = TaskError::default();
+        // A service may refer to tasks reading its run-time values (Go's `addCycleError`).
         for stack in cc.cycles {
+            if stack.iter().any(|&t| self.tasks[t].is_service) {
+                continue;
+            }
             let paths: Vec<String> = stack
                 .iter()
                 .map(|&t| ctx.path_string(self.tasks[t].v))

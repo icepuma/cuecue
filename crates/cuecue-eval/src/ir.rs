@@ -302,6 +302,8 @@ pub(crate) enum Clause {
         key: Option<Label>,
         value: Label,
         src: ExprId,
+        /// Where the clause is written.
+        pos: Pos,
     },
     If(ExprId),
     Let {
@@ -342,6 +344,9 @@ pub(crate) struct Program {
     pub(crate) explicit_open: Vec<u32>,
     /// Closed list literals (`#[...]`, `@experiment(openlists)`): they limit the length.
     pub(crate) closed_lists: crate::hash::FxSet<ExprId>,
+    /// Predeclared ranges (`int8`), by the conjunction they compile to: Go's `Conjunction`
+    /// value, which messages name as one value.
+    pub(crate) ranges: crate::hash::FxMap<ExprId, &'static str>,
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,
@@ -349,6 +354,8 @@ pub(crate) struct Program {
     pub(crate) struct_lets: crate::hash::FxMap<StructId, Vec<(u32, LetId)>>,
     /// Value aliases (`a: X={...}`), by the field's value expression.
     pub(crate) value_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// The struct literals of whole files (Go's `StructLit` whose `Src` is an `ast.File`).
+    pub(crate) file_lits: crate::hash::FxSet<ExprId>,
     /// Field aliases (`X=a: ...`, `a~X: ...`) of fields with a fixed label, by the field's
     /// value expression.
     pub(crate) field_aliases: crate::hash::FxMap<ExprId, Arc<str>>,

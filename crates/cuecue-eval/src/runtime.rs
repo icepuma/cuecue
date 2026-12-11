@@ -44,6 +44,17 @@ impl Runtime {
         self.eng
     }
 
+    /// Compiles data (JSON, YAML, ...) from now on: Go builds a data document as a file of
+    /// fields (`astutil.ToFile`), never an embedding, so no language version's embedding rule
+    /// applies to it. Off again restores the language version's rule.
+    pub fn set_data_mode(&mut self, on: bool) {
+        if on {
+            self.legacy_embed = false;
+        } else {
+            self.set_language_version(&self.language_version.clone());
+        }
+    }
+
     /// Sets the language version (`language: version:` of `cue.mod/module.cue`) for packages
     /// compiled from now on. Versions before v0.18.0 use the old embedding rule: fields next to
     /// an embedded definition are allowed. Unparsable versions count as current.
@@ -70,6 +81,8 @@ impl Runtime {
             builtin,
             scope: String::new(),
             root: None,
+            outer: None,
+            values: Vec::new(),
         });
         PkgId(u32::try_from(self.eng.pkgs.len() - 1).unwrap_or(u32::MAX))
     }
@@ -120,6 +133,19 @@ impl Runtime {
         imports: &dyn Fn(&str) -> Option<PkgId>,
         injections: &[Injection<'_>],
     ) -> Vec<CompileError> {
+        let mut outer = crate::hash::FxSet::default();
+        if let Some(o) = self.eng.pkgs.get(id.0 as usize).and_then(|p| p.outer) {
+            self.eng.expand(o);
+            let o = self.eng.store.deref(o);
+            outer = self
+                .eng
+                .store
+                .v(o)
+                .arcs
+                .iter()
+                .map(|&a| self.eng.store.v(a).label)
+                .collect();
+        }
         let registry = self.eng.registry.clone();
         let empty = Ast::default();
         let (exprs, errors) = {
@@ -133,6 +159,7 @@ impl Runtime {
             );
             c.legacy_embed = self.legacy_embed;
             c.injections = injections;
+            c.outer = outer;
             let exprs = c.compile_files(files);
             (exprs, c.errors)
         };
@@ -141,6 +168,33 @@ impl Runtime {
             scope.clone_into(&mut p.scope);
         }
         errors
+    }
+
+    /// Compiles package `id` in the scope of `outer` and unifies `outer` into its value
+    /// (Go's `Instance.Build`): identifiers its files do not declare may refer to the
+    /// fields of `outer`. Call before compiling the package.
+    pub fn set_package_scope(&mut self, id: PkgId, outer: VertexId) {
+        if let Some(p) = self.eng.pkgs.get_mut(id.0 as usize) {
+            p.outer = Some(outer);
+            p.values.push(outer);
+        }
+    }
+
+    /// The unification of the regular fields of `values` (Go's `cue.Merge`, which unifies
+    /// `Vertex.ToDataAll` of each).
+    pub fn merge(&mut self, values: &[VertexId]) -> VertexId {
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
+        let env = self.eng.root_env();
+        for &v in values {
+            let d = self.eng.data_all(v);
+            self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
+                expr: crate::store::ConjExpr::Value(d),
+                env,
+                close: crate::store::CloseCtx::default(),
+            });
+        }
+        x
     }
 
     /// The value of a package.
@@ -325,13 +379,17 @@ impl Runtime {
                 }]),
             );
         };
-        let x = self.eng.store.new_vertex(Label::index(0), None);
-        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         let env = self.eng.store.new_env(crate::store::Env {
             up: None,
             vertex: scope,
             label: None,
         });
+        // Go's `BuildExpr` (`adt.Resolve`): a reference is the vertex it resolves to.
+        if let Ok(Some(w)) = self.eng.resolve(e, env) {
+            return (prefix, Ok(self.eng.store.deref(w)));
+        }
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
             expr: crate::store::ConjExpr::Expr(e),
             env,
@@ -474,6 +532,14 @@ impl Runtime {
         self.eng.store.v(w).pos.clone()
     }
 
+    /// Where the bounds and validators constraining `v` were written, in order.
+    pub fn constraint_positions(&mut self, v: VertexId) -> Vec<Pos> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        let x = self.eng.store.v(w);
+        x.constraints().iter().map(|&(_, p)| p).collect()
+    }
+
     /// Go's `Value.Path().String()`: the labels from the package root to `v` (`a.#B[0]."c-d"`).
     pub fn path_of(&self, v: VertexId) -> String {
         let mut out = String::new();
@@ -584,6 +650,20 @@ impl Runtime {
         self.eng.store.v(v).arcs.clone()
     }
 
+    /// The fields of the evaluated value of `v` as Go's `Vertex.Arcs` holds them: a value
+    /// cuecue shares within the field itself (at the same path) counts as the field's own,
+    /// while a field sharing another one's value through a reference has none of its own,
+    /// as in Go's structure sharing.
+    pub fn value_arcs(&mut self, v: VertexId) -> Vec<VertexId> {
+        self.eng.expand(v);
+        let w = self.eng.store.deref(v);
+        if w != v && self.eng.path_of(w) == self.eng.path_of(v) {
+            self.eng.expand(w);
+            return self.eng.store.v(w).arcs.clone();
+        }
+        self.eng.store.v(v).arcs.clone()
+    }
+
     /// The label of field `v`.
     pub fn label(&self, v: VertexId) -> Label {
         self.eng.store.v(v).label
@@ -638,11 +718,19 @@ impl Runtime {
         x.scalar.is_some() && !matches!(x.scalar, Some(crate::value::Value::Vertex(_)))
     }
 
-    /// The error `v` evaluated to, if any.
+    /// The error `v` evaluated to, if any (Go's `BaseValue` bottom of the finalized value):
+    /// its own error, or the first fatal error of a field (`AddChildError`).
     pub fn bottom(&mut self, v: VertexId) -> Option<std::sync::Arc<crate::Bottom>> {
-        self.eng.expand(v);
-        let w = self.eng.store.deref(v);
-        self.eng.store.v(w).err.clone()
+        self.child_error(v).map(|(_, b)| b)
+    }
+
+    /// Go's `Value.Err`: [`Runtime::bottom`] with the vertex the error arose in.
+    pub fn child_error(
+        &mut self,
+        v: VertexId,
+    ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
+        self.eng.finalize(v);
+        self.eng.fault(v)
     }
 
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).

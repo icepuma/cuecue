@@ -9,7 +9,7 @@ use cuecue::flow::{self, Runner, TaskError};
 use cuecue::{Context, Kind, Value};
 
 use crate::input::{self, Env, LoadOpts};
-use crate::{EvalArgs, Fail, Result};
+use crate::{Fail, Result};
 
 const COMMAND_SECTION: &str = "command";
 
@@ -53,30 +53,44 @@ fn build_tools(env: &Env, a: &CmdArgs, args: &[String]) -> Result<Option<(Contex
     let opts = LoadOpts {
         build: cuecue::ArgOptions::default(),
         tags: &a.inject,
-        tag_vars: EvalArgs::on(a.inject_vars),
+        // `-T` defaults to true for `cue cmd` (Go's `addInjectionFlags`).
+        tag_vars: a.inject_vars.unwrap_or(true),
         proto: (&[], None),
         language_version: a.language_version.as_deref(),
         tools: true,
+        ..LoadOpts::default()
     };
-    let (insts, mut ctx) = input::instances(env, args, &opts)?;
-    if insts.is_empty() {
+    let (mut insts, mut ctx) = input::instances(env, args, &opts)?;
+    let Some(first) = insts.first() else {
         return Ok(None);
+    };
+    // The tool files of all instances, once each, build on the package (Go's `ti`).
+    let mut tool = first.clone();
+    tool.files.clear();
+    tool.data.clear();
+    for i in &mut insts {
+        for f in std::mem::take(&mut i.files) {
+            if !f.path.ends_with("_tool.cue") {
+                i.files.push(f);
+            } else if !tool.files.iter().any(|t| t.path == f.path) {
+                tool.files.push(f);
+            }
+        }
     }
     // Go's `buildToolInstances`: the instances without their tool files must be valid.
-    let mut plain = insts.clone();
-    for i in &mut plain {
-        i.files.retain(|f| !f.path.ends_with("_tool.cue"));
+    let mut placing = cuecue::ArgOptions::default();
+    placing.data.after_files = true;
+    let built = ctx.build_instances(insts, &placing)?;
+    let values: Vec<Value> = built.values.iter().map(|s| s.value).collect();
+    for &v in &values {
+        ctx.validate(v, false)?;
     }
-    let mut check = input::context(env);
-    let built = check.build_instances(plain, &cuecue::ArgOptions::default())?;
-    for s in built.values {
-        check.validate(s.value, false)?;
-    }
-    let built = ctx.build_instances(insts, &cuecue::ArgOptions::default())?;
-    // ponytail: several instances are merged by Go (`cue.Merge`); the first is used here.
-    let Some(root) = built.values.first().map(|s| s.value) else {
-        return Ok(None);
+    let root = match values.as_slice() {
+        [] => return Ok(None),
+        [v] => *v,
+        vs => ctx.merge(vs),
     };
+    let root = ctx.build_in(&tool, root)?;
     Ok(Some((ctx, root)))
 }
 
@@ -174,11 +188,20 @@ fn do_tasks(ctx: &mut Context, root: Value, name: &str) -> Result<()> {
     cfg.infer_tasks = true;
     cfg.ignore_concrete = true;
     let did_work = Rc::new(Cell::new(false));
+    let services = crate::tool::http::services(Box::new(|services| {
+        Box::new(TaskFunc {
+            did_work: Rc::new(Cell::new(false)),
+            services: services.clone(),
+        })
+    }));
+    cfg.events = Some(crate::tool::http::events(&services));
     let f = Box::new(TaskFunc {
         did_work: did_work.clone(),
+        services: services.clone(),
     });
     let mut c = flow::Controller::new(ctx, cfg, root, f);
     c.run(ctx)?;
+    crate::tool::http::serve(ctx, &services).map_err(|e| Fail::from(ctx.task_error(&e)))?;
     if !did_work.get() {
         let sel = |s: &str| {
             if is_identifier(s) {
@@ -225,6 +248,8 @@ fn command_errors(ctx: &mut Context, v: Value, out: &mut TaskError) {
 /// Go's `task.Context.TaskFunc` with `cue cmd`'s `taskKey`.
 struct TaskFunc {
     did_work: Rc<Cell<bool>>,
+    /// The servers of `Serve` tasks.
+    services: crate::tool::http::Shared,
 }
 
 impl flow::TaskFunc for TaskFunc {
@@ -233,7 +258,7 @@ impl flow::TaskFunc for TaskFunc {
             return Ok(None);
         };
         self.did_work.set(true);
-        let Some(runner) = crate::tool::runner(&kind) else {
+        let Some(runner) = crate::tool::runner(&kind, &self.services) else {
             let pos = ctx.pos(v);
             return Err(TaskError::at(
                 pos,

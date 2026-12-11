@@ -81,6 +81,9 @@ pub enum Mode {
     Concrete,
     /// Unchecked, possibly non-concrete arguments ([`Package::raw_func`]).
     Raw,
+    /// Arguments as Go's `OpContext.value` gives them to a core builtin (`len`): defaults
+    /// resolved and kinds checked, but scalars possibly non-concrete.
+    Value,
     /// A `bool` function usable as a validator ([`Package::validator`]).
     Validator,
     /// A validator whose arguments are passed unchecked, possibly non-concrete
@@ -99,10 +102,14 @@ pub struct Func {
     pub validator: bool,
     /// Arguments are passed as evaluated but possibly non-concrete values.
     pub raw: bool,
+    /// Arguments may be non-concrete scalars ([`Mode::Value`]).
+    pub value_args: bool,
     /// Defaults for trailing parameters (`path.Base(p)` means `path.Base(p, "unix")`).
     pub defaults: Vec<Const>,
     /// The strings the last parameter accepts, if restricted (`path`'s `os`).
     pub choices: Vec<&'static str>,
+    /// The language version that added it, if later than the first (Go's `Builtin.Added`).
+    pub added: Option<&'static str>,
     pub imp: Imp,
 }
 
@@ -186,8 +193,10 @@ impl Package {
             result: if validator { Kind::BOOL } else { result },
             validator,
             raw: matches!(mode, Mode::Raw | Mode::RawValidator),
+            value_args: mode == Mode::Value,
             defaults: Vec::new(),
             choices: Vec::new(),
+            added: None,
             imp,
         };
         self.members.push((name.to_owned(), Member::Func(f)));
@@ -235,6 +244,16 @@ impl Package {
     pub fn choices(mut self, choices: &[&'static str]) -> Self {
         if let Some((_, Member::Func(f))) = self.members.last_mut() {
             f.choices = choices.to_vec();
+        }
+        self
+    }
+
+    /// Marks the function added last as added in language version `v`: files at an earlier
+    /// version cannot refer to it.
+    #[must_use]
+    pub fn added(mut self, v: &'static str) -> Self {
+        if let Some((_, Member::Func(f))) = self.members.last_mut() {
+            f.added = Some(v);
         }
         self
     }
@@ -377,6 +396,8 @@ pub struct CallError {
     /// Further errors reported with this one (each failed disjunct, every error found by
     /// [`Call::check_final`]); prefixed like it.
     pub children: Vec<CallError>,
+    /// Where the error arose, for an error taken from a value ([`Call::check_final`]).
+    pub pos: Vec<crate::ir::Pos>,
 }
 
 impl CallError {
@@ -386,6 +407,7 @@ impl CallError {
             incomplete: false,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -395,6 +417,7 @@ impl CallError {
             incomplete: true,
             raw: false,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -405,6 +428,7 @@ impl CallError {
             incomplete: false,
             raw: true,
             children: Vec::new(),
+            pos: Vec::new(),
         }
     }
 
@@ -419,6 +443,7 @@ impl CallError {
                 .iter()
                 .map(|c| CallError::from_bottom(c))
                 .collect(),
+            pos: b.pos.clone(),
         }
     }
 }
@@ -540,6 +565,26 @@ impl Call<'_> {
         }
     }
 
+    /// Whether a struct may still gain fields as Go's `pkg.Struct` sees it: it is open
+    /// (`IsOpen`, which counts pattern constraints), or the number of its optional and
+    /// required fields (`NumConstraintFields`).
+    pub fn struct_growth(&mut self, v: &Val) -> (bool, usize) {
+        let open = self.is_open(v);
+        let Value::Vertex(w) = self.eng.concrete(&v.0) else {
+            return (open, 0);
+        };
+        let w = self.eng.store.deref(w);
+        let x = self.eng.store.v(w);
+        let patterns = !x.patterns().is_empty();
+        let n = (x.arcs.iter())
+            .filter(|&&a| {
+                let ax = self.eng.store.v(a);
+                ax.label.is_regular() && ax.arc_type != crate::ir::ArcType::Member
+            })
+            .count();
+        (open || patterns, n)
+    }
+
     /// Argument `i` as is.
     pub fn arg(&self, i: usize) -> Val {
         Val(self.args.get(i).cloned().unwrap_or(Value::Top))
@@ -620,7 +665,7 @@ impl Call<'_> {
         match self.eng.struct_fields(&c) {
             Some(fields) => Ok(fields
                 .into_iter()
-                .map(|(l, a)| (l.name(&self.eng.int), Val(Value::Vertex(a))))
+                .map(|(l, a)| (l.name(&self.eng.int), Val(a)))
                 .collect()),
             None => Err(self.mismatch(&c, Kind::STRUCT)),
         }
@@ -892,7 +937,7 @@ impl Engine {
         } else {
             format!("error in call to {}: {}", f.name, e.msg)
         };
-        let mut b = Bottom::new(code, msg);
+        let mut b = Bottom::new(code, msg).at_all(&e.pos);
         b.children = e
             .children
             .into_iter()

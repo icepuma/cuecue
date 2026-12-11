@@ -50,6 +50,13 @@ fn fails(src: &str, want: &str) {
 }
 
 #[test]
+fn mutually_waiting_comprehensions_are_a_cycle() {
+    // Go's unblockTasks: the first one tried meets a field the other may still add.
+    let src = "t: {\n\tif t.b == _|_ {a: 1}\n\tif t.a == _|_ {b: 1}\n}\n";
+    fails(src, "t: cyclic reference to field b");
+}
+
+#[test]
 fn scalars_and_structs() {
     ok(
         "a: 1\nb: \"x\"\nc: true\nd: null",
@@ -735,4 +742,83 @@ fn deep_expressions_compile() {
         assert!(json.ends_with(&format!("\"a\":1{}", "}".repeat(99_991))));
     });
     assert!(h.join().is_ok());
+}
+
+#[test]
+fn a_failed_field_stops_the_disjunctions_like_go_init_arcs() {
+    // Go's initArcs: the field conflict is the error, not an empty disjunction of the
+    // element.
+    let e = export(
+        "#Value: {type: \"int\"} | {type: \"float\"} | {type: \"string\"}\n\
+         foo: [{type: \"float\"}] & [...#Value]\nfoo: [{type: \"string\"}] & [...#Value]",
+    )
+    .unwrap_err();
+    assert!(e.contains("conflicting values"), "{e}");
+    assert!(!e.contains("empty disjunction"), "{e}");
+}
+
+/// Go's `completeAllArcs`: a field's fatal error is its parent's value too (`AddChildError`),
+/// an optional field's is not.
+#[test]
+fn failing_field_fails_its_parent() {
+    let src = "x: {\n\ta: 1\n\tb: c: int & >=100\n\tb: c: 0\n\td?: 1 & 2\n}\ny: z?: 1 & 2\n";
+    let p = parse_file(src, FileId(0));
+    let mut rt = Runtime::new(Registry::with_core());
+    let id = rt.declare_package("main");
+    let files = [SourceFile {
+        file: 0,
+        ast: &p.ast,
+        src,
+    }];
+    assert_eq!(rt.compile_package(id, "main", &files, &|_| None).len(), 0);
+    let root = rt.root(id);
+    let x = rt.lookup_path(root, &["x"]).unwrap();
+    let e = rt.bottom(x).unwrap();
+    assert_eq!(e.msg, "invalid value 0 (out of bound >=100)");
+    let (at, _) = rt.child_error(root).unwrap();
+    let path = rt.path_labels(at);
+    assert_eq!(rt.path_string(&path), "x.b.c");
+    let y = rt.lookup_path(root, &["y"]).unwrap();
+    assert!(rt.bottom(y).is_none());
+}
+
+#[test]
+fn a_disjunct_does_not_share_past_a_disjunction() {
+    // Go decides sharing where the disjunction is scheduled, before its disjuncts exist: the
+    // element's disjunct must not take `tasks.n0`'s finished disjuncts, or the nested
+    // ambiguity is not collapsed.
+    ok(
+        "#T: {cmd?: string, script?: string, ({cmd!: string} | {script!: string}), deps?: [...#N]}\n\
+         #N: #T | [...#N]\n\
+         _tasks: [string]: (#T & {_kind: \"task\"}) | [...#N]\n\
+         _tasks: n0: cmd: \"x\"\n\
+         out: [...#N] & [_tasks.n0]",
+        r#"{"out":[{"cmd":"x"}]}"#,
+    );
+}
+
+#[test]
+fn reference_path_follows_index_expressions() {
+    // Go's `Value.ReferencePath`: an index with a concrete string or integer is a selector.
+    let src = "m: {r: {a: 1}, l: [{b: 2}]}\nk: \"r\"\nx: m[k]\ny: m.l[0]\nz: m[q]\nq: string\n";
+    let p = parse_file(src, FileId(0));
+    let mut rt = Runtime::new(Registry::with_core());
+    let id = rt.declare_package("main");
+    let files = [SourceFile {
+        file: 0,
+        ast: &p.ast,
+        src,
+    }];
+    let errs = rt.compile_package(id, "main", &files, &|_| None);
+    if let Some(e) = errs.first() {
+        panic!("{}", e.msg);
+    }
+    let root = rt.root(id);
+    let mut path = |name: &str| {
+        let v = rt.lookup_path(root, &[name]).unwrap();
+        rt.reference(v).map(|r| r.path.join("."))
+    };
+    assert_eq!(path("x").as_deref(), Some("m.r"));
+    assert_eq!(path("y").as_deref(), Some("m.l.0"));
+    assert_eq!(path("z"), None);
 }

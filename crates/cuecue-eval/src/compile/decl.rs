@@ -120,6 +120,19 @@ impl Compiler<'_> {
         Arc::from(lines.join("\n"))
     }
 
+    /// Whether comment group `g` ends on the line right before `span` (a doc comment of the
+    /// declaration there).
+    pub(super) fn documents(&self, g: &cuecue_syntax::CommentGroup, span: Span) -> bool {
+        g.span.end <= span.start
+            && self.src[g.span.end as usize..span.start as usize]
+                .chars()
+                .all(char::is_whitespace)
+            && self.src[g.span.end as usize..span.start as usize]
+                .matches('\n')
+                .count()
+                == 1
+    }
+
     /// The doc comment of the current file (Go: the comments before the package clause and
     /// the file's floating comments, or a comment group opening a file without a package
     /// clause that documents no declaration).
@@ -146,9 +159,17 @@ impl Compiler<'_> {
                     .map(|g| self.comment_text(g))
                     .collect()
             }
+            // A group right before a file attribute documents it (Go's parser attaches it to
+            // the attribute declaration).
             None => groups
                 .first()
-                .filter(|g| g.decl.is_none() && self.src[..g.span.start as usize].trim().is_empty())
+                .filter(|g| {
+                    g.decl.is_none()
+                        && self.src[..g.span.start as usize].trim().is_empty()
+                        && !self.ast[self.ast.file.attrs]
+                            .iter()
+                            .any(|a| self.documents(g, a.span))
+                })
                 .map(|g| self.comment_text(g))
                 .into_iter()
                 .collect(),
@@ -547,7 +568,10 @@ impl Compiler<'_> {
         for cl in &ast[c.clauses] {
             match *cl {
                 AstClause::For {
-                    key, value, source, ..
+                    key,
+                    value,
+                    source,
+                    span,
                 } => {
                     let src = self.expr(source);
                     self.push_frame(1);
@@ -567,6 +591,7 @@ impl Compiler<'_> {
                         key,
                         value: vl,
                         src,
+                        pos: self.pos(span),
                     });
                 }
                 AstClause::If { condition, .. } => {
