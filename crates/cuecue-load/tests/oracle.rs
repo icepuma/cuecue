@@ -33,6 +33,13 @@ fn keys(inst: &Instance) -> String {
             }
         }
     }
+    for d in &inst.data {
+        let doc = d.decode(cuecue_encoding::FileId(1)).unwrap();
+        let src = d.text().unwrap();
+        for (k, _) in doc.root().unwrap().entries() {
+            ks.insert(k.span().text(src).trim_matches('"').to_owned());
+        }
+    }
     ks.into_iter().collect::<Vec<_>>().join(" ")
 }
 
@@ -57,6 +64,7 @@ fn run(text: &str) -> (String, String) {
     let mut args = Vec::new();
     let mut tags = Vec::new();
     let mut cwd = String::new();
+    let mut stdin: Option<String> = None;
     let mut it = header.iter();
     while let Some(h) = it.next() {
         if let Some(a) = h.strip_prefix("args: ") {
@@ -73,9 +81,16 @@ fn run(text: &str) -> (String, String) {
             }
         } else if let Some(c) = h.strip_prefix("cwd: ") {
             c.clone_into(&mut cwd);
+        } else if let Some(l) = h.strip_prefix("stdin: ") {
+            let s = stdin.get_or_insert_with(String::new);
+            s.push_str(l);
+            s.push('\n');
         }
     }
-    let cfg = LoadConfig::new(cwd).with_tags(tags);
+    let mut cfg = LoadConfig::new(cwd).with_tags(tags);
+    if let Some(s) = stdin {
+        cfg = cfg.with_stdin(s);
+    }
     let got = match Loader::with_config(&fs, cfg).load(&args) {
         Err(e) => format!("error:\n{e}\n"),
         Ok(insts) => {

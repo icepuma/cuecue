@@ -27,13 +27,14 @@ def run(path):
     sections = [s for s in sections if s[0] != "expect"]
     args = [h[6:] for h in header if h.startswith("args: ")]
     cwd = next((h[5:] for h in header if h.startswith("cwd: ")), "")
+    stdin = "".join(h[7:] + "\n" for h in header if h.startswith("stdin: "))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = os.path.realpath(tmp)
         for name, body in sections:
             p = os.path.join(tmp, name)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             open(p, "w").write(body)
-        r = subprocess.run(["cue", "export", "--out", "json", *args], cwd=os.path.join(tmp, cwd),
+        r = subprocess.run(["cue", "export", "--out", "json", *args], cwd=os.path.join(tmp, cwd), input=stdin,
                            capture_output=True, text=True, env={**os.environ, "CUE_REGISTRY": "none"})
         if r.returncode == 0:
             dec, s, out = json.JSONDecoder(), r.stdout.strip(), []

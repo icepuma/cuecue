@@ -41,6 +41,9 @@ pub struct LoadConfig {
     pub exclude: Vec<String>,
     /// The language version for files outside any module (a module's `language.version` wins).
     pub language_version: Option<String>,
+    /// The content of the file argument `-` (Go's `Config.Stdin`); positions name it `-`.
+    /// Without it, `-` is read as a file named `-` in the loader's directory.
+    pub stdin: Option<String>,
 }
 
 impl LoadConfig {
@@ -81,6 +84,12 @@ impl LoadConfig {
     #[must_use]
     pub fn with_overlay(mut self, path: impl Into<String>, content: impl Into<String>) -> Self {
         self.overlay.insert(path.into(), content.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_stdin(mut self, content: impl Into<String>) -> Self {
+        self.stdin = Some(content.into());
         self
     }
 

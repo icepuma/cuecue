@@ -268,3 +268,27 @@ fn explicit_module_root() {
     let insts = l.load(&[]).unwrap();
     assert_eq!(insts[0].display_path, ".");
 }
+
+#[test]
+fn stdin() {
+    let m = fs(&[("x/a.cue", "a: 1\n")]);
+    let cfg = LoadConfig::new("x").with_stdin("@if(foo)\n@if(bar)\npackage x\nb: 1\n");
+    let err = Loader::with_config(&m, cfg)
+        .load(&["-".into()])
+        .unwrap_err();
+    assert_eq!(err.to_string(), "multiple @if attributes:\n    -:2:1");
+    let cfg = LoadConfig::new("x").with_stdin("b: 1\n");
+    let insts = Loader::with_config(&m, cfg)
+        .load(&["-".into(), "a.cue".into()])
+        .unwrap();
+    assert_eq!(paths(&insts[0]), ["-", "x/a.cue"]);
+    assert!(Loader::new(&m, "x").load(&["-".into()]).is_err());
+    let cfg = LoadConfig::new("x").with_overlay("x/-", "c: 1\n");
+    let insts = Loader::with_config(&m, cfg).load(&["-".into()]).unwrap();
+    assert_eq!(paths(&insts[0]), ["x/-"]);
+    let m = fs(&[("-", "d: 1\n")]);
+    assert_eq!(
+        Loader::new(&m, "").load(&["-".into()]).unwrap()[0].files[0].src,
+        "d: 1\n"
+    );
+}

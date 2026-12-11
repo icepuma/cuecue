@@ -218,13 +218,19 @@ impl<'a> Loader<'a> {
     /// How `cue` shows a path: relative to the working directory, or under the module's
     /// display root.
     pub(crate) fn display(&self, loc: &Loc<'_>, path: &str) -> String {
+        if path == "-" {
+            return path.to_owned();
+        }
         if let Some(r) = loc.display_root {
             return join(r, path);
         }
         if within(path, &self.dir) {
             let r = rel(path, &self.dir);
+            // Like `cue/errors`: no `./` before a path that starts with a dot.
             return if r.is_empty() {
                 ".".into()
+            } else if r.starts_with('.') {
+                r.to_owned()
             } else {
                 format!("./{r}")
             };
@@ -281,13 +287,20 @@ impl<'a> Loader<'a> {
         if let Some(f) = self.files.borrow().get(&key) {
             return Ok(Arc::clone(f));
         }
-        let src = loc
-            .fs
-            .read_file(path)
+        let src = self
+            .read_text(loc.fs, path)
             .map_err(|e| LoadError::new(format!("open {}: {e}", self.display(loc, path))))?;
         let f = self.parse_src(key.clone(), src, loc.version.clone(), Vec::new());
         self.files.borrow_mut().insert(key, Arc::clone(&f));
         Ok(f)
+    }
+
+    /// Reads a file; `-` is the configured stdin, if any.
+    pub(crate) fn read_text(&self, fs: &dyn FileSystem, path: &str) -> std::io::Result<String> {
+        match &self.cfg.stdin {
+            Some(src) if path == "-" => Ok(src.clone()),
+            _ => fs.read_file(path),
+        }
     }
 
     pub(crate) fn parse_src(

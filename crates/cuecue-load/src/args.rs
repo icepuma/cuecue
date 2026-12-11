@@ -288,6 +288,7 @@ impl Loader<'_> {
             }
             let kind = match scope {
                 Some(k) => k,
+                None if *a == "-" => FileKind::Cue,
                 None => FileKind::of_path(a).ok_or_else(|| {
                     let ext = extension(a);
                     LoadError::new(if ext.is_empty() {
@@ -297,17 +298,23 @@ impl Loader<'_> {
                     })
                 })?,
             };
-            let Some(path) = resolve(&self.dir, a) else {
+            // `-` is the configured stdin, else a file named `-` (e.g. an overlay entry).
+            let path = if *a == "-" && self.cfg.stdin.is_some() {
+                Some("-".to_owned())
+            } else {
+                resolve(&self.dir, a)
+            };
+            let Some(path) = path else {
                 return Err(LoadError::new(format!(
                     "open {a}: no such file or directory"
                 )));
             };
             if kind != FileKind::Cue {
                 let display = self.display(&loc, &path);
-                let content = if kind == FileKind::Binary {
+                let content = if kind == FileKind::Binary && path != "-" {
                     self.fs.read_bytes(&path).map(Content::Bytes)
                 } else {
-                    self.fs.read_file(&path).map(Content::Text)
+                    self.read_text(&self.fs, &path).map(Content::Text)
                 }
                 .map_err(|e| LoadError::new(format!("open {display}: {e}")))?;
                 data.push(DataFile {

@@ -1,0 +1,14 @@
+args: .
+-- .foo.cue --
+x: 1
+-- b.cue --
+@if(foo)
+package a
+-- _u.cue --
+package a
+-- expect --
+error:
+build constraints exclude all CUE files in .:
+    .foo.cue: filename starts with a '.'
+    ./_u.cue: filename starts with a '_'
+    ./b.cue: @if(foo) did not match
