@@ -6,7 +6,10 @@ def_force
 def_issue2251
 def_issue3646
 def_jsonschema_from_cue
+def_openapi
 def_openapi_nodoc
+def_openapi_strict
+def_package
 dotfile
 empty_yaml
 eval_concrete
@@ -67,6 +70,7 @@ issue174
 issue2207
 issue269
 issue2966
+issue304
 issue312
 issue3144
 issue3147
@@ -110,6 +114,7 @@ vet_data
 vet_disjunction
 vet_issue1926
 vet_issue2704
+vet_issue3706
 vet_issue3726
 vet_issue4200
 vet_listmax

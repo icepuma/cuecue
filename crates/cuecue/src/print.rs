@@ -36,6 +36,9 @@ pub struct PrintOptions {
     pub errors: bool,
     /// The indentation unit: four spaces for `cue eval`, a tab for `--out cue`.
     pub indent: String,
+    /// With [`PrintOptions::schema`], references into imported non-builtin packages are
+    /// replaced by their values (`cue def --inline-imports`).
+    pub inline_imports: bool,
 }
 
 impl Default for PrintOptions {
@@ -50,6 +53,7 @@ impl Default for PrintOptions {
             schema: false,
             errors: false,
             indent: "    ".into(),
+            inline_imports: false,
         }
     }
 }
@@ -74,14 +78,17 @@ impl Context {
             imports: Vec::new(),
         };
         if opts.schema {
-            match p.ctx.def_syntax(v) {
-                Expr::Struct(ds) => p.decls(&ds, 0),
-                e => p.expr(&e, 0, 0),
-            }
+            p.file(v);
         } else {
             let v = p.resolve(v);
             if p.is_struct(v) {
                 p.fields(v, 0);
+            } else if p.ctx.list_info(v).is_none()
+                && p.ctx.literal(v).is_none()
+                && matches!(p.ctx.incomplete_kind(v), Kind::BOTTOM | Kind::TOP)
+            {
+                // An incomplete value prints as written, like Go's fallback to expressions.
+                p.file(v);
             } else {
                 p.value(v, 0);
             }
@@ -115,6 +122,29 @@ impl Context {
 }
 
 impl Printer<'_> {
+    /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
+    fn file(&mut self, v: Value) {
+        let (ds, lets) = self.ctx.def_file(v, self.opts.inline_imports);
+        self.decls(&ds, 0);
+        for h in lets {
+            self.out.push_str("\n\n//cue:path: ");
+            if let Some(k) = &h.pkg {
+                let path = self.ctx.import_path(k).to_owned();
+                if path.contains(['.', '/', ':']) {
+                    let _ = write!(self.out, "{path:?}");
+                } else {
+                    self.out.push_str(&path);
+                }
+                if !h.path.is_empty() {
+                    self.out.push('.');
+                }
+            }
+            self.out.push_str(&h.path);
+            let _ = write!(self.out, "\nlet {} = ", h.name);
+            self.expr(&h.value, 0, 0);
+        }
+    }
+
     /// The default of a disjunction, else `v`.
     fn resolve(&mut self, v: Value) -> Value {
         if self.opts.schema {
@@ -433,7 +463,7 @@ impl Printer<'_> {
     fn decls(&mut self, ds: &[Decl], depth: usize) {
         for (i, d) in ds.iter().enumerate() {
             if i > 0 {
-                self.out.push('\n');
+                self.newline();
                 if self.opts.docs && matches!(d, Decl::Field { doc: Some(_), .. }) {
                     self.out.push('\n');
                 }
@@ -524,14 +554,19 @@ impl Printer<'_> {
             }
             Decl::Comprehension { clauses, body } => {
                 self.clauses(clauses, depth);
-                self.expr(body, depth, 0);
+                self.body(body, depth);
             }
             _ => self.out.push('_'),
         }
     }
 
+    /// Comprehension clauses, one per line, then a space for the body.
     fn clauses(&mut self, cs: &[Clause], depth: usize) {
-        for c in cs {
+        for (i, c) in cs.iter().enumerate() {
+            if i > 0 {
+                self.newline();
+                self.indent(depth);
+            }
             match c {
                 Clause::For { key, value, source } => {
                     self.out.push_str("for ");
@@ -553,7 +588,37 @@ impl Printer<'_> {
                 }
                 _ => {}
             }
+        }
+        if self.ends_line() {
+            self.indent(depth);
+        } else {
             self.out.push(' ');
+        }
+    }
+
+    /// A comprehension body: a non-empty struct as a block, as Go prints it.
+    fn body(&mut self, body: &Expr, depth: usize) {
+        match body {
+            Expr::Struct(ds) if !ds.is_empty() => self.block(ds, depth),
+            e => self.expr(e, depth, 0),
+        }
+    }
+
+    /// Whether the output ends a line (after a line comment), ignoring indentation.
+    fn ends_line(&mut self) -> bool {
+        let t = self.out.trim_end_matches('\t').len();
+        if self.out[..t].ends_with('\n') {
+            self.out.truncate(t);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ends the line unless a line comment already did.
+    fn newline(&mut self) {
+        if !self.ends_line() {
+            self.out.push('\n');
         }
     }
 
@@ -591,6 +656,10 @@ impl Printer<'_> {
         };
         match e {
             Expr::Bottom => self.out.push_str("_|_"),
+            Expr::Error(msg) => {
+                let _ = writeln!(self.out, "_|_ // {msg}");
+                self.indent(depth);
+            }
             Expr::Null => self.out.push_str("null"),
             Expr::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
             Expr::Num(n) => self.out.push_str(&n.to_cue()),
@@ -627,7 +696,12 @@ impl Printer<'_> {
             }
             Expr::Struct(ds) => match ds.as_slice() {
                 [] => self.out.push_str("{}"),
-                [d @ (Decl::Field { doc: None, .. } | Decl::Embed(_))] => {
+                [
+                    d @ (Decl::Field { doc: None, .. }
+                    | Decl::Embed(_)
+                    | Decl::Ellipsis
+                    | Decl::Pattern { .. }),
+                ] => {
                     let mark = self.out.len();
                     self.out.push('{');
                     self.decl(d, depth + 1);
@@ -640,19 +714,34 @@ impl Printer<'_> {
                 _ => self.block(ds, depth),
             },
             Expr::List { elems, rest } => {
+                // Like Go's printer, a list with comprehensions has one element per line.
+                let lines = elems
+                    .iter()
+                    .any(|e| matches!(e, Elem::Comprehension { .. }));
+                let d = depth + usize::from(lines);
                 self.out.push('[');
                 for (i, el) in elems.iter().enumerate() {
-                    if i > 0 {
+                    if lines {
+                        self.out.push('\n');
+                        self.indent(d);
+                    } else if i > 0 {
                         self.out.push_str(", ");
                     }
                     match el {
-                        Elem::Expr(x) => self.expr(x, depth, 0),
+                        Elem::Expr(x) => self.expr(x, d, 0),
                         Elem::Comprehension { clauses, body } => {
-                            self.clauses(clauses, depth);
-                            self.expr(body, depth, 0);
+                            self.clauses(clauses, d);
+                            self.body(body, d);
                         }
                         _ => self.out.push('_'),
                     }
+                    if lines {
+                        self.out.push(',');
+                    }
+                }
+                if lines && rest.is_none() {
+                    self.out.push('\n');
+                    self.indent(depth);
                 }
                 if let Some(r) = rest {
                     if !elems.is_empty() {
@@ -749,7 +838,7 @@ impl Printer<'_> {
         self.out.push_str("{\n");
         self.indent(depth + 1);
         self.decls(ds, depth + 1);
-        self.out.push('\n');
+        self.newline();
         self.indent(depth);
         self.out.push('}');
     }

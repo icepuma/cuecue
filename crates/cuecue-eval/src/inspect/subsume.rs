@@ -55,10 +55,16 @@ impl Runtime {
     /// ignored. Structs compare field by field, a closed `a` rejects fields it does not
     /// declare; bounds compare numerically (`>=0` subsumes `>1`).
     pub fn subsumes(&mut self, a: VertexId, b: VertexId) -> bool {
-        self.subsumes_at(a, b, 0)
+        self.subsumes_at(a, b, 0, false)
     }
 
-    fn subsumes_at(&mut self, a: VertexId, b: VertexId, depth: u32) -> bool {
+    /// [`Runtime::subsumes`] in schema mode (Go's `a.Subsume(b, cue.Schema())`): closedness
+    /// and optionality are ignored, so `{}` subsumes `{x: string}` even in a definition.
+    pub fn subsumes_schema(&mut self, a: VertexId, b: VertexId) -> bool {
+        self.subsumes_at(a, b, 0, true)
+    }
+
+    fn subsumes_at(&mut self, a: VertexId, b: VertexId, depth: u32, schema: bool) -> bool {
         if depth > MAX_DEPTH || a == b {
             return true;
         }
@@ -66,13 +72,13 @@ impl Runtime {
             return d
                 .values
                 .into_iter()
-                .all(|x| self.subsumes_at(a, x, depth + 1));
+                .all(|x| self.subsumes_at(a, x, depth + 1, schema));
         }
         if let Some(d) = self.disjunction(a) {
             return d
                 .values
                 .into_iter()
-                .any(|x| self.subsumes_at(x, b, depth + 1));
+                .any(|x| self.subsumes_at(x, b, depth + 1, schema));
         }
         let (ka, kb) = (self.incomplete_kind(a), self.incomplete_kind(b));
         if kb == Kind::BOTTOM {
@@ -98,12 +104,12 @@ impl Runtime {
             return false;
         }
         if ka == Kind::STRUCT && kb == Kind::STRUCT {
-            return self.struct_subsumes(a, b, depth);
+            return self.struct_subsumes(a, b, depth, schema);
         }
         if ka == Kind::LIST && kb == Kind::LIST {
             let (ea, eb) = (self.fields(a), self.fields(b));
             let (oa, ob) = (self.list_info(a), self.list_info(b));
-            if oa == Some(false) && (ob != Some(false) || ea.len() != eb.len()) {
+            if !schema && oa == Some(false) && (ob != Some(false) || ea.len() != eb.len()) {
                 return false;
             }
             if ea.len() > eb.len() {
@@ -112,34 +118,38 @@ impl Runtime {
             return ea
                 .iter()
                 .zip(&eb)
-                .all(|(x, y)| self.subsumes_at(x.value, y.value, depth + 1));
+                .all(|(x, y)| self.subsumes_at(x.value, y.value, depth + 1, schema));
         }
         true
     }
 
-    fn struct_subsumes(&mut self, a: VertexId, b: VertexId, depth: u32) -> bool {
+    fn struct_subsumes(&mut self, a: VertexId, b: VertexId, depth: u32, schema: bool) -> bool {
         let fa = self.fields(a);
         let fb = self.fields(b);
         for f in &fa {
             let g = fb.iter().find(|g| g.label == f.label);
             match g {
-                None if f.optional || f.is_definition() || f.is_hidden() => {}
+                None if schema || f.optional || f.is_definition() || f.is_hidden() => {}
                 None => return false,
                 Some(g) => {
-                    if (g.optional && !f.optional) || (g.required && !f.required && !f.optional) {
+                    if !schema
+                        && ((g.optional && !f.optional)
+                            || (g.required && !f.required && !f.optional))
+                    {
                         return false;
                     }
-                    if !self.subsumes_at(f.value, g.value, depth + 1) {
+                    if !self.subsumes_at(f.value, g.value, depth + 1, schema) {
                         return false;
                     }
                 }
             }
         }
-        !(self.is_closed(a)
-            && self.patterns(a).is_empty()
-            && fb.iter().any(|g| {
-                g.label.is_regular() && !g.optional && !fa.iter().any(|f| f.label == g.label)
-            }))
+        schema
+            || !(self.is_closed(a)
+                && self.patterns(a).is_empty()
+                && fb.iter().any(|g| {
+                    g.label.is_regular() && !g.optional && !fa.iter().any(|f| f.label == g.label)
+                }))
     }
 
     /// Whether struct `v` and everything below it is closed, as for a value reached through

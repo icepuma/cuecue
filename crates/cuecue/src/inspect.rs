@@ -3,7 +3,7 @@
 
 use crate::context::{Context, Value};
 use crate::error::Error;
-use cuecue_eval::{Attr, Constraint, Expr, Kind, Literal, Op, Reference};
+use cuecue_eval::{Attr, Constraint, Decl, Expr, Hoisted, Kind, Literal, Op, Reference};
 
 /// A field of a struct or an element of a list.
 #[derive(Clone, Debug)]
@@ -183,9 +183,23 @@ impl Context {
         self.rt.def_syntax(v.0)
     }
 
+    /// `v` as the file `cue def` prints (Go's `export.Def`): its declarations, and the `let`s
+    /// hoisted for references that leave it. Self-contained when `v` is not a package root
+    /// (`cue def -e x`, given as the compiled expression) or with `inline_imports`
+    /// (`--inline-imports`); a closed struct is wrapped as `_#def; _#def: {...}`.
+    pub fn def_file(&mut self, v: Value, inline_imports: bool) -> (Vec<Decl>, Vec<Hoisted>) {
+        self.rt.def_file(v.0, inline_imports)
+    }
+
     /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
     pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
         self.rt.subsumes(a.0, b.0)
+    }
+
+    /// [`Context::subsumes`] in schema mode (Go's `a.Subsume(b, cue.Schema())`): closedness
+    /// and optionality are ignored, so `{}` subsumes `{x: string}` even in a definition.
+    pub fn subsumes_schema(&mut self, a: Value, b: Value) -> bool {
+        self.rt.subsumes_schema(a.0, b.0)
     }
 
     /// Whether `v` is closed through a definition, recursively (Go's
@@ -442,6 +456,45 @@ mod syntax_tests {
             ..Default::default()
         };
         assert_eq!(ctx.print(x, &o), "let y = 1\nz: y\n");
+    }
+
+    #[test]
+    fn subsumes_schema_ignores_closedness() {
+        let mut ctx = Context::new();
+        let root = ctx
+            .compile_str("in.cue", "#A: {}\n#B: {x: string}\n#C: {x?: string}\n")
+            .unwrap();
+        let (a, b, c) = (
+            ctx.lookup(root, "#A").unwrap(),
+            ctx.lookup(root, "#B").unwrap(),
+            ctx.lookup(root, "#C").unwrap(),
+        );
+        assert!(!ctx.subsumes(a, b));
+        assert!(ctx.subsumes_schema(a, b));
+        assert!(!ctx.subsumes(b, c));
+        assert!(ctx.subsumes_schema(b, c));
+    }
+
+    #[test]
+    fn self_contained_def() {
+        let mut ctx = Context::new();
+        let src = "#Def: int\nx: #Def & 5\n#K: string\ny: [#K, #K]\nz: int & >=0 & <10\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let o = crate::PrintOptions {
+            schema: true,
+            ..Default::default()
+        };
+        // `cue def -e x`: a reference used once is inlined.
+        let x = ctx.compile_expr(root, "x").unwrap();
+        assert_eq!(ctx.print(x, &o), "int & {5}\n");
+        // A definition used twice is hoisted into a `let`.
+        let y = ctx.compile_expr(root, "y").unwrap();
+        assert_eq!(
+            ctx.print(y, &o),
+            "[K.#x, K.#x]\n\n//cue:path: #K\nlet K = {#x: string}\n"
+        );
+        let z = ctx.lookup(root, "z").unwrap();
+        assert_eq!(ctx.print(z, &o), "uint & <10\n");
     }
 
     #[test]

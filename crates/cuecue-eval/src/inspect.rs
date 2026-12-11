@@ -6,7 +6,7 @@ mod subsume;
 mod syntax;
 
 pub use expr::Op;
-pub use syntax::{Clause, Decl, Elem, Expr};
+pub use syntax::{Clause, Decl, Elem, Expr, Hoisted};
 
 use crate::export::ExportError;
 use crate::ir::{ArcType, Ir};

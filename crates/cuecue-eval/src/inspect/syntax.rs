@@ -2,7 +2,11 @@
 //! definition form `cue def` prints (Go's `internal/core/export` in def mode).
 
 use crate::inspect::{Attr, Constraint, Literal};
-use crate::ir::{ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, ListElem, UnOp};
+use std::collections::{HashMap, HashSet};
+
+use crate::ir::{
+    ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, LetId, ListElem, UnOp,
+};
 use crate::kind::Kind;
 use crate::label::Label;
 use crate::num::{Num, parse_literal};
@@ -17,6 +21,8 @@ pub enum Expr {
     Top,
     /// `_|_`
     Bottom,
+    /// `_|_` written in the source, or a compile error: printed `_|_ // message`.
+    Error(String),
     Null,
     Bool(bool),
     Num(Num),
@@ -246,8 +252,50 @@ fn lit_expr(l: Literal) -> Expr {
     }
 }
 
+/// The predeclared range type that `int` (`int`) or no kind (`number`) and the constraints
+/// `cs` spell (Go's `compile.MatchBuiltinRange`): `int & >=0` is `uint`.
+fn builtin_range(cs: &[Constraint], int: bool, number: bool) -> Option<&'static str> {
+    if !int && !number {
+        return None;
+    }
+    let (mut lo, mut hi) = (None, None);
+    for c in cs {
+        match c {
+            Constraint::Bound {
+                op: ">=",
+                value: Literal::Num(n),
+            } if lo.is_none() => lo = Some(n),
+            Constraint::Bound {
+                op: "<=",
+                value: Literal::Num(n),
+            } if hi.is_none() => hi = Some(n),
+            _ => return None,
+        }
+    }
+    let lo = lo?;
+    let same = |n: &Num, s: &str| {
+        parse_literal(s).is_ok_and(|m| m.compare(n) == std::cmp::Ordering::Equal)
+    };
+    RANGES
+        .iter()
+        .find(|(name, l, h)| {
+            name.starts_with("float") != int
+                && same(lo, l)
+                && match (h, hi) {
+                    (None, None) => true,
+                    (Some(h), Some(n)) => same(n, h),
+                    _ => false,
+                }
+        })
+        .map(|(n, ..)| *n)
+}
+
 /// How deep syntax conversion follows lets and nested literals.
 const MAX_DEPTH: u32 = 64;
+
+/// A field of merged literals: label, arc type, and the value expressions with the
+/// environment of their literal, in declaration order.
+type MergedField = (Label, ArcType, Vec<(ExprId, EnvId)>);
 
 /// Collected conjuncts of one value in def mode (Go's `conjuncts`).
 #[derive(Default)]
@@ -255,12 +303,61 @@ struct Merge {
     values: Vec<Conjunct>,
     conjuncts: Vec<Expr>,
     embeds: Vec<Expr>,
-    /// label, arc type, value expressions in declaration order.
-    fields: Vec<(Label, ArcType, Vec<ExprId>)>,
+    /// label, arc type, value expressions with the environment of their literal, in
+    /// declaration order.
+    fields: Vec<MergedField>,
     ellipsis: bool,
     structs: usize,
     /// `let` declarations of the merged literals, in order.
-    lets: Vec<crate::ir::LetId>,
+    lets: Vec<(LetId, EnvId)>,
+}
+
+/// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
+/// leave it (Go's self-contained export). It prints after the value as
+/// `//cue:path: <pkg>.<path>` and `let <name> = <value>`.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Hoisted {
+    pub name: String,
+    /// The package of the referenced value as an import key ([`Expr::Import`]), if imported.
+    pub pkg: Option<String>,
+    /// The selectors of the referenced value from its package root (`x`, `#K`, `a.b`).
+    pub path: String,
+    pub value: Expr,
+}
+
+struct Hoist {
+    v: VertexId,
+    name: String,
+    /// The value is closed: it is wrapped as `{#x: value}` and referenced as `NAME.#x`.
+    def: bool,
+    pkg: Option<String>,
+}
+
+/// Self-contained export state (Go's `pivotter`).
+struct Pivot {
+    /// References leaving the root are external (the root is not a package root).
+    nested: bool,
+    /// References into imported non-builtin packages are external.
+    inline_imports: bool,
+    /// The first pass only counts the uses of each external value.
+    counting: bool,
+    counts: HashMap<VertexId, u32>,
+    counted: HashSet<ExprId>,
+    /// The values being exported (the root, inlined and hoisted values): references into
+    /// them stay as written.
+    scopes: Vec<VertexId>,
+    hoisted: Vec<Hoist>,
+    in_def: u32,
+    in_expr: u32,
+    /// The vertex of the environments of literal frames, which have no vertex here.
+    dummy: VertexId,
+}
+
+/// Syntax conversion, self-contained when `piv` is set.
+struct Syn<'r> {
+    rt: &'r mut Runtime,
+    piv: Option<Pivot>,
 }
 
 impl Runtime {
@@ -269,12 +366,16 @@ impl Runtime {
     /// declarations, `let`s included.
     pub fn syntax(&mut self, v: VertexId) -> Vec<Expr> {
         let cs = self.eng.store.v(v).conjuncts.clone();
+        let mut s = Syn {
+            rt: self,
+            piv: None,
+        };
         cs.into_iter()
             .map(|c| match c.expr {
-                ConjExpr::Expr(e) => self.ir_syntax(e, 0),
+                ConjExpr::Expr(e) => s.ir_syntax(e, c.env, 0),
                 ConjExpr::Value(_) => {
-                    let t = self.remake_conjunct(c);
-                    self.value_syntax(t, 0)
+                    let t = s.rt.remake_conjunct(c);
+                    s.value_syntax(t, 0)
                 }
             })
             .collect()
@@ -294,7 +395,350 @@ impl Runtime {
     /// `x: #Def & {5}`, `w: widget.#Widget & {model: "r"}`.
     pub fn def_syntax(&mut self, v: VertexId) -> Expr {
         let cs = self.eng.store.v(v).conjuncts.clone();
-        self.merge(cs, Some(v), 0)
+        Syn {
+            rt: self,
+            piv: None,
+        }
+        .merge(cs, Some(v), 0)
+    }
+
+    /// `v` as the file `cue def` prints (Go's `export.Def`): the declarations of
+    /// [`Runtime::def_syntax`], self-contained when `v` is not a package root (`cue def -e x`)
+    /// or `inline_imports` is set (`--inline-imports`). References that leave `v` (or point
+    /// into imported non-builtin packages) are inlined when used once or simple, and
+    /// otherwise hoisted into the returned `let`s. A value given as a single reference
+    /// (`-e x`) is the referenced value. A closed struct is wrapped as `_#def; _#def: {...}`.
+    pub fn def_file(&mut self, v: VertexId, inline_imports: bool) -> (Vec<Decl>, Vec<Hoisted>) {
+        let root = self.export_root(v);
+        let pivot = self.eng.store.v(root).parent.is_some();
+        let closed = self.rec_closed(root);
+        let mut lets = Vec::new();
+        let body = if pivot || inline_imports {
+            let dummy = self.eng.store.new_vertex(Label::index(0), None);
+            let cs = self.eng.store.v(root).conjuncts.clone();
+            let mut s = Syn {
+                rt: self,
+                piv: Some(Pivot {
+                    nested: pivot,
+                    inline_imports,
+                    counting: true,
+                    counts: HashMap::new(),
+                    counted: HashSet::new(),
+                    scopes: vec![root],
+                    hoisted: Vec::new(),
+                    in_def: u32::from(closed),
+                    in_expr: 0,
+                    dummy,
+                }),
+            };
+            s.merge(cs.clone(), Some(root), 0);
+            if let Some(p) = &mut s.piv {
+                p.counting = false;
+                p.counted.clear();
+                p.hoisted.clear();
+            }
+            let body = s.merge(cs, Some(root), 0);
+            let mut i = 0;
+            while let Some((hv, name, def, pkg)) = s
+                .piv
+                .as_ref()
+                .and_then(|p| p.hoisted.get(i))
+                .map(|h| (h.v, h.name.clone(), h.def, h.pkg.clone()))
+            {
+                i += 1;
+                if let Some(p) = &mut s.piv {
+                    p.scopes.push(hv);
+                    (p.in_def, p.in_expr) = (0, 0);
+                }
+                let cs = s.rt.eng.store.v(hv).conjuncts.clone();
+                let mut value = s.merge(cs, Some(hv), 0);
+                if let Some(p) = &mut s.piv {
+                    p.scopes.pop();
+                }
+                if def {
+                    value = Expr::Struct(vec![field("#x".into(), value)]);
+                }
+                let mut labels = Vec::new();
+                let mut x = hv;
+                while let Some(p) = s.rt.eng.store.v(x).parent {
+                    labels.push(s.rt.eng.store.v(x).label);
+                    x = p;
+                }
+                labels.reverse();
+                let path = s.rt.path_string(&labels);
+                lets.push(Hoisted {
+                    name,
+                    pkg,
+                    path,
+                    value,
+                });
+            }
+            body
+        } else {
+            self.def_syntax(root)
+        };
+        // Go wraps a closed struct unless it embeds a definition (`#D & {...}` still is).
+        let embeds_def = matches!(&body, Expr::Struct(ds) if ds.iter().any(|d| matches!(
+            d,
+            Decl::Embed(Expr::Ident(n)) if n.starts_with('#') || n.starts_with("_#")
+        )));
+        let decls = if closed && !embeds_def && self.kind(root) == Kind::STRUCT {
+            vec![
+                Decl::Embed(Expr::Ident("_#def".into())),
+                field("_#def".into(), body),
+            ]
+        } else {
+            match body {
+                Expr::Struct(ds) => ds,
+                e => vec![Decl::Embed(e)],
+            }
+        };
+        (decls, lets)
+    }
+
+    /// The value `cue def -e` exports: the target of a detached single reference, else `v`.
+    fn export_root(&mut self, v: VertexId) -> VertexId {
+        let x = self.eng.store.v(v);
+        if x.parent.is_none()
+            && let [c] = x.conjuncts.as_slice()
+            && let ConjExpr::Expr(e) = c.expr
+            && matches!(
+                self.eng.prog.ir(e),
+                Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Index { .. }
+            )
+            && let Ok(Some(t)) = self.eng.resolve(e, c.env)
+        {
+            return self.resolved(t);
+        }
+        self.resolved(v)
+    }
+
+    /// Whether `v` is closed recursively in Go's sense: it is or lies in a definition, or is
+    /// unified with a reference to one.
+    fn rec_closed(&mut self, v: VertexId) -> bool {
+        let mut x = Some(self.eng.store.deref(v));
+        while let Some(y) = x {
+            let vx = self.eng.store.v(y);
+            if vx.label.is_def() {
+                return true;
+            }
+            x = vx.parent;
+        }
+        let cs = self.eng.store.v(v).conjuncts.clone();
+        let mut stack: Vec<ExprId> = cs
+            .iter()
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) => Some(e),
+                ConjExpr::Value(_) => None,
+            })
+            .collect();
+        while let Some(e) = stack.pop() {
+            match self.eng.prog.ir(e) {
+                Ir::Unify(a, b) => stack.extend([*a, *b]),
+                Ir::FieldRef { label, .. } | Ir::Selector { label, .. } if label.is_def() => {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether `v` lies in `scope` (or is it).
+    fn under(&self, v: VertexId, scope: VertexId) -> bool {
+        let scope = self.eng.store.deref(scope);
+        let mut x = Some(v);
+        while let Some(y) = x {
+            if self.eng.store.deref(y) == scope {
+                return true;
+            }
+            x = self.eng.store.v(y).parent;
+        }
+        false
+    }
+}
+
+fn field(label: String, value: Expr) -> Decl {
+    Decl::Field {
+        label,
+        optional: false,
+        required: false,
+        value,
+        doc: None,
+        attrs: Vec::new(),
+    }
+}
+
+impl Syn<'_> {
+    /// A new frame for a literal (fields, list elements, comprehension variables).
+    fn frame(&mut self, env: EnvId, v: Option<VertexId>) -> EnvId {
+        match &self.piv {
+            Some(p) => {
+                let v = v.unwrap_or(p.dummy);
+                self.rt.eng.new_env(Some(env), v)
+            }
+            None => env,
+        }
+    }
+
+    /// `e` as an operand (Go's `innerExpr`): referenced values are inlined only when simple.
+    fn inner(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
+        if let Some(p) = &mut self.piv {
+            p.in_expr += 1;
+        }
+        let r = self.ir_syntax(e, env, depth);
+        if let Some(p) = &mut self.piv {
+            p.in_expr -= 1;
+        }
+        r
+    }
+
+    fn with_def<T>(&mut self, def: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        if def && let Some(p) = &mut self.piv {
+            p.in_def += 1;
+        }
+        let r = f(self);
+        if def && let Some(p) = &mut self.piv {
+            p.in_def -= 1;
+        }
+        r
+    }
+
+    /// The replacement of a reference that leaves the exported value (Go's `refExpr`):
+    /// the referenced value inlined, or a reference to a hoisted `let`.
+    fn pivot_ref(&mut self, e: ExprId, env: EnvId, depth: u32) -> Option<Expr> {
+        let p = self.piv.as_ref()?;
+        let prog = &self.rt.eng.prog;
+        let mut base = e;
+        while let Ir::Selector { x, .. } | Ir::Index { x, .. } = prog.ir(base) {
+            base = *x;
+        }
+        let pkg = match prog.ir(base) {
+            Ir::FieldRef { up, .. } => {
+                let fe = self.rt.eng.env_up(env, *up);
+                if !p.nested || self.rt.eng.store.env(fe).vertex == p.dummy {
+                    return None;
+                }
+                None
+            }
+            Ir::Import(pk) => {
+                let entry = self.rt.eng.pkgs.get(pk.0 as usize)?;
+                if !p.inline_imports || entry.builtin.is_some() {
+                    return None;
+                }
+                Some(entry.path.clone())
+            }
+            _ => return None,
+        };
+        let t = self.rt.eng.resolve(e, env).ok()??;
+        let t = self.rt.resolved(t);
+        if p.scopes.iter().any(|&s| self.rt.under(t, s)) {
+            return None;
+        }
+        let Some(p) = &mut self.piv else {
+            return None;
+        };
+        if p.counting {
+            if p.counted.insert(e) {
+                let n = p.counts.entry(t).or_default();
+                *n += 1;
+                if *n == 1 && depth < MAX_DEPTH {
+                    // Count the references of the value too (Go's `Recurse`).
+                    p.scopes.push(t);
+                    let cs = self.rt.eng.store.v(t).conjuncts.clone();
+                    self.merge(cs, Some(t), depth + 1);
+                    if let Some(p) = &mut self.piv {
+                        p.scopes.pop();
+                    }
+                }
+            }
+            return Some(Expr::Top);
+        }
+        let (n, in_def, in_expr) = (p.counts.get(&t).copied().unwrap_or(1), p.in_def, p.in_expr);
+        let closed = self.rt.rec_closed(t);
+        let concrete = self.rt.literal(t).is_some() || {
+            let x = self.rt.eng.store.v(t);
+            x.is_struct || x.is_list
+        };
+        let x = self.rt.eng.store.v(t);
+        let (err, no_arcs) = (x.err.is_some(), x.arcs.is_empty());
+        let inline = (in_def > 0 || !closed)
+            && !err
+            && (concrete || in_expr == 0)
+            && depth < MAX_DEPTH
+            && ((n == 1 && in_expr == 0) || (concrete && no_arcs));
+        if inline {
+            if let Some(p) = &mut self.piv {
+                p.scopes.push(t);
+            }
+            let cs = self.rt.eng.store.v(t).conjuncts.clone();
+            let r = self.merge(cs, Some(t), depth + 1);
+            if let Some(p) = &mut self.piv {
+                p.scopes.pop();
+            }
+            return Some(r);
+        }
+        let name = self.hoist(t, closed, pkg);
+        Some(if closed {
+            Expr::Selector(Box::new(Expr::Ident(name)), "#x".into())
+        } else {
+            Expr::Ident(name)
+        })
+    }
+
+    /// The name of the `let` holding `t` (Go's `makeParentPath`): its label, upper case.
+    // ponytail: names do not avoid field names of the output (Go's `uniqueFeature`); only
+    // other hoisted lets.
+    fn hoist(&mut self, t: VertexId, def: bool, pkg: Option<String>) -> String {
+        let p = self.piv.as_ref();
+        if let Some(h) = p.and_then(|p| p.hoisted.iter().find(|h| h.v == t)) {
+            return h.name.clone();
+        }
+        let x = self.rt.eng.store.v(t);
+        let base = if let Some(i) = x.label.as_index().filter(|_| x.parent.is_some()) {
+            format!("Index{i}")
+        } else {
+            let raw = if x.parent.is_some() {
+                x.label.name(&self.rt.eng.int)
+            } else {
+                // A package root: its name.
+                pkg.as_deref()
+                    .map_or("", |k| k.rsplit([':', '/']).next().unwrap_or(k))
+                    .to_owned()
+            };
+            let s: String = raw
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '$' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let s = s.trim_start_matches('_').to_uppercase();
+            if crate::label::is_identifier(&s) {
+                s
+            } else {
+                format!("X{s}")
+            }
+        };
+        let taken = |n: &str| p.is_some_and(|p| p.hoisted.iter().any(|h| h.name == n));
+        let mut name = base.clone();
+        let mut i = 0;
+        while taken(&name) {
+            i += 1;
+            name = format!("{base}_{i}");
+        }
+        if let Some(p) = &mut self.piv {
+            p.hoisted.push(Hoist {
+                v: t,
+                name: name.clone(),
+                def,
+                pkg,
+            });
+        }
+        name
     }
 
     fn merge(&mut self, cs: Vec<Conjunct>, src: Option<VertexId>, depth: u32) -> Expr {
@@ -310,14 +754,14 @@ impl Runtime {
                         continue;
                     }
                     seen.push(e);
-                    self.add_expr(&mut m, e, c.env, false, depth);
+                    self.add_expr(&mut m, e, c.env, src, false, depth);
                 }
                 ConjExpr::Value(_) => m.values.push(c),
             }
         }
         if !m.values.is_empty() {
-            let t = self.eng.store.new_vertex(Label::index(0), None);
-            let tx = self.eng.store.vm(t);
+            let t = self.rt.eng.store.new_vertex(Label::index(0), None);
+            let tx = self.rt.eng.store.vm(t);
             tx.arc_type = ArcType::Member;
             tx.conjuncts = std::mem::take(&mut m.values);
             let e = self.value_syntax(t, depth);
@@ -338,19 +782,19 @@ impl Runtime {
             }
         }
         let mut decls: Vec<Decl> = Vec::new();
-        for id in std::mem::take(&mut m.lets) {
-            decls.push(self.let_decl(id, depth));
+        for (id, env) in std::mem::take(&mut m.lets) {
+            decls.push(self.let_decl(id, env, depth));
         }
         decls.extend(m.embeds.into_iter().map(Decl::Embed));
         if let Some(s) = src {
-            self.eng.expand(s);
+            self.rt.eng.expand(s);
         }
-        let src = src.map(|s| self.eng.store.deref(s));
+        let src = src.map(|s| self.rt.eng.store.deref(s));
         for (label, arc, exprs) in m.fields {
-            let arc_v = src.and_then(|s| self.eng.store.arc(s, label));
+            let arc_v = src.and_then(|s| self.rt.eng.store.arc(s, label));
             let (mut doc, mut attrs) = (None::<String>, Vec::new());
-            for e in &exprs {
-                if let Some(meta) = self.eng.prog.meta.get(e) {
+            for (e, _) in &exprs {
+                if let Some(meta) = self.rt.eng.prog.meta.get(e) {
                     if let Some(d) = &meta.doc {
                         match &mut doc {
                             Some(s) => {
@@ -366,20 +810,17 @@ impl Runtime {
                     }));
                 }
             }
-            // Self-contained values do not need an environment; references are kept as
-            // written, so any environment does.
-            let env = self.eng.root_env();
             let cs = exprs
                 .into_iter()
-                .map(|e| Conjunct {
+                .map(|(e, env)| Conjunct {
                     expr: ConjExpr::Expr(e),
                     env,
                     close: CloseCtx::default(),
                 })
                 .collect();
-            let value = self.merge(cs, arc_v, depth + 1);
+            let value = self.with_def(label.is_def(), |s| s.merge(cs, arc_v, depth + 1));
             decls.push(Decl::Field {
-                label: label.selector(&self.eng.int),
+                label: label.selector(&self.rt.eng.int),
                 optional: arc == ArcType::Optional,
                 required: arc == ArcType::Required,
                 value,
@@ -403,10 +844,18 @@ impl Runtime {
         Expr::And(m.conjuncts)
     }
 
-    fn add_expr(&mut self, m: &mut Merge, e: ExprId, env: EnvId, embed: bool, depth: u32) {
-        match self.eng.prog.ir(e).clone() {
+    fn add_expr(
+        &mut self,
+        m: &mut Merge,
+        e: ExprId,
+        env: EnvId,
+        src: Option<VertexId>,
+        embed: bool,
+        depth: u32,
+    ) {
+        match self.rt.eng.prog.ir(e).clone() {
             Ir::Struct(sid) => {
-                let lit = self.eng.prog.strukt(sid).clone();
+                let lit = self.rt.eng.prog.strukt(sid).clone();
                 let complex = lit.decls.iter().any(|d| {
                     matches!(
                         d,
@@ -414,36 +863,37 @@ impl Runtime {
                     )
                 });
                 if complex {
-                    let s = self.ir_syntax(e, depth);
+                    let s = self.ir_syntax(e, env, depth);
                     m.embeds.push(s);
                     return;
                 }
                 m.structs += 1;
-                for &(_, id) in self.eng.prog.struct_lets(sid) {
-                    if !m.lets.contains(&id) {
-                        m.lets.push(id);
+                let f = self.frame(env, src);
+                for &(_, id) in self.rt.eng.prog.struct_lets(sid) {
+                    if !m.lets.iter().any(|l| l.0 == id) {
+                        m.lets.push((id, f));
                     }
                 }
                 for d in lit.decls {
                     match d {
                         IrDecl::Field { label, arc, value } => {
-                            match m.fields.iter_mut().find(|f| f.0 == label) {
-                                Some(f) => {
-                                    f.1 = f.1.unify(arc);
-                                    f.2.push(value);
+                            match m.fields.iter_mut().find(|x| x.0 == label) {
+                                Some(x) => {
+                                    x.1 = x.1.unify(arc);
+                                    x.2.push((value, f));
                                 }
-                                None => m.fields.push((label, arc, vec![value])),
+                                None => m.fields.push((label, arc, vec![(value, f)])),
                             }
                         }
                         IrDecl::Ellipsis => m.ellipsis = true,
-                        IrDecl::Embed(x) => self.add_expr(m, x, env, true, depth),
+                        IrDecl::Embed(x) => self.add_expr(m, x, f, src, true, depth),
                         _ => {}
                     }
                 }
             }
             Ir::Unify(x, y) if !embed => {
-                self.add_expr(m, x, env, false, depth);
-                self.add_expr(m, y, env, false, depth);
+                self.add_expr(m, x, env, src, false, depth);
+                self.add_expr(m, y, env, src, false, depth);
             }
             _ if self.self_contained(e) => m.values.push(Conjunct {
                 expr: ConjExpr::Expr(e),
@@ -451,7 +901,7 @@ impl Runtime {
                 close: CloseCtx::default(),
             }),
             _ => {
-                let s = self.ir_syntax(e, depth);
+                let s = self.ir_syntax(e, env, depth);
                 if embed {
                     m.embeds.push(s);
                 } else {
@@ -462,7 +912,7 @@ impl Runtime {
     }
 
     fn self_contained(&self, e: ExprId) -> bool {
-        match self.eng.prog.ir(e) {
+        match self.rt.eng.prog.ir(e) {
             Ir::Top
             | Ir::Null
             | Ir::Bool(_)
@@ -481,11 +931,12 @@ impl Runtime {
     /// An evaluated scalar value as syntax: its literal, or its kind and constraints
     /// (`int & >=0`, `>=0` when the bound implies the kind).
     fn value_syntax(&mut self, v: VertexId, depth: u32) -> Expr {
-        if let Some(l) = self.literal(v) {
+        let rt = &mut *self.rt;
+        if let Some(l) = rt.literal(v) {
             return lit_expr(l);
         }
-        let k = self.incomplete_kind(v);
-        let cs = self.constraints(v);
+        let k = rt.incomplete_kind(v);
+        let cs = rt.constraints(v);
         if cs.is_empty() {
             return if k == Kind::BOTTOM {
                 Expr::Bottom
@@ -503,21 +954,51 @@ impl Runtime {
             },
             Constraint::Validator { .. } => acc,
         });
+        let int = k == Kind::INT;
+        if let Some(t) = builtin_range(&cs, int, k == Kind::NUMBER) {
+            return Expr::Type(t);
+        }
         let mut out = Vec::new();
-        if implied != Kind::BOTTOM && implied != k {
+        // Go's `boundSimplifier`: an int with a lower and an upper bound is `int` or `uint`
+        // and the bounds (`>=0` folded into `uint`).
+        let num = |c: &Constraint, ops: [&str; 2]| match c {
+            Constraint::Bound {
+                op,
+                value: Literal::Num(n),
+            } if ops.contains(op) => Some(n.clone()),
+            _ => None,
+        };
+        let min = cs.iter().position(|c| num(c, [">", ">="]).is_some());
+        let max = cs.iter().position(|c| num(c, ["<", "<="]).is_some());
+        let mut skip = None;
+        if int && let (Some(lo), Some(_)) = (min, max) {
+            let n = cs.get(lo).and_then(|c| num(c, [">", ">="]));
+            let zero = parse_literal("0").ok();
+            let sign = match (n, zero) {
+                (Some(n), Some(z)) => n.compare(&z),
+                _ => std::cmp::Ordering::Equal,
+            };
+            out.push(Expr::Type(if sign.is_lt() { "int" } else { "uint" }));
+            if sign.is_eq() && matches!(cs.get(lo), Some(Constraint::Bound { op: ">=", .. })) {
+                skip = Some(lo);
+            }
+        } else if implied != Kind::BOTTOM && implied != k {
             out.push(Expr::Kind(k));
         }
-        let mut vals = self.validators(v).into_iter();
-        for c in cs {
+        let mut vals = rt.validators(v).into_iter();
+        for (i, c) in cs.into_iter().enumerate() {
+            if skip == Some(i) {
+                continue;
+            }
             out.push(match c {
                 Constraint::Bound { op, value } => Expr::Bound(op, Box::new(lit_expr(value))),
                 Constraint::Validator { name, .. } => {
                     let args = vals.next().map_or_else(Vec::new, |(_, a)| a);
                     let args = args
                         .into_iter()
-                        .map(|a| match self.literal(a) {
+                        .map(|a| match rt.literal(a) {
                             Some(l) => lit_expr(l),
-                            None if depth < MAX_DEPTH => self.def_syntax(a),
+                            None if depth < MAX_DEPTH => rt.def_syntax(a),
                             None => Expr::Top,
                         })
                         .collect();
@@ -533,14 +1014,15 @@ impl Runtime {
 
     /// The predeclared type a compiler-expanded `kind & >=lo & <=hi` came from.
     fn predeclared(&self, e: ExprId) -> Option<&'static str> {
-        let pos = self.eng.prog.pos(e);
+        let prog = &self.rt.eng.prog;
+        let pos = prog.pos(e);
         let mut leaves = Vec::new();
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {
-            if self.eng.prog.pos(x) != pos {
+            if prog.pos(x) != pos {
                 return None;
             }
-            match self.eng.prog.ir(x) {
+            match prog.ir(x) {
                 Ir::Unify(a, b) => {
                     stack.push(*b);
                     stack.push(*a);
@@ -548,8 +1030,8 @@ impl Runtime {
                 _ => leaves.push(x),
             }
         }
-        let num = |x: ExprId, want: BoundOp| match self.eng.prog.ir(x) {
-            Ir::Bound { op, x } if *op == want => match self.eng.prog.ir(*x) {
+        let num = |x: ExprId, want: BoundOp| match prog.ir(x) {
+            Ir::Bound { op, x } if *op == want => match prog.ir(*x) {
                 Ir::Num(n) => Some(n.clone()),
                 _ => None,
             },
@@ -559,10 +1041,8 @@ impl Runtime {
             parse_literal(s).is_ok_and(|m| m.compare(n) == std::cmp::Ordering::Equal)
         };
         let (lo, hi) = match leaves.as_slice() {
-            [k, lo] if matches!(self.eng.prog.ir(*k), Ir::Basic(_)) => {
-                (num(*lo, BoundOp::Ge)?, None)
-            }
-            [k, lo, hi] if matches!(self.eng.prog.ir(*k), Ir::Basic(_)) => {
+            [k, lo] if matches!(prog.ir(*k), Ir::Basic(_)) => (num(*lo, BoundOp::Ge)?, None),
+            [k, lo, hi] if matches!(prog.ir(*k), Ir::Basic(_)) => {
                 (num(*lo, BoundOp::Ge)?, Some(num(*hi, BoundOp::Le)?))
             }
             _ => return None,
@@ -580,41 +1060,64 @@ impl Runtime {
             .map(|(n, ..)| *n)
     }
 
-    fn clauses(&mut self, cs: &[IrClause], depth: u32) -> Vec<Clause> {
-        cs.iter()
-            .map(|c| match c {
-                IrClause::For { key, value, src } => Clause::For {
-                    key: key.map(|k| k.selector(&self.eng.int)),
-                    value: value.selector(&self.eng.int),
-                    source: self.ir_syntax(*src, depth + 1),
-                },
-                IrClause::If(x) => Clause::If(self.ir_syntax(*x, depth + 1)),
-                IrClause::Let { label, expr } => Clause::Let {
-                    name: label.selector(&self.eng.int),
-                    value: self.ir_syntax(*expr, depth + 1),
-                },
-            })
-            .collect()
+    /// Comprehension clauses, and the environment of the body.
+    fn clauses(&mut self, cs: &[IrClause], mut env: EnvId, depth: u32) -> (Vec<Clause>, EnvId) {
+        let mut out = Vec::with_capacity(cs.len());
+        for c in cs {
+            out.push(match c {
+                IrClause::For { key, value, src } => {
+                    let source = self.inner(*src, env, depth + 1);
+                    env = self.frame(env, None);
+                    Clause::For {
+                        key: key.map(|k| k.selector(&self.rt.eng.int)),
+                        value: value.selector(&self.rt.eng.int),
+                        source,
+                    }
+                }
+                IrClause::If(x) => Clause::If(self.inner(*x, env, depth + 1)),
+                IrClause::Let { label, expr } => {
+                    let value = self.inner(*expr, env, depth + 1);
+                    env = self.frame(env, None);
+                    Clause::Let {
+                        name: label.selector(&self.rt.eng.int),
+                        value,
+                    }
+                }
+            });
+        }
+        (out, env)
     }
 
-    fn let_decl(&mut self, id: crate::ir::LetId, depth: u32) -> Decl {
-        let x = self.eng.prog.let_expr(id);
-        Decl::Let {
-            name: self.eng.prog.let_name(id).to_owned(),
-            value: self.ir_syntax(x, depth + 1),
+    fn comprehension(&mut self, c: &crate::ir::Comprehension, env: EnvId, d: u32) -> Decl {
+        let (clauses, env) = self.clauses(&c.clauses, env, d);
+        Decl::Comprehension {
+            clauses,
+            body: self.ir_syntax(c.body, env, d),
         }
     }
 
-    /// An IR expression as syntax.
-    pub(crate) fn ir_syntax(&mut self, e: ExprId, depth: u32) -> Expr {
+    fn let_decl(&mut self, id: LetId, env: EnvId, depth: u32) -> Decl {
+        let x = self.rt.eng.prog.let_expr(id);
+        Decl::Let {
+            name: self.rt.eng.prog.let_name(id).to_owned(),
+            value: self.ir_syntax(x, env, depth + 1),
+        }
+    }
+
+    /// An IR expression evaluated in `env` as syntax.
+    #[allow(clippy::too_many_lines)] // one arm per kind of expression
+    fn ir_syntax(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
         if depth > MAX_DEPTH {
             return Expr::Top;
         }
         let d = depth + 1;
-        let b = |rt: &mut Runtime, x: ExprId| Box::new(rt.ir_syntax(x, d));
-        match self.eng.prog.ir(e).clone() {
+        let b = |s: &mut Self, x: ExprId| Box::new(s.inner(x, env, d));
+        match self.rt.eng.prog.ir(e).clone() {
             Ir::Top => Expr::Top,
-            Ir::Bottom(_) => Expr::Bottom,
+            Ir::Bottom(msg) => Expr::Error(msg.map_or_else(
+                || "explicit error (_|_ literal) in source".to_owned(),
+                |m| m.to_string(),
+            )),
             Ir::Null => Expr::Null,
             Ir::Bool(x) => Expr::Bool(x),
             Ir::Num(n) => Expr::Num(n),
@@ -627,26 +1130,27 @@ impl Runtime {
                 bytes,
             } => Expr::Interpolation {
                 parts: parts.iter().map(ToString::to_string).collect(),
-                exprs: exprs.into_iter().map(|x| self.ir_syntax(x, d)).collect(),
+                exprs: exprs.into_iter().map(|x| self.inner(x, env, d)).collect(),
                 bytes,
             },
             Ir::Struct(sid) => {
-                let lit = self.eng.prog.strukt(sid).clone();
-                let lets = self.eng.prog.struct_lets(sid).to_vec();
+                let lit = self.rt.eng.prog.strukt(sid).clone();
+                let lets = self.rt.eng.prog.struct_lets(sid).to_vec();
+                let f = self.frame(env, None);
                 let mut out = Vec::with_capacity(lit.decls.len() + lets.len());
                 let n = lit.decls.len();
                 for (i, decl) in lit.decls.into_iter().enumerate() {
                     for &(_, id) in lets.iter().filter(|(at, _)| *at as usize == i) {
-                        out.push(self.let_decl(id, d));
+                        out.push(self.let_decl(id, f, d));
                     }
                     out.push(match decl {
                         IrDecl::Field { label, arc, value } => {
-                            let meta = self.eng.prog.meta.get(&value).cloned();
+                            let meta = self.rt.eng.prog.meta.get(&value).cloned();
                             Decl::Field {
-                                label: label.selector(&self.eng.int),
+                                label: label.selector(&self.rt.eng.int),
                                 optional: arc == ArcType::Optional,
                                 required: arc == ArcType::Required,
-                                value: self.ir_syntax(value, d),
+                                value: self.with_def(label.is_def(), |s| s.ir_syntax(value, f, d)),
                                 doc: meta
                                     .as_ref()
                                     .and_then(|m| m.doc.as_ref().map(ToString::to_string)),
@@ -664,68 +1168,82 @@ impl Runtime {
                         IrDecl::Dynamic {
                             key, arc, value, ..
                         } => Decl::Dynamic {
-                            key: self.ir_syntax(key, d),
+                            key: self.inner(key, f, d),
                             optional: arc == ArcType::Optional,
                             required: arc == ArcType::Required,
-                            value: self.ir_syntax(value, d),
+                            value: self.ir_syntax(value, f, d),
                         },
                         IrDecl::Pattern { filter, value } => Decl::Pattern {
-                            filter: self.ir_syntax(filter, d),
-                            value: self.ir_syntax(value, d),
+                            filter: self.inner(filter, f, d),
+                            value: self.ir_syntax(value, f, d),
                         },
                         IrDecl::Ellipsis => Decl::Ellipsis,
-                        IrDecl::Embed(x) => Decl::Embed(self.ir_syntax(x, d)),
-                        IrDecl::Comprehension(c) => Decl::Comprehension {
-                            clauses: self.clauses(&c.clauses, d),
-                            body: self.ir_syntax(c.body, d),
-                        },
+                        IrDecl::Embed(x) => Decl::Embed(self.ir_syntax(x, f, d)),
+                        IrDecl::Comprehension(c) => self.comprehension(&c, f, d),
                     });
                 }
                 for &(_, id) in lets.iter().filter(|(at, _)| *at as usize >= n) {
-                    out.push(self.let_decl(id, d));
+                    out.push(self.let_decl(id, f, d));
                 }
                 Expr::Struct(out)
             }
-            Ir::List { elems, rest } => Expr::List {
-                elems: elems
-                    .into_iter()
-                    .map(|el| match el {
-                        ListElem::Expr(x) => Elem::Expr(self.ir_syntax(x, d)),
-                        ListElem::Comprehension(c) => Elem::Comprehension {
-                            clauses: self.clauses(&c.clauses, d),
-                            body: self.ir_syntax(c.body, d),
-                        },
-                    })
-                    .collect(),
-                rest: rest.map(|r| r.map(|x| b(self, x))),
-            },
-            Ir::FieldRef { label, .. } => Expr::Ident(label.selector(&self.eng.int)),
-            Ir::LabelRef { .. } | Ir::ValueRef { .. } => match self.eng.prog.ref_name(e) {
+            Ir::List { elems, rest } => {
+                let f = self.frame(env, None);
+                Expr::List {
+                    elems: elems
+                        .into_iter()
+                        .map(|el| match el {
+                            ListElem::Expr(x) => Elem::Expr(self.ir_syntax(x, f, d)),
+                            ListElem::Comprehension(c) => match self.comprehension(&c, f, d) {
+                                Decl::Comprehension { clauses, body } => {
+                                    Elem::Comprehension { clauses, body }
+                                }
+                                _ => Elem::Expr(Expr::Top),
+                            },
+                        })
+                        .collect(),
+                    rest: rest.map(|r| r.map(|x| Box::new(self.ir_syntax(x, f, d)))),
+                }
+            }
+            Ir::FieldRef { label, .. } => self
+                .pivot_ref(e, env, depth)
+                .unwrap_or_else(|| Expr::Ident(label.selector(&self.rt.eng.int))),
+            Ir::LabelRef { .. } | Ir::ValueRef { .. } => match self.rt.eng.prog.ref_name(e) {
                 Some(n) => Expr::Ident(n.to_owned()),
                 None => Expr::Top,
             },
             Ir::SelfRef => Expr::Ident("self".into()),
-            Ir::LetRef { id, .. } => Expr::Ident(self.eng.prog.let_name(id).to_owned()),
-            Ir::Import(p) => Expr::Import(
-                self.eng
-                    .pkgs
-                    .get(p.0 as usize)
-                    .map_or_else(String::new, |p| p.path.clone()),
-            ),
+            Ir::LetRef { id, .. } => Expr::Ident(self.rt.eng.prog.let_name(id).to_owned()),
+            Ir::Import(p) => self.pivot_ref(e, env, depth).unwrap_or_else(|| {
+                Expr::Import(
+                    self.rt
+                        .eng
+                        .pkgs
+                        .get(p.0 as usize)
+                        .map_or_else(String::new, |p| p.path.clone()),
+                )
+            }),
             Ir::Builtin(f) => Expr::Builtin(
-                self.eng
+                self.rt
+                    .eng
                     .registry
                     .func(f)
                     .map_or_else(String::new, |f| f.name.clone()),
             ),
-            Ir::Selector { x, label } => Expr::Selector(b(self, x), label.selector(&self.eng.int)),
-            Ir::Index { x, index } => Expr::Index(b(self, x), b(self, index)),
+            Ir::Selector { x, label } => match self.pivot_ref(e, env, depth) {
+                Some(r) => r,
+                None => Expr::Selector(b(self, x), label.selector(&self.rt.eng.int)),
+            },
+            Ir::Index { x, index } => match self.pivot_ref(e, env, depth) {
+                Some(r) => r,
+                None => Expr::Index(b(self, x), b(self, index)),
+            },
             Ir::Slice { x, lo, hi } => {
                 Expr::Slice(b(self, x), lo.map(|y| b(self, y)), hi.map(|y| b(self, y)))
             }
             Ir::Call { func, args } => Expr::Call(
                 b(self, func),
-                args.into_iter().map(|x| self.ir_syntax(x, d)).collect(),
+                args.into_iter().map(|x| self.inner(x, env, d)).collect(),
             ),
             Ir::Unary { op, x } => {
                 let t = match op {
@@ -743,8 +1261,8 @@ impl Runtime {
                 }
                 let mut out = Vec::new();
                 for z in [x, y] {
-                    match self.ir_syntax(z, d) {
-                        Expr::And(xs) if matches!(self.eng.prog.ir(z), Ir::Unify(..)) => {
+                    match self.inner(z, env, d) {
+                        Expr::And(xs) if matches!(self.rt.eng.prog.ir(z), Ir::Unify(..)) => {
                             out.extend(xs);
                         }
                         other => out.push(other),
@@ -755,7 +1273,7 @@ impl Runtime {
             Ir::Disjunction { elems, .. } => Expr::Or(
                 elems
                     .into_iter()
-                    .map(|(x, def)| (self.ir_syntax(x, d), def))
+                    .map(|(x, def)| (self.ir_syntax(x, env, d), def))
                     .collect(),
             ),
             Ir::Open(x) => Expr::Open(b(self, x)),

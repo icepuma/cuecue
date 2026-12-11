@@ -15,8 +15,8 @@ mod print;
 pub use context::{Context, DataOptions, Value};
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
-    Attr, Clause, Constraint, Decl, Elem, Exported, Expr, Int, Kind, Literal, Num, NumKind, Op,
-    Reference,
+    Attr, Clause, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Literal, Num,
+    NumKind, Op, Reference,
 };
 pub use cuecue_load::{
     Dependencies, FileSystem, Instance, LoadConfig, LoadError, Loader, MemFs, ModuleResolver, OsFs,
