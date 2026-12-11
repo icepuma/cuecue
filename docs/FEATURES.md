@@ -39,7 +39,15 @@ No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best
 - **Codegen:** Rust types generated from CUE definitions (build-script friendly), and `#[derive(CueSchema)]` producing
   CUE schemas from Rust types (in a `cuecue-derive` proc-macro crate).
 
+- **Incremental evaluation** (watch mode, editors). It works in layers:
+  1. Parse cache by file content hash.
+  2. A package is re-evaluated only if its files, its imports, the tags or the language version changed. The
+     package dependency graph comes from the loader.
+  3. Within a package, the scheduler records which top-level fields each field's evaluation read. After an edit, only fields
+     whose recorded inputs changed are re-evaluated; the rest are reused from the previous arena generation.
+  Go has no equivalent (#2855). Correctness gate: for every corpus case and a random edit sequence, incremental
+  results must equal a from-scratch evaluation.
+
 ## Later
 
-LSP, registry fetching, `cue get go`, protobuf, a C ABI and Python bindings, and incremental (salsa) evaluation if the LSP
-needs it. Async resolver traits are a deliberate non-goal: hosts prefetch.
+LSP, registry fetching, `cue get go`, protobuf, a C ABI and Python bindings. Async resolver traits are a deliberate non-goal: hosts prefetch.
