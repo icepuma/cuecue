@@ -209,6 +209,8 @@ impl Parser<'_> {
         match Experiments::new(&self.version, &self.exp_list) {
             Ok(e) => {
                 self.exp = e;
+                self.ast.experiments =
+                    version::FileExperiments::new(&self.version, &self.exp_list).ok();
                 self.ast.alias_v2 = e.alias_v2;
             }
             Err(e) => {

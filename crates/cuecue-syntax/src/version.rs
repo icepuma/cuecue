@@ -1,9 +1,12 @@
 //! Language versions and per-file experiments, mirroring `cuelang.org/go/internal/cueexperiment`.
+//!
+//! The parser reads a file's experiments; the public functions here are the lifecycle queries
+//! that tools rewriting files for an experiment (`cue fix --exp`) make.
 
 use std::cmp::Ordering;
 
 /// The language version of the pinned `cue` (v0.18.0).
-pub(crate) const LATEST: &str = "v0.18.0";
+pub const LATEST: &str = "v0.18.0";
 const EARLIEST: &str = "v0.8.0-alpha.0";
 
 /// Parsed `vMAJOR.MINOR.PATCH[-pre]`.
@@ -46,9 +49,9 @@ fn is_canonical(v: &str) -> bool {
     }
 }
 
-/// Compares two versions; invalid versions sort first.
+/// Compares two versions like Go's `semver.Compare`; invalid versions sort first.
 #[allow(clippy::many_single_char_names)]
-pub(crate) fn compare(a: &str, b: &str) -> Ordering {
+pub fn compare(a: &str, b: &str) -> Ordering {
     match (parse(a), parse(b)) {
         (None, None) => Ordering::Equal,
         (None, _) => Ordering::Less,
@@ -84,7 +87,7 @@ pub(crate) fn compare(a: &str, b: &str) -> Ordering {
 }
 
 /// Validates a language version, like Go's `cueversion.CheckLanguageVersion`.
-pub(crate) fn check_language_version(v: &str) -> Result<(), String> {
+pub fn check_language_version(v: &str) -> Result<(), String> {
     if !is_canonical(v) {
         return Err(format!(
             "language version {v:?} is not canonical (must include major, minor and patch versions)"
@@ -182,6 +185,137 @@ impl Experiments {
     }
 }
 
+/// The lifecycle of an experiment: `(preview, stable)`, if it is one of cue v0.18.0.
+fn info(name: &str) -> Option<(&'static str, Option<&'static str>)> {
+    // Go matches the experiment's field name case-insensitively.
+    TABLE
+        .iter()
+        .find(|t| t.0.eq_ignore_ascii_case(name))
+        .map(|t| (t.1, t.2))
+}
+
+fn is_stable_at(stable: Option<&str>, version: &str) -> bool {
+    stable.is_some_and(|s| version.is_empty() || compare(version, s) != Ordering::Less)
+}
+
+/// Whether `experiment` is stable at `version` (Go's `cueexperiment.IsStable`); an empty
+/// version is the latest.
+pub fn is_stable(experiment: &str, version: &str) -> bool {
+    info(experiment).is_some_and(|(_, s)| is_stable_at(s, version))
+}
+
+/// Whether a fix for `experiment` can move a file at `version` to `target` (Go's
+/// `cueexperiment.CanApplyFix`).
+///
+/// # Errors
+/// The reason it cannot, as Go words it.
+pub fn can_apply_fix(experiment: &str, version: &str, target: &str) -> Result<(), String> {
+    let Some((preview, stable)) = info(experiment) else {
+        return Err(format!("unknown experiment {experiment:?}"));
+    };
+    // Go's isValidForVersion; no experiment of v0.18.0 is withdrawn.
+    let valid = target.is_empty() || compare(target, preview) != Ordering::Less;
+    if !valid && !version.is_empty() {
+        return Err(format!(
+            "experiment {experiment:?} requires language version {preview} or later, have {version}"
+        ));
+    }
+    if is_stable_at(stable, version) {
+        return Err(format!(
+            "experiment {experiment:?} is already stable as of language version {}; files at this version use it without an attribute",
+            stable.unwrap_or_default()
+        ));
+    }
+    Ok(())
+}
+
+/// The experiments `--exp=all` names for a file at `orig` moved to `target`, sorted (Go's
+/// `cueexperiment.GetActive`).
+pub fn active(orig: &str, target: &str) -> Vec<String> {
+    let mut v: Vec<String> = TABLE
+        .iter()
+        .filter(|&&(_, preview, stable)| {
+            let too_early = !target.is_empty() && compare(target, preview) == Ordering::Less;
+            let stable_already =
+                stable.is_some_and(|s| target.is_empty() || compare(orig, s) != Ordering::Less);
+            !too_early && !stable_already
+        })
+        .map(|t| t.0.to_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The experiments that become stable when a file moves from `orig` to `target`, sorted
+/// (Go's `cueexperiment.GetUpgradable`).
+pub fn upgradable(orig: &str, target: &str) -> Vec<String> {
+    let mut v: Vec<String> = TABLE
+        .iter()
+        .filter(|&&(_, preview, stable)| {
+            stable.is_some_and(|s| {
+                compare(target, preview) != Ordering::Less && compare(orig, s) == Ordering::Less
+            })
+        })
+        .map(|t| t.0.to_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The experiments that apply to a file (Go's `cueexperiment.File`): its language version,
+/// the experiments it names, and which are on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct FileExperiments {
+    version: String,
+    names: Vec<String>,
+    pub explicit_open: bool,
+    pub alias_v2: bool,
+    pub open_lists: bool,
+    pub try_: bool,
+    pub functions: bool,
+    pub struct_cmp: bool,
+}
+
+impl FileExperiments {
+    /// Go's `cueexperiment.NewFile`: the experiments of a file at `version` (empty for the
+    /// latest) naming `lists`, each a comma-separated list.
+    ///
+    /// # Errors
+    /// Unknown experiments and experiments set before their preview version.
+    pub fn new(version: &str, lists: &[&str]) -> Result<Self, String> {
+        let e = Experiments::new(version, lists)?;
+        let mut names: Vec<String> = lists
+            .iter()
+            .filter(|l| !l.is_empty())
+            .flat_map(|l| l.split(','))
+            .map(|n| n.trim().to_owned())
+            .collect();
+        names.sort();
+        names.dedup();
+        Ok(Self {
+            version: version.to_owned(),
+            names,
+            explicit_open: e.explicit_open,
+            alias_v2: e.alias_v2,
+            open_lists: e.open_lists,
+            try_: e.try_,
+            functions: e.functions,
+            struct_cmp: e.struct_cmp,
+        })
+    }
+
+    /// The language version the file is written for (empty if unknown).
+    pub fn language_version(&self) -> &str {
+        &self.version
+    }
+
+    /// The experiments the file names, sorted.
+    pub fn experiments(&self) -> &[String] {
+        &self.names
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +340,27 @@ mod tests {
         assert!(Experiments::new("", &["try, functions"]).is_ok_and(|e| e.try_ && e.functions));
         assert!(Experiments::new("v0.17.0", &["functions"]).is_err());
         assert!(Experiments::new("", &["nope"]).is_err());
+    }
+
+    #[test]
+    fn lifecycle() {
+        assert!(is_stable("aliasv2", "v0.18.0") && !is_stable("aliasv2", "v0.17.0"));
+        assert_eq!(
+            can_apply_fix("explicitopen", "v0.13.0", "v0.13.0"),
+            Err("experiment \"explicitopen\" requires language version v0.15.0 or later, have v0.13.0".into())
+        );
+        assert!(can_apply_fix("explicitopen", "v0.17.0", "v0.17.0").is_ok());
+        assert_eq!(
+            active("v0.17.0", "v0.17.0"),
+            ["aliasv2", "explicitopen", "shortcircuit", "testing", "try"]
+        );
+        assert_eq!(
+            active("v0.18.0", "v0.18.0"),
+            ["functions", "openlists", "shortcircuit", "testing", "try"]
+        );
+        assert_eq!(
+            upgradable("v0.17.0", "v0.18.0"),
+            ["aliasv2", "explicitopen"]
+        );
     }
 }
