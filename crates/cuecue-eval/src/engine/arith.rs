@@ -457,9 +457,11 @@ fn repeat_count(n: &crate::num::Num, what: &str) -> Result<usize, Bottom> {
         .parse()
         .map_err(|_| Bottom::eval(format!("cannot convert number {n} to uint64")))?;
     if k > MAX_REPEAT_COUNT {
+        // Go's `AddErrf` at the expression (`c.pos()`).
         return Err(Bottom::eval(format!(
             "{what} count {k} exceeds limit of {MAX_REPEAT_COUNT}"
-        )));
+        ))
+        .primary());
     }
     usize::try_from(k).map_err(|_| Bottom::eval(format!("cannot convert number {n} to uint64")))
 }

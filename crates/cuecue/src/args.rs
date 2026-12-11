@@ -21,6 +21,8 @@ pub struct ArgOptions {
     pub split: bool,
     /// `-p` (without `--force`): data placed into a package of another name is an error.
     pub package: Option<String>,
+    /// `-p`: the package clause of schemas converted from data files.
+    pub schema_package: Option<String>,
 }
 
 /// One selected value.
@@ -79,6 +81,9 @@ impl Context {
         }
         // With data files, `-l` placed their documents instead.
         let place = !insts.iter().any(|i| !i.data.is_empty());
+        for inst in &mut insts {
+            self.interpret(inst, opts.schema_package.as_deref())?;
+        }
         let mut values = Vec::new();
         for (n, inst) in insts.iter().enumerate() {
             for v in self.instance_values(inst, opts)? {

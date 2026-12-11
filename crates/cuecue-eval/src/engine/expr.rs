@@ -491,10 +491,11 @@ impl Engine {
                     )
                 } else {
                     let s = self.fmt_expr(e);
-                    Value::bottom(Bottom::eval(format!(
-                        "invalid operation {s} ({tok} {})",
-                        k.name()
-                    )))
+                    // Go's `NewErrf` at the expression (`c.pos()`).
+                    Value::bottom(
+                        Bottom::eval(format!("invalid operation {s} ({tok} {})", k.name()))
+                            .primary(),
+                    )
                 }
             }
         }

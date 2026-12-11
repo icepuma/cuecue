@@ -20,7 +20,9 @@ pub enum FileKind {
     /// XML read with the Koala convention (`xml+koala`, `koala`). A plain `.xml` file has no
     /// interpretation: it is [`FileKind::Unsupported`]`("xml")`.
     XmlKoala,
-    /// A known `cue` encoding cuecue does not decode (`.xml`, `.ini`, `.proto`, `.textproto`, `.go`).
+    /// Protocol buffers text format (`.textproto`, `.textpb`), decoded against a schema.
+    Textproto,
+    /// A known `cue` encoding cuecue does not decode (`.xml`, `.proto`, `.go`).
     Unsupported(&'static str),
 }
 
@@ -39,7 +41,7 @@ impl FileKind {
             ".ini" => FileKind::Ini(None),
             ".go" => FileKind::Unsupported("go"),
             ".proto" => FileKind::Unsupported("proto"),
-            ".textproto" | ".textpb" => FileKind::Unsupported("textproto"),
+            ".textproto" | ".textpb" => FileKind::Textproto,
             _ => return None,
         })
     }
@@ -58,7 +60,7 @@ impl FileKind {
             "ini" => FileKind::Ini(None),
             "koala" => FileKind::XmlKoala,
             "proto" => FileKind::Unsupported("proto"),
-            "textproto" => FileKind::Unsupported("textproto"),
+            "textproto" => FileKind::Textproto,
             _ => return None,
         })
     }
@@ -80,6 +82,7 @@ impl FileKind {
             FileKind::Binary => "binary",
             FileKind::Ini(_) => "ini",
             FileKind::XmlKoala => "xml",
+            FileKind::Textproto => "textproto",
             FileKind::Unsupported(e) => e,
         }
     }

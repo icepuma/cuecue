@@ -57,6 +57,11 @@ pub struct Context {
     dir: String,
     /// The filesystem root on disk, for decode errors that name a file without a position.
     os_root: Option<String>,
+    /// Converts data files read as schemas ([`Context::set_interpreter`]).
+    pub(crate) interpreter: Option<crate::interpret::Interpreter>,
+    /// Generated CUE files by (path, text): the source they were converted from and the
+    /// map of their offsets into it.
+    remaps: HashMap<(String, String), crate::interpret::Converted>,
 }
 
 impl std::fmt::Debug for Context {
@@ -91,6 +96,8 @@ impl Context {
             anon: 0,
             dir: String::new(),
             os_root: None,
+            interpreter: None,
+            remaps: HashMap::new(),
         }
     }
 
@@ -116,7 +123,7 @@ impl Context {
     }
 
     /// How `cue` shows a file: relative to the working directory, `-` for stdin.
-    fn display(&self, path: &str) -> String {
+    pub(crate) fn display(&self, path: &str) -> String {
         let path = path.trim_start_matches("./");
         if path == "-" || path.ends_with("/-") {
             return "-".into();
@@ -169,8 +176,12 @@ impl Context {
         // the CUE files go where the first of them sorts among the data files (conflicts name
         // the later value first).
         let key = |p: &str| (p.matches('/').count(), p.to_owned());
-        let mut vs = if inst.data.iter().any(|d| d.protobuf) {
-            // `cue`'s schema for the protobuf interpretation is the instance.
+        let mut vs = if inst
+            .data
+            .iter()
+            .any(|d| d.protobuf || d.kind == cuecue_load::FileKind::Textproto)
+        {
+            // `cue`'s schema for the protobuf interpretations is the instance.
             let mut o = opts.clone();
             o.schema = o.schema.or(Some(root));
             o.instance = o.instance.or(Some(root));
@@ -211,6 +222,10 @@ impl Context {
                     groups.len() - 1
                 };
                 let g = &mut groups[i].1;
+                if g.text.is_empty() {
+                    // The list `cue` builds has no position.
+                    g.map.push((0, crate::data::NOPOS));
+                }
                 g.text.push_str(if g.text.is_empty() { "[" } else { ", " });
                 g.append(&t);
             }
@@ -257,12 +272,8 @@ impl Context {
             let src = df.text().unwrap_or_default();
             let fi = self.add_file(self.display(&df.path), src, Vec::new());
             let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
-            // Text files (`.txt`, `text:`) are one string.
-            if df.kind == cuecue_load::FileKind::Text {
-                let mut t = crate::data::Text::default();
-                t.map.push((0, 0));
-                crate::data::quote(&mut t.text, src, '"');
-                docs.push((opts.path.is_empty().then(Vec::new), fi, t));
+            if let Some((labels, t)) = self.whole_document(df.kind, opts, fi, src)? {
+                docs.push((labels, fi, t));
                 continue;
             }
             let data = df
@@ -359,6 +370,51 @@ impl Context {
             }
         }
         Ok(docs)
+    }
+
+    /// The one document of a text file (`.txt`, `text:`: one string) or a textproto file,
+    /// with its labels; `None` for other kinds. Textproto is decoded against the schema in
+    /// one step (Go's `cfg.Schema`), and the text carries no positions, as in Go.
+    #[allow(clippy::type_complexity)]
+    fn whole_document(
+        &mut self,
+        kind: cuecue_load::FileKind,
+        opts: &DataOptions,
+        fi: usize,
+        src: &str,
+    ) -> Result<Option<(Option<Vec<String>>, crate::data::Text)>, Error> {
+        if kind == cuecue_load::FileKind::Text {
+            let mut t = crate::data::Text::default();
+            t.map.push((0, 0));
+            crate::data::quote(&mut t.text, src, '"');
+            return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
+        }
+        if kind != cuecue_load::FileKind::Textproto {
+            return Ok(None);
+        }
+        let mut d = crate::textproto::Decoder {
+            ctx: self,
+            file: u32::try_from(fi).unwrap_or(u32::MAX),
+            errs: Vec::new(),
+        };
+        let Some(text) = d.parse(opts.schema, src) else {
+            return Err(Error {
+                diagnostics: d.errs,
+            });
+        };
+        let t = crate::data::Text {
+            text,
+            map: vec![(0, crate::data::NOPOS)],
+        };
+        if opts.path.is_empty() {
+            return Ok(Some((Some(Vec::new()), t)));
+        }
+        let v = self.compile_text(fi, &t)?;
+        let mut ls = Vec::new();
+        for l in &opts.path {
+            ls.extend(self.label(v, l)?);
+        }
+        Ok(Some((Some(ls), t)))
     }
 
     /// The error of decoding data file `path` (file `fi`).
@@ -494,6 +550,13 @@ impl Context {
     /// one that is a disjunction even with a default (`*x | "foo"`).
     pub fn is_label(&mut self, v: Value) -> bool {
         self.disjunction(v).is_none()
+    }
+
+    /// Records that CUE `text` of the instance file at `path` was generated from `src`, with
+    /// `map` pairing its offsets with `src`'s, so positions in it point into `src`.
+    pub(crate) fn remap_file(&mut self, path: &str, text: &str, src: &str, map: Vec<(u32, u32)>) {
+        self.remaps
+            .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
     }
 
     /// Registers a source file for positions; returns its index.
@@ -654,7 +717,14 @@ impl Context {
                 .iter()
                 .map(|e| Diagnostic {
                     path: e.path.clone(),
-                    msg: e.msg.clone(),
+                    msg: match e.prev {
+                        Some(p) => format!(
+                            "{}\n\tprevious declaration at {}",
+                            e.msg,
+                            self.positions(&[p]).concat()
+                        ),
+                        None => e.msg.clone(),
+                    },
                     positions: self.positions(&[e.pos]),
                     incomplete: false,
                     primary: true,
@@ -824,6 +894,17 @@ impl Context {
         Ok(tag)
     }
 
+    /// `v` in protocol buffers text format (Go's `textproto.Encoder`), placed at `labels`
+    /// (`cue`'s `-l`): its regular concrete fields, with `@protobuf` names, enum names and
+    /// map entries.
+    ///
+    /// # Errors
+    ///
+    /// A value with no textproto form, such as `null`.
+    pub fn textproto(&mut self, v: Value, labels: &[String]) -> Result<String, Error> {
+        crate::textproto::encode(self, v, labels).map_err(|diagnostics| Error { diagnostics })
+    }
+
     /// Exports a value as compact JSON (`cue export --out json`).
     pub fn export_json(&mut self, v: Value) -> Result<String, Error> {
         self.rt.export_json(v.0).map_err(|errs| self.error(errs))
@@ -867,13 +948,18 @@ impl Context {
             .iter()
             .filter_map(|p| {
                 let f = self.files.get(p.file as usize)?;
-                let off = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
-                    0 => f.remap.first().map_or(p.offset, |&(_, s)| s),
-                    i => {
-                        let (g, s) = f.remap[i - 1];
-                        s + (p.offset - g)
-                    }
+                let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
+                    0 => f
+                        .remap
+                        .first()
+                        .map_or((p.offset, p.offset), |&(_, s)| (p.offset, s)),
+                    i => f.remap[i - 1],
                 };
+                // Text decoded without positions (textproto) has none.
+                if s == crate::data::NOPOS {
+                    return None;
+                }
+                let off = s + (p.offset - g);
                 let lc = f.map.line_col(off);
                 // Go's token.Pos.Compare: by file name, then offset.
                 Some((
@@ -946,6 +1032,9 @@ impl Context {
                         Some(&p) => p,
                         None => self.compile_instance(dep, Some(&k))?,
                     }
+                } else if !imp.contains('.') {
+                    // An undefined builtin package, which compiling reports.
+                    continue;
                 } else {
                     return Err(Error::msg(format!("cannot find package \"{imp}\"")));
                 };
@@ -954,10 +1043,15 @@ impl Context {
         }
         let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
         for f in &inst.files {
+            // Positions in converted schemas point into their source.
+            let (src, remap) = match self.remaps.get(&(f.path.clone(), f.src.clone())) {
+                Some((src, map)) => (src.as_str(), map.clone()),
+                None => (f.src.as_str(), Vec::new()),
+            };
             self.files.push(SrcFile {
                 display: self.display(&f.path),
-                map: SourceMap::new(&f.src),
-                remap: Vec::new(),
+                map: SourceMap::new(src),
+                remap,
             });
         }
         let srcs: Vec<SourceFile<'_>> = inst

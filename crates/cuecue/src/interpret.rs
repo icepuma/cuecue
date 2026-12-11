@@ -1,0 +1,250 @@
+//! Data files read as schemas (Go's `internal/encoding` interpretations): `jsonschema:` and
+//! `openapi:` files, and `.json`/`.yaml`/... files whose value is detected as one, are
+//! converted to CUE by the host's [`Interpreter`] and join their instance as CUE files, like
+//! Go's `build.Instance.AddSyntax`.
+
+use std::fmt;
+use std::sync::Arc;
+
+use cuecue_encoding::{Data, NodeId, NodeRef};
+use cuecue_load::{DataFile, File, FileKind, Instance, Interpretation, SchemaTags};
+
+use crate::context::Context;
+use crate::error::Error;
+
+/// A schema document to convert to CUE.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Schema<'a> {
+    /// [`Interpretation::JsonSchema`] or [`Interpretation::OpenApi`].
+    pub interpretation: Interpretation,
+    /// The qualifier's tags, with Go's defaults ([`SchemaTags::resolved`]).
+    pub tags: SchemaTags,
+    pub data: &'a Data<'a>,
+    /// The document of `data` to convert.
+    pub document: NodeId,
+    /// The source `data` was decoded from.
+    pub src: &'a str,
+    /// The file as `cue` names it in messages.
+    pub name: &'a str,
+    /// The source is YAML (else JSON).
+    pub yaml: bool,
+    /// The package clause to add (`-p`), or empty.
+    pub package: &'a str,
+    /// The language version the CUE must be valid at, or empty for the latest.
+    pub language_version: &'a str,
+}
+
+impl<'a> Schema<'a> {
+    /// Document `document` of `data`, decoded from JSON `src` of file `name`, with default
+    /// tags and no package clause.
+    pub fn new(
+        interpretation: Interpretation,
+        data: &'a Data<'a>,
+        document: NodeId,
+        src: &'a str,
+        name: &'a str,
+    ) -> Self {
+        Schema {
+            interpretation,
+            tags: SchemaTags::default().resolved(),
+            data,
+            document,
+            src,
+            name,
+            yaml: false,
+            package: "",
+            language_version: "",
+        }
+    }
+}
+
+/// Converted CUE source, with `(CUE offset, source offset)` pairs mapping it back to the
+/// schema's source, ordered by CUE offset.
+pub type Converted = (String, Vec<(u32, u32)>);
+
+/// Converts schemas to CUE (Go's `jsonschema.Extract` and `openapi.Extract`). Set with
+/// [`Context::set_interpreter`]; `cuecue-schema` provides one.
+#[derive(Clone)]
+pub struct Interpreter(Arc<Convert>);
+
+type Convert = dyn Fn(&Schema<'_>) -> Result<Converted, String> + Send + Sync;
+
+impl Interpreter {
+    pub fn new(
+        f: impl Fn(&Schema<'_>) -> Result<Converted, String> + Send + Sync + 'static,
+    ) -> Self {
+        Interpreter(Arc::new(f))
+    }
+}
+
+impl fmt::Debug for Interpreter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Interpreter")
+    }
+}
+
+/// Go's `encoding.Detect`: `OpenAPI` by an `openapi: "3.…"` field with `info.title` and
+/// `info.version` strings, JSON Schema by a `$schema` URL on `json-schema.org` ending in
+/// `/schema`.
+pub fn detect(doc: NodeRef<'_, '_>) -> Option<Interpretation> {
+    fn get<'d, 'a>(n: NodeRef<'d, 'a>, k: &str) -> Option<NodeRef<'d, 'a>> {
+        n.entries()
+            .find(|(l, _)| l.as_str() == Some(k))
+            .map(|(_, v)| v)
+    }
+    fn string<'d>(n: Option<NodeRef<'d, '_>>) -> Option<&'d str> {
+        n.and_then(NodeRef::as_str)
+    }
+    let info = get(doc, "info");
+    if string(get(doc, "openapi")).is_some_and(|s| s.starts_with("3."))
+        && string(info.and_then(|i| get(i, "title"))).is_some()
+        && string(info.and_then(|i| get(i, "version"))).is_some()
+    {
+        return Some(Interpretation::OpenApi);
+    }
+    let url = string(get(doc, "$schema"))?;
+    is_json_schema_url(url).then_some(Interpretation::JsonSchema)
+}
+
+/// Go's `isJSONSchema` on a parsed URL: host `json-schema.org`, last path element `schema`.
+fn is_json_schema_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    if scheme.is_empty() {
+        return false;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, rest) = rest.split_at(end);
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host.rsplit_once(':').map_or(host, |(h, _)| h);
+    let path = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    host == "json-schema.org" && path.rsplit('/').next() == Some("schema")
+}
+
+impl Context {
+    /// Sets the converter for data files read as schemas. Without one, files with an
+    /// explicit `jsonschema:`/`openapi:` interpretation are an error and detected schemas
+    /// stay data.
+    pub fn set_interpreter(&mut self, i: Interpreter) {
+        self.interpreter = Some(i);
+    }
+
+    /// Converts the data files of `inst` that are schemas to CUE files of it. `package` is
+    /// the package clause to give them (`-p`).
+    pub(crate) fn interpret(
+        &mut self,
+        inst: &mut Instance,
+        package: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut data = Vec::new();
+        for df in std::mem::take(&mut inst.data) {
+            match self.convert(&df, inst, package)? {
+                Some(files) => inst.files.extend(files),
+                None => data.push(df),
+            }
+        }
+        inst.data = data;
+        Ok(())
+    }
+
+    /// The CUE files of a data file read as a schema, or `None` if it is data.
+    fn convert(
+        &mut self,
+        df: &DataFile,
+        inst: &Instance,
+        package: Option<&str>,
+    ) -> Result<Option<Vec<File>>, Error> {
+        let Some(interp) = df.interpretation else {
+            return Ok(None);
+        };
+        let name = self.display(&df.path);
+        // Schemas written as CUE (`openapi+cue:`) are converted through their JSON value.
+        let (src, kind) = if df.kind == FileKind::Cue {
+            let v = self.compile_source(&name, df.text().unwrap_or_default())?;
+            (self.export_json(v)?, FileKind::Json)
+        } else {
+            (df.text().unwrap_or_default().to_owned(), df.kind)
+        };
+        let mut json = df.clone();
+        json.kind = kind;
+        json.content = cuecue_load::Content::Text(src.clone());
+        // Decode errors are reported when the file is read as data.
+        let Ok(decoded) = json.decode(cuecue_encoding::FileId(0)) else {
+            return Ok(None);
+        };
+        // Go classifies the file by its first document; each document is then converted on
+        // its own, and one that is no schema joins the schema as data.
+        let docs: Vec<(NodeRef<'_, '_>, Option<Interpretation>)> = decoded
+            .documents()
+            .map(|d| match interp {
+                Interpretation::Auto => (d, detect(d)),
+                i => (d, Some(i)),
+            })
+            .collect();
+        if docs.first().is_none_or(|(_, i)| i.is_none()) {
+            return Ok(None);
+        }
+        let Some(interpreter) = self.interpreter.clone() else {
+            if interp == Interpretation::Auto {
+                return Ok(None);
+            }
+            return Err(Error::msg(format!(
+                "no interpreter for {} files",
+                match interp {
+                    Interpretation::OpenApi => "openapi",
+                    _ => "jsonschema",
+                }
+            )));
+        };
+        let mut files = Vec::new();
+        for (doc, interpretation) in docs {
+            let (text, map) = if let Some(interpretation) = interpretation {
+                let schema = Schema {
+                    interpretation,
+                    tags: df.tags.resolved(),
+                    data: &decoded,
+                    document: doc.id(),
+                    src: &src,
+                    name: &name,
+                    yaml: kind == FileKind::Yaml,
+                    package: package.unwrap_or_default(),
+                    language_version: inst.language_version.as_deref().unwrap_or_default(),
+                };
+                (interpreter.0)(&schema).map_err(Error::msg)?
+            } else {
+                let mut t = crate::data::Text::default();
+                t.node(doc, &src, kind == FileKind::Json);
+                (t.text, t.map)
+            };
+            self.remap_file(&df.path, &text, &src, map);
+            files.push(File::parse(
+                df.path.clone(),
+                text,
+                inst.language_version.clone(),
+            ));
+        }
+        Ok(Some(files))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_schema_urls() {
+        assert!(is_json_schema_url(
+            "http://json-schema.org/draft-07/schema#"
+        ));
+        assert!(is_json_schema_url(
+            "https://json-schema.org/draft/2020-12/schema"
+        ));
+        assert!(!is_json_schema_url(
+            "https://json-schema.org/draft/2020-12/meta"
+        ));
+        assert!(!is_json_schema_url("json-schema.org/schema"));
+        assert!(!is_json_schema_url("https://example.com/schema"));
+    }
+}

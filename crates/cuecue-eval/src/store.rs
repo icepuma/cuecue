@@ -154,6 +154,11 @@ pub(crate) struct Extra {
     /// For disjunct vertices: the default mode of the cross product so far (Go's
     /// `defaultMode` handed to a disjunct).
     pub left_mode: crate::kind::DefaultMode,
+    /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
+    /// step before the last of the cross product. Disjunctions within it do not finalize.
+    pub attempt_only: bool,
+    /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
+    pub kind_conflict: bool,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
     /// The length of a closed list.

@@ -27,8 +27,16 @@ cmd/cmd_jsonpb.4
 cmd/cmd_jsonpb.4 yaml
 cmd/cmd_many.1
 cmd/cmd_many.1 yaml
+cmd/cmd_textproto.1
+cmd/cmd_textproto.1 yaml
+cmd/cmd_textproto.2
+cmd/cmd_textproto.2 yaml
 cmd/cmd_textproto.3
+cmd/cmd_textproto.3 msg
+cmd/cmd_textproto_required_optional.1
+cmd/cmd_textproto_required_optional.1 yaml
 cmd/cmd_textproto_required_optional.2
+cmd/cmd_textproto_required_optional.2 msg
 cmd/cyclecomp.1
 cmd/cyclecomp.1 yaml
 cmd/dotfile.1
@@ -160,7 +168,9 @@ cmd/eval_hiddenfail.1 msg
 cmd/eval_import.1
 cmd/eval_import.1 yaml
 cmd/eval_import_bad.1
+cmd/eval_import_bad.1 msg
 cmd/eval_import_bad.2
+cmd/eval_import_bad.2 msg
 cmd/eval_import_unused.1
 cmd/eval_import_unused.1 msg
 cmd/eval_import_unused.2
@@ -504,11 +514,13 @@ cmd/stdin_read_once.1
 cmd/stdin_read_once.1 yaml
 cmd/unknown_filetype_attrval.1
 cmd/vet.1
+cmd/vet.1 msg
 cmd/vet_altdata.1
 cmd/vet_altdata.1 yaml
 cmd/vet_altdata.2
 cmd/vet_altdata.2 msg
 cmd/vet_concrete.1
+cmd/vet_concrete.1 msg
 cmd/vet_data.1
 cmd/vet_data.1 msg
 cmd/vet_data.2
@@ -608,6 +620,7 @@ cue/basicrewrite/005_boolean_arithmetic msg
 cue/basicrewrite/006_basic_type
 cue/basicrewrite/006_basic_type msg
 cue/basicrewrite/007_strings_and_bytes
+cue/basicrewrite/007_strings_and_bytes msg
 cue/basicrewrite/008_escaping
 cue/basicrewrite/008_escaping yaml
 cue/basicrewrite/009_reference
@@ -621,6 +634,7 @@ cue/basicrewrite/013_obj_unify msg
 cue/basicrewrite/014_disjunctions
 cue/basicrewrite/014_disjunctions msg
 cue/basicrewrite/015_types
+cue/basicrewrite/015_types msg
 cue/basicrewrite/016_comparison
 cue/basicrewrite/017_null
 cue/basicrewrite/017_null msg
@@ -734,6 +748,7 @@ cue/compile/labels
 cue/compile/labels msg
 cue/compile/let
 cue/compile/numlit
+cue/compile/numlit msg
 cue/compile/postfixexpr
 cue/compile/postfixexpr_stable
 cue/compile/postfixexpr_stable msg
@@ -1216,6 +1231,7 @@ cue/export/019 msg
 cue/export/020
 cue/export/020 yaml
 cue/export/021
+cue/export/021 msg
 cue/export/022
 cue/export/022 yaml
 cue/export/023
@@ -1286,6 +1302,7 @@ cue/fulleval/027_len_of_incomplete_types
 cue/fulleval/028_slice_rewrite_bug
 cue/fulleval/028_slice_rewrite_bug yaml
 cue/fulleval/029_Issue_#94
+cue/fulleval/029_Issue_#94 msg
 cue/fulleval/030_retain_references_with_interleaved_embedding
 cue/fulleval/030_retain_references_with_interleaved_embedding yaml
 cue/fulleval/031_comparison_against_bottom
@@ -1386,6 +1403,7 @@ cue/references/embed_self yaml
 cue/references/errors
 cue/references/incomplete
 cue/references/index
+cue/references/index msg
 cue/references/issue4312
 cue/references/issue4312 yaml
 cue/references/labels
@@ -1423,6 +1441,7 @@ cue/resolve/013_custom_validators
 cue/resolve/014_null_coalescing
 cue/resolve/014_null_coalescing yaml
 cue/resolve/016_index
+cue/resolve/016_index msg
 cue/resolve/017_disjunctions_of_lists
 cue/resolve/017_disjunctions_of_lists msg
 cue/resolve/018_slice
@@ -1464,6 +1483,7 @@ cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
 cue/resolve/048_builtins
 cue/scalars/embed
+cue/scalars/embed msg
 cue/scalars/embed_bound
 cue/scalars/emptystruct
 cue/scalars/yield

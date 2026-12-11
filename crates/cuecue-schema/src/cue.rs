@@ -196,7 +196,14 @@ impl SchemaValue for CueValue<'_> {
                     cuecue::Op::Call => Op::Call,
                     _ => Op::Other,
                 };
-                (op, a.into_iter().map(|x| self.with(N::Value(x))).collect())
+                // The operands of an evaluated value are evaluated: the arms of a resolved
+                // disjunction are its disjuncts (Go's `Expr` of each is `NoOp`).
+                let a = a.into_iter().map(|x| {
+                    let mut c = self.with(N::Value(x));
+                    c.evaluated = self.evaluated;
+                    c
+                });
+                (op, a.collect())
             }
             _ => (Op::None, Vec::new()),
         }

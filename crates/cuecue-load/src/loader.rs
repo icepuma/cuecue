@@ -6,7 +6,7 @@ use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use cuecue_syntax::literal::unquote;
-use cuecue_syntax::{Diagnostic, FileId, ParseOptions, SourceMap, parse_file_with};
+use cuecue_syntax::{Diagnostic, SourceMap};
 
 use crate::cache::ParseCache;
 use crate::config::LoadConfig;
@@ -342,26 +342,7 @@ impl<'a> Loader<'a> {
         if let Some(f) = self.cache.get(&path, &src, version.as_deref()) {
             return f;
         }
-        let mut opts = ParseOptions::default();
-        if let Some(v) = &version {
-            opts = opts.with_version(v.clone());
-        }
-        let parsed = parse_file_with(&src, FileId(0), &opts);
-        let ast = &parsed.ast;
-        let package = ast.file.package.map(|id| ast.name(id.name).to_owned());
-        let imports = ast[ast.file.imports]
-            .iter()
-            .filter_map(|s| unquote(s.path.text(&src)).ok()?.into_string().ok())
-            .collect();
-        let f = Arc::new(File {
-            path,
-            src,
-            parsed: Arc::new(parsed),
-            package,
-            imports,
-            injections: Vec::new(),
-            language_version: version,
-        });
+        let f = Arc::new(File::parse(path, src, version));
         self.cache.insert(&f);
         f
     }
@@ -866,7 +847,9 @@ fn implied_qualifier(path: &str) -> &str {
         && !q.starts_with('#')
         && q != "_"
         && (q.starts_with('_') || !rest.chars().next().is_some_and(digit))
-        && rest.chars().all(|c| letter(c) || digit(c) || c == '_' || c == '$');
+        && rest
+            .chars()
+            .all(|c| letter(c) || digit(c) || c == '_' || c == '$');
     if valid { q } else { "" }
 }
 
