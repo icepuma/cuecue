@@ -1145,10 +1145,7 @@ cue/eval/selectors
 cue/eval/selectors msg
 cue/eval/sharing
 cue/eval/shortcircuit
-<<<<<<< HEAD
-=======
 cue/eval/shortcircuit msg
->>>>>>> origin/claude/repo-cleanup-2ecc97
 cue/eval/shortcircuit_noexp
 cue/eval/shortcircuit_noexp msg
 cue/eval/structs
