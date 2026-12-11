@@ -614,6 +614,7 @@ cue/basicrewrite/009_reference yaml
 cue/basicrewrite/010_lists
 cue/basicrewrite/010_lists msg
 cue/basicrewrite/012_selecting
+cue/basicrewrite/012_selecting msg
 cue/basicrewrite/013_obj_unify
 cue/basicrewrite/013_obj_unify msg
 cue/basicrewrite/014_disjunctions
@@ -720,6 +721,7 @@ cue/compile/alias yaml
 cue/compile/err_top
 cue/compile/err_top msg
 cue/compile/erralias
+cue/compile/erralias msg
 cue/compile/experiment
 cue/compile/fields
 cue/compile/fields msg
@@ -728,6 +730,7 @@ cue/compile/files yaml
 cue/compile/json
 cue/compile/json yaml
 cue/compile/labels
+cue/compile/labels msg
 cue/compile/let
 cue/compile/numlit
 cue/compile/postfixexpr
@@ -1085,6 +1088,7 @@ cue/eval/errunifiy
 cue/eval/expressions
 cue/eval/expressions yaml
 cue/eval/fields
+cue/eval/fields msg
 cue/eval/incomplete
 cue/eval/incompleteperm
 cue/eval/incompleteperm msg
@@ -1281,7 +1285,6 @@ cue/fulleval/027_len_of_incomplete_types
 cue/fulleval/028_slice_rewrite_bug
 cue/fulleval/028_slice_rewrite_bug yaml
 cue/fulleval/029_Issue_#94
-cue/fulleval/029_Issue_#94 msg
 cue/fulleval/030_retain_references_with_interleaved_embedding
 cue/fulleval/030_retain_references_with_interleaved_embedding yaml
 cue/fulleval/031_comparison_against_bottom
@@ -1382,7 +1385,6 @@ cue/references/embed_self yaml
 cue/references/errors
 cue/references/incomplete
 cue/references/index
-cue/references/index msg
 cue/references/issue4312
 cue/references/issue4312 yaml
 cue/references/labels
@@ -1420,7 +1422,6 @@ cue/resolve/013_custom_validators
 cue/resolve/014_null_coalescing
 cue/resolve/014_null_coalescing yaml
 cue/resolve/016_index
-cue/resolve/016_index msg
 cue/resolve/017_disjunctions_of_lists
 cue/resolve/017_disjunctions_of_lists msg
 cue/resolve/018_slice

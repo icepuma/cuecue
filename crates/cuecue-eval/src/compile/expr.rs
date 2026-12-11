@@ -70,14 +70,18 @@ impl Compiler<'_> {
                 return self.struct_lit(decls, closed, node.span, false);
             }
             ExprKind::List { elems, .. } => return self.list(elems, pos),
-            ExprKind::Comprehension(_) | ExprKind::Ellipsis(_) => {
-                return self.err(pos, "unexpected comprehension or ellipsis");
+            // Go's `%s values not allowed in this position` with `ast.Name(n)`.
+            ExprKind::Comprehension(_) => {
+                return self.err(pos, "comprehension values not allowed in this position");
+            }
+            ExprKind::Ellipsis(_) => {
+                return self.err(pos, "ellipsis values not allowed in this position");
             }
             ExprKind::Paren(x) => return self.expr(x),
             ExprKind::Selector { x, sel, quoted } => {
                 let xe = self.expr(x);
                 let sp = self.pos(sel.span);
-                self.prog.label_pos.insert(xe, sp);
+                self.prog.sel_pos.insert(xe, sp);
                 let name = self.ast.name(sel.name).to_owned();
                 let label = if quoted {
                     match literal::unquote(&name).map(cuecue_syntax::literal::Unquoted::into_string)

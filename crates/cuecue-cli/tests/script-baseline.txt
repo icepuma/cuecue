@@ -32,6 +32,7 @@ eval_concrete
 eval_datapkg
 eval_e_hidden
 eval_e_hidden_nested
+eval_expr
 eval_force
 eval_hidden
 eval_hiddenfail
