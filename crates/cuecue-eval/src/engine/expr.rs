@@ -461,54 +461,84 @@ impl Engine {
             return Value::Top;
         };
         let mut out: Vec<u8> = Vec::new();
+        // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine
+        // (the most severe wins).
+        let mut err: Option<Arc<Bottom>> = None;
         for (i, p) in parts.iter().enumerate() {
             out.extend_from_slice(p.as_bytes());
             let Some(&x) = exprs.get(i) else { break };
             let v = self.eval_expr(x, env);
-            match self.concrete(&v) {
-                Value::Str(s) => out.extend_from_slice(s.as_bytes()),
-                Value::Bytes(b) if bytes => out.extend_from_slice(&b),
-                Value::Bytes(b) => push_valid_utf8(&mut out, &b),
+            let b = match self.concrete(&v) {
+                Value::Str(s) => {
+                    out.extend_from_slice(s.as_bytes());
+                    continue;
+                }
+                Value::Bytes(b) if bytes => {
+                    out.extend_from_slice(&b);
+                    continue;
+                }
+                Value::Bytes(b) => {
+                    push_valid_utf8(&mut out, &b);
+                    continue;
+                }
                 // apd's String(): `2.00`, `1E+2`.
-                Value::Num(n) => out.extend_from_slice(n.to_json().as_bytes()),
-                Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
-                Value::Null => out.extend_from_slice(b"null"),
-                b @ Value::Bottom(_) => return b,
+                Value::Num(n) => {
+                    out.extend_from_slice(n.to_json().as_bytes());
+                    continue;
+                }
+                Value::Bool(b) => {
+                    out.extend_from_slice(if b { b"true" } else { b"false" });
+                    continue;
+                }
+                Value::Null => {
+                    out.extend_from_slice(b"null");
+                    continue;
+                }
+                Value::Bottom(b) => b,
                 other => {
                     let s = self.fmt_value(&other);
                     let pos = self.prog.pos(x);
                     let k = self.kind_of(&other);
                     if self.is_concrete_deep(&other) {
-                        return Value::bottom(
-                            Bottom::eval(format!(
-                                "invalid interpolation: cannot use {s} (type {}) as type string",
-                                k.name()
-                            ))
-                            .at(pos),
-                        );
-                    }
-                    // Go: at the interpolation, then where the value is declared.
-                    let w = match v {
-                        Value::Vertex(w) => Some(w),
-                        _ => self.resolve(x, env).ok().flatten(),
-                    };
-                    let decl = match w {
-                        Some(w) => {
-                            let w = self.store.deref(w);
-                            self.store.v(w).pos.clone()
-                        }
-                        None => vec![pos],
-                    };
-                    return Value::bottom(
-                        Bottom::incomplete(format!(
-                            "invalid interpolation: non-concrete value {s} (type {})",
-                            k.name()
+                        // Go's ToString: `cannot use %s (type %s) as type %s`.
+                        let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+                        Bottom::eval(format!(
+                            "cannot use {s} (type {}) as type {}",
+                            k.name(),
+                            want.name()
                         ))
-                        .at(self.prog.pos(e))
-                        .at_all(&decl),
-                    );
+                        .at(pos)
+                        .arc()
+                    } else {
+                        // Go: where the value is declared.
+                        let w = match v {
+                            Value::Vertex(w) => Some(w),
+                            _ => self.resolve(x, env).ok().flatten(),
+                        };
+                        let decl = match w {
+                            Some(w) => {
+                                let w = self.store.deref(w);
+                                self.store.v(w).pos.clone()
+                            }
+                            None => vec![pos],
+                        };
+                        Bottom::incomplete(format!("non-concrete value {s} (type {})", k.name()))
+                            .at_all(&decl)
+                            .arc()
+                    }
                 }
-            }
+            };
+            err = Some(match err {
+                Some(a) => crate::error::combine(a, b),
+                None => b,
+            });
+        }
+        // Go wraps the error: `errors.Wrapf(err, Pos(x), "invalid interpolation")`.
+        if let Some(b) = err {
+            let mut w = (*b).clone();
+            w.msg = format!("invalid interpolation: {}", b.msg);
+            w.pos = vec![self.prog.pos(e)];
+            return Value::bottom(w.at_all(&b.pos).primary());
         }
         if bytes {
             Value::Bytes(Arc::from(out))
