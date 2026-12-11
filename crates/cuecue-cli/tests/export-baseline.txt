@@ -1376,6 +1376,7 @@ cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list yaml
 cue/fulleval/034_label_and_field_aliases
 cue/fulleval/034_label_and_field_aliases yaml
 cue/fulleval/035_optionals_with_label_filters
+cue/fulleval/035_optionals_with_label_filters msg
 cue/fulleval/040
 cue/fulleval/040 yaml
 cue/fulleval/041
@@ -1653,3 +1654,4 @@ pkg/time/duration
 pkg/time/duration yaml
 pkg/time/gen
 pkg/uuid/uuid
+pkg/uuid/uuid msg
