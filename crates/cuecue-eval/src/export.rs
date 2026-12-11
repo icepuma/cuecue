@@ -163,7 +163,7 @@ impl Exporter<'_> {
             return Exported::List(out);
         }
         if x.is_struct {
-            let arcs = x.arcs.clone();
+            let arcs = self.eng.field_order(w);
             let mut out = Vec::with_capacity(arcs.len());
             for a in arcs {
                 let ax = self.eng.store.v(a);

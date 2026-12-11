@@ -341,6 +341,7 @@ impl Engine {
                 close: CloseCtx {
                     group: g,
                     open: false,
+                    via: None,
                 },
             });
         } else {
@@ -350,6 +351,7 @@ impl Engine {
                     close: CloseCtx {
                         group: self.groups.nest(c.close.group, g),
                         open: c.close.open,
+                        via: c.close.via,
                     },
                     ..c
                 })

@@ -146,17 +146,22 @@ impl Engine {
         CloseCtx {
             group,
             open: ctx.open,
+            via: ctx.via,
         }
     }
 
     /// The context of a conjunct `inner` copied through a reference made in context `outer`.
     pub(crate) fn combine_ctx(&mut self, inner: CloseCtx, outer: CloseCtx) -> CloseCtx {
         if outer.open {
-            return outer;
+            return CloseCtx {
+                via: outer.via.or(inner.via),
+                ..outer
+            };
         }
         CloseCtx {
             group: self.groups.nest(inner.group, outer.group),
             open: inner.open,
+            via: outer.via.or(inner.via),
         }
     }
 

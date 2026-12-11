@@ -41,6 +41,21 @@ pub(crate) struct CloseCtx {
     pub group: GroupId,
     /// Inside a spread (`x...`): closedness of referenced values is dropped at every level.
     pub open: bool,
+    /// The first reference followed to reach this conjunct (Go's oldest `CycleInfo.Refs`),
+    /// inherited by child fields. Field order places structs reached through it there.
+    pub via: Option<ExprId>,
+}
+
+/// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StructRec {
+    /// The `Ir::Struct` expression.
+    pub lit: ExprId,
+    pub sid: crate::ir::StructId,
+    /// The comprehension firing that yielded it, or 0.
+    pub comp: u32,
+    /// How many more times it was unified in.
+    pub repeats: u32,
 }
 
 /// What a conjunct holds.
@@ -125,6 +140,8 @@ pub(crate) struct Extra {
     pub disjuncts: Vec<Disjunct>,
     /// For disjunct vertices: the term chosen for each disjunction.
     pub choices: Vec<(DisjKey, u32)>,
+    /// Struct literals unified in, in order.
+    pub structs: Vec<StructRec>,
     /// The length of a closed list.
     pub list_len: Option<u32>,
     /// `...T` element constraints with the index they start at.

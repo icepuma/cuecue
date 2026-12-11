@@ -69,6 +69,7 @@ impl Engine {
         &mut self,
         ctx: &mut NodeCtx,
         sid: StructId,
+        lit_expr: crate::ir::ExprId,
         env: EnvId,
         close: CloseCtx,
         pos: Pos,
@@ -87,6 +88,17 @@ impl Engine {
         let n = lit.decls.len();
         if !has_embed || has_field {
             self.mark_struct(v, pos);
+        }
+        let ex = self.store.vm(v).extra();
+        if let Some(r) = ex.structs.iter_mut().find(|r| r.sid == sid) {
+            r.repeats += 1;
+        } else {
+            ex.structs.push(crate::store::StructRec {
+                lit: lit_expr,
+                sid,
+                comp: ctx.comp,
+                repeats: 0,
+            });
         }
         let env2 = self.new_env(Some(env), v);
         let mut close = close;
@@ -134,12 +146,18 @@ impl Engine {
                         self.declare_open(v, close.group);
                     }
                 }
-                Decl::Embed(x) => self.add_expr(ctx, x, env2, close),
+                // Embeddings go after the fields, as in Go (field order depends on it).
+                Decl::Embed(_) => {}
                 Decl::Comprehension(c) => ctx.comps.push(Pending::Comp {
                     comp: Box::new(c),
                     env: env2,
                     close,
                 }),
+            }
+        }
+        for idx in 0..n {
+            if let Decl::Embed(x) = self.prog.strukt(sid).decls[idx] {
+                self.add_expr(ctx, x, env2, close);
             }
         }
         if legacy {

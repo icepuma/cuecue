@@ -101,6 +101,14 @@ impl Engine {
 
     /// Equality of evaluated values, including non-concrete ones (for deduplication).
     fn same_value(&mut self, a: &Value, b: &Value) -> bool {
+        // `[]` and `[...T]` export alike but are different values.
+        if let (Value::Vertex(x), Value::Vertex(y)) = (a, b) {
+            let (x, y) = (self.store.deref(*x), self.store.deref(*y));
+            let (xs, ys) = (self.store.v(x), self.store.v(y));
+            if xs.is_list && ys.is_list && xs.list_open != ys.list_open {
+                return false;
+            }
+        }
         let ca = self.is_concrete_deep(a);
         let cb = self.is_concrete_deep(b);
         if ca && cb {

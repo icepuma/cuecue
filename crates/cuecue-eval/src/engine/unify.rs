@@ -50,6 +50,8 @@ pub(crate) struct NodeCtx {
     /// `old` allows is copied to `new` once the node settles.
     aliases: Vec<(GroupId, GroupId)>,
     pub(crate) progress: u64,
+    /// The comprehension firing being yielded (Go's `CompID`), or 0.
+    pub(crate) comp: u32,
     /// The expression whose value is being added, to key value disjunctions stably.
     origin: Option<ExprId>,
     /// How often each disjunction expression was met (for [`DisjKey::Expr`]).
@@ -81,6 +83,7 @@ impl Engine {
             disjunctions: Vec::new(),
             seen: Vec::new(),
             aliases: Vec::new(),
+            comp: 0,
             progress: 0,
             origin: None,
             occurrences: Vec::new(),
@@ -197,7 +200,7 @@ impl Engine {
             Ir::Top => ctx.progress += 1,
             Ir::Struct(sid) => {
                 let sid = *sid;
-                self.add_struct(ctx, sid, env, close, pos);
+                self.add_struct(ctx, sid, e, env, close, pos);
             }
             Ir::List { .. } => self.add_list(ctx, e, env, close),
             Ir::Unify(x, y) => {
@@ -238,8 +241,8 @@ impl Engine {
             Ir::Open(x) => {
                 let x = *x;
                 let close = CloseCtx {
-                    group: close.group,
                     open: true,
+                    ..close
                 };
                 self.add_expr(ctx, x, env, close);
             }
@@ -249,7 +252,13 @@ impl Engine {
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
             | Ir::Import(_) => match self.resolve(e, env) {
-                Ok(Some(w)) => self.add_vertex(ctx, w, close, pos),
+                Ok(Some(w)) => {
+                    let close = CloseCtx {
+                        via: close.via.or(Some(e)),
+                        ..close
+                    };
+                    self.add_vertex(ctx, w, close, pos);
+                }
                 Ok(None) => {
                     let val = self.eval_expr(e, env);
                     self.add_value_or_defer(ctx, val, e, env, close, pos);

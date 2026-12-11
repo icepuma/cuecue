@@ -23,6 +23,7 @@ mod expr;
 mod fields;
 mod finalize;
 mod list;
+mod order;
 mod print;
 mod resolve;
 mod scalar;
@@ -89,6 +90,8 @@ pub struct Engine {
     pub(crate) limits: Limits,
     steps: u64,
     depth: u32,
+    /// Last comprehension firing id handed out.
+    pub(crate) next_comp: u32,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: bool,
 }
@@ -102,6 +105,7 @@ impl Engine {
             pkgs: Vec::new(),
             store: Store::default(),
             groups: Groups::default(),
+            next_comp: 0,
             let_memo: FxMap::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),

@@ -20,9 +20,12 @@ impl Engine {
         match self.yield_envs(comp, env) {
             Ok(envs) => {
                 ctx.progress += 1;
+                self.next_comp += 1;
+                let prev = std::mem::replace(&mut ctx.comp, self.next_comp);
                 for e in envs {
                     self.add_expr(ctx, comp.body, e, close);
                 }
+                ctx.comp = prev;
             }
             Err(b) => {
                 let p = Pending::Comp {
