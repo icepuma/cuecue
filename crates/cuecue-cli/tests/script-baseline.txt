@@ -85,6 +85,7 @@ fmt_files
 fmt_filetypes
 fmt_import_no_module
 fmt_issue1553
+fmt_issue1791
 fmt_issue2672
 fmt_issue3329
 fmt_multi
