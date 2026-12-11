@@ -225,6 +225,9 @@ impl Context {
         if inst.data.is_empty() {
             return Ok(root);
         }
+        // The data files are files of the instance (Go's `placeOrphans` adds them to it):
+        // hidden labels placed by `-l` are the package's.
+        let scope = self.rt.package_scope(root.0);
         // Go unifies the files sorted by name (`normalizeFiles`, as the loader sorts them):
         // the CUE files go where the first of them sorts among the data files (conflicts name
         // the later value first).
@@ -238,9 +241,9 @@ impl Context {
             let mut o = opts.clone();
             o.schema = o.schema.or(Some(root));
             o.instance = o.instance.or(Some(root));
-            self.data(inst, &o)?
+            self.data_in(inst, &o, Some(&scope))?
         } else {
-            self.data(inst, opts)?
+            self.data_in(inst, opts, Some(&scope))?
         };
         let at = match inst.files.first() {
             _ if opts.after_files => 0,
@@ -257,6 +260,16 @@ impl Context {
     /// The documents of the instance's data files, each its own value (placed by
     /// [`DataOptions::path`]); with [`DataOptions::list`], one list of all of them.
     pub fn data(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Vec<Value>, Error> {
+        self.data_in(inst, opts, None)
+    }
+
+    /// [`Context::data`] with hidden labels in package scope `scope` (else their own).
+    fn data_in(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+        scope: Option<&str>,
+    ) -> Result<Vec<Value>, Error> {
         // Documents left out by their labels are not data.
         let docs: Vec<_> = self
             .documents(inst, opts)?
@@ -288,13 +301,13 @@ impl Context {
                 g.text.push(']');
                 crate::data::place(&mut all, &ls, &g);
             }
-            return Ok(vec![self.compile_text(file, &all)?]);
+            return Ok(vec![self.compile_text(file, &all, scope)?]);
         }
         let mut out = Vec::new();
         for (ls, fi, t) in docs {
             let mut all = crate::data::Text::default();
             crate::data::place(&mut all, &ls, &t);
-            out.push(self.compile_text(fi, &all)?);
+            out.push(self.compile_text(fi, &all, scope)?);
         }
         Ok(out)
     }
@@ -387,7 +400,7 @@ impl Context {
                         c.append(&t);
                         c
                     };
-                    let v = self.compile_text(fi, &scope)?;
+                    let v = self.compile_text(fi, &scope, None)?;
                     let mut ls = Vec::new();
                     let mut failed = None;
                     for l in &opts.path {
@@ -467,7 +480,7 @@ impl Context {
         if opts.path.is_empty() {
             return Ok(Some((Some(Vec::new()), t)));
         }
-        let v = self.compile_text(fi, &t)?;
+        let v = self.compile_text(fi, &t, None)?;
         let mut ls = Vec::new();
         for l in &opts.path {
             ls.extend(self.label(v, l)?);
@@ -660,8 +673,13 @@ impl Context {
     }
 
     /// Compiles generated CUE text whose positions map back to file `real`, as its own
-    /// package.
-    fn compile_text(&mut self, real: usize, t: &crate::data::Text) -> Result<Value, Error> {
+    /// package; hidden labels in it are scoped to package `scope`, else to it.
+    fn compile_text(
+        &mut self,
+        real: usize,
+        t: &crate::data::Text,
+        scope: Option<&str>,
+    ) -> Result<Value, Error> {
         if !t.imports.is_empty() {
             let mut all = crate::data::Text::default();
             all.text.push_str("import (\n");
@@ -676,7 +694,7 @@ impl Context {
                 map: t.map.clone(),
                 imports: Vec::new(),
             });
-            return self.compile_text(real, &all);
+            return self.compile_text(real, &all, scope);
         }
         let fi = self.files.len();
         let f = &self.files[real];
@@ -687,7 +705,7 @@ impl Context {
             map: f.map.clone(),
             remap: t.map.clone(),
         });
-        self.compile_file(fi, &t.text)
+        self.compile_file(fi, &t.text, scope)
     }
 
     /// Compiles in-memory CUE source as its own anonymous package, such as CUE converted
@@ -696,7 +714,7 @@ impl Context {
     /// resolve; other imports do not.
     pub fn compile_source(&mut self, display: &str, src: &str) -> Result<Value, Error> {
         let fi = self.add_file(display.to_owned(), src, vec![(0, 0)]);
-        self.compile_file(fi, src)
+        self.compile_file(fi, src, None)
     }
 
     /// [`Context::compile_source`] for CUE generated from `orig` (such as a JSON Schema):
@@ -713,11 +731,11 @@ impl Context {
             return self.compile_source(display, src);
         }
         let fi = self.add_file(display.to_owned(), orig, map.to_vec());
-        self.compile_file(fi, src)
+        self.compile_file(fi, src, None)
     }
 
     /// Parses and compiles `text`, registered as file `fi`, as an anonymous package.
-    fn compile_file(&mut self, fi: usize, text: &str) -> Result<Value, Error> {
+    fn compile_file(&mut self, fi: usize, text: &str, scope: Option<&str>) -> Result<Value, Error> {
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
         let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(file));
         if let Some(d) = parsed.diagnostics.first() {
@@ -755,7 +773,7 @@ impl Context {
         self.rt.set_data_mode(true);
         let errs = self
             .rt
-            .compile_package(id, &key, &srcs, &|p| map.get(p).copied());
+            .compile_package(id, scope.unwrap_or(&key), &srcs, &|p| map.get(p).copied());
         self.rt.set_data_mode(false);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
