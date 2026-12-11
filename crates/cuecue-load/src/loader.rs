@@ -11,7 +11,7 @@ use cuecue_syntax::{Diagnostic, SourceMap};
 use crate::cache::ParseCache;
 use crate::config::LoadConfig;
 use crate::embed;
-use crate::error::{ErrorPos, LoadError};
+use crate::error::{ErrorKind, ErrorPos, LoadError};
 use crate::fs::{FileSystem, Overlay};
 use crate::instance::{DataFile, Embed, EmbedValue, File, Injected, Injection, Instance};
 use crate::modfile::{Module, parse_module};
@@ -180,7 +180,11 @@ impl<'a> Loader<'a> {
         file: &File,
     ) -> Result<(), LoadError> {
         match self.version_attr_in(loc.fs, !loc.external(), path, &file.src, &file.parsed.ast) {
-            Some((at, msg)) => Err(LoadError::at(msg, self.pos(loc, file, at))),
+            Some((at, msg)) => {
+                let mut e = LoadError::at(msg, self.pos(loc, file, at));
+                e.2 = ErrorKind::LanguageVersion;
+                Err(e)
+            }
             None => Ok(()),
         }
     }
@@ -792,7 +796,7 @@ impl<'a> Loader<'a> {
                     ps.push(x);
                 }
             }
-            return Err(LoadError(format!("import failed: {}", e.0), ps));
+            return Err(LoadError(format!("import failed: {}", e.0), ps, e.2));
         }
         Ok(())
     }
@@ -889,7 +893,7 @@ impl<'a> Loader<'a> {
                 let value = value.map_err(|e| {
                     let mut ps: Vec<ErrorPos> = self.pos(loc, f, attr.start).into_iter().collect();
                     ps.extend(e.1);
-                    LoadError(e.0, ps)
+                    LoadError(e.0, ps, e.2)
                 });
                 embeds.push((
                     Embed {
@@ -959,7 +963,7 @@ impl<'a> Loader<'a> {
                     Err(e) => {
                         let mut at: Vec<ErrorPos> = pos.into_iter().collect();
                         at.extend(e.1);
-                        return Err(LoadError(format!("import failed: {}", e.0), at));
+                        return Err(LoadError(format!("import failed: {}", e.0), at, e.2));
                     }
                 }
             }
@@ -983,7 +987,11 @@ impl Loader<'_> {
             let (at, decl) = target.map_or((e.attr.start, true), |t| (t.start, false));
             let files: Vec<(Vec<String>, DataFile)> = match &e.value {
                 Err(err) => {
-                    errs.push(LoadError(format!("@embed: {}", err.0), err.1.clone()));
+                    errs.push(LoadError(
+                        format!("@embed: {}", err.0),
+                        err.1.clone(),
+                        err.2,
+                    ));
                     continue;
                 }
                 Ok(EmbedValue::File(d)) => vec![(Vec::new(), d.clone())],

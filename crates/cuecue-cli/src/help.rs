@@ -37,6 +37,10 @@ pub(crate) fn print_flag(topic: &[String]) -> Result<()> {
     if topic == ["cmd"] {
         return print_cmd(&[], true);
     }
+    if topic == ["help"] {
+        let text = section("flag", "help").unwrap_or_default();
+        return crate::output::stdout(&with_help_flag(text, "help"));
+    }
     let path = topic.join(" ");
     match section("help", &path) {
         // The root's own help flag is hidden (`cmd.Flag("help").Hidden` in Go's root.go).
@@ -175,6 +179,14 @@ pub(crate) fn requested(args: &[String]) -> Option<Vec<String>> {
         return None;
     }
     let mut path = Vec::new();
+    // `cue help ... -h` asks for the help command's own help.
+    if args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .is_some_and(|a| *a == "help")
+    {
+        return Some(vec!["help".to_owned()]);
+    }
     for a in args.into_iter().filter(|a| !a.starts_with('-')) {
         path.push(a.clone());
         if section("usage", &path.join(" ")).is_none() {

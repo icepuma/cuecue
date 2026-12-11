@@ -56,7 +56,7 @@ struct Background {
 }
 
 /// `cue` commands cuecue does not implement.
-const OUT_OF_SCOPE: &[&str] = &["lsp", "completion", "add"];
+const OUT_OF_SCOPE: &[&str] = &["lsp", "completion"];
 
 const SUPPORTED: &[&str] = &[
     "exec",

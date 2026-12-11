@@ -1,6 +1,6 @@
 //! The file level: attributes, package clause, imports, `@version` and `@experiment`.
 
-use super::{Parser, is_def};
+use super::{Parser, Stop, is_def};
 use crate::ast::{Attribute, Decl, ImportDecl, ImportSpec, NodeKey, NodeKind, Slice};
 use crate::lexer::TokenKind as T;
 use crate::version::{self, Experiments};
@@ -227,7 +227,10 @@ impl Parser<'_> {
 
         #[allow(clippy::cast_possible_truncation)]
         let imp_start = self.ast.imports.len() as u32;
-        while self.tok.kind == T::Ident && self.lit() == "import" {
+        while self.stop != Stop::AfterPackageClause
+            && self.tok.kind == T::Ident
+            && self.lit() == "import"
+        {
             self.parse_imports();
             leading = false;
         }
@@ -237,12 +240,12 @@ impl Parser<'_> {
                 Slice::new(imp_start, self.ast.imports.len() as u32 - imp_start);
         }
 
-        let decls = if self.imports_only {
-            Slice::EMPTY
-        } else {
+        let decls = if self.stop == Stop::End {
             let decls = self.parse_field_list();
             self.expect(T::Eof);
             decls
+        } else {
+            Slice::EMPTY
         };
         self.c_close_list();
         self.c_close(0, Some(NodeKey::new(NodeKind::File, Span::default())));

@@ -470,6 +470,8 @@ impl Loader<'_> {
             } else {
                 self.parse_proto(&loc, &path, a)?
             };
+            // Go's `fileProcessor.add`: a named file is checked like those of a directory.
+            self.check_version_attr(&loc, &path, &file)?;
             if let Some(f) = form {
                 let errs = crate::form::validate(&file.parsed.ast, &file.src, f)
                     .into_iter()

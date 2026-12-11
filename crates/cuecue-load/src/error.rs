@@ -25,15 +25,26 @@ impl fmt::Display for ErrorPos {
 ///     ./root.cue:3:8
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoadError(pub String, pub Vec<ErrorPos>);
+pub struct LoadError(pub String, pub Vec<ErrorPos>, pub ErrorKind);
+
+/// What kind of failure a [`LoadError`] is, where callers tell them apart as Go does with
+/// `errors.As`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ErrorKind {
+    #[default]
+    Other,
+    /// A file's `@version` attribute is not allowed (Go's `langversion.Error`).
+    LanguageVersion,
+}
 
 impl LoadError {
     pub fn new(msg: impl Into<String>) -> LoadError {
-        LoadError(msg.into(), Vec::new())
+        LoadError(msg.into(), Vec::new(), ErrorKind::Other)
     }
 
     pub(crate) fn at(msg: impl Into<String>, pos: Option<ErrorPos>) -> LoadError {
-        LoadError(msg.into(), pos.into_iter().collect())
+        LoadError(msg.into(), pos.into_iter().collect(), ErrorKind::Other)
     }
 
     /// Several errors as one, rendered one after another like `cue` prints a list. `None`
@@ -42,7 +53,13 @@ impl LoadError {
         let mut it = errs.into_iter();
         let mut out = it.next()?;
         for e in it {
-            out = LoadError(format!("{out}\n{}", e.0), e.1);
+            // Go's `errors.As` finds a kind in any error of the list.
+            let kind = if out.2 == ErrorKind::Other {
+                e.2
+            } else {
+                out.2
+            };
+            out = LoadError(format!("{out}\n{}", e.0), e.1, kind);
         }
         Some(out)
     }
@@ -54,6 +71,10 @@ impl LoadError {
 
     pub fn positions(&self) -> &[ErrorPos] {
         &self.1
+    }
+
+    pub fn kind(&self) -> ErrorKind {
+        self.2
     }
 }
 

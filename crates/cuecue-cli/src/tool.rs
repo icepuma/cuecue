@@ -4,6 +4,7 @@
 mod cli;
 mod exec;
 mod file;
+pub(crate) use file::{glob_files, valid_pattern};
 pub(crate) mod http;
 mod os;
 
