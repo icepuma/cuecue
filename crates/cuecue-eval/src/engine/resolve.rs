@@ -60,7 +60,10 @@ impl Engine {
             Ir::Index { x, index } => {
                 let w = self.resolve_vertex(x, env)?;
                 self.operand_node(e, x, w, true)?;
-                let raw = self.eval_expr(index, env);
+                let raw = match self.eval_expr(index, env) {
+                    Value::Bottom(b) => Value::Bottom(self.not_nil(b)),
+                    v => v,
+                };
                 let label = self.index_label(index, &raw, env, pos)?;
                 // Go reports at the index (`x.Src.Index.Pos()`).
                 self.lookup(w, label, self.prog.pos(index), false).map(Some)
@@ -202,7 +205,8 @@ impl Engine {
 
     /// Resolves or evaluates `x` to a vertex (for selectors and indexing).
     pub(crate) fn resolve_vertex(&mut self, x: ExprId, env: EnvId) -> EvalResult<VertexId> {
-        if let Some(w) = self.resolve(x, env)? {
+        let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
+        if let Some(w) = r? {
             return Ok(w);
         }
         match self.eval_expr(x, env) {
@@ -254,6 +258,10 @@ impl Engine {
         let _ = lexical;
         self.expand(p);
         let mut p = self.store.deref(p);
+        if self.store.v(p).status == Status::Expanding {
+            self.run_unstarted(p);
+            p = self.store.deref(p);
+        }
         // Selecting into a disjunction uses its default, a vertex without conjuncts of its
         // own in Go.
         let disjunct = self.store.v(p).is_disjunction;
@@ -300,6 +308,19 @@ impl Engine {
                     }
                 }
             }
+            // Go's `attemptOnly` lookup of an arc the vertex may still declare: a pending
+            // arc, which is no value yet, without an error.
+            // Go's `Vertex.lookup`: a closed vertex that does not accept the field can never
+            // get it, so no pending arc is created (`!v.Accept(f)`): reported as missing below.
+            None if expanding
+                && self.attempt_only
+                && self.task_running(p)
+                && !self.rejects(p, label) =>
+            {
+                let b = self.not_yet(p, label, pos);
+                self.nil_lookup = Some(b.clone());
+                Err(b)
+            }
             None if expanding && self.pending_comp_arc(p, label) => {
                 let n = label.selector(&self.int);
                 Err(
@@ -308,7 +329,7 @@ impl Engine {
                         .arc(),
                 )
             }
-            None if expanding => Err(self.not_yet(p, label, pos)),
+            None if expanding && !self.rejects(p, label) => Err(self.not_yet(p, label, pos)),
             None => {
                 if let Some(s) = scalar {
                     let s = self.fmt_value(&s);
@@ -381,6 +402,21 @@ impl Engine {
             .at_all(&self.decl_positions(p))
             .primary()
             .arc()
+    }
+
+    /// Whether `p` is closed and does not accept `label` (Go's `!v.IsOpenStruct() &&
+    /// !v.Accept(f)`).
+    fn rejects(&mut self, p: VertexId, label: Label) -> bool {
+        label.is_regular() && !self.store.v(p).allowed().is_empty() && !self.allows(p, label)
+    }
+
+    /// Go's `OpContext.node` and `value` on a `nil` lookup (see `lookup_arc`) inside an
+    /// expression: an incomplete error, no longer a `nil`.
+    fn not_nil(&self, b: std::sync::Arc<Bottom>) -> std::sync::Arc<Bottom> {
+        match &self.nil_lookup {
+            Some(n) if std::sync::Arc::ptr_eq(n, &b) => (*b).clone().arc(),
+            _ => b,
+        }
     }
 
     /// Go's `addVertexPositions`: where `p` was declared, by field or by expression.
