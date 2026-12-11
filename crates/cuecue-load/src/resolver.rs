@@ -75,6 +75,33 @@ pub trait ModuleResolver {
         let _ = import_path;
         String::new()
     }
+
+    /// The module providing `package`, a package path with a version query
+    /// (`foo.com/bar@v1.2.3`, `@v1.latest`, `@latest`), set up to be loaded as the main module
+    /// (Go's `loadAbsPackage`). By default there is no registry to ask.
+    fn absolute_package(&self, package: &str) -> Result<AbsolutePackage, String> {
+        Err(format!("cannot resolve {package:?}: no module registry"))
+    }
+}
+
+/// A module from the registry loaded as the main module, for a package argument with an
+/// absolute version ([`ModuleResolver::absolute_package`]).
+pub struct AbsolutePackage {
+    /// The package argument with only the module's major version (`foo.com/bar@v1:baz`).
+    pub import_path: String,
+    /// The module root, in the loader's file system.
+    pub module_root: String,
+    /// Resolves the module's own dependencies.
+    pub resolver: Box<dyn ModuleResolver>,
+}
+
+impl std::fmt::Debug for AbsolutePackage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AbsolutePackage")
+            .field("import_path", &self.import_path)
+            .field("module_root", &self.module_root)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(feature = "registry")]
