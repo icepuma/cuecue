@@ -342,7 +342,12 @@ impl<'a> Loader<'a> {
         if let Some(f) = self.cache.get(&path, &src, version.as_deref()) {
             return f;
         }
-        let f = Arc::new(File::parse(path, src, version));
+        let f = Arc::new(File::parse_traced(
+            path,
+            src,
+            version,
+            self.cfg.parser_trace,
+        ));
         self.cache.insert(&f);
         f
     }

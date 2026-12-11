@@ -20,6 +20,7 @@ def_openapi_nodoc
 def_openapi_strict
 def_package
 def_proto
+def_spread_roundtrip
 dotfile
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
@@ -204,6 +205,7 @@ modtidy_with_generated_code
 modtidy_with_version
 no_read_stdin
 openlists_export
+parser_trace
 path_flag
 pkg_resolution_focus
 pkg_resolution_multiple_packages_build_attr
