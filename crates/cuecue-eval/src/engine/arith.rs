@@ -28,9 +28,10 @@ impl Engine {
         // `x == _|_` / `x != _|_`: whether `x` is an error (an existence test).
         if matches!(op, BinOp::Eq | BinOp::Ne) {
             let is_bot = |e: ExprId| matches!(self.prog.ir(e), crate::ir::Ir::Bottom(_));
+            // Go tests the right operand if the left is the literal, also if both are.
             let other = match (is_bot(x), is_bot(y)) {
+                (true, _) => Some(y),
                 (false, true) => Some(x),
-                (true, false) => Some(y),
                 _ => None,
             };
             if let Some(o) = other {

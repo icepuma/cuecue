@@ -70,6 +70,23 @@ fn marshal_schema(c: &mut Call<'_>) -> Result<Val, CallError> {
         // Go returns the error of the value as is.
         Err(Failed::Value(v)) => Ok(v),
         Err(Failed::Msg(m)) => Err(CallError::new(m)),
+        // Go's `failf`: the message, the error retrieving the value (`Value.Int64`'s), at
+        // the value.
+        Err(Failed::At(m, path, v)) => {
+            let v = v.to_builtin();
+            let s = c.format(&v);
+            let mut e = if c.is_concrete(&v) {
+                let k = c.kind_of(&v);
+                CallError::new(format!(
+                    "{m}: {path}: cannot use value {s} (type {}) as int",
+                    k.name()
+                ))
+            } else {
+                CallError::new(format!("{m}: {path}: non-concrete value {s}"))
+            };
+            e.at_all(&c.positions(&v));
+            Err(e)
+        }
     }
 }
 
@@ -78,6 +95,8 @@ enum Failed {
     /// An erroneous value it read, which is the result.
     Value(Val),
     Msg(String),
+    /// A failure about a value (Go's `builder.failf`).
+    At(String, String, Value),
 }
 
 impl From<String> for Failed {
@@ -110,17 +129,34 @@ fn marshal(ctx: &mut Context, config: Value, schema: Value) -> Result<String, Fa
     let r = (|| {
         if let Some(info) = info {
             let v = CueValue::new(&cell, info, info);
-            cfg.info = Some(
-                v.concrete()
-                    .ok_or("openapi: could not encode info section")?,
-            );
+            cfg.info =
+                Some(v.concrete().ok_or_else(|| {
+                    Failed::Msg("openapi: could not encode info section".to_owned())
+                })?);
         }
         // References are relative to the root of the schema's file, as Go's `ReferencePath`.
         let root = cell.borrow().root_of(schema);
-        generate_compact(&CueValue::new(&cell, root, schema), &cfg)
+        generate_compact(&CueValue::new(&cell, root, schema), &cfg).map_err(|e| {
+            match e.at.as_ref().and_then(CueValue::value) {
+                // Go's path of the value is absolute, ours from the schema.
+                Some(v) => Failed::At(
+                    e.msg,
+                    absolute(&cell.borrow(), schema, e.at.as_ref().map(SchemaValue::path)),
+                    v,
+                ),
+                None => Failed::Msg(e.to_string()),
+            }
+        })
     })();
     *ctx = cell.into_inner();
-    Ok(r?)
+    r
+}
+
+/// `rel`, a path from the schema `root`, from the top of the configuration.
+fn absolute(ctx: &Context, root: Value, rel: Option<String>) -> String {
+    let mut p = cuecue::flow::field_path(ctx, root);
+    p.extend(rel.filter(|r| !r.is_empty()));
+    p.join(".")
 }
 
 /// The error of Go's `Value.String` (and the like) on a value that is not concrete.

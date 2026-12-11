@@ -356,6 +356,7 @@ cmd/issue-2945.5 yaml
 cmd/issue174.1
 cmd/issue174.1 msg
 cmd/issue217.1
+cmd/issue217.1 msg
 cmd/issue2207.1
 cmd/issue2207.1 yaml
 cmd/issue2207.2
@@ -649,6 +650,7 @@ cmd/vet_trailing.1 msg
 cmd/vet_yaml.1
 cmd/vet_yaml.1 msg
 cue/basicrewrite/000_errors
+cue/basicrewrite/000_errors msg
 cue/basicrewrite/001_regexp
 cue/basicrewrite/001_regexp msg
 cue/basicrewrite/002_arithmetic
@@ -693,7 +695,9 @@ cue/benchmarks/builtincallslabeled yaml
 cue/benchmarks/builtincallspos
 cue/benchmarks/builtincallspos yaml
 cue/benchmarks/chain
+cue/benchmarks/chain msg
 cue/benchmarks/cycle
+cue/benchmarks/cycle msg
 cue/benchmarks/cycleshare
 cue/benchmarks/decimal
 cue/benchmarks/decimal yaml
@@ -1275,6 +1279,7 @@ cue/eval/required
 cue/eval/resolve_basic
 cue/eval/resolve_basic msg
 cue/eval/resolve_env
+cue/eval/resolve_env msg
 cue/eval/selectors
 cue/eval/selectors msg
 cue/eval/sharing
@@ -1416,6 +1421,7 @@ cue/fulleval/029_Issue_#94 msg
 cue/fulleval/030_retain_references_with_interleaved_embedding
 cue/fulleval/030_retain_references_with_interleaved_embedding yaml
 cue/fulleval/031_comparison_against_bottom
+cue/fulleval/031_comparison_against_bottom msg
 cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list
 cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list yaml
 cue/fulleval/034_label_and_field_aliases
@@ -1441,6 +1447,7 @@ cue/fulleval/048_dont_pass_incomplete_values_to_builtins msg
 cue/fulleval/049_alias_reuse_in_nested_scope
 cue/fulleval/049_alias_reuse_in_nested_scope yaml
 cue/fulleval/050_json_Marshaling_detects_incomplete
+cue/fulleval/050_json_Marshaling_detects_incomplete msg
 cue/fulleval/051_detectIncompleteYAML
 cue/fulleval/051_detectIncompleteYAML yaml
 cue/fulleval/052_detectIncompleteJSON
@@ -1655,6 +1662,7 @@ pkg/encoding/json/marshalerror
 pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
 pkg/encoding/openapi/marshalerror
+pkg/encoding/openapi/marshalerror msg
 pkg/encoding/toml/marshal
 pkg/encoding/toml/marshal msg
 pkg/encoding/yaml/gen
@@ -1662,6 +1670,8 @@ pkg/encoding/yaml/gen msg
 pkg/encoding/yaml/issue2718
 pkg/encoding/yaml/issue2718 msg
 pkg/encoding/yaml/validate
+pkg/list/equal
+pkg/list/equal msg
 pkg/list/gen
 pkg/list/issue2569
 pkg/list/issue2569 msg
@@ -1686,6 +1696,9 @@ pkg/list/unique
 pkg/list/unique msg
 pkg/math/bits/gen
 pkg/math/bits/gen yaml
+pkg/math/bits/lsh_alloc
+pkg/math/bits/lsh_alloc msg
+pkg/math/bits/shift_large
 pkg/math/consts
 pkg/math/consts yaml
 pkg/math/gen

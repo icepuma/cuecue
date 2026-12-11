@@ -227,7 +227,22 @@ impl Runtime {
             [Value::Validator(vd)] => {
                 let vd = vd.clone();
                 let mut xs = vec![self.eng.value_vertex(Value::Func(vd.func, None))];
-                xs.extend(vd.args.iter().map(|x| self.eng.value_vertex(x.clone())));
+                for (i, x) in vd.args.iter().enumerate() {
+                    // An argument value is where it is written (Go's `Pos` of its `Src`).
+                    let fresh = !matches!(x, Value::Vertex(_));
+                    let w = self.eng.value_vertex(x.clone());
+                    if let Some(&p) = vd.arg_pos.get(i)
+                        && fresh
+                        && !p.is_none()
+                    {
+                        self.eng.expand(w);
+                        let x = self.eng.store.vm(w);
+                        if x.scalar_pos.is_none() {
+                            x.scalar_pos = p;
+                        }
+                    }
+                    xs.push(w);
+                }
                 (Op::Call, xs)
             }
             _ => (
