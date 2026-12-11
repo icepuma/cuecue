@@ -333,7 +333,12 @@ impl<'a> Compiler<'a> {
                 None => return self.err(pos, format!("reference \"{name}\" not found")),
             },
         };
-        self.add(ir, pos)
+        let named = matches!(ir, Ir::LabelRef { .. } | Ir::ValueRef { .. });
+        let id = self.add(ir, pos);
+        if named {
+            self.prog.ref_names.insert(id, Arc::from(name));
+        }
+        id
     }
 
     /// The label of an identifier in the current package.
@@ -375,6 +380,21 @@ mod tests {
         assert_eq!(errs[0].msg, "unreferenced alias or let clause x");
         let (_, errs) = compile("\"a\": 1\nb: a");
         assert_eq!(errs.len(), 1);
+    }
+
+    #[test]
+    fn names_for_printing() {
+        let (prog, errs) =
+            compile("a: {\n\tb: 1\n\tlet x = b\n\tc: x\n}\ne: [string]~(K,V): {k: K, v: V}");
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(prog.let_name(LetId(0)), "x");
+        let lets: Vec<_> = (0..prog.structs.len())
+            .flat_map(|i| prog.struct_lets(crate::ir::StructId(u32::try_from(i).unwrap())))
+            .collect();
+        assert_eq!(lets, [&(1, LetId(0))]);
+        let mut names: Vec<_> = prog.ref_names.values().map(|n| &**n).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["K", "V"]);
     }
 
     #[test]

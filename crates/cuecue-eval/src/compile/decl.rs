@@ -39,7 +39,16 @@ impl Compiler<'_> {
             self.bind_decl(d);
         }
         let mut out = Vec::with_capacity(decls.len());
+        let mut lets = Vec::new();
         for (id, ad) in decls_ids.zip(decls) {
+            if let AstDecl::Let { ident, .. } = ad
+                && let Some(super::Binding::Let(l)) = self
+                    .frames
+                    .last()
+                    .and_then(|f| f.names.get(self.ast.name(ident.name)))
+            {
+                lets.push((u32::try_from(out.len()).unwrap_or(u32::MAX), *l));
+            }
             if let Some(d) = self.decl(ad) {
                 if let (
                     AstDecl::Field(f),
@@ -57,6 +66,9 @@ impl Compiler<'_> {
             closed,
             legacy_embed: self.legacy_embed,
         });
+        if !lets.is_empty() {
+            self.prog.struct_lets.insert(id, lets);
+        }
         self.add(Ir::Struct(id), pos)
     }
 
@@ -157,7 +169,7 @@ impl Compiler<'_> {
             AstDecl::Let { ident, expr, span } => {
                 let name = self.ast.name(ident.name).to_owned();
                 // The expression is compiled later; reserve the id now so references resolve.
-                let id = self.prog.add_let(ExprId(u32::MAX));
+                let id = self.prog.add_let(ExprId(u32::MAX), &name);
                 let pos = self.pos(*span);
                 let _ = expr;
                 if let Some(f) = self.frames.last_mut() {
