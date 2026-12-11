@@ -270,6 +270,8 @@ version = "0.1.0"
 name = "cuecue-load"
 version = "0.1.0"
 dependencies = [
+ "cuecue-encoding",
+ "cuecue-registry",
  "cuecue-syntax",
 ]
 
