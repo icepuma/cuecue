@@ -46,6 +46,8 @@ pub(crate) struct DefId {
     pub outer: bool,
     /// An embedding of a struct literal (Go's `FromEmbed`).
     pub from_embed: bool,
+    /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).
+    pub stat: u32,
 }
 
 impl PartialEq for DefId {
@@ -295,6 +297,10 @@ pub(crate) struct Vertex {
     pub forward: Option<VertexId>,
     /// `forward` is structure sharing (see `share.rs`).
     pub shared: bool,
+    /// Shared only through opened references (Go's `OpenedShared`).
+    pub opened_shared: bool,
+    /// Shared through a reference naming a definition (Go's `ClosedShared`).
+    pub closed_shared: bool,
     /// The vertex is an evaluated disjunction with several remaining disjuncts.
     pub is_disjunction: bool,
     /// List: the vertex had a list literal; `closed_len` is the length when no `...` was seen.
@@ -332,6 +338,8 @@ impl Vertex {
             err: None,
             forward: None,
             shared: false,
+            opened_shared: false,
+            closed_shared: false,
             is_disjunction: false,
             is_list: false,
             list_open: false,
@@ -431,13 +439,8 @@ impl Store {
 
     /// Follows forwarding to the vertex that holds the value.
     pub(crate) fn deref(&self, mut id: VertexId) -> VertexId {
-        let mut n = 0;
         while let Some(f) = self.v(id).forward {
             id = f;
-            n += 1;
-            if n > 1000 {
-                break;
-            }
         }
         id
     }

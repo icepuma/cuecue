@@ -1,0 +1,359 @@
+//! Counting Go's evaluation statistics (`cue/stats.Counts`) on our vertex lifecycle.
+//!
+//! The counters do not steer evaluation. Each is counted where Go's evaluator counts it:
+//!
+//! - `Unifications`: Go's `scheduleConjuncts`, once per vertex that is evaluated, but not for
+//!   a disjunct (Go clones the node with its conjuncts already scheduled).
+//! - `Allocs`, `Reused`, `Freed`: Go's `nodeContext` free list (`newNodeContext`,
+//!   `freeNodeContext`). A vertex gets a node context when it is inserted as an arc, first
+//!   evaluated, or created as a disjunct; it gives it back when Go's `reclaimTempBuffers`
+//!   (after a vertex is finalized) or `freeDisjunct` would. A fresh context starts with an
+//!   empty free list ([`Engine::new_op_context`]).
+
+use crate::engine::Engine;
+use crate::engine::unify::NodeCtx;
+use crate::ir::{ExprId, Ir};
+use crate::stats::{EVAL_VERSION, Stats};
+use crate::store::{CloseCtx, VertexId};
+
+/// The vertex has a node context (Go's `Vertex.state != nil`).
+const STATE: u8 = 1;
+/// The vertex had its conjuncts scheduled (Go's `nodeContext.isInitialized`).
+const UNIFIED: u8 = 2;
+/// The vertex is a disjunct (Go's cloned node, `nodeContext.isDisjunct`).
+const DISJUNCT: u8 = 4;
+/// The vertex is not counted: Go builds it finished, with no node context (a
+/// comprehension's key binding), has no node for it at all (the frame of a literal in
+/// `def` output), or evaluates it in an `OpContext` whose statistics it drops (a builtin
+/// package). The arcs and disjuncts of such a vertex inherit this.
+const DETACHED: u8 = 8;
+/// [`IN_DISJUNCT`] is known for the vertex.
+const KNOWN: u8 = 16;
+/// The vertex is a disjunct or lies within one (Go's `nodeContext.isDisjunct`, a flag of
+/// the node rather than a walk up its ancestors).
+const IN_DISJUNCT: u8 = 32;
+
+/// The statistics of an engine and the bookkeeping behind them.
+#[derive(Debug, Clone)]
+pub(crate) struct Counter {
+    pub(crate) counts: Stats,
+    /// Node contexts in Go's free list of the current `OpContext`.
+    free: i64,
+    /// Per vertex: [`STATE`], [`UNIFIED`], [`DISJUNCT`], [`DETACHED`], [`KNOWN`],
+    /// [`IN_DISJUNCT`].
+    flags: Vec<u8>,
+    /// The last typo-check `defID` handed out (Go's `OpContext.nextDefID`).
+    next_def: u32,
+    /// The `conjunctInfo` of vertices within disjuncts, which Go merges when it drops a
+    /// duplicate disjunct (`mergeCloseInfo`).
+    infos: crate::hash::FxMap<VertexId, Vec<u32>>,
+}
+
+/// What a Go node context records that the statistics depend on.
+#[derive(Clone, Debug)]
+pub(crate) struct NodeStats {
+    /// Conjuncts added count as scheduled ones. A disjunct adds the conjuncts of the vertex
+    /// again before its term, which Go's clone had scheduled already: they do not count, but
+    /// are recorded below as the clone's copies.
+    pub(crate) counting: bool,
+    /// The next conjunct is one scheduled before, retried: it does not count again.
+    pub(crate) retry: bool,
+    /// The vertices references brought in, with their `defID` (Go's `reqDefIDs`).
+    reqs: Vec<(VertexId, u32)>,
+    /// The `defID`s of the conjuncts that gave a value (Go's `conjunctInfo`).
+    infos: Vec<u32>,
+    /// The references held while sharing were recorded (Go's `shareDecremented`).
+    shared_done: bool,
+}
+
+impl NodeStats {
+    pub(crate) fn new(counting: bool) -> NodeStats {
+        NodeStats {
+            counting,
+            retry: false,
+            reqs: Vec::new(),
+            infos: Vec::new(),
+            shared_done: false,
+        }
+    }
+}
+
+impl Default for Counter {
+    fn default() -> Self {
+        Counter {
+            counts: Stats {
+                eval_version: EVAL_VERSION,
+                ..Stats::default()
+            },
+            free: 0,
+            flags: Vec::new(),
+            next_def: 0,
+            infos: crate::hash::FxMap::default(),
+        }
+    }
+}
+
+impl Counter {
+    fn has(&self, v: VertexId, f: u8) -> bool {
+        self.flags.get(v.0 as usize).is_some_and(|x| x & f != 0)
+    }
+
+    fn set(&mut self, v: VertexId, f: u8, on: bool) {
+        let i = v.0 as usize;
+        if self.flags.len() <= i {
+            self.flags.resize(i + 1, 0);
+        }
+        if on {
+            self.flags[i] |= f;
+        } else {
+            self.flags[i] &= !f;
+        }
+    }
+}
+
+impl Engine {
+    /// The statistics counted so far.
+    pub fn stats(&self) -> Stats {
+        self.stats.counts
+    }
+
+    /// Starts counting for a new Go `OpContext`: its free list starts empty.
+    pub(crate) fn new_op_context(&mut self) {
+        self.stats.free = 0;
+    }
+
+    /// Whether what is added to `v` counts (see [`NodeStats::counting`]).
+    pub(crate) fn stat_counting(&self, v: VertexId) -> bool {
+        !self.stats.has(v, DISJUNCT | DETACHED)
+    }
+
+    /// Marks `v` as a disjunct being created (Go's `logDoDisjunct` and the clone's
+    /// `newNodeContext`).
+    pub(crate) fn stat_disjunct(&mut self, of: VertexId, v: VertexId) {
+        if self.stats.has(of, DETACHED) {
+            self.stats.set(v, DETACHED, true);
+            return;
+        }
+        self.stats.counts.disjuncts += 1;
+        self.stats.set(v, DISJUNCT, true);
+        self.stat_alloc(v);
+    }
+
+    /// Marks `v` as a vertex Go builds finished (see [`DETACHED`]).
+    pub(crate) fn stat_detached(&mut self, v: VertexId) {
+        self.stats.set(v, DETACHED, true);
+    }
+
+    /// Go's `newNodeContext`, if `v` has no node context yet.
+    pub(crate) fn stat_alloc(&mut self, v: VertexId) {
+        if self.stats.has(v, STATE | DETACHED) {
+            return;
+        }
+        if let Some(p) = self.store.v(v).parent
+            && self.stats.has(p, DETACHED)
+        {
+            self.stats.set(v, DETACHED, true);
+            return;
+        }
+        self.stats.set(v, STATE, true);
+        if self.stats.free > 0 {
+            self.stats.free -= 1;
+            self.stats.counts.reused += 1;
+        } else {
+            self.stats.counts.allocs += 1;
+        }
+    }
+
+    /// Go's `freeNodeContext`, if `v` has a node context.
+    fn stat_free(&mut self, v: VertexId) {
+        if !self.stats.has(v, STATE) {
+            return;
+        }
+        self.stats.set(v, STATE, false);
+        self.stats.free += 1;
+        self.stats.counts.freed += 1;
+    }
+
+    /// Go's `scheduleConjuncts`: `v` is evaluated for the first time.
+    pub(crate) fn stat_unify(&mut self, v: VertexId) {
+        self.stat_alloc(v);
+        if self.stats.has(v, UNIFIED | DISJUNCT | DETACHED) {
+            return;
+        }
+        self.stats.set(v, UNIFIED, true);
+        self.stats.counts.unifications += 1;
+    }
+
+    /// Go's `Stats::conjuncts`, counted at the end of `scheduleConjunct`: every conjunct
+    /// but a `&` (whose operands count) and a closed literal (`close({...})`).
+    pub(crate) fn count_conjunct(&mut self, ctx: &mut NodeCtx, e: Option<ExprId>) {
+        if std::mem::take(&mut ctx.stat.retry) || !ctx.stat.counting {
+            return;
+        }
+        if let Some(e) = e {
+            match self.prog.ir(e) {
+                Ir::Unify(..) => return,
+                Ir::Call { .. } if !self.is_task(e) => return,
+                _ => {}
+            }
+        }
+        self.stats.counts.conjuncts += 1;
+    }
+
+    /// Go's `getNextDefID`. Only counted for conjuncts that count.
+    fn stat_next_def(&mut self, ctx: &NodeCtx) -> u32 {
+        self.stats.next_def += 1;
+        if ctx.stat.counting {
+            self.stats.counts.num_close_ids += 1;
+        }
+        self.stats.next_def
+    }
+
+    /// Go's `addResolver`: the `defID` of the conjuncts a reference to `w` brings into the
+    /// vertex, the one of an earlier reference to `w` if there was one.
+    pub(crate) fn stat_resolver(&mut self, ctx: &mut NodeCtx, w: VertexId) -> u32 {
+        if let Some(&(_, id)) = ctx.stat.reqs.iter().find(|(x, _)| *x == w) {
+            return id;
+        }
+        let id = self.stat_next_def(ctx);
+        ctx.stat.reqs.push((w, id));
+        id
+    }
+
+    /// Go's `updateConjunctInfo`: a conjunct gave the vertex a value.
+    pub(crate) fn stat_info(&mut self, ctx: &mut NodeCtx, close: CloseCtx) {
+        let id = close.def.stat;
+        if ctx.stat.infos.contains(&id) {
+            return;
+        }
+        ctx.stat.infos.push(id);
+        if !ctx.stat.counting {
+            return;
+        }
+        let c = &mut self.stats.counts;
+        c.conjunct_infos += 1;
+        c.max_conjunct_infos = c
+            .max_conjunct_infos
+            .max(i64::try_from(ctx.stat.infos.len()).unwrap_or(i64::MAX));
+    }
+
+    /// Go's `decShared`: once sharing is decided, the references held count as conjuncts
+    /// that gave the vertex its value.
+    pub(crate) fn stat_shared(&mut self, ctx: &mut NodeCtx) {
+        if std::mem::replace(&mut ctx.stat.shared_done, true) {
+            return;
+        }
+        let ids: Vec<CloseCtx> = ctx.shared.iter().map(|s| s.1).collect();
+        for c in ids {
+            self.stat_info(ctx, c);
+        }
+    }
+
+    /// Keeps the `conjunctInfo` of a vertex within a disjunct for [`Engine::stat_merge_infos`].
+    pub(crate) fn stat_keep_infos(&mut self, ctx: &mut NodeCtx) {
+        if self.stat_in_disjunct(ctx.v) {
+            let infos = std::mem::take(&mut ctx.stat.infos);
+            self.stats.infos.insert(ctx.v, infos);
+        }
+    }
+
+    /// Go's `mergeCloseInfo(nv, nw)`: the `conjunctInfo` of disjunct `w` that `v` lacks is
+    /// added to `v`, for the fields they share too.
+    pub(crate) fn stat_merge_infos(&mut self, v: VertexId, w: VertexId) {
+        let (v, w) = (self.store.deref(v), self.store.deref(w));
+        let theirs = self.stats.infos.get(&w).cloned().unwrap_or_default();
+        let mut ours = self.stats.infos.remove(&v).unwrap_or_default();
+        for id in &theirs {
+            if !ours.contains(id) {
+                ours.push(*id);
+                let c = &mut self.stats.counts;
+                c.conjunct_infos += 1;
+                c.max_conjunct_infos = c
+                    .max_conjunct_infos
+                    .max(i64::try_from(theirs.len()).unwrap_or(i64::MAX));
+            }
+        }
+        self.stats.infos.insert(v, ours);
+        for wa in self.store.v(w).arcs.clone() {
+            let l = self.store.v(wa).label;
+            if let Some(va) = self.store.arc(v, l) {
+                self.stat_merge_infos(va, wa);
+            }
+        }
+    }
+
+    /// Go's `reclaimRecursive`: frees the node contexts of `v` and everything below it.
+    pub(crate) fn stat_free_tree(&mut self, v: VertexId) {
+        let mut todo = vec![v];
+        while let Some(v) = todo.pop() {
+            self.stat_free(v);
+            todo.extend_from_slice(&self.store.v(v).arcs);
+        }
+    }
+
+    /// Whether `v` is a disjunct or lies within one, known once for each vertex.
+    fn stat_in_disjunct(&mut self, v: VertexId) -> bool {
+        let mut path = Vec::new();
+        let mut cur = Some(v);
+        let mut r = false;
+        while let Some(c) = cur {
+            if self.stats.has(c, KNOWN) {
+                r = self.stats.has(c, IN_DISJUNCT);
+                break;
+            }
+            path.push(c);
+            let x = self.store.v(c);
+            if x.is_disjunct {
+                r = true;
+                break;
+            }
+            cur = x.parent;
+        }
+        for c in path {
+            self.stats.set(c, KNOWN, true);
+            self.stats.set(c, IN_DISJUNCT, r);
+        }
+        r
+    }
+
+    /// Go's `reclaimTempBuffers`, run when `v` is finalized: frees the node contexts of
+    /// `v`'s fields, the disjuncts `v` holds, and `v` itself if it is a root. Nothing
+    /// within a disjunct is freed: the disjunct is freed as a whole.
+    pub(crate) fn stat_reclaim(&mut self, v: VertexId) {
+        if self.stats.has(v, STATE) {
+            if self.stat_in_disjunct(v) {
+                return;
+            }
+            // `reclaimBaseValueBuffers`: the disjuncts of a disjunction.
+            let x = self.store.v(v);
+            if x.is_disjunction {
+                let ds: Vec<VertexId> = x
+                    .disjuncts()
+                    .iter()
+                    .filter_map(|d| match d.value {
+                        crate::value::Value::Vertex(w) => Some(w),
+                        _ => None,
+                    })
+                    .collect();
+                for d in ds {
+                    self.stat_free_tree(d);
+                }
+            }
+            if self.store.v(v).parent.is_none() || self.let_vertices.contains(&v) {
+                self.stat_free(v);
+            }
+        }
+        for i in 0..self.store.v(v).arcs.len() {
+            let a = self.store.v(v).arcs[i];
+            if !self.stats.has(a, STATE) || self.stat_in_disjunct(a) {
+                continue;
+            }
+            // An arc that resolved to one of its disjuncts: the fields added before the
+            // disjunction.
+            if self.store.v(a).forward.is_some() && !self.store.v(a).shared {
+                self.stat_free_tree(a);
+            }
+            self.stat_free(a);
+        }
+    }
+}

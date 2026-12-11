@@ -23,12 +23,23 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// The evaluation statistics counted so far (Go's `stats.Counts`).
+    pub fn stats(&self) -> crate::Stats {
+        self.eng.stats()
+    }
+
     pub fn new(registry: Registry) -> Runtime {
         Runtime {
             eng: Engine::new(Arc::new(registry)),
             legacy_embed: false,
             language_version: String::new(),
         }
+    }
+
+    /// Sets host budgets for evaluations from now on. None are set by default, as Go has
+    /// none; a host evaluating untrusted input opts in.
+    pub fn set_limits(&mut self, limits: crate::Limits) {
+        self.eng.limits = limits;
     }
 
     /// A runtime over an engine in use (a builtin call's, see `Call::with_runtime`).

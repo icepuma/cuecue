@@ -35,13 +35,14 @@ mod resolve;
 mod scalar;
 mod sched;
 mod share;
+mod stats;
 mod unify;
 mod witness;
 
 use std::sync::Arc;
 
 use crate::builtin::Registry;
-use crate::error::{Bottom, ErrCode};
+use crate::error::Bottom;
 use crate::hash::FxMap;
 use crate::ir::{ExprId, LetId, PkgId, Pos, Program};
 use crate::label::{Interner, Label};
@@ -166,6 +167,9 @@ pub struct Engine {
     exhausted: bool,
     /// The id of the last call started.
     pub(crate) next_call: u32,
+    /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
+    /// the errors its `Validate` makes are.
+    pub(crate) validator_src: crate::ir::Pos,
     /// Whether a vertex was made part of a call ([`crate::store::CallPart`]).
     pub(crate) call_parts: bool,
     /// The calls each environment created for a call belongs to, innermost last (see
@@ -182,6 +186,8 @@ pub struct Engine {
     /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
     pub(crate) decoded: Vec<(String, Arc<str>)>,
     decoded_ids: FxMap<(String, Arc<str>), u32>,
+    /// Go's evaluation statistics (see `stats.rs`).
+    pub(crate) stats: stats::Counter,
 }
 
 /// The first file id of decoded sources (see [`Engine::decoded_file`]).
@@ -221,6 +227,7 @@ impl Engine {
             depth: 0,
             exhausted: false,
             next_call: 0,
+            validator_src: crate::ir::Pos::NONE,
             call_parts: false,
             env_chains: FxMap::default(),
             default_checks: FxMap::default(),
@@ -228,6 +235,7 @@ impl Engine {
             admission: None,
             decoded: Vec::new(),
             decoded_ids: FxMap::default(),
+            stats: stats::Counter::default(),
         }
     }
 
@@ -267,6 +275,8 @@ impl Engine {
                 label: None,
             });
             if let Some(b) = entry.builtin {
+                // Go evaluates a builtin package in an `OpContext` of its own.
+                self.stat_detached(root);
                 self.install_builtin_pkg(root, b, env);
             }
             for f in entry.files {
@@ -309,7 +319,7 @@ impl Engine {
         self.depth += 1;
         if self.depth > self.limits.max_depth {
             self.depth -= 1;
-            return Err(Bottom::new(ErrCode::StructuralCycle, "structural cycle").arc());
+            return Err(Bottom::eval("evaluation depth budget exhausted").arc());
         }
         Ok(())
     }

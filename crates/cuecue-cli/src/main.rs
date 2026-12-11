@@ -29,6 +29,7 @@ mod help;
 mod input;
 mod output;
 mod signal;
+mod stats;
 mod tool;
 
 use std::io::Write as _;
@@ -264,6 +265,15 @@ fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
 }
 
 fn main() -> ExitCode {
+    let bench = stats::Bench::start();
+    let code = run();
+    if let Some(b) = bench {
+        b.finish();
+    }
+    code
+}
+
+fn run() -> ExitCode {
     let orig: Vec<String> = std::env::args().collect();
     // `-C dir` is only allowed as the very first argument.
     let first = orig.get(1).map_or("", String::as_str);
@@ -300,7 +310,26 @@ fn main() -> ExitCode {
             return report(&Fail::new(e));
         }
     }
-    let res = match cli.cmd {
+    // Go's `mkRunE`: the stats file is checked before the command runs, and the stats are
+    // written after it, whether it failed or not.
+    let stats = match &cli.cmd {
+        None | Some(Cmd::Help { .. }) => None,
+        Some(_) => match stats::encoder() {
+            Ok(s) => s,
+            Err(f) => return report(&f),
+        },
+    };
+    let res = run_cmd(cli);
+    if let Some(s) = stats
+        && let Err(f) = stats::write(&s)
+    {
+        return report(&f);
+    }
+    finish(res)
+}
+
+fn run_cmd(cli: Cli) -> Result<()> {
+    match cli.cmd {
         None => help::print(&[]),
         Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
         Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
@@ -318,8 +347,7 @@ fn main() -> ExitCode {
         Some(Cmd::Login(a)) => cmd_login::login(&a),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
-    };
-    finish(res)
+    }
 }
 
 fn finish(res: Result<()>) -> ExitCode {

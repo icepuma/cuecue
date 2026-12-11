@@ -425,7 +425,7 @@ impl Printer<'_> {
             return false;
         }
         let postfix = self.postfix_aliases();
-        let e = self.ctx.def_syntax_for(v, postfix);
+        let e = self.ctx.leaf_syntax_for(v, postfix);
         self.expr(&e, depth, 0);
         true
     }

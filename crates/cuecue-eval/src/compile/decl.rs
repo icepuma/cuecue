@@ -454,7 +454,7 @@ impl Compiler<'_> {
                 if let Some(pa) = f.postfix_alias {
                     let n = self.ast.name(pa.field.name).to_owned();
                     if n != "_" {
-                        self.bind(&n, Binding::ValueAlias);
+                        self.bind(&n, Binding::FieldAlias);
                         // Go's markAlias registers it in the pattern's value scope.
                         let pos = self.pos(pa.span);
                         if let Some(fr) = self.frames.last_mut() {
@@ -557,7 +557,7 @@ impl Compiler<'_> {
         for n in names {
             let n = self.ast.name(n).to_owned();
             if n != "_" {
-                self.bind(&n, Binding::ValueAlias);
+                self.bind(&n, Binding::FieldAlias);
             }
         }
         if let Some(k) = f.postfix_alias.and_then(|pa| pa.label) {

@@ -8,6 +8,7 @@ cmd_cycle
 cmd_datafiles
 cmd_debug
 cmd_dep
+cmd_dep_cycle
 cmd_depissue
 cmd_deppkg
 cmd_dir
@@ -109,6 +110,7 @@ eval_hiddenfail
 eval_import
 eval_import_bad
 eval_import_unused
+eval_incomplete
 eval_issue1745
 eval_issue3376
 eval_issue4176
@@ -432,6 +434,7 @@ registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
 sortfields
+stats
 stdin_read_once
 symlink
 test_files
