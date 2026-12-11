@@ -7,7 +7,10 @@ use cuecue_registry::{Dep, LANGUAGE_VERSION, ModFile, ModuleCache, check_path};
 
 use crate::{Fail, Result};
 
+mod mirror;
+mod publish;
 mod rename;
+mod vcs;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum ModCmd {
@@ -39,6 +42,47 @@ pub(crate) enum ModCmd {
     },
     /// fix a legacy cue.mod/module.cue file
     Fix,
+    /// mirror module content between registries
+    Mirror {
+        modules: Vec<String>,
+        /// only run simulation
+        #[arg(short = 'n', long = "dry-run", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        dry_run: Option<bool>,
+        /// do not copy module dependencies
+        #[arg(long = "no-deps", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        no_deps: Option<bool>,
+        #[arg(
+            long,
+            default_value = "",
+            help = "source registry (defaults to $CUE_REGISTRY)"
+        )]
+        from: String,
+        #[arg(
+            long,
+            default_value = "",
+            help = "destination registry (defaults to $CUE_REGISTRY)"
+        )]
+        to: String,
+        /// copy all available versions of the specified modules
+        #[arg(short = 'a', long = "all-versions", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        all_versions: Option<bool>,
+        /// mirror the current main module's dependency modules by default
+        #[arg(short = 'm', long = "mod", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        use_mod: Option<bool>,
+    },
+    /// publish the current module to a registry
+    Publish {
+        version: String,
+        /// only run simulation
+        #[arg(short = 'n', long = "dry-run", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        dry_run: Option<bool>,
+        /// print verbose information in JSON format (implies --dry-run)
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        json: Option<bool>,
+        /// write module contents to specified directory in OCI Image Layout format (implies --dry-run)
+        #[arg(long)]
+        out: Option<String>,
+    },
     /// rename the current module
     Rename { new_module_path: String },
     /// edit cue.mod/module.cue
@@ -64,14 +108,6 @@ pub(crate) enum ModCmd {
 
 fn err(e: impl std::fmt::Display) -> Fail {
     Fail::new(e.to_string())
-}
-
-/// A module file error as Go prints it: the reason alone, without our file prefix.
-fn modfile_err(e: cuecue_registry::Error) -> Fail {
-    match e {
-        cuecue_registry::Error::ModFile { reason, .. } => Fail::new(reason),
-        e => err(e),
-    }
 }
 
 /// Go's `suggestModCommand`: point at `cue mod fix` or `cue mod tidy` where they would help.
@@ -175,6 +211,7 @@ fn validate(mf: &ModFile) -> Result<()> {
                 "invalid module file: {}",
                 reason
                     .strip_prefix("invalid module file value: ")
+                    .or_else(|| reason.strip_prefix("invalid module file module.cue: "))
                     .unwrap_or(&reason)
             )),
             e => err(e),
@@ -279,6 +316,38 @@ fn fix() -> Result<()> {
 pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
     match cmd {
         ModCmd::Fix => fix(),
+        ModCmd::Mirror {
+            modules,
+            dry_run,
+            no_deps,
+            from,
+            to,
+            all_versions,
+            use_mod,
+        } => mirror::mirror(
+            modules,
+            &mirror::Flags {
+                dry_run: dry_run.unwrap_or(false),
+                no_deps: no_deps.unwrap_or(false),
+                from,
+                to,
+                all_versions: all_versions.unwrap_or(false),
+                use_mod: use_mod.unwrap_or(false),
+            },
+        ),
+        ModCmd::Publish {
+            version,
+            dry_run,
+            json,
+            out,
+        } => publish::publish(
+            version,
+            &publish::Flags {
+                dry_run: dry_run.unwrap_or(false),
+                json: json.unwrap_or(false),
+                out: out.as_deref(),
+            },
+        ),
         ModCmd::Rename { new_module_path } => rename::rename(new_module_path),
         ModCmd::Resolve { modules, deps } => resolve(modules, deps.unwrap_or(false)),
         ModCmd::Init {

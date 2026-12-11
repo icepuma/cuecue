@@ -46,10 +46,13 @@ mod auth;
 mod cache;
 mod config;
 mod error;
+mod login;
+mod mirror;
 mod modfile;
 mod module;
 mod mvs;
 mod oci;
+mod publish;
 mod registry;
 pub mod semver;
 mod tidy;
@@ -58,12 +61,16 @@ mod zip;
 pub use cache::ModuleCache;
 pub use config::{DEFAULT_REGISTRY, Env, Location, Resolver};
 pub use error::{Error, Result};
+pub use login::{DeviceAuth, OAuth, OAuthError, Token, store_login};
+pub use mirror::MirrorWrites;
 pub use modfile::{Dep, LANGUAGE_VERSION, Lit, ModFile};
 pub use module::{
     ImportPath, Version, check_file_path, check_import_path, check_path,
     check_path_without_version, escape_path, escape_version, is_stdlib_package, split_path_version,
 };
 pub use mvs::{Imports, ResolvedModules};
+pub use oci::status_text;
+pub use publish::{Metadata, PublishTarget, Published};
 pub use registry::{Registry, latest_version};
 pub use tidy::{check_tidy, get, tidy};
-pub use zip::{MAX_CUE_MOD, MAX_LICENSE, MAX_ZIP_FILE};
+pub use zip::{MAX_CUE_MOD, MAX_LICENSE, MAX_ZIP_FILE, ZipFile, create_zip, create_zip_from_dir};

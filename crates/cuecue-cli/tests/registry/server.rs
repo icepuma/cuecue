@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use regex::Regex;
 use serde_json::json;
@@ -14,34 +14,43 @@ use serde_json::json;
 use super::modules::{Registry, Repo};
 
 /// An OCI error: wire code, message and HTTP status (`ociregistry.MarshalError`).
-struct OciError {
-    code: &'static str,
+pub(super) struct OciError {
+    code: String,
     message: String,
 }
 
 impl OciError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &str, message: impl Into<String>) -> Self {
         OciError {
-            code,
+            code: code.to_owned(),
             message: message.into(),
         }
     }
 
+    /// `errorStatuses`, else the status an HTTP-only error carries, else 500.
     fn status(&self) -> u16 {
-        match self.code {
-            "BLOB_UNKNOWN" | "MANIFEST_UNKNOWN" | "NAME_UNKNOWN" | "PAGE_NOT_FOUND" => 404,
-            "DIGEST_INVALID" | "NAME_INVALID" | "UNSUPPORTED" | "BAD_REQUEST" => 400,
+        match self.code.as_str() {
+            "BLOB_UNKNOWN"
+            | "BLOB_UPLOAD_UNKNOWN"
+            | "MANIFEST_BLOB_UNKNOWN"
+            | "MANIFEST_UNKNOWN"
+            | "NAME_UNKNOWN"
+            | "PAGE_NOT_FOUND" => 404,
+            "DIGEST_INVALID" | "MANIFEST_INVALID" | "NAME_INVALID" | "SIZE_INVALID"
+            | "UNSUPPORTED" | "BAD_REQUEST" => 400,
+            "BLOB_UPLOAD_INVALID" | "RANGE_INVALID" => 416,
             "UNAUTHORIZED" => 401,
             "DENIED" => 403,
             "METHOD_NOT_ALLOWED" => 405,
+            "TOOMANYREQUESTS" => 429,
             _ => 500,
         }
     }
 
     /// The JSON body. Errors carrying only an HTTP status have code `UNKNOWN`.
     fn body(&self) -> Vec<u8> {
-        let code = match self.code {
-            "PAGE_NOT_FOUND" | "BAD_REQUEST" | "METHOD_NOT_ALLOWED" => "UNKNOWN",
+        let code = match self.code.as_str() {
+            "PAGE_NOT_FOUND" | "BAD_REQUEST" | "METHOD_NOT_ALLOWED" | "" => "UNKNOWN",
             c => c,
         };
         let mut e = serde_json::Map::new();
@@ -139,7 +148,7 @@ const REGISTRY_UNAUTH_TOKEN: &str = "unauth-token-for-registrytest";
 
 /// A running registry (and token server, when its auth config asks for one).
 pub(crate) struct Server {
-    pub(super) host: String,
+    pub(crate) host: String,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
     addrs: Vec<String>,
@@ -160,9 +169,13 @@ impl Server {
             None
         };
         let www_auth = token_url.map(|u| format!("Bearer realm={u:?},service=registrytest"));
-        let reg = Arc::new(reg);
+        let reg = Arc::new(Mutex::new(reg));
         s.host = s.listen(Arc::new(move |req: &Request| {
-            let mut resp = serve(&reg, www_auth.as_deref(), req);
+            let mut resp = serve(
+                &mut reg.lock().unwrap_or_else(PoisonError::into_inner),
+                www_auth.as_deref(),
+                req,
+            );
             if gzip
                 && req
                     .header("Accept-Encoding")
@@ -179,6 +192,85 @@ impl Server {
             }
             resp
         }))?;
+        Ok(s)
+    }
+
+    /// `newMockRegistryOauth`: the OAuth 2.0 device flow endpoints `cue login` uses, behaving as
+    /// `mode` says. `Err(None)` for an unknown mode.
+    pub(crate) fn oauth(mode: &str) -> Result<Self, Option<String>> {
+        const USER_CODE: &str = "user-code";
+        const DEVICE_CODE: &str = "device-code-longer-string";
+        let known = [
+            "device-code-not-found",
+            "device-code-method-not-allowed",
+            "device-code-expired",
+            "pending-forever",
+            "pending-success",
+            "immediate-success",
+        ];
+        if !known.contains(&mode) {
+            return Err(None);
+        }
+        let mode = mode.to_owned();
+        let token_requests = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut s = Server {
+            host: String::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            threads: Vec::new(),
+            addrs: Vec::new(),
+        };
+        let json_resp = |status: u16, v: serde_json::Value| Response {
+            status,
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: v.to_string().into_bytes(),
+        };
+        s.host = s
+            .listen(Arc::new(move |req: &Request| match req.path.as_str() {
+                "/login/device/code" => match mode.as_str() {
+                    "device-code-not-found" => Response::text(404, "404 page not found"),
+                    "device-code-method-not-allowed" => {
+                        Response::text(405, "405 method not allowed")
+                    }
+                    _ => {
+                        let base = format!("http://{}", req.header("Host").unwrap_or(""));
+                        json_resp(
+                            200,
+                            json!({
+                                "device_code": DEVICE_CODE,
+                                "user_code": USER_CODE,
+                                "verification_uri": format!("{base}/login/device"),
+                                "verification_uri_complete": format!("{base}/login/device?user_code={USER_CODE}"),
+                                "expires_in": 60,
+                                "interval": 5,
+                            }),
+                        )
+                    }
+                },
+                "/login/oauth/token" => {
+                    let form = String::from_utf8_lossy(&req.body).into_owned();
+                    let code = form.split('&').find_map(|kv| kv.strip_prefix("device_code="));
+                    let err = |c: &str| json_resp(400, json!({ "error": c }));
+                    if code != Some(DEVICE_CODE) {
+                        return err("access_denied");
+                    }
+                    let n = token_requests.fetch_add(1, Ordering::SeqCst);
+                    match mode.as_str() {
+                        "device-code-expired" => err("expired_token"),
+                        "pending-forever" => err("authorization_pending"),
+                        "pending-success" if n == 0 => err("authorization_pending"),
+                        _ => json_resp(
+                            200,
+                            json!({
+                                "access_token": "secret-access-token",
+                                "token_type": "Bearer",
+                                "expires_in": 3600,
+                            }),
+                        ),
+                    }
+                }
+                _ => Response::text(404, "404 page not found"),
+            }))
+            .map_err(Some)?;
         Ok(s)
     }
 
@@ -315,7 +407,12 @@ fn status_text(s: u16) -> &'static str {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
         405 => "Method Not Allowed",
+        416 => "Requested Range Not Satisfiable",
+        429 => "Too Many Requests",
         _ => "Internal Server Error",
     }
 }
@@ -347,7 +444,7 @@ fn token_handler(req: &Request) -> Response {
 }
 
 /// `registryHandler.ServeHTTP`: the auth gate, then the OCI server.
-fn serve(reg: &Registry, www_auth: Option<&str>, req: &Request) -> Response {
+fn serve(reg: &mut Registry, www_auth: Option<&str>, req: &Request) -> Response {
     let Some(auth) = &reg.auth else {
         return oci(reg, req);
     };
@@ -421,9 +518,18 @@ fn valid_tag(t: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
 }
 
-/// `ociserver` over `ocifilter.AccessChecker(ocifilter.ReadOnly(ocimem))`.
-fn oci(reg: &Registry, req: &Request) -> Response {
-    match oci_result(reg, req) {
+/// `ociserver` over `ocifilter.AccessChecker(ocifilter.ReadOnly(ocimem))`, or over a writable
+/// `ocimem` (`memregistry`), or over a backend failing every call (`memregistry -error`).
+fn oci(reg: &mut Registry, req: &Request) -> Response {
+    let ping = req.path == "/v2" || req.path == "/v2/";
+    let res = match &reg.fail_with {
+        Some(e) if !ping => Err(OciError::new(&e.0, e.1.clone())),
+        _ => match write_result(reg, req) {
+            Some(r) => r,
+            None => oci_result(reg, req),
+        },
+    };
+    match res {
         Ok(r) => r,
         Err(e) => {
             let r = Response::error(&e);
@@ -436,6 +542,223 @@ fn oci(reg: &Registry, req: &Request) -> Response {
             }
         }
     }
+}
+
+/// `ocifilter.AccessChecker`: whether the auth config's ACL lets `repo` through.
+fn acl(reg: &Registry, repo: &str) -> Result<(), OciError> {
+    if let Some(auth) = &reg.auth
+        && let Some((allow, deny)) = &auth.acl
+    {
+        let ok = allow.iter().any(|r| r.is_match(repo)) && !deny.iter().any(|r| r.is_match(repo));
+        if !ok {
+            return Err(if auth.use_401_instead_of_403 {
+                unauthorized("")
+            } else {
+                denied()
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The write side of `ociserver` over `ocimem` with immutable tags: blob uploads (single POST,
+/// or POST then PATCH/PUT) and manifest pushes. `None` when the request is not a write, or the
+/// registry is read-only.
+fn write_result(reg: &mut Registry, req: &Request) -> Option<Result<Response, OciError>> {
+    if reg.read_only {
+        return None;
+    }
+    let path = req.path.strip_prefix("/v2/")?;
+    let q = |k: &str| {
+        req.query
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    };
+    if let Some((repo, id)) = path.split_once("/blobs/uploads/") {
+        let repo = repo.to_owned();
+        return Some(upload(reg, req, &repo, id, q("digest")));
+    }
+    if req.method != "PUT" {
+        return None;
+    }
+    let (repo, reference) = path.rsplit_once("/manifests/")?;
+    let (repo, reference) = (repo.to_owned(), reference.to_owned());
+    Some(push_manifest(reg, req, &repo, &reference))
+}
+
+fn upload(
+    reg: &mut Registry,
+    req: &Request,
+    repo: &str,
+    id: &str,
+    digest: Option<&str>,
+) -> Result<Response, OciError> {
+    if !repo_pat().is_match(repo) {
+        return Err(name_invalid());
+    }
+    acl(reg, repo)?;
+    let location = |id: &str| format!("/v2/{repo}/blobs/uploads/{id}");
+    match (req.method.as_str(), id) {
+        ("POST", "") => {
+            if let Some(d) = digest {
+                // Single-POST upload.
+                let d = d.to_owned();
+                return put_blob(reg, repo, &d, req.body.clone());
+            }
+            reg.upload_count += 1;
+            let id = reg.upload_count.to_string();
+            reg.uploads
+                .insert(id.clone(), (repo.to_owned(), Vec::new()));
+            Ok(Response {
+                status: 202,
+                ..Response::ok()
+            }
+            .header("Location", location(&id))
+            .header("Range", "0-0")
+            .header("OCI-Chunk-Min-Length", "0"))
+        }
+        ("PATCH" | "PUT", id) if !id.is_empty() => {
+            let data = reg
+                .uploads
+                .get_mut(id)
+                .filter(|(r, _)| r == repo)
+                .map(|(_, d)| d)
+                .ok_or_else(|| {
+                    OciError::new("BLOB_UPLOAD_UNKNOWN", "blob upload unknown to registry")
+                })?;
+            data.extend_from_slice(&req.body);
+            if req.method == "PATCH" {
+                let n = data.len();
+                return Ok(Response {
+                    status: 202,
+                    ..Response::ok()
+                }
+                .header("Location", location(id))
+                .header("Range", format!("0-{}", n.saturating_sub(1))));
+            }
+            let (_, data) = reg.uploads.remove(id).unwrap_or_default();
+            let d = digest.unwrap_or_default().to_owned();
+            put_blob(reg, repo, &d, data)
+        }
+        _ => Err(OciError::new(
+            "METHOD_NOT_ALLOWED",
+            "405 Method Not Allowed: method not allowed",
+        )),
+    }
+}
+
+/// `ocimem.PushBlob`: stores `data` if it has digest `d`.
+fn put_blob(reg: &mut Registry, repo: &str, d: &str, data: Vec<u8>) -> Result<Response, OciError> {
+    if !valid_digest(d) || super::modules::digest(&data) != d {
+        return Err(OciError::new(
+            "DIGEST_INVALID",
+            "provided digest did not match uploaded content",
+        ));
+    }
+    reg.repos
+        .entry(repo.to_owned())
+        .or_default()
+        .blobs
+        .insert(d.to_owned(), ("application/octet-stream".to_owned(), data));
+    Ok(Response {
+        status: 201,
+        ..Response::ok()
+    }
+    .header("Location", format!("/v2/{repo}/blobs/{d}"))
+    .header("Docker-Content-Digest", d))
+}
+
+/// `handleManifestPut` over `ocimem.PushManifest` with immutable tags.
+fn push_manifest(
+    reg: &mut Registry,
+    req: &Request,
+    repo: &str,
+    reference: &str,
+) -> Result<Response, OciError> {
+    if !repo_pat().is_match(repo) {
+        return Err(name_invalid());
+    }
+    acl(reg, repo)?;
+    let media_type = req
+        .header("Content-Type")
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let data = req.body.clone();
+    let d = super::modules::digest(&data);
+    let tag = if valid_digest(reference) {
+        if reference != d {
+            return Err(OciError::new(
+                "DIGEST_INVALID",
+                "provided digest did not match uploaded content",
+            ));
+        }
+        None
+    } else if valid_tag(reference) {
+        Some(reference.to_owned())
+    } else {
+        return Err(OciError::new(
+            "PAGE_NOT_FOUND",
+            "404 Not Found: page not found",
+        ));
+    };
+    let r = reg.repos.entry(repo.to_owned()).or_default();
+    if let Some(t) = &tag
+        && let Some(cur) = r.tags.get(t)
+    {
+        if *cur != d {
+            return Err(OciError::new(
+                "DENIED",
+                "requested access to the resource is denied: cannot overwrite tag",
+            ));
+        }
+        if r.manifests
+            .get(cur)
+            .is_some_and(|(mt, _)| *mt != media_type)
+        {
+            return Err(OciError::new(
+                "DENIED",
+                "requested access to the resource is denied: mismatched media type",
+            ));
+        }
+    } else {
+        // `checkManifestReferences`: the config and layers must already be there.
+        let v: serde_json::Value = serde_json::from_slice(&data)
+            .map_err(|e| OciError::new("", format!("invalid manifest: {e}")))?;
+        let mut refs = vec![("config".to_owned(), v.get("config").cloned())];
+        for (i, l) in v
+            .get("layers")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            refs.push((format!("layers[{i}]"), Some(l.clone())));
+        }
+        for (name, desc) in refs {
+            let Some(desc) = desc else { continue };
+            let bd = desc
+                .get("digest")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            if !r.blobs.contains_key(bd) {
+                return Err(OciError::new(
+                    "",
+                    format!("invalid manifest: blob for {name} not found"),
+                ));
+            }
+        }
+        r.manifests.insert(d.clone(), (media_type, data));
+        if let Some(t) = tag {
+            r.tags.insert(t, d.clone());
+        }
+    }
+    Ok(Response {
+        status: 201,
+        ..Response::ok()
+    }
+    .header("Location", format!("/v2/{repo}/manifests/{d}"))
+    .header("Docker-Content-Digest", d))
 }
 
 fn oci_result(reg: &Registry, req: &Request) -> Result<Response, OciError> {
@@ -464,19 +787,7 @@ fn oci_result(reg: &Registry, req: &Request) -> Result<Response, OciError> {
     };
     // `ocifilter.AccessChecker`.
     let access = || -> Result<&Repo, OciError> {
-        if let Some(auth) = &reg.auth
-            && let Some((allow, deny)) = &auth.acl
-        {
-            let ok = allow.iter().any(|r| r.is_match(repo_name))
-                && !deny.iter().any(|r| r.is_match(repo_name));
-            if !ok {
-                return Err(if auth.use_401_instead_of_403 {
-                    unauthorized("")
-                } else {
-                    denied()
-                });
-            }
-        }
+        acl(reg, repo_name)?;
         reg.repos.get(repo_name).ok_or_else(name_unknown)
     };
     match kind {

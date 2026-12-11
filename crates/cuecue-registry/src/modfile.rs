@@ -232,21 +232,23 @@ impl ModFile {
 
     /// Validates derived invariants (`File.init`).
     fn init(&self, strict: bool) -> Result<(), String> {
-        match split_path_version(&self.module) {
-            (_, major, true) => {
+        let (main_path, main_major) = match split_path_version(&self.module) {
+            (path, major, true) => {
                 if semver::major(major) != major {
                     return Err(format!(
                         "module path {} should contain the major version only",
                         self.module
                     ));
                 }
+                (path, major)
             }
             ("", _, _) => return Err("empty module path".into()),
             (path, _, _) => {
                 module::check_path_without_version(path)
                     .map_err(|e| format!("module path {path:?} is not valid: {e}"))?;
+                (path, "v0")
             }
-        }
+        };
         if let Some(v) = &self.language {
             if !semver::is_valid(v) {
                 return Err(format!("language version {v:?} is not well formed"));
@@ -255,7 +257,8 @@ impl ModFile {
                 return Err(format!("language version {v} is not canonical"));
             }
         }
-        let mut defaults = std::collections::BTreeSet::new();
+        // The main module is always the default for its own major version.
+        let mut defaults = std::collections::BTreeSet::from([main_path.to_owned()]);
         for (m, dep) in &self.deps {
             let v = Version::new(m, &dep.version).map_err(|e| {
                 format!(
@@ -273,7 +276,9 @@ impl ModFile {
                 ));
             }
         }
-        Ok(())
+        Version::new(&format!("{main_path}@{main_major}"), "")
+            .map(drop)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -315,7 +320,8 @@ fn parse(data: &[u8], filename: &str, strict: bool) -> Result<ModFile> {
         )));
     };
     let mf = decode(&value, schema).map_err(|e| err(format!("invalid module file value: {e}")))?;
-    mf.init(strict).map_err(err)?;
+    mf.init(strict)
+        .map_err(|e| err(format!("invalid module file {filename}: {e}")))?;
     Ok(mf)
 }
 

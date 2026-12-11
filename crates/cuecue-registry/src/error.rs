@@ -20,7 +20,8 @@ pub enum Error {
     },
     /// A version is malformed or does not fit its module path.
     InvalidVersion { version: String, reason: String },
-    /// `cue.mod/module.cue` (or a fetched module file) is invalid.
+    /// `cue.mod/module.cue` (or a fetched module file) is invalid. `reason` is the whole message,
+    /// as Go words it: only errors found after decoding name the file.
     ModFile { file: String, reason: String },
     /// `$CUE_REGISTRY`, a registry config file, or credentials configuration is invalid.
     Config(String),
@@ -54,6 +55,8 @@ pub enum Error {
     Resolve(String),
     /// `check_tidy` found that `module.cue` would change.
     NotTidy { reason: Option<String> },
+    /// Publishing or mirroring a module failed.
+    Publish(String),
 }
 
 impl fmt::Display for Error {
@@ -66,8 +69,8 @@ impl fmt::Display for Error {
             Error::InvalidVersion { version, reason } => {
                 write!(f, "version {version:?} invalid: {reason}")
             }
-            Error::ModFile { file, reason } => write!(f, "invalid module file {file}: {reason}"),
-            Error::Config(m) | Error::Resolve(m) => f.write_str(m),
+            Error::ModFile { reason, .. } => f.write_str(reason),
+            Error::Config(m) | Error::Resolve(m) | Error::Publish(m) => f.write_str(m),
             Error::NotFound { module, host: None } => write!(f, "module {module} not found"),
             Error::NotFound {
                 module,

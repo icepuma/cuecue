@@ -5,7 +5,7 @@ use std::path::Path;
 
 use cuecue_registry::{ImportPath, ModFile, check_path, check_path_without_version, semver};
 
-use super::{err, modfile_err, module_file, module_root};
+use super::{err, module_file, module_root};
 use crate::{Fail, Result};
 
 struct Renamer {
@@ -21,8 +21,7 @@ pub(super) fn rename(new: &str) -> Result<()> {
     let root = module_root()?;
     let path = module_file(&root);
     let data = std::fs::read(&path).map_err(err)?;
-    let mut mf =
-        ModFile::parse_non_strict(&data, &path.display().to_string()).map_err(modfile_err)?;
+    let mut mf = ModFile::parse_non_strict(&data, &path.display().to_string()).map_err(err)?;
     if mf.module == new {
         return Ok(());
     }
