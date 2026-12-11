@@ -328,6 +328,8 @@ pub(crate) struct Program {
     pub(crate) meta: crate::hash::FxMap<ExprId, FieldMeta>,
     /// Label positions of fields, by the field's value expression.
     pub(crate) label_pos: crate::hash::FxMap<ExprId, Pos>,
+    /// Positions of `let` declarations of structs (the `let` keyword), by their expression.
+    pub(crate) let_pos: crate::hash::FxMap<ExprId, Pos>,
     /// Positions of selectors (`x.sel`), by the selected expression `x` (Go reports errors
     /// there). Kept apart from `label_pos`: an inline struct selected from is not a field.
     pub(crate) sel_pos: crate::hash::FxMap<ExprId, Pos>,

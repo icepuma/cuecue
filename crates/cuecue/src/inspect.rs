@@ -959,6 +959,55 @@ mod syntax_tests {
     }
 
     #[test]
+    fn trim_for_binding() {
+        // `for` ranges over `s` and yields into it: `v` is the rooted `s.x`, also after `s`
+        // was evaluated again.
+        let mut ctx = Context::new();
+        let src = "d: port: 8080\ns: x: port: 8080\nfor k, v in s {\n\ts: (k): d\n\ts: (k): portCopy: v.port\n}\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let s = ctx.lookup(root, "s").unwrap();
+        let x = ctx.lookup(s, "x").unwrap();
+        let port = ctx.lookup(x, "port").unwrap();
+        let pc = ctx.lookup(x, "portCopy").unwrap();
+        assert_eq!(ctx.base_vertex(pc), Some(port));
+        let [c] = ctx.leaf_conjuncts(pc).try_into().unwrap();
+        let refs = ctx.resolved_references(&c.conjunct);
+        assert_eq!(refs.iter().map(|r| r.1).collect::<Vec<_>>(), [port]);
+    }
+
+    #[test]
+    fn trim_lists_lets_disjuncts() {
+        let mut ctx = Context::new();
+        let src = "l: [1, ...int]\nlet s = {a: 1}\nx: s\ny: *1 | 2\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let at = |s: &str| u32::try_from(src.find(s).unwrap()).unwrap();
+        // `[1, ...int]` holds the pattern `>=1: int`.
+        let l = ctx.lookup(root, "l").unwrap();
+        let [p] = ctx.pattern_constraints(l).try_into().unwrap();
+        let [pc] = ctx.leaf_conjuncts(p).try_into().unwrap();
+        assert_eq!(
+            pc.field.map(|s| (s.offset, s.kind)),
+            Some((at("int"), SrcKind::Ident))
+        );
+        // The let is an arc, its conjunct declared by the `let`.
+        let arcs = ctx.arcs(root);
+        assert_eq!(arcs.len(), 4);
+        let [lc] = ctx.leaf_conjuncts(arcs[3]).try_into().unwrap();
+        assert_eq!(
+            lc.field.map(|s| (s.offset, s.kind)),
+            Some((at("let"), SrcKind::Let))
+        );
+        // The values of a disjunction have no conjuncts; the branches of its terms do.
+        let y = ctx.lookup(root, "y").unwrap();
+        let bs = ctx.disjunction_branches(y);
+        let n: Vec<usize> = bs
+            .into_iter()
+            .map(|b| ctx.leaf_conjuncts(b).len())
+            .collect();
+        assert_eq!(n, [0, 0, 1, 1]);
+    }
+
+    #[test]
     fn subsumption_and_closedness() {
         let mut ctx = Context::new();
         let src = "a: >=0\nb: >1\nc: int\n#D: {x: {y: int}}\nd: #D\ne: close({x: {}})\n";

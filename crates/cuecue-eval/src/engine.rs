@@ -16,7 +16,7 @@
 
 mod arith;
 mod call;
-mod closedness;
+pub(crate) mod closedness;
 mod comprehension;
 mod disjunction;
 mod expr;
@@ -101,6 +101,9 @@ pub struct Engine {
     pub(crate) store: Store,
     pub(crate) groups: Groups,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
+    /// Arcs dropped when their parent was evaluated again ([`Engine::reset`]): the parent
+    /// makes new ones for the same fields, which hold the value Go's single vertex has.
+    pub(crate) retired: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
     steps: u64,
@@ -147,6 +150,7 @@ impl Engine {
             cycle_retries: FxMap::default(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
+            retired: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
             steps: 0,
