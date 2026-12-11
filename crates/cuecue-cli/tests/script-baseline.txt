@@ -68,7 +68,10 @@ fmt_multi
 fmt_parent
 fmt_simplify
 fmt_stdin
+help
 help_doc
+help_lsp
+help_registryconfig
 hidden
 import_context
 import_dir
@@ -128,6 +131,7 @@ modinit_with_explicit_version
 modinit_without_version
 modtidy_missing_major_version
 no_read_stdin
+path_flag
 pkg_resolution_multiple_packages_build_attr
 pkg_resolution_multiple_packages_no_matching_path_element
 pkg_resolution_multiple_packages_one_matching_path_element
