@@ -41,32 +41,89 @@ pub trait CueSchema {
 }
 
 /// The definitions collected while generating a schema, in first-use order.
+///
+/// Definitions are keyed by the Rust type's full path ([`std::any::type_name`]), so types
+/// with the same name in different modules get separate definitions. Their CUE names are
+/// chosen in first-use order: the first type named `User` is `#User`; a later, different
+/// type named `User` is prefixed with its module path, one segment at a time from the
+/// innermost, until the name is free (`a::b::User` → `#b_User`, then `#a_b_User`), and
+/// numbered as a last resort (`#User_2`, `#User_3`, ...).
 #[derive(Debug, Default)]
 pub struct Definitions {
-    /// (name, doc, body); the body is `None` while it is being generated (recursion).
-    defs: Vec<(String, String, Option<String>)>,
+    defs: Vec<Def>,
+}
+
+#[derive(Debug)]
+struct Def {
+    /// The Rust type's full path.
+    key: String,
+    /// The CUE definition name, without `#`.
+    name: String,
+    doc: String,
+    /// `None` while it is being generated (recursion).
+    body: Option<String>,
 }
 
 impl Definitions {
-    /// Registers `#name` (once; recursive uses see the reference) and returns `#name`.
-    /// `doc` is printed as `//` comments above the definition.
+    /// Registers the definition of the Rust type `key` (its full path, from
+    /// [`std::any::type_name`]) under `name`, or under a module-qualified name if another
+    /// type already holds `name` (see [`Definitions`]), and returns the reference (`#name`).
+    /// A type is registered once; recursive uses see the reference. `doc` is printed as `//`
+    /// comments above the definition.
     pub fn define(
         &mut self,
+        key: &str,
         name: String,
         doc: &str,
         body: impl FnOnce(&mut Definitions) -> String,
     ) -> String {
-        let r = format!("#{name}");
-        // ponytail: keyed by name, so two Rust types with the same name share one definition;
-        // key by `TypeId` (and rename on clash) if that bites.
-        if self.defs.iter().any(|d| d.0 == name) {
-            return r;
+        if let Some(d) = self.defs.iter().find(|d| d.key == key) {
+            return format!("#{}", d.name);
         }
+        let name = self.free_name(key, name);
+        let r = format!("#{name}");
         let i = self.defs.len();
-        self.defs.push((name, doc.to_owned(), None));
+        self.defs.push(Def {
+            key: key.to_owned(),
+            name,
+            doc: doc.to_owned(),
+            body: None,
+        });
         let b = body(self);
-        self.defs[i].2 = Some(b);
+        self.defs[i].body = Some(b);
         r
+    }
+
+    /// `name`, or the first free module-qualified or numbered variant of it.
+    fn free_name(&self, key: &str, name: String) -> String {
+        let taken = |n: &str| self.defs.iter().any(|d| d.name == n);
+        if !taken(&name) {
+            return name;
+        }
+        // The module path: the type path before its generic arguments, without the type.
+        let path = key.split('<').next().unwrap_or(key);
+        let mut modules: Vec<String> = path
+            .split("::")
+            .map(|m| {
+                m.chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect()
+            })
+            .filter(|m: &String| !m.is_empty())
+            .collect();
+        modules.pop();
+        let mut qualified = name.clone();
+        for m in modules.iter().rev() {
+            qualified = format!("{m}_{qualified}");
+            if !taken(&qualified) {
+                return qualified;
+            }
+        }
+        // Of these `len + 1` candidates at most `len` are taken, so one is free.
+        (2..=self.defs.len() + 2)
+            .map(|i| format!("{name}_{i}"))
+            .find(|n| !taken(n))
+            .unwrap_or(name)
     }
 
     /// `ty` as declarations to embed in a struct: a definition's fields are spelled out,
@@ -75,8 +132,8 @@ impl Definitions {
     pub fn __embed(&self, ty: &str) -> String {
         let body = ty
             .strip_prefix('#')
-            .and_then(|n| self.defs.iter().find(|d| d.0 == n))
-            .and_then(|d| d.2.as_deref())
+            .and_then(|n| self.defs.iter().find(|d| d.name == n))
+            .and_then(|d| d.body.as_deref())
             .and_then(|b| b.strip_prefix("{\n"));
         match body {
             Some(b) => b
@@ -91,11 +148,11 @@ impl Definitions {
     /// The definitions as (unformatted) CUE source.
     pub fn to_cue(&self) -> String {
         let mut s = String::new();
-        for (name, doc, body) in &self.defs {
-            for l in doc.lines() {
+        for d in &self.defs {
+            for l in d.doc.lines() {
                 let _ = writeln!(s, "//{l}");
             }
-            let _ = writeln!(s, "#{name}: {}\n", body.as_deref().unwrap_or("_"));
+            let _ = writeln!(s, "#{}: {}\n", d.name, d.body.as_deref().unwrap_or("_"));
         }
         s
     }

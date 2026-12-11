@@ -41,7 +41,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-syntax/src/parser.rs:17` | nesting capped at 500 (Go: 10,000) | grow the stack (or iterate) so 10,000 works | encoding |
 | `cuecue-encoding/src/toml/encode.rs:59,133` | float digits ≤ 19, big ints assumed decimal | exact decimal/big.Float formatting like Go | encoding |
 | `cuecue-cli/src/cmd_import.rs:373,402` | splits on every `:`; line-based file split | real label/file parsing | encoding |
-| `cuecue-codegen/src/schema.rs:60` | types keyed by name, same-named types collide | key by full type path | codegen (unowned) |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call

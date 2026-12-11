@@ -78,7 +78,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     } else {
         quote! {
             let name = #name;
-            defs.define(name, #doc, |defs| #body)
+            defs.define(::std::any::type_name::<Self>(), name, #doc, |defs| #body)
         }
     };
     let ident = &input.ident;

@@ -76,3 +76,69 @@ fn cue_vet_accepts_serialized_values() {
     std::fs::remove_dir_all(&dir).ok();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[expect(dead_code, reason = "only the schemas of these types are tested")]
+mod collide {
+    mod billing {
+        #[derive(cuecue_codegen::CueSchema)]
+        pub(crate) struct User {
+            pub(crate) iban: String,
+        }
+    }
+
+    mod shop {
+        pub(crate) mod billing {
+            #[derive(cuecue_codegen::CueSchema)]
+            pub(crate) struct User {
+                pub(crate) card: String,
+            }
+        }
+    }
+
+    mod people {
+        #[derive(cuecue_codegen::CueSchema)]
+        pub(crate) struct User {
+            pub(crate) name: String,
+        }
+    }
+
+    #[derive(cuecue_codegen::CueSchema)]
+    pub(crate) struct Accounts {
+        owner: people::User,
+        payer: billing::User,
+        card: shop::billing::User,
+        again: billing::User,
+    }
+}
+
+/// Same-named types in different modules get separate definitions: the first keeps its
+/// name, later ones are prefixed with their module path until the name is free.
+#[test]
+fn same_named_types() {
+    assert_eq!(
+        schema::<collide::Accounts>().unwrap(),
+        "#Accounts: {
+\towner: #User
+\tpayer: #billing_User
+\tcard:  #shop_billing_User
+\tagain: #billing_User
+\t...
+}
+
+#User: {
+\tname: string
+\t...
+}
+
+#billing_User: {
+\tiban: string
+\t...
+}
+
+#shop_billing_User: {
+\tcard: string
+\t...
+}
+"
+    );
+}
