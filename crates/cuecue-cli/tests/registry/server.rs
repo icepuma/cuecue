@@ -76,9 +76,9 @@ fn denied() -> OciError {
     OciError::new("DENIED", "requested access to the resource is denied")
 }
 
-struct Request {
+pub(super) struct Request {
     method: String,
-    path: String,
+    pub(super) path: String,
     query: Vec<(String, String)>,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
@@ -93,14 +93,14 @@ impl Request {
     }
 }
 
-struct Response {
+pub(super) struct Response {
     status: u16,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub(super) body: Vec<u8>,
 }
 
 impl Response {
-    fn ok() -> Self {
+    pub(super) fn ok() -> Self {
         Response {
             status: 200,
             headers: Vec::new(),
@@ -122,7 +122,7 @@ impl Response {
     }
 
     /// `http.Error`.
-    fn text(status: u16, msg: &str) -> Self {
+    pub(super) fn text(status: u16, msg: &str) -> Self {
         Response {
             status,
             headers: vec![
@@ -180,6 +180,21 @@ impl Server {
             resp
         }))?;
         Ok(s)
+    }
+
+    /// A server answering every request with `h`, and its host.
+    pub(super) fn serve(
+        h: Arc<dyn Fn(&Request) -> Response + Send + Sync>,
+    ) -> Result<(Self, String), String> {
+        let mut s = Server {
+            host: String::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            threads: Vec::new(),
+            addrs: Vec::new(),
+        };
+        let host = s.listen(h)?;
+        s.host.clone_from(&host);
+        Ok((s, host))
     }
 
     fn listen(

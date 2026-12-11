@@ -207,7 +207,8 @@ CUE language version v0.18.0
 ";
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().collect();
+    let mut argv: Vec<String> = std::env::args().collect();
+    command_first(&mut argv);
     if let Some(path) = help::requested(&argv[1..]) {
         return finish(help::print_flag(&path));
     }
@@ -231,6 +232,14 @@ fn main() -> ExitCode {
             return report(&Fail::new(format!("chdir {dir}: {}", os_err(&e))));
         }
     }
+    // Go's `mkRunE`: every command but help checks `CUE_EXPERIMENT` before it runs.
+    if !matches!(cli.cmd, None | Some(Cmd::Help { .. }))
+        && let Err(e) = cuecue_syntax::version::global_experiments(
+            &std::env::var("CUE_EXPERIMENT").unwrap_or_default(),
+        )
+    {
+        return report(&Fail::new(e));
+    }
     let res = match cli.cmd {
         None => help::print(&[]),
         Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
@@ -247,6 +256,57 @@ fn main() -> ExitCode {
         Some(Cmd::Help { topic }) => help::print(&topic),
     };
     finish(res)
+}
+
+/// Moves the flags that precede the subcommand name after it, as cobra's `Find` lets them
+/// precede it: `cue -t x cmd tag` runs `cmd` with `-t x`. The name is found like
+/// `stripFlags` finds it with the root's flags: a two-letter `-f` or a `--flag` without `=`
+/// that is not one of the root's boolean flags takes the next argument as its value. The
+/// root's own flags stay before the name.
+fn command_first(argv: &mut Vec<String>) {
+    let no_opt = |s: &str| matches!(s, "-E" | "-i" | "--all-errors" | "--ignore");
+    let is_root = |s: &str| {
+        let name = s.split_once('=').map_or(s, |(n, _)| n);
+        no_opt(name) || matches!(name, "-C" | "--chdir") || s.starts_with("-C")
+    };
+    let (mut root, mut moved) = (Vec::new(), Vec::new());
+    let mut i = 1;
+    while i < argv.len() {
+        let s = argv[i].as_str();
+        if s == "--" {
+            return;
+        }
+        let takes_value = !s.contains('=')
+            && !no_opt(s)
+            && ((s.starts_with("--") && s.len() > 2) || (s.starts_with('-') && s.len() == 2));
+        let n = if takes_value {
+            if i + 2 >= argv.len() {
+                return;
+            }
+            2
+        } else if !s.is_empty() && !s.starts_with('-') {
+            break;
+        } else {
+            1
+        };
+        let group = argv[i..i + n].to_vec();
+        if is_root(s) {
+            root.extend(group);
+        } else {
+            moved.extend(group);
+        }
+        i += n;
+    }
+    if i >= argv.len() || moved.is_empty() {
+        return;
+    }
+    let rest = argv.split_off(i + 1);
+    let name = argv.pop().unwrap_or_default();
+    argv.truncate(1);
+    argv.extend(root);
+    argv.push(name);
+    argv.extend(moved);
+    argv.extend(rest);
 }
 
 fn finish(res: Result<()>) -> ExitCode {

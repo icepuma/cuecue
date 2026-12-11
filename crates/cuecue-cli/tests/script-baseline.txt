@@ -7,6 +7,7 @@ cmd_debug
 cmd_dep
 cmd_depissue
 cmd_deppkg
+cmd_dir
 cmd_echo
 cmd_embed
 cmd_errcode
@@ -15,9 +16,11 @@ cmd_execerr
 cmd_execserialize
 cmd_func
 cmd_hidden
+cmd_http
 cmd_import
 cmd_inferred
 cmd_issue1405
+cmd_issue1595
 cmd_issue2060
 cmd_issue4194
 cmd_issue4195
@@ -31,6 +34,7 @@ cmd_notool
 cmd_order
 cmd_print
 cmd_ref
+cmd_referencepkg
 cmd_run
 cmd_run_list
 cmd_short

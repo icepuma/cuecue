@@ -316,9 +316,133 @@ impl FileExperiments {
     }
 }
 
+/// The `CUE_EXPERIMENT` experiments of cue v0.18.0 (Go's `cueexperiment.Config`): name and
+/// lifecycle tag.
+const GLOBAL: &[(&str, &str)] = &[
+    ("formatv2", "preview:v0.18.0,default:v0.18.0"),
+    ("openapiv2", "preview:v0.18.0"),
+    ("yamlgoccy", "preview:v0.18.0"),
+    ("modules", "preview:v0.8.0,default:v0.9.0,stable:v0.11.0"),
+    (
+        "yamlv3decoder",
+        "preview:v0.9.0,default:v0.9.0,stable:v0.11.0",
+    ),
+    (
+        "decodeint64",
+        "preview:v0.11.0,default:v0.12.0,stable:v0.13.0",
+    ),
+    ("embed", "preview:v0.10.0,default:v0.12.0,stable:v0.14.0"),
+    ("toposort", "preview:v0.11.0,default:v0.12.0,stable:v0.14.0"),
+    ("evalv3", "preview:v0.9.0,default:v0.13.0,stable:v0.15.0"),
+    (
+        "keepvalidators",
+        "preview:v0.14.0,default:v0.14.0,stable:v0.15.0",
+    ),
+    (
+        "cmdreferencepkg",
+        "preview:v0.13.0,default:v0.14.0,stable:v0.16.0",
+    ),
+];
+
+/// The global experiments a `CUE_EXPERIMENT` value turns on (Go's `cueexperiment.Init`):
+/// the names of the enabled ones, or the error `cue` reports
+/// (`error in CUE_EXPERIMENT: ...`, several joined by newlines).
+pub fn global_experiments(env: &str) -> Result<Vec<&'static str>, String> {
+    let wrap = |e: String| format!("error in CUE_EXPERIMENT: {e}");
+    // parseEnvExperiments
+    let mut set: Vec<(String, bool)> = Vec::new();
+    for elem in env.split(',').filter(|e| !e.is_empty()) {
+        let (name, val) = elem.split_once('=').unwrap_or((elem, ""));
+        let on = match val {
+            "" | "1" | "t" | "T" | "TRUE" | "true" | "True" => true,
+            "0" | "f" | "F" | "FALSE" | "false" | "False" => false,
+            _ => {
+                return Err(wrap(format!(
+                    "invalid value {val:?} for experiment {name:?}"
+                )));
+            }
+        };
+        match set.iter_mut().find(|(n, _)| n == name) {
+            Some(e) => e.1 = on,
+            None => set.push((name.to_owned(), on)),
+        }
+    }
+    // parseConfig at the current language version.
+    let mut errs = Vec::new();
+    let mut out = Vec::new();
+    for &(name, tag) in GLOBAL {
+        let given = set
+            .iter()
+            .position(|(n, _)| n == name)
+            .map(|i| set.remove(i).1);
+        let (enabled, disabled) = (given == Some(true), given == Some(false));
+        let mut on = false;
+        for f in tag.split(',') {
+            let (key, v) = f.split_once(':').unwrap_or((f, ""));
+            let reached = compare(LATEST, v) != Ordering::Less;
+            match key {
+                "preview" if enabled => {
+                    if reached {
+                        on = true;
+                    } else {
+                        errs.push(format!("cannot set experiment {name:?} before version {v}"));
+                    }
+                }
+                "default" if reached && !disabled => on = true,
+                "stable" => {
+                    on |= reached;
+                    if disabled {
+                        errs.push(format!("cannot disable stable experiment {name:?}"));
+                    }
+                }
+                "withdrawn" if reached && enabled => {
+                    errs.push(format!("cannot set rejected experiment {name:?}"));
+                }
+                _ => {}
+            }
+        }
+        if on {
+            out.push(name);
+        }
+    }
+    let mut unknown: Vec<_> = set.into_iter().map(|(n, _)| n).collect();
+    unknown.sort();
+    errs.extend(unknown.iter().map(|n| format!("unknown experiment {n:?}")));
+    if errs.is_empty() {
+        Ok(out)
+    } else {
+        Err(wrap(errs.join("\n")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global() {
+        assert!(global_experiments("").is_ok_and(|e| e.contains(&"formatv2")));
+        assert!(global_experiments("formatv2=0").is_ok_and(|e| !e.contains(&"formatv2")));
+        assert!(global_experiments("openapiv2").is_ok_and(|e| e.contains(&"openapiv2")));
+        assert_eq!(
+            global_experiments("cmdreferencepkg=0"),
+            Err(
+                "error in CUE_EXPERIMENT: cannot disable stable experiment \"cmdreferencepkg\""
+                    .into()
+            )
+        );
+        assert_eq!(
+            global_experiments("zz,bar=x"),
+            Err("error in CUE_EXPERIMENT: invalid value \"x\" for experiment \"bar\"".into())
+        );
+        assert_eq!(
+            global_experiments("zz,aa"),
+            Err(
+                "error in CUE_EXPERIMENT: unknown experiment \"aa\"\nunknown experiment \"zz\""
+                    .into()
+            )
+        );
+    }
 
     #[test]
     fn versions() {

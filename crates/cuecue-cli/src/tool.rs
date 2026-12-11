@@ -4,6 +4,7 @@
 mod cli;
 mod exec;
 mod file;
+mod http;
 mod os;
 
 use cuecue::flow::{Runner, TaskError};
@@ -22,6 +23,7 @@ pub(crate) fn runner(kind: &str) -> Option<Box<dyn Runner>> {
         "tool/file.Mkdir" => Box::new(file::Mkdir),
         "tool/file.MkdirTemp" => Box::new(file::MkdirTemp),
         "tool/file.RemoveAll" => Box::new(file::RemoveAll),
+        "tool/http.Do" => Box::new(http::Do),
         "tool/os.Getenv" => Box::new(os::Getenv),
         "tool/os.Environ" => Box::new(os::Environ),
         _ => return None,

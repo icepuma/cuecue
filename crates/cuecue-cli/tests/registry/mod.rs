@@ -6,8 +6,11 @@
 //! The registry is read-only, as `modregistrytest.New` makes it: it serves the ping, manifest,
 //! blob and tag-list endpoints, with the optional `auth.json` gate.
 
+mod goproxy;
 mod modules;
 mod server;
+
+pub(crate) use goproxy::setup as goproxy;
 
 use std::fs;
 use std::path::Path;

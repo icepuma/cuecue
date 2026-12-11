@@ -706,6 +706,18 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             return Outcome::Fail(format!("setup: {e}"));
         }
     };
+    // `goproxytest.Setup`.
+    let _goproxy = match registry::goproxy(&work) {
+        Ok(Some((penv, server))) => {
+            env.extend(penv);
+            Some(server)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            remove_all(&work);
+            return Outcome::Fail(format!("setup: {e}"));
+        }
+    };
     let mut s = Script {
         work: work.clone(),
         cwd: work.clone(),
