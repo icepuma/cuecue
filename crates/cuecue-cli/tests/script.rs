@@ -2,10 +2,10 @@
 //! from `cmd/cue/cmd/testdata/script` of cue v0.18.0, Apache-2.0), run against `cuecue`.
 //!
 //! It implements the testscript built-ins those scripts use and the commands Go's `TestScript`
-//! adds (`env-fill`, `env-read`, `find-files`, `mod-time`, `strconv-unquote`), and sets up the
-//! environment of Go's `cuetestscript.Setup`, including a local registry for each `_registry*`
-//! directory (see `registry`). A script using anything else (`go`, `memregistry`, `curl`, `cue`
-//! commands cuecue does not implement, ...) is *unsupported*. Passing scripts are ratcheted in
+//! adds (`env-fill`, `env-read`, `find-files`, `mod-time`, `strconv-unquote`, `memregistry`,
+//! `curl`, ...), and sets up the environment of Go's `cuetestscript.Setup`, including a local
+//! registry for each `_registry*` directory (see `registry`). A script using anything else
+//! (`go`, `cue` commands cuecue does not implement, ...) is *unsupported*. Passing scripts are ratcheted in
 //! `tests/script-baseline.txt`; `CUECUE_BLESS=1` rewrites it.
 
 #![allow(clippy::too_many_lines, clippy::match_same_arms)]
@@ -18,6 +18,7 @@ use std::process::Command;
 
 use cuecue_conformance::parse_txtar;
 
+mod curl;
 mod registry;
 mod timeout;
 use regex::Regex;
@@ -73,6 +74,7 @@ const SUPPORTED: &[&str] = &[
     "stop",
     "wait",
     "waitmatch",
+    "curl",
     "chmod",
     "symlink",
     "env-fill",
@@ -437,6 +439,10 @@ impl Script {
                 }
                 self.stdout = out;
                 self.stderr = err;
+            }
+            "curl" => {
+                self.stdout = curl::curl(neg, args)?;
+                self.stderr.clear();
             }
             "waitmatch" => {
                 let (stderr, args) = match args.split_first() {

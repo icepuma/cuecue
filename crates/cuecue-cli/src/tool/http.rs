@@ -1,5 +1,5 @@
 //! `tool/http` (Go's `pkg/tool/http`): `Do` and the `Get`, `Post`, `Put` and `Delete`
-//! built on it.
+//! built on it, and `Serve` (see `serve`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +8,11 @@ use cuecue::flow::{Data, Job, Runner, TaskContext, TaskError};
 use cuecue::{Context, Value};
 
 use super::go_quote;
+
+mod mux;
+mod serve;
+
+pub(crate) use serve::{Serve, Shared, running, serve, services};
 
 /// `http.Do`: an HTTP request and its response.
 pub(super) struct Do;

@@ -184,11 +184,24 @@ fn do_tasks(ctx: &mut Context, root: Value, name: &str) -> Result<()> {
     cfg.infer_tasks = true;
     cfg.ignore_concrete = true;
     let did_work = Rc::new(Cell::new(false));
+    let services = crate::tool::http::services();
     let f = Box::new(TaskFunc {
         did_work: did_work.clone(),
+        services: services.clone(),
     });
     let mut c = flow::Controller::new(ctx, cfg, root, f);
     c.run(ctx)?;
+    if crate::tool::http::running(&services) {
+        let forked = || -> Box<dyn flow::TaskFunc> {
+            Box::new(TaskFunc {
+                did_work: Rc::new(Cell::new(false)),
+                services: services.clone(),
+            })
+        };
+        let config = c.value();
+        crate::tool::http::serve(ctx, &services, config, &forked)
+            .map_err(|e| Fail::from(ctx.task_error(&e)))?;
+    }
     if !did_work.get() {
         let sel = |s: &str| {
             if is_identifier(s) {
@@ -235,6 +248,8 @@ fn command_errors(ctx: &mut Context, v: Value, out: &mut TaskError) {
 /// Go's `task.Context.TaskFunc` with `cue cmd`'s `taskKey`.
 struct TaskFunc {
     did_work: Rc<Cell<bool>>,
+    /// The servers of `Serve` tasks.
+    services: crate::tool::http::Shared,
 }
 
 impl flow::TaskFunc for TaskFunc {
@@ -243,7 +258,7 @@ impl flow::TaskFunc for TaskFunc {
             return Ok(None);
         };
         self.did_work.set(true);
-        let Some(runner) = crate::tool::runner(&kind) else {
+        let Some(runner) = crate::tool::runner(&kind, &self.services) else {
             let pos = ctx.pos(v);
             return Err(TaskError::at(
                 pos,

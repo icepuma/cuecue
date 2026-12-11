@@ -99,6 +99,7 @@ impl Server {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: v.to_string().into_bytes(),
+            trailers: Vec::new(),
         };
         s.host = s
             .listen(Arc::new(move |req: &Request| match req.path.as_str() {
