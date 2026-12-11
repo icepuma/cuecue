@@ -238,6 +238,7 @@ impl<'a> Compiler<'a> {
             let span = Span::new(0, 0);
             let e = self.struct_lit(decls, false, span, true);
             self.leading_attrs(f, e);
+            self.prog.file_lits.insert(e);
             if let Some(doc) = self.file_doc() {
                 let attrs = Vec::new();
                 self.prog.meta.insert(

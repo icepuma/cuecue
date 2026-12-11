@@ -1303,7 +1303,28 @@ mod tests {
     }
 
     #[test]
+    fn def_splices_a_file_too_complex_to_merge() {
+        // Go's `isComplexStruct` file: its declarations print as written, an alias by its
+        // own name.
+        let mut ctx = crate::Context::new();
+        let src = "@version(v0.17.0)\n\n[=~\"^x\"]: int\nk: Y={c: 1, d: Y.c}\nq: [string]: {r: 1}\nq: t: {}\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let opts = crate::PrintOptions {
+            schema: true,
+            hidden: true,
+            indent: "\t".into(),
+            ..crate::PrintOptions::default()
+        };
+        assert_eq!(
+            ctx.print(v, &opts),
+            "[=~\"^x\"]: int\nk: {\n\tlet Y = self\n\tc: 1\n\td: Y.c\n}\nq: [string]: r: 1\nq: t: {}\n"
+        );
+    }
+
+    #[test]
     fn def_binds_aliases_for_the_target_version() {
+        // The field alias makes the file too complex to merge: aliases keep their names.
+        // (Go's v0.17.0 output also hoists `_alias` into a `let`: astutil.Sanitize.)
         let mut ctx = crate::Context::new();
         let src =
             "@version(v0.17.0)\n\n_alias: X={a: 1, b: X.a}\nout: _alias.b\nF=g: {a: 2}\nh: F.a\n";
@@ -1316,12 +1337,12 @@ mod tests {
         };
         assert_eq!(
             ctx.print(v, &opts),
-            "_alias: {\n\tlet X_1 = self\n\ta: 1\n\tb: X_1.a\n}\nout: _alias.b\ng~(F): a: 2\nh: F.a\n"
+            "_alias: {\n\tlet X = self\n\ta: 1\n\tb: X.a\n}\nout: _alias.b\ng~(F): a: 2\nh: F.a\n"
         );
         opts.language_version = Some("v0.17.0".into());
         assert_eq!(
             ctx.print(v, &opts),
-            "_alias: X_1={\n\ta: 1\n\tb: X_1.a\n}\nout: _alias.b\nF=g: a: 2\nh: F.a\n"
+            "_alias: X={\n\ta: 1\n\tb: X.a\n}\nout: _alias.b\nF=g: a: 2\nh: F.a\n"
         );
     }
 

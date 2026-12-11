@@ -349,6 +349,8 @@ pub(crate) struct Program {
     pub(crate) struct_lets: crate::hash::FxMap<StructId, Vec<(u32, LetId)>>,
     /// Value aliases (`a: X={...}`), by the field's value expression.
     pub(crate) value_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// The struct literals of whole files (Go's `StructLit` whose `Src` is an `ast.File`).
+    pub(crate) file_lits: crate::hash::FxSet<ExprId>,
     /// Field aliases (`X=a: ...`, `a~X: ...`) of fields with a fixed label, by the field's
     /// value expression.
     pub(crate) field_aliases: crate::hash::FxMap<ExprId, Arc<str>>,

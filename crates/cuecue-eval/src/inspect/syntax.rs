@@ -344,6 +344,9 @@ struct Merge {
     lets: Vec<(LetId, EnvId)>,
     /// Declaration attributes of the merged literals with their doc comments, in order.
     attrs: Vec<(Attr, Option<String>)>,
+    /// The declarations of files too complex to merge, spliced in rather than embedded, as
+    /// files share the package scope (Go's `conjuncts.decls`).
+    decls: Vec<Decl>,
 }
 
 /// A `let` that [`Runtime::def_file`] hoisted out of the exported value for references that
@@ -1066,7 +1069,12 @@ impl Syn<'_> {
                 m.embeds.push(e);
             }
         }
-        if m.fields.is_empty() && !m.ellipsis && m.lets.is_empty() && m.attrs.is_empty() {
+        if m.fields.is_empty()
+            && !m.ellipsis
+            && m.lets.is_empty()
+            && m.attrs.is_empty()
+            && m.decls.is_empty()
+        {
             match m.embeds.len() + m.conjuncts.len() {
                 0 if m.structs > 0 => return Expr::Struct(Vec::new()),
                 0 => return Expr::Top,
@@ -1087,6 +1095,7 @@ impl Syn<'_> {
         for (id, env) in std::mem::take(&mut m.lets) {
             decls.push(self.let_decl(id, env, depth));
         }
+        decls.append(&mut m.decls);
         decls.extend(m.embeds.into_iter().map(Decl::Embed));
         if let Some(s) = src {
             self.rt.eng.expand(s);
@@ -1201,15 +1210,24 @@ impl Syn<'_> {
         match self.rt.eng.prog.ir(e).clone() {
             Ir::Struct(sid) => {
                 let lit = self.rt.eng.prog.strukt(sid).clone();
-                let complex = lit.decls.iter().any(|d| {
-                    matches!(
-                        d,
-                        IrDecl::Pattern { .. } | IrDecl::Dynamic { .. } | IrDecl::Comprehension(_)
-                    )
+                // Go's `isComplexStruct`: also a field with an alias (`a~X`), whose
+                // references the merged fields could not keep.
+                let prog = &self.rt.eng.prog;
+                let complex = lit.decls.iter().any(|d| match d {
+                    IrDecl::Pattern { .. } | IrDecl::Dynamic { .. } | IrDecl::Comprehension(_) => {
+                        true
+                    }
+                    IrDecl::Field { value, .. } => prog.field_aliases.contains_key(value),
+                    _ => false,
                 });
                 if complex {
                     let s = self.ir_syntax(e, env, depth);
-                    m.embeds.push(s);
+                    match s {
+                        Expr::Struct(ds) if self.rt.eng.prog.file_lits.contains(&e) => {
+                            m.decls.extend(ds);
+                        }
+                        s => m.embeds.push(s),
+                    }
                     return;
                 }
                 m.structs += 1;
