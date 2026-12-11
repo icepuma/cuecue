@@ -1630,6 +1630,7 @@ pkg/encoding/hex/gen
 pkg/encoding/hex/gen msg
 pkg/encoding/json/gen
 pkg/encoding/json/issue2782
+pkg/encoding/json/issue2782 msg
 pkg/encoding/json/marshalerror
 pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
