@@ -572,6 +572,29 @@ fn empty_comprehension_yields_leave_the_kind_open() {
     ok("a: {if false {1}}", r#"{"a":{}}"#);
 }
 
+/// A reference to an ancestor beside a conjunct with a value of its own is unified (Go's
+/// hasNonCycle), so it conflicts; alone, or beside cyclic conjuncts only, it is a structural
+/// cycle.
+#[test]
+fn ancestor_references_with_a_value_are_unified() {
+    let e = export("a: b: {v: a.b & 1}").unwrap_err();
+    assert!(e.starts_with("a.b.v: conflicting values 1 and {v:"), "{e}");
+    fails("a: b: {v: a.b}", "a.b.v: structural cycle");
+    fails("a: b: {v: a.b & {}}", "a.b.v.v: structural cycle");
+}
+
+/// The label alias of a dynamic field is the label within the field; outside it, Go's
+/// `LabelReference` finds no label and reads `string`.
+#[test]
+fn dynamic_label_alias_outside_its_field_is_string() {
+    let e = export("t: {k: \"c\", (k)~(K,V): {v: 2, w: V.v, n: K}, z: K}").unwrap_err();
+    assert!(e.starts_with("t.z: incomplete value string"), "{e}");
+    ok(
+        "t: {k: \"c\", (k)~(K,V): {v: 2, w: V.v, n: K}}",
+        r#"{"t":{"k":"c","c":{"v":2,"w":2,"n":"c"}}}"#,
+    );
+}
+
 #[test]
 fn repeat_counts_are_bounded_like_go() {
     fails(
