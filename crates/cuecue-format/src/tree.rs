@@ -1,0 +1,744 @@
+//! The formatter's syntax tree: a port of the shape of Go's `cue/ast`, the input of `cue/format`.
+//!
+//! Every Go node pointer is a [`NodeId`] into one arena, so per-node side tables (comments, layout
+//! flags) are plain vectors. Positions carry what the formatter reads from Go's `token.Pos`: the
+//! byte offset (if any), the [`RelPos`] layout hint, and the scanner's comma and scanned bits.
+//! Strings are [`Str`] handles into the source text or the tree's own text buffer, so building a
+//! tree from source allocates no strings.
+//!
+//! [`Tree`] doubles as the builder for programmatic ASTs (the evaluator printing values as CUE):
+//! create nodes with [`Tree::push`] and strings with [`Tree::intern`], leave positions at
+//! [`Pos::NONE`] (or set a [`RelPos`] to request a layout), and print with [`crate::print`].
+
+use cuecue_syntax::lexer::TokenKind;
+
+/// Whitespace before a token, like Go's `token.RelPos`. The order matters: later variants are
+/// stronger breaks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RelPos {
+    /// No layout hint (programmatic trees).
+    #[default]
+    None = 0,
+    /// An automatically inserted token (a newline comma).
+    Elided = 1,
+    NoSpace = 2,
+    Blank = 3,
+    Newline = 4,
+    NewSection = 5,
+}
+
+impl RelPos {
+    fn from_bits(b: u8) -> RelPos {
+        match b & 7 {
+            1 => RelPos::Elided,
+            2 => RelPos::NoSpace,
+            3 => RelPos::Blank,
+            4 => RelPos::Newline,
+            5 => RelPos::NewSection,
+            _ => RelPos::None,
+        }
+    }
+}
+
+const NO_OFFSET: u32 = u32::MAX;
+const COMMA: u8 = 0x10;
+const SCANNED: u8 = 0x20;
+
+/// A token position: optional byte offset, [`RelPos`], and the scanner's comma/scanned bits.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Pos {
+    off: u32,
+    bits: u8,
+}
+
+impl Default for Pos {
+    fn default() -> Self {
+        Pos::NONE
+    }
+}
+
+impl std::fmt::Debug for Pos {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pos({:?}@{:?})", self.rel(), self.offset())
+    }
+}
+
+impl Pos {
+    /// No position at all (Go's `token.NoPos`).
+    pub const NONE: Pos = Pos {
+        off: NO_OFFSET,
+        bits: 0,
+    };
+
+    /// A position without an offset, carrying only a layout hint.
+    pub const fn rel_only(rel: RelPos) -> Pos {
+        Pos {
+            off: NO_OFFSET,
+            bits: rel as u8,
+        }
+    }
+
+    /// A scanned position at `off`.
+    pub(crate) fn scanned(off: u32, rel: RelPos, comma: bool) -> Pos {
+        Pos {
+            off,
+            bits: rel as u8 | SCANNED | if comma { COMMA } else { 0 },
+        }
+    }
+
+    pub fn rel(self) -> RelPos {
+        RelPos::from_bits(self.bits)
+    }
+
+    #[must_use]
+    pub fn with_rel(self, rel: RelPos) -> Pos {
+        Pos {
+            off: self.off,
+            bits: (self.bits & !7) | rel as u8,
+        }
+    }
+
+    /// Whether the position holds any information (Go's `IsValid`).
+    pub fn is_valid(self) -> bool {
+        self != Pos::NONE
+    }
+
+    /// Whether it has a byte offset (Go's `HasAbsPos`).
+    pub fn has_abs(self) -> bool {
+        self.off != NO_OFFSET
+    }
+
+    pub fn offset(self) -> Option<u32> {
+        self.has_abs().then_some(self.off)
+    }
+
+    pub fn is_newline(self) -> bool {
+        self.rel() >= RelPos::Newline
+    }
+
+    pub fn has_comma(self) -> bool {
+        self.bits & COMMA != 0
+    }
+
+    pub fn is_scanned(self) -> bool {
+        self.bits & SCANNED != 0
+    }
+}
+
+/// Identifies a node in a [`Tree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub u32);
+
+/// A string held by a [`Tree`]: a slice of the source text or of the tree's own buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Str {
+    start: u32,
+    len: u32,
+}
+
+const EXTRA: u32 = 1 << 31;
+
+impl Str {
+    pub(crate) fn src(start: u32, end: u32) -> Str {
+        Str {
+            start,
+            len: end - start,
+        }
+    }
+}
+
+/// `?` or `!` after a field label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Constraint {
+    #[default]
+    None,
+    Optional,
+    Required,
+}
+
+impl Constraint {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Constraint::None => "",
+            Constraint::Optional => "?",
+            Constraint::Required => "!",
+        }
+    }
+}
+
+/// A field (Go `ast.Field`) or function parameter (`ast.FuncParam`).
+#[derive(Clone, Debug, Default)]
+pub struct FieldData {
+    /// Always set for fields; optional for parameters.
+    pub label: Option<NodeId>,
+    pub alias: Option<NodeId>,
+    pub constraint: Constraint,
+    /// Position of the `:`.
+    pub token_pos: Pos,
+    pub value: Option<NodeId>,
+    /// `= default` of a parameter.
+    pub equal: Pos,
+    pub default: Option<NodeId>,
+    pub attrs: Vec<NodeId>,
+}
+
+/// One `//` comment.
+#[derive(Clone, Copy, Debug)]
+pub struct Comment {
+    pub slash: Pos,
+    /// The text including `//`.
+    pub text: Str,
+}
+
+/// The node kinds of Go's `cue/ast`. Operators and literal kinds use the lexer's [`TokenKind`].
+#[derive(Clone, Debug)]
+#[allow(missing_docs)]
+pub enum Node {
+    BadExpr {
+        from: Pos,
+    },
+    Bottom {
+        pos: Pos,
+    },
+    Ident {
+        pos: Pos,
+        name: Str,
+    },
+    /// `kind` is Int, Float, String, Null, True or False.
+    BasicLit {
+        pos: Pos,
+        kind: TokenKind,
+        value: Str,
+    },
+    /// Alternating string fragments ([`Node::BasicLit`]) and expressions.
+    Interpolation {
+        elts: Vec<NodeId>,
+    },
+    Func {
+        func: Pos,
+        lparen: Pos,
+        params: Vec<NodeId>,
+        ellipsis: Pos,
+        rparen: Pos,
+        ret: Option<NodeId>,
+        body: Option<NodeId>,
+    },
+    FuncParam(FieldData),
+    Field(FieldData),
+    Struct {
+        hash: Pos,
+        lbrace: Pos,
+        elts: Vec<NodeId>,
+        rbrace: Pos,
+    },
+    List {
+        hash: Pos,
+        lbrack: Pos,
+        elts: Vec<NodeId>,
+        rbrack: Pos,
+    },
+    Ellipsis {
+        pos: Pos,
+        ty: Option<NodeId>,
+    },
+    For {
+        pos: Pos,
+        key: Option<NodeId>,
+        value: NodeId,
+        source: NodeId,
+    },
+    If {
+        pos: Pos,
+        cond: NodeId,
+    },
+    Let {
+        pos: Pos,
+        ident: NodeId,
+        expr: NodeId,
+    },
+    Try {
+        pos: Pos,
+        ident: Option<NodeId>,
+        expr: Option<NodeId>,
+    },
+    Fallback {
+        pos: Pos,
+        body: NodeId,
+    },
+    Paren {
+        lparen: Pos,
+        x: NodeId,
+        rparen: Pos,
+    },
+    Selector {
+        x: NodeId,
+        sel: NodeId,
+    },
+    Index {
+        x: NodeId,
+        lbrack: Pos,
+        index: NodeId,
+        rbrack: Pos,
+    },
+    Slice {
+        x: NodeId,
+        lbrack: Pos,
+        low: Option<NodeId>,
+        high: Option<NodeId>,
+        rbrack: Pos,
+    },
+    Call {
+        fun: NodeId,
+        lparen: Pos,
+        args: Vec<NodeId>,
+        /// Empty, or one entry per argument.
+        labels: Vec<Option<NodeId>>,
+        ellipsis: Pos,
+        rparen: Pos,
+    },
+    Unary {
+        pos: Pos,
+        op: TokenKind,
+        x: NodeId,
+    },
+    Binary {
+        x: NodeId,
+        pos: Pos,
+        op: TokenKind,
+        y: NodeId,
+    },
+    /// `x?` or `x...`.
+    Postfix {
+        x: NodeId,
+        op: TokenKind,
+        pos: Pos,
+    },
+    /// Old-style `X=expr`.
+    Alias {
+        ident: NodeId,
+        expr: NodeId,
+    },
+    PostfixAlias {
+        tilde: Pos,
+        label: Option<NodeId>,
+        field: NodeId,
+    },
+    Comprehension {
+        clauses: Vec<NodeId>,
+        value: NodeId,
+        fallback: Option<NodeId>,
+    },
+    Attribute {
+        pos: Pos,
+        text: Str,
+    },
+    CommentGroup {
+        doc: bool,
+        line: bool,
+        position: i8,
+        list: Vec<Comment>,
+    },
+    ImportSpec {
+        name: Option<NodeId>,
+        path: NodeId,
+    },
+    ImportDecl {
+        import: Pos,
+        lparen: Pos,
+        specs: Vec<NodeId>,
+        rparen: Pos,
+    },
+    Embed {
+        expr: NodeId,
+    },
+    BadDecl {
+        from: Pos,
+    },
+    Package {
+        pos: Pos,
+        name: NodeId,
+    },
+    File {
+        decls: Vec<NodeId>,
+    },
+}
+
+/// An arena of [`Node`]s plus their comments; see the module docs.
+#[derive(Clone, Debug)]
+pub struct Tree<'a> {
+    src: &'a str,
+    extra: String,
+    nodes: Vec<Node>,
+    comments: Vec<Vec<NodeId>>,
+}
+
+impl<'a> Tree<'a> {
+    /// An empty tree whose [`Str`]s may refer to `src`.
+    pub fn new(src: &'a str) -> Self {
+        Tree {
+            src,
+            extra: String::new(),
+            nodes: Vec::with_capacity(src.len() / 4),
+            comments: Vec::with_capacity(src.len() / 4),
+        }
+    }
+
+    /// Adds a node.
+    pub fn push(&mut self, n: Node) -> NodeId {
+        #[allow(clippy::cast_possible_truncation)]
+        let id = NodeId(self.nodes.len() as u32);
+        self.nodes.push(n);
+        self.comments.push(Vec::new());
+        id
+    }
+
+    /// Stores a string in the tree's own buffer.
+    pub fn intern(&mut self, s: &str) -> Str {
+        #[allow(clippy::cast_possible_truncation)]
+        let start = self.extra.len() as u32 | EXTRA;
+        self.extra.push_str(s);
+        #[allow(clippy::cast_possible_truncation)]
+        Str {
+            start,
+            len: s.len() as u32,
+        }
+    }
+
+    pub fn text(&self, s: Str) -> &str {
+        let (buf, start) = if s.start & EXTRA != 0 {
+            (self.extra.as_str(), s.start & !EXTRA)
+        } else {
+            (self.src, s.start)
+        };
+        buf.get(start as usize..(start + s.len) as usize)
+            .unwrap_or("")
+    }
+
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.nodes[id.0 as usize]
+    }
+
+    pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
+        &mut self.nodes[id.0 as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The comment groups attached to a node, ordered by position.
+    pub fn comments(&self, id: NodeId) -> &[NodeId] {
+        &self.comments[id.0 as usize]
+    }
+
+    /// Attaches a comment group, keeping the list sorted by `position` (Go's `AddComment`).
+    pub fn add_comment(&mut self, id: NodeId, cg: NodeId) {
+        let p = self.cg_position(cg);
+        let positions: Vec<i8> = self.comments[id.0 as usize]
+            .iter()
+            .map(|&g| self.cg_position(g))
+            .collect();
+        let list = &mut self.comments[id.0 as usize];
+        list.push(cg);
+        let mut i = list.len() - 1;
+        while i > 0 && positions[i - 1] > p {
+            list.swap(i - 1, i);
+            i -= 1;
+        }
+    }
+
+    pub fn set_comments(&mut self, id: NodeId, cgs: Vec<NodeId>) {
+        self.comments[id.0 as usize] = cgs;
+    }
+
+    /// The `position` of a comment group (0 for other nodes).
+    pub fn cg_position(&self, cg: NodeId) -> i8 {
+        match self.node(cg) {
+            Node::CommentGroup { position, .. } => *position,
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn cg_set_position(&mut self, cg: NodeId, p: i8) {
+        if let Node::CommentGroup { position, .. } = self.node_mut(cg) {
+            *position = p;
+        }
+    }
+
+    pub(crate) fn cg_doc(&self, cg: NodeId) -> bool {
+        matches!(self.node(cg), Node::CommentGroup { doc: true, .. })
+    }
+
+    pub(crate) fn cg_line(&self, cg: NodeId) -> bool {
+        matches!(self.node(cg), Node::CommentGroup { line: true, .. })
+    }
+
+    pub(crate) fn cg_list(&self, cg: NodeId) -> &[Comment] {
+        match self.node(cg) {
+            Node::CommentGroup { list, .. } => list,
+            _ => &[],
+        }
+    }
+
+    /// Go's `n.Pos()`: the position of the node's first token.
+    pub fn pos(&self, id: NodeId) -> Pos {
+        self.pos_ref(id)
+            .map_or(Pos::NONE, |(n, f)| self.read_pos(n, f))
+    }
+
+    /// Go's `ast.SetRelPos`: sets the relative position of the node's first token.
+    pub fn set_rel(&mut self, id: NodeId, rel: RelPos) {
+        if let Some((n, f)) = self.pos_ref(id) {
+            let p = self.read_pos(n, f).with_rel(rel);
+            self.write_pos(n, f, p);
+        }
+    }
+
+    /// The node and field holding `id`'s first position (Go's `pos()` pointer), if any.
+    fn pos_ref(&self, mut id: NodeId) -> Option<(NodeId, PosField)> {
+        loop {
+            match self.node(id) {
+                Node::Interpolation { elts } => id = *elts.first()?,
+                Node::Struct {
+                    hash, lbrace, elts, ..
+                } => {
+                    if hash.is_valid() {
+                        return Some((id, PosField::Hash));
+                    }
+                    if *lbrace == Pos::NONE && !elts.is_empty() {
+                        id = elts[0];
+                    } else {
+                        return Some((id, PosField::Main));
+                    }
+                }
+                Node::List { hash, .. } => {
+                    return Some((
+                        id,
+                        if hash.is_valid() {
+                            PosField::Hash
+                        } else {
+                            PosField::Main
+                        },
+                    ));
+                }
+                Node::Selector { x, .. }
+                | Node::Index { x, .. }
+                | Node::Slice { x, .. }
+                | Node::Binary { x, .. }
+                | Node::Postfix { x, .. }
+                | Node::Call { fun: x, .. }
+                | Node::Embed { expr: x }
+                | Node::Alias { ident: x, .. } => id = *x,
+                Node::Field(f) => id = f.label?,
+                Node::FuncParam(f) => id = f.label.or(f.value)?,
+                Node::Comprehension { clauses, .. } => id = *clauses.first()?,
+                Node::CommentGroup { list, .. } => {
+                    return (!list.is_empty()).then_some((id, PosField::Main));
+                }
+                Node::ImportSpec { name, path } => id = name.unwrap_or(*path),
+                Node::Package { pos, name } => {
+                    if pos.is_valid() {
+                        return Some((id, PosField::Main));
+                    }
+                    id = *name;
+                }
+                Node::File { decls } => id = *decls.first()?,
+                _ => return Some((id, PosField::Main)),
+            }
+        }
+    }
+
+    fn read_pos(&self, id: NodeId, f: PosField) -> Pos {
+        match (self.node(id), f) {
+            (Node::Struct { hash, .. } | Node::List { hash, .. }, PosField::Hash) => *hash,
+            (
+                Node::Struct { lbrace: p, .. }
+                | Node::List { lbrack: p, .. }
+                | Node::BadExpr { from: p }
+                | Node::BadDecl { from: p }
+                | Node::Bottom { pos: p }
+                | Node::Ident { pos: p, .. }
+                | Node::BasicLit { pos: p, .. }
+                | Node::Func { func: p, .. }
+                | Node::Ellipsis { pos: p, .. }
+                | Node::For { pos: p, .. }
+                | Node::If { pos: p, .. }
+                | Node::Let { pos: p, .. }
+                | Node::Try { pos: p, .. }
+                | Node::Fallback { pos: p, .. }
+                | Node::Paren { lparen: p, .. }
+                | Node::Unary { pos: p, .. }
+                | Node::PostfixAlias { tilde: p, .. }
+                | Node::Attribute { pos: p, .. }
+                | Node::ImportDecl { import: p, .. }
+                | Node::Package { pos: p, .. },
+                _,
+            ) => *p,
+            (Node::CommentGroup { list, .. }, _) => list.first().map_or(Pos::NONE, |c| c.slash),
+            _ => Pos::NONE,
+        }
+    }
+
+    fn write_pos(&mut self, id: NodeId, f: PosField, v: Pos) {
+        match (self.node_mut(id), f) {
+            (Node::Struct { hash, .. } | Node::List { hash, .. }, PosField::Hash) => *hash = v,
+            (
+                Node::Struct { lbrace: p, .. }
+                | Node::List { lbrack: p, .. }
+                | Node::BadExpr { from: p }
+                | Node::BadDecl { from: p }
+                | Node::Bottom { pos: p }
+                | Node::Ident { pos: p, .. }
+                | Node::BasicLit { pos: p, .. }
+                | Node::Func { func: p, .. }
+                | Node::Ellipsis { pos: p, .. }
+                | Node::For { pos: p, .. }
+                | Node::If { pos: p, .. }
+                | Node::Let { pos: p, .. }
+                | Node::Try { pos: p, .. }
+                | Node::Fallback { pos: p, .. }
+                | Node::Paren { lparen: p, .. }
+                | Node::Unary { pos: p, .. }
+                | Node::PostfixAlias { tilde: p, .. }
+                | Node::Attribute { pos: p, .. }
+                | Node::ImportDecl { import: p, .. }
+                | Node::Package { pos: p, .. },
+                _,
+            ) => *p = v,
+            (Node::CommentGroup { list, .. }, _) => {
+                if let Some(c) = list.first_mut() {
+                    c.slash = v;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The children of a node in Go's `ast.Walk` order, excluding comments.
+    pub(crate) fn children(&self, id: NodeId, out: &mut Vec<NodeId>) {
+        let opt = |out: &mut Vec<NodeId>, x: Option<NodeId>| out.extend(x);
+        match self.node(id) {
+            Node::Field(f) | Node::FuncParam(f) => {
+                opt(out, f.label);
+                opt(out, f.alias);
+                opt(out, f.value);
+                opt(out, f.default);
+                out.extend_from_slice(&f.attrs);
+            }
+            Node::Func {
+                params, ret, body, ..
+            } => {
+                out.extend_from_slice(params);
+                opt(out, *ret);
+                opt(out, *body);
+            }
+            Node::Struct { elts, .. } | Node::List { elts, .. } => out.extend_from_slice(elts),
+            Node::Interpolation { elts } => out.extend_from_slice(elts),
+            Node::Ellipsis { ty, .. } => opt(out, *ty),
+            Node::Paren { x, .. } => out.push(*x),
+            Node::Selector { x, sel } => out.extend([*x, *sel]),
+            Node::Index { x, index, .. } => out.extend([*x, *index]),
+            Node::Slice { x, low, high, .. } => {
+                out.push(*x);
+                opt(out, *low);
+                opt(out, *high);
+            }
+            Node::Call {
+                fun, args, labels, ..
+            } => {
+                out.push(*fun);
+                out.extend(labels.iter().flatten());
+                out.extend_from_slice(args);
+            }
+            Node::Unary { x, .. } | Node::Postfix { x, .. } => out.push(*x),
+            Node::Binary { x, y, .. } => out.extend([*x, *y]),
+            Node::ImportSpec { name, path } => {
+                opt(out, *name);
+                out.push(*path);
+            }
+            Node::ImportDecl { specs, .. } => out.extend_from_slice(specs),
+            Node::Embed { expr } => out.push(*expr),
+            Node::Let { ident, expr, .. } | Node::Alias { ident, expr } => {
+                out.extend([*ident, *expr]);
+            }
+            Node::Try { ident, expr, .. } => {
+                if let (Some(i), Some(e)) = (ident, expr) {
+                    out.extend([*i, *e]);
+                }
+            }
+            Node::PostfixAlias { label, field, .. } => {
+                opt(out, *label);
+                out.push(*field);
+            }
+            Node::Comprehension {
+                clauses,
+                value,
+                fallback,
+            } => {
+                out.extend_from_slice(clauses);
+                out.push(*value);
+                opt(out, *fallback);
+            }
+            Node::File { decls } => out.extend_from_slice(decls),
+            Node::Package { name, .. } => out.push(*name),
+            Node::For {
+                key, value, source, ..
+            } => {
+                opt(out, *key);
+                out.extend([*value, *source]);
+            }
+            Node::If { cond, .. } => out.push(*cond),
+            Node::Fallback { body, .. } => out.push(*body),
+            _ => {}
+        }
+    }
+
+    /// Go's `ast.Walk` (pre-order with comment groups first), with an explicit stack.
+    /// `before` returns whether to descend; `after` runs once a node's subtree is done.
+    pub(crate) fn walk(
+        &self,
+        root: NodeId,
+        before: &mut dyn FnMut(&Self, NodeId) -> bool,
+        after: &mut dyn FnMut(&Self, NodeId),
+    ) {
+        enum Step {
+            Enter(NodeId),
+            Exit(NodeId),
+        }
+        let mut stack = vec![Step::Enter(root)];
+        let mut kids = Vec::new();
+        while let Some(s) = stack.pop() {
+            match s {
+                Step::Exit(n) => after(self, n),
+                Step::Enter(n) => {
+                    if !before(self, n) {
+                        continue;
+                    }
+                    stack.push(Step::Exit(n));
+                    kids.clear();
+                    kids.extend_from_slice(self.comments(n));
+                    if let Node::CommentGroup { .. } = self.node(n) {
+                    } else {
+                        self.children(n, &mut kids);
+                    }
+                    stack.extend(kids.iter().rev().map(|&k| Step::Enter(k)));
+                }
+            }
+        }
+    }
+
+    /// The source text the tree's [`Str`]s refer to.
+    pub fn source(&self) -> &'a str {
+        self.src
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PosField {
+    Main,
+    Hash,
+}

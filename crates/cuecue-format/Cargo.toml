@@ -1,0 +1,21 @@
+[package]
+name = "cuecue-format"
+description = "CUE formatter, byte-identical to `cue fmt` v0.18.0 (formatv2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cuecue-syntax = { path = "../cuecue-syntax" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "format"
+harness = false

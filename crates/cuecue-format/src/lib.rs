@@ -1,0 +1,145 @@
+//! CUE formatter: byte-identical to `cue fmt` of the pinned `cue` v0.18.0 (formatv2).
+//!
+//! The pipeline is a port of Go's `cue/format` + `internal/pretty`:
+//!
+//! 1. [`parse`] rebuilds the file as a Go-shaped [`Tree`], attaching comments exactly as Go's
+//!    parser does (the `cuecue-syntax` AST only validates the input and names experiments);
+//! 2. [`style`] normalises relative positions (`ASTStyle`), plus [`simplify`] for `--simplify`;
+//! 3. [`convert`] turns the tree into a Wadler-Lindig [`doc`];
+//! 4. [`render`] lays the document out into one output buffer.
+//!
+//! [`print`] runs steps 2-4 on a [`Tree`] built by hand, which is how the evaluator prints
+//! values as CUE syntax.
+
+// The port keeps Go's short names and function shapes so it can be diffed against the source.
+#![allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::struct_excessive_bools,
+    clippy::too_many_lines,
+    clippy::match_same_arms,
+    clippy::items_after_statements
+)]
+
+mod convert;
+mod doc;
+mod parse;
+mod render;
+mod simplify;
+mod style;
+pub mod tree;
+
+pub use tree::{Comment, Constraint, FieldData, Node, NodeId, Pos, RelPos, Str, Tree};
+
+use cuecue_syntax::{Ast, ExprId, ExprKind};
+
+/// Formatting options (the `cue fmt` flags that affect output).
+#[derive(Clone, Debug)]
+pub struct FormatOptions {
+    /// `--simplify`: drop needless label quotes, inline single-field structs, fold ellipses.
+    pub simplify: bool,
+    /// Indentation unit (`cue fmt` uses a tab).
+    pub indent: String,
+    /// Visual width of one indent unit, for line-width decisions.
+    pub indent_width: usize,
+    /// Target line width.
+    pub line_width: usize,
+}
+
+impl Default for FormatOptions {
+    fn default() -> Self {
+        FormatOptions {
+            simplify: false,
+            indent: "\t".into(),
+            indent_width: 4,
+            line_width: 120,
+        }
+    }
+}
+
+/// The input could not be formatted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FormatError {
+    /// The source has syntax errors.
+    Syntax,
+}
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cannot format a file with syntax errors")
+    }
+}
+
+impl std::error::Error for FormatError {}
+
+/// Formats `src`, whose `cuecue-syntax` parse is `ast` (it must have no diagnostics; the
+/// formatter re-reads the source to recover the comment placement it needs).
+///
+/// # Errors
+/// [`FormatError::Syntax`] if `src` is not valid CUE.
+pub fn format(ast: &Ast, src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
+    let mut p = parse::Parser::new(src, syntax_hints(ast, src));
+    let root = p.parse_file();
+    if p.failed {
+        return Err(FormatError::Syntax);
+    }
+    let mut tree = p.tree;
+    Ok(print(&mut tree, root, opts))
+}
+
+/// Parses and formats `src`.
+///
+/// # Errors
+/// [`FormatError::Syntax`] if `src` is not valid CUE.
+pub fn format_source(src: &str, opts: &FormatOptions) -> Result<String, FormatError> {
+    let r = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
+    if !r.diagnostics.is_empty() {
+        return Err(FormatError::Syntax);
+    }
+    format(&r.ast, src, opts)
+}
+
+/// Prints a hand-built tree rooted at `root` (a [`Node::File`], a declaration or an
+/// expression) as CUE. Nodes without positions get the default layout; set [`RelPos`]
+/// hints (e.g. [`RelPos::Newline`] on a field) to force breaks.
+pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String {
+    style::apply(
+        tree,
+        root,
+        style::Style {
+            rel_pos: true,
+            simplify: opts.simplify,
+        },
+    );
+    let mut c = convert::Conv::new(tree);
+    let d = c.node(root);
+    let cfg = render::Config {
+        indent: &opts.indent,
+        indent_width: opts.indent_width,
+        width: opts.line_width,
+        prefix: "",
+    };
+    let mut out = String::with_capacity(tree.source().len() + 64);
+    render::render(&c.d, &cfg, d, &mut out);
+    out
+}
+
+fn syntax_hints(ast: &Ast, src: &str) -> parse::Syntax {
+    let mut s = parse::Syntax::default();
+    #[allow(clippy::cast_possible_truncation)]
+    for i in 0..ast.expr_count() as u32 {
+        let e = &ast[ExprId(i)];
+        match e.kind {
+            ExprKind::Func(_) => s.functions = true,
+            ExprKind::List { closed: true, .. } => {
+                if let Some(off) = src[e.span.start as usize..].find('#') {
+                    #[allow(clippy::cast_possible_truncation)]
+                    s.closed_lists.push(e.span.start + off as u32);
+                }
+            }
+            _ => {}
+        }
+    }
+    s.closed_lists.sort_unstable();
+    s
+}
