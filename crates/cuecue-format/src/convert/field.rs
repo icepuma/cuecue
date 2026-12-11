@@ -194,12 +194,20 @@ impl Conv<'_, '_> {
 
     /// Go's `fieldRow`.
     #[allow(clippy::too_many_lines)]
-    pub(crate) fn field_row(&mut self, chain: &[NodeId]) -> (Vec<Row>, Vec<NodeId>) {
+    /// Pushes the rows for the field chain `self.chains[base..base + len]` onto `rows` and
+    /// returns the comments to print after them.
+    pub(crate) fn field_row(
+        &mut self,
+        base: usize,
+        len: usize,
+        rows: &mut Vec<Row>,
+    ) -> Vec<NodeId> {
         let t = self.t;
-        let head = chain[0];
-        let leaf = chain[chain.len() - 1];
+        let head = self.chains[base];
+        let leaf = self.chains[base + len - 1];
         let Node::Field(lf) = t.node(leaf) else {
-            return (vec![Row::default()], Vec::new());
+            rows.push(Row::default());
+            return Vec::new();
         };
         let slots = classify_comments(t, head);
         let mut line_docs: Vec<Doc> = Vec::new();
@@ -299,13 +307,14 @@ impl Conv<'_, '_> {
             let s = self.comment_sep(cg, g);
             val_doc = self.d.cat(s, val_doc);
         }
-        let mut merged = if chain.len() > 1 && !self.d.can_break(val_doc) {
+        let mut merged = if len > 1 && !self.d.can_break(val_doc) {
             val_doc
         } else {
             None
         };
         let mut key: Doc = None;
-        for &f in chain.iter().rev() {
+        for i in (base..base + len).rev() {
+            let f = self.chains[i];
             let fk = self.field_key(f);
             if key.is_none() {
                 key = fk;
@@ -323,7 +332,7 @@ impl Conv<'_, '_> {
             }
         }
         let first_trailing = tdocs.first().copied().flatten();
-        let mut cells = vec![key, val_doc];
+        let mut cells = crate::doc::Cells::of(&[key, val_doc]);
         if attrs_doc.is_some() || first_trailing.is_some() {
             cells.push(attrs_doc);
             if first_trailing.is_some() {
@@ -331,17 +340,17 @@ impl Conv<'_, '_> {
             }
         }
         let ncells = cells.len();
-        let mut rows = vec![Row {
+        rows.push(Row {
             doc_comment,
             cells,
             has_comment,
             allow_row_break: true,
             merged_first_cell: merged,
             ..Row::default()
-        }];
+        });
         if first_trailing.is_some() {
             for &d in tdocs.iter().skip(1) {
-                let mut cont = vec![None; ncells];
+                let mut cont = crate::doc::Cells::none(ncells);
                 cont[ncells - 1] = d;
                 rows.push(Row {
                     sep: Some(HARD),
@@ -352,7 +361,7 @@ impl Conv<'_, '_> {
                 });
             }
         }
-        (rows, trailing_comments)
+        trailing_comments
     }
 
     fn field_key(&mut self, f: NodeId) -> Doc {
@@ -368,7 +377,7 @@ impl Conv<'_, '_> {
             let c = self.d.lit(fd.constraint.as_str());
             key = self.d.cat(key, c);
         }
-        self.d.cat(key, Some(COLON))
+        self.d.cat_fresh(key, Some(COLON))
     }
 
     fn field_val_doc(&mut self, f: NodeId, pre_val: Doc) -> Doc {
@@ -536,7 +545,7 @@ impl Conv<'_, '_> {
                 ..Row::default()
             };
         }
-        let mut cells = vec![spec];
+        let mut cells = crate::doc::Cells::of(&[spec]);
         let has_comment = trailing.is_some();
         if has_comment {
             cells.push(trailing);

@@ -315,7 +315,7 @@ impl Conv<'_, '_> {
                 });
                 continue;
             }
-            let mut cells = vec![cell0];
+            let mut cells = crate::doc::Cells::of(&[cell0]);
             if has_comment {
                 cells.push(comment);
             }

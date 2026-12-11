@@ -372,7 +372,10 @@ pub struct Tree<'a> {
     src: &'a str,
     extra: String,
     nodes: Vec<Node>,
-    comments: Vec<Vec<NodeId>>,
+    /// Per node, its index in `comment_lists` (0, an empty list, for most nodes: a `Vec`
+    /// per node made large trees markedly slower to build).
+    comment_of: Vec<u32>,
+    comment_lists: Vec<Vec<NodeId>>,
 }
 
 impl<'a> Tree<'a> {
@@ -382,7 +385,8 @@ impl<'a> Tree<'a> {
             src,
             extra: String::new(),
             nodes: Vec::with_capacity(src.len() / 4),
-            comments: Vec::with_capacity(src.len() / 4),
+            comment_of: Vec::with_capacity(src.len() / 4),
+            comment_lists: vec![Vec::new()],
         }
     }
 
@@ -391,7 +395,7 @@ impl<'a> Tree<'a> {
         #[allow(clippy::cast_possible_truncation)]
         let id = NodeId(self.nodes.len() as u32);
         self.nodes.push(n);
-        self.comments.push(Vec::new());
+        self.comment_of.push(0);
         id
     }
 
@@ -435,17 +439,30 @@ impl<'a> Tree<'a> {
 
     /// The comment groups attached to a node, ordered by position.
     pub fn comments(&self, id: NodeId) -> &[NodeId] {
-        &self.comments[id.0 as usize]
+        &self.comment_lists[self.comment_of[id.0 as usize] as usize]
+    }
+
+    fn comments_mut(&mut self, id: NodeId) -> &mut Vec<NodeId> {
+        let i = &mut self.comment_of[id.0 as usize];
+        if *i == 0 {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *i = self.comment_lists.len() as u32;
+            }
+            self.comment_lists.push(Vec::new());
+        }
+        &mut self.comment_lists[*i as usize]
     }
 
     /// Attaches a comment group, keeping the list sorted by `position` (Go's `AddComment`).
     pub fn add_comment(&mut self, id: NodeId, cg: NodeId) {
         let p = self.cg_position(cg);
-        let positions: Vec<i8> = self.comments[id.0 as usize]
+        let positions: Vec<i8> = self
+            .comments(id)
             .iter()
             .map(|&g| self.cg_position(g))
             .collect();
-        let list = &mut self.comments[id.0 as usize];
+        let list = self.comments_mut(id);
         list.push(cg);
         let mut i = list.len() - 1;
         while i > 0 && positions[i - 1] > p {
@@ -455,7 +472,10 @@ impl<'a> Tree<'a> {
     }
 
     pub fn set_comments(&mut self, id: NodeId, cgs: Vec<NodeId>) {
-        self.comments[id.0 as usize] = cgs;
+        if cgs.is_empty() && self.comment_of[id.0 as usize] == 0 {
+            return;
+        }
+        *self.comments_mut(id) = cgs;
     }
 
     /// The `position` of a comment group (0 for other nodes).

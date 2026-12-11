@@ -315,7 +315,7 @@ impl Conv<'_, '_> {
         omit_commas: bool,
     ) -> Vec<Row> {
         let t = self.t;
-        let mut rows = Vec::with_capacity(elems.len());
+        let mut rows = self.d.row_vec();
         let last = elems.len().saturating_sub(1);
         let (mut prev_lack, mut prev_comment) = (false, false);
         for (i, &e) in elems.iter().enumerate() {
@@ -412,7 +412,7 @@ impl Conv<'_, '_> {
                 post.push(cg);
             }
         }
-        let mut cells = vec![self.d.cat(core, comma)];
+        let mut cells = crate::doc::Cells::of(&[self.d.cat_fresh(core, comma)]);
         if trailing_comment.is_some() {
             cells.push(trailing_comment);
         }
@@ -611,7 +611,7 @@ impl Conv<'_, '_> {
         }
         if open {
             let mut r = Row {
-                cells: vec![Some(ELLIPSIS)],
+                cells: crate::doc::Cells::of(&[Some(ELLIPSIS)]),
                 ..Row::default()
             };
             if !rows.is_empty() {
@@ -785,7 +785,7 @@ impl Conv<'_, '_> {
                 }
             }
             let core = self.func_param_core(p);
-            let mut cells = vec![self.d.cat(core, comma)];
+            let mut cells = crate::doc::Cells::of(&[self.d.cat(core, comma)]);
             if trailing.is_some() {
                 cells.push(trailing);
             }
@@ -810,7 +810,7 @@ impl Conv<'_, '_> {
         }
         if open {
             let mut r = Row {
-                cells: vec![Some(ELLIPSIS)],
+                cells: crate::doc::Cells::of(&[Some(ELLIPSIS)]),
                 ..Row::default()
             };
             if !rows.is_empty() {

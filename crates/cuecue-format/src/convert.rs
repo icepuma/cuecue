@@ -79,14 +79,18 @@ pub(crate) struct Conv<'t, 'a> {
     pub(crate) t: &'t Tree<'a>,
     pub(crate) d: Docs,
     pub(crate) flags: Vec<u8>,
+    /// Stack of field chains being converted (see `simple_field_chain`): each `decl_slice`
+    /// frame owns the entries above its base and truncates them when done.
+    chains: Vec<NodeId>,
 }
 
 impl<'t, 'a> Conv<'t, 'a> {
     pub(crate) fn new(t: &'t Tree<'a>) -> Self {
         Conv {
             t,
-            d: Docs::new(),
+            d: Docs::with_capacity(t.len(), t.source().len()),
             flags: vec![0; t.len()],
+            chains: Vec::new(),
         }
     }
 
@@ -155,6 +159,37 @@ impl<'t, 'a> Conv<'t, 'a> {
                             f.flags |= anc;
                         }
                     }
+                    kids.clear();
+                    kids.extend_from_slice(t.comments(n));
+                    if !matches!(t.node(n), Node::CommentGroup { .. }) {
+                        t.children(n, &mut kids);
+                    }
+                    // A leaf without comments: what its exit step would do, inline (it sets
+                    // no flags of its own, and `wrap_eligibility` is false for these kinds).
+                    if kids.is_empty()
+                        && !matches!(
+                            t.node(n),
+                            Node::Struct { .. }
+                                | Node::List { .. }
+                                | Node::File { .. }
+                                | Node::Func { .. }
+                                | Node::Call { .. }
+                                | Node::Binary { .. }
+                                | Node::Index { .. }
+                                | Node::Slice { .. }
+                                | Node::For { .. }
+                                | Node::Comprehension { .. }
+                                | Node::ImportDecl { .. }
+                        )
+                    {
+                        debug_assert!(!wrap_eligibility(t, n).0);
+                        if let Some(p) = frames.last_mut() {
+                            p.has_rel |= has_rel;
+                            p.last_trailing_line = false;
+                            p.last_ends_line = false;
+                        }
+                        continue;
+                    }
                     if let Node::Comprehension { value, .. } = t.node(n) {
                         self.set_flag(*value, INTERIOR_PREFIX);
                     }
@@ -175,11 +210,6 @@ impl<'t, 'a> Conv<'t, 'a> {
                     }
                     frames.push(f);
                     steps.push(Step::Exit(n));
-                    kids.clear();
-                    kids.extend_from_slice(t.comments(n));
-                    if !matches!(t.node(n), Node::CommentGroup { .. }) {
-                        t.children(n, &mut kids);
-                    }
                     steps.extend(kids.iter().rev().map(|&k| Step::Enter(k)));
                 }
                 Step::Exit(n) => {
@@ -307,8 +337,10 @@ impl<'t, 'a> Conv<'t, 'a> {
             return None;
         }
         let t = self.t;
-        let mut docs: Vec<Doc> = Vec::with_capacity(decls.len() * 2);
-        let mut rows: Vec<crate::doc::Row> = Vec::new();
+        let mut docs = self.d.doc_vec();
+        docs.reserve(decls.len() * 2);
+        let mut rows = self.d.row_vec();
+        let mut new_rows = self.d.row_vec();
         let mut has_aligned = false;
         let mut cur_chain_len = 0;
         let multi_line = decls
@@ -326,7 +358,7 @@ impl<'t, 'a> Conv<'t, 'a> {
             if *has_aligned {
                 let sep = rows[0].sep;
                 docs.push(sep);
-                let tb = this.d.table(std::mem::take(rows));
+                let tb = this.d.table_drain(rows);
                 docs.push(tb);
             } else {
                 for r in rows.drain(..) {
@@ -374,9 +406,10 @@ impl<'t, 'a> Conv<'t, 'a> {
             } else {
                 None
             };
-            if let Some(chain) = chain {
-                let chain_len = chain.len();
-                let (mut new_rows, post) = self.field_row(&chain);
+            if let Some((base, chain_len)) = chain {
+                new_rows.clear();
+                let post = self.field_row(base, chain_len, &mut new_rows);
+                self.chains.truncate(base);
                 new_rows[0].sep = sep;
                 if new_rows[0].doc_comment.is_some() && !rows.is_empty() {
                     flush(
@@ -396,7 +429,7 @@ impl<'t, 'a> Conv<'t, 'a> {
                         &mut cur_chain_len,
                     );
                 }
-                rows.extend(new_rows);
+                rows.append(&mut new_rows);
                 has_aligned = true;
                 cur_chain_len = chain_len;
                 if !post.is_empty() {
@@ -435,24 +468,34 @@ impl<'t, 'a> Conv<'t, 'a> {
             &mut has_aligned,
             &mut cur_chain_len,
         );
-        self.d.cats_slice(&docs)
+        let out = self.d.cats_slice(&docs);
+        self.d.recycle_docs(docs);
+        self.d.recycle_rows(rows);
+        self.d.recycle_rows(new_rows);
+        out
     }
 
-    fn simple_field_chain(&self, f: NodeId) -> Option<Vec<NodeId>> {
+    /// Pushes `f`'s field chain onto `self.chains`, returning its base and length; `None`
+    /// (with nothing pushed) if `f` is not a simple field.
+    fn simple_field_chain(&mut self, f: NodeId) -> Option<(usize, usize)> {
         let t = self.t;
-        let chain = unchain_field(t, f);
-        let leaf = *chain.last()?;
-        let Node::Field(lf) = t.node(leaf) else {
-            return None;
-        };
-        let v = lf.value?;
-        if t.pos(v).is_newline()
-            || has_comment_at(t, v, POS_DOC)
-            || has_comment_at(t, leaf, POS_SUFFIX)
+        let base = self.chains.len();
+        unchain_field(t, f, &mut self.chains);
+        let leaf = self.chains[self.chains.len() - 1];
+        let simple = if let Node::Field(lf) = t.node(leaf)
+            && let Some(v) = lf.value
         {
+            !(t.pos(v).is_newline()
+                || has_comment_at(t, v, POS_DOC)
+                || has_comment_at(t, leaf, POS_SUFFIX))
+        } else {
+            false
+        };
+        if !simple {
+            self.chains.truncate(base);
             return None;
         }
-        Some(chain)
+        Some((base, self.chains.len() - base))
     }
 
     /// Go's `declSep`.

@@ -1,6 +1,6 @@
 //! Renders a [`Doc`] to text: a port of Go's `internal/pretty/render.go`.
 
-use crate::doc::{D, Doc, DocId, Docs, HARD, SPACE, StoredRow};
+use crate::doc::{Cells, D, Doc, DocId, Docs, HARD, SPACE, StoredRow};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -57,10 +57,31 @@ struct CellInfo {
     can_break: bool,
 }
 
-#[derive(Clone, Default)]
+/// Measured cells of a row, inline (rows have at most [`Cells::CAP`] cells).
+#[derive(Clone, Copy, Default)]
+struct CellInfos {
+    buf: [CellInfo; Cells::CAP],
+    len: u8,
+}
+
+impl CellInfos {
+    fn push(&mut self, c: CellInfo) {
+        self.buf[self.len as usize] = c;
+        self.len += 1;
+    }
+}
+
+impl std::ops::Deref for CellInfos {
+    type Target = [CellInfo];
+    fn deref(&self) -> &[CellInfo] {
+        &self.buf[..self.len as usize]
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 struct RowInfo {
     broken: bool,
-    cells: Vec<CellInfo>,
+    cells: CellInfos,
     raw_width: usize,
     raw_can_break: bool,
 }
@@ -81,6 +102,12 @@ struct Renderer<'d, 's> {
     col: usize,
     last_indent: usize,
     stack: Vec<Frame>,
+    /// Scratch stack for [`measure`], reused across calls.
+    mstack: Vec<(Doc, Walk)>,
+    /// Scratch for `render_table`/`render_segment`, reused across tables.
+    info: Vec<RowInfo>,
+    col_count: Vec<usize>,
+    col_max: Vec<usize>,
 }
 
 /// Go's `Config.Render`, appending to `out`.
@@ -94,6 +121,10 @@ pub(crate) fn render(docs: &Docs, cfg: &Config<'_>, doc: Doc, out: &mut String) 
         col: 0,
         last_indent: 0,
         stack: Vec::with_capacity(64),
+        mstack: Vec::with_capacity(64),
+        info: Vec::new(),
+        col_count: Vec::new(),
+        col_max: Vec::new(),
     };
     if !cfg.prefix.is_empty() {
         r.out.push_str(cfg.prefix);
@@ -127,70 +158,83 @@ impl Renderer<'_, '_> {
         });
         while self.stack.len() > base {
             let Some(mut f) = self.stack.pop() else { break };
-            let Some(id) = f.doc else { continue };
-            match self.docs.get(id) {
-                D::Str(t) => {
-                    self.out.push_str(self.docs.str(t));
-                    self.col += t.width as usize;
-                }
-                D::Soft(t) => {
-                    if f.w.mode == Mode::Flat {
+            // Single-child nodes and a `Cat`'s left side continue with `f` in place rather
+            // than round-tripping through the stack.
+            while let Some(id) = f.doc {
+                match self.docs.get(id) {
+                    D::Str(t) => {
                         self.out.push_str(self.docs.str(t));
                         self.col += t.width as usize;
-                    } else {
-                        self.newline(f.indent);
+                        break;
                     }
-                }
-                D::Hard => self.newline(f.indent),
-                D::Bare => {
-                    self.out.push('\n');
-                    self.col = 0;
-                }
-                D::Cat(l, r) => {
-                    self.stack.push(Frame { doc: Some(r), ..f });
-                    self.stack.push(Frame { doc: Some(l), ..f });
-                }
-                D::Nest(c) => {
-                    f.indent += 1;
-                    f.doc = Some(c);
-                    self.stack.push(f);
-                }
-                D::Group(c) => {
-                    if f.w.group_runs_fit_test() && (f.w.inf || self.cfg.width > self.col) {
-                        let remaining = if f.w.inf {
-                            0
+                    D::Soft(t) => {
+                        if f.w.mode == Mode::Flat {
+                            self.out.push_str(self.docs.str(t));
+                            self.col += t.width as usize;
                         } else {
-                            self.cfg.width - self.col
-                        };
-                        let (w, broken, _) = measure(self.docs, Some(c), Mode::Flat, remaining);
-                        if !broken && (f.w.inf || w <= remaining) {
-                            f.w.mode = Mode::Flat;
+                            self.newline(f.indent);
                         }
+                        break;
                     }
-                    f.doc = Some(c);
-                    self.stack.push(f);
+                    D::Hard => {
+                        self.newline(f.indent);
+                        break;
+                    }
+                    D::Bare => {
+                        self.out.push('\n');
+                        self.col = 0;
+                        break;
+                    }
+                    D::Cat(l, r) => {
+                        self.stack.push(Frame { doc: Some(r), ..f });
+                        f.doc = Some(l);
+                    }
+                    D::Nest(c) => {
+                        f.indent += 1;
+                        f.doc = Some(c);
+                    }
+                    D::Group(c) => {
+                        if f.w.group_runs_fit_test() && (f.w.inf || self.cfg.width > self.col) {
+                            let remaining = if f.w.inf {
+                                0
+                            } else {
+                                self.cfg.width - self.col
+                            };
+                            let (w, broken, _) = measure(
+                                self.docs,
+                                Some(c),
+                                Mode::Flat,
+                                remaining,
+                                &mut self.mstack,
+                            );
+                            if !broken && (f.w.inf || w <= remaining) {
+                                f.w.mode = Mode::Flat;
+                            }
+                        }
+                        f.doc = Some(c);
+                    }
+                    D::NextGroupNoop(c) => {
+                        f.w.enter_noop();
+                        f.doc = Some(c);
+                    }
+                    D::Infinite(c) => {
+                        f.w.inf = true;
+                        f.doc = Some(c);
+                    }
+                    D::Finite(c) => {
+                        f.w.enter_finite();
+                        f.doc = Some(c);
+                    }
+                    D::Switch { broken, flat } => f.doc = f.w.branch(broken, flat),
+                    D::Table { start, len } => {
+                        self.render_table(f, start, len);
+                        break;
+                    }
+                    D::BodyShape { body, trailing } => {
+                        self.render_body_shape(f, body, trailing);
+                        break;
+                    }
                 }
-                D::NextGroupNoop(c) => {
-                    f.w.enter_noop();
-                    f.doc = Some(c);
-                    self.stack.push(f);
-                }
-                D::Infinite(c) => {
-                    f.w.inf = true;
-                    f.doc = Some(c);
-                    self.stack.push(f);
-                }
-                D::Finite(c) => {
-                    f.w.enter_finite();
-                    f.doc = Some(c);
-                    self.stack.push(f);
-                }
-                D::Switch { broken, flat } => {
-                    f.doc = f.w.branch(broken, flat);
-                    self.stack.push(f);
-                }
-                D::Table { start, len } => self.render_table(f, start, len),
-                D::BodyShape { body, trailing } => self.render_body_shape(f, body, trailing),
             }
         }
     }
@@ -208,7 +252,7 @@ impl Renderer<'_, '_> {
             .width
             .saturating_sub(new_indent * self.cfg.indent_width)
             .max(1);
-        let (w, broken, _) = measure(self.docs, Some(body), Mode::Flat, avail);
+        let (w, broken, _) = measure(self.docs, Some(body), Mode::Flat, avail, &mut self.mstack);
         if broken || w > avail {
             f.w.mode = Mode::Break;
             f.doc = Some(body);
@@ -267,15 +311,17 @@ impl Renderer<'_, '_> {
             .max(1);
         let mut rows = rows;
         let mut first = true;
-        let mut info: Vec<RowInfo> = Vec::new();
+        let mut info = std::mem::take(&mut self.info);
         while !rows.is_empty() {
-            info.clear();
-            info.resize(rows.len(), RowInfo::default());
+            // Rows are measured lazily (a segment is usually far shorter than the table):
+            // `longest_aligned_prefix` overwrites `info[i]` before reading it, reusing the
+            // entries (and their cell buffers) left by earlier segments and tables.
             let n = self.longest_aligned_prefix(rows, avail, f.w.inf, first, &mut info);
             self.render_segment(f.indent, f.w.inf, &rows[..n], &info, !first);
             first = false;
             rows = &rows[n..];
         }
+        self.info = info;
     }
 
     #[allow(clippy::too_many_lines)]
@@ -294,8 +340,12 @@ impl Renderer<'_, '_> {
             .map(|r| r.cells.1 as usize)
             .max()
             .unwrap_or(0);
-        let mut col_count = vec![0usize; num_cols];
-        let mut col_max = vec![0usize; num_cols];
+        let mut col_count = std::mem::take(&mut self.col_count);
+        let mut col_max = std::mem::take(&mut self.col_max);
+        col_count.clear();
+        col_count.resize(num_cols, 0);
+        col_max.clear();
+        col_max.resize(num_cols, 0);
         for (i, row) in rows.iter().enumerate() {
             if row.raw.is_some() {
                 continue;
@@ -404,27 +454,51 @@ impl Renderer<'_, '_> {
                 }
             }
         }
+        self.col_count = col_count;
+        self.col_max = col_max;
     }
 
     fn longest_aligned_prefix(
-        &self,
+        &mut self,
         rows: &[StoredRow],
         avail: usize,
         inf: bool,
         first: bool,
-        info: &mut [RowInfo],
+        info: &mut Vec<RowInfo>,
     ) -> usize {
         let docs = self.docs;
         if rows.is_empty() {
             return 0;
         }
+        let mut st = std::mem::take(&mut self.mstack);
+        let mut col_max = std::mem::take(&mut self.col_max);
+        col_max.clear();
+        let n = Self::aligned_prefix(docs, rows, avail, inf, first, info, &mut st, &mut col_max);
+        self.mstack = st;
+        self.col_max = col_max;
+        n
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn aligned_prefix(
+        docs: &Docs,
+        rows: &[StoredRow],
+        avail: usize,
+        inf: bool,
+        first: bool,
+        info: &mut Vec<RowInfo>,
+        st: &mut Vec<(Doc, Walk)>,
+        col_max: &mut Vec<usize>,
+    ) -> usize {
         let shares_line = |i: usize| (i > 0 || !first) && !docs.can_break(rows[i].sep);
-        let measure_row = |i: usize, info: &mut [RowInfo]| {
+        let mut measure_row = |i: usize, info: &mut Vec<RowInfo>| {
+            if info.len() <= i {
+                info.resize(i + 1, RowInfo::default());
+            }
             let row = &rows[i];
-            let mut cs = std::mem::take(&mut info[i].cells);
-            cs.clear();
+            let mut cs = CellInfos::default();
             if row.raw.is_some() {
-                let (w, broken, cb) = measure(docs, row.raw, Mode::Break, 0);
+                let (w, broken, cb) = measure(docs, row.raw, Mode::Break, 0, st);
                 info[i] = RowInfo {
                     broken,
                     raw_width: w,
@@ -435,7 +509,7 @@ impl Renderer<'_, '_> {
             }
             let mut broken = false;
             for &d in docs.row_cells(row) {
-                let (w, rb, cb) = measure(docs, d, Mode::Break, 0);
+                let (w, rb, cb) = measure(docs, d, Mode::Break, 0, st);
                 if rb {
                     broken = true;
                     break;
@@ -472,7 +546,6 @@ impl Renderer<'_, '_> {
                 || ri.cells[1].can_break
                 || row_flat_width(ri) <= avail
         };
-        let mut col_max: Vec<usize> = Vec::new();
         for i in 0..rows.len() {
             if i > 0 && shares_line(i) {
                 return i;
@@ -493,10 +566,10 @@ impl Renderer<'_, '_> {
                     }
                 }
             }
-            if !row_fits(i, &col_max, info) {
+            if !row_fits(i, col_max, info) {
                 return i.max(1);
             }
-            if grew && (0..i).any(|j| !row_fits(j, &col_max, info)) {
+            if grew && (0..i).any(|j| !row_fits(j, col_max, info)) {
                 return i;
             }
         }
@@ -544,13 +617,20 @@ fn row_flat_width(ri: &RowInfo) -> usize {
 }
 
 /// Go's `measureDoc`: flat width, whether a hard break occurs, and whether it could break.
-pub(crate) fn measure(docs: &Docs, d: Doc, start: Mode, budget: usize) -> (usize, bool, bool) {
+/// `stack` is scratch space.
+fn measure(
+    docs: &Docs,
+    d: Doc,
+    start: Mode,
+    budget: usize,
+    stack: &mut Vec<(Doc, Walk)>,
+) -> (usize, bool, bool) {
     if d.is_none() {
         return (0, false, false);
     }
     let mut width = 0usize;
     let mut can_break = false;
-    let mut stack: Vec<(Doc, Walk)> = Vec::with_capacity(32);
+    stack.clear();
     stack.push((
         d,
         Walk {
@@ -559,78 +639,86 @@ pub(crate) fn measure(docs: &Docs, d: Doc, start: Mode, budget: usize) -> (usize
             noop: false,
         },
     ));
-    while let Some((doc, mut w)) = stack.pop() {
+    while let Some((mut doc, mut w)) = stack.pop() {
         if budget > 0 && width > budget {
             return (usize::MAX, false, can_break);
         }
-        let Some(id) = doc else { continue };
-        match docs.get(id) {
-            D::Str(t) => width += t.width as usize,
-            D::Soft(t) => {
-                width += t.width as usize;
-                if !w.inf {
-                    can_break = true;
+        // As in `render_in_mode`, single children continue in place (width only grows at
+        // leaves, which end the inner loop, so the budget check above is not skipped).
+        while let Some(id) = doc {
+            match docs.get(id) {
+                D::Str(t) => {
+                    width += t.width as usize;
+                    break;
                 }
-            }
-            D::Hard | D::Bare => return (0, true, true),
-            D::Cat(l, r) => {
-                stack.push((Some(r), w));
-                stack.push((Some(l), w));
-            }
-            D::Nest(c) => stack.push((Some(c), w)),
-            D::Group(c) => {
-                if w.group_runs_fit_test() {
-                    w.mode = Mode::Flat;
-                }
-                stack.push((Some(c), w));
-            }
-            D::NextGroupNoop(c) => {
-                w.enter_noop();
-                stack.push((Some(c), w));
-            }
-            D::Infinite(c) => {
-                w.inf = true;
-                stack.push((Some(c), w));
-            }
-            D::Finite(c) => {
-                w.enter_finite();
-                stack.push((Some(c), w));
-            }
-            D::Switch { broken, flat } => {
-                if !w.inf {
-                    can_break = true;
-                }
-                stack.push((w.branch(broken, flat), w));
-            }
-            D::Table { start, len } => {
-                if !w.inf {
-                    can_break = true;
-                }
-                for (i, row) in docs.rows(start, len).iter().enumerate() {
-                    if row.has_comment || row.doc_comment.is_some() {
-                        return (0, true, true);
+                D::Soft(t) => {
+                    width += t.width as usize;
+                    if !w.inf {
+                        can_break = true;
                     }
-                    if i > 0 && row.sep.is_some() {
-                        stack.push((row.sep, w));
+                    break;
+                }
+                D::Hard | D::Bare => return (0, true, true),
+                D::Cat(l, r) => {
+                    stack.push((Some(r), w));
+                    doc = Some(l);
+                }
+                D::Nest(c) => doc = Some(c),
+                D::Group(c) => {
+                    if w.group_runs_fit_test() {
+                        w.mode = Mode::Flat;
                     }
-                    if row.raw.is_none() {
-                        let cells = docs.row_cells(row);
-                        for j in (0..cells.len()).rev() {
-                            stack.push((cells[j], w));
-                            if j > 0 {
-                                stack.push((Some(SPACE), w));
-                            }
+                    doc = Some(c);
+                }
+                D::NextGroupNoop(c) => {
+                    w.enter_noop();
+                    doc = Some(c);
+                }
+                D::Infinite(c) => {
+                    w.inf = true;
+                    doc = Some(c);
+                }
+                D::Finite(c) => {
+                    w.enter_finite();
+                    doc = Some(c);
+                }
+                D::Switch { broken, flat } => {
+                    if !w.inf {
+                        can_break = true;
+                    }
+                    doc = w.branch(broken, flat);
+                }
+                D::Table { start, len } => {
+                    if !w.inf {
+                        can_break = true;
+                    }
+                    for (i, row) in docs.rows(start, len).iter().enumerate() {
+                        if row.has_comment || row.doc_comment.is_some() {
+                            return (0, true, true);
                         }
-                    } else {
-                        stack.push((row.raw, w));
+                        if i > 0 && row.sep.is_some() {
+                            stack.push((row.sep, w));
+                        }
+                        if row.raw.is_none() {
+                            let cells = docs.row_cells(row);
+                            for j in (0..cells.len()).rev() {
+                                stack.push((cells[j], w));
+                                if j > 0 {
+                                    stack.push((Some(SPACE), w));
+                                }
+                            }
+                        } else {
+                            stack.push((row.raw, w));
+                        }
                     }
+                    break;
                 }
-            }
-            D::BodyShape { body, .. } => {
-                if !w.inf {
-                    can_break = true;
+                D::BodyShape { body, .. } => {
+                    if !w.inf {
+                        can_break = true;
+                    }
+                    doc = Some(body);
                 }
-                stack.push((Some(body), w));
             }
         }
     }

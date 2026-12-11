@@ -118,6 +118,12 @@ pub(crate) fn field_comments(t: &Tree<'_>, f: NodeId) -> Vec<NodeId> {
 /// Go's `classifyComments`.
 pub(crate) fn classify_comments(t: &Tree<'_>, n: NodeId) -> Slots {
     let mut s = Slots::default();
+    // Fast path: only a field also draws on its label's comments.
+    if t.comments(n).is_empty()
+        && !matches!(t.node(n), Node::Field(fd) if fd.label.is_some_and(|l| !t.comments(l).is_empty()))
+    {
+        return s;
+    }
     let owned;
     let cgs: &[NodeId] = match t.node(n) {
         Node::Comprehension { .. } => {
@@ -265,8 +271,11 @@ pub(crate) fn partition_import_comments(t: &Tree<'_>, x: NodeId) -> ImportSlots 
 }
 
 /// Go's `unchainField`.
-pub(crate) fn unchain_field(t: &Tree<'_>, f: NodeId) -> Vec<NodeId> {
-    let mut chain = vec![f];
+///
+/// The chain is appended to `out`; earlier entries of `out` are left alone.
+pub(crate) fn unchain_field(t: &Tree<'_>, f: NodeId, out: &mut Vec<NodeId>) {
+    let base = out.len();
+    out.push(f);
     let mut cur = f;
     while let Node::Field(fd) = t.node(cur) {
         let Some(v) = fd.value else { break };
@@ -280,29 +289,28 @@ pub(crate) fn unchain_field(t: &Tree<'_>, f: NodeId) -> Vec<NodeId> {
         if !matches!(t.node(inner), Node::Field(_)) {
             break;
         }
-        chain.push(inner);
+        out.push(inner);
         cur = inner;
     }
     if has_comment_at(t, f, POS_PREFIX) || has_comment_at(t, f, POS_SUFFIX) {
-        chain.truncate(1);
-        return chain;
+        out.truncate(base + 1);
+        return;
     }
-    let last = chain.len() - 1;
-    for i in 0..chain.len() {
-        let cf = chain[i];
+    let last = out.len() - base - 1;
+    for i in 0..=last {
+        let cf = out[base + i];
         if i > 0 && (!field_comments(t, cf).is_empty() || t.pos(cf).is_newline()) {
-            chain.truncate(i);
-            return chain;
+            out.truncate(base + i);
+            return;
         }
         if i < last
             && let Node::Field(fd) = t.node(cf)
             && !fd.attrs.is_empty()
         {
-            chain.truncate(i + 1);
-            return chain;
+            out.truncate(base + i + 1);
+            return;
         }
     }
-    chain
 }
 
 pub(crate) fn is_contiguous_opener(t: &Tree<'_>, e: NodeId) -> bool {

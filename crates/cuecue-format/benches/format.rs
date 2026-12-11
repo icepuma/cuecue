@@ -54,3 +54,25 @@ fn parse_and_format_corpus(b: Bencher) {
         }
     });
 }
+
+/// A large generated file shaped like `cuecue eval` output: 30,000 small structs (~3.3 MB).
+fn large_input() -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for i in 0..30_000 {
+        let _ = write!(
+            s,
+            "item{i}: {{\n\tname: \"item-{i}\"\n\tid:   {i}\n\ttags: [\"a\", \"b\", \"c\"]\n\tmeta: {{\n\t\tenabled: true\n\t\tratio:   0.5\n\t}}\n}}\n"
+        );
+    }
+    s
+}
+
+/// Parse and format one large file.
+#[divan::bench(sample_count = 10)]
+fn format_large(b: Bencher) {
+    let src = large_input();
+    let opts = FormatOptions::default();
+    b.counter(BytesCount::of_str(&src))
+        .bench(|| format_source(black_box(&src), &opts));
+}

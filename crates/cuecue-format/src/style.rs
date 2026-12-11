@@ -73,14 +73,17 @@ fn visit(t: &mut Tree<'_>, n: NodeId, style: Style, docs: &crate::simplify::DocI
                 crate::simplify::merge_ellipsis_decls(t, n);
             }
             if style.rel_pos {
-                let Node::Struct {
-                    lbrace, ref elts, ..
-                } = *t.node(n)
-                else {
+                let Node::Struct { lbrace, elts, .. } = t.node_mut(n) else {
                     return;
                 };
-                let elts = elts.clone();
-                if annotate_body(t, &elts, lbrace.is_valid(), false, false) {
+                let lbrace = *lbrace;
+                // Lent out while the body is annotated, which only touches the elements.
+                let elts = std::mem::take(elts);
+                let raise = annotate_body(t, &elts, lbrace.is_valid(), false, false);
+                if let Node::Struct { elts: e, .. } = t.node_mut(n) {
+                    *e = elts;
+                }
+                if raise {
                     raise_rbrace(t, n);
                 }
             }
