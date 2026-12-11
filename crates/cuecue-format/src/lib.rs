@@ -2,13 +2,13 @@
 //!
 //! The pipeline is a port of Go's `cue/format` + `internal/pretty`:
 //!
-//! 1. [`parse`] rebuilds the file as a Go-shaped [`Tree`], attaching comments exactly as Go's
+//! 1. `parse` rebuilds the file as a Go-shaped [`Tree`], attaching comments exactly as Go's
 //!    parser does (the `cuecue-syntax` AST only validates the input and names experiments);
-//! 2. [`style`] normalises relative positions (`ASTStyle`), plus [`simplify`] for `--simplify`;
-//! 3. [`convert`] turns the tree into a Wadler-Lindig [`doc`];
-//! 4. [`render`] lays the document out into one output buffer.
+//! 2. `style` normalises relative positions (`ASTStyle`), plus `simplify` for `--simplify`;
+//! 3. `convert` turns the tree into a Wadler-Lindig `doc`;
+//! 4. `render` lays the document out into one output buffer.
 //!
-//! [`print`] runs steps 2-4 on a [`Tree`] built by hand, which is how the evaluator prints
+//! [`print()`] runs steps 2-4 on a [`Tree`] built by hand, which is how the evaluator prints
 //! values as CUE syntax.
 
 // The port keeps Go's short names and function shapes so it can be diffed against the source.
