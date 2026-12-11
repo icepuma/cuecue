@@ -3,7 +3,7 @@
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, EvalResult};
 use crate::ir::{ArcType, ExprId, Ir, Pos};
-use crate::kind::DefaultMode;
+use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::store::{EnvId, Status, VertexId};
 use crate::value::Value;
@@ -92,13 +92,40 @@ impl Engine {
                     Value::Str(s) => Label::string(&mut self.int, &s),
                     Value::Bottom(b) => return Err(b),
                     other => {
+                        // Go's `LabelFromValue`: a non-concrete int or string is incomplete,
+                        // at the value; any other kind is an invalid index.
                         let s = self.fmt_value(&other);
-                        let b = if self.is_concrete_deep(&other) {
-                            Bottom::eval(format!("invalid index {s} (invalid type)"))
+                        let k = self.kind_of(&other);
+                        let want = if k == Kind::INT || k == Kind::NUMBER {
+                            Some("int")
+                        } else if k == Kind::STRING {
+                            Some("string")
                         } else {
-                            Bottom::incomplete(format!("invalid non-concrete index {s}"))
+                            None
                         };
-                        return Err(b.at(pos).arc());
+                        let b = match want {
+                            Some(w) if !self.is_concrete_deep(&other) => {
+                                let at = match self.resolve(index, env).ok().flatten() {
+                                    Some(w) => {
+                                        let w = self.store.deref(w);
+                                        self.store.v(w).pos.clone()
+                                    }
+                                    None => vec![self.prog.pos(index)],
+                                };
+                                Bottom::incomplete(format!(
+                                    "invalid non-ground value {s} (must be concrete {w})"
+                                ))
+                                .at_all(&at)
+                            }
+                            _ => Bottom::eval(format!(
+                                "invalid index {} (invalid type {})",
+                                self.fmt_expr(index),
+                                k.name()
+                            ))
+                            .at(pos)
+                            .at(self.prog.pos(index)),
+                        };
+                        return Err(b.arc());
                     }
                 };
                 self.lookup(w, label, pos, false).map(Some)
