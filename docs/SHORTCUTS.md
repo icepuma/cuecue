@@ -33,6 +33,7 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-tools/src/go/unicode.rs`, `cuecue-stdlib/src/template/unicode.rs` | duplicate copies of Go's `IsPrint` tables | use the single `is_print`/`is_graphic` in `cuecue-syntax` | shortcuts |
 | `cuecue-stdlib` time parsing | a zone abbreviation is given offset 0 (assumes `Local` is UTC); Go uses the local zone's offset when the name matches it | use the `time.Local` port in `cuecue-registry/src/localtime.rs`, moved to a shared crate | shortcuts |
 | `cuecue-schema` `generate.rs`, `jsonschema/decode.rs`, `openapi/build.rs`; `cuecue-tools/src/trim.rs` | the `ponytail:` markers there (schema approximations; trim's sort is not Go's pdqsort) | port Go's code at each marker | shortcuts |
+| `cuecue-eval/src/store.rs` `reset` / `Store::recycled` | a vertex is reset and its arcs recycled by label; an arc still evaluating when its parent re-adds the label gets a fresh vertex. Go never resets a vertex, so arc identity never changes | add conjuncts to a live evaluation in place of `reset()`, as Go does | evaluator |
 | `Cargo.toml` dev profile | none: opt-level 2 for hot crates is CI speed only | the slow cases (`disjunctelim`, `mergeddisjunction`, `issue4512`) are perf bugs | perf |
 
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
