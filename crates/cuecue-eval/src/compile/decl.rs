@@ -568,7 +568,10 @@ impl Compiler<'_> {
         for cl in &ast[c.clauses] {
             match *cl {
                 AstClause::For {
-                    key, value, source, ..
+                    key,
+                    value,
+                    source,
+                    span,
                 } => {
                     let src = self.expr(source);
                     self.push_frame(1);
@@ -588,6 +591,7 @@ impl Compiler<'_> {
                         key,
                         value: vl,
                         src,
+                        pos: self.pos(span),
                     });
                 }
                 AstClause::If { condition, .. } => {
