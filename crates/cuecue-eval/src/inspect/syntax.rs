@@ -621,6 +621,93 @@ impl Runtime {
             .collect()
     }
 
+    /// An incomplete value as `cue eval` prints it (Go's fallback to expression mode in
+    /// `export.vertex`): its leaf conjuncts, conjunctions split, ordered by the kind of
+    /// expression and then position (Go's `cmpConjuncts`), each exported on its own and
+    /// joined by `&`.
+    pub fn leaf_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
+        let mut leaves = Vec::new();
+        let mut todo: Vec<Conjunct> = self.eng.store.v(v).conjuncts.clone();
+        todo.reverse();
+        while let Some(c) = todo.pop() {
+            if let ConjExpr::Expr(e) = c.expr
+                && let Ir::Unify(x, y) = *self.eng.prog.ir(e)
+            {
+                for x in [y, x] {
+                    todo.push(Conjunct {
+                        expr: ConjExpr::Expr(x),
+                        ..c.clone()
+                    });
+                }
+                continue;
+            }
+            leaves.push(c);
+        }
+        let order = |rt: &Self, c: &Conjunct| -> (u32, Option<crate::ir::Pos>) {
+            let ConjExpr::Expr(e) = c.expr else {
+                return (100, None);
+            };
+            let k = match rt.eng.prog.ir(e) {
+                Ir::Top => 0,
+                Ir::Basic(_) => 1,
+                Ir::FieldRef { .. } => 2,
+                Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => 10,
+                Ir::Bound { .. } => 20,
+                Ir::Struct(_) | Ir::List { .. } => 500,
+                Ir::Bottom(_) => 100,
+                _ => 25,
+            };
+            let p = rt.eng.prog.pos(e);
+            (k, (!p.is_none()).then_some(p))
+        };
+        // Go compares positions only when both have one; the sort is stable.
+        leaves.sort_by(|a, b| {
+            let ((ka, pa), (kb, pb)) = (order(self, a), order(self, b));
+            ka.cmp(&kb).then_with(|| match (pa, pb) {
+                (Some(pa), Some(pb)) => pa.cmp(&pb),
+                _ => std::cmp::Ordering::Equal,
+            })
+        });
+        let mut s = Syn {
+            rt: self,
+            piv: None,
+            merging: HashSet::new(),
+            postfix: postfix_aliases,
+            aliases: Vec::new(),
+            used: None,
+            links: Links::default(),
+            root: Some(v),
+        };
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for c in leaves {
+            let x = match c.expr {
+                ConjExpr::Expr(e) => {
+                    if seen.contains(&e) {
+                        continue;
+                    }
+                    seen.push(e);
+                    // Go's `expr`: a struct literal is merged on its own.
+                    if matches!(s.rt.eng.prog.ir(e), Ir::Struct(_)) {
+                        s.merge(vec![c], None, 0)
+                    } else {
+                        s.ir_syntax(e, c.env, 0)
+                    }
+                }
+                ConjExpr::Value(_) => {
+                    let t = s.rt.remake_conjunct(c);
+                    s.value_syntax(t)
+                }
+            };
+            out.push(x);
+        }
+        if out.len() == 1 {
+            out.pop().unwrap_or(Expr::Top)
+        } else {
+            Expr::And(out)
+        }
+    }
+
     fn remake_conjunct(&mut self, c: Conjunct) -> VertexId {
         let t = self.eng.store.new_vertex(Label::index(0), None);
         let tx = self.eng.store.vm(t);
