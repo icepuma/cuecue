@@ -26,6 +26,7 @@ pub mod regexp;
 pub mod strconv;
 pub mod strings;
 pub mod r#struct;
+pub mod text;
 pub mod time;
 pub mod uuid;
 
@@ -50,6 +51,8 @@ pub fn packages() -> Vec<Package> {
         strconv::package(),
         strings::package(),
         r#struct::package(),
+        text::tabwriter::package(),
+        text::template::package(),
         time::package(),
         uuid::package(),
     ]
