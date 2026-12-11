@@ -37,7 +37,9 @@ pub use cuecue_num::Int;
 pub use engine::{Engine, Limits};
 pub use error::{Bottom, ErrCode};
 pub use export::{ExportError, Exported};
-pub use inspect::{Attr, Constraint, Disjunction, FieldInfo, Literal, Reference};
+pub use inspect::{
+    Attr, Clause, Constraint, Decl, Disjunction, Elem, Expr, FieldInfo, Literal, Op, Reference,
+};
 pub use ir::{PkgId, Pos};
 pub use kind::{DefaultMode, Kind};
 pub use label::Label;

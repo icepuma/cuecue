@@ -1,6 +1,13 @@
 //! Introspection of evaluated values, for schema export and code generation (Go's
 //! `cue.Value.Fields`, `Expr`, `Default`, `IncompleteKind`, `ReferencePath`, `Attribute`, ...).
 
+mod expr;
+mod subsume;
+mod syntax;
+
+pub use expr::Op;
+pub use syntax::{Clause, Decl, Elem, Expr};
+
 use crate::export::ExportError;
 use crate::ir::{ArcType, Ir};
 use crate::kind::{DefaultMode, Kind};

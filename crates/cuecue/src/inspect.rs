@@ -3,7 +3,7 @@
 
 use crate::context::{Context, Value};
 use crate::error::Error;
-use cuecue_eval::{Attr, Constraint, Kind, Literal, Reference};
+use cuecue_eval::{Attr, Constraint, Expr, Kind, Literal, Op, Reference};
 
 /// A field of a struct or an element of a list.
 #[derive(Clone, Debug)]
@@ -151,6 +151,47 @@ impl Context {
     /// Where `v` points if it is declared by exactly one reference (`x: #A`).
     pub fn reference(&mut self, v: Value) -> Option<Reference> {
         self.rt.reference(v.0)
+    }
+
+    /// The top-level operation of `v` as written and its operands (Go's `Value.Expr`):
+    /// `#Score & >0` is `(And, [#Score, >0])`, `>0` is `(Greater, [0])`, a call
+    /// `(Call, [function, args...])`, a value with several conjuncts `And` of them.
+    pub fn expr(&mut self, v: Value) -> (Op, Vec<Value>) {
+        let (op, a) = self.rt.expr(v.0);
+        (op, a.into_iter().map(Value).collect())
+    }
+
+    /// The kind of `v` if it is concrete (Go's `Value.Kind`): structs and lists count, a
+    /// value with only bounds or validators is `BOTTOM`.
+    pub fn kind(&mut self, v: Value) -> Kind {
+        self.rt.kind(v.0)
+    }
+
+    /// The builtin function `v` is, qualified (`strings.MinRunes`, `close`).
+    pub fn func_name(&mut self, v: Value) -> Option<String> {
+        self.rt.func_name(v.0)
+    }
+
+    /// The conjuncts of `v` as written (Go's `Value.Source`).
+    pub fn syntax(&mut self, v: Value) -> Vec<Expr> {
+        self.rt.syntax(v.0)
+    }
+
+    /// `v` as `cue def` prints it: literal structs merged, references and other
+    /// expressions kept as written (`x: #Def & {5}`).
+    pub fn def_syntax(&mut self, v: Value) -> Expr {
+        self.rt.def_syntax(v.0)
+    }
+
+    /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
+    pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
+        self.rt.subsumes(a.0, b.0)
+    }
+
+    /// Whether `v` is closed through a definition, recursively (Go's
+    /// `IsClosedRecursively`), not only by `close()`.
+    pub fn is_closed_recursively(&mut self, v: Value) -> bool {
+        self.rt.is_closed_recursively(v.0)
     }
 
     /// Evaluates `v` fully, definitions included. With `concrete`, regular fields must be
@@ -356,5 +397,50 @@ mod recursion_tests {
             ctx.export_json(vs[0].1[1]).unwrap_or_default(),
             r#"[{"a":1}]"#
         );
+    }
+}
+
+#[cfg(test)]
+mod syntax_tests {
+    #![allow(clippy::unwrap_used, clippy::panic, clippy::many_single_char_names)]
+
+    use super::*;
+
+    #[test]
+    fn expr_splits_conjuncts() {
+        let mut ctx = Context::new();
+        let src = "#Score: number\ns: #Score & >0\nn: int32\nx: #Def & {5}\n#Def: int\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let s = ctx.lookup(root, "s").unwrap();
+        let (op, a) = ctx.expr(s);
+        assert_eq!((op, a.len()), (Op::And, 2));
+        assert_eq!(ctx.reference(a[0]).unwrap().path, ["#Score"]);
+        let (op, b) = ctx.expr(a[1]);
+        assert_eq!(op, Op::Greater);
+        assert!(matches!(ctx.literal(b[0]), Some(Literal::Num(_))));
+        let n = ctx.lookup(root, "n").unwrap();
+        assert!(matches!(ctx.syntax(n).as_slice(), [Expr::Type("int32")]));
+        let x = ctx.lookup(root, "x").unwrap();
+        let Expr::And(xs) = ctx.def_syntax(x) else {
+            panic!("not a conjunction")
+        };
+        assert!(matches!(&xs[0], Expr::Ident(i) if i == "#Def"));
+        assert!(
+            matches!(&xs[1], Expr::Struct(d) if matches!(d.as_slice(), [cuecue_eval::Decl::Embed(Expr::Num(_))]))
+        );
+    }
+
+    #[test]
+    fn subsumption_and_closedness() {
+        let mut ctx = Context::new();
+        let src = "a: >=0\nb: >1\nc: int\n#D: {x: {y: int}}\nd: #D\ne: close({x: {}})\n";
+        let root = ctx.compile_str("in.cue", src).unwrap();
+        let [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(|n| ctx.lookup(root, n).unwrap());
+        assert!(ctx.subsumes(a, b));
+        assert!(!ctx.subsumes(b, a));
+        assert!(!ctx.subsumes(c, a));
+        assert!(ctx.is_closed_recursively(d));
+        assert!(ctx.is_closed(e));
+        assert!(!ctx.is_closed_recursively(e));
     }
 }

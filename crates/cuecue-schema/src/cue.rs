@@ -19,16 +19,8 @@ pub struct CueValue<'c> {
 
 #[derive(Clone, Debug)]
 enum N {
-    /// A value with its bounds and validators.
     Value(Value),
-    /// A value without them (its constraints are listed beside it in an `&`).
-    Bare(Value),
-    /// A disjunct written as a reference.
-    Ref(Value, cuecue::Reference),
-    Bound(&'static str, Literal),
-    Call(String, Vec<Value>),
     Func(String),
-    Lit(Literal),
     /// `_`, the elements of a list nothing is known about.
     Top,
 }
@@ -53,7 +45,7 @@ impl<'c> CueValue<'c> {
 
     fn value(&self) -> Option<Value> {
         match self.node {
-            N::Value(v) | N::Bare(v) | N::Ref(v, _) => Some(v),
+            N::Value(v) => Some(v),
             _ => None,
         }
     }
@@ -129,104 +121,29 @@ fn is_builtin(pkg: &str) -> bool {
     STD.contains(&pkg)
 }
 
-fn bound_op(op: &str) -> Op {
-    match op {
-        "<" => Op::Less,
-        "<=" => Op::LessEqual,
-        ">" => Op::Greater,
-        ">=" => Op::GreaterEqual,
-        "==" => Op::Equal,
-        "!=" => Op::NotEqual,
-        "=~" => Op::RegexMatch,
-        "!~" => Op::NotRegexMatch,
-        _ => Op::Other,
-    }
-}
-
 impl SchemaValue for CueValue<'_> {
     fn expr(&self) -> (Op, Vec<Self>) {
         match &self.node {
             N::Value(v) => {
-                let v = *v;
-                let mut ctx = self.ctx.borrow_mut();
-                if ctx.reference(v).is_some() {
-                    return (Op::None, Vec::new());
-                }
-                if let Some(d) = ctx.disjunction(v) {
-                    let mut refs = d.references.into_iter();
-                    let a = d
-                        .values
-                        .into_iter()
-                        .map(|x| match refs.next().flatten() {
-                            Some(r) => self.with(N::Ref(x, r)),
-                            None => self.with(N::Value(x)),
-                        })
-                        .collect();
-                    return (Op::Or, a);
-                }
-                let cs = ctx.constraints(v);
-                if cs.is_empty() {
-                    return (Op::None, Vec::new());
-                }
-                if let [
-                    Constraint::Bound {
-                        op: op @ ("==" | "!="),
-                        value,
-                    },
-                ] = cs.as_slice()
-                {
-                    return (
-                        bound_op(op),
-                        vec![self.with(N::Lit(literal(value.clone())))],
-                    );
-                }
-                // ponytail: the facade does not say whether the kind was written (`int & >0`)
-                // or implied by the constraints (`>0`); drop it only when it adds nothing.
-                let implied = cs.iter().fold(Kind::TOP.0, |k, c| {
-                    k & self
-                        .with(match c {
-                            Constraint::Bound { op, value } => N::Bound(op, literal(value.clone())),
-                            Constraint::Validator { name, .. } => N::Func(name.clone()),
-                        })
-                        .incomplete_kind()
-                        .0
-                });
-                let mut vals = ctx.validators(v).into_iter();
-                let mut a = Vec::new();
-                let kind = ctx.incomplete_kind(v).bits();
-                // A list conjunct (`[bool, bool] & list.UniqueItems()`) is kept: its elements
-                // are not implied by the validators.
-                let list_body = kind == Kind::LIST.0
-                    && (ctx.list_info(v) == Some(false)
-                        || !ctx.fields(v).is_empty()
-                        || ctx.any_element(v).is_some());
-                if kind != implied || list_body {
-                    a.push(self.with(N::Bare(v)));
-                }
-                for c in cs {
-                    a.push(self.with(match c {
-                        Constraint::Bound { op, value } => N::Bound(op, literal(value)),
-                        Constraint::Validator { name, .. } => {
-                            N::Call(name, vals.next().map_or_else(Vec::new, |(_, a)| a))
-                        }
-                    }));
-                }
-                // A lone bound is the expression itself (Go: `>=1` is a unary expression).
-                if let [
-                    x @ CueValue {
-                        node: N::Bound(..), ..
-                    },
-                ] = a.as_slice()
-                {
-                    return x.expr();
-                }
-                (Op::And, a)
-            }
-            N::Bound(op, l) => (bound_op(op), vec![self.with(N::Lit(l.clone()))]),
-            N::Call(name, args) => {
-                let mut a = vec![self.with(N::Func(name.clone()))];
-                a.extend(args.iter().map(|&x| self.with(N::Value(x))));
-                (Op::Call, a)
+                let (op, a) = self.ctx.borrow_mut().expr(*v);
+                let op = match op {
+                    cuecue::Op::None => Op::None,
+                    cuecue::Op::And => Op::And,
+                    cuecue::Op::Or => Op::Or,
+                    cuecue::Op::Selector => Op::Selector,
+                    cuecue::Op::Spread => Op::Spread,
+                    cuecue::Op::RegexMatch => Op::RegexMatch,
+                    cuecue::Op::NotRegexMatch => Op::NotRegexMatch,
+                    cuecue::Op::Equal => Op::Equal,
+                    cuecue::Op::NotEqual => Op::NotEqual,
+                    cuecue::Op::Less => Op::Less,
+                    cuecue::Op::LessEqual => Op::LessEqual,
+                    cuecue::Op::Greater => Op::Greater,
+                    cuecue::Op::GreaterEqual => Op::GreaterEqual,
+                    cuecue::Op::Call => Op::Call,
+                    _ => Op::Other,
+                };
+                (op, a.into_iter().map(|x| self.with(N::Value(x))).collect())
             }
             _ => (Op::None, Vec::new()),
         }
@@ -235,7 +152,6 @@ impl SchemaValue for CueValue<'_> {
     fn reference(&self) -> Option<(Self, CuePath)> {
         let r = match &self.node {
             N::Value(v) => self.ctx.borrow_mut().reference(*v)?,
-            N::Ref(_, r) => r.clone(),
             _ => return None,
         };
         if is_builtin(&r.package) {
@@ -258,29 +174,16 @@ impl SchemaValue for CueValue<'_> {
         if let Some(l) = self.literal() {
             return lit_kind(&l);
         }
-        let k = self.incomplete_kind();
-        if self.value().is_some() && (k == Kind::STRUCT || k == Kind::LIST) {
-            k
-        } else {
-            Kind::BOTTOM
+        match self.value() {
+            Some(v) => Kind(self.ctx.borrow_mut().kind(v).bits()),
+            None => Kind::BOTTOM,
         }
     }
 
     fn incomplete_kind(&self) -> Kind {
         match &self.node {
-            N::Value(v) | N::Bare(v) | N::Ref(v, _) => {
-                Kind(self.ctx.borrow_mut().incomplete_kind(*v).bits())
-            }
-            N::Bound(op, l) => match (bound_op(op), l) {
-                (Op::RegexMatch | Op::NotRegexMatch, _) => Kind::STRING,
-                // Go's `BoundValue.Kind`.
-                (Op::NotEqual, Literal::Null) => Kind(Kind::TOP.0 & !Kind::NULL.0),
-                (Op::NotEqual, Literal::Int(_) | Literal::Float(_)) => Kind::NUMBER,
-                (Op::NotEqual, l) => lit_kind(l),
-                (_, Literal::Int(_) | Literal::Float(_)) => Kind::NUMBER,
-                (_, l) => lit_kind(l),
-            },
-            N::Call(name, _) | N::Func(name) => match name.split('.').next().unwrap_or("") {
+            N::Value(v) => Kind(self.ctx.borrow_mut().incomplete_kind(*v).bits()),
+            N::Func(name) => match name.split('.').next().unwrap_or("") {
                 "strings" | "time" => Kind::STRING,
                 "list" => Kind::LIST,
                 "math" => Kind::NUMBER,
@@ -288,16 +191,12 @@ impl SchemaValue for CueValue<'_> {
                 _ => Kind::TOP,
             },
             N::Top => Kind::TOP,
-            N::Lit(l) => lit_kind(l),
         }
     }
 
     fn literal(&self) -> Option<Literal> {
         match &self.node {
-            N::Value(v) | N::Bare(v) | N::Ref(v, _) => {
-                self.ctx.borrow_mut().literal(*v).map(literal)
-            }
-            N::Lit(l) => Some(l.clone()),
+            N::Value(v) => self.ctx.borrow_mut().literal(*v).map(literal),
             _ => None,
         }
     }
@@ -305,16 +204,21 @@ impl SchemaValue for CueValue<'_> {
     fn func_name(&self) -> Option<String> {
         match &self.node {
             N::Func(n) => Some(n.clone()),
-            N::Value(_) | N::Ref(..) => match self.reference() {
-                Some((
-                    CueValue {
-                        node: N::Func(n), ..
-                    },
-                    _,
-                )) => Some(n),
-                _ => None,
-            },
-            _ => None,
+            N::Value(v) => {
+                if let Some(n) = self.ctx.borrow_mut().func_name(*v) {
+                    return Some(n);
+                }
+                match self.reference() {
+                    Some((
+                        CueValue {
+                            node: N::Func(n), ..
+                        },
+                        _,
+                    )) => Some(n),
+                    _ => None,
+                }
+            }
+            N::Top => None,
         }
     }
 
@@ -380,7 +284,15 @@ impl SchemaValue for CueValue<'_> {
     }
 
     fn is_closed_recursively(&self) -> bool {
-        false
+        self.value()
+            .is_some_and(|v| self.ctx.borrow_mut().is_closed_recursively(v))
+    }
+
+    fn subsumes(&self, other: &Self) -> bool {
+        match (self.value(), other.value()) {
+            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes(a, b),
+            _ => false,
+        }
     }
 
     fn is_fully_concrete(&self) -> bool {
@@ -405,9 +317,6 @@ impl SchemaValue for CueValue<'_> {
     }
 
     fn concrete(&self) -> Option<Literal> {
-        if let N::Lit(l) = &self.node {
-            return Some(l.clone());
-        }
         let v = self.value()?;
         let mut ctx = self.ctx.borrow_mut();
         ctx.validate(v, true).ok()?;
