@@ -52,6 +52,9 @@ pub struct CompileError {
     pub path: String,
     pub msg: String,
     pub pos: Pos,
+    /// A position the message names (Go's `previous declaration at …`), which the host
+    /// appends to the message.
+    pub prev: Option<Pos>,
 }
 
 /// What an identifier is bound to.
@@ -113,6 +116,9 @@ pub(crate) struct Compiler<'a> {
     dyn_keys: FxMap<(u32, AstExpr), ExprId>,
     /// Host values to inject ([`Injection`]).
     pub(crate) injections: &'a [Injection<'a>],
+    /// Doc comments of the field-chain heads above the field being compiled (`// d` of
+    /// `// d\na: b: x`), which document the chain's leaf (Go's `ast.ResolveComments`).
+    chain_docs: Vec<Arc<str>>,
     file: u32,
     ast: &'a Ast,
     src: &'a str,
@@ -142,6 +148,7 @@ impl<'a> Compiler<'a> {
             used_imports: FxSet::default(),
             keys: Vec::new(),
             dyn_keys: FxMap::default(),
+            chain_docs: Vec::new(),
             injections: &[],
             file: 0,
             ast: empty,
@@ -191,8 +198,17 @@ impl<'a> Compiler<'a> {
             self.src = f.src;
             self.used_imports.clear();
             let mut frame = Frame::default();
+            // Go's `build.Instance` import checks look at the file's fields by name.
+            let mut fields: FxMap<Box<str>, Pos> = FxMap::default();
+            for d in &f.ast[f.ast.file.decls] {
+                if let cuecue_syntax::Decl::Field(field) = d
+                    && let cuecue_syntax::Label::Ident(id) = field.label
+                {
+                    fields.insert(f.ast.name(id.name).into(), self.pos(field.span));
+                }
+            }
             for spec in &f.ast[f.ast.file.imports] {
-                self.add_import(&mut frame, spec);
+                self.add_import(&mut frame, spec, &mut fields);
             }
             self.frames.push(frame);
             let sc = f.ast[f.ast.file.attrs].iter().any(|a| {
@@ -261,7 +277,12 @@ impl<'a> Compiler<'a> {
         self.prog.struct_attr_pos.insert(sid, pos);
     }
 
-    fn add_import(&mut self, frame: &mut Frame, spec: &cuecue_syntax::ImportSpec) {
+    fn add_import(
+        &mut self,
+        frame: &mut Frame,
+        spec: &cuecue_syntax::ImportSpec,
+        fields: &mut FxMap<Box<str>, Pos>,
+    ) {
         let raw = spec.path.text(self.src);
         let Ok(Ok(path)) =
             cuecue_syntax::literal::unquote(raw).map(cuecue_syntax::literal::Unquoted::into_string)
@@ -284,15 +305,38 @@ impl<'a> Compiler<'a> {
             None => default.clone(),
         };
         let alias = name != default;
+        let pos = self.pos(spec.span);
+        // Go's `loadFile`: an import named like a field of the file (or an earlier import)
+        // is reported and not bound.
+        if let Some(&prev) = fields.get(name.as_str()) {
+            self.errors.push(CompileError {
+                path: String::new(),
+                prev: Some(prev),
+                msg: format!("{name} redeclared as imported package name"),
+                pos,
+            });
+            return;
+        }
+        fields.insert(name.as_str().into(), pos);
+        let what = match spec.name {
+            Some(_) => format!("\"{path}\" as {name}"),
+            None => format!("\"{path}\""),
+        };
         match (self.imports)(&path) {
             Some(pkg) => {
-                let what = match spec.name {
-                    Some(_) => format!("\"{path}\" as {name}"),
-                    None => format!("\"{path}\""),
-                };
-                let pos = self.pos(spec.span);
                 frame.imports.push((name.as_str().into(), what, pos));
                 frame.names.insert(name.into(), Binding::Import(pkg, alias));
+            }
+            // Go's `Runtime.buildSpec`: a path without a dot names a builtin package. The
+            // import is still checked for use.
+            None if !path.contains('.') => {
+                self.errors.push(CompileError {
+                    path: String::new(),
+                    prev: None,
+                    msg: format!("builtin package {path:?} undefined"),
+                    pos,
+                });
+                frame.imports.push((name.as_str().into(), what, pos));
             }
             None => self.err_at(spec.path.start, format!("import failed: {path}")),
         }
@@ -318,6 +362,7 @@ impl<'a> Compiler<'a> {
         let msg: String = msg.into();
         self.errors.push(CompileError {
             path: self.path.join("."),
+            prev: None,
             msg: msg.clone(),
             pos,
         });
@@ -331,6 +376,7 @@ impl<'a> Compiler<'a> {
         };
         self.errors.push(CompileError {
             path: String::new(),
+            prev: None,
             msg,
             pos,
         });
@@ -349,6 +395,7 @@ impl<'a> Compiler<'a> {
                 if !self.used_imports.contains(&name) {
                     self.errors.push(CompileError {
                         path: String::new(),
+                        prev: None,
                         msg: format!("imported and not used: {what}"),
                         pos,
                     });
@@ -356,8 +403,10 @@ impl<'a> Compiler<'a> {
             }
             for (name, pos, id) in f.lets {
                 if !self.used_lets.contains(&id) {
+                    // Go reports it at the struct whose scope is closed (`c.path()`).
                     self.errors.push(CompileError {
-                        path: String::new(),
+                        path: self.path.join("."),
+                        prev: None,
                         msg: format!("unreferenced alias or let clause {name}"),
                         pos,
                     });
@@ -526,7 +575,8 @@ mod tests {
         // `d`'s struct: `e` is first, the pattern follows a blank line; the file: `b`.
         assert!(secs.contains(&&[1][..]), "{secs:?}");
         assert_eq!(secs.iter().filter(|s| !s.is_empty()).count(), 2);
-        assert_eq!(prog.meta.values().filter(|m| m.section).count(), 1);
+        // `b` and the pattern constraint, which records its meta like a field.
+        assert_eq!(prog.meta.values().filter(|m| m.section).count(), 2);
 
         let src = "import _s \"strings\"\nimport \"list\"\na: _s.ToUpper(\"x\")\nb: list.Sum\n";
         let p = parse_file(src, FileId(0));

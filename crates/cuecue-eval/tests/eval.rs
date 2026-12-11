@@ -24,7 +24,10 @@ fn export(src: &str) -> Result<String, String> {
     let root = rt.root(id);
     rt.export_json(root).map_err(|es| {
         es.iter()
-            .map(|e| format!("{}: {}", rt.path_string(&e.path), e.err.msg))
+            .map(|e| {
+                let path = e.err.path.as_deref().unwrap_or(&e.path);
+                format!("{}: {}", rt.path_string(path), e.err.msg)
+            })
             .collect::<Vec<_>>()
             .join("\n")
     })
@@ -442,7 +445,7 @@ fn calling_a_value_that_may_become_a_function_is_incomplete() {
         "#X: {\n\t_f: _\n\ta: string\n\tb: _f(a)\n}\nx: #X & {_f: len, a: \"foo\"}",
         r#"{"x":{"a":"foo","b":3}}"#,
     );
-    fails("f: 1\nb: f(2)", "cannot call non-function 1");
+    fails("f: 1\nb: f(2)", "cannot call non-function f (type int)");
 }
 
 #[test]
@@ -550,6 +553,17 @@ fn embedded_own_field_embeds_what_the_embedding_adds() {
     );
 }
 
+/// Go's `selectErrors`: disjuncts failing alike are reported once, as the error of the field
+/// that failed rather than as "N errors in empty disjunction".
+#[test]
+fn disjuncts_failing_alike_report_one_error() {
+    let e = export("x: {t: \"a\"} | {t: \"a\", u: 1} | {t: \"a\", v: 1}\nx: t: \"b\"").unwrap_err();
+    assert!(
+        !e.contains('\n') && e.starts_with("x.t: conflicting values"),
+        "{e}"
+    );
+}
+
 #[test]
 fn repeat_counts_are_bounded_like_go() {
     fails(
@@ -609,7 +623,7 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
          tasks: [string]: ((#Task | #Group) & {_kind: \"task\"}) | [...#Node]\n\
          tasks: n0: cmd: \"x\"\n",
     );
-    for i in 1..7 {
+    for i in 1..25 {
         let p = i - 1;
         src += &[
             "tasks: n",
@@ -622,7 +636,7 @@ fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
     }
     let out = export(&src).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        out.contains(r#""n6":{"cmd":"x","deps":[{"cmd":"x","deps""#),
+        out.contains(r#""n24":{"cmd":"x","deps":[{"cmd":"x","deps""#),
         "{out}"
     );
 }

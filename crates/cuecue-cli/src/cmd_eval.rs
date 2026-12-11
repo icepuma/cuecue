@@ -17,9 +17,16 @@ fn reject_unsupported(a: &EvalArgs) -> Result<()> {
             "unknown shorthand flag: 'n' in -n".to_owned()
         }));
     }
-    if EvalArgs::on(a.with_context) && a.path.is_empty() && !EvalArgs::on(a.list) {
+    // Go's `parsePlacementFlags`.
+    if a.path.is_empty() && !EvalArgs::on(a.list) && !EvalArgs::on(a.files) {
+        if EvalArgs::on(a.with_context) {
+            return Err(Fail::new(
+                "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
+            ));
+        }
+    } else if !a.schema.is_empty() {
         return Err(Fail::new(
-            "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
+            "cannot combine --schema flag with flag \"path\", \"list\", or \"files\"",
         ));
     }
     Ok(())
@@ -36,6 +43,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
     build.exprs.clone_from(&a.expression);
     build.split = a.merge == Some(false);
     build.package = a.package.clone().filter(|_| !EvalArgs::on(a.force));
+    build.schema_package.clone_from(&a.package);
     LoadOpts {
         build,
         tags: &a.inject,
@@ -85,6 +93,14 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
         }
         return sink.write(&sink.cue(&texts));
     }
+    if sink.format == Format::Textproto {
+        // Go's `textproto.Encoder` writes each value (already unified with any -d schema).
+        let mut out = String::new();
+        for (_, v) in l.values.clone() {
+            out.push_str(&l.ctx.textproto(v)?);
+        }
+        return sink.write(&out);
+    }
     if EvalArgs::on(a.list) && !has_data(&a.args) {
         let all = docs.into_iter().map(|(_, e)| e).collect();
         docs = vec![(String::new(), cuecue::Exported::List(all))];
@@ -107,7 +123,15 @@ fn has_data(args: &[String]) -> bool {
     args.iter().any(|a| {
         a.ends_with(':')
             || [
-                ".json", ".jsonl", ".ldjson", ".ndjson", ".yaml", ".yml", ".toml",
+                ".json",
+                ".jsonl",
+                ".ldjson",
+                ".ndjson",
+                ".yaml",
+                ".yml",
+                ".toml",
+                ".textproto",
+                ".textpb",
             ]
             .iter()
             .any(|e| a.ends_with(e))
@@ -204,8 +228,10 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         let id = (n > 1).then(|| a.expression[i % n].as_str());
         if !ignore && let Err(e) = l.ctx.validate(v, EvalArgs::on(a.concrete)) {
+            // Go heads the error with the expression, or else the instance's ID when there
+            // are several instances.
             let mut msg = String::new();
-            if let Some(id) = id {
+            if let Some(id) = id.or(Some(l.ids[i].as_str()).filter(|s| !s.is_empty())) {
                 let _ = writeln!(msg, "// {id}");
             }
             let _ = writeln!(msg, "{}", Fail::from(e).msg);
@@ -407,28 +433,9 @@ const SCHEMA: &str = "\0schema";
 /// [`input::load`].
 fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> {
     let (schemas, rest) = crate::cmd_import::split_schemas(a)?;
-    if schemas.is_empty() {
+    if schemas.is_empty() || !rest.is_empty() {
+        // With other inputs, the library reads the schema files into their instance.
         return input::load(env, &a.args, lopts);
-    }
-    if !rest.is_empty() {
-        // Schema files constrain the values of the other inputs.
-        let mut loaded = input::load(env, &rest, lopts)?;
-        let mut vs = Vec::new();
-        for s in &schemas {
-            vs.push(
-                loaded
-                    .ctx
-                    .compile_source_mapped(&s.display, &s.text, &s.src, &s.map)?,
-            );
-        }
-        for i in 0..loaded.values.len() {
-            let mut all = vs.clone();
-            all.push(loaded.values[i].1);
-            loaded.values[i].1 = loaded.ctx.unify(&all);
-            // Go's `placeValue`: no placement with imported schema files.
-            loaded.places[i].clear();
-        }
-        return Ok(loaded);
     }
     let mut ctx = cuecue::Context::new();
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
@@ -442,10 +449,12 @@ fn load(env: &Env, a: &EvalArgs, lopts: &LoadOpts<'_>) -> Result<input::Loaded> 
         values: Vec::new(),
         heads: Vec::new(),
         places: Vec::new(),
+        ids: Vec::new(),
     };
     l.values = l.ctx.expressions(v, &a.expression)?;
     l.heads = vec![SCHEMA.to_owned(); l.values.len()];
     l.places = vec![Vec::new(); l.values.len()];
+    l.ids = vec![String::new(); l.values.len()];
     Ok(l)
 }
 

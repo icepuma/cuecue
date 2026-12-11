@@ -10,9 +10,9 @@ use std::sync::Arc;
 use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::ArcType;
+use crate::ir::{ArcType, Pos};
 use crate::kind::DefaultMode;
-use crate::store::{DisjKey, Disjunct, Status, VertexId};
+use crate::store::{ConjExpr, DisjKey, Disjunct, Status, VertexId};
 use crate::value::Value;
 
 /// A result of the cross product so far (Go's disjunct `nodeContext`): the terms chosen,
@@ -42,6 +42,9 @@ impl Engine {
         let disjs = ctx.disjunctions.clone();
         let ex = self.store.v(v).extra.as_ref();
         let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
+        // Within a disjunct, the disjunctions it leaves to later steps of the enclosing cross
+        // product stay left out in its own disjuncts.
+        let inherited: Vec<DisjKey> = ex.map_or_default(|e| e.deferred.clone());
         let left = ex.map_or(DefaultMode::Maybe, |e| e.left_mode);
         let mut cross = vec![Partial {
             choices: base.clone(),
@@ -49,9 +52,14 @@ impl Engine {
             orig: DefaultMode::Maybe,
             value: Value::Vertex(v),
         }];
+        // Go: within a disjunct that is only attempted (an earlier step of an enclosing cross
+        // product), no step finalizes, as more conjuncts may still come.
+        let outer_attempt = self.outer_attempt_only(v);
         for (k, d) in disjs.iter().enumerate() {
-            let last = k + 1 == disjs.len();
-            let deferred: Vec<DisjKey> = disjs[k + 1..].iter().map(|x| x.key).collect();
+            let last = k + 1 == disjs.len() && !outer_attempt;
+            let deferred: Vec<DisjKey> = (inherited.iter().copied())
+                .chain(disjs[k + 1..].iter().map(|x| x.key))
+                .collect();
             let mut errs: Vec<Arc<Bottom>> = Vec::new();
             let mut tmp: Vec<(Partial, VertexId)> = Vec::new();
             let (mut left_drops, mut right_drops) = (true, true);
@@ -60,7 +68,7 @@ impl Engine {
                     let m = DefaultMode::of_term(d.has_defaults, *marked);
                     let mut choices = p.choices.clone();
                     choices.push((d.key, u32::try_from(j).unwrap_or(u32::MAX)));
-                    let dv = self.disjunct_vertex(v, choices.clone(), &deferred, p.mode);
+                    let dv = self.disjunct_vertex(v, choices.clone(), &deferred, p.mode, !last);
                     // Until the last step a disjunct misses the deferred disjunctions: like
                     // Go's `attemptOnly`, it is only expanded, and only its own errors that no
                     // further conjunct can resolve eliminate it.
@@ -139,7 +147,7 @@ impl Engine {
                 }
             }
             if dst.is_empty() {
-                self.empty_disjunction(v, errs);
+                self.empty_disjunction(v, &errs);
                 return;
             }
             cross = dst;
@@ -186,6 +194,7 @@ impl Engine {
         choices: Vec<(DisjKey, u32)>,
         deferred: &[DisjKey],
         left: DefaultMode,
+        attempt_only: bool,
     ) -> VertexId {
         let dv = self.store.new_vertex(self.store.v(v).label, Some(v));
         let conjuncts = self.store.v(v).conjuncts.clone();
@@ -198,17 +207,35 @@ impl Engine {
         ex.choices = choices;
         ex.deferred = deferred.to_vec();
         ex.left_mode = left;
+        ex.attempt_only = attempt_only;
         dv
+    }
+
+    /// Whether the nearest disjunct at or above `v` is only attempted (Go's `outerRunMode`).
+    fn outer_attempt_only(&self, v: VertexId) -> bool {
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let x = self.store.v(c);
+            if x.is_disjunct {
+                return x.extra.as_ref().is_some_and(|e| e.attempt_only);
+            }
+            cur = x.parent;
+        }
+        false
     }
 
     /// Go's `appendDisjunct`: adds `x` unless an equal result is there, whose default mode
     /// then becomes `Is` if `x`'s is.
     fn append_disjunct(&mut self, out: &mut Vec<Partial>, x: Partial) {
         for d in out.iter_mut() {
-            if self.comparable(&d.value)
-                && self.comparable(&x.value)
-                && self.same_value(&d.value, &x.value)
-            {
+            let same = if self.comparable(&d.value) && self.comparable(&x.value) {
+                self.same_value(&d.value, &x.value)
+            } else if let (Value::Vertex(a), Value::Vertex(b)) = (&d.value, &x.value) {
+                self.equal_partial(*a, *b)
+            } else {
+                false
+            };
+            if same {
                 if x.mode == DefaultMode::Is {
                     d.mode = DefaultMode::Is;
                 }
@@ -216,6 +243,79 @@ impl Engine {
             }
         }
         out.push(x);
+    }
+
+    /// Go's `equalPartialNode`: whether two disjuncts that are not finalized yet are equal so
+    /// far. Their values so far are equal, they have the same fields, and the conjuncts still
+    /// to evaluate are the same expressions (Go's `equalTasks`).
+    fn equal_partial(&mut self, x: VertexId, y: VertexId) -> bool {
+        let (x, y) = (self.store.deref(x), self.store.deref(y));
+        if x == y {
+            return true;
+        }
+        let (xs, ys) = (self.store.v(x), self.store.v(y));
+        match (
+            xs.status >= Status::Finalizing,
+            ys.status >= Status::Finalizing,
+        ) {
+            (true, true) => return self.same_value(&Value::Vertex(x), &Value::Vertex(y)),
+            (false, false) => {}
+            _ => return false,
+        }
+        if xs.err.is_some()
+            || ys.err.is_some()
+            || xs.kind != ys.kind
+            || xs.is_struct != ys.is_struct
+            || xs.is_list != ys.is_list
+            || xs.list_open != ys.list_open
+            || xs.is_disjunction
+            || ys.is_disjunction
+            || xs.arcs.len() != ys.arcs.len()
+            || xs.patterns().len() != ys.patterns().len()
+            || xs.allowed().len() != ys.allowed().len()
+        {
+            return false;
+        }
+        // Only an unevaluated vertex still has its conjuncts to evaluate; a disjunct's own are
+        // those of the disjunction's vertex.
+        if xs.status == Status::Unprocessed || ys.status == Status::Unprocessed {
+            let key = |c: &crate::store::Conjunct| match &c.expr {
+                ConjExpr::Expr(e) => (0, e.0),
+                ConjExpr::Value(Value::Vertex(w)) => (1, w.0),
+                ConjExpr::Value(_) => (2, 0),
+            };
+            let mut a: Vec<_> = xs.conjuncts.iter().map(key).collect();
+            let mut b: Vec<_> = ys.conjuncts.iter().map(key).collect();
+            a.sort_unstable();
+            b.sort_unstable();
+            if a != b || a.contains(&(2, 0)) {
+                return false;
+            }
+        }
+        let (ax, ay) = (xs.arcs.clone(), ys.arcs.clone());
+        match (xs.scalar.clone(), ys.scalar.clone()) {
+            (None, None) => {}
+            (Some(a), Some(b)) => {
+                if !self.same_value(&a, &b) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        for a in ax {
+            let la = (self.store.v(a).label, self.store.v(a).arc_type);
+            let Some(b) = ay
+                .iter()
+                .copied()
+                .find(|&b| (self.store.v(b).label, self.store.v(b).arc_type) == la)
+            else {
+                return false;
+            };
+            if !self.equal_partial(a, b) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether `x` can be compared with another result: it is no partial disjunct whose
@@ -233,16 +333,8 @@ impl Engine {
     }
 
     /// All terms of a disjunction failed.
-    fn empty_disjunction(&mut self, v: VertexId, mut errs: Vec<Arc<Bottom>>) {
-        let b = if errs.len() == 1 {
-            errs.pop()
-                .unwrap_or_else(|| Bottom::eval("empty disjunction").arc())
-        } else {
-            let code = errs.iter().map(|e| e.code).max().unwrap_or(ErrCode::Eval);
-            let mut b = Bottom::new(code, format!("{} errors in empty disjunction:", errs.len()));
-            b.children = errs;
-            b.arc()
-        };
+    fn empty_disjunction(&mut self, v: VertexId, errs: &[Arc<Bottom>]) {
+        let b = self.disjunct_error(v, errs);
         self.add_err(v, b);
     }
 
@@ -348,7 +440,13 @@ impl Engine {
         if let Some(e) = &x.err
             && e.code != ErrCode::Cycle
         {
-            return Some(e.clone());
+            // An error keeps the path of the field it is in (Go's `errNode`).
+            if e.path.is_some() {
+                return Some(e.clone());
+            }
+            let mut e = (**e).clone();
+            e.path = Some(self.path_of(v));
+            return Some(e.arc());
         }
         if x.status != Status::Final && x.status != Status::Finalizing {
             return None;
@@ -364,4 +462,158 @@ impl Engine {
         }
         None
     }
+
+    /// The error of a disjunction none of whose disjuncts survived (Go's `collectErrors` and
+    /// `disjunctError`): user errors (`_|_`) take precedence, the others then only lend
+    /// their positions; a single remaining error is reported as is.
+    fn disjunct_error(&self, v: VertexId, errs: &[Arc<Bottom>]) -> Arc<Bottom> {
+        let (user, others): (Vec<_>, Vec<_>) =
+            errs.iter().cloned().partition(|e| e.code == ErrCode::User);
+        let code = others.iter().map(|e| e.code).fold(ErrCode::Eval, |a, b| {
+            if go_rank(b) > go_rank(a) { b } else { a }
+        });
+        let mut disjuncts = self.select_errors(v, &others);
+        let mut pos = Vec::new();
+        if !user.is_empty() {
+            pos = std::mem::replace(&mut disjuncts, self.select_errors(v, &user));
+        }
+        if disjuncts.is_empty() {
+            return Bottom::new(code, "empty disjunction").arc();
+        }
+        let disjuncts = self.sanitize(v, disjuncts);
+        let extra = pos.first().map_or_default(|e| input_positions(e));
+        if let [only] = disjuncts.as_slice() {
+            let mut b = (**only).clone();
+            b.code = code;
+            return b.at_all(&extra).arc();
+        }
+        let mut b = Bottom::new(
+            code,
+            format!("{} errors in empty disjunction:", disjuncts.len()),
+        )
+        .at_all(&extra);
+        b.children = disjuncts;
+        b.arc()
+    }
+
+    /// The errors of failed disjuncts worth reporting (Go's `selectErrors`): all of a few;
+    /// of more, only those adding a position or, at a shared position, a message.
+    fn select_errors(&self, v: VertexId, a: &[Arc<Bottom>]) -> Vec<Arc<Bottom>> {
+        let mut errs: Vec<Arc<Bottom>> = Vec::new();
+        let append = |errs: &mut Vec<Arc<Bottom>>, b: &Arc<Bottom>| {
+            for e in flatten(b) {
+                if !errs.iter().any(|x| Arc::ptr_eq(x, &e)) {
+                    errs.push(e);
+                }
+            }
+        };
+        if a.len() <= 2 {
+            for b in a {
+                append(&mut errs, b);
+            }
+            return errs;
+        }
+        // Go keeps the errors from the first incomplete one on, if there is one.
+        let first = a
+            .iter()
+            .position(|b| go_rank(b.code) >= go_rank(ErrCode::Incomplete))
+            .unwrap_or(0);
+        let mut seen: Vec<(Option<Pos>, String)> = Vec::new();
+        for b in &a[first..] {
+            let list = flatten(b);
+            let msg = if list.len() == 1 {
+                self.render(v, &list[0])
+            } else {
+                String::new()
+            };
+            let mut add = |p: Option<Pos>| {
+                if (p.is_none() || seen.iter().any(|(q, _)| *q == p))
+                    && (msg.is_empty() || seen.iter().any(|(q, m)| *q == p && *m == msg))
+                {
+                    return false;
+                }
+                seen.push((p, msg.clone()));
+                append(&mut errs, b);
+                true
+            };
+            if add(position(&list[0])) {
+                continue;
+            }
+            for p in input_positions(&list[0]) {
+                if add(Some(p)) {
+                    break;
+                }
+            }
+        }
+        errs
+    }
+
+    /// Drops errors with the position, path and message of an earlier one (Go's
+    /// `errors.Sanitize`; ordering is left to the reporting).
+    fn sanitize(&self, v: VertexId, errs: Vec<Arc<Bottom>>) -> Vec<Arc<Bottom>> {
+        let mut out = Vec::new();
+        let mut keys: Vec<(Option<Pos>, String)> = Vec::new();
+        for e in errs {
+            let k = (position(&e), self.render(v, &e));
+            if !keys.contains(&k) {
+                keys.push(k);
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    /// An error as Go's `Error()` renders it: `path: message`, the path being that of the
+    /// disjunction unless the error has its own.
+    fn render(&self, v: VertexId, e: &Bottom) -> String {
+        let path = match &e.path {
+            Some(p) => self.path_string(p),
+            None => self.path_string(&self.path_of(v)),
+        };
+        if path.is_empty() {
+            e.msg.clone()
+        } else {
+            format!("{path}: {}", e.msg)
+        }
+    }
+}
+
+/// Go's order of error codes (`adt.ErrorCode`): a failed disjunction takes the highest code
+/// of its disjuncts.
+fn go_rank(c: ErrCode) -> u8 {
+    match c {
+        ErrCode::Eval => 0,
+        ErrCode::User => 1,
+        ErrCode::StructuralCycle => 2,
+        ErrCode::Incomplete => 3,
+        ErrCode::Cycle => 4,
+    }
+}
+
+/// The errors an error stands for: itself, then those it lists (Go's `errors.Errors`).
+fn flatten(b: &Arc<Bottom>) -> Vec<Arc<Bottom>> {
+    if b.children.is_empty() {
+        return vec![b.clone()];
+    }
+    let mut head = (**b).clone();
+    head.children = Vec::new();
+    let mut out = vec![head.arc()];
+    for c in &b.children {
+        out.extend(flatten(c));
+    }
+    out
+}
+
+/// Go's `Position()`: the primary position, if any.
+fn position(b: &Bottom) -> Option<Pos> {
+    if b.primary {
+        b.pos.first().copied()
+    } else {
+        None
+    }
+}
+
+/// Go's `InputPositions()`: the positions other than the primary one.
+fn input_positions(b: &Bottom) -> Vec<Pos> {
+    b.pos[usize::from(b.primary && !b.pos.is_empty())..].to_vec()
 }

@@ -278,23 +278,12 @@ pub(crate) fn language_version(env: &Env, flag: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// `cue`'s automatic interpretation of data: JSON Schema by a `json-schema.org` `$schema`,
-/// `OpenAPI` by an `openapi: "3.…"` field.
+/// `cue`'s automatic interpretation of data ([`cuecue::detect`]).
 fn detect(data: &cuecue_encoding::Data<'_>) -> Option<Interp> {
-    let root = data.root()?;
-    let field = |k: &str| {
-        root.entries()
-            .find(|(n, _)| n.as_str() == Some(k))
-            .and_then(|(_, v)| v.as_str())
-    };
-    if field("$schema").is_some_and(|s| {
-        s.starts_with("http://json-schema.org/") || s.starts_with("https://json-schema.org/")
-    }) {
-        Some(Interp::JsonSchema)
-    } else if field("openapi").is_some_and(|s| s.starts_with("3.")) {
-        Some(Interp::OpenApi)
-    } else {
-        None
+    match cuecue::detect(data.root()?)? {
+        cuecue::Interpretation::JsonSchema => Some(Interp::JsonSchema),
+        cuecue::Interpretation::OpenApi => Some(Interp::OpenApi),
+        _ => None,
     }
 }
 
@@ -309,44 +298,27 @@ fn schema(
     interp: Interp,
     lang: &str,
 ) -> Result<(String, Vec<(u32, u32)>)> {
-    use cuecue_schema::{jsonschema, openapi};
-    let format = match d.fmt {
-        input::DataFmt::Yaml => jsonschema::Format::Yaml,
-        _ => jsonschema::Format::Json,
-    };
     let pkg = if a.path.is_empty() {
         a.package.clone().unwrap_or_default()
     } else {
         String::new()
     };
-    let extracted = match interp {
-        Interp::JsonSchema => {
-            let mut cfg = jsonschema::Config::default();
-            cfg.pkg_name = pkg;
-            lang.clone_into(&mut cfg.target_language_version);
-            for (k, on) in &d.interp_opts {
-                match k.as_str() {
-                    "strict" => cfg.strict = *on,
-                    "strictFeatures" => cfg.strict_features = *on,
-                    "strictKeywords" => cfg.strict_keywords = *on,
-                    "openOnlyWhenExplicit" => cfg.open_only_when_explicit = *on,
-                    _ => {}
-                }
-            }
-            jsonschema::extract_with_map(data, &d.display, &d.src, format, &cfg)
-        }
-        Interp::OpenApi => {
-            let opt = |k: &str| d.interp_opts.iter().find(|(n, _)| n == k).map(|o| o.1);
-            let strict = opt("strict").unwrap_or(false);
-            let cfg = openapi::Config {
-                pkg_name: pkg,
-                strict_features: opt("strictFeatures").unwrap_or(strict),
-                strict_keywords: opt("strictKeywords").unwrap_or(strict),
-            };
-            openapi::extract_with_map(data, &d.display, &d.src, format, &cfg)
-        }
+    let root = data.root().ok_or_else(|| Fail::new("empty input"))?;
+    let interpretation = match interp {
+        Interp::JsonSchema => cuecue::Interpretation::JsonSchema,
+        Interp::OpenApi => cuecue::Interpretation::OpenApi,
     };
-    let (text, map) = extracted.map_err(|e| Fail::new(e.details().trim_end()))?;
+    let mut sch = cuecue::Schema::new(interpretation, data, root.id(), &d.src, &d.display);
+    let mut tags = cuecue::SchemaTags::default();
+    for (k, on) in &d.interp_opts {
+        tags.set(k, *on);
+    }
+    sch.tags = tags.resolved();
+    sch.yaml = d.fmt == input::DataFmt::Yaml;
+    sch.package = &pkg;
+    sch.language_version = lang;
+    let extracted = cuecue_schema::convert(&sch);
+    let (text, map) = extracted.map_err(Fail::new)?;
     if a.path.is_empty() {
         return Ok((text, map));
     }

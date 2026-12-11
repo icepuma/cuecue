@@ -92,8 +92,15 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
                 ("-".to_owned(), s)
             }
             Some(p) => {
-                let s = std::fs::read_to_string(p)
-                    .map_err(|e| Fail::new(format!("open {}: {e}", p.display())))?;
+                let s = std::fs::read_to_string(p).map_err(|e| {
+                    // Go's loader reports the absolute path.
+                    let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+                    Fail::new(format!(
+                        "add failed: open {}: {}",
+                        abs.display(),
+                        crate::os_err(&e)
+                    ))
+                })?;
                 (display(p), s)
             }
         };
@@ -115,7 +122,10 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
             }
         } else if let Some(p) = &p {
             if changed {
-                std::fs::write(p, &formatted).map_err(|e| Fail::new(e.to_string()))?;
+                std::fs::write(p, &formatted).map_err(|e| {
+                    let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+                    Fail::new(format!("open {}: {}", abs.display(), crate::os_err(&e)))
+                })?;
             }
         } else {
             out.push_str(&formatted);

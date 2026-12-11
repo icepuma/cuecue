@@ -3,7 +3,7 @@
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, EvalResult};
 use crate::ir::{ArcType, ExprId, Ir, Pos};
-use crate::kind::DefaultMode;
+use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::store::{EnvId, Status, VertexId};
 use crate::value::Value;
@@ -53,58 +53,149 @@ impl Engine {
             Ir::SelfRef => Ok(Some(self.store.env(env).vertex)),
             Ir::Selector { x, label } => {
                 let w = self.resolve_vertex(x, env)?;
-                self.expand(w);
-                let wd = self.store.deref(w);
-                let k = self.kind_of(&Value::Vertex(wd));
-                let wx = self.store.v(wd);
-                if wx.err.is_none()
-                    && wx.status != Status::Expanding
-                    && !k.is_bottom()
-                    && !k.overlaps(crate::kind::Kind::STRUCT.join(crate::kind::Kind::LIST))
-                {
-                    return Err(Bottom::eval(format!(
-                        "invalid operand {} (found {}, want list or struct)",
-                        self.fmt_expr(x),
-                        k.name()
-                    ))
-                    .at(self.prog.pos(x))
-                    .arc());
-                }
+                self.operand_node(e, x, w, label.is_data())?;
                 // Go reports selector errors at the selector (`b` of `x.b`).
-                self.lookup(w, label, self.prog.label_pos(x), false)
-                    .map(Some)
+                self.lookup(w, label, self.prog.sel_pos(x), false).map(Some)
             }
             Ir::Index { x, index } => {
                 let w = self.resolve_vertex(x, env)?;
-                let iv = self.eval_expr(index, env);
-                let iv = self.concrete(&iv);
-                let label = match iv {
-                    Value::Num(n) if n.is_int() => match crate::num::to_i64(&n) {
-                        Some(i) if i >= 0 => Label::index(u32::try_from(i).unwrap_or(u32::MAX)),
-                        _ => {
-                            return Err(Bottom::eval(format!(
-                                "invalid index {n} (index must be non-negative)"
-                            ))
-                            .at(pos)
-                            .arc());
-                        }
-                    },
-                    Value::Str(s) => Label::string(&mut self.int, &s),
-                    Value::Bottom(b) => return Err(b),
-                    other => {
-                        let s = self.fmt_value(&other);
-                        let b = if self.is_concrete_deep(&other) {
-                            Bottom::eval(format!("invalid index {s} (invalid type)"))
-                        } else {
-                            Bottom::incomplete(format!("invalid non-concrete index {s}"))
-                        };
-                        return Err(b.at(pos).arc());
-                    }
-                };
-                self.lookup(w, label, pos, false).map(Some)
+                self.operand_node(e, x, w, true)?;
+                let raw = self.eval_expr(index, env);
+                let label = self.index_label(index, &raw, env, pos)?;
+                // Go reports at the index (`x.Src.Index.Pos()`).
+                self.lookup(w, label, self.prog.pos(index), false).map(Some)
             }
             _ => Ok(None),
         }
+    }
+
+    /// Go's `LabelFromValue`: the label an index value selects. `pos` is the index
+    /// expression's.
+    pub(crate) fn index_label(
+        &mut self,
+        src: ExprId,
+        raw: &Value,
+        env: EnvId,
+        pos: Pos,
+    ) -> EvalResult<Label> {
+        let v = self.concrete(raw);
+        let k = self.kind_of(&v);
+        // Go's Pos(v): where the value is declared (a reference's target).
+        let vpos = |this: &mut Engine| {
+            let w = match raw {
+                Value::Vertex(w) => Some(*w),
+                _ => this.resolve(src, env).ok().flatten(),
+            };
+            match w {
+                Some(w) => {
+                    let w = this.store.deref(w);
+                    (this.store.v(w).pos.first().copied())
+                        .or_else(|| this.conjunct_positions(w).first().copied())
+                        .unwrap_or(pos)
+                }
+                None => this.prog.pos(src),
+            }
+        };
+        let ground = |this: &mut Engine, want: &str| {
+            let s = this.fmt_value(&v);
+            let p = vpos(this);
+            // Go's `addErrf(IncompleteError, Pos(v), msgGround, …)`.
+            Err(Bottom::incomplete(format!(
+                "invalid non-ground value {s} (must be concrete {want})"
+            ))
+            .at(p)
+            .primary()
+            .arc())
+        };
+        match &v {
+            Value::Bottom(b) => Err(b.clone()),
+            Value::Num(n) if n.is_int() => match crate::num::to_i64(n) {
+                Some(i) if i >= 0 => Ok(Label::index(u32::try_from(i).unwrap_or(u32::MAX))),
+                _ if matches!(self.prog.ir(src), Ir::Num(_) | Ir::Unary { .. }) => {
+                    // A constant is always an error.
+                    Err(Bottom::eval(format!(
+                        "invalid index {} (index must be non-negative)",
+                        n.to_cue()
+                    ))
+                    .at(pos)
+                    .primary()
+                    .at(self.prog.pos(src))
+                    .arc())
+                }
+                _ => {
+                    let vp = vpos(self);
+                    Err(Bottom::eval(format!(
+                        "index {} out of range [{}]",
+                        self.fmt_expr(src),
+                        n.to_cue()
+                    ))
+                    .at(pos)
+                    .primary()
+                    .at(self.prog.pos(src))
+                    .at(vp)
+                    .arc())
+                }
+            },
+            Value::Str(s) => Ok(Label::string(&mut self.int, s)),
+            _ if k == Kind::INT || k == Kind::NUMBER => ground(self, "int"),
+            _ if k == Kind::STRING => ground(self, "string"),
+            _ => Err(Bottom::eval(format!(
+                "invalid index {} (invalid type {})",
+                self.fmt_expr(src),
+                k.name()
+            ))
+            .at(pos)
+            .primary()
+            .at(self.prog.pos(src))
+            .arc()),
+        }
+    }
+
+    /// Go's `OpContext.node`: the operand `x` of selector or index `orig` must be a struct or
+    /// list. A value that may still become one is incomplete; a disjunction is left to the
+    /// lookup, which selects its default. Only a `scalar` access (a regular selector or an
+    /// index) unwraps the operand to a scalar and rejects it.
+    fn operand_node(
+        &mut self,
+        orig: ExprId,
+        x: ExprId,
+        w: VertexId,
+        scalar: bool,
+    ) -> EvalResult<()> {
+        use crate::kind::Kind;
+        if matches!(self.prog.ir(x), Ir::Import(_)) {
+            return Ok(());
+        }
+        self.expand(w);
+        let wd = self.store.deref(w);
+        let k = self.kind_of(&Value::Vertex(wd));
+        let wx = self.store.v(wd);
+        if wx.err.is_some() || wx.status == Status::Expanding || wx.is_disjunction || k.is_bottom()
+        {
+            return Ok(());
+        }
+        if scalar && !k.overlaps(Kind::STRUCT.join(Kind::LIST)) {
+            return Err(Bottom::eval(format!(
+                "invalid operand {} (found {}, want list or struct)",
+                self.fmt_expr(x),
+                k.name()
+            ))
+            .at(self.prog.pos(x))
+            // Go's `addErrf(0, Pos(x), …)`.
+            .primary()
+            .arc());
+        }
+        if k.overlaps(Kind::STRUCT) && k != Kind::STRUCT && k != Kind::LIST {
+            return Err(Bottom::incomplete(format!(
+                "{} undefined as {} is incomplete (type {})",
+                self.fmt_expr(orig),
+                self.fmt_expr(x),
+                k.name()
+            ))
+            .at(self.prog.pos(x))
+            .arc());
+        }
+        Ok(())
     }
 
     /// Resolves or evaluates `x` to a vertex (for selectors and indexing).
@@ -120,10 +211,13 @@ impl Engine {
                 let pos = self.prog.pos(x);
                 let k = self.kind_of(&other);
                 let b = if self.is_concrete_deep(&other) {
+                    // Go's `addErrf(0, Pos(x), …)`.
                     Bottom::eval(format!(
                         "invalid operand {s} (found {}, want list or struct)",
                         k.name()
                     ))
+                    .at(pos)
+                    .primary()
                 } else {
                     Bottom::incomplete(format!("{s} is not a struct or list"))
                 };
@@ -158,8 +252,10 @@ impl Engine {
         let _ = lexical;
         self.expand(p);
         let mut p = self.store.deref(p);
-        // Selecting into a disjunction uses its default.
-        if self.store.v(p).is_disjunction {
+        // Selecting into a disjunction uses its default, a vertex without conjuncts of its
+        // own in Go.
+        let disjunct = self.store.v(p).is_disjunction;
+        if disjunct {
             if let Some(d) = self.default_vertex(p) {
                 self.expand(d);
                 p = self.store.deref(d);
@@ -197,7 +293,8 @@ impl Engine {
                         } else {
                             format!("cannot reference optional field: {n}")
                         };
-                        Err(Bottom::incomplete(msg).at(pos).arc())
+                        // Go's `NewPosf(pos, …)`.
+                        Err(Bottom::incomplete(msg).at(pos).primary().arc())
                     }
                 }
             }
@@ -214,23 +311,46 @@ impl Engine {
                     .at(pos)
                     .arc());
                 }
+                // Go's reportFieldIndexError: an index into a value that can never be a list.
+                if let Some(i) = label.as_index() {
+                    let k = self.kind_of(&Value::Vertex(p));
+                    if !k.is_bottom() && !k.overlaps(Kind::LIST) {
+                        return Err(Bottom::eval(format!(
+                            "invalid index {i} (found {}, want list)",
+                            k.name()
+                        ))
+                        .at(pos)
+                        .primary()
+                        .arc());
+                    }
+                }
+                // Go's addVertexPositions: where the selected value was declared, by field
+                // or by expression.
+                let decls: Vec<Pos> = if disjunct {
+                    Vec::new()
+                } else {
+                    (self.store.v(p).conjuncts.iter())
+                        .filter_map(|c| match c.expr {
+                            crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
+                            crate::store::ConjExpr::Value(_) => None,
+                        })
+                        .collect()
+                };
                 if let (true, Some(i)) = (is_list, label.as_index()) {
-                    let n = self.store.v(p).arcs.len();
+                    // Go counts the elements (`Vertex.Elems`), not definitions beside them.
+                    let n = (self.store.v(p).arcs.iter())
+                        .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                        .count();
                     return Err(
                         Bottom::eval(format!("index out of range [{i}] with length {n}"))
                             .at(pos)
+                            .at_all(&decls)
+                            .primary()
                             .arc(),
                     );
                 }
                 let n = label.selector(&self.int);
                 let msg = format!("undefined field: {n}");
-                // Go adds where the selected value was declared.
-                let decls: Vec<Pos> = (self.store.v(p).conjuncts.iter())
-                    .filter_map(|c| match c.expr {
-                        crate::store::ConjExpr::Expr(e) => self.prog.label_pos.get(&e).copied(),
-                        crate::store::ConjExpr::Value(_) => None,
-                    })
-                    .collect();
                 // A closed struct can never get the field: a hard error (Go reportFieldError).
                 let closed = label.is_regular()
                     && !self.store.v(p).allowed().is_empty()

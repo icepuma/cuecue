@@ -5,7 +5,11 @@ use std::fmt::Write as _;
 
 use cuecue_encoding::{Kind, NodeRef};
 
-/// CUE text and `(text offset, source offset)` pairs, sorted by text offset.
+/// The source offset of text that has no position in its data file.
+pub(crate) const NOPOS: u32 = u32::MAX;
+
+/// CUE text and `(text offset, source offset)` pairs, sorted by text offset. A source offset
+/// of [`NOPOS`] means the text from there has no position.
 #[derive(Debug, Default)]
 pub(crate) struct Text {
     pub text: String,

@@ -182,7 +182,7 @@ impl Rewriter<'_> {
             let s = s.clone();
             if let Ok(n) = cuecue_num::parse_literal(&s) {
                 node.x = if n.is_int() { X::Int(s) } else { X::Float(s) };
-            } else if let Some(i) = self.match_by_symbol(schema, &s) {
+            } else if let Some(i) = match_by_symbol(self.ctx, schema, &s) {
                 node.x = X::Int(i.to_string());
             }
         } else if k == Kind::BYTES {
@@ -293,10 +293,7 @@ impl Rewriter<'_> {
     }
 
     fn int64(&mut self, v: Value) -> Option<i64> {
-        match self.ctx.literal(v)? {
-            Literal::Num(n) if n.is_int() => n.to_int()?.to_i64(),
-            _ => None,
-        }
+        int64(self.ctx, v)
     }
 
     /// Go's `Value.String`, with its error message.
@@ -317,39 +314,47 @@ impl Rewriter<'_> {
         }
         Err(format!("non-concrete value {}", k.name()))
     }
+}
 
-    /// Go's `pbinternal.MatchBySymbol`: the integer of the enum definition named `name`
-    /// among the alternatives of `v`.
-    fn match_by_symbol(&mut self, v: Value, name: &str) -> Option<i64> {
-        let (op, a) = self.ctx.expr(v);
-        if op == Op::And {
-            for x in a {
-                if let Some(i) = self.match_by_symbol(x, name) {
-                    return Some(i);
-                }
+/// Go's `Value.Int64` of a concrete integer.
+pub(crate) fn int64(ctx: &mut Context, v: Value) -> Option<i64> {
+    match ctx.literal(v)? {
+        Literal::Num(n) if n.is_int() => n.to_int()?.to_i64(),
+        _ => None,
+    }
+}
+
+/// Go's `pbinternal.MatchBySymbol`: the integer of the enum definition named `name` among
+/// the alternatives of `v`.
+pub(crate) fn match_by_symbol(ctx: &mut Context, v: Value, name: &str) -> Option<i64> {
+    let (op, a) = ctx.expr(v);
+    if op == Op::And {
+        for x in a {
+            if let Some(i) = match_by_symbol(ctx, x, name) {
+                return Some(i);
             }
         }
-        let d = self.ctx.rt.dereference(v.0)?;
-        self.match_symbol(Value(d), name)
     }
+    let d = ctx.rt.dereference(v.0)?;
+    match_symbol(ctx, Value(d), name)
+}
 
-    fn match_symbol(&mut self, v: Value, name: &str) -> Option<i64> {
-        let (op, a) = self.ctx.expr(v);
-        if op == Op::Or || op == Op::And {
-            for x in a {
-                if let Some(i) = self.match_symbol(x, name) {
-                    return Some(i);
-                }
+fn match_symbol(ctx: &mut Context, v: Value, name: &str) -> Option<i64> {
+    let (op, a) = ctx.expr(v);
+    if op == Op::Or || op == Op::And {
+        for x in a {
+            if let Some(i) = match_symbol(ctx, x, name) {
+                return Some(i);
             }
-            return None;
         }
-        let r = self.ctx.reference(v)?;
-        let last = r.path.last()?;
-        if last.strip_prefix('#') != Some(name) {
-            return None;
-        }
-        self.int64(v)
+        return None;
     }
+    let r = ctx.reference(v)?;
+    let last = r.path.last()?;
+    if last.strip_prefix('#') != Some(name) {
+        return None;
+    }
+    int64(ctx, v)
 }
 
 /// Go's `LookupPath` of a string label: a regular field, not an optional or required one.
