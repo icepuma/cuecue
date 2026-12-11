@@ -70,14 +70,14 @@ impl Engine {
     }
 
     /// Marks `v` as a struct, written as literal `lit` if known.
-    pub(crate) fn mark_struct(&mut self, v: VertexId, pos: Pos, lit: Option<ExprId>) {
-        self.meet_kind_only(v, crate::kind::Kind::STRUCT, lit, pos);
+    pub(crate) fn mark_struct(&mut self, v: VertexId, pos: Pos, lit: Option<ExprId>, def: u32) {
+        self.meet_kind_only(v, crate::kind::Kind::STRUCT, lit, pos, def);
         self.store.vm(v).is_struct = true;
     }
 
     /// Marks `v` as a list, written as literal `lit` if known.
-    pub(crate) fn mark_list(&mut self, v: VertexId, pos: Pos, lit: Option<ExprId>) {
-        self.meet_kind_only(v, crate::kind::Kind::LIST, lit, pos);
+    pub(crate) fn mark_list(&mut self, v: VertexId, pos: Pos, lit: Option<ExprId>, def: u32) {
+        self.meet_kind_only(v, crate::kind::Kind::LIST, lit, pos, def);
         self.store.vm(v).is_list = true;
     }
 
@@ -101,7 +101,8 @@ impl Engine {
             _ => false,
         });
         let closed_lit = lit.closed;
-        let legacy = lit.legacy_embed && has_embed;
+        let legacy_lang = lit.legacy_embed;
+        let legacy = legacy_lang && has_embed;
         let n = lit.decls.len();
         // A literal of only embeddings and comprehensions is what they yield
         // (`x: {if c {=~"^10"}}` is a string constraint); see `run_comprehension`.
@@ -110,7 +111,7 @@ impl Engine {
             .iter()
             .any(|d| matches!(d, Decl::Comprehension(_)));
         if (!has_embed && !has_comp) || has_field {
-            self.mark_struct(v, pos, Some(lit_expr));
+            self.mark_struct(v, pos, Some(lit_expr), close.def.id);
         }
         let env2 = self.new_env(Some(env), v);
         let ex = self.store.vm(v).extra();
@@ -125,13 +126,39 @@ impl Engine {
                 repeats: 0,
                 env: env2,
                 repeat_envs: Vec::new(),
+                from_def: close.group != crate::store::GroupId::NONE,
             });
         }
         let mut close = close;
         if closed_lit {
             let g = self.groups.fresh(false);
             close.group = self.groups.nest(g, close.group);
+            // Go's `closedScope`.
+            close.def = self.new_def(close.def, pos);
+        } else if has_embed
+            && legacy_lang
+            && !close.def.outer
+            && !close.def.from_embed
+            && self.store.v(v).parent.is_some()
+        {
+            // Go's `splitStruct` (not for files).
+            close.def = self.new_def(close.def, pos);
+            close.def.outer = true;
         }
+        // Go's `injectEmbedNode`: before v0.18, an embedding is a scope of its own.
+        let embed_ctx = |eng: &mut Self, x: Option<ExprId>| {
+            let mut c = close;
+            if legacy_lang {
+                c.def.from_embed = true;
+                if let Some(x) = x
+                    && !matches!(eng.prog.ir(x), Ir::Binary { .. })
+                {
+                    c.def = eng.new_def(c.def, eng.prog.pos(x));
+                    c.def.from_embed = true;
+                }
+            }
+            c
+        };
         self.ensure_groups(v, close.group);
         let groups_before = self.store.v(v).allowed().len();
         for idx in 0..n {
@@ -172,32 +199,19 @@ impl Engine {
                         self.declare_open(v, close.group);
                     }
                 }
-                // Embeddings go after the fields, as in Go (field order depends on it).
-                Decl::Embed(_) => {}
-                Decl::Comprehension(c) => ctx.comps.push(Pending::Comp {
-                    comp: Box::new(c),
-                    env: env2,
-                    close,
-                }),
-            }
-        }
-        for idx in 0..n {
-            if let Decl::Embed(x) = self.prog.strukt(sid).decls[idx] {
-                // An embedded interpolation reads the vertex's own fields: evaluate it once
-                // the other conjuncts of the vertex are in, as Go's scheduler does. An
-                // embedded disjunction is only recorded here (Go's `scheduleDisjunction`), in
-                // order with the vertex's other disjunctions; its terms are evaluated later.
-                if matches!(self.prog.ir(x), Ir::Interpolation { .. }) || self.reads_own_field(x, 0)
-                {
-                    let c = Conjunct {
-                        expr: ConjExpr::Expr(x),
+                // Go's `scheduleStruct`: in declaration order; what must wait (references,
+                // calls, operators) waits as a task (`sched.rs`).
+                Decl::Embed(x) => {
+                    let close = embed_ctx(self, Some(x));
+                    self.add_expr(ctx, x, env2, close);
+                }
+                Decl::Comprehension(c) => {
+                    let close = embed_ctx(self, None);
+                    ctx.comps.push(Pending::Comp {
+                        comp: Box::new(c),
                         env: env2,
                         close,
-                    };
-                    let b = Bottom::incomplete("embedded value not evaluated").arc();
-                    ctx.pending.push((Pending::Conj(c), b));
-                } else {
-                    self.add_expr(ctx, x, env2, close);
+                    });
                 }
             }
         }
@@ -502,18 +516,5 @@ impl Engine {
         }
         path.reverse();
         (!path.is_empty()).then_some(path)
-    }
-
-    /// Whether embedded `x` is a field of the struct it is in (`#a` or `[#a][0]` next to
-    /// `#a: _`), whose other conjuncts may still come.
-    fn reads_own_field(&self, x: ExprId, up: u32) -> bool {
-        match self.prog.ir(x) {
-            Ir::FieldRef { up: u, .. } => *u == up,
-            Ir::Selector { x, .. } | Ir::Index { x, .. } => self.reads_own_field(*x, up),
-            Ir::List { elems, .. } => elems.iter().any(
-                |e| matches!(e, crate::ir::ListElem::Expr(e) if self.reads_own_field(*e, up + 1)),
-            ),
-            _ => false,
-        }
     }
 }

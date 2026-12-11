@@ -302,6 +302,8 @@ pub(crate) enum Clause {
         key: Option<Label>,
         value: Label,
         src: ExprId,
+        /// Where the clause is written.
+        pos: Pos,
     },
     If(ExprId),
     Let {
@@ -344,6 +346,9 @@ pub(crate) struct Program {
     pub(crate) explicit_open: Vec<u32>,
     /// Closed list literals (`#[...]`, `@experiment(openlists)`): they limit the length.
     pub(crate) closed_lists: crate::hash::FxSet<ExprId>,
+    /// Predeclared ranges (`int8`), by the conjunction they compile to: Go's `Conjunction`
+    /// value, which messages name as one value.
+    pub(crate) ranges: crate::hash::FxMap<ExprId, &'static str>,
     // Names for printing (`cue def`); the evaluator never reads these.
     /// Let names by [`LetId`].
     pub(crate) let_names: Vec<Arc<str>>,

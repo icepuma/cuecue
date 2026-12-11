@@ -16,16 +16,25 @@ fn validate(c: &mut Call<'_>, file: &str, concrete: bool) -> Result<Val, CallErr
     let src = text(c, 0)?;
     let schema = c.arg(1);
     let d = yaml::decode_stream(&src, FileId(0)).map_err(|e| decode_err(&e, file))?;
+    let f = c.source_file(file, &src);
     for n in d.documents() {
-        let v = from_data(c, n)?;
+        let v = from_data(c, n, f)?;
         let u = c.unify(vec![v, schema.clone()]);
         if concrete {
-            c.check_final(&u)?;
+            // Go strips the error codes: an incomplete value is terminal here.
+            c.check_final(&u).map_err(terminal)?;
         } else {
             check(c, &u)?;
         }
     }
     Ok(Val::bool(true))
+}
+
+/// `e` and the errors folded into it as Go's `b.Bottom().Err`: none incomplete.
+fn terminal(mut e: CallError) -> CallError {
+    e.incomplete = false;
+    e.children = e.children.into_iter().map(terminal).collect();
+    e
 }
 
 pub fn package() -> Package {
@@ -51,17 +60,19 @@ pub fn package() -> Package {
         .func("Unmarshal", &[bs], Kind::TOP, |c| {
             let src = text(c, 0)?;
             let d = yaml::decode(&src, FileId(0)).map_err(|e| decode_err(&e, ""))?;
+            let file = c.source_file("", &src);
             match d.root() {
-                Some(n) => from_data(c, n),
+                Some(n) => from_data(c, n, file),
                 None => Ok(Val::null()),
             }
         })
         .func("UnmarshalStream", &[bs], Kind::TOP, |c| {
             let src = text(c, 0)?;
             let d = yaml::decode_stream(&src, FileId(0)).map_err(|e| decode_err(&e, ""))?;
+            let file = c.source_file("", &src);
             let docs = d
                 .documents()
-                .map(|n| from_data(c, n))
+                .map(|n| from_data(c, n, file))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(c.make_list(docs))
         })

@@ -536,13 +536,26 @@ impl Runtime {
         e: crate::ir::ExprId,
         env: crate::store::EnvId,
     ) -> Option<Reference> {
-        // A name or import, possibly with selectors; not a selection from an inline
-        // expression (`({a: 1} & {}).a`).
+        // A name or import, possibly with selectors and indices (Go's `reference` follows
+        // `IndexExpr` with the label of the evaluated index); not a selection from an
+        // inline expression (`({a: 1} & {}).a`).
         let mut base = e;
         let mut sels = Vec::new();
-        while let Ir::Selector { x, label } = self.eng.prog.ir(base) {
-            sels.push(*label);
-            base = *x;
+        loop {
+            match self.eng.prog.ir(base).clone() {
+                Ir::Selector { x, label } => {
+                    sels.push(label);
+                    base = x;
+                }
+                Ir::Index { x, index } => {
+                    // Go's `valueToSel`: a string or integer index, else no reference.
+                    let raw = self.eng.eval_expr(index, env);
+                    let pos = self.eng.prog.pos(index);
+                    sels.push(self.eng.index_label(index, &raw, env, pos).ok()?);
+                    base = x;
+                }
+                _ => break,
+            }
         }
         sels.reverse();
         let pkg_of = |rt: &Self, mut root: VertexId| {

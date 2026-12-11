@@ -257,6 +257,20 @@ impl Compiler<'_> {
     fn bind_decl(&mut self, d: &AstDecl) {
         match d {
             AstDecl::Field(f) => {
+                // Go's markAlias: the aliases of a field, reported if unused.
+                let alias = f.alias.map(|a| (a.name, a.span));
+                let postfix = (f.postfix_alias)
+                    .filter(|_| !matches!(f.label, AstLabel::Pattern(_)))
+                    .map(|pa| (pa.field.name, pa.span));
+                for (n, span) in alias.into_iter().chain(postfix) {
+                    let n = self.ast.name(n).to_owned();
+                    if n != "_" {
+                        let pos = self.pos(span);
+                        if let Some(fr) = self.frames.last_mut() {
+                            fr.aliases.push((n.into(), pos, false));
+                        }
+                    }
+                }
                 let label = self.static_label(f.label);
                 if let AstLabel::Ident(id) = f.label {
                     let name = self.ast.name(id.name).to_owned();
@@ -358,7 +372,10 @@ impl Compiler<'_> {
                     _ => return None,
                 };
                 self.path.push(format!("let[{}]", ""));
+                let frame = self.frames.len() - 1;
+                self.let_stack.push((frame, id));
                 let e = self.expr(expr);
+                self.let_stack.pop();
                 self.path.pop();
                 self.prog.lets[id.0 as usize] = e;
                 let pos = self.pos(span);
@@ -440,6 +457,11 @@ impl Compiler<'_> {
                     let n = self.ast.name(pa.field.name).to_owned();
                     if n != "_" {
                         self.bind(&n, Binding::ValueAlias);
+                        // Go's markAlias registers it in the pattern's value scope.
+                        let pos = self.pos(pa.span);
+                        if let Some(fr) = self.frames.last_mut() {
+                            fr.aliases.push((n.as_str().into(), pos, false));
+                        }
                     }
                     if let Some(k) = pa.label {
                         let n = self.ast.name(k.name).to_owned();
@@ -497,6 +519,21 @@ impl Compiler<'_> {
     /// field itself (its environment carries the label).
     fn dynamic_value(&mut self, f: &Field) -> ExprId {
         self.frames.push(Frame::default());
+        // The aliases are those the enclosing struct declares (Go's single alias entry).
+        let k = self.frames.len() - 1;
+        let names = f
+            .alias
+            .into_iter()
+            .chain(f.postfix_alias.map(|pa| pa.field));
+        for id in names.collect::<Vec<_>>() {
+            let n = self.ast.name(id.name).to_owned();
+            if let Some(j) = k
+                .checked_sub(1)
+                .and_then(|p| self.frames[p].aliases.iter().position(|a| *a.0 == *n))
+            {
+                self.frames[k].alias_ref.insert(n.into(), (k - 1, j));
+            }
+        }
         let names: Vec<_> = f
             .alias
             .map(|a| a.name)
@@ -570,7 +607,10 @@ impl Compiler<'_> {
         for cl in &ast[c.clauses] {
             match *cl {
                 AstClause::For {
-                    key, value, source, ..
+                    key,
+                    value,
+                    source,
+                    span,
                 } => {
                     let src = self.expr(source);
                     self.push_frame(1);
@@ -590,6 +630,7 @@ impl Compiler<'_> {
                         key,
                         value: vl,
                         src,
+                        pos: self.pos(span),
                     });
                 }
                 AstClause::If { condition, .. } => {

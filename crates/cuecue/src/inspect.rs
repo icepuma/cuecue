@@ -84,6 +84,19 @@ impl Context {
         self.rt.attribute(v.0, name)
     }
 
+    /// The attributes of `v` (Go's `Value.Attributes(cue.ValueAttr)`): its field attributes,
+    /// then the declaration attributes of its struct.
+    pub fn value_attributes(&mut self, v: Value) -> Vec<Attr> {
+        let mut out: Vec<Attr> = self
+            .rt
+            .field_attributes(v.0)
+            .into_iter()
+            .map(|a| a.0)
+            .collect();
+        out.extend(self.rt.decl_attributes(v.0).into_iter().map(|a| a.0));
+        out
+    }
+
     /// The kinds `v` can still take (Go `IncompleteKind`).
     pub fn incomplete_kind(&mut self, v: Value) -> Kind {
         self.rt.incomplete_kind(v.0)

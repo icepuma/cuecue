@@ -13,7 +13,11 @@
 
 mod cycle;
 mod error;
+mod events;
 mod tasks;
+
+use events::Msg;
+pub use events::{Events, Host, Waker};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
@@ -41,6 +45,9 @@ pub struct Config {
     /// Tasks waiting for a service are run too, rather than deferred (for a run loop forked
     /// to serve a request, whose inputs are filled).
     pub run_inferred_tasks: bool,
+    /// The host called as the tasks' states change, and the waker that has the run loop
+    /// call it.
+    pub events: Option<Events>,
 }
 
 /// Values a task fills into the configuration (Go values for `convert.FromGoValue`).
@@ -188,7 +195,8 @@ impl Controller {
     }
 
     fn run_loop(&mut self, ctx: &mut Context) {
-        let (tx, rx) = mpsc::channel::<(usize, Result<Option<Data>, TaskError>)>();
+        let (tx, rx) = mpsc::channel::<Msg>();
+        let _entered = self.cfg.events.as_ref().map(|e| e.waker.enter(tx.clone()));
         self.mark_ready(ctx);
         while self.errs.is_empty() {
             let mut waiting = false;
@@ -212,11 +220,11 @@ impl Controller {
                         match self.tasks[i].runner.start(ctx, v) {
                             Ok(job) => {
                                 std::thread::spawn(move || {
-                                    let _ = tx.send((i, job()));
+                                    let _ = tx.send(Msg::Done(i, job()));
                                 });
                             }
                             Err(e) => {
-                                let _ = tx.send((i, Err(e)));
+                                let _ = tx.send(Msg::Done(i, Err(e)));
                             }
                         }
                     }
@@ -230,8 +238,13 @@ impl Controller {
                 }
                 break;
             }
-            let Ok((i, res)) = rx.recv() else {
-                break;
+            let (i, res) = match rx.recv() {
+                Ok(Msg::Done(i, res)) => (i, res),
+                Ok(Msg::Wake) => {
+                    self.update(ctx);
+                    continue;
+                }
+                Err(_) => break,
             };
             self.tasks[i].state = State::Terminated;
             match res {
@@ -287,6 +300,22 @@ impl Controller {
             let g = self.mermaid_graph(ctx);
             eprint!("tools/flow task dependency graph:\n```mermaid\n{g}```\n");
         }
+        self.update(ctx);
+    }
+
+    /// Calls the host, if any (Go's `UpdateFunc`).
+    fn update(&self, ctx: &mut Context) {
+        if let Some(e) = &self.cfg.events {
+            e.host.clone().update(ctx, self);
+        }
+    }
+
+    /// Whether a service task is ready to run or running (as Go's `StartBackgroundWhenReady`
+    /// checks).
+    pub fn services_busy(&self) -> bool {
+        self.tasks
+            .iter()
+            .any(|t| t.is_service && matches!(t.state, State::Ready | State::Running))
     }
 
     /// Go's `mermaidGraph`: the tasks and their dependencies.
@@ -376,11 +405,10 @@ fn wrap_labels(ctx: &Context, labels: &[Label], mut text: String) -> String {
     text
 }
 
-/// Go's `Value.FillPath`: `root` with `d` filled in at the field `field` of `task`, a value
-/// below `root` (as a forked run loop fills in the event it serves).
+/// Go's `Value.FillPath`: the configuration `task` is part of with `d` filled in at the
+/// field `field` of `task` (as a forked run loop fills in the event it serves).
 pub fn fill_task(
     ctx: &mut Context,
-    root: Value,
     task: Value,
     field: &str,
     d: &Data,
@@ -391,6 +419,7 @@ pub fn fill_task(
         &mut text,
     );
     let labels = ctx.rt.path_labels(task.0);
+    let root = Value(ctx.rt.root_of(task.0));
     let text = wrap_labels(ctx, &labels, text);
     let scope = ctx.rt.package_scope(root.0);
     let v = ctx

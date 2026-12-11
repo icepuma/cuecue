@@ -211,7 +211,7 @@ impl Runtime {
     pub fn base_vertex(&mut self, v: VertexId) -> Option<VertexId> {
         self.resolved(v);
         let f = self.eng.store.v(v).forward?;
-        Some(self.rooted(f))
+        Some(self.rooted_arc(f))
     }
 
     /// The vertex Go's evaluator has for `v`. Evaluating a vertex again (adding a conjunct
@@ -219,18 +219,18 @@ impl Runtime {
     /// replaces its arcs, where Go adds to the same ones: a retired arc, or one below it,
     /// stands for the arc at the same place in the live vertex (a `for` variable bound
     /// before is the rooted arc in Go). A `for` variable is the arc it is bound to.
-    fn rooted(&mut self, v: VertexId) -> VertexId {
+    fn rooted_arc(&mut self, v: VertexId) -> VertexId {
         let x = self.eng.store.v(v);
         // A `for` value variable is bound to the arc it ranges over.
         if x.conjuncts.is_empty()
             && !x.shared
             && let Some(f) = x.forward
         {
-            return self.rooted(f);
+            return self.rooted_arc(f);
         }
         let (label, parent) = (x.label, x.parent);
         let Some(p) = parent else { return v };
-        let q = self.rooted(p);
+        let q = self.rooted_arc(p);
         if q == p && !self.eng.retired.contains(&v) {
             return v;
         }
@@ -421,7 +421,7 @@ impl Runtime {
                 Ir::LabelRef { up } => {
                     let fe = self.eng.env_up(env, up);
                     if let Some(s) = self.expr_src(e) {
-                        let t = self.rooted(self.eng.store.env(fe).vertex);
+                        let t = self.rooted_arc(self.eng.store.env(fe).vertex);
                         out.push((s, t));
                     }
                 }
@@ -434,7 +434,7 @@ impl Runtime {
                     if let Some(s) = self.expr_src(e)
                         && let Ok(Some(t)) = self.eng.resolve(e, env)
                     {
-                        let t = self.rooted(t);
+                        let t = self.rooted_arc(t);
                         out.push((s, t));
                     }
                 }
@@ -516,7 +516,7 @@ impl Runtime {
                 )
                 && let Ok(Some(t)) = self.eng.resolve(e, c.c.env)
             {
-                let t = self.rooted(t);
+                let t = self.rooted_arc(t);
                 conj.extend(self.eng.store.v(t).conjuncts.iter().cloned());
                 continue;
             }

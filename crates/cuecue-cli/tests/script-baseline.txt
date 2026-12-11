@@ -2,6 +2,7 @@
 chdir
 cl-1204137
 cmd_after
+cmd_baddisplay
 cmd_concurrent
 cmd_debug
 cmd_dep
@@ -10,7 +11,10 @@ cmd_deppkg
 cmd_dir
 cmd_echo
 cmd_embed
+cmd_env
+cmd_err
 cmd_errcode
+cmd_errpos
 cmd_execenv
 cmd_execerr
 cmd_execserialize
@@ -23,6 +27,8 @@ cmd_inferred
 cmd_issue1405
 cmd_issue1595
 cmd_issue2060
+cmd_issue3108
+cmd_issue3187
 cmd_issue4194
 cmd_issue4195
 cmd_issue4275
@@ -39,6 +45,7 @@ cmd_ref
 cmd_referencepkg
 cmd_run
 cmd_run_list
+cmd_serve
 cmd_short
 cmd_tags
 cmd_tags_vars
@@ -47,6 +54,7 @@ cmd_textproto
 cmd_textproto_required_optional
 cmd_typocheck
 cmd_undefined
+cross_module_builtin_versions
 cyclecomp
 def_basic
 def_force
@@ -65,6 +73,7 @@ def_package
 def_proto
 def_spread_roundtrip
 dotfile
+embed
 embed_allowEmptyGlob
 embed_allowEmptyGlob_err
 embed_err
@@ -84,8 +93,10 @@ encoding_toml
 encoding_xml_koala
 eval_concrete
 eval_datapkg
+eval_e
 eval_e_hidden
 eval_e_hidden_nested
+eval_errs
 eval_expr
 eval_flags
 eval_force
@@ -108,6 +119,10 @@ eval_tags
 eval_tool
 eval_toplevel_layout
 exp_ast
+exp_gengotypes_default_ref
+exp_gengotypes_outfile
+exp_gengotypes_output
+exp_gengotypes_preamble_attrs
 exp_writefs
 export
 export_compact
@@ -187,6 +202,7 @@ import_proto
 import_proto2
 import_quoting
 import_yaml_numbers
+inject
 injecterr
 inside_cuemod
 invalid_tag_pos
@@ -197,6 +213,7 @@ issue1270
 issue174
 issue1834
 issue2207
+issue236
 issue2575
 issue269
 issue2707
@@ -204,6 +221,8 @@ issue289
 issue2955
 issue2964
 issue2966
+issue302
+issue303
 issue304
 issue312
 issue3144
@@ -339,6 +358,7 @@ modupgrade_unloadable
 modupgrade_unparseable
 modupgrade_version_args
 no_read_stdin
+numeric_ranges
 openapiv2
 openlists_export
 parser_trace
@@ -380,6 +400,7 @@ registry_publish_to_image
 registry_publish_with_git
 registry_ratelimit
 registry_resolve
+registry_simple
 registry_submodule
 registry_submodule_file
 registry_token_auth
@@ -392,12 +413,17 @@ registry_with_pkg_conflict
 registry_with_remote_gen
 registry_wrong_prefix
 stdin_read_once
+symlink
 test_files
 toolonly
+trim_force
+trim_package
+trim_stdin
 unknown_args
 unknown_filetype_attrval
 vet
 vet_altdata
+vet_concrete
 vet_data
 vet_disjunction
 vet_embed
@@ -413,4 +439,6 @@ vet_issue4200
 vet_listmax
 vet_matchn
 vet_opt
+vet_req
 vet_trailing
+vet_yaml

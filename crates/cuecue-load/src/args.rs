@@ -328,7 +328,7 @@ impl Loader<'_> {
                 }
             }
             let mut subs = Vec::new();
-            for e in entries.iter().filter(|e| e.is_dir) {
+            for e in entries.iter().filter(|e| e.is_dir && !e.symlink) {
                 let sub = join(&dir, &e.name);
                 if sub == join(&root, "cue.mod") {
                     continue;

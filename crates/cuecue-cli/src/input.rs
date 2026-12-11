@@ -171,6 +171,10 @@ pub(crate) struct LoadOpts<'a> {
     pub proto: (&'a [String], Option<&'a str>),
     /// Include `_tool.cue` files (`cue cmd`).
     pub tools: bool,
+    /// File contents by loader path, used instead of the files (Go's `Config.Overlay`).
+    pub overlay: std::collections::BTreeMap<String, String>,
+    /// Standard input as already read, instead of reading it (Go's `Config.Stdin`).
+    pub stdin: Option<String>,
 }
 
 /// A loaded set of instances with the selected values.
@@ -425,7 +429,10 @@ pub(crate) fn instances(
     if opts.tag_vars {
         tag_vars(&mut cfg, env);
     }
-    if args.iter().any(|a| a == "-") {
+    cfg.overlay.clone_from(&opts.overlay);
+    if let Some(s) = &opts.stdin {
+        cfg.stdin = Some(s.clone());
+    } else if args.iter().any(|a| a == "-") {
         cfg.stdin = Some(read_stdin()?);
     }
     let fs = OsFs::new(&env.root);
