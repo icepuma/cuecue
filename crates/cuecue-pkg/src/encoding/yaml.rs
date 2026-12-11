@@ -19,7 +19,11 @@ fn validate(c: &mut Call<'_>, file: &str, concrete: bool) -> Result<Val, CallErr
     for n in d.documents() {
         let v = from_data(c, n)?;
         let u = c.unify(vec![v, schema.clone()]);
-        check(c, &u, concrete)?;
+        if concrete {
+            c.check_final(&u)?;
+        } else {
+            check(c, &u)?;
+        }
     }
     Ok(Val::bool(true))
 }
@@ -30,7 +34,7 @@ pub fn package() -> Package {
     Package::new("encoding/yaml")
         .func("Marshal", &[Kind::TOP], Kind::STRING, |c| {
             let v = c.arg(0);
-            check(c, &v, true)?;
+            c.check_final(&v)?;
             let d = to_data(c, &v)?;
             let root = d.root().ok_or_else(|| CallError::new("no value"))?;
             Ok(Val::string(yaml::encode(root, true)))
@@ -38,7 +42,7 @@ pub fn package() -> Package {
         .func("MarshalStream", &[Kind::TOP], Kind::STRING, |c| {
             let mut docs = Vec::new();
             for v in c.list(0)? {
-                check(c, &v, true)?;
+                c.check_final(&v)?;
                 docs.push(to_data(c, &v)?);
             }
             let roots = docs.iter().filter_map(cuecue_encoding::Data::root);

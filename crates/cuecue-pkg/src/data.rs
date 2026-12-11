@@ -49,10 +49,16 @@ fn node(c: &mut Call<'_>, v: &Val, b: &mut Builder<'static>) -> Result<NodeId, C
             D::Float(n.to_json().into())
         }
     } else {
-        // Bottom or not concrete: the accessor reports the value's own error.
-        return Err(c.as_bool(v).err().unwrap_or_else(|| {
-            CallError::incomplete(format!("incomplete value of kind {}", k.name()))
-        }));
+        // An error is reported as is; anything else is not concrete.
+        if k.is_bottom()
+            && let Some(e) = c.as_bool(v).err()
+        {
+            return Err(CallError { raw: false, ..e });
+        }
+        return Err(CallError::incomplete(format!(
+            "cannot convert incomplete value \"{}\" to JSON",
+            k.name()
+        )));
     };
     Ok(b.scalar(kind, sp))
 }
@@ -106,9 +112,9 @@ fn datetime(c: &mut Call<'_>, s: &str, k: DateTimeKind) -> Result<Val, CallError
     Ok(c.unify(vec![Val::string(s), v]))
 }
 
-/// Whether a value has no errors anywhere; with `concrete`, also whether it is concrete
-/// everywhere (`Validate(Concrete(true))`).
-pub(crate) fn check(c: &mut Call<'_>, v: &Val, concrete: bool) -> Result<(), CallError> {
+/// Whether a value has no errors anywhere (Go `Validate()`; see `Call::check_final` for
+/// `Final`).
+pub(crate) fn check(c: &mut Call<'_>, v: &Val) -> Result<(), CallError> {
     let k = c.kind_of(v);
     if k.is_bottom() {
         return Err(c.as_bool(v).err().map_or_else(
@@ -118,14 +124,12 @@ pub(crate) fn check(c: &mut Call<'_>, v: &Val, concrete: bool) -> Result<(), Cal
     }
     if k == Kind::LIST {
         for e in c.as_list(v)? {
-            check(c, &e, concrete)?;
+            check(c, &e)?;
         }
     } else if k == Kind::STRUCT {
         for (_, e) in c.as_fields(v)? {
-            check(c, &e, concrete)?;
+            check(c, &e)?;
         }
-    } else if concrete && !c.is_concrete(v) {
-        return Err(CallError::new(format!("incomplete value {}", k.name())));
     }
     Ok(())
 }

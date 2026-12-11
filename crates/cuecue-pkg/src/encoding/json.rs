@@ -4,7 +4,7 @@ use cuecue_encoding::{FileId, json};
 use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Package, Val};
 
-use crate::data::{check, from_data, to_data};
+use crate::data::{from_data, to_data};
 
 const BS: Kind = Kind::BYTES;
 const S: Kind = Kind::STRING;
@@ -93,7 +93,16 @@ pub fn package() -> Package {
             let schema = c.arg(1);
             let v = unmarshal(c, &src)?;
             let u = c.unify(vec![v, schema]);
-            check(c, &u, false)?;
-            Ok(Val::bool(true))
+            // Go's `Validate(Final)`: errors and missing required fields, not concreteness.
+            // ponytail: told apart by message; a non-concrete `check_final` mode would be exact.
+            match c.check_final(&u) {
+                Err(e) if e.incomplete && !requires(&e) => Ok(Val::bool(true)),
+                r => r.map(|()| Val::bool(true)),
+            }
         })
+}
+
+/// Whether an error reports a missing required field.
+fn requires(e: &CallError) -> bool {
+    e.msg == "field is required but not present" || e.children.iter().any(requires)
 }

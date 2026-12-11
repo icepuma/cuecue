@@ -6,7 +6,7 @@ use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Package, Val};
 use cuecue_num::Num;
 
-use crate::arg::{fail, nums, scalar_text, string_args, string_list};
+use crate::arg::{fail, nums, scalar_text, string_args, string_list, verr};
 use crate::equal::equal;
 
 type R = Result<Val, CallError>;
@@ -70,15 +70,14 @@ pub fn package() -> Package {
         .func("Product", &[L], N, product)
         .func("Range", &[N, N, N], L, range)
         .func("Sum", &[L], N, |c| sum(c).map(Val::num))
-        // The comparator is a schema (`{x: _, y: _, ...}`), so these take raw arguments.
-        .raw_func("Sort", &[L, T], L, sort)
-        .raw_func("SortStable", &[L, T], L, sort)
+        .func("Sort", &[L, T], L, sort)
+        .func("SortStable", &[L, T], L, sort)
         .func("SortStrings", &[L], L, |c| {
             let mut l = string_args(c, 0)?;
             l.sort_unstable();
             Ok(string_list(c, &l))
         })
-        .raw_validator("IsSorted", &[L, T], is_sorted)
+        .validator("IsSorted", &[L, T], is_sorted)
         .validator("IsSortedStrings", &[L], |c| {
             let l = string_args(c, 0)?;
             Ok(Val::bool(l.is_sorted()))
@@ -339,7 +338,7 @@ impl Sorter {
             return false;
         }
         let xy = c.make_struct(vec![("x".into(), a.clone()), ("y".into(), b.clone())]);
-        let u = c.unify(vec![self.cmp.clone(), xy]);
+        let u = c.unify(vec![xy, self.cmp.clone()]);
         let r = c.as_fields(&u).and_then(|f| {
             let less = f
                 .into_iter()
@@ -402,7 +401,7 @@ fn is_sorted(c: &mut Call<'_>) -> R {
     let mut s = Sorter::new(c)?;
     let sorted = (1..l.len()).all(|i| !s.less(c, &l[i], &l[i - 1]));
     match s.err {
-        Some(e) => Err(e),
+        Some(e) => Err(verr(c, e)),
         None => Ok(Val::bool(sorted)),
     }
 }

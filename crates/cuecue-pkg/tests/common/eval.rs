@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use cuecue_eval::Bottom;
 use cuecue_eval::builtin::Registry;
 use cuecue_eval::{PkgId, Runtime, SourceFile};
 use cuecue_syntax::{FileId, parse_file};
@@ -35,9 +36,19 @@ pub(crate) fn export(src: &str) -> Result<String, String> {
     }
     let root = rt.root(id);
     rt.export_json(root).map_err(|es| {
-        es.iter()
-            .map(|e| format!("{}: {}", rt.path_string(&e.path), e.err.msg))
-            .collect::<Vec<_>>()
-            .join("\n")
+        let mut out = Vec::new();
+        for e in &es {
+            let path = rt.path_string(e.err.path.as_deref().unwrap_or(&e.path));
+            lines(&mut out, &path, &e.err);
+        }
+        out.join("\n")
     })
+}
+
+/// An error and the errors folded into it, one `path: message` line each.
+fn lines(out: &mut Vec<String>, path: &str, b: &Bottom) {
+    out.push(format!("{path}: {}", b.msg));
+    for c in &b.children {
+        lines(out, path, c);
+    }
 }
