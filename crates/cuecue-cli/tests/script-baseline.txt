@@ -433,6 +433,7 @@ vet_hidden_import
 vet_issue1926
 vet_issue2273
 vet_issue2704
+vet_issue2778
 vet_issue3706
 vet_issue3726
 vet_issue4200

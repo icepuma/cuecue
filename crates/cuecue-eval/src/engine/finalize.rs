@@ -21,6 +21,8 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        // Go's `runChecks` runs every check on the value, then adds each error.
+        let mut errs = Vec::new();
         for (vd, p) in vds {
             // A validator that unifies the value with a schema (`matchN(1, [#x])` embedded in
             // the value) meets itself on that copy: only the outer application checks.
@@ -38,9 +40,11 @@ impl Engine {
                 } else {
                     b.at(p)
                 };
-                self.add_err(v, b.arc());
-                return;
+                errs.push(b.arc());
             }
+        }
+        for b in errs {
+            self.add_err(v, b);
         }
     }
 

@@ -604,6 +604,7 @@ cmd/vet_issue2511.2 msg
 cmd/vet_issue2704.1
 cmd/vet_issue2704.1 yaml
 cmd/vet_issue2778.1
+cmd/vet_issue2778.1 msg
 cmd/vet_issue3706.1
 cmd/vet_issue3706.1 yaml
 cmd/vet_issue3726.1

@@ -266,8 +266,8 @@ impl Engine {
 
     /// Go's `Pos(a)` of an argument value, the position of its errors in `Builtin.call`
     /// and of a validator's arguments (`call.AddPositions`): that of the value of the vertex
-    /// it is or refers to (a list's literal; none for a struct, whose `StructMarker` has no
-    /// source), otherwise the argument expression's.
+    /// it is or refers to, otherwise the argument expression's. A struct or list has none:
+    /// Go's `StructMarker` has no source, and a `ListMarker`'s is only that of an ellipsis.
     pub(crate) fn arg_pos(&mut self, v: &Value, arg: Option<(ExprId, EnvId)>) -> Vec<Pos> {
         let w = match (v, arg) {
             (Value::Vertex(w), _) => Some(*w),
@@ -277,7 +277,8 @@ impl Engine {
         match (w, arg) {
             (Some(w), _) => {
                 let w = self.store.deref(w);
-                if self.store.v(w).is_struct {
+                // ponytail: a list with `...` has the ellipsis' position in Go; not tracked.
+                if self.store.v(w).is_struct || self.store.v(w).is_list {
                     return Vec::new();
                 }
                 let p = self.value_pos(w);
