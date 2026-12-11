@@ -729,3 +729,44 @@ fn a_failed_field_stops_the_disjunctions_like_go_init_arcs() {
     assert!(e.contains("conflicting values"), "{e}");
     assert!(!e.contains("empty disjunction"), "{e}");
 }
+
+#[test]
+fn a_disjunct_does_not_share_past_a_disjunction() {
+    // Go decides sharing where the disjunction is scheduled, before its disjuncts exist: the
+    // element's disjunct must not take `tasks.n0`'s finished disjuncts, or the nested
+    // ambiguity is not collapsed.
+    ok(
+        "#T: {cmd?: string, script?: string, ({cmd!: string} | {script!: string}), deps?: [...#N]}\n\
+         #N: #T | [...#N]\n\
+         _tasks: [string]: (#T & {_kind: \"task\"}) | [...#N]\n\
+         _tasks: n0: cmd: \"x\"\n\
+         out: [...#N] & [_tasks.n0]",
+        r#"{"out":[{"cmd":"x"}]}"#,
+    );
+}
+
+#[test]
+fn reference_path_follows_index_expressions() {
+    // Go's `Value.ReferencePath`: an index with a concrete string or integer is a selector.
+    let src = "m: {r: {a: 1}, l: [{b: 2}]}\nk: \"r\"\nx: m[k]\ny: m.l[0]\nz: m[q]\nq: string\n";
+    let p = parse_file(src, FileId(0));
+    let mut rt = Runtime::new(Registry::with_core());
+    let id = rt.declare_package("main");
+    let files = [SourceFile {
+        file: 0,
+        ast: &p.ast,
+        src,
+    }];
+    let errs = rt.compile_package(id, "main", &files, &|_| None);
+    if let Some(e) = errs.first() {
+        panic!("{}", e.msg);
+    }
+    let root = rt.root(id);
+    let mut path = |name: &str| {
+        let v = rt.lookup_path(root, &[name]).unwrap();
+        rt.reference(v).map(|r| r.path.join("."))
+    };
+    assert_eq!(path("x").as_deref(), Some("m.r"));
+    assert_eq!(path("y").as_deref(), Some("m.l.0"));
+    assert_eq!(path("z"), None);
+}

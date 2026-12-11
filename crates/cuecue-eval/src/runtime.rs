@@ -368,13 +368,17 @@ impl Runtime {
                 }]),
             );
         };
-        let x = self.eng.store.new_vertex(Label::index(0), None);
-        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         let env = self.eng.store.new_env(crate::store::Env {
             up: None,
             vertex: scope,
             label: None,
         });
+        // Go's `BuildExpr` (`adt.Resolve`): a reference is the vertex it resolves to.
+        if let Ok(Some(w)) = self.eng.resolve(e, env) {
+            return (prefix, Ok(self.eng.store.deref(w)));
+        }
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
             expr: crate::store::ConjExpr::Expr(e),
             env,
@@ -700,6 +704,33 @@ impl Runtime {
         self.eng.expand(v);
         let w = self.eng.store.deref(v);
         self.eng.store.v(w).err.clone()
+    }
+
+    /// Go's `Value.Err` of an evaluated value: its own error, else the first error that is
+    /// not incomplete of a field or element, recursively (Go's `AddChildError`, which makes
+    /// it the struct's error), with the vertex it came from.
+    pub fn child_error(
+        &mut self,
+        v: VertexId,
+    ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
+        if let Some(b) = self.bottom(v) {
+            return Some((v, b));
+        }
+        for a in self.value_arcs(v) {
+            // `faultsParent`: fields and required fields, not optional ones.
+            if !matches!(
+                self.eng.store.v(a).arc_type,
+                crate::ir::ArcType::Member | crate::ir::ArcType::Required
+            ) {
+                continue;
+            }
+            if let Some((x, b)) = self.child_error(a)
+                && !b.is_incomplete()
+            {
+                return Some((x, b));
+            }
+        }
+        None
     }
 
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).

@@ -108,6 +108,18 @@ impl Context {
         self.rt.literal(v.0)
     }
 
+    /// How the scalar `v` was written, when not in its canonical form (see
+    /// [`cuecue_eval::Runtime::literal_text`]).
+    pub fn literal_text(&mut self, v: Value) -> Option<String> {
+        self.rt.literal_text(v.0)
+    }
+
+    /// The evaluated scalar `v` as simplified export prints it: its literal, or its kind and
+    /// bounds (a predeclared type when they are exactly one, `int64`) and validators.
+    pub fn scalar_syntax(&mut self, v: Value) -> Expr {
+        self.rt.scalar_syntax(v.0)
+    }
+
     /// Bounds and validators of `v` besides its kind.
     pub fn constraints(&mut self, v: Value) -> Vec<Constraint> {
         self.rt.constraints(v.0)
@@ -364,6 +376,19 @@ impl Context {
         self.rt.base_vertex(v.0).map(Value)
     }
 
+    /// `v`, or the disjunct it resolved to (Go's `Vertex.DerefDisjunct`); structure sharing
+    /// is not followed.
+    pub fn deref_disjunct(&mut self, v: Value) -> Value {
+        Value(self.rt.deref_disjunct(v.0))
+    }
+
+    /// Whether `v` evaluated to a disjunction of several values (Go's
+    /// `v.BaseValue.(*adt.Disjunction)`), unlike [`Context::disjunction`] not looking at
+    /// its expression.
+    pub fn is_disjunction(&mut self, v: Value) -> bool {
+        self.rt.is_disjunction(v.0)
+    }
+
     /// The pattern constraints of `v`, one value per distinct pattern.
     pub fn pattern_constraints(&mut self, v: Value) -> Vec<Value> {
         self.rt
@@ -399,10 +424,16 @@ impl Context {
 
     /// The comprehensions of a struct literal conjunct, each with the values its clauses
     /// read (Go's trim `linkStructComprehension`). A comprehension's source is its body.
-    pub fn comprehensions(&mut self, c: &Conjunct) -> Vec<(Src, Vec<Value>)> {
+    pub fn comprehensions(&mut self, c: &Conjunct) -> Vec<(Src, Vec<(Src, Value)>)> {
         let cs = self.rt.comprehensions(c);
         cs.into_iter()
-            .map(|(s, vs)| (self.src(s), vs.into_iter().map(Value).collect()))
+            .map(|(s, rs)| {
+                let rs = rs
+                    .into_iter()
+                    .map(|(r, v)| (self.src(r), Value(v)))
+                    .collect();
+                (self.src(s), rs)
+            })
             .collect()
     }
 
@@ -913,7 +944,12 @@ mod syntax_tests {
         let comps = ctx.comprehensions(&cc.conjunct);
         assert_eq!(comps.len(), 1);
         assert_eq!(comps[0].0.kind, SrcKind::Comprehension);
-        assert_eq!(comps[0].1, [m]);
+        assert_eq!(comps[0].1.len(), 1);
+        assert_eq!(comps[0].1[0].1, m);
+        assert_eq!(comps[0].1[0].0.kind, SrcKind::Ident);
+        // `y` is a disjunction; its value is not a disjunct of another.
+        assert!(ctx.is_disjunction(y));
+        assert_eq!(ctx.deref_disjunct(y), y);
         // The literal and the body it yields for `p`.
         let ss = ctx.struct_sources(c);
         assert_eq!(
