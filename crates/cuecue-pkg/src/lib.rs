@@ -19,6 +19,7 @@ pub mod crypto;
 mod equal;
 pub mod list;
 pub mod math;
+pub mod net;
 pub mod strings;
 pub mod r#struct;
 
@@ -36,6 +37,7 @@ pub fn packages() -> Vec<Package> {
         list::package(),
         math::package(),
         math::bits::package(),
+        net::package(),
         strings::package(),
         r#struct::package(),
     ]
