@@ -77,7 +77,9 @@ fn build_tools(env: &Env, a: &CmdArgs, args: &[String]) -> Result<Option<(Contex
         }
     }
     // Go's `buildToolInstances`: the instances without their tool files must be valid.
-    let built = ctx.build_instances(insts, &cuecue::ArgOptions::default())?;
+    let mut placing = cuecue::ArgOptions::default();
+    placing.data.after_files = true;
+    let built = ctx.build_instances(insts, &placing)?;
     let values: Vec<Value> = built.values.iter().map(|s| s.value).collect();
     for &v in &values {
         ctx.validate(v, false)?;
