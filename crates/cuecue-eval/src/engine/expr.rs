@@ -154,10 +154,9 @@ impl Engine {
             cur = next;
         }
         let t = self.temp_vertex(ConjExpr::Expr(e), env);
-        let tx = self.store.vm(t);
-        tx.parent = Some(parent);
-        tx.is_disjunct = true; // not part of paths
-        tx.extra().temp_of = Some(e);
+        self.store.set_parent(t, Some(parent));
+        self.store.vm(t).is_disjunct = true; // not part of paths
+        self.store.mark_temp(t, e);
         self.value_of(t)
     }
 
