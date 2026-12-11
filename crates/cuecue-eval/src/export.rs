@@ -108,6 +108,9 @@ struct Exporter<'a> {
     clean: crate::hash::FxSet<VertexId>,
     /// The references of the shared vertices on the path (Go's `validator.sharedPositions`).
     shared: Vec<crate::ir::Pos>,
+    /// The vertices reached through sharing so far (Go's `validator.visited`): reached again,
+    /// their errors are not reported again.
+    visited: crate::hash::FxSet<VertexId>,
     /// The first value without a data form (a function): Go's marshaling stops there,
     /// after validation found no error.
     unconvertible: Option<ExportError>,
@@ -131,6 +134,7 @@ impl Engine {
             errs: Vec::new(),
             clean: crate::hash::FxSet::default(),
             shared: Vec::new(),
+            visited: crate::hash::FxSet::default(),
             unconvertible: None,
             path,
         };
@@ -215,7 +219,13 @@ impl Exporter<'_> {
         {
             self.shared.push(*p);
         }
+        let w = self.eng.store.deref(v);
+        let again = w != v && !self.visited.insert(w);
+        let errs = self.errs.len();
         let out = crate::engine::grow_stack(|| self.vertex_inner(v));
+        if again {
+            self.errs.truncate(errs);
+        }
         self.shared.truncate(n);
         out
     }
