@@ -281,6 +281,8 @@ impl Engine {
         let existing = self.store.v(v).constraints().to_vec();
         for (i, (e, _)) in existing.iter().enumerate() {
             if Self::same_constraint(e, &c) {
+                // Go keeps the later of equal constraints: that is where the value is.
+                self.store.vm(v).extra().constraints[i].1 = pos;
                 return;
             }
             // Go's SimplifyBounds: `!=a` is implied by a bound of another kind that `a`
