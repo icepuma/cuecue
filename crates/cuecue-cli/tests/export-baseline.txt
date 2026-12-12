@@ -983,6 +983,7 @@ cue/cycle/issue2766 msg
 cue/cycle/issue306
 cue/cycle/issue306 msg
 cue/cycle/issue3118
+cue/cycle/issue3118 msg
 cue/cycle/issue3364
 cue/cycle/issue3364 msg
 cue/cycle/issue3393
@@ -1249,6 +1250,7 @@ cue/eval/expressions yaml
 cue/eval/fields
 cue/eval/fields msg
 cue/eval/incomplete
+cue/eval/incomplete msg
 cue/eval/incompleteperm
 cue/eval/incompleteperm msg
 cue/eval/insertion

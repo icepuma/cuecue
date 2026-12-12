@@ -125,7 +125,7 @@ impl Engine {
                     b.path = self.parked.last().map(|c| self.err_path(c.v));
                     Value::bottom(b.at(pos).primary_if_placed())
                 }
-                Ok(Some(w)) => match self.read_operand(w, mode) {
+                Ok(Some(w)) => match self.read_operand(w, mode, pos) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to. So is one whose evaluation only
                     // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
@@ -553,7 +553,34 @@ impl Engine {
                     .is_some_and(|e| e.code == crate::error::ErrCode::Cycle))
     }
 
-    fn read_operand(&mut self, w: VertexId, mode: ReadMode) -> Value {
+    fn read_operand(&mut self, w: VertexId, mode: ReadMode, pos: crate::ir::Pos) -> Value {
+        if matches!(mode, ReadMode::Scalar | ReadMode::Concrete) {
+            let target = self.store.deref(w);
+            let x = self.store.v(target);
+            if x.status == Status::Expanding && x.scalar.is_none() {
+                if x.err.as_ref().is_some_and(|b| !b.is_incomplete())
+                    || x.extra.as_ref().is_some_and(|e| e.scalar_frozen)
+                {
+                    return self.current_value(target);
+                }
+                // A scalar read starts the other tasks before freezing a type
+                // or bound. A queued task can still supply a concrete value.
+                self.run_unstarted(target, pos);
+                let x = self.store.v(target);
+                if x.err.is_none()
+                    && !x.is_struct
+                    && !x.is_list
+                    && !x.is_disjunction
+                    && let Some(ctx) = self.parked.iter().rev().find(|c| c.v == target)
+                    && ctx.resolver.is_none()
+                    && ctx.disjunctions.is_empty()
+                    && (x.kind != Kind::TOP || ctx.has_top || !x.constraints().is_empty())
+                {
+                    self.store.vm(target).extra().scalar_frozen = true;
+                    return self.current_value(target);
+                }
+            }
+        }
         if matches!(mode, ReadMode::FieldSet | ReadMode::ErrorArgument) {
             let target = self.store.deref(w);
             let x = self.store.v(target);

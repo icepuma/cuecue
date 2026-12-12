@@ -175,8 +175,23 @@ impl Engine {
 
     /// `at` is the operand expressions, their environment and the operator's position.
     fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value, at: ([ExprId; 2], EnvId, Pos)) -> Value {
-        let a = self.concrete(xv);
-        let b = self.concrete(yv);
+        // Go checks each operand for concreteness before combining errors.
+        // A failed reference on one side must not hide an incomplete type on the other.
+        let is_disj = |s: &Self, v: &Value| matches!(v, Value::Vertex(w) if s.store.v(s.store.deref(*w)).is_disjunction);
+        let mut operand = |v, e| {
+            let value = self.concrete(v);
+            if matches!(value, Value::Bottom(_))
+                || value.is_concrete_scalar()
+                || self.composite(&value).is_some()
+                || is_disj(self, &value)
+            {
+                value
+            } else {
+                self.incomplete_operand(op, &value, e, at.1, at.2)
+            }
+        };
+        let a = operand(xv, at.0[0]);
+        let b = operand(yv, at.0[1]);
         match (&a, &b) {
             (Value::Bottom(x), Value::Bottom(y)) => {
                 return Value::Bottom(crate::error::combine(x.clone(), y.clone()));
@@ -187,10 +202,9 @@ impl Engine {
         }
         // Go's `OpContext.concrete`: an operand that is an unresolved disjunction is reported
         // as such (after a value error of the other operand), both if both are.
-        let is_disj = |s: &Self, v: &Value| matches!(v, Value::Vertex(w) if s.store.v(s.store.deref(*w)).is_disjunction);
         if is_disj(self, &a) || is_disj(self, &b) {
             let mut unresolved: Vec<Bottom> = Vec::new();
-            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
+            for v in [&a, &b] {
                 if is_disj(self, v) {
                     let k = self.kind_of(v);
                     let s = self.fmt_value(v);
@@ -198,19 +212,11 @@ impl Engine {
                         "unresolved disjunction {s} (type {})",
                         k.name()
                     )));
-                } else if !v.is_concrete_scalar() && self.composite(v).is_none() {
-                    return self.incomplete_operand(op, v, e, at.1, at.2);
                 }
             }
             let mut first = unresolved.remove(0);
             first.children = unresolved.into_iter().map(Bottom::arc).collect();
             return Value::bottom(first);
-        }
-        // Go's `OpContext.concrete`: an operand that is not concrete (a struct or list is).
-        for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
-            if !v.is_concrete_scalar() && self.composite(v).is_none() {
-                return self.incomplete_operand(op, v, e, at.1, at.2);
-            }
         }
         // Go's `BinOp`: a struct or list operand must be concrete throughout.
         for (v, side) in [(&a, "left"), (&b, "right")] {
@@ -436,6 +442,16 @@ impl Engine {
         if let Some(w) = w {
             let w = self.store.deref(w);
             b = b.at_all(&self.conjunct_positions(w));
+            let x = self.store.v(w);
+            if x.extra.as_ref().is_some_and(|e| e.scalar_frozen) {
+                // Go's getValidators retains the source of a single type
+                // or check. A conjunction has no source of its own.
+                match x.constraints() {
+                    [] => b = b.at(x.kind_pos),
+                    [(check, pos)] if self.constraint_kind(check) == x.kind => b = b.at(*pos),
+                    _ => {}
+                }
+            }
         }
         Value::bottom(b)
     }

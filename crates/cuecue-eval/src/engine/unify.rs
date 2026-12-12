@@ -99,7 +99,7 @@ pub(crate) struct NodeCtx {
     /// unified; what the embedding adds to them is embedded too (`reembed`).
     pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
     /// A `_` (or a validator of any kind) was unified in (Go's `nodeContext.hasTop`).
-    has_top: bool,
+    pub(super) has_top: bool,
     /// A reference to an ancestor was met (Go's `hasAncestorCycle`).
     ancestor_cycle: bool,
     /// A conjunct not reached through a cycle gave the vertex a value of its own (Go's
@@ -307,7 +307,7 @@ impl Engine {
         // Go's updateScalar can satisfy scalarKnown before the scheduler
         // runs constraints. Those tasks still need the reader's final result.
         let x = self.store.v(v);
-        if mode == Some(ReadMode::Scalar)
+        if matches!(mode, Some(ReadMode::Scalar | ReadMode::Concrete))
             && !x.in_temp
             && !ctx.queue.is_empty()
             && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
@@ -324,9 +324,19 @@ impl Engine {
                 crate::engine::grow_stack(|| self.complete_tasks(waiting));
             }
         }
+        // The reader can still use the frozen constraints before pending
+        // errors are committed when the node finishes.
+        let x = self.store.v(v);
+        if x.extra.as_ref().is_some_and(|e| e.scalar_frozen)
+            && mode.is_some()
+            && let Some(reader) = self.parked.last_mut()
+        {
+            reader.waiting_scalars.push(ctx);
+            self.leave();
+            return;
+        }
         // Return a known scalar to the requesting expression before forcing
         // a constraint that needs its result. Resume it on the blocked field.
-        let x = self.store.v(v);
         if mode.is_some()
             && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
             && x.err.is_none()

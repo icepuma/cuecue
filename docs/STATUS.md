@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 495 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 497 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -137,9 +137,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Allow updates to existing fields. Report new fields at the update and the first read.
 - [x] Match `cue/cycle/issue2627`. Let a builtin read its own declared fields.
       Keep temporary cycles separate from errors when another field calls a builtin.
+- [x] Match `cue/cycle/issue3118` and `cue/eval/incomplete`. Use the type or bound
+      when a scalar cycle cannot supply a value. Keep errors from both operands.
 - [ ] Match the printed fields in both `cue/cycle/issue4228` messages.
-- [ ] Match the 38 remaining export errors in `docs/PARITY.md`. These include
-      31 language cases and 7 cuenv cases.
+- [ ] Match the 36 remaining export errors in `docs/PARITY.md`. These include
+      29 language cases and 7 cuenv cases.
 
 ### CLI
 

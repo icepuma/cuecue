@@ -302,6 +302,8 @@ pub(crate) struct Extra {
     pub default_attempt: Option<VertexId>,
     /// External wait inherited from a partial product.
     pub scalar_waits: Vec<VertexId>,
+    /// A stalled reader already observed this node's type or bounds.
+    pub scalar_frozen: bool,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
     /// The inline expression reached an ancestor during expansion. A later

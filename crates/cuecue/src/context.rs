@@ -2218,6 +2218,64 @@ o: required field missing: c:
     }
 
     #[test]
+    fn incomplete_operands_keep_both_errors() {
+        for expr in ["a + b", "b + a"] {
+            let errors = export_diagnostics(&format!("a: int\nb: string\nc: {expr}"));
+            assert_eq!(errors.len(), 4, "{errors:?}");
+            for (kind, pos) in [("int", "./x.cue:1:4"), ("string", "./x.cue:2:4")] {
+                let msg = format!("non-concrete value {kind} in operand to +");
+                let err = errors
+                    .iter()
+                    .find(|e| e.path == "c" && e.msg == msg)
+                    .unwrap();
+                assert_eq!(err.positions, ["./x.cue:3:4", pos]);
+            }
+        }
+    }
+
+    #[test]
+    fn scalar_cycles_read_declared_constraints() {
+        for (src, msg, positions) in [
+            (
+                "a: int\na: a+1",
+                "non-concrete value int in operand to +",
+                &["./x.cue:2:4", "./x.cue:1:4"][..],
+            ),
+            (
+                "a: _\na: a+1",
+                "non-concrete value _ in operand to +",
+                &["./x.cue:2:4", "./x.cue:1:4"],
+            ),
+            (
+                "a: a+1 & <=5",
+                "non-concrete value <=5 in operand to +",
+                &["./x.cue:1:4", "./x.cue:1:10"],
+            ),
+            ("a: a+1", "cycle with field: a", &["./x.cue:1:4"]),
+            (
+                "a: a+1\na: <=5",
+                "non-concrete value <=5 in operand to +",
+                &["./x.cue:1:4", "./x.cue:2:4"],
+            ),
+            (
+                "a: int\nb: int\na: b+1\nb: a-1\na: <=5",
+                "non-concrete value <=5 & int in operand to -",
+                &["./x.cue:4:4", "./x.cue:1:4", "./x.cue:3:4", "./x.cue:5:4"],
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(errors[0].msg, msg, "{src}");
+            assert_eq!(errors[0].positions, positions, "{src}");
+        }
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "a: int\nb: int\na: b+1\nb: a-1\na: c+1\nc: 10")
+            .unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":11,"b":10,"c":10}"#);
+    }
+
+    #[test]
     fn scalar_disjunction_cycles() {
         let errors = export_diagnostics("a: 0|1\na: !=b\nb: 0|1\nb: !=a");
         assert_eq!(errors.len(), 1);
