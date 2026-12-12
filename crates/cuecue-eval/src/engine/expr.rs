@@ -158,13 +158,7 @@ impl Engine {
                         .at(pos)
                         .primary_if_placed();
                         cycle.path = self.parked.last().map(|c| self.err_path(c.v));
-                        if self
-                            .store
-                            .v(self.store.deref(w))
-                            .extra
-                            .as_ref()
-                            .is_some_and(|e| e.failed_cycle)
-                        {
+                        if self.store.v(self.store.deref(w)).failed_cycle() {
                             cycle.children.push(b);
                         }
                         Value::bottom(cycle)

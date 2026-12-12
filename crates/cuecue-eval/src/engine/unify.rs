@@ -778,7 +778,9 @@ impl Engine {
     /// `b` as an error of `v`: it keeps the path of the vertex it arose in (Go's `errNode`),
     /// also where a reference carries it to another field.
     pub(crate) fn at_node(&mut self, v: VertexId, b: Arc<Bottom>) -> Arc<Bottom> {
-        if b.path.is_none() && b.code != ErrCode::Cycle {
+        // An unresolved reference can still take its reader's path. A
+        // failed cycle is final and keeps the path where it occurred.
+        if b.path.is_none() && (b.code != ErrCode::Cycle || self.store.v(v).failed_cycle()) {
             let mut e = (*b).clone();
             match self.call_rel_path(v) {
                 Some(rel) => e.deferred().relative = Some(rel),

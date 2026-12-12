@@ -498,6 +498,10 @@ impl Vertex {
         self.extra.get_or_insert_with(Box::default)
     }
 
+    pub(crate) fn failed_cycle(&self) -> bool {
+        self.extra.as_ref().is_some_and(|e| e.failed_cycle)
+    }
+
     /// A selected alternative is a value. Lets and function frames also
     /// hide their path via `is_disjunct`, but have no disjunction choices.
     pub(crate) fn has_choices(&self) -> bool {

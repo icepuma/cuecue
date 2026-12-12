@@ -1781,7 +1781,8 @@ out: (string | #Expr) & a"#,
         if X.kind == "never" {}
     }}
 }
-out: #App & {choice:two:{}}"#,
+out: #App & {choice:two:{}}
+val: out.choice"#,
         );
         assert_eq!(errors.len(), 4, "{errors:?}");
         assert_eq!(errors[0].positions, ["./x.cue:6:12"]);

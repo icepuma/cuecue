@@ -959,7 +959,7 @@ impl Engine {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         if let Some(e) = &x.err
-            && (e.code != ErrCode::Cycle || x.extra.as_ref().is_some_and(|e| e.failed_cycle))
+            && (e.code != ErrCode::Cycle || x.failed_cycle())
             && !not_allowed
         {
             // An error keeps the path of the field it is in (Go's `errNode`).
