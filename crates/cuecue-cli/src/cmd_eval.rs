@@ -80,6 +80,10 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
     let mut docs = Vec::new();
     let mut kept = Vec::new();
     let mut failed = false;
+    // Go's runExport stops at the first value that fails, once the values before it are
+    // encoded: those reach stdout, an output file is not written.
+    let mut hard = None;
+    let mut done = l.values.len();
     for (i, (label, v)) in l.values.clone().into_iter().enumerate() {
         let mut e = match l.ctx.export(v) {
             Ok(e) => e,
@@ -93,7 +97,12 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
                 failed = true;
                 continue;
             }
-            Err(e) => return Err(e.into()),
+            Err(e) if i == 0 => return Err(e.into()),
+            Err(e) => {
+                hard = Some(Fail::from(e));
+                done = i;
+                break;
+            }
         };
         kept.push(v);
         let mut tags = if sink.format == Format::Yaml {
@@ -118,21 +127,22 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
         popts.compact = sink.compact;
         popts.simplify = true;
         let mut texts: Vec<String> = Vec::new();
-        for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
+        for (i, (_, v)) in l.values.clone().into_iter().enumerate().take(done) {
             let mut out = l.ctx.print_linked(v, &popts);
             out.place(&place_labels(&l.places[i], &l.place_idents[i]));
             texts.push(out.format(&popts));
         }
-        return sink.write(&sink.cue(&texts));
+        let text = sink.cue(&texts);
+        return finish(&sink, hard, &text);
     }
     if sink.format == Format::Textproto {
         // Go's `textproto.Encoder` writes each value (already unified with any -d schema),
         // placed at its `-l` labels.
         let mut out = String::new();
-        for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
+        for (i, (_, v)) in l.values.clone().into_iter().enumerate().take(done) {
             out.push_str(&l.ctx.textproto(v, &l.places[i])?);
         }
-        return sink.write(&out);
+        return finish(&sink, hard, &out);
     }
     if EvalArgs::on(a.list) && !has_data(&a.args) {
         let all = docs.into_iter().map(|(_, e)| e).collect();
@@ -147,6 +157,9 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
         sink.yaml_tags = vec![tags.collect()];
     }
     let text = sink.encode_with(&docs, &mut |i, p| l.ctx.position(*kept.get(i)?, p))?;
+    if hard.is_some() {
+        return finish(&sink, hard, &text);
+    }
     if failed {
         // The values that encoded are written; an output file is not.
         if sink.file.is_none() {
@@ -155,6 +168,18 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
         return Err(Fail::new(""));
     }
     sink.write(&text)
+}
+
+/// Writes `text`, or with the error `hard` of a later value, writes it to stdout only (not
+/// to an output file) and fails with that error.
+fn finish(sink: &Sink, hard: Option<Fail>, text: &str) -> Result<()> {
+    let Some(e) = hard else {
+        return sink.write(text);
+    };
+    if sink.file.is_none() {
+        crate::output::stdout(text)?;
+    }
+    Err(e)
 }
 
 /// Whether the arguments name data files (`--list` then lists their documents).

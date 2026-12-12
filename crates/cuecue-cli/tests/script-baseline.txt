@@ -468,6 +468,7 @@ vet_expr
 vet_file
 vet_func_contracts
 vet_hidden_import
+vet_issue1319
 vet_issue1395
 vet_issue1926
 vet_issue2273
