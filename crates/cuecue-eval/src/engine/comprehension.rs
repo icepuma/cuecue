@@ -420,7 +420,7 @@ impl Engine {
             for e in envs {
                 match cl {
                     Clause::If(cond, pos) => {
-                        let v = self.eval_expr(*cond, e);
+                        let v = self.eval_scalar(*cond, e);
                         match self.concrete(&v) {
                             Value::Bool(true) => next.push(e),
                             Value::Bool(false) => {}

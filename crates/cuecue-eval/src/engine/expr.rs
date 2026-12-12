@@ -15,7 +15,8 @@ use crate::value::Value;
 const IN_PROGRESS: &str = "cycle in evaluation";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReadMode {
+pub(super) enum ReadMode {
+    Scalar,
     Value,
     Concrete,
     ErrorArgument,
@@ -26,6 +27,11 @@ impl Engine {
     /// vertices; errors as [`Value::Bottom`].
     pub(crate) fn eval_expr(&mut self, e: ExprId, env: EnvId) -> Value {
         crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Value))
+    }
+
+    /// Go's scalarKnown permits a read before constraint tasks finish.
+    pub(super) fn eval_scalar(&mut self, e: ExprId, env: EnvId) -> Value {
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Scalar))
     }
 
     /// Go's concrete requests concreteKnown for an operator operand.
@@ -64,7 +70,7 @@ impl Engine {
             Ir::Outer { up, x } => {
                 let (up, x) = (*up, *x);
                 let env = self.env_up(env, up);
-                self.eval_expr(x, env)
+                crate::engine::grow_stack(|| self.eval_expr_inner(x, env, mode))
             }
             Ir::LabelRef { up } => {
                 let env = self.env_up(env, *up);
@@ -114,7 +120,7 @@ impl Engine {
                 {
                     Value::Vertex(self.store.deref(w))
                 }
-                Ok(Some(w)) => match self.read_operand(w) {
+                Ok(Some(w)) => match self.read_operand(w, mode) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to. So is one whose evaluation only
                     // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
@@ -161,7 +167,7 @@ impl Engine {
                 if let Some(b) = self.concrete_impossible(tok, x) {
                     return b;
                 }
-                let xv = self.eval_operand(x, env);
+                let xv = self.eval_scalar(x, env);
                 self.unary(op, &xv, x, e)
             }
             Ir::Bound { op, x } => {
@@ -512,8 +518,8 @@ impl Engine {
                     .is_some_and(|e| e.code == crate::error::ErrCode::Cycle))
     }
 
-    fn read_operand(&mut self, w: VertexId) -> Value {
-        self.expand_to(w, true);
+    fn read_operand(&mut self, w: VertexId, mode: ReadMode) -> Value {
+        self.expand_to(w, Some(mode));
         self.expanded_value(w)
     }
 
@@ -912,7 +918,7 @@ impl Engine {
     /// bytes; `==` and `!=` also null, bools, lists and structs.
     fn bound_expr(&mut self, op: crate::ir::BoundOp, x: ExprId, env: EnvId) -> Value {
         use crate::ir::BoundOp;
-        let xv = self.eval_expr(x, env);
+        let xv = self.eval_scalar(x, env);
         let c = self.concrete(&xv);
         if let Value::Bottom(_) = c {
             return c;
@@ -1060,7 +1066,7 @@ impl Engine {
                     }),
                     None,
                 ),
-                _ => (self.eval_expr(x, env), None),
+                _ => (self.eval_scalar(x, env), None),
             };
             let c = self.concrete(&v);
             if err.is_some() && !matches!(c, Value::Bottom(_)) {

@@ -221,6 +221,14 @@ impl Groups {
     }
 }
 
+fn insert_unique<T: Eq>(items: &mut Vec<T>, item: T) -> bool {
+    if items.contains(&item) {
+        return false;
+    }
+    items.push(item);
+    true
+}
+
 impl Engine {
     /// The closedness context for a field `label` declared by a conjunct in `ctx` inside struct
     /// literal `site`.
@@ -385,46 +393,55 @@ impl Engine {
         }
     }
 
-    /// Declares in group `new` of `v` everything group `old` allows.
-    pub(crate) fn copy_allowed(&mut self, v: VertexId, new: GroupId, old: GroupId) {
-        let Some(a) = self
-            .store
-            .v(v)
-            .allowed()
-            .iter()
-            .find(|a| a.group == old)
-            .cloned()
-        else {
-            return;
-        };
-        self.add_allowed(v, new, &a);
+    /// Repeated references share field declarations. Copying a declaration
+    /// into a nested group can supply evidence for an earlier reference via
+    /// its parent. Stop when no group gains a label, pattern or ellipsis.
+    pub(super) fn resolve_aliases(&mut self, v: VertexId, aliases: &[(GroupId, GroupId)]) {
+        loop {
+            let mut changed = false;
+            for &(new, old) in aliases {
+                if let Some(a) = self
+                    .store
+                    .v(v)
+                    .allowed()
+                    .iter()
+                    .find(|a| a.group == old)
+                    .cloned()
+                {
+                    changed |= self.add_allowed(v, new, &a);
+                }
+            }
+            if !changed || aliases.len() <= 1 {
+                break;
+            }
+        }
     }
 
-    pub(super) fn add_allowed(&mut self, v: VertexId, new: GroupId, a: &Allowed) {
-        self.ensure_groups(v, new);
-        for &l in &a.labels {
-            self.declare_label(v, new, l);
+    pub(super) fn add_allowed(&mut self, v: VertexId, new: GroupId, a: &Allowed) -> bool {
+        let mut changed = false;
+        for g in self.groups.chain(new) {
+            let dst = self.allowed_entry(v, g);
+            for &label in &a.labels {
+                changed |= insert_unique(&mut dst.labels, label);
+            }
+            for &pattern in &a.patterns {
+                changed |= insert_unique(&mut dst.patterns, pattern);
+            }
+            changed |= a.open && !dst.open;
+            dst.open |= a.open;
         }
-        for &p in &a.patterns {
-            self.declare_pattern(v, new, p);
-        }
-        if a.open {
-            self.declare_open(v, new);
-        }
+        changed
     }
 
     pub(crate) fn declare_label(&mut self, v: VertexId, g: GroupId, label: Label) {
         for g in self.groups.chain(g) {
-            let a = self.allowed_entry(v, g);
-            if !a.labels.contains(&label) {
-                a.labels.push(label);
-            }
+            insert_unique(&mut self.allowed_entry(v, g).labels, label);
         }
     }
 
     pub(crate) fn declare_pattern(&mut self, v: VertexId, g: GroupId, idx: u32) {
         for g in self.groups.chain(g) {
-            self.allowed_entry(v, g).patterns.push(idx);
+            insert_unique(&mut self.allowed_entry(v, g).patterns, idx);
         }
     }
 

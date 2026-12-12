@@ -836,6 +836,7 @@ cue/comprehensions/015_list_comprehension yaml
 cue/comprehensions/045_comprehension_and_skipped_field
 cue/comprehensions/045_comprehension_and_skipped_field yaml
 cue/comprehensions/checkdefined
+cue/comprehensions/checkdefined msg
 cue/comprehensions/closed
 cue/comprehensions/closed msg
 cue/comprehensions/deferfieldsetknown
@@ -903,6 +904,7 @@ cue/comprehensions/issue4533 yaml
 cue/comprehensions/issue507
 cue/comprehensions/issue507 yaml
 cue/comprehensions/issue837
+cue/comprehensions/issue837 msg
 cue/comprehensions/issue843
 cue/comprehensions/issue843 yaml
 cue/comprehensions/lists
@@ -940,6 +942,7 @@ cue/cycle/051_resolved_self-reference_cycles_with_disjunction
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/builtins
 cue/cycle/chain
+cue/cycle/chain msg
 cue/cycle/compbottom
 cue/cycle/compbottom yaml
 cue/cycle/compbottom2
@@ -1004,6 +1007,7 @@ cue/cycle/issue4244 yaml
 cue/cycle/issue4253
 cue/cycle/issue4253 yaml
 cue/cycle/issue429
+cue/cycle/issue429 msg
 cue/cycle/issue4357
 cue/cycle/issue4357 msg
 cue/cycle/issue4365
@@ -1256,6 +1260,7 @@ cue/eval/issue2337 msg
 cue/eval/issue2550
 cue/eval/issue2550 msg
 cue/eval/issue2568
+cue/eval/issue2568 msg
 cue/eval/issue2649
 cue/eval/issue2649 yaml
 cue/eval/issue285

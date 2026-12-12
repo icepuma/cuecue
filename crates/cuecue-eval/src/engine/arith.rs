@@ -8,7 +8,7 @@ use crate::error::Bottom;
 use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
 use crate::kind::Kind;
 use crate::label::Label;
-use crate::store::{EnvId, VertexId};
+use crate::store::{EnvId, Status, VertexId};
 use crate::value::Value;
 
 impl Engine {
@@ -35,19 +35,11 @@ impl Engine {
                 _ => None,
             };
             if let Some(o) = other {
-                let v = self.eval_expr(o, env);
-                let err = match &v {
-                    // Go's `validate`: a cycle is passed on, not tested.
-                    Value::Bottom(b) if b.code == crate::error::ErrCode::Cycle => return v,
-                    Value::Bottom(_) => true,
-                    Value::Vertex(w) => {
-                        self.expand(*w);
-                        let w = self.store.deref(*w);
-                        self.store.v(w).err.is_some()
-                    }
-                    _ => false,
-                };
-                return Value::Bool(err == (op == BinOp::Eq));
+                // Go's PushState supplies the comparison site to field checks.
+                let saved = std::mem::replace(&mut self.validator_src, pos);
+                let result = self.compare_bottom(o, env, op);
+                self.validator_src = saved;
+                return result;
             }
         }
         let xv = self.eval_operand(x, env);
@@ -64,6 +56,34 @@ impl Engine {
         }
         let yv = self.eval_operand(y, env);
         self.binop(op, &xv, &yv, ([x, y], env, pos))
+    }
+
+    /// Go's OpContext.validate checks scalar concreteness, but a composite
+    /// fails only if it contains a permanent error. An unresolved disjunction
+    /// has no default to test and keeps the initial non-error result.
+    fn compare_bottom(&mut self, expr: ExprId, env: EnvId, op: BinOp) -> Value {
+        let value = self.eval_expr(expr, env);
+        let resolved = self.concrete(&value);
+        let failed = match &resolved {
+            Value::Bottom(b) if b.code == crate::error::ErrCode::Cycle => return resolved,
+            Value::Bottom(_) => true,
+            Value::Vertex(w) if self.store.v(*w).is_disjunction => false,
+            _ if self.kind_of(&resolved).overlaps(Kind::STRUCT | Kind::LIST) => {
+                if let Value::Vertex(w) = value {
+                    // A recursive check of an ancestor is a depth cycle.
+                    if self.store.v(self.store.deref(w)).status == Status::Finalizing {
+                        true
+                    } else {
+                        self.finalize(w);
+                        self.fault(w).is_some_and(|(_, err)| !err.is_incomplete())
+                    }
+                } else {
+                    false
+                }
+            }
+            _ => !resolved.is_concrete_scalar(),
+        };
+        Value::Bool(failed == (op == BinOp::Eq))
     }
 
     /// `at` is the operand expressions, their environment and the operator's position.
@@ -425,7 +445,7 @@ impl Engine {
         let mut err: Option<Arc<Bottom>> = None;
         let mut index = |e: Option<ExprId>, dflt: u64, this: &mut Engine| -> u64 {
             let Some(e) = e else { return dflt };
-            let v = this.eval_expr(e, env);
+            let v = this.eval_scalar(e, env);
             // Go's evalState yields the error already recorded, so a later index is only
             // evaluated, not checked: only its own evaluation errors are added.
             if err.is_some() && !matches!(this.concrete(&v), Value::Bottom(_)) {

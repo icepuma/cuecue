@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::expr::ReadMode;
 use crate::engine::Engine;
 use crate::engine::sched::Task;
 use crate::error::{Bottom, ErrCode, combine};
@@ -204,10 +205,10 @@ impl NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
-        self.expand_to(v, false);
+        self.expand_to(v, None);
     }
 
-    pub(super) fn expand_to(&mut self, v: VertexId, scalar_known: bool) {
+    pub(super) fn expand_to(&mut self, v: VertexId, mode: Option<ReadMode>) {
         // Each evaluation runs its tasks in its own mode: what a lookup ran ahead
         // (`attemptOnly`) ends at the vertices it looked in.
         let attempt = std::mem::replace(&mut self.attempt_only, false);
@@ -223,7 +224,7 @@ impl Engine {
             Vec::new()
         };
         let start = self.blocked_reads.len();
-        crate::engine::grow_stack(|| self.expand_inner(v, scalar_known));
+        crate::engine::grow_stack(|| self.expand_inner(v, mode));
         let target = self.store.deref(v);
         let x = self.store.v(target);
         if self.depth == 0 || x.err.as_ref().is_none_or(|e| e.code != ErrCode::Cycle) {
@@ -262,7 +263,7 @@ impl Engine {
         }
     }
 
-    fn expand_inner(&mut self, v: VertexId, scalar_known: bool) {
+    fn expand_inner(&mut self, v: VertexId, mode: Option<ReadMode>) {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         // A vertex that failed only because a vertex it refers to was still being evaluated
@@ -301,11 +302,25 @@ impl Engine {
         for c in conjuncts {
             self.add_conjunct(&mut ctx, c);
         }
+        // Go's updateScalar can satisfy scalarKnown before the scheduler
+        // runs constraints. Those tasks still need the reader's final result.
+        let x = self.store.v(v);
+        if mode == Some(ReadMode::Scalar)
+            && !x.in_temp
+            && !ctx.queue.is_empty()
+            && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
+            && x.err.is_none()
+            && let Some(reader) = self.parked.last_mut()
+        {
+            reader.waiting_scalars.push(ctx);
+            self.leave();
+            return;
+        }
         self.drain(&mut ctx);
         // Return a known scalar to the requesting expression before forcing
         // a constraint that needs its result. Resume it on the blocked field.
         let x = self.store.v(v);
-        if scalar_known
+        if mode.is_some()
             && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
             && x.err.is_none()
             && ctx
@@ -320,7 +335,7 @@ impl Engine {
         {
             reader.waiting_scalars.push(ctx);
         } else {
-            self.finish_expansion(ctx, scalar_known, first_read);
+            self.finish_expansion(ctx, mode.is_some(), first_read);
         }
         self.leave();
     }
@@ -341,11 +356,8 @@ impl Engine {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
-        // A repeated reference must contribute its own declarations before
-        // sibling embeddings can add evidence to its original group.
-        for (new, old) in std::mem::take(&mut ctx.aliases) {
-            self.copy_allowed(v, new, old);
-        }
+        // Resolve references before sibling embeddings add their own evidence.
+        self.resolve_aliases(v, &ctx.aliases);
         for scope in std::mem::take(&mut ctx.legacy).values() {
             self.allow_own_fields(v, scope);
         }

@@ -117,7 +117,7 @@ impl Engine {
             Ir::Index { x, index } => {
                 let w = self.resolve_vertex(x, env)?;
                 self.operand_node(e, x, w, true)?;
-                let raw = match self.eval_expr(index, env) {
+                let raw = match self.eval_scalar(index, env) {
                     Value::Bottom(b) => Value::Bottom(self.not_nil(b)),
                     v => v,
                 };
@@ -676,8 +676,19 @@ impl Engine {
 
     /// Go's `Vertex.IsOpenStruct`: open with an ellipsis, closed by closedness that applies.
     fn is_open_struct(&self, p: VertexId) -> bool {
-        let allowed = self.store.v(p).allowed();
-        allowed.is_empty() || allowed.iter().any(|a| a.open)
+        let x = self.store.v(p);
+        let allowed = x.allowed();
+        // A lookup can see the field set before the struct marker is final.
+        // Go's IsOpenStruct honors close() immediately, but recursive
+        // closedness needs that marker (IsClosedStruct). OpContext.node
+        // completes non-rooted operands before lookup.
+        allowed.is_empty()
+            || allowed.iter().any(|a| a.open)
+            || (x.is_struct
+                && !x.in_temp
+                && x.status < Status::Finalizing
+                && x.extra.as_ref().is_some_and(|e| e.looked_up)
+                && allowed.iter().all(|a| !self.groups.closes_once(a.group)))
     }
 
     /// Go's `OpContext.node` and `value` on a `nil` lookup (see `lookup_arc`) inside an

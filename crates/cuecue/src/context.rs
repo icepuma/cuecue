@@ -2067,6 +2067,86 @@ o: required field missing: c:
     }
 
     #[test]
+    fn reciprocal_bounds_use_the_known_scalar_before_the_other_bound() {
+        for (src, path, bound) in [
+            ("min: <max, max: >min, min: 5, max: 5", "min", "<5"),
+            ("max: >min, min: <max, min: 5, max: 5", "max", ">5"),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].path, path);
+            assert_eq!(
+                errors[0].msg,
+                format!("invalid value 5 (out of bound {bound})")
+            );
+        }
+        let errors = export_diagnostics("a: <b, a: 5, b: 5, b: >10");
+        assert_eq!(
+            errors.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn bottom_comparison_checks_scalar_defaults_and_fatal_child_errors() {
+        let mut ctx = super::Context::new();
+        let src = "let a = string
+        let b = {inner: 1 & 2}
+        let c = {}
+        let d = {x: c.unknown}
+        let e = 1 | 2
+        let f = *string | 2
+        checks: [a == _|_, b == _|_, d != _|_, e != _|_, f == _|_]";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        assert_eq!(
+            ctx.export_json(v).unwrap(),
+            r#"{"checks":[true,true,true,true,true]}"#
+        );
+    }
+
+    #[test]
+    fn bottom_comparison_records_the_guard_that_forced_closedness() {
+        for condition in ["x != _|_", "_|_ != x"] {
+            let errors = export_diagnostics(&format!(
+                "result: [for x in all if {condition} {{x}}]\nall: [#A & {{x: 1}}]\n#A: {{}}"
+            ));
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].path, "all.0.x");
+            assert_eq!(errors[0].positions, ["./x.cue:1:26", "./x.cue:2:13"]);
+        }
+    }
+
+    #[test]
+    fn missing_fields_observe_the_state_of_the_let_binding() {
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str(
+                "forward.cue",
+                "#X: {a:c.missing, let c = #Foo}\n#Foo:{bar:1}\ny:1",
+            )
+            .unwrap();
+        assert_eq!(ctx.export_json(value).unwrap(), r#"{"y":1}"#);
+        for src in [
+            "#X: {let c = #Foo, a:c.missing}\n#Foo:{bar:1}\ny:1",
+            "#X: {a:c.missing, let c = close({x:1&2})}\ny:1",
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors[0].path, "#X.a");
+            assert_eq!(errors[0].msg, "undefined field: missing");
+        }
+    }
+
+    #[test]
+    fn a_failed_temporary_operand_keeps_its_own_missing_field_error() {
+        let errors = export_diagnostics(
+            "#D: {p: {}, out: {a: p.bad}}\n#X: {let c = (#D & {}).out, a: c.role}\ny: 1",
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "#D.out.a");
+        assert_eq!(errors[0].msg, "undefined field: bad");
+    }
+
+    #[test]
     fn failed_bound_is_reported_at_the_bound_first() {
         let e = export_err("b: 5\nb: <3\n");
         let (msg, pos) = &e[0];
