@@ -35,7 +35,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | cuenv cases | 114 / 115 | `services-api` still fails |
 | Standard-library cases | 57 / 57 | |
 | Export corpus (CLI bytes) | values 926/926, `--out yaml` 430/430 | about 92 cases still differ, almost all in error text |
-| CLI test scripts (upstream `testdata/script`) | 486 pass, 4 fail, 31 unsupported | |
+| CLI test scripts (upstream `testdata/script`) | 487 pass, 3 fail, 31 unsupported | |
 | JSON Schema / OpenAPI / CRDs, both directions | all of Go's cases | |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `cue trim` | 89 / 92 | |
@@ -66,12 +66,17 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       is lost: it passes today only by field order. It needs Go's yield-mode
       (partial) evaluation of fields read during a disjunct attempt first.
 - [x] `eval_ignore` cycle error naming `a` where Go names `b` (export, `eval -c`).
-- [ ] `eval -i -c` still prints `a: b + 100` where Go prints
-      `_|_ // a: cycle with field: b` (CLI presentation of `-i`).
+- [x] `eval -i -c` prints non-concrete values as their errors (`eval_ignore` passes).
 - [ ] `defaultsMulti` (drops a default). Not crossProduct, which matches Go: in
       `#def: {*{} | {a: string} | {b: string}, ...} & {a: "foo", e: "bar"}` Go's
       typo check accepts `a` in the `{}` disjunct, so the all-default combination
-      survives; ours rejects it. A closedness-in-disjuncts fix.
+      survives; ours rejects it. A closedness-in-disjuncts fix. Minimal repro:
+      `#def: { *{} | {a: string}; *{} | {c: string}; *{} | {e: string} }`,
+      `a: #def & {a: "foo"}` (cue: `a: a: "foo"`). With two disjunctions it
+      matches; with three only fields from the last are accepted, so closedness
+      evidence is lost when a combined pair is crossed with a third. Compare
+      `doDisjunct` (disjunct2.go ~601, `cloneRoot`) and `mergeCloseInfo`
+      (typocheck.go:1078) with `Extra::allowed`.
 - [ ] `issue217`: the engine already drops the `[#A]` arm (export and `x: #A`
       give `string`); only `cue eval` printing the field `#A` itself differs,
       `string | list` vs Go's `string`. Printer/inspect rendering of a chosen
