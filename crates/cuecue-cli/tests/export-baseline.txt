@@ -1211,6 +1211,7 @@ cue/eval/insertion yaml
 cue/eval/issue1640
 cue/eval/issue1640 yaml
 cue/eval/issue1886
+cue/eval/issue1886 msg
 cue/eval/issue2146
 cue/eval/issue2146 yaml
 cue/eval/issue2235
