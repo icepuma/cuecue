@@ -37,7 +37,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
 | Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 437 of 533 cases. |
-| CLI test scripts (upstream `testdata/script`) | 494 pass, 27 fail | All 521 scripts run. |
+| CLI test scripts (upstream `testdata/script`) | 519 pass, 2 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `cue trim` | 89 / 92 | Previous trim suite result. |
@@ -122,8 +122,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [ ] `cue add --list` (currently refused): run stdin as a `text/template`, as Go.
 - [ ] Paused `cue fix`/trim branch `b11d680`: `eval -c` concrete printing and a
       `resolve.rs` field-reference change, unverified; trim's last 3 cases.
-- [ ] `cue get go` (25 scripts), `cue lsp` (1 script) and CPU and memory
-      profiling (1 script). The full parity goal includes these features.
+- [x] Run all 25 upstream `cue get go` scripts. All pass.
+- [ ] Complete Go type checking, constant evaluation and target-specific layout in `get go`.
+- [ ] Implement `cue lsp` and CPU and memory profiling. Each has one failing script.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 

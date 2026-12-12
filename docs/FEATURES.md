@@ -58,6 +58,14 @@ No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best
 
   The evaluator stays pure; only this crate does network I/O.
 
+## Go package extraction
+
+`cue get go` uses the installed Go toolchain to select packages and source files
+with `go list`. Rust code reads the declarations and generates CUE. The 25 upstream
+scripts pass. The type checker currently covers a subset of Go. For example, it
+does not check all assignments to named types or compute all struct layouts for
+`unsafe.Sizeof`.
+
 ## Later
 
-LSP, `cue get go`, protobuf, a C ABI and Python bindings. `cue get go` needs Go's type checker on Go packages; v1 skips it (its 26 upstream scripts stay unsupported), and a later version may call the Go toolchain when it is installed. Async resolver traits are a deliberate non-goal: hosts prefetch.
+LSP, protobuf, a C ABI and Python bindings. Async resolver traits are a deliberate non-goal: hosts prefetch.
