@@ -115,6 +115,23 @@ impl Context {
         })
     }
 
+    /// The alternatives of `v` as evaluated, if it is an unresolved disjunction; with
+    /// `defaults`, only its defaults when it has several (see
+    /// [`cuecue_eval::Runtime::evaluated_disjunction`]).
+    pub(crate) fn evaluated_disjunction(
+        &mut self,
+        v: Value,
+        defaults: bool,
+    ) -> Option<Disjunction> {
+        self.rt
+            .evaluated_disjunction(v.0, defaults)
+            .map(|d| Disjunction {
+                values: d.values.into_iter().map(Value).collect(),
+                default: d.default,
+                references: d.references,
+            })
+    }
+
     /// The default of disjunction `v`.
     pub fn default(&mut self, v: Value) -> Option<Value> {
         self.rt.default(v.0).map(Value)

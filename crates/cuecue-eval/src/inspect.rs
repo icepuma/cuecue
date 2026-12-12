@@ -254,12 +254,22 @@ impl Runtime {
         {
             return Some(d);
         }
+        self.evaluated_disjunction(v, false)
+    }
+
+    /// The alternatives of `v` as evaluated (Go's `Disjunction.Values`), if it is an
+    /// unresolved disjunction. With `defaults`, only its defaults when it has several, as
+    /// Go's `Vertex.Default` gives them.
+    pub fn evaluated_disjunction(&mut self, v: VertexId, defaults: bool) -> Option<Disjunction> {
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
         if !x.is_disjunction {
             return None;
         }
-        let ds = x.disjuncts().to_vec();
+        let mut ds = x.disjuncts().to_vec();
+        if defaults && ds.iter().filter(|d| d.mode == DefaultMode::Is).count() > 1 {
+            ds.retain(|d| d.mode == DefaultMode::Is);
+        }
         let marked: Vec<usize> = (0..ds.len())
             .filter(|&i| ds[i].mode == DefaultMode::Is)
             .collect();
