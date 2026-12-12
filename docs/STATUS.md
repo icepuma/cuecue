@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 501 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 502 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -146,8 +146,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Match `cue/cycle/evaluate` and `cue/cycle/self`. Detect cycles when a builtin reads
       list elements. Check both arguments of integer operations and keep their positions.
 - [ ] Match the printed fields in both `cue/cycle/issue4228` messages.
-- [ ] Match the 32 remaining export errors in `docs/PARITY.md`. These include
-      25 language cases and 7 cuenv cases.
+- [ ] Match the 31 remaining export errors in `docs/PARITY.md`. These include
+      24 language cases and 7 cuenv cases.
 
 ### CLI
 
@@ -172,7 +172,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       A fallback runs once in the outer scope when no iteration yields a value.
       The scheduler checks both bodies for cycles.
 - [x] Evaluate `try` bindings, struct-form `try`, and optional references.
-- [ ] Match the remaining cycle diagnostics in `comprehensions/try`.
+- [x] Match `comprehensions/try` cycle diagnostics. Record the list type before the loop runs.
+      Count its elements only when the list is available.
 - [x] `cue add --list` parses a named template and executes it for each build before writing files. Tests cover module data, exclusions, syntax nodes, cycles, and failure before writes.
 - [x] Preserve Go collection types and nil values in build templates. Link identifiers across files and report unused or redeclared imports in `ResolutionErr`.
 - [ ] Complete the remaining module, context, token, and error methods. See `SHORTCUTS.md`.

@@ -15,9 +15,6 @@ impl Engine {
         let pos = self.prog.pos(e);
         let v = ctx.v;
         let env2 = self.new_env(Some(env), v);
-        // Go's `scheduleConjunct`: the kind is a list once the literal is scheduled, before
-        // its elements are (`updateNodeType` ahead of `handleListLit`).
-        self.mark_list(v, pos, Some(e), close.def.id);
         // Elements first, so an incomplete comprehension defers the whole literal.
         let mut items: Vec<Conjunct> = Vec::with_capacity(elems.len());
         for el in &elems {
@@ -27,7 +24,7 @@ impl Engine {
                     env: env2,
                     close,
                 }),
-                ListElem::Comprehension(c) => match self.yield_envs(c, env2) {
+                ListElem::Comprehension(c) => match self.parked(ctx, |s| s.yield_envs(c, env2)) {
                     Ok((body, envs)) => {
                         for en in envs {
                             items.push(Conjunct {
@@ -49,6 +46,8 @@ impl Engine {
                 },
             }
         }
+        // Only a completed literal supplies a list marker and its elements.
+        self.store.vm(v).is_list = true;
         ctx.progress += 1;
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
         // Go's `processListLit`: a trailing `..._|_` limits the length like a list without an

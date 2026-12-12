@@ -269,7 +269,9 @@ impl Engine {
                 .store
                 .arc(w, l)
                 .is_some_and(|a| self.store.v(a).arc_type == crate::ir::ArcType::Member),
-            None => x.err.is_none() && x.scalar.is_some(),
+            None => {
+                x.err.is_none() && (x.scalar.is_some() || self.fields_known_source(w).is_some())
+            }
         }
     }
 
@@ -767,6 +769,15 @@ impl Engine {
         self.ci_cyclic = outer;
     }
 
+    fn schedule_expr(&self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
+        ctx.queue.push_back(Task::Expr {
+            e,
+            env,
+            close,
+            chain: self.copying.clone(),
+        });
+    }
+
     fn add_expr_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         self.count_conjunct(ctx, Some(e));
         let pos = self.prog.pos(e);
@@ -789,7 +800,10 @@ impl Engine {
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
                 self.stat_info(ctx, close);
-                self.add_list(ctx, e, env, close);
+                // Go updates the kind when scheduling the literal. Its
+                // elements can depend on tasks scheduled after it.
+                self.meet_kind_only(ctx.v, Kind::LIST, Some(e), pos, close.def.id);
+                self.schedule_expr(ctx, e, env, close);
             }
             Ir::Unify(x, y) => {
                 let (x, y) = (*x, *y);
@@ -864,12 +878,7 @@ impl Engine {
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
             | Ir::SelfRef
-            | Ir::Import(_) => ctx.queue.push_back(Task::Expr {
-                e,
-                env,
-                close,
-                chain: self.copying.clone(),
-            }),
+            | Ir::Import(_) => self.schedule_expr(ctx, e, env, close),
             Ir::Call { .. } if let Some((lit, closing, reclose)) = self.closed_literal(e) => {
                 let mut scope = close;
                 if close.open {
@@ -882,12 +891,7 @@ impl Engine {
             }
             _ if self.is_task(e) => {
                 self.unshare_ctx(ctx);
-                ctx.queue.push_back(Task::Expr {
-                    e,
-                    env,
-                    close,
-                    chain: self.copying.clone(),
-                });
+                self.schedule_expr(ctx, e, env, close);
             }
             _ => {
                 // A constant is Go's `Value`, inserted as is: `insertValueConjunct` unshares

@@ -15,7 +15,7 @@ use crate::store::{CloseCtx, EnvId, VertexId};
 #[derive(Clone, Debug)]
 pub(crate) enum Task {
     Disjunctions,
-    /// `handleResolver` or `handleExpr`, according to the expression kind.
+    /// `handleListLit`, `handleResolver` or `handleExpr`, according to the expression kind.
     Expr {
         e: ExprId,
         env: EnvId,
@@ -110,7 +110,11 @@ impl Engine {
                 chain,
             } => {
                 let outer = std::mem::replace(&mut self.copying, chain);
-                if self.is_task(e) {
+                if matches!(self.prog.ir(e), Ir::List { .. }) {
+                    let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                    self.add_list(ctx, e, env, close);
+                    self.ci_cyclic = outer;
+                } else if self.is_task(e) {
                     self.eval_task(ctx, e, env, close);
                 } else {
                     self.resolve_task(ctx, e, env, close);

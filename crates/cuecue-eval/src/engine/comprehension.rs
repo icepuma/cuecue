@@ -435,10 +435,14 @@ impl Engine {
         if x.has_deferred_tasks() {
             return Some(self.current_value(w));
         }
-        let frozen = self
-            .unblocking
-            .as_ref()
-            .is_some_and(|u| u.freeze && (u.v == w || self.active_bodies(w).next().is_some()));
+        // A nested list task can resume while the outer guard is
+        // unblocking. Its source is the guard's frozen field set.
+        let frozen =
+            self.running_comp
+                .is_some_and(|(v, at)| v == w && !at.is_none())
+                || self.unblocking.as_ref().is_some_and(|u| {
+                    u.freeze && (u.v == w || self.active_bodies(w).next().is_some())
+                });
         (x.status == Status::Expanding
             && x.err.is_none()
             && (frozen || x.extra.as_ref().is_some_and(|e| e.fields_known)))

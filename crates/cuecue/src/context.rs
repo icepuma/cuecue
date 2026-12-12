@@ -2791,6 +2791,83 @@ o: required field missing: c:
     }
 
     #[test]
+    fn length_of_pending_list_comprehension() {
+        let errors =
+            export_diagnostics("a: [for k,v in b {k}]\nb: {seed: 1, if len(a) == 1 {x: 1}}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].path, "b");
+        assert_eq!(
+            errors[0].msg,
+            "error in call to len: incomplete argument list (type list)"
+        );
+        assert_eq!(errors[0].positions, ["./x.cue:2:17", "./x.cue:1:4"]);
+
+        let errors = export_diagnostics("a: [for i in [1] if len(a) == 1 {i}]");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].positions, ["./x.cue:1:21", "./x.cue:1:4"]);
+    }
+
+    #[test]
+    fn comprehension_checks_length_from_other_conjuncts() {
+        for other in [r#"a: ["seed"]"#, r#"a: c, c: ["seed"]"#] {
+            let src = format!(
+                "a: [for k,v in b {{k}}], {other}, b: {{seed: 1, if len(a) == 1 {{x: 1}}}}"
+            );
+            let errors = export_diagnostics(&src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(
+                errors[0].msg, "incompatible list lengths (1 and 2)",
+                "{src}"
+            );
+            assert_eq!(errors[0].positions, ["./x.cue:1:4"]);
+        }
+    }
+
+    #[test]
+    fn range_over_pending_list() {
+        for (src, path, source, col) in [
+            ("a: [for x in a {x}]", "a", "a", 14),
+            ("a: [for x in b {x}], b: [for x in a {x}]", "b", "a", 35),
+            (
+                "B: a: children: [for k,v in B for _,w in v.children {k}]",
+                "B.a.children",
+                "v.children",
+                42,
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(errors[0].path, path);
+            assert_eq!(
+                errors[0].msg,
+                format!("cannot range over {source} (incomplete type list)")
+            );
+            assert_eq!(errors[0].positions, [format!("./x.cue:1:{col}")]);
+        }
+    }
+
+    #[test]
+    fn length_from_available_list_elements() {
+        for (src, expected) in [
+            ("a: [len(a)]", r#"{"a":[1]}"#),
+            ("a: [for x in a {x}], a: [1]", r#"{"a":[1]}"#),
+            ("a: [1, ...int], b: len(a)", r#"{"a":[1],"b":1}"#),
+            (
+                "a: [for i in [1] if len(a) == 1 {i}], a: [1]",
+                r#"{"a":[1]}"#,
+            ),
+            (
+                "b: {seed: 1, if len(a) == 1 {x: 1}}, a: [for k,v in b {k}]",
+                r#"{"b":{"seed":1,"x":1},"a":["seed"]}"#,
+            ),
+        ] {
+            let mut ctx = super::Context::new();
+            let v = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(v).unwrap(), expected, "{src}");
+        }
+    }
+
+    #[test]
     fn list_argument_cycles_report_the_call_and_dependency() {
         for (call, dependency, path) in [
             ("Concat([[c]])", "c: b", "c"),

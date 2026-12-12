@@ -685,6 +685,7 @@ cue/comprehensions/pushdown
 cue/comprehensions/pushdown msg
 cue/comprehensions/pushdown_inline_cyclic
 cue/comprehensions/try
+cue/comprehensions/try msg
 cue/comprehensions/try_compile_errors
 cue/comprehensions/try_compile_errors msg
 cue/cycle/015_reference_across_tuples_and_back

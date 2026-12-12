@@ -150,7 +150,7 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
     let k = c.kind_of(&v);
     // Go's lenBuiltin: a list or struct counts its elements or fields, a string or bytes
     // value its bytes; anything else, such as `string`, is incomplete.
-    let n = if k == Kind::LIST {
+    let n = if k == Kind::LIST && matches!(v.0, Value::Vertex(_)) {
         c.list_shape(0)?.len()
     } else if k == Kind::STRUCT {
         if let Value::Vertex(w) = v.0

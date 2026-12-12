@@ -595,10 +595,19 @@ impl Engine {
                 }
             }
         }
-        if matches!(mode, ReadMode::FieldSet | ReadMode::ErrorArgument) {
+        if matches!(
+            mode,
+            ReadMode::FieldSet | ReadMode::ForSource | ReadMode::ErrorArgument
+        ) {
             let target = self.store.deref(w);
             let x = self.store.v(target);
             if x.status == Status::Expanding && x.err.is_none() {
+                if mode != ReadMode::ErrorArgument && x.kind == Kind::LIST && !x.is_list {
+                    // Both builtins and loops need the list shape. Another
+                    // conjunct can supply it before this comprehension yields.
+                    self.run_unstarted(target, pos);
+                    return self.current_value(target);
+                }
                 if mode == ReadMode::ErrorArgument && x.is_struct {
                     return Value::Vertex(target);
                 }
