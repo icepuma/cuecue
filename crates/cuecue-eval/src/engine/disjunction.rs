@@ -15,6 +15,15 @@ use crate::kind::{DefaultMode, Kind};
 use crate::store::{ConjExpr, DisjKey, Disjunct, Status, VertexId};
 use crate::value::Value;
 
+/// Go's `CheckStructural`, with `IgnoreClosedness` and `IgnoreVacuous` when comparing
+/// finalized disjuncts and `sharedByIdentity` inside patterns.
+#[derive(Default)]
+struct Comparison {
+    disjunction: bool,
+    pattern: bool,
+    ancestors: Vec<(VertexId, VertexId)>,
+}
+
 /// A result of the cross product so far (Go's disjunct `nodeContext`): the terms chosen,
 /// the default mode (`defaultMode`) and that of the last term (`origDefaultMode`).
 struct Partial {
@@ -505,125 +514,212 @@ impl Engine {
         self.add_err(v, b);
     }
 
+    /// Go's isFixedLengthList. An ellipsis cannot extend a list with a fixed length.
+    fn fixed_length_list(v: &crate::store::Vertex) -> bool {
+        v.is_list && (!v.list_open || v.extra.as_ref().is_some_and(|e| e.list_len.is_some()))
+    }
+
     fn closed_disjunct(&self, value: &Value) -> bool {
         let Value::Vertex(w) = value else {
             return false;
         };
         let v = self.store.v(self.store.deref(*w));
-        v.closed_recursive || v.allowed().iter().any(|a| !a.open)
+        let closed = v.closed_recursive || v.allowed().iter().any(|a| !a.open);
+        if v.is_list {
+            v.extra.as_ref().is_some_and(|e| e.list_len.is_some()) || (!v.list_open && closed)
+        } else {
+            v.is_struct && closed
+        }
     }
 
     /// Equality of evaluated values, including non-concrete ones (for deduplication).
-    fn same_value(&mut self, a: &Value, b: &Value) -> bool {
+    pub(super) fn same_value(&mut self, a: &Value, b: &Value) -> bool {
         self.same_value_mode(a, b, false)
     }
 
     fn same_value_mode(&mut self, a: &Value, b: &Value, ignore_closedness: bool) -> bool {
-        // Go's `equalTerminal`: function values by `equalFuncValues`, builtins with their
-        // types.
-        let func = |e: &Self, v: &Value| match v {
-            Value::Vertex(x) => (e.store.v(e.store.deref(*x)).scalar.clone())
-                .filter(|s| matches!(s, Value::Fn(_) | Value::Func(..))),
-            Value::Fn(_) | Value::Func(..) => Some(v.clone()),
-            _ => None,
-        };
-        match (func(self, a), func(self, b)) {
-            (Some(Value::Fn(x)), Some(Value::Fn(y))) => return self.equal_func_values(&x, &y),
-            (Some(x), Some(y)) => return crate::value::scalar_eq(&x, &y),
+        self.equal_structural(
+            a,
+            b,
+            &mut Comparison {
+                disjunction: ignore_closedness,
+                ..Comparison::default()
+            },
+        )
+    }
+
+    /// Go's Equal with `CheckStructural`. Compare the values before any default is applied.
+    fn equal_structural(&mut self, a: &Value, b: &Value, cmp: &mut Comparison) -> bool {
+        match (a, b) {
+            (Value::Vertex(x), Value::Vertex(y)) => {
+                if self.store.v(*x).arc_type != self.store.v(*y).arc_type {
+                    return false;
+                }
+                let pair = (self.store.deref(*x), self.store.deref(*y));
+                if pair.0 == pair.1 {
+                    return true;
+                }
+                // A reference within a pattern can lead back to its containing definition.
+                if cmp.pattern && pair != (*x, *y) {
+                    return false;
+                }
+                if cmp.ancestors.contains(&pair) {
+                    return !cmp.pattern;
+                }
+                cmp.ancestors.push(pair);
+                let same = crate::engine::grow_stack(|| self.equal_vertices(pair.0, pair.1, cmp));
+                cmp.ancestors.pop();
+                same
+            }
+            (Value::Top, Value::Top) | (Value::Bottom(_), Value::Bottom(_)) => true,
+            (Value::Basic(x), Value::Basic(y)) => x == y,
+            (Value::Bound(op, x), Value::Bound(other, y)) => {
+                op == other && self.equal_structural(x, y, cmp)
+            }
+            (Value::Validator(x), Value::Validator(y)) => {
+                Arc::ptr_eq(x, y)
+                    || (x.func == y.func
+                        && x.args.len() == y.args.len()
+                        && x.args
+                            .iter()
+                            .zip(&y.args)
+                            .all(|(a, b)| self.equal_structural(a, b, cmp)))
+            }
+            (Value::Fn(x), Value::Fn(y)) => self.equal_func_values(x, y),
+            _ => crate::value::scalar_eq(a, b),
+        }
+    }
+
+    fn equal_vertices(&mut self, x: VertexId, y: VertexId, cmp: &mut Comparison) -> bool {
+        let (a, b) = (self.store.v(x), self.store.v(y));
+        if a.kind != b.kind
+            || a.is_list != b.is_list
+            || (cmp.disjunction && Self::fixed_length_list(a) != Self::fixed_length_list(b))
+            || a.is_struct != b.is_struct
+            || a.is_disjunction != b.is_disjunction
+        {
+            return false;
+        }
+        if !cmp.disjunction
+            && self.closed_disjunct(&Value::Vertex(x)) != self.closed_disjunct(&Value::Vertex(y))
+        {
+            return false;
+        }
+        if a.err.is_some() || b.err.is_some() {
+            return a.err.is_some() && b.err.is_some();
+        }
+        if a.is_disjunction {
+            let (p, q) = (a.disjuncts().to_vec(), b.disjuncts().to_vec());
+            return p.len() == q.len()
+                && p.iter()
+                    .zip(&q)
+                    .all(|(p, q)| self.equal_structural(&p.value, &q.value, cmp));
+        }
+        let (cx, cy) = (a.constraints().to_vec(), b.constraints().to_vec());
+        if a.scalar.is_none()
+            && (cx.len() != cy.len()
+                || !cx
+                    .iter()
+                    .zip(&cy)
+                    .all(|((p, _), (q, _))| self.equal_structural(p, q, cmp)))
+        {
+            return false;
+        }
+
+        // Include optional, required, hidden and definition fields. Declaration order is irrelevant.
+        for (lhs, rhs) in [(x, y), (y, x)] {
+            for field in self.store.v(lhs).arcs.clone() {
+                let arc = self.store.v(field);
+                if arc.arc_type == ArcType::NotPresent {
+                    continue;
+                }
+                let label = arc.label;
+                let other = self
+                    .store
+                    .arc(rhs, label)
+                    .filter(|v| self.store.v(*v).arc_type != ArcType::NotPresent);
+                if let Some(other) = other {
+                    if lhs == x {
+                        self.expand(field);
+                        self.expand(other);
+                        if !self.equal_structural(&Value::Vertex(field), &Value::Vertex(other), cmp)
+                        {
+                            return false;
+                        }
+                    }
+                } else if !cmp.disjunction
+                    || arc.arc_type != ArcType::Optional
+                    || !self
+                        .fault(field)
+                        .is_some_and(|(_, b)| matches!(b.code, ErrCode::Eval | ErrCode::User))
+                    || self.allows(rhs, label)
+                {
+                    return false;
+                }
+            }
+        }
+        let (a, b) = (self.store.v(x), self.store.v(y));
+        match (a.scalar.clone(), b.scalar.clone()) {
+            (Some(p), Some(q)) => return self.equal_structural(&p, &q, cmp),
+            (Some(_), None) | (None, Some(_)) => return false,
             _ => {}
         }
-        // `[]` and `[...T]` export alike but are different values.
-        if let (Value::Vertex(x), Value::Vertex(y)) = (a, b) {
-            let (x, y) = (self.store.deref(*x), self.store.deref(*y));
-            let (xs, ys) = (self.store.v(x), self.store.v(y));
-            if xs.is_list && ys.is_list && xs.list_open != ys.list_open {
-                return false;
-            }
-            // Structural equality also compares optional, required, hidden and definition
-            // fields (`{a: 1, b?: int} | {a: 1}` keeps both).
-            if x != y && !self.same_other_arcs(x, y) {
-                return false;
-            }
-        }
-        let ca = self.is_concrete_deep(a);
-        let cb = self.is_concrete_deep(b);
-        // Go's `Equal` with `CheckStructural` compares the fields of nested structs too, so
-        // concrete structs are compared field by field below, not as data.
-        let structs = matches!((a, b), (Value::Vertex(_), Value::Vertex(_)));
-        if ca && cb && !structs {
-            return self.values_equal(a, b);
-        }
-        if ca != cb {
-            return false;
-        }
-        let (Value::Vertex(x), Value::Vertex(y)) = (a, b) else {
-            return self.fmt_value(a) == self.fmt_value(b);
-        };
-        let (x, y) = (self.store.deref(*x), self.store.deref(*y));
-        if x == y {
+        let old = std::mem::replace(&mut cmp.pattern, true);
+        let same = self.equal_patterns(x, y, cmp);
+        cmp.pattern = old;
+        same
+    }
+
+    fn equal_patterns(&mut self, x: VertexId, y: VertexId, cmp: &mut Comparison) -> bool {
+        let (a, b) = (self.store.v(x), self.store.v(y));
+        if cmp.disjunction && Self::fixed_length_list(a) {
             return true;
         }
-        let (xs, ys) = (self.store.v(x).clone(), self.store.v(y).clone());
-        if xs.is_struct != ys.is_struct || xs.is_list != ys.is_list || xs.kind != ys.kind {
-            return false;
-        }
-        if !ignore_closedness && xs.allowed().len() != ys.allowed().len() {
-            return false;
-        }
-        let fx = self.data_arcs(x);
-        let fy = self.data_arcs(y);
-        if fx.len() != fy.len() {
-            return false;
-        }
-        if fx.is_empty() {
-            return self.fmt_value(a) == self.fmt_value(b);
-        }
-        for ((l1, a1), (l2, a2)) in fx.into_iter().zip(fy) {
-            if l1 != l2 {
-                return false;
-            }
-            let (v1, v2) = (self.value_of(a1), self.value_of(a2));
-            if !self.same_value_mode(&v1, &v2, ignore_closedness) {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// Whether the fields of `x` and `y` other than regular members have the same labels,
-    /// arc types and values.
-    fn same_other_arcs(&mut self, x: VertexId, y: VertexId) -> bool {
-        let fx = self.other_arcs(x);
-        let fy = self.other_arcs(y);
-        if fx.len() != fy.len() {
-            return false;
-        }
-        for (l, at, a) in fx {
-            let Some(&(_, bt, b)) = fy.iter().find(|(m, _, _)| *m == l) else {
-                return false;
-            };
-            if at != bt {
-                return false;
-            }
-            let (va, vb) = (Value::Vertex(a), Value::Vertex(b));
-            if self.fmt_value(&va) != self.fmt_value(&vb) {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn other_arcs(&self, v: VertexId) -> Vec<(crate::label::Label, ArcType, VertexId)> {
-        self.store
-            .v(v)
-            .arcs
+        // A list ellipsis is a pattern over indices at or above its starting index.
+        let patterns = |v: &crate::store::Vertex| {
+            let fields = v
+                .patterns()
+                .iter()
+                .map(|p| (Some(p.filter), p.value, p.env));
+            let rest = v
+                .extra
+                .iter()
+                .flat_map(|e| &e.list_rest)
+                .map(|&(expr, env, _)| (None, expr, env));
+            fields.chain(rest).collect::<Vec<_>>()
+        };
+        if a.extra
             .iter()
-            .filter_map(|&a| {
-                let ax = self.store.v(a);
-                let data = ax.label.is_data() && ax.arc_type == ArcType::Member;
-                (!data && ax.arc_type != ArcType::NotPresent).then_some((ax.label, ax.arc_type, a))
-            })
-            .collect()
+            .flat_map(|e| &e.list_rest_start)
+            .ne(b.extra.iter().flat_map(|e| &e.list_rest_start))
+        {
+            return false;
+        }
+        let (lhs, rhs) = (patterns(a), patterns(b));
+        if lhs.len() != rhs.len() {
+            return false;
+        }
+        for ((f, p, env), (g, q, other)) in lhs.into_iter().zip(rhs) {
+            if let (Some(f), Some(g)) = (f, g) {
+                let (f, g) = (self.eval_expr(f, env), self.eval_expr(g, other));
+                if !self.equal_structural(&f, &g, cmp) {
+                    return false;
+                }
+            } else if f != g {
+                return false;
+            }
+            if p == q && env == other {
+                continue;
+            }
+            let a = self.temp_vertex(ConjExpr::Expr(p), env);
+            let b = self.temp_vertex(ConjExpr::Expr(q), other);
+            self.finalize(a);
+            self.finalize(b);
+            if !self.equal_structural(&Value::Vertex(a), &Value::Vertex(b), cmp) {
+                return false;
+            }
+        }
+        true
     }
 
     /// The first error other than a reference cycle in `v` or its member and required

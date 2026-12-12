@@ -660,6 +660,34 @@ fn long_reference_chains_do_not_overflow() {
 }
 
 #[test]
+fn structural_equality_of_validators_and_disjuncts() {
+    ok("a: {b: 1, c: 2} | {c: 2, b: 1}", r#"{"a":{"b":1,"c":2}}"#);
+    fails("a: or([{2, #x: 1}, {2, #x: 2}])", "incomplete value 2 | 2");
+    fails(
+        "a: {[string]:int} | {[string]:string}",
+        "incomplete value {} | {}",
+    );
+    fails(
+        "a: [1,...int] | [1,...string]",
+        "incomplete value [1] | [1]",
+    );
+    fails(
+        "a: [1,...int] | ([...int] & [1,...])",
+        "incomplete value [1] | [1]",
+    );
+    ok("a: [1,...int] | [1,...int]", r#"{"a":[1]}"#);
+    ok("a: [1] | ([1] & [...int])", r#"{"a":[1]}"#);
+    assert_eq!(
+        export("a: matchN(1, [{a: int, b: string}]) & matchN(1, [{b: string,a: int}])"),
+        Err("a: incomplete value matchN(1, [{b:string,a:int}])".into())
+    );
+    fails(
+        "a: matchN(1, [{[string]:int}]) & matchN(1, [{[string]:string}])",
+        "matchN(1, [{}]) & matchN(1, [{}])",
+    );
+}
+
+#[test]
 fn disjunctions_fold_left_and_dedup_each_step() {
     // 40 copies of the same disjunction stay at two results (2^40 without dedup).
     let mut src = String::from("x: string\n");

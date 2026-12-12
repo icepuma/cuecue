@@ -50,7 +50,7 @@ impl Engine {
         s.push(')');
     }
 
-    /// Go's ImportReference keeps the import spec's path. Only an inferred import
+    /// Go's `ImportReference` keeps the import spec's path. Only an inferred import
     /// has no spec and takes its path from the registered package.
     pub(super) fn write_import_ref(&self, s: &mut String, e: ExprId, p: crate::ir::PkgId) {
         let path = match self.prog.import_specs.get(&e) {

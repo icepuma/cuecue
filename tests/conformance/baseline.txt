@@ -207,6 +207,7 @@ cmd/export_issue3986.1 msg
 cmd/export_issue3999.1
 cmd/export_issue3999.1 msg
 cmd/export_issue3999.2
+cmd/export_issue3999.2 msg
 cmd/export_issue3999.3
 cmd/export_issue3999.3 msg
 cmd/export_list.1
@@ -676,6 +677,7 @@ cue/comprehensions/try_compile_errors msg
 cue/cycle/015_reference_across_tuples_and_back
 cue/cycle/021_delayed_constraint_failure
 cue/cycle/023_reentrance
+cue/cycle/023_reentrance msg
 cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
 cue/cycle/049_self-reference_cycles_conflicts_with_strings
 cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
@@ -1371,6 +1373,7 @@ cuenv/reject/service-typo-typed msg
 cuenv/reject/task-both-modes
 cuenv/reject/task-input-parent-path
 cuenv/reject/task-typo
+cuenv/reject/task-typo msg
 cuenv/reject/task-typo-typed
 cuenv/reject/top-level-typo
 cuenv/reject/top-level-typo msg

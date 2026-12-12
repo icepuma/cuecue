@@ -421,9 +421,12 @@ impl Engine {
         // Tighten numeric bounds in the same direction instead of accumulating them.
         let existing = self.store.v(v).constraints().to_vec();
         for (i, (e, _)) in existing.iter().enumerate() {
-            if Self::same_constraint(e, &c) {
-                // Go keeps the later of equal constraints: that is where the value is.
-                self.store.vm(v).extra().constraints[i].1 = pos;
+            if self.same_constraint(e, &c) {
+                // Finalizing a validator argument can re-enter evaluation and
+                // clear the checks. Replace only a surviving check (Go addValueConjunct).
+                if let Some(slot) = self.store.vm(v).extra().constraints.get_mut(i) {
+                    *slot = (c, pos);
+                }
                 return;
             }
             // Go's SimplifyBounds: `!=a` is implied by a bound of another kind that `a`
@@ -468,15 +471,22 @@ impl Engine {
         self.store.vm(v).extra().constraints.push((c, pos));
     }
 
-    fn same_constraint(a: &Value, b: &Value) -> bool {
+    fn same_constraint(&mut self, a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Validator(x), Value::Validator(y)) => {
+                // Go's SimplifyValidator finalizes each argument before structural comparison.
+                if Arc::ptr_eq(x, y) {
+                    return true;
+                }
                 x.func == y.func
                     && x.args.len() == y.args.len()
                     && x.args.iter().zip(&y.args).all(|(p, q)| {
-                        p.is_concrete_scalar()
-                            && scalar_eq(p, q)
-                            && p.scalar_kind() == q.scalar_kind()
+                        for arg in [p, q] {
+                            if let Value::Vertex(w) = arg {
+                                self.finalize(*w);
+                            }
+                        }
+                        self.same_value(p, q)
                     })
             }
             (Value::Bound(o1, v1), Value::Bound(o2, v2)) => {
