@@ -60,7 +60,9 @@ fn data_or_self(c: &mut Call<'_>) -> Result<Option<Val>, CallError> {
         crate::value::Value::Bottom(_) => return Ok(None),
         crate::value::Value::Vertex(w) => {
             let w = c.eng.store.deref(*w);
-            if c.eng.store.v(w).err.is_some() {
+            // Go's ToDataAll finalizes the input before copying its fields.
+            c.eng.finish_closedness(w);
+            if c.eng.fault(w).is_some() {
                 return Ok(None);
             }
         }

@@ -105,7 +105,7 @@ impl Engine {
             return false;
         };
         // The shared vertex again (Go's `deref(n.node) == deref(arc)`), opened or not.
-        if close.group.is_none() && self.store.deref(w) == self.store.deref(s) {
+        if self.store.deref(w) == self.store.deref(s) {
             return true;
         }
         // A definition closes nothing more than it already did; not so through an opened

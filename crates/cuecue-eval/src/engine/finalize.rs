@@ -45,11 +45,16 @@ impl Engine {
                 .is_some_and(|f| f.params.first() == Some(&crate::kind::Kind::STRUCT))
             {
                 let saved = std::mem::replace(&mut self.validator_src, vd.src);
-                self.check_closedness(v);
+                self.finish_closedness(v);
                 self.validator_src = saved;
             }
             let r = self.run_validator(&vd, &value, &mut pending);
             self.validating.pop();
+            // The validator may have completed the input and exposed
+            // a field error. Keep it just as at entry to run_checks.
+            if self.fault(v).is_some() {
+                return;
+            }
             if let Err(b) = r {
                 // Go names the validated vertex, so the error is at its positions.
                 let ps = self.node_positions(v);
@@ -267,8 +272,19 @@ impl Engine {
         // vertex's (`AddChildError`). A disjunction is its disjuncts, checked as they are
         // made (`unify` returns at `DerefDisjunct` before it).
         if !disjunction {
-            self.check_closedness(v);
+            self.finish_closedness(v);
         }
+        self.run_post_checks(v);
+        self.run_default_checks(v);
+        self.store.vm(v).status = Status::Final;
+        self.stat_reclaim(v);
+        self.leave();
+    }
+
+    /// Check and publish field errors together, including when a validator
+    /// forces completion before the enclosing vertex has finished.
+    pub(crate) fn finish_closedness(&mut self, v: VertexId) {
+        self.check_closedness(v);
         let node = self.store.v(v);
         if node.err.as_ref().is_none_or(|b| b.close_check)
             && let Some(ex) = &node.extra
@@ -286,10 +302,5 @@ impl Engine {
             x.err = None;
             x.extra().child_err = Some(failure);
         }
-        self.run_post_checks(v);
-        self.run_default_checks(v);
-        self.store.vm(v).status = Status::Final;
-        self.stat_reclaim(v);
-        self.leave();
     }
 }

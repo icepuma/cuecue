@@ -228,7 +228,9 @@ impl Engine {
                         choices,
                         mode,
                         orig: m,
-                        value: Value::Vertex(dv),
+                        // Keep the sharing edge. Evaluation follows it, but the
+                        // printer needs the original vertex for a shared reference.
+                        value: Value::Vertex(self.store.deref_unshared(created)),
                     };
                     tmp.push((r, dv));
                 }
@@ -456,6 +458,7 @@ impl Engine {
             || xs.is_disjunction
             || ys.is_disjunction
             || xs.arcs.len() != ys.arcs.len()
+            || !Self::same_let_labels(xs, ys)
             || xs.allowed().len() != ys.allowed().len()
         {
             return false;
@@ -779,6 +782,15 @@ impl Engine {
         }
     }
 
+    // Go stores let declarations alongside fields. Their labels include
+    // the declaration ID, independent of the order of the fields.
+    fn same_let_labels(a: &crate::store::Vertex, b: &crate::store::Vertex) -> bool {
+        a.let_arcs().len() == b.let_arcs().len()
+            && a.let_arcs()
+                .iter()
+                .all(|l| b.let_arcs().iter().any(|r| r.id == l.id))
+    }
+
     fn equal_vertices(&mut self, x: VertexId, y: VertexId, cmp: &mut Comparison) -> bool {
         let (a, b) = (self.store.v(x), self.store.v(y));
         if a.kind != b.kind
@@ -786,6 +798,7 @@ impl Engine {
             || (cmp.disjunction && Self::fixed_length_list(a) != Self::fixed_length_list(b))
             || a.is_struct != b.is_struct
             || a.is_disjunction != b.is_disjunction
+            || !Self::same_let_labels(a, b)
         {
             return false;
         }

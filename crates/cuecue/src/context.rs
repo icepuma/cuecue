@@ -2411,6 +2411,104 @@ o: required field missing: c:
     }
 
     #[test]
+    fn missing_fields_eliminate_only_the_alternative_that_needs_them() {
+        for src in [
+            "x:*x[0]|0",
+            "x:[*x[0]|0][0]",
+            "x:{a:*x[0]|0}.a",
+            "x: (*x.a|0)+0",
+            "x: x[0]+1 | 0",
+        ] {
+            let mut ctx = super::Context::new();
+            let v = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(v).unwrap(), r#"{"x":0}"#, "{src}");
+        }
+        let errors = export_diagnostics("x:[x[0]][0]");
+        assert_eq!(errors[0].msg, "incomplete value _");
+        assert_eq!(errors[0].positions, ["./x.cue:1:3"]);
+        let errors = export_diagnostics("x: x[0]+1 | x[1]");
+        assert_eq!(errors.len(), 3);
+        assert_eq!(errors[0].msg, "2 errors in empty disjunction:");
+        assert_eq!(errors[1].msg, "index out of range [0] with length 1");
+        assert_eq!(errors[2].msg, "index out of range [1] with length 0");
+    }
+
+    #[test]
+    fn inline_selection_drops_only_inherited_closedness() {
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str(
+                "x.cue",
+                "#X:{a:b:d:1,a:b:empty,empty:{}}\ny:(#X.a & {}).b & {z:2}",
+            )
+            .unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"y":{"d":1,"z":2}}"#);
+        let errors = export_diagnostics("#X:{a:b:d:1,a:b:empty,empty:{}}\ny:#X.a.b & {z:2}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "y.z");
+        assert_eq!(errors[0].msg, "field not allowed");
+    }
+
+    #[test]
+    fn validators_report_the_closed_field_and_the_call() {
+        for validator in ["matchN(1,[{...}])", "matchIf({}, {...}, {...})"] {
+            let src = format!("#A: {validator} & close({{a?:int}})\nx:#A & {{b:1}}");
+            let errors = export_diagnostics(&src);
+            assert_eq!(errors.len(), 1, "{src} {errors:?}");
+            assert_eq!(errors[0].path, "x.b");
+            assert_eq!(errors[0].positions, ["./x.cue:1:5", "./x.cue:2:9"]);
+        }
+    }
+
+    #[test]
+    fn repeated_definitions_keep_nested_permissions() {
+        for src in [
+            "#B: x: n: 1\n#E: #B & {x: {}}\na: #B & #E",
+            "#B: x: n: 1\n#E: #B & {x: {}}\na: #E & #B",
+            "#B: [string]: n: 1\n#E: #B & {x: {}}\na: {#B,#E}",
+        ] {
+            let mut ctx = super::Context::new();
+            let v = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":{"x":{"n":1}}}"#);
+        }
+        for (src, path) in [
+            (
+                "#B: x: n: 1\n#E: #B & {x: {}}\na: #B & #E & {x:z:2}",
+                "a.x.z",
+            ),
+            ("#B: x: n: 1\n#E: {x: {}}\na: #B & #E", "a.x.n"),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].path, path);
+            assert_eq!(errors[0].msg, "field not allowed");
+        }
+    }
+
+    #[test]
+    fn disjuncts_preserve_shared_definitions_and_let_fields() {
+        for (src, message) in [
+            (
+                "#T: {a:1,b?:string}\n#N: #T|{a:int}\nx:#T & #N",
+                "incomplete value ~(#T) | {a:1,b?:_|_(x.b: field not allowed)}",
+            ),
+            (
+                "a: _ | {let Y = 1, _ | {x:Y}}",
+                "incomplete value _ | _ | {let Y#1=1,x:1}",
+            ),
+            (
+                "a: {let X=1,x:X}|{let X=1,x:X}",
+                "incomplete value {let X#1=1,x:1} | {let X#2=1,x:1}",
+            ),
+            ("a: _ | {_ | {x:1}}", "incomplete value _ | {x:1}"),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].msg, message);
+        }
+    }
+
+    #[test]
     fn embedded_fields_receive_only_changes_from_their_own_branch() {
         for src in ["x:{y:1|{y:1},y}", "x:{y:{y:1}|1,y}"] {
             let mut ctx = super::Context::new();

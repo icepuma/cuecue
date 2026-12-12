@@ -388,7 +388,13 @@ impl Engine {
                 if d.mode == DefaultMode::Is {
                     s.push('*');
                 }
-                self.write_value(s, &d.value, depth + 1);
+                if let Value::Vertex(a) = d.value
+                    && self.store.v(a).shared
+                {
+                    self.write_arc(s, a, depth + 1, false);
+                } else {
+                    self.write_value(s, &d.value, depth + 1);
+                }
             }
             return;
         }

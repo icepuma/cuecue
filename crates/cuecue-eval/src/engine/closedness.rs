@@ -428,13 +428,41 @@ impl Engine {
         }
     }
 
+    /// A disjunct overlays the original field. Only actual fields inherit
+    /// requirements from their parent, not inline expressions or let bindings.
+    fn field_parent(&self, mut field: VertexId) -> Option<VertexId> {
+        while self.store.v(field).has_choices() {
+            field = self.store.v(field).parent?;
+        }
+        let x = self.store.v(field);
+        let parent = x.parent?;
+        (self.store.arc(parent, x.label) == Some(field)).then_some(parent)
+    }
+
     /// Repeated references share field declarations. Copying a declaration
     /// into a nested group can supply evidence for an earlier reference via
     /// its parent. Stop when no group gains a label, pattern or ellipsis.
-    pub(super) fn resolve_aliases(&mut self, v: VertexId, aliases: &[(GroupId, GroupId)]) {
+    pub(super) fn resolve_aliases(&mut self, v: VertexId, mut aliases: Vec<(GroupId, GroupId)>) {
+        // Reusing a reference also reuses its declarations below this field.
+        // Project both sides through the same child scopes as the declarations.
+        let label = self.store.v(v).label;
+        if let Some(parent) = self.field_parent(v)
+            && let Some(extra) = &self.store.v(parent).extra
+        {
+            for &(new, old) in &extra.aliases {
+                let new = self.groups.child(new, label);
+                let old = self.groups.child(old, label);
+                if new != old && !new.is_none() && !old.is_none() {
+                    insert_unique(&mut aliases, (new, old));
+                }
+            }
+        }
+        if aliases.is_empty() {
+            return;
+        }
         loop {
             let mut changed = false;
-            for &(new, old) in aliases {
+            for &(new, old) in &aliases {
                 if let Some(a) = self
                     .store
                     .v(v)
@@ -450,6 +478,7 @@ impl Engine {
                 break;
             }
         }
+        self.store.vm(v).extra().aliases = aliases;
     }
 
     pub(super) fn add_allowed(&mut self, v: VertexId, new: GroupId, a: &Allowed) -> bool {
@@ -535,19 +564,10 @@ impl Engine {
         if x.arcs.is_empty() || !label.is_data() {
             return;
         }
-        // A disjunct overlays the original field. Inherit requirements from
-        // that field's parent, without treating temporary values as fields.
-        let mut field = v;
-        while self.store.v(field).has_choices() {
-            let Some(parent) = self.store.v(field).parent else {
-                return;
-            };
-            field = parent;
-        }
-        let Some(p) = self.store.v(field).parent else {
+        let Some(p) = self.field_parent(v) else {
             return;
         };
-        if self.store.v(p).allowed().is_empty() || self.store.arc(p, label) != Some(field) {
+        if self.store.v(p).allowed().is_empty() {
             return;
         }
         let groups = self.disallowing(p, label);

@@ -688,7 +688,7 @@ impl Engine {
             }
             ctx.embeds[k].1 = all.len();
             changed = true;
-            let keep = self.keeps_closedness(w);
+            let keep = self.keeps_closedness(w, close.scope);
             for c in all.into_iter().skip(n) {
                 let c = self.drop_inherited(c, keep);
                 let close = self.combine_ctx(c.close, close);

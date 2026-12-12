@@ -67,6 +67,8 @@ impl std::hash::Hash for DefId {
 pub(crate) enum RefScope {
     #[default]
     Local,
+    /// A sibling reference resolved inside its own enclosing definition.
+    Internal,
     Detached,
     External,
 }
@@ -338,6 +340,8 @@ pub(crate) struct Extra {
     pub blocked: Vec<(ExprId, VertexId, Vec<Label>)>,
     pub patterns: Vec<Pattern>,
     pub allowed: Vec<Allowed>,
+    /// Repeated references under distinct recursively closed groups.
+    pub aliases: Vec<(GroupId, GroupId)>,
     /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
     pub constraints: Vec<(Value, Pos)>,
     /// `...T` element constraints of open lists.

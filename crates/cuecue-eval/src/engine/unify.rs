@@ -457,7 +457,7 @@ impl Engine {
             }
         }
         // Resolve references before sibling embeddings add their own evidence.
-        self.resolve_aliases(v, &ctx.aliases);
+        self.resolve_aliases(v, std::mem::take(&mut ctx.aliases));
         for scope in std::mem::take(&mut ctx.legacy).values() {
             self.allow_own_fields(v, scope);
         }
@@ -1048,7 +1048,15 @@ impl Engine {
         let pos = self.prog.pos(e);
         let prior = ctx.resolver.replace((e, close.refs));
         let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+        // An inline selection only processes the copied resolver as far
+        // as the operand needs it (Go's attemptOnly lookup).
+        let outer_attempt = self.attempt_only;
+        self.attempt_only |= self
+            .copying
+            .last()
+            .is_some_and(|&a| self.store.v(a).in_temp);
         let resolved = self.parked(ctx, |s| s.resolve_into(e, env, Some(target)));
+        self.attempt_only = outer_attempt;
         self.ci_cyclic = outer;
         ctx.resolver = prior;
         match resolved {
@@ -1066,9 +1074,7 @@ impl Engine {
             Ok(None) => unreachable!("only references are scheduled for resolution"),
             // A nil resolver in attemptOnly supplies no conjunct. Keep
             // the task if a parent comprehension can still add the field.
-            Err(b)
-                if self.attempt_only
-                    && self.nil_lookup.as_ref().is_some_and(|n| Arc::ptr_eq(n, &b)) => {}
+            Err(b) if self.nil_lookup.as_ref().is_some_and(|n| Arc::ptr_eq(n, &b)) => {}
             Err(b) => {
                 let p = Pending::Conj(Conjunct {
                     expr: ConjExpr::Expr(e),
@@ -1275,7 +1281,7 @@ impl Engine {
         };
         let v = self.store.deref(self.store.env(env).vertex);
         if self.is_ancestor(def, v) {
-            RefScope::Local
+            RefScope::Internal
         } else if self.store.v(v).in_temp {
             RefScope::Detached
         } else {
@@ -1287,10 +1293,20 @@ impl Engine {
     /// definition. Go keeps it only where `w` is part of a definition, directly or through
     /// structure sharing (`a: #A` makes `a.b` the definition's `b`); selecting into a value
     /// that only unifies a definition with more (`p: #P, p: {...}`) gives an open value.
-    pub(crate) fn keeps_closedness(&self, w: VertexId) -> bool {
+    pub(crate) fn keeps_closedness(&self, w: VertexId, scope: RefScope) -> bool {
+        if scope == RefScope::Detached
+            || (scope == RefScope::Internal && !self.store.v(w).label.is_def())
+        {
+            return false;
+        }
         let mut cur = Some(w);
         while let Some(u) = cur {
             let x = self.store.v(u);
+            // The parent of an inline value records its evaluation scope,
+            // not a definition that closes the selected fields.
+            if x.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                return false;
+            }
             if x.label.is_def() {
                 return true;
             }
@@ -1607,7 +1623,7 @@ impl Engine {
             .map(|&(_, c)| c)
             .collect();
         if !olds.is_empty() {
-            let keep = self.keeps_closedness(w);
+            let keep = self.keeps_closedness(w, close.scope);
             let conjuncts = self.store.v(w).conjuncts.clone();
             for old in olds {
                 let mut pairs = Vec::new();
@@ -1713,7 +1729,7 @@ impl Engine {
             placement.def.outer = placement.def.id;
         }
         self.copying.push(w);
-        let keep = close.scope != RefScope::Detached && self.keeps_closedness(w);
+        let keep = self.keeps_closedness(w, close.scope);
         // Go notifies the embedding synchronously when copying a conjunct
         // adds another one to the source. Process those before its siblings.
         let original = self.store.v(w).conjuncts.len();

@@ -891,6 +891,7 @@ cue/disjunctions/discriminator msg
 cue/disjunctions/edge
 cue/disjunctions/edge msg
 cue/disjunctions/elimination
+cue/disjunctions/elimination msg
 cue/disjunctions/embed
 cue/disjunctions/embed msg
 cue/disjunctions/errors
@@ -928,6 +929,7 @@ cue/eval/bulk msg
 cue/eval/closed_disjunction
 cue/eval/closed_disjunction msg
 cue/eval/closedness
+cue/eval/closedness msg
 cue/eval/closedness_old
 cue/eval/comprehensions
 cue/eval/comprehensions msg
@@ -945,6 +947,7 @@ cue/eval/disjselfcycle msg
 cue/eval/disjunctioncross
 cue/eval/disjunctioncross msg
 cue/eval/disjunctions
+cue/eval/disjunctions msg
 cue/eval/dynamic_field
 cue/eval/dynamic_field msg
 cue/eval/embed

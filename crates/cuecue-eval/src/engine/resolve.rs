@@ -317,7 +317,7 @@ impl Engine {
                 .arc());
         }
         if wx.err.is_some()
-            || (wx.status == Status::Expanding && k.overlaps(Kind::STRUCT.join(Kind::LIST)))
+            || (wx.status == Status::Expanding && wx.scalar.is_none())
             || wx.is_disjunction
             || k.is_bottom()
         {
@@ -574,7 +574,23 @@ impl Engine {
                         .arc(),
                 )
             }
-            None if expanding && !self.rejects(p, label) => Err(self.not_yet(p, label, pos)),
+            None if expanding && !self.rejects(p, label) => {
+                // A waiting expression reserves its pending arc. Vertex.Elems
+                // includes that arc when reporting an index error on retry.
+                let reader = self.parked.last().map(|c| c.v);
+                if target.is_none() && reader == Some(p) {
+                    self.field_arc(p, label);
+                }
+                // A disjunct must finish its own lookups. A pending
+                // field cannot supply a value when choosing an alternative.
+                if reader.is_some_and(|r| self.store.v(r).has_choices())
+                    || (label.as_index().is_some()
+                        && !self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST))
+                {
+                    return self.missing_arc(p, label, pos, disjunct, unrelated);
+                }
+                Err(self.not_yet(p, label, pos))
+            }
             None => {
                 if let Some(s) = scalar {
                     let s = self.fmt_value(&s);
@@ -585,45 +601,56 @@ impl Engine {
                     .at(pos)
                     .arc());
                 }
-                // Go's reportFieldIndexError: an index into a value that can never be a list.
-                if let Some(i) = label.as_index() {
-                    let k = self.kind_of(&Value::Vertex(p));
-                    if !k.is_bottom() && !k.overlaps(Kind::LIST) {
-                        return Err(Bottom::eval(format!(
-                            "invalid index {i} (found {}, want list)",
-                            k.name()
-                        ))
-                        .at(pos)
-                        .primary()
-                        .arc());
-                    }
-                }
-                // Go's addVertexPositions: where the selected value was declared, by field
-                // or by expression.
-                let decls = if disjunct {
-                    Vec::new()
-                } else {
-                    self.decl_positions(p)
-                };
-                // Go's reportFieldError: the code of the value's own error, else incomplete
-                // as the field may still be added, unless the value can never accept it.
-                // An error from a suspended comprehension belongs to the task.
-                // It cannot determine the error code of an unrelated lookup.
-                let code = if !unrelated && let Some(e) = &self.store.v(p).err {
-                    e.code
-                } else if self.accepts(p, label) {
-                    ErrCode::Incomplete
-                } else {
-                    ErrCode::Eval
-                };
-                let msg = self.missing_field(p, label);
-                Err(Bottom::new(code, msg)
-                    .at(pos)
-                    .at_all(&decls)
-                    .primary()
-                    .arc())
+                self.missing_arc(p, label, pos, disjunct, unrelated)
             }
         }
+    }
+
+    fn missing_arc(
+        &mut self,
+        p: VertexId,
+        label: Label,
+        pos: Pos,
+        disjunct: bool,
+        unrelated: bool,
+    ) -> EvalResult<VertexId> {
+        // Go's reportFieldIndexError: an index into a value that can never be a list.
+        if let Some(i) = label.as_index() {
+            let k = self.kind_of(&Value::Vertex(p));
+            if !k.is_bottom() && !k.overlaps(Kind::LIST) {
+                return Err(Bottom::eval(format!(
+                    "invalid index {i} (found {}, want list)",
+                    k.name()
+                ))
+                .at(pos)
+                .primary()
+                .arc());
+            }
+        }
+        // Go's addVertexPositions: where the selected value was declared, by field
+        // or by expression.
+        let decls = if disjunct {
+            Vec::new()
+        } else {
+            self.decl_positions(p)
+        };
+        // Go's reportFieldError: the code of the value's own error, else incomplete
+        // as the field may still be added, unless the value can never accept it.
+        // An error from a suspended comprehension belongs to the task.
+        // It cannot determine the error code of an unrelated lookup.
+        let code = if !unrelated && let Some(e) = &self.store.v(p).err {
+            e.code
+        } else if self.accepts(p, label) {
+            ErrCode::Incomplete
+        } else {
+            ErrCode::Eval
+        };
+        let msg = self.missing_field(p, label);
+        Err(Bottom::new(code, msg)
+            .at(pos)
+            .at_all(&decls)
+            .primary()
+            .arc())
     }
 
     /// Whether `label` of `p` is declared by a comprehension of `p` blocked on a vertex still
