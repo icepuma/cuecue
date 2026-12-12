@@ -1720,6 +1720,75 @@ mod tests {
     }
 
     #[test]
+    fn comprehension_fields_keep_scheduling_order() {
+        for (clause, expected) in [
+            ("if true {b:\"v\"}", r#"{b:"v",c:3,a:string} | {b:"v",c:3}"#),
+            (
+                "if true {if true {b:\"v\"}}",
+                r#"{b:"v",c:3,a:string} | {b:"v",c:3}"#,
+            ),
+            ("if false {b:\"v\"}", "{c:3,a:string} | {b:string,c:3}"),
+            (
+                "if true {(\"b\"):\"v\"}",
+                r#"{c:3,b:"v",a:string} | {c:3,b:"v"}"#,
+            ),
+        ] {
+            let src = format!("x: {{{{a: string}}|{{b: string}}, {clause}, c:3 }}");
+            let errors = export_diagnostics(&src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(
+                errors[0].msg,
+                format!("incomplete value {expected}"),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn comprehension_keeps_original_cycle_source() {
+        for name in ["list", "#list"] {
+            let src = format!("{name}: {{tail: {name}, if tail != null {{sum: tail.sum}}}}");
+            let errors = export_diagnostics(&src);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].path, format!("{name}.tail"));
+            assert_eq!(errors[0].msg, "structural cycle");
+            assert_eq!(errors[0].positions, Vec::<String>::new());
+        }
+        let errors = export_diagnostics("a: b: c: {a}.b");
+        assert_eq!(errors[0].positions, ["./x.cue:1:10"]);
+    }
+
+    #[test]
+    fn comprehension_waits_for_dynamic_key() {
+        for (src, position) in [
+            ("a: {out: (x): 1, x: {x.q}}", "./x.cue:1:11"),
+            (
+                "a: {x: {x.q}, out: (x): 1, for _ in out {}}",
+                "./x.cue:1:21",
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(errors[0].path, "a.out");
+            assert_eq!(errors[0].msg, "key value of dynamic field not yet known");
+            assert_eq!(errors[0].positions, [position]);
+        }
+        let errors = export_diagnostics("a: {x: {x.q}, out: (x): 1}");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].msg, "undefined field: q");
+        assert_eq!(
+            errors[1].msg,
+            "invalid dynamic field key: undefined field: q"
+        );
+        let errors = export_diagnostics("a: {x: x.q, out: (x): 1, for _ in out {}}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            errors[0].msg,
+            "key value of dynamic field must be concrete, found _"
+        );
+    }
+
+    #[test]
     fn for_source_runs_tasks_that_can_add_fields() {
         for (body, path, msg, pos) in [
             (

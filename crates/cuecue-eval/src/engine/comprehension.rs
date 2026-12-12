@@ -178,7 +178,7 @@ impl Engine {
         ctx.progress != before
     }
 
-    pub(super) fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
+    fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
         self.store
             .v(v)
             .extra
@@ -259,7 +259,11 @@ impl Engine {
         while let Some((parent, body)) = stack.pop() {
             let mut missing = None;
             for (l, value) in self.declared_fields(body) {
-                if let Some(child) = self.store.arc(parent, l) {
+                if let Some(child) = self
+                    .store
+                    .arc(parent, l)
+                    .filter(|&a| self.store.v(a).arc_type != ArcType::NotPresent)
+                {
                     if recursive {
                         stack.push((child, value));
                     }
@@ -410,21 +414,6 @@ impl Engine {
             }
         }
         self.frozen_fields.insert(w, FrozenFields { by, labels });
-    }
-
-    // Go's pushDownDeps: a computation that contributes no value, field
-    // or pending child needs only allTasksCompleted. Check both branches.
-    pub(super) fn needs_only_completion(&self, body: ExprId) -> bool {
-        let Ir::Struct(sid) = self.prog.ir(body) else {
-            return false;
-        };
-        self.prog.strukt(*sid).decls.iter().all(|d| match d {
-            Decl::Comprehension(c) => crate::engine::grow_stack(|| {
-                self.needs_only_completion(c.body)
-                    && c.fallback.is_none_or(|f| self.needs_only_completion(f))
-            }),
-            _ => false,
-        })
     }
 
     /// A for clause needs the field set. A stronger read would resume

@@ -682,6 +682,7 @@ cue/comprehensions/open_iter_writeback
 cue/comprehensions/optional_ref_yield
 cue/comprehensions/optional_ref_yield msg
 cue/comprehensions/pushdown
+cue/comprehensions/pushdown msg
 cue/comprehensions/pushdown_inline_cyclic
 cue/comprehensions/try
 cue/comprehensions/try_compile_errors

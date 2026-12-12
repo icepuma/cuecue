@@ -62,6 +62,41 @@ impl Engine {
             .any(|d| matches!(d, Decl::Ellipsis))
     }
 
+    /// Reserve the arc in scheduling order. Until a conjunct is inserted,
+    /// its presence stays unknown and readers must wait for the producer.
+    pub(super) fn field_arc(&mut self, v: VertexId, label: Label) -> VertexId {
+        if let Some(a) = self.store.arc(v, label) {
+            return a;
+        }
+        let a = self.store.push_arc(v, label);
+        self.stat_alloc(a);
+        a
+    }
+
+    /// Go's pushDownDeps reserves literal labels in both branches. A body
+    /// that can supply a value or field must run before a for-source read.
+    fn push_down_deps(&mut self, ctx: &mut NodeCtx, body: ExprId, fallback: Option<ExprId>) {
+        for expr in std::iter::once(body).chain(fallback) {
+            let Ir::Struct(sid) = *self.prog.ir(expr) else {
+                ctx.comp_contributes = true;
+                continue;
+            };
+            for i in 0..self.prog.strukt(sid).decls.len() {
+                match &self.prog.strukt(sid).decls[i] {
+                    Decl::Field { label, .. } => {
+                        self.field_arc(ctx.v, *label);
+                        ctx.comp_contributes = true;
+                    }
+                    Decl::Comprehension(c) => {
+                        let (body, fallback) = (c.body, c.fallback);
+                        crate::engine::grow_stack(|| self.push_down_deps(ctx, body, fallback));
+                    }
+                    _ => ctx.comp_contributes = true,
+                }
+            }
+        }
+    }
+
     /// Adds a field conjunct to `v`'s arc `label`.
     pub(crate) fn insert_field(
         &mut self,
@@ -72,14 +107,7 @@ impl Engine {
         group: crate::store::GroupId,
         pos: Pos,
     ) -> VertexId {
-        let a = match self.store.arc(v, label) {
-            Some(a) => a,
-            None => {
-                let a = self.store.push_arc(v, label);
-                self.stat_alloc(a);
-                a
-            }
-        };
+        let a = self.field_arc(v, label);
         let late = self
             .frozen_fields
             .get(&v)
@@ -324,6 +352,7 @@ impl Engine {
                     self.add_expr(ctx, x, env2, close);
                 }
                 Decl::Comprehension(c) => {
+                    self.push_down_deps(ctx, c.body, c.fallback);
                     let close = embed_ctx(self, Some(c.pos));
                     self.store
                         .vm(ctx.v)
@@ -471,7 +500,11 @@ impl Engine {
             return;
         };
         self.nil_lookup = None;
-        let raw = self.parked(ctx, |s| s.eval_expr(key, env));
+        let raw = self.parked(ctx, |s| {
+            crate::engine::grow_stack(|| {
+                s.eval_expr_inner(key, env, super::expr::ReadMode::DynamicKey)
+            })
+        });
         // Go's `processDynamic`: a key that is no value yet, without an error (a lookup in
         // `attemptOnly` mode of a field its vertex may still declare), drops the field.
         if let (Value::Bottom(b), Some(n)) = (&raw, self.nil_lookup.take())
@@ -479,9 +512,22 @@ impl Engine {
         {
             return;
         }
-        let kv = self.concrete(&raw);
         // Go's dynamic field task (tasks.go): errors at the key.
         let kpos = self.prog.pos(key);
+        // processDynamic cannot commit a label from a composite that
+        // is still evaluating. Its embeddings may yet supply a scalar.
+        if let Value::Vertex(w) = raw
+            && let x = self.store.v(self.store.deref(w))
+            && x.status < Status::Finalizing
+            && (x.is_struct || x.is_list || x.status == Status::Expanding || x.err.is_some())
+        {
+            let b = Bottom::incomplete("key value of dynamic field not yet known")
+                .at(kpos)
+                .primary_if_placed();
+            self.add_err(ctx.v, b.arc());
+            return;
+        }
+        let kv = self.concrete(&raw);
         let pending = Pending::Dynamic {
             sid,
             idx,

@@ -278,7 +278,9 @@ impl Engine {
         });
         if cyclic {
             return Value::bottom(
-                Bottom::new(ErrCode::StructuralCycle, "structural cycle").primary(),
+                Bottom::new(ErrCode::StructuralCycle, "structural cycle")
+                    .at(src)
+                    .primary_if_placed(),
             );
         }
 

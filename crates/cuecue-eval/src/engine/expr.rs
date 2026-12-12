@@ -24,6 +24,7 @@ pub(super) enum ReadMode {
     BottomCheck,
     FieldSet,
     ForSource,
+    DynamicKey,
 }
 
 impl Engine {
@@ -199,8 +200,13 @@ impl Engine {
             }
         };
         match v {
+            // Go's wrapCycleError never gives a structural cycle the
+            // position of a later expression that reads the failed vertex.
             Value::Bottom(b)
-                if b.pos.is_empty() && b.children.is_empty() && !b.is_unplaced_cycle() =>
+                if b.pos.is_empty()
+                    && b.children.is_empty()
+                    && !b.is_unplaced_cycle()
+                    && b.code != crate::error::ErrCode::StructuralCycle =>
             {
                 Value::Bottom(Arc::new((*b).clone().at(pos)))
             }
@@ -653,6 +659,21 @@ impl Engine {
             }
         } else {
             self.expand_to(w, Some(mode));
+        }
+        if mode == ReadMode::DynamicKey {
+            let w = self.store.deref(w);
+            let x = self.store.v(w);
+            // An embedded self lookup can leave the vertex waiting on its own
+            // fields. Its partial value is still a vertex to processDynamic.
+            if x.status == Status::Expanding && x.scalar.is_none()
+                || x.status == Status::Expanded
+                    && x.extra.as_ref().is_some_and(|e| !e.structs.is_empty())
+                    && self.cycle_waits.get(&w).is_some_and(|reads| {
+                        reads.iter().any(|&(v, field)| v == w && field.is_some())
+                    })
+            {
+                return Value::Vertex(w);
+            }
         }
         if mode == ReadMode::ClosedArgument {
             let w = self.store.deref(w);

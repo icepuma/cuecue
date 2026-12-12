@@ -466,7 +466,8 @@ impl Engine {
                 !x.blocked.is_empty() && x.blocked.iter().all(|(_, _, ls)| !ls.contains(&label))
             });
         // During completeAllArcs a struct can still read its declared fields.
-        let arc = self.store.arc(p, label);
+        let scheduled = self.store.arc(p, label);
+        let arc = scheduled.filter(|&a| self.store.v(a).arc_type != ArcType::NotPresent);
         if let Some(e) = &px.err
             && !(px.status == Status::Finalizing && px.is_struct && arc.is_some())
             && !let_errs_pending
@@ -483,7 +484,6 @@ impl Engine {
                 let at = self.store.v(a).arc_type;
                 match at {
                     ArcType::Member => Ok(a),
-                    ArcType::NotPresent if expanding => Err(self.not_yet(p, label, pos)),
                     _ => {
                         let n = label.selector(&self.int);
                         let msg = if at == ArcType::Required {
@@ -516,7 +516,11 @@ impl Engine {
                 && !self.rejects(p, label) =>
             {
                 let b = self.not_yet(p, label, pos);
-                self.nil_lookup = Some(b.clone());
+                // Only an unscheduled lookup yields nil. A parent task
+                // can still supply a reserved field, so its reader retries.
+                if scheduled.is_none() && !self.pending_comp_arc(p, label) {
+                    self.nil_lookup = Some(b.clone());
+                }
                 Err(b)
             }
             None if self.pending_comp_arc(p, label)

@@ -48,6 +48,7 @@ pub(crate) struct NodeCtx {
     /// read nothing that was still being evaluated: Go's task fails rather than waits).
     pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
     pub(crate) comps: Vec<Pending>,
+    pub(super) comp_contributes: bool,
     pub(crate) disjunctions: Vec<Disj>,
     pub(super) disjunction_source: Pos,
     /// Internal scalar reads whose remaining tasks belong to this rooted task.
@@ -131,6 +132,7 @@ impl NodeCtx {
             v,
             pending: Vec::new(),
             comps: Vec::new(),
+            comp_contributes: false,
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
             deferred_reads: Vec::new(),
@@ -216,7 +218,10 @@ impl Engine {
         // (`attemptOnly`) ends at the vertices it looked in.
         // A builtin argument first runs its referenced node in attemptOnly.
         // Nested calls within the same expression retain the caller's mode.
-        let attempt = std::mem::replace(&mut self.attempt_only, mode == Some(ReadMode::FieldSet));
+        let attempt = std::mem::replace(
+            &mut self.attempt_only,
+            matches!(mode, Some(ReadMode::FieldSet | ReadMode::DynamicKey)),
+        );
         // Forcing a vertex's waiting tasks concerns their own lookups, not those of the
         // vertices they evaluate.
         let unblocking = self.unblocking.take();
@@ -338,7 +343,7 @@ impl Engine {
             && !ctx.comps.is_empty()
             && ctx.pending.is_empty()
             && ctx.disjunctions.is_empty()
-            && self.active_bodies(v).all(|b| self.needs_only_completion(b))
+            && !ctx.comp_contributes
         {
             ctx.base_known = true;
             self.store.vm(v).extra().after_fields = Some(Box::new(ctx));
@@ -553,6 +558,13 @@ impl Engine {
             let Some((x, env, close, d)) = ctx.terms.pop_front() else {
                 return;
             };
+            // The overlay inherits fields created by tasks before the
+            // disjunction starts, including computed labels.
+            if let Some(parent) = self.store.v(ctx.v).parent {
+                for a in self.store.v(parent).arcs.clone() {
+                    self.field_arc(ctx.v, self.store.v(a).label);
+                }
+            }
             ctx.stat.counting = true;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
@@ -924,6 +936,11 @@ impl Engine {
                 self.add_resolved(ctx, w, e, close, pos);
             }
             Ok(None) => unreachable!("only references are scheduled for resolution"),
+            // A nil resolver in attemptOnly supplies no conjunct. Keep
+            // the task if a parent comprehension can still add the field.
+            Err(b)
+                if self.attempt_only
+                    && self.nil_lookup.as_ref().is_some_and(|n| Arc::ptr_eq(n, &b)) => {}
             Err(b) => {
                 let p = Pending::Conj(Conjunct {
                     expr: ConjExpr::Expr(e),
