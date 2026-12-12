@@ -209,12 +209,7 @@ impl Engine {
             let mut unresolved: Vec<Bottom> = Vec::new();
             for v in [&a, &b] {
                 if is_disj(self, v) {
-                    let k = self.kind_of(v);
-                    let s = self.fmt_value(v);
-                    unresolved.push(Bottom::incomplete(format!(
-                        "unresolved disjunction {s} (type {})",
-                        k.name()
-                    )));
+                    unresolved.push(self.unresolved_disjunction(v, at.2));
                 }
             }
             let mut first = unresolved.remove(0);

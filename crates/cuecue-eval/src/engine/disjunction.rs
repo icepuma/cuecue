@@ -180,7 +180,11 @@ impl Engine {
                     // carries their choices on: like Go's cloned node, later steps keep them
                     // made.
                     let choices = match self.store.v(dv).extra.as_ref() {
-                        Some(e) if self.store.v(dv).is_disjunct && self.below(dv, created) => {
+                        Some(e)
+                            if self.store.v(dv).is_disjunct
+                                && dv != created
+                                && self.is_ancestor(created, dv) =>
+                        {
                             e.choices.clone()
                         }
                         _ => choices,
@@ -377,18 +381,6 @@ impl Engine {
         ex.attempt_only = attempt_only;
         self.stat_disjunct(v, dv);
         dv
-    }
-
-    /// Whether `x` lies strictly below `v`.
-    fn below(&self, x: VertexId, v: VertexId) -> bool {
-        let mut cur = self.store.v(x).parent;
-        while let Some(c) = cur {
-            if c == v {
-                return true;
-            }
-            cur = self.store.v(c).parent;
-        }
-        false
     }
 
     /// Whether the nearest disjunct at or above `v` is only attempted (Go's `outerRunMode`).

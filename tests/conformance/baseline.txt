@@ -700,7 +700,9 @@ cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
 cue/cycle/050_resolved_self-reference_cycles_with_disjunctions
 cue/cycle/050_resolved_self-reference_cycles_with_disjunctions msg
 cue/cycle/051_resolved_self-reference_cycles_with_disjunction
+cue/cycle/051_resolved_self-reference_cycles_with_disjunction msg
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
+cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults msg
 cue/cycle/builtins
 cue/cycle/chain
 cue/cycle/chain msg
@@ -887,6 +889,7 @@ cue/disjunctions/defembed
 cue/disjunctions/discriminator
 cue/disjunctions/discriminator msg
 cue/disjunctions/edge
+cue/disjunctions/edge msg
 cue/disjunctions/elimination
 cue/disjunctions/embed
 cue/disjunctions/embed msg

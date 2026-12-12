@@ -306,6 +306,16 @@ impl Engine {
             self.store.vm(wd).extra().task_error_committed = true;
             return Ok(());
         }
+        // Go's node calls getDefault on the operand before selecting the
+        // field. An ambiguous operand is reported at the whole expression.
+        if wx.is_disjunction
+            && wx.err.is_none()
+            && Disjunct::unique_default(wx.disjuncts()).is_none()
+        {
+            return Err(self
+                .unresolved_disjunction(&Value::Vertex(wd), self.prog.pos(orig))
+                .arc());
+        }
         if wx.err.is_some()
             || (wx.status == Status::Expanding && k.overlaps(Kind::STRUCT.join(Kind::LIST)))
             || wx.is_disjunction
@@ -465,13 +475,7 @@ impl Engine {
                 self.expand(d);
                 p = self.store.deref(d);
             } else {
-                let s = self.fmt_value(&Value::Vertex(p));
-                return Err(Bottom::incomplete(format!(
-                    "unresolved disjunction {s} (type {})",
-                    self.kind_of(&Value::Vertex(p)).name()
-                ))
-                .at(pos)
-                .arc());
+                return Err(self.unresolved_disjunction(&Value::Vertex(p), pos).arc());
             }
         }
         let px = self.store.v(p);
@@ -754,6 +758,14 @@ impl Engine {
                 crate::store::ConjExpr::Value(..) => None,
             })
             .collect()
+    }
+
+    pub(super) fn unresolved_disjunction(&mut self, value: &Value, pos: Pos) -> Bottom {
+        let s = self.fmt_value(value);
+        let kind = self.kind_of(value).name();
+        Bottom::incomplete(format!("unresolved disjunction {s} (type {kind})"))
+            .at(pos)
+            .primary_if_placed()
     }
 
     /// The single default (or only) disjunct of an evaluated disjunction.

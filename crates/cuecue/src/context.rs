@@ -2397,6 +2397,72 @@ o: required field missing: c:
     }
 
     #[test]
+    fn a_failed_branch_does_not_finish_a_shared_scalar() {
+        let errors = export_diagnostics("a: b + 2 & 8 | b + 3 & 9\na: 9\nb: 6 & a-2");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].path, "b");
+        assert_eq!(errors[0].msg, "conflicting values 7 and 6");
+
+        let errors = export_diagnostics("a: b+1 | c+5\nb: c + 2\nc: a - 3\nc: 8");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].msg, "incomplete value 11 | 13");
+        assert_eq!(errors[1].path, "c");
+        assert_eq!(errors[1].msg, "unresolved disjunction 11 | 13 (type int)");
+    }
+
+    #[test]
+    fn embedded_fields_receive_only_changes_from_their_own_branch() {
+        for src in ["x:{y:1|{y:1},y}", "x:{y:{y:1}|1,y}"] {
+            let mut ctx = super::Context::new();
+            let v = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(v).unwrap(), r#"{"x":{"y":1}}"#);
+        }
+        let errors = export_diagnostics("x:{y:1|{y:2},y}");
+        assert_eq!(errors[0].msg, "4 errors in empty disjunction:");
+        assert_eq!(errors[2].path, "x.y");
+        let errors = export_diagnostics("x:{y:1|{y:1},y, if true {y:1}}");
+        assert_eq!(errors[0].path, "x");
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:1:3", "./x.cue:1:14", "./x.cue:1:28"]
+        );
+        let errors = export_diagnostics("x:{y:{y:1},y:2,y}");
+        assert_eq!(errors[0].path, "x.y");
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:1:3", "./x.cue:1:9", "./x.cue:1:16"]
+        );
+    }
+
+    #[test]
+    fn unresolved_selections_point_to_the_operand() {
+        for src in [
+            "x:c.e\nc:{d:1,e:2}|{d:2,e:3}",
+            "x:c[\"e\"]\nc:{d:1,e:2}|{d:2,e:3}",
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 2);
+            assert_eq!(errors[0].path, "c");
+            assert_eq!(errors[1].path, "x");
+            assert_eq!(errors[1].positions, ["./x.cue:1:3"]);
+        }
+    }
+
+    #[test]
+    fn cycle_failures_keep_the_first_disjunction_reader() {
+        let errors = export_diagnostics("a: b & 8 | d & 9\nb: c + 2\nc: 6 & a-2 | d & 9\nd: b + 2");
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert_eq!(errors[0].msg, "4 errors in empty disjunction:");
+        assert_eq!(errors[1].path, "b");
+        assert_eq!(errors[1].msg, "unresolved disjunction: c");
+        assert_eq!(errors[2].path, "c");
+        assert_eq!(errors[2].msg, "3 errors in empty disjunction:");
+        assert_eq!(errors[2].positions, ["./x.cue:2:4"]);
+        assert_eq!(errors[3].msg, "unresolved disjunction: a");
+        assert_eq!(errors[4].msg, "cycle with field: b");
+    }
+
+    #[test]
     fn scalar_disjunction_cycles_different_alternatives() {
         let ambiguous = "ambiguous default elimination by referencing b";
         let cycle = "cycle across unresolved disjunction referenced by b";

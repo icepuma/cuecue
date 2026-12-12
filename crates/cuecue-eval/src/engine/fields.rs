@@ -666,41 +666,36 @@ impl Engine {
 impl Engine {
     /// Embeds again what embedding an own field added to it (`t: {c, c: c: g: 1}` gives `t.c`
     /// a `g`, which `t` embeds too), until nothing changes.
-    pub(crate) fn reembed(&mut self, ctx: &mut NodeCtx) {
+    pub(crate) fn reembed(&mut self, ctx: &mut NodeCtx) -> bool {
         // Each round adds only the conjuncts that appeared since the last one; a field that
         // keeps growing through its own embedding is a structural cycle, which unification
         // reports and stops (`Engine::copying`).
-        loop {
-            let mut changed = false;
-            for k in 0..ctx.embeds.len() {
-                let (path, n, close) = ctx.embeds[k].clone();
-                // The embedding may have reset vertices on the way: look the field up again.
-                let mut expanded = Vec::new();
-                let Some(w) = self.field_at(ctx.v, &path, &mut expanded) else {
-                    continue;
-                };
-                let all = self.store.v(w).conjuncts.clone();
-                if all.len() <= n {
-                    // Expanded only to look: leave them to be evaluated in their own turn.
-                    for e in expanded {
-                        self.reset(e);
-                    }
-                    continue;
+        let mut changed = false;
+        for k in 0..ctx.embeds.len() {
+            let (path, n, close) = ctx.embeds[k].clone();
+            // The embedding may have reset vertices on the way: look the field up again.
+            let mut expanded = Vec::new();
+            let Some(w) = self.field_at(ctx.v, &path, &mut expanded) else {
+                continue;
+            };
+            let all = self.store.v(w).conjuncts.clone();
+            if all.len() <= n {
+                // Expanded only to look: leave them to be evaluated in their own turn.
+                for e in expanded {
+                    self.reset(e);
                 }
-                ctx.embeds[k].1 = all.len();
-                changed = true;
-                let keep = self.keeps_closedness(w);
-                for c in all.into_iter().skip(n) {
-                    let c = self.drop_inherited(c, keep);
-                    let close = self.combine_ctx(c.close, close);
-                    self.add_conjunct(ctx, Conjunct { close, ..c });
-                }
+                continue;
             }
-            if !changed {
-                return;
+            ctx.embeds[k].1 = all.len();
+            changed = true;
+            let keep = self.keeps_closedness(w);
+            for c in all.into_iter().skip(n) {
+                let c = self.drop_inherited(c, keep);
+                let close = self.combine_ctx(c.close, close);
+                self.add_conjunct(ctx, Conjunct { close, ..c });
             }
-            self.settle(ctx);
         }
+        changed
     }
 
     /// The field at `path` below `v`. An unprocessed vertex on the way is expanded (and

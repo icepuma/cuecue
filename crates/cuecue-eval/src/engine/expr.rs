@@ -129,6 +129,7 @@ impl Engine {
                         crate::error::ErrCode::Cycle,
                         format!("unresolved disjunction: {}", self.fmt_expr(e)),
                     );
+                    b.deferred().disjunction = Some(w);
                     b.path = self.parked.last().map(|c| self.err_path(c.v));
                     Value::bottom(b.at(pos).primary_if_placed())
                 }
@@ -645,6 +646,13 @@ impl Engine {
     /// task waiting, with no value that breaks the cycle).
     fn cycle_pending(&self, w: VertexId) -> bool {
         let x = self.store.v(self.store.deref(w));
+        if x.failed_cycle() {
+            return x.status < Status::Final
+                && x.err
+                    .as_ref()
+                    .and_then(|b| b.deferred.as_ref()?.disjunction)
+                    .is_some_and(|v| self.disjunct_of.contains_key(&v));
+        }
         x.status == Status::Expanding
             || (x.status < Status::Final
                 && x.scalar.is_none()
@@ -765,6 +773,10 @@ impl Engine {
             if let Some(value) = self.fields_known_source(self.store.deref(w)) {
                 return value;
             }
+        } else if mode == ReadMode::Concrete {
+            let outer = self.operand_source.replace((self.store.deref(w), pos));
+            self.expand_to(w, Some(mode));
+            self.operand_source = outer;
         } else {
             self.expand_to(w, Some(mode));
         }

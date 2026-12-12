@@ -161,6 +161,8 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// Destination and source of a synchronous notification from an embedded field.
+    notifying: Option<(VertexId, VertexId)>,
     /// The nodes of reference chains (Go's `RefNode`s), indexed by [`crate::store::RefId`];
     /// index 0 is the empty chain.
     pub(crate) refs: Vec<crate::store::RefNode>,
@@ -249,6 +251,7 @@ impl Engine {
             unblocking: None,
             probe: None,
             copying: Vec::new(),
+            notifying: None,
             refs: vec![crate::store::RefNode {
                 x: crate::ir::ExprId(0),
                 arc: crate::store::VertexId(0),
@@ -408,26 +411,12 @@ impl Engine {
     pub(crate) fn current_disjunct(&self, v: VertexId, site: VertexId) -> VertexId {
         let mut cur = v;
         while let Some(&d) = self.disjunct_of.get(&cur).and_then(|s| s.last()) {
-            if d == cur || !self.encloses(d, site) {
+            if d == cur || !self.is_ancestor(d, site) {
                 break;
             }
             cur = d;
         }
         cur
-    }
-
-    /// Whether `w` is `d` or below it.
-    fn encloses(&self, d: VertexId, mut w: VertexId) -> bool {
-        // Parent links point to vertices created earlier: the walk ends at the root.
-        loop {
-            if w == d {
-                return true;
-            }
-            match self.store.v(w).parent {
-                Some(p) => w = p,
-                None => return false,
-            }
-        }
     }
 
     /// Walks `up` environments up from `env`.

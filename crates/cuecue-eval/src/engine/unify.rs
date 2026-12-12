@@ -305,7 +305,11 @@ impl Engine {
             self.reset(v);
         }
         let x = self.store.v(v);
-        let resume = mode != Some(ReadMode::ForSource) && x.has_deferred_tasks();
+        let resume = x.has_deferred_tasks()
+            && mode != Some(ReadMode::ForSource)
+            && !(matches!(mode, Some(ReadMode::Scalar | ReadMode::Concrete))
+                && x.scalar.is_some()
+                && x.err.is_none());
         if !resume && x.status != Status::Unprocessed {
             return;
         }
@@ -319,7 +323,7 @@ impl Engine {
             return;
         }
         let first_read = self.blocked_reads.len();
-        if resume && let Some(ctx) = self.store.vm(v).extra().after_fields.take() {
+        if resume && let Some(ctx) = self.store.vm(v).extra().deferred_tasks.take() {
             self.finish_expansion(*ctx, mode.is_some(), first_read);
             self.leave();
             return;
@@ -343,9 +347,19 @@ impl Engine {
             && !ctx.queue.is_empty()
             && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
             && x.err.is_none()
-            && let Some(reader) = self.parked.last_mut()
+            && !self.parked.is_empty()
         {
-            reader.waiting_scalars.push(ctx);
+            // A speculative branch may read a rooted scalar. It cannot
+            // finish that scalar's constraints on behalf of the other branches.
+            if self
+                .disjunct_of
+                .values()
+                .any(|ds| ds.last().is_some_and(|&d| !self.is_ancestor(d, v)))
+            {
+                self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
+            } else if let Some(reader) = self.parked.last_mut() {
+                reader.waiting_scalars.push(ctx);
+            }
             self.leave();
             return;
         }
@@ -363,7 +377,7 @@ impl Engine {
             && (ctx.only_cyclic() || !ctx.comps.is_empty() && !ctx.comp_contributes)
         {
             ctx.base_known = true;
-            self.store.vm(v).extra().after_fields = Some(Box::new(ctx));
+            self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
             self.leave();
             return;
         }
@@ -403,7 +417,9 @@ impl Engine {
     fn finish_expansion(&mut self, mut ctx: NodeCtx, scalar_known: bool, first_read: usize) {
         let v = ctx.v;
         self.settle(&mut ctx);
-        self.reembed(&mut ctx);
+        while self.reembed(&mut ctx) {
+            self.settle(&mut ctx);
+        }
         // Go clones resolved references into each alternative. Replay
         // must retain their original target if finalization forwarded it.
         if !ctx.disjunctions.is_empty() {
@@ -610,6 +626,18 @@ impl Engine {
             if self.run_task(ctx, Pos::NONE) {
                 continue;
             }
+            // Finish propagating embedded fields before starting an alternative.
+            // New fields in the overlay cannot feed back into the reference
+            // that scheduled the disjunction.
+            if !ctx.terms.is_empty() && !ctx.embeds.is_empty() {
+                if self.reembed(ctx) {
+                    continue;
+                }
+                if !ctx.comps.is_empty() {
+                    return;
+                }
+                ctx.embeds.clear();
+            }
             let Some((x, env, close, d)) = ctx.terms.pop_front() else {
                 return;
             };
@@ -767,7 +795,11 @@ impl Engine {
 
     pub(crate) fn add_err(&mut self, v: VertexId, b: Arc<Bottom>) {
         self.unshare(v);
-        let b = self.at_node(v, b);
+        let source = self
+            .notifying
+            .filter(|&(dst, _)| dst == v)
+            .map_or(v, |(_, src)| src);
+        let b = self.at_node(source, b);
         let vx = self.store.vm(v);
         vx.err = Some(match vx.err.take() {
             Some(e) => combine(e, b),
@@ -1681,22 +1713,34 @@ impl Engine {
             placement.def.outer = placement.def.id;
         }
         self.copying.push(w);
-        let mut copied = 0;
         let keep = close.scope != RefScope::Detached && self.keeps_closedness(w);
-        // An embedding of a field can append conjuncts to that field.
-        while let Some(c) = self.store.v(w).conjuncts.get(copied).cloned() {
-            copied += 1;
+        // Go notifies the embedding synchronously when copying a conjunct
+        // adds another one to the source. Process those before its siblings.
+        let original = self.store.v(w).conjuncts.len();
+        let mut copied = original;
+        let mut scheduled = std::collections::VecDeque::new();
+        for index in 0..original {
+            let c = self.store.v(w).conjuncts[index].clone();
             let c = self.drop_inherited(c, keep);
             let close = self.combine_ctx(c.close, placement);
-            self.add_conjunct(
-                ctx,
-                Conjunct {
-                    expr: c.expr,
-                    env: c.env,
-                    close,
-                },
-            );
+            self.add_conjunct(ctx, Conjunct { close, ..c });
+            if copied == self.store.v(w).conjuncts.len() {
+                continue;
+            }
+            // Only immediate values propagate synchronously. Tasks from
+            // the new conjuncts run after the original source's tasks.
+            let outer = self.notifying.replace((ctx.v, w));
+            std::mem::swap(&mut ctx.queue, &mut scheduled);
+            while let Some(c) = self.store.v(w).conjuncts.get(copied).cloned() {
+                copied += 1;
+                let c = self.drop_inherited(c, keep);
+                let close = self.combine_ctx(c.close, placement);
+                self.add_conjunct(ctx, Conjunct { close, ..c });
+            }
+            std::mem::swap(&mut ctx.queue, &mut scheduled);
+            self.notifying = outer;
         }
+        ctx.queue.append(&mut scheduled);
         self.copying.pop();
         if let Some(path) = self.path_below(ctx.v, w) {
             ctx.embeds.push((path, copied, close));

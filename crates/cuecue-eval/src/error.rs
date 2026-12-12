@@ -60,6 +60,8 @@ pub struct Bottom {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Deferred {
+    /// A read of an active disjunction stays cyclic until that choice finishes.
+    pub disjunction: Option<crate::store::VertexId>,
     /// The path in a function result, relative to the call site.
     pub relative: Option<Vec<Label>>,
     pub message: Option<Message>,
