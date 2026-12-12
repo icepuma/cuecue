@@ -728,6 +728,11 @@ impl Engine {
             }
             Ir::Unify(x, y) => {
                 let (x, y) = (*x, *y);
+                let mut close = close;
+                if close.open {
+                    close.group = self.groups.spread(close.group);
+                    close.open = false;
+                }
                 // A predeclared range is one value (Go's `Conjunction`): it sets the kind as such.
                 let outer = self.cur_range;
                 if self.prog.ranges.contains_key(&e) {
@@ -800,6 +805,16 @@ impl Engine {
                 close,
                 chain: self.copying.clone(),
             }),
+            Ir::Call { .. } if let Some((lit, closing, reclose)) = self.closed_literal(e) => {
+                let mut scope = close;
+                if close.open {
+                    self.record_spread(ctx.v, close.group, closing);
+                } else {
+                    scope.group = self.groups.scope(close.group, closing, reclose);
+                }
+                scope.def = self.new_def(close.def, self.prog.pos(lit));
+                self.add_expr(ctx, lit, env, scope);
+            }
             _ if self.is_task(e) => {
                 self.unshare_ctx(ctx);
                 ctx.queue.push_back(Task::Expr {
@@ -871,14 +886,7 @@ impl Engine {
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let waits = self.waits.get();
         let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
-        let val = self.parked(ctx, |s| {
-            if let Some(("close", arg)) = s.closing_call(e)
-                && matches!(s.prog.ir(arg), Ir::Struct(_))
-            {
-                return s.close_expr(arg, env, false);
-            }
-            s.eval_expr(e, env)
-        });
+        let val = self.parked(ctx, |s| s.eval_expr(e, env));
         self.ci_cyclic = outer;
         if let Value::Bottom(b) = &val
             && b.is_incomplete()
@@ -1296,8 +1304,8 @@ impl Engine {
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
         // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
         let w = self.current_disjunct(w, ctx.v);
-        if close.open {
-            self.embed_closed(ctx.v, w);
+        if close.open || self.groups.is_spread(close.group) {
+            self.embed_closed(ctx.v, w, close.group);
         }
         if w == ctx.v && !close.open && !close.group.is_none() {
             for c in &self.store.v(w).conjuncts {
@@ -1403,9 +1411,9 @@ impl Engine {
         // copy for closedness must keep its original position. A field
         // of the node being built can still acquire new conjuncts.
         let mut placement = close;
-        if !close.open
-            && (self.store.v(w).label.is_def()
-                || close.via.is_some_and(|e| self.names_definition(e)))
+        if self.store.v(w).label.is_def()
+            || close.scope == RefScope::External
+            || close.via.is_some_and(|e| self.names_definition(e))
         {
             placement.from_def = true;
         }

@@ -3,6 +3,7 @@
 //! they were scheduled, after the conjuncts before them are in. So `struct.MinFields(0) & ""`
 //! meets `""` first, like Go.
 
+use super::closedness::Closing;
 use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
 use crate::ir::{ExprId, Ir, Pos, StructId};
@@ -37,7 +38,7 @@ impl Engine {
     /// other than `&`, `Evaluator` and non-reference `Resolver` cases) instead of inserting it.
     pub(crate) fn is_task(&self, e: ExprId) -> bool {
         match self.prog.ir(e) {
-            Ir::Call { .. } => !self.closes_literal(e),
+            Ir::Call { .. } => self.closed_literal(e).is_none(),
             Ir::Interpolation { .. }
             | Ir::LabelRef { .. }
             | Ir::Outer { .. }
@@ -73,19 +74,25 @@ impl Engine {
 
     /// Go's `closedLiteral` schedules a struct directly. Only the nested calls
     /// produced by the explicitopen rewrite can share the literal's scope.
-    pub(super) fn closes_literal(&self, call: ExprId) -> bool {
-        let Some((outer, arg)) = self.closing_call(call) else {
-            return false;
+    pub(super) fn closed_literal(&self, call: ExprId) -> Option<(ExprId, Closing, bool)> {
+        let (outer, arg) = self.closing_call(call)?;
+        let (lit, closing, reclose) = match (outer, self.closing_call(arg)) {
+            ("close", Some(("__reclose", lit))) | ("__reclose", Some(("close", lit))) => {
+                (lit, Closing::Once, true)
+            }
+            ("close", Some(("__closeAll", lit))) => (lit, Closing::Recursively, false),
+            ("close", None) => (arg, Closing::Once, false),
+            ("__closeAll", None) => (arg, Closing::Recursively, false),
+            ("__reclose", None) => (arg, Closing::No, true),
+            _ => return None,
         };
-        let lit = match (outer, self.closing_call(arg)) {
-            ("close", Some(("__reclose" | "__closeAll", lit)))
-            | ("__reclose", Some(("close", lit))) => lit,
-            ("close", None) => return matches!(self.prog.ir(arg), Ir::Struct(_)),
-            (_, None) => arg,
-            _ => return false,
-        };
-        matches!(self.prog.ir(lit), Ir::Struct(_))
-            && self.prog.explicit_open.contains(&self.prog.pos(lit).file)
+        if !matches!(self.prog.ir(lit), Ir::Struct(_))
+            || ((reclose || closing == Closing::Recursively)
+                && !self.prog.explicit_open.contains(&self.prog.pos(lit).file))
+        {
+            return None;
+        }
+        Some((lit, closing, reclose))
     }
 
     /// Runs the next scheduled task, if any: first come first served, so tasks it schedules

@@ -516,7 +516,7 @@ impl Engine {
                 self.nil_lookup = Some(b.clone());
                 Err(b)
             }
-            None if (expanding && self.pending_comp_arc(p, label))
+            None if self.pending_comp_arc(p, label)
                 || self.declared_now(p, label)
                 || self.blocked_arc(p, label) =>
             {
@@ -682,8 +682,10 @@ impl Engine {
         // Go's IsOpenStruct honors close() immediately, but recursive
         // closedness needs that marker (IsClosedStruct). OpContext.node
         // completes non-rooted operands before lookup.
-        allowed.is_empty()
-            || allowed.iter().any(|a| a.open)
+        !allowed.iter().any(|a| self.groups.active(a.group))
+            || allowed
+                .iter()
+                .any(|a| a.open && self.groups.active(a.group))
             || (x.is_struct
                 && !x.in_temp
                 && x.status < Status::Finalizing

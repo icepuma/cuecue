@@ -353,6 +353,7 @@ impl Engine {
         close: CloseCtx,
     ) {
         self.wait_target.set(None);
+        let waits = self.waits.get();
         let r = self.yield_envs(comp, env);
         // Go's blocked parent task: a wait on another vertex still being evaluated.
         let on = self
@@ -396,6 +397,16 @@ impl Engine {
                 }
                 ctx.comp = prev;
                 self.comp_done(ctx.v);
+            }
+            // A forced lookup of a pending arc reports a cycle immediately.
+            // There is no suspended read to retry after a sibling adds it.
+            Err(b)
+                if b.code == crate::error::ErrCode::Cycle
+                    && self.waits.get() == waits
+                    && self.comp_cycle.as_ref().is_some_and(|(v, _)| *v == ctx.v) =>
+            {
+                self.comp_done(ctx.v);
+                self.add_err(ctx.v, b);
             }
             Err(b) => {
                 let p = Pending::Comp {

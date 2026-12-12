@@ -585,6 +585,7 @@ cue/builtins/matchn msg
 cue/builtins/or
 cue/builtins/or msg
 cue/builtins/reclose
+cue/builtins/reclose msg
 cue/builtins/validators
 cue/builtins/validators msg
 cue/builtins/versionchk

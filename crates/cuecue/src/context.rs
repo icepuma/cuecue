@@ -2147,6 +2147,19 @@ o: required field missing: c:
     }
 
     #[test]
+    fn pending_fields_of_an_expanded_struct_can_still_form_a_cycle() {
+        for op in ["==", "!="] {
+            let errors = export_diagnostics(&format!(
+                "a: {{if e.x {op} _|_ {{e: y: true}}, if e.y == _|_ {{e: x: true}}, e: {{}}}}"
+            ));
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].path, "a");
+            assert_eq!(errors[0].msg, "cyclic reference to field x");
+            assert_eq!(errors[0].positions, ["./x.cue:1:10"]);
+        }
+    }
+
+    #[test]
     fn conditional_cannot_make_its_own_optional_field_exist() {
         let errors = export_diagnostics("a: {if a.b == _|_ {b: 1}, b?: int}");
         assert_eq!(errors.len(), 1);
@@ -2162,6 +2175,49 @@ o: required field missing: c:
             .compile_str("x.cue", "a: {if a.b == _|_ {b: 1}, b: int}")
             .unwrap();
         assert_eq!(ctx.export_json(value).unwrap(), r#"{"a":{"b":1}}"#);
+    }
+
+    #[test]
+    fn reclose_checks_each_alternative_and_only_its_own_spread_operands() {
+        let mut ctx = super::Context::new();
+        let header = "@experiment(explicitopen)\n#A:{a:1}\n#Z:{z:1}\n";
+        for (src, expected) in [
+            (
+                "v: __reclose({(#A | {})...,b:2}) & {c:3}",
+                r#"{"v":{"b":2,"c":3}}"#,
+            ),
+            (
+                "v: __reclose({((#A | {}) & #Z)..., b:2}) & {z:1}",
+                r#"{"v":{"b":2,"z":1}}"#,
+            ),
+        ] {
+            let value = ctx.compile_str("x.cue", &format!("{header}{src}")).unwrap();
+            assert_eq!(ctx.export_json(value).unwrap(), expected);
+        }
+        let errors = export_diagnostics(&format!(
+            "{header}v: __reclose({{((#A | {{}}) & #Z)..., b:2}}) & {{c:3}}"
+        ));
+        assert_eq!(errors[0].msg, "3 errors in empty disjunction:");
+        assert_eq!(
+            errors.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
+            ["v", "v.a", "v.c", "v.z"]
+        );
+    }
+
+    #[test]
+    fn reclose_recovers_a_selected_definition_after_a_spread() {
+        let errors = export_diagnostics(
+            "@experiment(explicitopen)\n#D:{s:{a:1}}\nbefore:{#D...}\nv: __reclose({before.s...}) & {z:1}",
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "v.z");
+        assert_eq!(errors[0].msg, "field not allowed");
+        let errors = export_diagnostics(
+            "@experiment(explicitopen)\n#D:{s:{a:1}}\nsel:x: (__reclose({(#D & {}).s...}) & {z:1}).z\nt: (sel & {}).x",
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "z");
+        assert_eq!(errors[0].positions, ["./x.cue:3:9", "./x.cue:3:40"]);
     }
 
     #[test]

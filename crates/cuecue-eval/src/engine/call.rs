@@ -158,7 +158,7 @@ impl Engine {
         }
         let vals = if let [arg] = args
             && self.registry.lookup("", "close") == Some(f)
-            && !self.closes_literal(call)
+            && self.closed_literal(call).is_none()
         {
             vec![self.closed_arg(*arg, env)]
         } else {

@@ -635,7 +635,7 @@ impl Call<'_> {
         if x.is_list {
             x.list_open
         } else {
-            x.is_struct && x.allowed().is_empty()
+            x.is_struct && !x.allowed().iter().any(|a| self.eng.groups.active(a.group))
         }
     }
 

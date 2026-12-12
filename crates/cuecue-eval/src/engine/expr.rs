@@ -214,7 +214,24 @@ impl Engine {
     /// {}).out`), which would otherwise recurse forever.
     fn eval_inline(&mut self, e: ExprId, env: EnvId, pos: crate::ir::Pos) -> Value {
         match self.temp_inline(e, env, pos) {
-            Ok(t) => self.value_of(t),
+            Ok(t) => {
+                // Go's BinaryExpr.evaluate completes conjunctions nested in a
+                // dynamic scope. An ordinary selector only needs the arcs.
+                let scope = self.store.deref(self.store.env(env).vertex);
+                if matches!(self.prog.ir(e), Ir::Unify(..))
+                    && self
+                        .store
+                        .v(scope)
+                        .extra
+                        .as_ref()
+                        .is_some_and(|x| x.temp_of.is_some())
+                {
+                    let outer = self.operand_source.replace((t, pos));
+                    self.finalize(t);
+                    self.operand_source = outer;
+                }
+                self.value_of(t)
+            }
             Err(b) => b,
         }
     }

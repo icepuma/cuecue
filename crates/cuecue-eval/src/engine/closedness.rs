@@ -20,9 +20,7 @@ use crate::store::{Allowed, CloseCtx, DefId, GroupId, VertexId};
 #[derive(Debug, Clone, Copy)]
 struct Node {
     parent: GroupId,
-    recursive: bool,
-    /// A closed literal closes one level but preserves an enclosing definition.
-    literal: bool,
+    scope: Scope,
     /// The closing instance the group belongs to: itself for a definition, `close()` or
     /// nested copy of one, the instance's group for its fields (Go's defID).
     base: GroupId,
@@ -34,6 +32,17 @@ pub(crate) enum Closing {
     No,
     Once,
     Recursively,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Scope {
+    /// A closed literal closes one level but preserves an enclosing definition.
+    Literal,
+    /// The operands of a spread conjunction constrain one another.
+    Spread,
+    Closed(Closing),
+    /// A spread can strengthen this scope after fields have been scheduled.
+    Reclose(Closing),
 }
 
 /// The group tree.
@@ -54,8 +63,7 @@ impl Default for Groups {
             // Index 0 is GroupId::NONE.
             nodes: vec![Node {
                 parent: GroupId::NONE,
-                recursive: false,
-                literal: false,
+                scope: Scope::Closed(Closing::No),
                 base: GroupId::NONE,
             }],
             child: FxMap::default(),
@@ -67,12 +75,11 @@ impl Default for Groups {
 }
 
 impl Groups {
-    fn add(&mut self, parent: GroupId, recursive: bool) -> GroupId {
+    fn add(&mut self, parent: GroupId, scope: Scope) -> GroupId {
         let id = GroupId(u32::try_from(self.nodes.len()).unwrap_or(u32::MAX));
         self.nodes.push(Node {
             parent,
-            recursive,
-            literal: false,
+            scope,
             base: id,
         });
         id
@@ -96,35 +103,63 @@ impl Groups {
 
     /// A fresh group (for `close()`: not recursive).
     pub(crate) fn fresh(&mut self, recursive: bool) -> GroupId {
-        self.add(GroupId::NONE, recursive)
+        self.add(
+            GroupId::NONE,
+            Scope::Closed(if recursive {
+                Closing::Recursively
+            } else {
+                Closing::Once
+            }),
+        )
     }
 
     pub(crate) fn closed_literal(&mut self, parent: GroupId) -> GroupId {
-        let g = self.add(parent, false);
-        self.nodes[g.0 as usize].literal = true;
-        g
+        self.add(parent, Scope::Literal)
     }
 
-    /// How the closing groups of `g` close (Go's `Vertex.closing`): a recursive group in
-    /// its chain closes recursively, any other once.
-    pub(crate) fn closing(&self, mut g: GroupId) -> Closing {
-        let mut c = Closing::No;
-        while !g.is_none() {
-            match self.nodes.get(g.0 as usize) {
-                Some(n) if n.recursive => return Closing::Recursively,
-                Some(n) => {
-                    c = Closing::Once;
-                    g = n.parent;
-                }
-                None => break,
-            }
+    pub(super) fn spread(&mut self, parent: GroupId) -> GroupId {
+        self.add(parent, Scope::Spread)
+    }
+
+    pub(super) fn is_spread(&self, g: GroupId) -> bool {
+        matches!(self.nodes[g.0 as usize].scope, Scope::Spread)
+    }
+
+    pub(super) fn scope(&mut self, parent: GroupId, closing: Closing, reclose: bool) -> GroupId {
+        self.add(
+            parent,
+            if reclose {
+                Scope::Reclose(closing)
+            } else {
+                Scope::Closed(closing)
+            },
+        )
+    }
+
+    fn strength(&self, g: GroupId) -> Closing {
+        let base = self.base(g);
+        match self.nodes[base.0 as usize].scope {
+            Scope::Literal => Closing::Once,
+            Scope::Spread => Closing::No,
+            Scope::Reclose(c) if g != base && c != Closing::Recursively => Closing::No,
+            Scope::Closed(c) | Scope::Reclose(c) => c,
         }
-        c
     }
 
-    /// Whether `g` is a `close()` group, closing once (not a definition's).
+    pub(crate) fn active(&self, g: GroupId) -> bool {
+        self.strength(g) != Closing::No
+    }
+
+    /// The strongest closing in the chain, including active spreads.
+    pub(crate) fn closing(&self, g: GroupId) -> Closing {
+        self.ancestors(g)
+            .map(|id| self.strength(id))
+            .max()
+            .unwrap_or(Closing::No)
+    }
+
     pub(crate) fn closes_once(&self, g: GroupId) -> bool {
-        !g.is_none() && self.nodes.get(g.0 as usize).is_some_and(|n| !n.recursive)
+        !g.is_none() && self.strength(g) == Closing::Once
     }
 
     pub(crate) fn parent(&self, g: GroupId) -> GroupId {
@@ -144,17 +179,17 @@ impl Groups {
             return GroupId::NONE;
         }
         let node = self.nodes[g.0 as usize];
-        if node.literal {
-            return self.child(node.parent, label);
-        }
-        if !node.recursive {
-            return GroupId::NONE;
+        match node.scope {
+            Scope::Literal | Scope::Spread => return self.child(node.parent, label),
+            // Preserve child declarations before a recursive spread is known.
+            Scope::Closed(Closing::Recursively) | Scope::Reclose(_) => {}
+            Scope::Closed(_) => return GroupId::NONE,
         }
         if let Some(&c) = self.child.get(&(g, label)) {
             return c;
         }
         let parent = self.child(node.parent, label);
-        let c = self.add(parent, true);
+        let c = self.add(parent, node.scope);
         self.nodes[c.0 as usize].base = node.base;
         self.child.insert((g, label), c);
         c
@@ -177,8 +212,7 @@ impl Groups {
         } else {
             self.nest(node.parent, p)
         };
-        let n = self.add(parent, node.recursive);
-        self.nodes[n.0 as usize].literal = node.literal;
+        let n = self.add(parent, node.scope);
         self.nest.insert((g, p), n);
         if node.base != g {
             let b = self.nest(node.base, p);
@@ -193,7 +227,7 @@ impl Groups {
         if let Some(&g) = self.def_roots.get(&(site, label)) {
             return g;
         }
-        let g = self.add(GroupId::NONE, true);
+        let g = self.fresh(true);
         self.def_roots.insert((site, label), g);
         g
     }
@@ -283,6 +317,7 @@ impl Engine {
     pub(crate) fn combine_ctx(&mut self, inner: CloseCtx, outer: CloseCtx) -> CloseCtx {
         if outer.open {
             return CloseCtx {
+                from_def: inner.from_def || outer.from_def,
                 via: outer.via.or(inner.via),
                 def: if outer.def.id != 0 {
                     outer.def
@@ -455,9 +490,12 @@ impl Engine {
 
     /// Go's `nodeContext.embedClosed`: `w` is spread into `v` (`w...`); `v` remembers the
     /// strongest closing among the values spread into it, which `__reclose` applies.
-    pub(crate) fn embed_closed(&mut self, v: VertexId, w: VertexId) {
+    pub(crate) fn embed_closed(&mut self, v: VertexId, w: VertexId, group: GroupId) {
         let wx = self.store.v(w);
-        let c = if wx.label.is_def() {
+        let c = if wx.label.is_def()
+            || wx.closed_recursive
+            || wx.conjuncts.iter().any(|c| c.close.from_def)
+        {
             Closing::Recursively
         } else {
             (wx.conjuncts.iter())
@@ -465,7 +503,19 @@ impl Engine {
                 .max()
                 .unwrap_or(Closing::No)
         };
+        self.record_spread(v, group, c);
+    }
+
+    pub(super) fn record_spread(&mut self, v: VertexId, group: GroupId, c: Closing) {
         if c != Closing::No {
+            let scope = if self.groups.is_spread(group) {
+                self.groups.parent(group)
+            } else {
+                group
+            };
+            if let Scope::Reclose(strength) = &mut self.groups.nodes[scope.0 as usize].scope {
+                *strength = (*strength).max(c);
+            }
             let e = self.embed_closing.entry(v).or_insert(Closing::No);
             *e = (*e).max(c);
         }
@@ -578,7 +628,19 @@ impl Engine {
         let allowed = self.store.v(v).allowed().to_vec();
         let mut out = Vec::new();
         'groups: for a in &allowed {
-            if a.open || a.labels.contains(&label) {
+            if !self.groups.active(a.group) || a.open || a.labels.contains(&label) {
+                continue;
+            }
+            // In (A & B)..., A and B check each other's fields. A field
+            // outside the conjunction is exempt from both requirements.
+            if let Some(scope) = self
+                .groups
+                .ancestors(a.group)
+                .find(|&g| self.groups.is_spread(g))
+                && !allowed
+                    .iter()
+                    .any(|s| s.group == scope && s.labels.contains(&label))
+            {
                 continue;
             }
             for &p in &a.patterns {

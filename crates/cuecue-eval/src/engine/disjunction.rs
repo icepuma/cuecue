@@ -611,7 +611,10 @@ impl Engine {
             return false;
         };
         let v = self.store.v(self.store.deref(*w));
-        let closed = v.closed_recursive || v.allowed().iter().any(|a| !a.open);
+        let closed = v.closed_recursive
+            || v.allowed()
+                .iter()
+                .any(|a| !a.open && self.groups.active(a.group));
         if v.is_list {
             v.extra.as_ref().is_some_and(|e| e.list_len.is_some()) || (!v.list_open && closed)
         } else {
