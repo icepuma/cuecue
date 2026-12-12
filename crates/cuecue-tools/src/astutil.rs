@@ -16,6 +16,8 @@ use cuecue_syntax::lexer::TokenKind as T;
 
 pub use apply::{Cursor, Visit, apply};
 pub use resolve::resolve;
+
+use cuecue_syntax::scope::go_unquote;
 pub use sanitize::sanitize_files;
 
 /// The sentinel `Node` of an identifier made by Go's `ast.NewPredeclared`.
@@ -234,17 +236,6 @@ pub fn label_name(t: &Tree<'_>, mut l: NodeId) -> Result<(String, bool), LabelEr
     }
 }
 
-/// Go's `strconv.Unquote` for the double-quoted single-line strings a label may be.
-fn go_unquote(lit: &str) -> Option<String> {
-    if !lit.starts_with('"') || lit.starts_with("\"\"\"") {
-        return None;
-    }
-    cuecue_syntax::literal::unquote(lit)
-        .ok()?
-        .into_string()
-        .ok()
-}
-
 /// Go's `internal.IsDef`.
 pub fn is_def(name: &str) -> bool {
     name.starts_with('#') || name.starts_with("_#")
@@ -444,23 +435,7 @@ pub struct ImportInfo {
     pub id: String,
 }
 
-/// Go's `ast.ParseImportPath(p).Qualifier`.
-pub fn import_qualifier(p: &str) -> String {
-    if let Some(i) = p.rfind(['/', ':'])
-        && p.as_bytes()[i] == b':'
-    {
-        return p[i + 1..].to_owned();
-    }
-    let path = match p.split_once('@') {
-        Some((path, v)) if !v.is_empty() => path,
-        _ => p,
-    };
-    let q = path.rsplit_once('/').map_or(path, |(_, q)| q);
-    if !cuecue_syntax::literal::is_valid_ident(q) || q.starts_with('#') || q == "_" {
-        return String::new();
-    }
-    q.to_owned()
-}
+pub use cuecue_syntax::scope::import_qualifier;
 
 /// Go's `astutil.ParseImportSpec`.
 pub fn parse_import_spec(t: &Tree<'_>, spec: NodeId) -> Option<ImportInfo> {

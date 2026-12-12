@@ -42,6 +42,7 @@ mod diagnostic;
 pub mod lexer;
 pub mod literal;
 mod parser;
+pub mod scope;
 mod source;
 pub mod version;
 

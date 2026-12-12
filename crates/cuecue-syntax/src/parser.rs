@@ -142,11 +142,19 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
     if let Some(t) = p.cmt.take() {
         t.finish(&mut p.ast);
     }
+    // Go's `ParseFile` resolves the identifiers of what it parsed, reporting through the
+    // parser's error function; giving up there keeps the file.
+    let aborted = p.bail;
+    if !aborted {
+        for (pos, msg) in crate::scope::resolve_errors(&p.ast, src) {
+            p.errf(pos, msg);
+        }
+    }
     comments::attach(&mut p.ast, src, &p.comments);
     ParseResult {
         ast: p.ast,
         diagnostics: p.diags,
-        aborted: p.bail,
+        aborted,
     }
 }
 
