@@ -426,6 +426,11 @@ impl Engine {
         // own in Go.
         let disjunct = self.store.v(p).is_disjunction;
         if disjunct {
+            // A failed disjunction has a bottom value. Propagate its error
+            // before attempting to select a default from the alternatives.
+            if let Some(b) = &self.store.v(p).err {
+                return Err(b.clone());
+            }
             if let Some(d) = self.default_vertex(p) {
                 self.expand(d);
                 p = self.store.deref(d);
