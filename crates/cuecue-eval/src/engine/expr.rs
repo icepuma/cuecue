@@ -77,10 +77,13 @@ impl Engine {
                 // Go's `unifyNode`: a finalized value whose field failed is that error.
                 Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
                 Ok(Some(w)) => match self.value_of(w) {
-                    // Go's `lookup`: a field still being evaluated, without a value yet,
-                    // is a cycle with the field referred to.
+                    // Go's `evalStateCI`: a field still being evaluated, without a value yet,
+                    // is a cycle with the field referred to. So is one whose evaluation only
+                    // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
+                    // Go's task for it yields rather than settling on that error.
                     Value::Bottom(b)
-                        if b.code == crate::error::ErrCode::Cycle && b.msg == IN_PROGRESS =>
+                        if b.code == crate::error::ErrCode::Cycle
+                            && (b.msg == IN_PROGRESS || self.cycle_pending(w)) =>
                     {
                         Value::bottom(Bottom::new(
                             crate::error::ErrCode::Cycle,
@@ -210,6 +213,17 @@ impl Engine {
             }
         }
         true
+    }
+
+    /// Whether `w` is not finalized and failed only with a cycle (Go: still `evaluating`, its
+    /// task waiting, with no value that breaks the cycle).
+    fn cycle_pending(&self, w: VertexId) -> bool {
+        let x = self.store.v(self.store.deref(w));
+        x.status < Status::Final
+            && x.scalar.is_none()
+            && x.err
+                .as_ref()
+                .is_some_and(|e| e.code == crate::error::ErrCode::Cycle)
     }
 
     pub(crate) fn value_of(&mut self, w: VertexId) -> Value {
