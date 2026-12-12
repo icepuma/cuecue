@@ -224,19 +224,22 @@ impl Engine {
                 // Go's BinaryExpr.evaluate completes conjunctions nested in a
                 // dynamic scope. An ordinary selector only needs the arcs.
                 let scope = self.store.deref(self.store.env(env).vertex);
-                if matches!(self.prog.ir(e), Ir::Unify(..))
-                    && self
-                        .store
-                        .v(scope)
-                        .extra
-                        .as_ref()
-                        .is_some_and(|x| x.temp_of.is_some())
-                {
-                    let outer = self.operand_source.replace((t, pos));
-                    self.finalize(t);
-                    self.operand_source = outer;
+                if !matches!(self.prog.ir(e), Ir::Unify(..)) {
+                    return self.value_of(t);
                 }
-                self.value_of(t)
+                let outer = self.operand_source.replace((t, pos));
+                if self
+                    .store
+                    .v(scope)
+                    .extra
+                    .as_ref()
+                    .is_some_and(|x| x.temp_of.is_some())
+                {
+                    self.finalize(t);
+                }
+                let value = self.value_of(t);
+                self.operand_source = outer;
+                value
             }
             Err(b) => b,
         }
@@ -251,7 +254,15 @@ impl Engine {
         pos: crate::ir::Pos,
     ) -> Result<VertexId, Value> {
         let parent = self.store.env(env).vertex;
-        let t = self.temp_vertex(ConjExpr::Expr(e), env);
+        // Go's makeAnonymousConjunct carries the caller's references
+        // into a conjunction. detect_cycle then checks its operands.
+        let refs = self
+            .parked
+            .last()
+            .filter(|_| matches!(self.prog.ir(e), Ir::Unify(..)))
+            .map_or(crate::store::RefId(0), |c| {
+                c.resolver.map_or(c.expr_refs, |r| r.1)
+            });
         let mut cur = Some(parent);
         let mut chain_step = false;
         while let Some(c) = cur {
@@ -261,30 +272,70 @@ impl Engine {
                 && self.same_inline_site(parent, c)
             {
                 let envs = [env, x.conjuncts[0].env];
+                // A scalar expression may apply a new template through
+                // the same reference. Its inherited chain guards re-entry
+                // once the template binding is resolved.
+                if refs.0 != 0
+                    && let Ir::Unify(template, _) = *self.prog.ir(e)
+                    && let [Some(a), Some(b)] =
+                        envs.map(|scope| self.inline_ref_target(template, scope, &mut 64))
+                    && (a != b || self.has_disjunct_conjunct(a))
+                {
+                    cur = next;
+                    continue;
+                }
                 // Once the selector has stepped to the next binding,
                 // earlier calls in this chain need only compare inputs.
                 chain_step = chain_step || self.inline_chain_step(parent, c, e);
-                // The literal scopes created for this comparison never escape.
-                let saved = self.store.envs.len();
-                let distinct = self.distinct_inputs(e, envs, [t, c], chain_step);
-                self.store.envs.truncate(saved);
-                if distinct {
+                if self.distinct_inputs(e, envs, 0, chain_step) {
                     cur = next;
                     continue;
                 }
                 // Go's newInlineVertex has no parent. The path of a cycle in
                 // a field copied from one is handled in detect_cycle instead.
                 let mut b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
-                b.path = Some(Vec::new());
-                return Err(Value::bottom(b.at(pos).primary_if_placed()));
+                let (source, path) = if let Some(ctx) = self.parked.last()
+                    && self
+                        .store
+                        .v(parent)
+                        .extra
+                        .as_ref()
+                        .is_none_or(|x| x.temp_of.is_none())
+                    && let Some((selector, _)) = ctx.resolver
+                    && let Some(sel) = self.inline_selector(selector, e)
+                {
+                    (self.prog.pos(sel), self.err_path(ctx.v))
+                } else {
+                    (pos, Vec::new())
+                };
+                b.path = Some(path);
+                return Err(Value::bottom(b.at(source).primary_if_placed()));
             }
             cur = next;
         }
 
+        let t = self.temp_vertex(ConjExpr::Expr(e), env);
+        if refs.0 != 0 {
+            let close = &mut self.store.vm(t).conjuncts[0].close;
+            close.refs = refs;
+            if self.ci_cyclic {
+                close.cycle = crate::store::CycleType::Cyclic;
+            }
+        }
         self.store.set_parent(t, Some(parent));
         self.store.vm(t).is_disjunct = true; // not part of paths
         self.store.mark_temp(t, e);
         Ok(t)
+    }
+
+    fn inline_selector(&self, mut sel: ExprId, base: ExprId) -> Option<ExprId> {
+        while let Ir::Selector { x, .. } | Ir::Index { x, .. } = *self.prog.ir(sel) {
+            if x == base {
+                return Some(sel);
+            }
+            sel = x;
+        }
+        None
     }
 
     /// A selector can step through different bindings of the same expression.
@@ -297,11 +348,7 @@ impl Engine {
         let Some((selector, mut r)) = ctx.resolver else {
             return false;
         };
-        let mut base = selector;
-        while let Ir::Selector { x, .. } | Ir::Index { x, .. } = *self.prog.ir(base) {
-            base = x;
-        }
-        if base != e {
+        if self.inline_selector(selector, e).is_none() {
             return false;
         }
         let v = self.store.deref(ctx.v);
@@ -330,39 +377,41 @@ impl Engine {
 
     /// Before the new operand has expanded, only references to outer bindings
     /// can establish progress. Embedded references count the literal as a scope.
-    fn distinct_inputs(
-        &mut self,
-        e: ExprId,
-        scopes: [EnvId; 2],
-        roots: [VertexId; 2],
-        step: bool,
-    ) -> bool {
+    fn distinct_inputs(&mut self, e: ExprId, scopes: [EnvId; 2], depth: u32, step: bool) -> bool {
         crate::engine::grow_stack(|| match *self.prog.ir(e) {
             Ir::Unify(a, b) => {
-                self.distinct_inputs(a, scopes, roots, step)
-                    || self.distinct_inputs(b, scopes, roots, step)
+                self.distinct_inputs(a, scopes, depth, step)
+                    || self.distinct_inputs(b, scopes, depth, step)
             }
             Ir::Struct(sid) => {
-                let mut inner = None;
                 for i in 0..self.prog.strukt(sid).decls.len() {
                     if let crate::ir::Decl::Embed(x) | crate::ir::Decl::Field { value: x, .. } =
                         self.prog.strukt(sid).decls[i]
+                        && self.distinct_inputs(x, scopes, depth + 1, step)
                     {
-                        let envs = *inner.get_or_insert_with(|| {
-                            [0, 1].map(|i| self.new_env(Some(scopes[i]), roots[i]))
-                        });
-                        if self.distinct_inputs(x, envs, roots, step) {
-                            return true;
-                        }
+                        return true;
                     }
                 }
                 false
             }
             _ => {
-                let [Some(a), Some(b)] = scopes.map(|env| self.inline_ref_target(e, env, &mut 64))
+                let [Some(a), Some(b)] =
+                    scopes.map(|env| self.inline_target_at(e, env, depth, &mut 64))
                 else {
                     return false;
                 };
+                if a == b {
+                    return false;
+                }
+                // A let keeps the same expression at each level, even
+                // when it selects a different value in the next scope.
+                if matches!(self.prog.ir(e), Ir::LetRef { .. })
+                    && [a, b].iter().all(|&v| {
+                        self.store.v(v).status == Status::Final && self.fault(v).is_none()
+                    })
+                {
+                    return !self.same_value(&Value::Vertex(a), &Value::Vertex(b));
+                }
                 // A loop's value binding forwards to the item. Different
                 // iterations may select the same template on different nodes.
                 let binding = |v| {
@@ -429,6 +478,7 @@ impl Engine {
                 self.same_inline_operands(a, b, x, envs) && self.same_inline_operands(a, b, y, envs)
             }
             Ir::Struct(sid) => {
+                let [a, b] = [a, b].map(|v| self.store.deref(v));
                 let scope = |v| {
                     let structs = &self.store.v(v).extra.as_ref()?.structs;
                     structs.iter().find(|r| r.sid == sid).map(|r| r.env)
@@ -498,13 +548,28 @@ impl Engine {
     }
 
     fn inline_ref_target(&self, e: ExprId, env: EnvId, remaining: &mut u32) -> Option<VertexId> {
+        self.inline_target_at(e, env, 0, remaining)
+    }
+
+    /// The unexpanded literal scopes have no fields yet. Skip them when
+    /// looking up outer bindings without creating temporary environments.
+    fn inline_target_at(
+        &self,
+        e: ExprId,
+        env: EnvId,
+        depth: u32,
+        remaining: &mut u32,
+    ) -> Option<VertexId> {
         match *self.prog.ir(e) {
             Ir::FieldRef { up, label } => {
-                let p = self.store.env(self.env_up(env, up)).vertex;
+                let p = self
+                    .store
+                    .env(self.env_up(env, up.checked_sub(depth)?))
+                    .vertex;
                 self.store.arc(self.store.deref(p), label)
             }
             Ir::LetRef { up, id } => {
-                let scope = self.env_up(env, up);
+                let scope = self.env_up(env, up.checked_sub(depth)?);
                 let parent = self.store.deref(self.store.env(scope).vertex);
                 // A MultiLet has a different value in each iteration.
                 let arc = self
@@ -517,7 +582,7 @@ impl Engine {
             }
             Ir::Selector { x, label } if *remaining > 0 => {
                 *remaining -= 1;
-                let p = self.inline_ref_target(x, env, remaining)?;
+                let p = self.inline_target_at(x, env, depth, remaining)?;
                 self.store.arc(self.follow_inline_ref(p, remaining), label)
             }
             _ => None,

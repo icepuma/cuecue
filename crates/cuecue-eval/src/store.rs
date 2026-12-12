@@ -309,6 +309,8 @@ pub(crate) struct Extra {
     /// The inline expression reached an ancestor during expansion. A later
     /// selection can still encounter this cycle after its tasks have finished.
     pub inline_ancestor_cycle: bool,
+    /// `CompleteArcsShallow` leaves the cycle check for subfield processing.
+    pub pending_structural_cycle: bool,
     /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
     /// the result take the path of the call site followed by their path within the
     /// result; errors at or under the arguments take the path of the call site.

@@ -105,7 +105,7 @@ impl Engine {
             .first()
             .map_or(ctx.disjunction_source, |w| w.1);
         let source = match self.operand_source {
-            Some((target, pos)) if target == v && source.is_none() => pos,
+            Some((target, pos)) if source.is_none() && self.is_ancestor(target, v) => pos,
             _ => source,
         };
         let disjs = ctx.disjunctions.clone();
@@ -938,7 +938,12 @@ impl Engine {
                     break;
                 }
                 Some(e) => {
-                    incomplete.get_or_insert(e);
+                    // AddChildError keeps an incomplete error on its immediate parent.
+                    // getErrorAll only inspects deeper errors through active children.
+                    let child = self.store.v(self.store.deref(a));
+                    if child.status != Status::Final || child.err.is_some() {
+                        incomplete.get_or_insert(e);
+                    }
                 }
                 None => {}
             }

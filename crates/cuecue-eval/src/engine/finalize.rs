@@ -136,6 +136,18 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Finalizing;
+        if self
+            .store
+            .v(v)
+            .extra
+            .as_ref()
+            .is_some_and(|e| e.pending_structural_cycle)
+        {
+            self.add_err(
+                v,
+                Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle").arc(),
+            );
+        }
         self.inherit_requirements(v);
         // Below a structural cycle the fields only repeat it (`[string]: #T` in `#T`).
         let cycle = (self.store.v(v).err.as_ref())

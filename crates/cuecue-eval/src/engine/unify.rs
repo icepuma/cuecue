@@ -62,6 +62,8 @@ pub(crate) struct NodeCtx {
     pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos, ReadMode)>,
     /// The selector and reference history of a resolver evaluating its operand.
     pub(super) resolver: Option<(ExprId, crate::store::RefId)>,
+    /// References inherited by anonymous conjunctions in this expression.
+    pub(super) expr_refs: crate::store::RefId,
     /// Struct scopes that admit declarations beside legacy embeddings.
     pub(super) legacy: BTreeMap<u32, super::fields::LegacyScope>,
     /// Vertices already unified in, with the closedness context of the first time. A vertex
@@ -140,6 +142,7 @@ impl NodeCtx {
             waiting_disjunctions: Vec::new(),
             operand_waits: Vec::new(),
             resolver: None,
+            expr_refs: crate::store::RefId(0),
             seen: Vec::new(),
             aliases: Vec::new(),
             legacy: BTreeMap::new(),
@@ -403,8 +406,15 @@ impl Engine {
         ctx.cyclic_conjuncts.clear();
         self.sync_lookups(&mut ctx);
         if ctx.only_cyclic() {
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
-            self.add_err(v, b.arc());
+            let node = self.store.v(v);
+            if node.extra.as_ref().is_some_and(|x| x.temp_of.is_some())
+                && node.conjuncts.iter().all(|c| c.close.is_cyclic())
+            {
+                self.store.vm(v).extra().pending_structural_cycle = true;
+            } else {
+                let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
+                self.add_err(v, b.arc());
+            }
         }
         // Resolve references before sibling embeddings add their own evidence.
         self.resolve_aliases(v, &ctx.aliases);
@@ -965,7 +975,9 @@ impl Engine {
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let waits = self.waits.get();
         let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+        let prior = std::mem::replace(&mut ctx.expr_refs, close.refs);
         let val = self.parked(ctx, |s| s.eval_expr(e, env));
+        ctx.expr_refs = prior;
         self.ci_cyclic = outer;
         // A provisional cycle contributes no value when the node settles.
         // Its other conjuncts still determine the result and its kind.
@@ -1338,7 +1350,16 @@ impl Engine {
             // A different reference reaching a vertex with conjuncts of its own is the
             // structure shared again, not a cycle; unless it re-enters a disjunction from an
             // inline value.
-            let dynamic = (self.store.v(ctx.v).extra.as_ref()).is_some_and(|e| e.temp_of.is_some());
+            // An alternative replays its inline parent's conjuncts.
+            let node = self.store.v(ctx.v);
+            let inline = |v| {
+                self.store
+                    .v(v)
+                    .extra
+                    .as_ref()
+                    .is_some_and(|e| e.temp_of.is_some())
+            };
+            let dynamic = node.is_disjunct && (inline(ctx.v) || node.parent.is_some_and(inline));
             if Some(n.x) != x
                 && ctx.has_non_cycle
                 && ctx.noncyclic
@@ -1377,7 +1398,7 @@ impl Engine {
     }
 
     /// Go's `hasDisjunctConjunct`.
-    fn has_disjunct_conjunct(&self, w: VertexId) -> bool {
+    pub(super) fn has_disjunct_conjunct(&self, w: VertexId) -> bool {
         (self.store.v(w).conjuncts.iter()).any(|c| match c.expr {
             ConjExpr::Expr(e) => matches!(self.prog.ir(e), Ir::Disjunction { .. }),
             ConjExpr::Value(..) => false,

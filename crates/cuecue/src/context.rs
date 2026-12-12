@@ -2840,6 +2840,79 @@ o: required field missing: c:
     }
 
     #[test]
+    fn nested_selector_reports_both_recursive_fields() {
+        let errors = export_diagnostics(
+            "out: (f & {n: 1}).out\nf: {n: _, let N = n, out: {r: (f & {n: N}).out.r}}",
+        );
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        for path in ["f.out.r", "out.r"] {
+            let error = errors.iter().find(|e| e.path == path).unwrap();
+            assert_eq!(error.msg, "structural cycle");
+            assert_eq!(error.positions, ["./x.cue:2:31"]);
+        }
+    }
+
+    #[test]
+    fn recursive_scalar_reads_partial_inline_fields() {
+        let errors = export_diagnostics(
+            "g: {x: _, let X = x, out: {r: (X & {x: X}).out.r + 1}}\ny: (g & {x: g}).out",
+        );
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        let inner = errors.iter().find(|e| e.path == "out.r").unwrap();
+        assert_eq!(inner.msg, "undefined field: out");
+        assert_eq!(inner.positions, ["./x.cue:1:44", "./x.cue:1:32"]);
+    }
+
+    #[test]
+    fn recursive_self_index_keeps_the_cycle_on_the_repeated_field() {
+        let errors = export_diagnostics(
+            r#"#T: {
+    #type!: "string" | "number"
+    out: type: #type
+} | {
+    #type!: ["list", _]
+    out: {
+        type: "array"
+        items: (#T & {#type: #type[1]}).out
+    }
+}
+out: (#T & {#type: ["list", ["list", "string"]]}).out"#,
+        );
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert_eq!(errors[2].path, "out.items.items");
+        assert_eq!(errors[2].msg, "structural cycle");
+        assert_eq!(errors[2].positions, ["./x.cue:8:16"]);
+        assert_eq!(errors[3].msg, "4 errors in empty disjunction:");
+        assert_eq!(errors[4].msg, "2 errors in empty disjunction:");
+        for summary in &errors[3..] {
+            assert_eq!(summary.positions, ["./x.cue:11:7"]);
+        }
+    }
+
+    #[test]
+    fn recursive_let_selects_smaller_inputs() {
+        let template = r#"
+#T: {
+    #type!: "string" | "number"
+    out: type: #type
+} | {
+    #type!: ["list", _]
+    out: {
+        type: "array"
+        let value = #type[1]
+        items: (#T & {#type: value}).out
+    }
+}
+out: (#T & {#type: ["list", ["list", "string"]]}).out"#;
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", template).unwrap();
+        assert_eq!(
+            ctx.export_json(v).unwrap(),
+            r#"{"out":{"type":"array","items":{"type":"array","items":{"type":"string"}}}}"#
+        );
+    }
+
+    #[test]
     fn recursive_copy_follows_nested_comprehension_bindings() {
         let template = r"
 #Copy: {

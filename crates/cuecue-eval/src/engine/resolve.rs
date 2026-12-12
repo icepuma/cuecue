@@ -27,7 +27,11 @@ impl Engine {
         if self.disjunct_of.is_empty() {
             return Ok(w);
         }
-        let site = self.store.env(env).vertex;
+        // The resolver can be inside an alternative of the field it reads.
+        let site = self
+            .parked
+            .last()
+            .map_or(self.store.env(env).vertex, |c| c.v);
         Ok(w.map(|w| self.current_disjunct(self.store.deref(w), site)))
     }
 
@@ -287,7 +291,10 @@ impl Engine {
         let wd = self.store.deref(w);
         let k = self.kind_of(&Value::Vertex(wd));
         let wx = self.store.v(wd);
-        if wx.err.is_some() || wx.status == Status::Expanding || wx.is_disjunction || k.is_bottom()
+        if wx.err.is_some()
+            || (wx.status == Status::Expanding && k.overlaps(Kind::STRUCT.join(Kind::LIST)))
+            || wx.is_disjunction
+            || k.is_bottom()
         {
             return Ok(());
         }
