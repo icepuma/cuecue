@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 450 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 458 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -81,9 +81,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       (typocheck.go:1078) with `Extra::allowed`.
 - [x] `issue217` (`cue eval` prints only the surviving alternative of `#A`.
       `cue def` keeps the original expression.)
-- [ ] `issue3571`: extra incomplete paths under `simplified.in.in.*` and different
-      positions; Go reports only `simplified.in.x.in` and `simplified.in.x.x`.
-      Not investigated; possibly value copying/sharing under `#T` embedding.
+- [x] Export checks shared fields in insertion order. It reports the same paths
+      and positions as Go for `issue3571` and `selfold`. Output keeps field order.
 - [x] cuenv `services-api` preserves the first reference for field order.
 - [ ] Legacy embed closedness (pre-v0.18 modules): `#B2 & #A2` wrongly allowed
       when `#B2` embeds a definition (`definitions/embed` reclose3,
@@ -95,9 +94,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Both upstream `openlists` cases match. Built-ins and slices preserve the calling file's list rules. Closed literals retain the enclosing definition's rules. Equal alternatives keep the open value.
 - [x] Compare validator arguments and disjuncts by structure. Include patterns,
       hidden fields and list constraints. Keep import paths as written.
-- [ ] Match the 83 remaining export errors in `docs/PARITY.md`. These include
-      72 language cases and 11 cuenv cases. In cycle case 025, the whole file
-      fails in both tools. In isolation, Rust still accepts ambiguous defaults.
+- [x] Cycle case 025 rejects ambiguous defaults in isolation. The regression
+      test covers all 27 combinations of defaults and concrete values.
+- [x] The full `matchN` case matches Go. Nested defaults apply before schema
+      checks. Errors retain the positions of definitions and copied values.
+- [ ] Match the 75 remaining export errors in `docs/PARITY.md`. These include
+      64 language cases and 11 cuenv cases.
 
 ### CLI
 
