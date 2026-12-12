@@ -1720,6 +1720,80 @@ mod tests {
     }
 
     #[test]
+    fn for_source_runs_tasks_that_can_add_fields() {
+        for (body, path, msg, pos) in [
+            (
+                "{}",
+                "b",
+                "cannot range over x.a (incomplete type _)",
+                "./x.cue:1:43",
+            ),
+            (
+                "{if true {}}",
+                "b",
+                "cannot range over x.a (incomplete type _)",
+                "./x.cue:1:53",
+            ),
+            (
+                "{k: 1}",
+                "b.x.a",
+                "cannot range over 1 (found int, want list or struct)",
+                "./x.cue:1:26",
+            ),
+            (
+                "{(\"k\"): 1}",
+                "b.x.a",
+                "cannot range over 1 (found int, want list or struct)",
+                "./x.cue:1:26",
+            ),
+        ] {
+            let src = "b: {let x = {a:{for _ in 1 BODY}}, for _ in x.a {}}".replace("BODY", body);
+            let errors = export_diagnostics(&src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(errors[0].path, path, "{src}");
+            assert_eq!(errors[0].msg, msg, "{src}");
+            assert_eq!(errors[0].positions, [pos], "{src}");
+        }
+        for (src, expected) in [
+            (
+                "b: {for _ in ({a:{x:1, for _ in 1 {}}}).a {y:2}}",
+                r#"{"b":{"y":2}}"#,
+            ),
+            ("b: {for _ in {for _ in {} {}} {}}", r#"{"b":{}}"#),
+        ] {
+            let mut ctx = super::Context::new();
+            let v = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(v).unwrap(), expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn for_source_resumes_on_full_read() {
+        for (inner, msg, positions) in [
+            (
+                "for _ in 1 {}",
+                "cannot range over 1 (found int, want list or struct)",
+                &["./x.cue:2:14"][..],
+            ),
+            ("if false {}", "incomplete value _", &["./x.cue:2:4"]),
+            (
+                "if true {}",
+                "incomplete value struct",
+                &["./x.cue:2:4", "./x.cue:2:13"],
+            ),
+        ] {
+            let errors = export_diagnostics(&format!("b: {{for _ in a {{}}}}\na: {{{inner}}}"));
+            assert_eq!(errors.len(), 2, "{inner}: {errors:?}");
+            let a = errors.iter().find(|e| e.path == "a").unwrap();
+            assert_eq!(a.msg, msg);
+            assert_eq!(a.positions, positions);
+            let b = errors.iter().find(|e| e.path == "b").unwrap();
+            assert_eq!(b.msg, "cannot range over a (incomplete type _)");
+            assert_eq!(b.positions, ["./x.cue:1:14"]);
+        }
+    }
+
+    #[test]
     fn for_source_looks_up_shared_self_before_expansion() {
         let mut ctx = super::Context::new();
         let v = ctx.compile_str("x.cue", "@experiment(aliasv2)\nlet G = self\na:1\n#y: {b:[G], c:[for e in b for k,v in e {v}]}.c").unwrap();

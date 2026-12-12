@@ -676,6 +676,7 @@ cue/comprehensions/multi
 cue/comprehensions/nested
 cue/comprehensions/nested msg
 cue/comprehensions/nested2
+cue/comprehensions/nested2 msg
 cue/comprehensions/nestembed
 cue/comprehensions/open_iter_writeback
 cue/comprehensions/optional_ref_yield

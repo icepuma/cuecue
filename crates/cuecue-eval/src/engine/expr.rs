@@ -23,6 +23,7 @@ pub(super) enum ReadMode {
     ErrorArgument,
     BottomCheck,
     FieldSet,
+    ForSource,
 }
 
 impl Engine {
@@ -645,7 +646,14 @@ impl Engine {
                 self.store.vm(reader).extra().scalar_waits.push(w);
             }
         }
-        self.expand_to(w, Some(mode));
+        if mode == ReadMode::ForSource {
+            self.process_ref(w, Some(mode));
+            if let Some(value) = self.fields_known_source(self.store.deref(w)) {
+                return value;
+            }
+        } else {
+            self.expand_to(w, Some(mode));
+        }
         if mode == ReadMode::ClosedArgument {
             let w = self.store.deref(w);
             let x = self.store.v(w);
@@ -687,7 +695,7 @@ impl Engine {
         self.current_value(w)
     }
 
-    fn current_value(&self, w: VertexId) -> Value {
+    pub(super) fn current_value(&self, w: VertexId) -> Value {
         let x = self.store.v(w);
         if let Some(e) = &x.err {
             return Value::Bottom(e.clone());

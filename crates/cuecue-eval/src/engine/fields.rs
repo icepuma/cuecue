@@ -201,7 +201,19 @@ impl Engine {
         // A literal of only embeddings and comprehensions is what they yield
         // (`x: {if c {=~"^10"}}` is a string constraint); see `run_comprehension`.
         if !has_embed || has_field {
-            self.mark_struct(v, pos, Some(lit_expr), close.def.id);
+            // After a field-set read a late literal can narrow the type
+            // but cannot replace the existing base with a struct marker.
+            if ctx.base_known {
+                self.meet_kind_only(
+                    v,
+                    crate::kind::Kind::STRUCT,
+                    Some(lit_expr),
+                    pos,
+                    close.def.id,
+                );
+            } else {
+                self.mark_struct(v, pos, Some(lit_expr), close.def.id);
+            }
         }
         let env2 = self.new_env(Some(env), v);
         // Go's `CloseInfo.FromDef`: added through a definition, whose group closes recursively

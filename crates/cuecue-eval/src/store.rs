@@ -315,6 +315,8 @@ pub(crate) struct Extra {
     pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
+    /// Full evaluation can resume after a for clause requested only the field set.
+    pub after_fields: Option<Box<crate::engine::NodeCtx>>,
     /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running
     /// or deferred: they may still add conjuncts. Track the body and fallback from when its struct
     /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
@@ -487,6 +489,12 @@ impl Vertex {
 
     pub(crate) fn extra(&mut self) -> &mut Extra {
         self.extra.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn has_deferred_tasks(&self) -> bool {
+        self.extra
+            .as_ref()
+            .is_some_and(|e| e.after_fields.is_some())
     }
 
     pub(crate) fn let_arcs(&self) -> &[LetArc] {

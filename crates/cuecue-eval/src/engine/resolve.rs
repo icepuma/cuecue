@@ -330,7 +330,7 @@ impl Engine {
             let outer = self
                 .operand_source
                 .replace((self.store.deref(w), self.prog.pos(x)));
-            self.process_ref(w);
+            self.process_ref(w, None);
             self.operand_source = outer;
             return Ok(w);
         }
@@ -362,15 +362,15 @@ impl Engine {
     /// and on the vertex that one comes to share once evaluated.
     /// Go calls it from `unifyNode`, for the operands of selectors and indices and the
     /// sources of `for` clauses.
-    pub(crate) fn process_ref(&mut self, w: VertexId) {
+    pub(super) fn process_ref(&mut self, w: VertexId, mode: Option<super::expr::ReadMode>) {
         let mut v = self.store.deref(w);
         loop {
             let status = self.store.v(v).status;
             if !self.ci_cyclic && status < Status::Expanded {
                 self.store.vm(v).extra().looked_up = true;
             }
-            if status == Status::Unprocessed {
-                self.expand(v);
+            if status == Status::Unprocessed || self.store.v(v).has_deferred_tasks() {
+                self.expand_to(v, mode);
             }
             let w = self.store.deref(v);
             if w == v {

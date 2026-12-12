@@ -916,6 +916,7 @@ cue/comprehensions/multi yaml
 cue/comprehensions/nested
 cue/comprehensions/nested msg
 cue/comprehensions/nested2
+cue/comprehensions/nested2 msg
 cue/comprehensions/nestembed
 cue/comprehensions/nestembed yaml
 cue/comprehensions/open_iter_writeback

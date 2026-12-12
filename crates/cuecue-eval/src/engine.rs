@@ -50,6 +50,7 @@ use crate::store::{ConjExpr, Conjunct, Env, EnvId, Store, VertexId};
 use crate::value::Value;
 
 pub(crate) use closedness::{Closing, Groups};
+pub(crate) use unify::NodeCtx;
 
 /// A package known to the engine.
 #[derive(Debug, Clone)]

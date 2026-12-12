@@ -100,6 +100,8 @@ pub(crate) struct NodeCtx {
     pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
     /// A `_` (or a validator of any kind) was unified in (Go's `nodeContext.hasTop`).
     pub(super) has_top: bool,
+    /// validateValue has already selected the base value for a field-set read.
+    pub(super) base_known: bool,
     /// A reference to an ancestor was met (Go's `hasAncestorCycle`).
     ancestor_cycle: bool,
     /// A conjunct not reached through a cycle gave the vertex a value of its own (Go's
@@ -153,6 +155,7 @@ impl NodeCtx {
             terms: std::collections::VecDeque::new(),
             embeds: Vec::new(),
             has_top: false,
+            base_known: false,
             ancestor_cycle: false,
             has_non_cycle: false,
             cyclic_conjuncts: Vec::new(),
@@ -281,7 +284,9 @@ impl Engine {
         {
             self.reset(v);
         }
-        if self.store.v(v).status != Status::Unprocessed {
+        let x = self.store.v(v);
+        let resume = mode != Some(ReadMode::ForSource) && x.has_deferred_tasks();
+        if !resume && x.status != Status::Unprocessed {
             return;
         }
         if let Some(p) = &mut self.probe {
@@ -293,8 +298,13 @@ impl Engine {
             vx.status = Status::Final;
             return;
         }
-        self.cycle_waits.remove(&v);
         let first_read = self.blocked_reads.len();
+        if resume && let Some(ctx) = self.store.vm(v).extra().after_fields.take() {
+            self.finish_expansion(*ctx, mode.is_some(), first_read);
+            self.leave();
+            return;
+        }
+        self.cycle_waits.remove(&v);
         self.store.vm(v).status = Status::Expanding;
         self.stat_unify(v);
         let mut ctx = NodeCtx::new(v);
@@ -323,6 +333,17 @@ impl Engine {
             for waiting in readers {
                 crate::engine::grow_stack(|| self.complete_tasks(waiting));
             }
+        }
+        if mode == Some(ReadMode::ForSource)
+            && !ctx.comps.is_empty()
+            && ctx.pending.is_empty()
+            && ctx.disjunctions.is_empty()
+            && self.active_bodies(v).all(|b| self.needs_only_completion(b))
+        {
+            ctx.base_known = true;
+            self.store.vm(v).extra().after_fields = Some(Box::new(ctx));
+            self.leave();
+            return;
         }
         // The reader can still use the frozen constraints before pending
         // errors are committed when the node finishes.
@@ -551,6 +572,7 @@ impl Engine {
         let x = self.store.v(ctx.v);
         let structs = x.extra.as_ref().is_some_and(|e| !e.structs.is_empty());
         if structs
+            && !ctx.base_known
             && !ctx.has_top
             && ctx.pending.is_empty()
             && ctx.disjunctions.is_empty()

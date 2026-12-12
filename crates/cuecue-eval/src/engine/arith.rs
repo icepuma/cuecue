@@ -444,13 +444,7 @@ impl Engine {
             b = b.at_all(&self.conjunct_positions(w));
             let x = self.store.v(w);
             if x.extra.as_ref().is_some_and(|e| e.scalar_frozen) {
-                // Go's getValidators retains the source of a single type
-                // or check. A conjunction has no source of its own.
-                match x.constraints() {
-                    [] => b = b.at(x.kind_pos),
-                    [(check, pos)] if self.constraint_kind(check) == x.kind => b = b.at(*pos),
-                    _ => {}
-                }
+                b = b.at_all(&self.value_pos(w));
             }
         }
         Value::bottom(b)
@@ -492,14 +486,17 @@ impl Engine {
     }
 
     /// Regular member arcs and list elements.
-    pub(crate) fn data_arcs(
-        &mut self,
-        v: crate::store::VertexId,
-    ) -> Vec<(Label, crate::store::VertexId)> {
+    pub(crate) fn data_arcs(&mut self, v: VertexId) -> Vec<(Label, VertexId)> {
         self.expand(v);
-        let v = self.store.deref(v);
-        let arcs = self.store.v(v).arcs.clone();
-        arcs.into_iter()
+        self.known_data_arcs(self.store.deref(v))
+    }
+
+    pub(super) fn known_data_arcs(&self, v: VertexId) -> Vec<(Label, VertexId)> {
+        self.store
+            .v(v)
+            .arcs
+            .iter()
+            .copied()
             .filter_map(|a| {
                 let ax = self.store.v(a);
                 (ax.label.is_data() && ax.arc_type == ArcType::Member).then_some((ax.label, a))

@@ -178,7 +178,7 @@ impl Engine {
         ctx.progress != before
     }
 
-    fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
+    pub(super) fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
         self.store
             .v(v)
             .extra
@@ -412,20 +412,40 @@ impl Engine {
         self.frozen_fields.insert(w, FrozenFields { by, labels });
     }
 
-    /// A `for` source still being evaluated whose arcs all exist: ranging over it needs only
-    /// its field set (`[or([for k, _ in cue {k}])]` inside `cue`'s own pattern).
-    fn fields_known_source(&mut self, src: ExprId, env: EnvId) -> Option<VertexId> {
-        if !matches!(
-            self.prog.ir(src),
-            Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::ValueRef { .. }
-        ) {
-            return None;
+    // Go's pushDownDeps: a computation that contributes no value, field
+    // or pending child needs only allTasksCompleted. Check both branches.
+    pub(super) fn needs_only_completion(&self, body: ExprId) -> bool {
+        let Ir::Struct(sid) = self.prog.ir(body) else {
+            return false;
+        };
+        self.prog.strukt(*sid).decls.iter().all(|d| match d {
+            Decl::Comprehension(c) => crate::engine::grow_stack(|| {
+                self.needs_only_completion(c.body)
+                    && c.fallback.is_none_or(|f| self.needs_only_completion(f))
+            }),
+            _ => false,
+        })
+    }
+
+    /// A for clause needs the field set. A stronger read would resume
+    /// unrelated tasks and may report their errors at the loop.
+    fn for_source(&mut self, src: ExprId, env: EnvId) -> Value {
+        let value = crate::engine::grow_stack(|| {
+            self.eval_expr_inner(src, env, super::expr::ReadMode::ForSource)
+        });
+        if let Value::Vertex(w) = value
+            && self.store.v(w).has_deferred_tasks()
+        {
+            return value;
         }
-        let w = self.resolve(src, env).ok()??;
-        // A for clause looks up its source before requesting its field set.
-        self.process_ref(w);
-        let w = self.store.deref(w);
+        self.concrete(&value)
+    }
+
+    pub(super) fn fields_known_source(&self, w: VertexId) -> Option<Value> {
         let x = self.store.v(w);
+        if x.has_deferred_tasks() {
+            return Some(self.current_value(w));
+        }
         let frozen = self
             .unblocking
             .as_ref()
@@ -433,7 +453,7 @@ impl Engine {
         (x.status == Status::Expanding
             && x.err.is_none()
             && (frozen || x.extra.as_ref().is_some_and(|e| e.fields_known)))
-        .then_some(w)
+        .then_some(Value::Vertex(w))
     }
 
     /// The labels from `v` down to `p`, if `p` is a regular descendant of `v`.
@@ -622,12 +642,7 @@ impl Engine {
                         pos: at,
                     } => {
                         let pos = self.prog.pos(*src);
-                        let sv = match self.fields_known_source(*src, e) {
-                            Some(w) => Value::Vertex(w),
-                            None => self.eval_expr(*src, e),
-                        };
-                        let sv = self.concrete(&sv);
-                        let w = match sv {
+                        let w = match self.for_source(*src, e) {
                             Value::Vertex(w) => self.store.deref(w),
                             Value::Bottom(b) => return Err(b),
                             other => {
@@ -647,7 +662,7 @@ impl Engine {
                             pr.read(w, None, Some(w));
                         }
                         self.freeze_fields(w, FieldRead::Iteration(*at));
-                        let items = self.data_arcs(w);
+                        let items = self.known_data_arcs(w);
                         // Go's ForClause.yield: a required field not present is an error.
                         if let Some(b) = self.required_in_for(w, *at, pos) {
                             return Err(b.arc());
