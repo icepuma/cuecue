@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 445 of 533 cases. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 447 of 533 cases. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -92,7 +92,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       closedness properly.
 - [ ] Closedness queue on paused branch `14c7c62` (E3): untested runaway fixes.
       Its own copy of unevaluated-arc printing duplicates `e83d587`; keep one.
-- [ ] 88 export-corpus error messages: mostly which conflicting values Go
+- [x] Both upstream `openlists` cases match. Built-ins and slices preserve the calling file's list rules. Closed literals retain the enclosing definition's rules. Equal alternatives keep the open value.
+- [ ] 86 export-corpus error messages: mostly which conflicting values Go
       names, their order, and positions (CLI agent's list; `docs/PARITY.md`).
 
 ### CLI
