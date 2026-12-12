@@ -313,7 +313,7 @@ impl Engine {
         (f, types): (FuncId, &[FuncType]),
         mut vals: Vec<Value>,
         arg_pos: &[Pos],
-        validation: Option<&mut Vec<Arc<Bottom>>>,
+        validation: Option<(u32, &mut Vec<Arc<Bottom>>)>,
         (exprs, env): (&[ExprId], EnvId),
         pos: Pos,
     ) -> Value {
@@ -349,6 +349,7 @@ impl Engine {
             }
             return Value::Validator(Arc::new(Validator {
                 func: f,
+                def: 0,
                 args: vals,
                 src: pos,
                 arg_pos: arg_pos.to_vec(),
@@ -623,7 +624,7 @@ impl Engine {
             (vd.func, &[]),
             args,
             &arg_pos,
-            Some(pending),
+            Some((vd.def, pending)),
             (&[], EnvId(0)),
             Pos::NONE,
         ) {

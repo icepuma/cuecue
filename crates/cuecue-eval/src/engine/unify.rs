@@ -1444,7 +1444,7 @@ impl Engine {
             let p = wx.pos.get(from).copied().unwrap_or(Pos::NONE);
             self.meet(v, s, p, close.def.id);
         } else if wx.kind != crate::kind::Kind::TOP && !wx.is_struct && !wx.is_list {
-            self.meet(v, Value::Basic(wx.kind), Pos::NONE, close.def.id);
+            self.meet(v, Value::Basic(wx.kind), wx.kind_pos, close.def.id);
         }
         if let Some(ex) = &wx.extra {
             for (c, p) in ex.constraints.clone() {

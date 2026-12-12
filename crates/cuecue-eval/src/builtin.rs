@@ -544,7 +544,7 @@ pub struct Call<'a> {
     pub(crate) arg_pos: Vec<Pos>,
     pub(crate) name: String,
     /// Go's `OpContext` errors shared by the checks on one value.
-    pub(crate) validation: Option<&'a mut Vec<Arc<Bottom>>>,
+    pub(crate) validation: Option<(u32, &'a mut Vec<Arc<Bottom>>)>,
     /// The argument expressions, when called from CUE (not as a validator).
     pub(crate) exprs: Vec<ExprId>,
     /// The environment of [`Call::exprs`].
@@ -580,7 +580,7 @@ impl Call<'_> {
 
     /// Go's `OpContext.NewInt64` returns any pending errors and clears the context.
     fn new_int(&mut self, n: i64) -> Val {
-        if let Some(errors) = &mut self.validation
+        if let Some((_, errors)) = &mut self.validation
             && let Some(err) = errors.drain(..).reduce(crate::error::combine)
         {
             return Val(Value::Bottom(err));
@@ -590,7 +590,7 @@ impl Call<'_> {
 
     /// `OpContext.AddBottom` records an error separately from the validator result.
     fn add_bottom(&mut self, error: CallError) {
-        if let Some(errors) = &mut self.validation {
+        if let Some((_, errors)) = &mut self.validation {
             let b = Engine::call_error(&self.name, error, self.pos, true, self.eng.validator_src);
             errors.push(b.arc());
         }
@@ -892,6 +892,25 @@ impl Call<'_> {
     /// Go's `toDataAllRec`: the regular fields and elements of a (valid) value, each leaf
     /// kept as the vertex it is so its positions stay.
     fn data_all(&mut self, v: &Val) -> Val {
+        // Go's toDataAllBaseValue takes defaults at every level of the data.
+        if let Value::Vertex(w) = v.0 {
+            let x = self.eng.store.v(self.eng.store.deref(w));
+            if x.is_disjunction {
+                let mut terms = x.disjuncts().to_vec();
+                let marked = terms.iter().any(|d| d.mode == crate::kind::DefaultMode::Is);
+                if marked {
+                    terms.retain(|d| d.mode == crate::kind::DefaultMode::Is);
+                    if let [d] = terms.as_slice() {
+                        return self.data_all(&Val(d.value.clone()));
+                    }
+                }
+                let values = terms
+                    .into_iter()
+                    .map(|d| (self.data_all(&Val(d.value)), marked))
+                    .collect();
+                return self.disjunction_with_defaults(values);
+            }
+        }
         let k = self.kind_of(v);
         if k == Kind::STRUCT
             && let Ok(fields) = self.as_fields(v)
@@ -933,16 +952,24 @@ impl Call<'_> {
         if let Value::Vertex(w) = &v.0 {
             let w = self.eng.store.deref(*w);
             let x = self.eng.store.v(w);
-            if let Some(s) = x.scalar.clone()
-                && x.arcs.is_empty()
+            if x.arcs.is_empty()
                 && x.err.is_none()
                 && !x.is_disjunction
+                && (x.scalar.is_some()
+                    || matches!(x.kind_expr, crate::store::KindExpr::Basic(_))
+                        && x.constraints().is_empty())
             {
-                let (kind, pos) = (x.kind, self.eng.scalar_positions(w));
+                let (scalar, kind, kind_pos, pos) = (
+                    x.scalar.clone(),
+                    x.kind,
+                    x.kind_pos,
+                    self.eng.node_positions(w),
+                );
                 let n = self.eng.store.new_vertex(Label::index(0), None);
                 let nx = self.eng.store.vm(n);
                 nx.arc_type = ArcType::Member;
-                nx.scalar = Some(s);
+                nx.scalar = scalar;
+                nx.kind_pos = kind_pos;
                 nx.kind = kind;
                 nx.pos = pos;
                 nx.status = crate::store::Status::Final;
@@ -1101,11 +1128,16 @@ impl Call<'_> {
         let env = self.eng.root_env();
         let vx = self.eng.store.vm(v);
         vx.arc_type = crate::ir::ArcType::Member;
+        // Go clears FromDef and FromEmbed but retains the definition chain.
+        let mut close = crate::store::CloseCtx::default();
+        if let Some((id, _)) = &self.validation {
+            close.def.id = *id;
+        }
         for x in vals {
             vx.conjuncts.push(Conjunct {
                 expr: ConjExpr::value(x.0),
                 env,
-                close: crate::store::CloseCtx::default(),
+                close,
             });
         }
         if vx.conjuncts.is_empty() {

@@ -788,6 +788,7 @@ cue/builtins/list/sort yaml
 cue/builtins/matchif
 cue/builtins/matchif msg
 cue/builtins/matchn
+cue/builtins/matchn msg
 cue/builtins/or
 cue/builtins/or msg
 cue/builtins/reclose
@@ -975,6 +976,7 @@ cue/cycle/issue3527
 cue/cycle/issue3527 yaml
 cue/cycle/issue3570
 cue/cycle/issue3571
+cue/cycle/issue3571 msg
 cue/cycle/issue3827
 cue/cycle/issue3827 yaml
 cue/cycle/issue4149
@@ -1032,6 +1034,7 @@ cue/cycle/pushdown_reclaim_inflight
 cue/cycle/pushdown_reclaim_inflight yaml
 cue/cycle/self
 cue/cycle/selfold
+cue/cycle/selfold msg
 cue/cycle/structural
 cue/cycle/with_defaults
 cue/cycle/with_defaults msg

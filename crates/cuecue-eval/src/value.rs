@@ -68,6 +68,8 @@ impl FuncValue {
 #[derive(Clone, Debug)]
 pub(crate) struct Validator {
     pub func: FuncId,
+    /// Definition chain of the constraint, inherited by nested schema checks.
+    pub def: u32,
     pub args: Vec<Value>,
     /// The call that made the validator (Go's `BuiltinValidator.Src`); none for a bare one.
     pub src: Pos,
@@ -81,6 +83,7 @@ impl Validator {
         let arg_pos = vec![Pos::NONE; args.len()];
         Validator {
             func,
+            def: 0,
             args,
             src: Pos::NONE,
             arg_pos,

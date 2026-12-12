@@ -68,6 +68,12 @@ impl Engine {
                     }
                     return;
                 }
+                let mut val = val;
+                if let Value::Validator(vd) = &mut val
+                    && def != 0
+                {
+                    Arc::make_mut(vd).def = def;
+                }
                 self.add_constraint(v, val, pos);
             }
             Value::Fn(_) | Value::Func(..) => self.meet_func(v, val, pos, def),
@@ -397,7 +403,12 @@ impl Engine {
                 }
             }
             KindExpr::Vertex(w) => return self.fmt_value(&Value::Vertex(w)),
-            KindExpr::None | KindExpr::Scalar | KindExpr::Literal => {}
+            KindExpr::Literal => {
+                if let Some(e) = vx.extra.as_ref().and_then(|e| e.literal) {
+                    return self.fmt_expr(e);
+                }
+            }
+            KindExpr::None | KindExpr::Scalar => {}
         }
         if let Some(s) = vx.scalar.clone() {
             return self.fmt_value(&s);
@@ -406,9 +417,6 @@ impl Engine {
             return self.fmt_value(&c);
         }
         if vx.is_list || vx.is_struct {
-            if let Some(e) = vx.extra.as_ref().and_then(|e| e.literal) {
-                return self.fmt_expr(e);
-            }
             return if vx.is_list { "list" } else { "struct" }.into();
         }
         vx.kind.name()

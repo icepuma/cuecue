@@ -296,9 +296,12 @@ impl Exporter<'_> {
             return Exported::List(out);
         }
         if x.is_struct {
-            let arcs = self.eng.field_order(w);
+            // Go validates shared targets at the first path in insertion order.
+            // Apply output order only after visiting their values.
+            let arcs = x.arcs.clone();
+            let order = self.eng.field_order(w);
             let mut out = Vec::with_capacity(arcs.len());
-            for a in arcs {
+            for &a in &arcs {
                 let ax = self.eng.store.v(a);
                 let (label, at) = (ax.label, ax.arc_type);
                 if !label.is_regular() {
@@ -314,10 +317,18 @@ impl Exporter<'_> {
                     }
                     _ => continue,
                 }
-                let name = label.name(&self.eng.int);
-                out.push((name, self.at(label, |x| x.vertex(a))));
+                out.push((a, self.at(label, |x| x.vertex(a))));
             }
-            return Exported::Struct(out);
+            if order != arcs && self.errs.is_empty() {
+                let rank: crate::hash::FxMap<_, _> =
+                    order.into_iter().enumerate().map(|(i, a)| (a, i)).collect();
+                out.sort_unstable_by_key(|(a, _)| rank[a]);
+            }
+            return Exported::Struct(
+                out.into_iter()
+                    .map(|(a, value)| (self.eng.store.v(a).label.name(&self.eng.int), value))
+                    .collect(),
+            );
         }
         // Definitions and hidden fields of a scalar (embedded scalars) are still checked.
         let arcs = x.arcs.clone();

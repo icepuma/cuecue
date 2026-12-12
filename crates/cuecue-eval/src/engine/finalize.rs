@@ -51,11 +51,10 @@ impl Engine {
                 errs.push(b.at_all(&ps).arc());
             }
         }
+        // Combine errors by severity, including the errors from nested schemas.
         // Value.Validate reports only the errors on the vertex itself.
-        if !self.value_validation
-            && let Some(last) = errs.last_mut()
-        {
-            std::sync::Arc::make_mut(last).children.extend(pending);
+        if !self.value_validation {
+            errs.extend(pending);
         }
         for b in errs {
             self.add_err(v, b);

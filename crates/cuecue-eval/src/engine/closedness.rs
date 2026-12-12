@@ -453,17 +453,20 @@ impl Engine {
                 // Go reports the field's label.
                 // Go's `NewErrf` is at the source being evaluated (`OpContext.src`): the
                 // validator whose argument completed the vertex, if any.
-                let src = (!self.validator_src.is_none()).then_some(self.validator_src);
-                let pos: Vec<_> = src
-                    .into_iter()
-                    .chain(
-                        (self.store.v(a).conjuncts.iter()).filter_map(|c| match c.expr {
-                            crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
-                            crate::store::ConjExpr::Value(..) => None,
-                        }),
-                    )
-                    .collect();
-                let mut b = Bottom::eval("field not allowed").at_all(&pos);
+                let mut b = Bottom::eval("field not allowed")
+                    .at(self.validator_src)
+                    .primary_if_placed();
+                for c in &self.store.v(a).conjuncts {
+                    use crate::store::ConjExpr;
+                    b = match c.expr {
+                        ConjExpr::Expr(e) => b.at(self.prog.label_pos(e)),
+                        // A computed field holds its value in place of a declaration.
+                        ConjExpr::Value(crate::value::Value::Vertex(w), _) => {
+                            b.at_all(&self.node_positions(w))
+                        }
+                        ConjExpr::Value(_, p) => b.at(p),
+                    };
+                }
                 b.close_check = true;
                 let b = self.at_node(a, b.arc());
                 self.unshare(a);

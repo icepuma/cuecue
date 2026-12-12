@@ -92,6 +92,7 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
         return Ok(Val::bool(true));
     }
     let msg = format!("{count} matched, expected {}", c.format(&n));
+    let pos = c.positions(&n);
     // More schemas may match once the value is complete.
     let lo = Val::int(count);
     let hi = Val::int(count + possible);
@@ -109,7 +110,7 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
     for err in errs.into_iter().filter(|x| !could || x.incomplete) {
         c.add_bottom(err);
     }
-    Err(e)
+    Err(CallError { pos, ..e })
 }
 
 /// `matchIf(if, then, else)`: the value satisfies `then` if it satisfies `if`, else `else`.

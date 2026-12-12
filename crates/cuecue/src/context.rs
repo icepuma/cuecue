@@ -1700,6 +1700,32 @@ mod tests {
     }
 
     #[test]
+    fn export_validates_shared_arcs_in_insertion_order() {
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "a: {#T, x: #T, x: x: #T, #T:{in:x,x:_}}")
+            .unwrap();
+        let errors = ctx.export_json(v).unwrap_err().diagnostics;
+        let paths: Vec<_> = errors.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(paths, ["a.x.x.in", "a.x.x.x"]);
+    }
+
+    #[test]
+    fn match_n_cannot_override_a_nested_default() {
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "v: {a: *3 | int} & matchN(1, [{a: 2}])")
+            .unwrap();
+        let mut err = ctx.export_json(v).unwrap_err();
+        err.sanitize(std::path::Path::new("."));
+        let errors = err.diagnostics;
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].msg, "conflicting values 2 and 3");
+        assert_eq!(errors[0].positions, ["./x.cue:1:9", "./x.cue:1:35"]);
+        assert!(errors[1].msg.ends_with("0 matched, expected 1"));
+    }
+
+    #[test]
     fn interpolation_preserves_the_source_of_each_disjunction_error() {
         for (src, path, positions) in [
             (
