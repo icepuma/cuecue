@@ -169,7 +169,7 @@ impl Engine {
     /// path is that of the value in error, if known; explicit errors and cycles have none.
     fn write_bottom(&self, s: &mut String, b: &Bottom, at: Option<VertexId>) {
         s.push_str("_|_(");
-        if !matches!(b.code, ErrCode::User | ErrCode::Cycle) {
+        if !matches!(b.code, ErrCode::User | ErrCode::LegacyUser | ErrCode::Cycle) {
             let path = b.path.clone().or_else(|| at.map(|w| self.path_of(w)));
             if let Some(p) = path.filter(|p| !p.is_empty()) {
                 s.push_str(&self.path_string(&p));

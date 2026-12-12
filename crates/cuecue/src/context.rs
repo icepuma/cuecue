@@ -37,6 +37,14 @@ struct SrcFile {
 }
 
 impl SrcFile {
+    fn sort_name(&self) -> String {
+        if self.loaded {
+            abs_key(&self.key)
+        } else {
+            self.key.clone()
+        }
+    }
+
     /// Generated syntax such as a TOML time validator has no source of its own.
     fn source_offset(&self, offset: u32) -> Option<u32> {
         let i = self.remap.partition_point(|&(g, _)| g <= offset);
@@ -693,15 +701,27 @@ impl Context {
 
     /// Registers a file the loader read from `path`; returns its index.
     pub(crate) fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
-        let fi = self.add_file(self.display(path), src, Vec::new());
-        path.clone_into(&mut self.files[fi].key);
-        self.files[fi].loaded = true;
-        fi
+        self.push_file(SrcFile {
+            key: path.to_owned(),
+            loaded: true,
+            display: self.display(path),
+            map: SourceMap::new(src),
+            remap: Vec::new(),
+        });
+        self.files.len() - 1
+    }
+
+    fn push_file(&mut self, file: SrcFile) {
+        self.rt.set_file_name(
+            u32::try_from(self.files.len()).unwrap_or(u32::MAX),
+            file.sort_name(),
+        );
+        self.files.push(file);
     }
 
     /// Registers a source file for positions; returns its index.
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
-        self.files.push(SrcFile {
+        self.push_file(SrcFile {
             key: display.clone(),
             loaded: false,
             display,
@@ -737,7 +757,7 @@ impl Context {
         }
         let fi = self.files.len();
         let f = &self.files[real];
-        self.files.push(SrcFile {
+        self.push_file(SrcFile {
             display: f.display.clone(),
             key: f.key.clone(),
             loaded: f.loaded,
@@ -1141,21 +1161,7 @@ impl Context {
             incomplete: b.is_incomplete(),
             primary,
         });
-        let mut children: Vec<&Bottom> = b.children.iter().map(|c| &**c).collect();
-        if b.sorted_children {
-            // Go's `errors.Sanitize`: by position (none first; file name, then offset), then
-            // path, then message.
-            let key = |c: &Bottom| {
-                let pos = c.pos.first().filter(|_| c.primary).and_then(|p| {
-                    let f = self.files.get(p.file as usize)?;
-                    Some((f.display.clone(), p.offset))
-                });
-                let path = c.path.as_deref().map(|p| self.rt.path_string(p));
-                (pos, path, c.msg.clone())
-            };
-            children.sort_by_cached_key(|c| key(c));
-        }
-        for c in children {
+        for c in &b.children {
             // A listed error keeps the path of the field it occurred in.
             match &c.path {
                 Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),
@@ -1196,11 +1202,7 @@ impl Context {
                 let lc = f.map.line_col(off);
                 Some((
                     false,
-                    if f.loaded {
-                        abs_key(&f.key)
-                    } else {
-                        f.key.clone()
-                    },
+                    f.sort_name(),
                     off,
                     format!("{}:{}:{}", f.display, lc.line, lc.col),
                 ))
@@ -1306,7 +1308,7 @@ impl Context {
                 Some((src, map)) => (src.as_str(), map.clone()),
                 None => (f.src.as_str(), Vec::new()),
             };
-            self.files.push(SrcFile {
+            self.push_file(SrcFile {
                 display: self.display(&f.path),
                 key: f.path.clone(),
                 loaded: true,

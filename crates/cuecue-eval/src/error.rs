@@ -10,16 +10,18 @@ use crate::label::Label;
 /// the most severe code wins (`Eval` over `Incomplete`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ErrCode {
+    /// A definite error: conflicts, invalid operations.
+    Eval,
+    /// An explicit `error()` call.
+    User,
+    /// A literal `_|_` participates in normal disjunction error selection.
+    LegacyUser,
+    /// An infinitely nested structure.
+    StructuralCycle,
     /// Not enough information yet (non-concrete values, unresolved references in progress).
     Incomplete,
     /// A reference cycle that did not resolve.
     Cycle,
-    /// A definite error: conflicts, invalid operations.
-    Eval,
-    /// An explicit `_|_` or `error()`.
-    User,
-    /// An infinitely nested structure.
-    StructuralCycle,
 }
 
 /// An error value.
@@ -36,9 +38,6 @@ pub struct Bottom {
     /// The first position is where the error is (Go's `Position()`), reported before the
     /// others; otherwise all positions are reported sorted.
     pub primary: bool,
-    /// The children are reported sorted by position, path and message (Go's
-    /// `errors.Sanitize`, which needs file names to order positions).
-    pub sorted_children: bool,
     /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
     pub close_check: bool,
     /// For an error that arose in the result of a function call, without a path yet: its
@@ -74,7 +73,6 @@ impl Bottom {
             path: None,
             children: Vec::new(),
             primary: false,
-            sorted_children: false,
             close_check: false,
             call_rel: None,
             wrap: 0,
@@ -180,19 +178,37 @@ impl fmt::Display for Bottom {
     }
 }
 
-/// Combines two errors: the more severe one wins. Errors of the same code from different
-/// conjuncts are both kept, as Go's `CombineErrors` appends them (`errors.Append`).
+/// Go's `CombineErrors` keeps both fatal errors, in code order. A more
+/// definite error takes precedence over an incomplete one.
 pub(crate) fn combine(a: Arc<Bottom>, b: Arc<Bottom>) -> Arc<Bottom> {
-    if b.code != a.code {
-        return if b.code > a.code { b } else { a };
+    let (a, b) = if a.code <= b.code { (a, b) } else { (b, a) };
+    if a.code != b.code && b.is_incomplete() {
+        return a;
     }
     if Arc::ptr_eq(&a, &b) || *a == *b || a.children.iter().any(|c| **c == *b) {
         return a;
     }
     let mut c = (*a).clone();
+    c.close_check |= b.close_check;
     c.children.push(b);
     c.arc()
 }
 
 /// Result alias used throughout the evaluator.
 pub(crate) type EvalResult<T> = Result<T, Arc<Bottom>>;
+
+/// Go's `errors.Sanitize`. The two sorts determine which input positions
+/// survive duplicate messages. The key contains the primary position and
+/// path, so only the message can differ within a group.
+pub fn sanitize<T, K: Ord>(errors: &mut Vec<T>, key: impl Fn(&T) -> K, msg: impl Fn(&T) -> &str) {
+    if errors.len() < 2 {
+        return;
+    }
+    let mut keyed: Vec<_> = errors.drain(..).map(|e| (key(&e), e)).collect();
+    crate::go_sort(&mut keyed, |a, b| a.0 < b.0);
+    for group in keyed.chunk_by_mut(|a, b| a.0 == b.0) {
+        crate::go_sort(group, |a, b| msg(&a.1) < msg(&b.1));
+    }
+    keyed.dedup_by(|a, b| a.0 == b.0 && msg(&a.1) == msg(&b.1));
+    errors.extend(keyed.into_iter().map(|(_, e)| e));
+}

@@ -35,7 +35,7 @@ impl Engine {
             Ir::Top => Value::Top,
             Ir::Bottom(msg) => {
                 let mut b = Bottom::new(
-                    crate::error::ErrCode::User,
+                    crate::error::ErrCode::LegacyUser,
                     msg.as_deref()
                         .unwrap_or("explicit error (_|_ literal) in source"),
                 );
@@ -1030,12 +1030,17 @@ impl Engine {
                     // Go's toStringValue: a value of another kind is a type error
                     // (`cannot use %s (type %s) as type %s`), concrete or not.
                     if k.meet(want).is_bottom() {
-                        Bottom::eval(format!(
+                        let error = Bottom::eval(format!(
                             "cannot use {s} (type {}) as type {}",
                             k.name(),
                             want.name()
-                        ))
-                        .at(pos)
+                        ));
+                        // Go's typeError passes the unwrapped value to NewPosf,
+                        // which includes every leaf conjunct of a vertex.
+                        match other {
+                            Value::Vertex(w) => error.at_all(&self.node_positions(w)),
+                            _ => error.at(pos),
+                        }
                         .arc()
                     } else {
                         // Go: `NewPosf(c.pos(), ..., v)` with `v` the part's value

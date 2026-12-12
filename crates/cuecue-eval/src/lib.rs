@@ -22,6 +22,8 @@ mod compile;
 mod engine;
 mod error;
 mod export;
+mod go_sort;
+pub use go_sort::sort as go_sort;
 mod hash;
 mod inspect;
 mod ir;
@@ -37,7 +39,7 @@ mod value;
 pub use compile::{CompileError, Injection, SourceFile};
 pub use cuecue_num::Int;
 pub use engine::{Engine, Limits, grow_stack};
-pub use error::{Bottom, ErrCode};
+pub use error::{Bottom, ErrCode, sanitize};
 pub use export::{ExportError, Exported};
 pub use inspect::trim::{Conjunct, ConjunctInfo, Src, SrcKind};
 pub use inspect::{

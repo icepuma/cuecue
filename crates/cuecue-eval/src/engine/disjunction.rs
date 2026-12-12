@@ -119,12 +119,15 @@ impl Engine {
         // Go: within a disjunct that is only attempted (an earlier step of an enclosing cross
         // product), no step finalizes, as more conjuncts may still come.
         let outer_attempt = self.outer_attempt_only(v);
+        let mut user_errors = Vec::new();
         for (k, d) in disjs.iter().enumerate() {
             let last = k + 1 == disjs.len() && !outer_attempt;
             let deferred: Vec<DisjKey> = (inherited.iter().copied())
                 .chain(disjs[k + 1..].iter().map(|x| x.key))
                 .collect();
-            let mut errs: Vec<Arc<Bottom>> = Vec::new();
+            // Go's collectErrors keeps the last failure for each right-hand
+            // alternative. Explicit error() calls survive across all steps.
+            let mut errors = vec![None; d.terms.len()];
             let mut tmp: Vec<(Partial, VertexId)> = Vec::new();
             let (mut left_drops, mut right_drops) = (true, true);
             for p in &cross {
@@ -172,7 +175,12 @@ impl Engine {
                             .filter(|e| !e.is_incomplete() && e.code != ErrCode::Cycle)
                     };
                     if let Some(e) = err {
-                        errs.push(e);
+                        if e.code == ErrCode::User {
+                            user_errors.push(e);
+                            errors[j] = None;
+                        } else {
+                            errors[j] = Some(e);
+                        }
                         // Go's `freeDisjunct` of a failed disjunct.
                         self.stat_free_tree(created);
                         continue;
@@ -240,7 +248,8 @@ impl Engine {
                 }
             }
             if dst.is_empty() {
-                self.empty_disjunction(v, &errs, source);
+                let failures: Vec<_> = errors.into_iter().flatten().collect();
+                self.empty_disjunction(v, &failures, &user_errors, source);
                 return;
             }
             // Go frees the partial results of the steps before the last.
@@ -560,8 +569,14 @@ impl Engine {
     }
 
     /// All terms of a disjunction failed.
-    fn empty_disjunction(&mut self, v: VertexId, errs: &[Arc<Bottom>], source: Pos) {
-        let b = self.disjunct_error(v, errs, source);
+    fn empty_disjunction(
+        &mut self,
+        v: VertexId,
+        others: &[Arc<Bottom>],
+        user: &[Arc<Bottom>],
+        source: Pos,
+    ) {
+        let b = self.disjunct_error(v, others, user, source);
         // Only failed branches reach this point. Their cycle errors remain
         // failures on the enclosing disjunction, even after deduplication.
         if b.code == ErrCode::Cycle {
@@ -717,9 +732,9 @@ impl Engine {
                     }
                 } else if !cmp.disjunction
                     || arc.arc_type != ArcType::Optional
-                    || !self
-                        .fault(field)
-                        .is_some_and(|(_, b)| matches!(b.code, ErrCode::Eval | ErrCode::User))
+                    || !self.fault(field).is_some_and(|(_, b)| {
+                        matches!(b.code, ErrCode::Eval | ErrCode::User | ErrCode::LegacyUser)
+                    })
                     || self.allows(rhs, label)
                 {
                     return false;
@@ -890,23 +905,25 @@ impl Engine {
     }
 
     /// The error of a disjunction none of whose disjuncts survived (Go's `collectErrors` and
-    /// `disjunctError`): user errors (`_|_`) take precedence, the others then only lend
+    /// `disjunctError`): user errors (`error()`) take precedence, the others then only lend
     /// their positions; a single remaining error is reported as is.
-    fn disjunct_error(&self, v: VertexId, errs: &[Arc<Bottom>], source: Pos) -> Arc<Bottom> {
-        let (user, others): (Vec<_>, Vec<_>) =
-            errs.iter().cloned().partition(|e| e.code == ErrCode::User);
-        let code = others.iter().map(|e| e.code).fold(ErrCode::Eval, |a, b| {
-            if go_rank(b) > go_rank(a) { b } else { a }
-        });
-        let mut disjuncts = self.select_errors(v, &others);
+    fn disjunct_error(
+        &self,
+        v: VertexId,
+        others: &[Arc<Bottom>],
+        user: &[Arc<Bottom>],
+        source: Pos,
+    ) -> Arc<Bottom> {
+        let code = others.iter().map(|e| e.code).max().unwrap_or(ErrCode::Eval);
+        let mut disjuncts = self.select_errors(v, others);
         let mut pos = Vec::new();
         if !user.is_empty() {
-            pos = std::mem::replace(&mut disjuncts, self.select_errors(v, &user));
+            pos = std::mem::replace(&mut disjuncts, self.select_errors(v, user));
         }
         if disjuncts.is_empty() {
             return Bottom::new(code, "empty disjunction").arc();
         }
-        let disjuncts = self.sanitize(v, disjuncts);
+        self.sanitize(v, &mut disjuncts);
         let extra = pos.first().map_or_default(|e| input_positions(e));
         if let [only] = disjuncts.as_slice() {
             let mut b = (**only).clone();
@@ -921,7 +938,6 @@ impl Engine {
         .primary_if_placed()
         .at_all(&extra);
         b.children = disjuncts;
-        b.sorted_children = true;
         b.arc()
     }
 
@@ -943,10 +959,7 @@ impl Engine {
             return errs;
         }
         // Go keeps the errors from the first incomplete one on, if there is one.
-        let first = a
-            .iter()
-            .position(|b| go_rank(b.code) >= go_rank(ErrCode::Incomplete))
-            .unwrap_or(0);
+        let first = a.iter().position(|b| b.is_incomplete()).unwrap_or(0);
         let mut seen: Vec<(Option<Pos>, String)> = Vec::new();
         for b in &a[first..] {
             let list = flatten(b);
@@ -977,19 +990,31 @@ impl Engine {
         errs
     }
 
-    /// Drops errors with the position, path and message of an earlier one (Go's
-    /// `errors.Sanitize`; ordering is left to the reporting).
-    fn sanitize(&self, v: VertexId, errs: Vec<Arc<Bottom>>) -> Vec<Arc<Bottom>> {
-        let mut out = Vec::new();
-        let mut keys: Vec<(Option<Pos>, String)> = Vec::new();
-        for e in errs {
-            let k = (position(&e), self.render(v, &e));
-            if !keys.contains(&k) {
-                keys.push(k);
-                out.push(e);
-            }
-        }
-        out
+    fn sanitize(&self, v: VertexId, errs: &mut Vec<Arc<Bottom>>) {
+        let path = self.path_of(v);
+        crate::sanitize(
+            errs,
+            |e| {
+                let pos = position(e).map(|p| {
+                    let name = self.file_names.get(&p.file).map_or("", String::as_str);
+                    (
+                        !std::path::Path::new(name).is_absolute(),
+                        name,
+                        p.offset,
+                        p.file,
+                    )
+                });
+                let names: Vec<_> = e
+                    .path
+                    .as_deref()
+                    .unwrap_or(&path)
+                    .iter()
+                    .map(|l| l.selector(&self.int))
+                    .collect();
+                (pos, names)
+            },
+            |e| &e.msg,
+        );
     }
 
     /// An error as Go's `Error()` renders it: `path: message`, the path being that of the
@@ -1004,18 +1029,6 @@ impl Engine {
         } else {
             format!("{path}: {}", e.msg)
         }
-    }
-}
-
-/// Go's order of error codes (`adt.ErrorCode`): a failed disjunction takes the highest code
-/// of its disjuncts.
-fn go_rank(c: ErrCode) -> u8 {
-    match c {
-        ErrCode::Eval => 0,
-        ErrCode::User => 1,
-        ErrCode::StructuralCycle => 2,
-        ErrCode::Incomplete => 3,
-        ErrCode::Cycle => 4,
     }
 }
 

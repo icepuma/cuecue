@@ -122,7 +122,9 @@ impl Runtime {
         let id = self.declare_package(path);
         if let Some(src) = self.eng.registry.package_cue(idx).map(str::to_owned) {
             let file = if self.eng.registry.package_source(idx).is_some() {
-                builtin_file(idx)
+                let id = builtin_file(idx);
+                self.set_file_name(id, path.to_owned());
+                id
             } else {
                 u32::MAX
             };
@@ -703,6 +705,11 @@ impl Runtime {
         vx.is_disjunct = true;
         vx.conjuncts = conj;
         Some(x)
+    }
+
+    /// Register the name used to order source positions in diagnostics.
+    pub fn set_file_name(&mut self, file: u32, name: String) {
+        self.eng.file_names.insert(file, name);
     }
 
     /// The import path and source of a builtin package's file, for positions in it

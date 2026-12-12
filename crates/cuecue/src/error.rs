@@ -1,6 +1,5 @@
 //! Errors with CUE-compatible text.
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -83,58 +82,26 @@ impl Error {
     /// those with equal text are kept once. Positions print relative to `cwd`; they are
     /// compared as the absolute paths Go compares.
     pub fn sanitize(&mut self, cwd: &Path) {
-        if self.diagnostics.len() <= 1 {
-            return;
-        }
-        let mut a: Vec<(Option<Pos>, Vec<String>, Diagnostic)> =
-            std::mem::take(&mut self.diagnostics)
-                .into_iter()
-                .map(|d| {
-                    let pos = d
-                        .primary
-                        .then(|| d.positions.first().and_then(|p| Pos::parse(p, cwd)))
-                        .flatten();
-                    (pos, path_elems(&d.path), d)
-                })
-                .collect();
-        a.sort_by(|x, y| compare_pos(x.0.as_ref(), y.0.as_ref()).then_with(|| x.1.cmp(&y.1)));
-        let mut i = 0;
-        while i < a.len() {
-            let mut j = i + 1;
-            while j < a.len() && a[i].0 == a[j].0 && a[i].1 == a[j].1 {
-                j += 1;
-            }
-            if j - i == 1 {
-                self.diagnostics.push(a[i].2.clone());
-            } else {
-                let mut group: Vec<(String, &Diagnostic)> =
-                    a[i..j].iter().map(|e| (e.2.text(), &e.2)).collect();
-                group.sort_by(|x, y| x.0.cmp(&y.0));
-                group.dedup_by(|x, y| x.0 == y.0);
-                self.diagnostics
-                    .extend(group.into_iter().map(|(_, d)| d.clone()));
-            }
-            i = j;
-        }
-    }
-}
-
-impl Diagnostic {
-    /// The error without its positions (Go's `Error()`).
-    fn text(&self) -> String {
-        if self.path.is_empty() {
-            self.msg.clone()
-        } else {
-            format!("{}: {}", self.path, self.msg)
-        }
+        cuecue_eval::sanitize(
+            &mut self.diagnostics,
+            |d| {
+                let pos = d
+                    .primary
+                    .then(|| d.positions.first().and_then(|p| Pos::parse(p, cwd)))
+                    .flatten();
+                (pos, path_elems(&d.path))
+            },
+            |d| &d.msg,
+        );
     }
 }
 
 /// A position as Go's `token.Pos.Compare` sees it: file name and offset (line and column
 /// order the same as the offset within a file).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Pos {
-    file: PathBuf,
+    relative: bool,
+    file: std::ffi::OsString,
     line: u32,
     col: u32,
 }
@@ -152,7 +119,12 @@ impl Pos {
         } else {
             PathBuf::from(file)
         };
-        Some(Pos { file, line, col })
+        Some(Pos {
+            relative: !file.is_absolute(),
+            file: file.into_os_string(),
+            line,
+            col,
+        })
     }
 }
 
@@ -169,22 +141,6 @@ fn normalize(p: &Path) -> PathBuf {
         }
     }
     out
-}
-
-/// Go's `comparePosWithNoPosFirst` over `token.Pos.Compare`: no position first, absolute
-/// paths before relative ones, then by file name and offset.
-fn compare_pos(a: Option<&Pos>, b: Option<&Pos>) -> Ordering {
-    match (a, b) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Less,
-        (Some(_), None) => Ordering::Greater,
-        (Some(a), Some(b)) => b
-            .file
-            .is_absolute()
-            .cmp(&a.file.is_absolute())
-            .then_with(|| a.file.as_os_str().cmp(b.file.as_os_str()))
-            .then_with(|| (a.line, a.col).cmp(&(b.line, b.col))),
-    }
 }
 
 /// The elements of a printed path (`a."b.c".0` → `a`, `"b.c"`, `0`), as Go's `Error.Path()`
@@ -254,16 +210,16 @@ mod tests {
             ],
         };
         e.sanitize(Path::new("/w/dir"));
-        let order: Vec<_> = e.diagnostics.iter().map(Diagnostic::text).collect();
+        let order: Vec<_> = e.diagnostics.iter().map(|d| (&*d.path, &*d.msg)).collect();
         assert_eq!(
             order,
             [
-                "c: conflicting values",
-                "a: another",
-                "a: incompatible list lengths",
-                "b: invalid value",
-                "y: other dir",
-                "x: embedded",
+                ("c", "conflicting values"),
+                ("a", "another"),
+                ("a", "incompatible list lengths"),
+                ("b", "invalid value"),
+                ("y", "other dir"),
+                ("x", "embedded"),
             ]
         );
         assert_eq!(path_elems(r#"a."b.c".0"#), ["a", r#""b.c""#, "0"]);

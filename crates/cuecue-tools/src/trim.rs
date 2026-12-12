@@ -6,8 +6,6 @@
 //! ([`Src`]: file, start offset, node kind) are matched to the nodes of the files' trees by the
 //! same key, taking the outermost node where nested nodes share it.
 
-mod sort;
-
 use std::collections::{HashMap, HashSet};
 
 use cuecue::{Conjunct, Context, Src, SrcKind, Value};
@@ -665,7 +663,7 @@ impl<'c> Trimmer<'c> {
             }
             self.pos_cmp(a, b).is_lt()
         };
-        sort::sort(nms, less);
+        cuecue_eval::go_sort(nms, less);
     }
 
     fn seen_sum(&self, nms: &[usize]) -> usize {
@@ -684,7 +682,7 @@ impl<'c> Trimmer<'c> {
                 ds.clear();
             }
         }
-        sort::sort(&mut undecided, |a: &Vec<usize>, b: &Vec<usize>| {
+        cuecue_eval::go_sort(&mut undecided, |a: &Vec<usize>, b: &Vec<usize>| {
             let (sa, sb) = (self.seen_sum(a), self.seen_sum(b));
             if sa != sb {
                 return sa > sb;

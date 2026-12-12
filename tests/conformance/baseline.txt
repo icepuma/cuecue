@@ -1365,6 +1365,7 @@ cuenv/reject/file-reference-git-path
 cuenv/reject/file-reference-module-project
 cuenv/reject/file-reference-parent-path
 cuenv/reject/file-reference-typo
+cuenv/reject/file-reference-typo msg
 cuenv/reject/formatters-typo
 cuenv/reject/formatters-typo msg
 cuenv/reject/hooks-typo
@@ -1383,9 +1384,11 @@ cuenv/reject/infrastructure-output-bare-type
 cuenv/reject/infrastructure-output-bare-type msg
 cuenv/reject/infrastructure-output-function-type
 cuenv/reject/infrastructure-output-interpolation
+cuenv/reject/infrastructure-output-interpolation msg
 cuenv/reject/infrastructure-typo
 cuenv/reject/infrastructure-typo msg
 cuenv/reject/project-reference-removed
+cuenv/reject/project-reference-removed msg
 cuenv/reject/readiness-typo
 cuenv/reject/remote-cache-auth-conflict
 cuenv/reject/remote-cache-auth-conflict msg

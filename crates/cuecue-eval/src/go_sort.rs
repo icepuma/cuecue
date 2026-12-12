@@ -1,7 +1,8 @@
 //! Match the ordering of ties in Go's slices.SortFunc (src/slices/zsortanyfunc.go).
-//! Trim chooses the first remaining declaration, so the permutation matters.
+//! Trim and diagnostic deduplication both keep the first entry among ties.
 
-pub(super) fn sort<T>(xs: &mut [T], less: impl Fn(&T, &T) -> bool) {
+/// Sort in the same order as Go, including entries that compare equal.
+pub fn sort<T>(xs: &mut [T], less: impl Fn(&T, &T) -> bool) {
     pdq(xs, 0, xs.len(), xs.len().bit_width(), &less);
 }
 

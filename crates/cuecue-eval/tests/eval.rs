@@ -256,6 +256,15 @@ fn interpolation_formats_like_go() {
 }
 
 #[test]
+fn interpolation_type_error_points_to_each_declaration() {
+    let source = "x: {a:1}\nx: {b:2}\ny: \"\\(x)\"";
+    let (mut rt, root) = compile(source).unwrap();
+    let errors = rt.export_json(root).unwrap_err();
+    let offsets: Vec<_> = errors[0].err.pos.iter().map(|p| p.offset).collect();
+    assert_eq!(offsets, [21, 3, 12]);
+}
+
+#[test]
 fn comprehension_waits_for_fields_another_one_yields() {
     let a = "a: {flag: bool | *false, items: [string]: string, results: [string]: int}\na: flag: true\n";
     let want = r#"{"a":{"flag":true,"items":{"i":"d"},"results":{"i":2}}}"#;
@@ -1254,4 +1263,59 @@ fn lookup_keeps_the_source_of_the_reference() {
 fn lookup_can_start_many_sibling_tasks() {
     let source = format!("_v: 1\n{}", "_v\n".repeat(512));
     ok(&source, "1");
+}
+
+#[test]
+fn disjunction_reports_last_failure_for_each_right_term() {
+    let (mut rt, root) = compile("x: (1 | 2) & (3 | 4)").unwrap();
+    let errors = rt.export_json(root).unwrap_err();
+    let err = &errors[0].err;
+    assert_eq!(err.msg, "2 errors in empty disjunction:");
+    assert_eq!(err.children.len(), 2);
+    assert_eq!(err.children[0].msg, "conflicting values 3 and 2");
+    assert_eq!(err.children[1].msg, "conflicting values 4 and 2");
+    fails("x: (1 | 2) & (3 | _|_)", "2 errors in empty disjunction");
+    fails(r#"x: (1 | error("prior")) & (3 | 4)"#, "prior");
+    fails(r#"x: ((1 | error("inner")) & 3) | error("outer")"#, "outer");
+    fails(
+        "x: ((1 | 2) & 3) | (4 & 5)",
+        "4 errors in empty disjunction",
+    );
+    fails(
+        "x: ((1 | 2) & 3) | (4 & 5) | (6 & 7)",
+        "2 errors in empty disjunction",
+    );
+}
+
+#[test]
+fn sanitize_keeps_go_input_positions_when_nested_errors_tie() {
+    let source = r#"#A: {k:"a"|"b"|"c"|"d"|"e"}
+#B: {k:"a"} | {k:"b"} | {k:"c"} | {k:"d"}
+x: #A & {k:"f"}
+x: string | #B"#;
+    let (mut rt, root) = compile(source).unwrap();
+    let errors = rt.export_json(root).unwrap_err();
+    let children = &errors[0].err.children;
+    let conflict = children
+        .iter()
+        .find(|e| e.msg == r#"conflicting values "c" and "f""#)
+        .unwrap();
+    let offset = source.find(r#"{k:"c"}"#).unwrap() + 3;
+    assert!(
+        conflict.pos.iter().any(|p| p.offset as usize == offset),
+        "{conflict:?}"
+    );
+}
+
+#[test]
+fn conjunction_keeps_both_fatal_error_kinds() {
+    let (mut rt, root) = compile(r#"x: error("custom") & _|_"#).unwrap();
+    let errors = rt.export_json(root).unwrap_err();
+    let err = &errors[0].err;
+    assert_eq!(err.msg, "custom");
+    assert_eq!(err.children.len(), 1);
+    assert_eq!(
+        err.children[0].msg,
+        "explicit error (_|_ literal) in source"
+    );
 }

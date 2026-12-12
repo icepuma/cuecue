@@ -200,6 +200,8 @@ pub struct Engine {
     pub(crate) admission: Option<Box<admission::Admission>>,
     /// Literals and closures whose defaults were checked (Go's `funcDefaultsChecked`).
     pub(crate) defaults_checked: crate::hash::FxSet<crate::value::FuncType>,
+    /// Source names used for ordering diagnostic positions.
+    pub(crate) file_names: FxMap<u32, String>,
     /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
     pub(crate) decoded: Vec<(String, Arc<str>)>,
     decoded_ids: FxMap<(String, Arc<str>), u32>,
@@ -264,6 +266,7 @@ impl Engine {
             default_checks: FxMap::default(),
             defaults_checked: crate::hash::FxSet::default(),
             admission: None,
+            file_names: FxMap::default(),
             decoded: Vec::new(),
             decoded_ids: FxMap::default(),
             stats: stats::Counter::default(),
@@ -279,6 +282,7 @@ impl Engine {
             return id;
         }
         let id = DECODED_FILES + u32::try_from(self.decoded.len()).unwrap_or(0);
+        self.file_names.insert(id, name.to_owned());
         self.decoded.push(key.clone());
         self.decoded_ids.insert(key, id);
         id
