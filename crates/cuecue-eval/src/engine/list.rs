@@ -59,13 +59,11 @@ impl Engine {
         let rest = if by_bottom { None } else { rest };
         let open_lists = self.prog.open_lists.contains(&pos.file);
         let closed = by_bottom || !open_lists || self.prog.closed_lists.contains(&e);
-        if open_lists && !close.group.is_none() {
-            self.ensure_groups(v, close.group);
+        if !close.group.is_none() {
             if rest.is_some() {
                 self.declare_open(v, close.group);
-            }
-            for i in 0..n {
-                self.declare_label(v, close.group, Label::index(i));
+            } else if open_lists && n == 0 {
+                self.ensure_groups(v, close.group);
             }
         }
         if !self.record_list_len(v, n, pos, rest.is_none() && closed, false) {
@@ -89,7 +87,7 @@ impl Engine {
                 label,
                 ArcType::Member,
                 Conjunct { close: cc, ..c },
-                crate::store::GroupId::NONE,
+                close.group,
                 pos,
             );
         }

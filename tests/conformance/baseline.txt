@@ -710,6 +710,7 @@ cue/cycle/compbottom2 msg
 cue/cycle/compbottomnofinal
 cue/cycle/compbottomnofinal msg
 cue/cycle/comprehension
+cue/cycle/comprehension msg
 cue/cycle/constraints
 cue/cycle/constraints msg
 cue/cycle/cycle_with_bounds

@@ -2824,6 +2824,51 @@ o: required field missing: c:
     }
 
     #[test]
+    fn self_comprehension_reports_the_first_structural_cycle() {
+        for src in [
+            "x: y: x & {for k, v in y.y {(k): v}}",
+            "x: y: {x, for k,v in y.y {(k):v}}",
+            "x: {a:1, y: x & {for k,v in y.y {(k):v}}}, z: x.y.a",
+            "x: y: x & {a:1, for k,v in y.y {(k):v}}",
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(errors[0].path, "x.y.y");
+            assert_eq!(errors[0].msg, "structural cycle");
+            assert_eq!(errors[0].positions, Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn recursive_copy_follows_nested_comprehension_bindings() {
+        let template = r"
+#Copy: {
+    param: {...}
+    result: {for k, v in param {(k): (#Copy & {param: v}).result}}
+} | {
+    param: [...]
+    result: [for v in param {(#Copy & {param: v}).result}]
+} | {param: number, result: param}
+foo: #Copy
+foo: param: ";
+        for data in [
+            r#"{"a":[{"b":134}]}"#,
+            "[[1]]",
+            r#"{"a":{"b":1}}"#,
+            r#"[{"a":[[2,3]]},{"a":[[2,3]]}]"#,
+        ] {
+            let mut ctx = super::Context::new();
+            let v = ctx
+                .compile_str("x.cue", &format!("{template}{data}"))
+                .unwrap();
+            assert_eq!(
+                ctx.export_json(v).unwrap(),
+                format!(r#"{{"foo":{{"param":{data},"result":{data}}}}}"#)
+            );
+        }
+    }
+
+    #[test]
     fn range_over_pending_list() {
         for (src, path, source, col) in [
             ("a: [for x in a {x}]", "a", "a", 14),

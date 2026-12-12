@@ -166,6 +166,10 @@ impl NodeCtx {
         }
     }
 
+    fn only_cyclic(&self) -> bool {
+        (self.ancestor_cycle && !self.has_non_cycle) || (self.cyclic && !self.noncyclic)
+    }
+
     /// Go's `markCyclic` (`ancestor`) and `markCyclicPath`: the conjunct is cyclic; it waits
     /// for a conjunct of the vertex with a value of its own.
     fn mark_cyclic(
@@ -342,10 +346,11 @@ impl Engine {
             }
         }
         if mode == Some(ReadMode::ForSource)
-            && !ctx.comps.is_empty()
             && ctx.pending.is_empty()
             && ctx.disjunctions.is_empty()
-            && !ctx.comp_contributes
+            // Go checks structural cycles when processing subfields.
+            // A loop only needs the fields that were declared so far.
+            && (ctx.only_cyclic() || !ctx.comps.is_empty() && !ctx.comp_contributes)
         {
             ctx.base_known = true;
             self.store.vm(v).extra().after_fields = Some(Box::new(ctx));
@@ -397,7 +402,7 @@ impl Engine {
         // Go's `assertStructuralCycle` / `hasOnlyCyclicConjuncts`.
         ctx.cyclic_conjuncts.clear();
         self.sync_lookups(&mut ctx);
-        if (ctx.ancestor_cycle && !ctx.has_non_cycle) || (ctx.cyclic && !ctx.noncyclic) {
+        if ctx.only_cyclic() {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
@@ -1515,7 +1520,9 @@ impl Engine {
             } else {
                 ErrCode::Cycle
             };
-            let b = Bottom::new(code, "structural cycle").at(pos);
+            let b = Bottom::new(code, "structural cycle")
+                .at(pos)
+                .primary_if_placed();
             self.add_err(ctx.v, b.arc());
             return;
         }

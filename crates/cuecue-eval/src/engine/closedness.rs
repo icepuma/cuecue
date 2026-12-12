@@ -570,8 +570,7 @@ impl Engine {
         let mut errs = Vec::new();
         for a in arcs {
             let label = self.store.v(a).label;
-            // Integer labels are checked too (Go's `allowedInClosed`): only lists closed like
-            // structs (`@experiment(openlists)`) declare them.
+            // Go's `allowedInClosed` also checks integer labels.
             if !label.is_data() {
                 continue;
             }

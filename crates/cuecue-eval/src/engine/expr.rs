@@ -253,16 +253,24 @@ impl Engine {
         let parent = self.store.env(env).vertex;
         let t = self.temp_vertex(ConjExpr::Expr(e), env);
         let mut cur = Some(parent);
+        let mut chain_step = false;
         while let Some(c) = cur {
             let x = self.store.v(c);
             let next = x.parent;
             if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e))
                 && self.same_inline_site(parent, c)
             {
-                if self.inline_chain_step(parent, c, e)
-                    && self.distinct_inputs(e, [env, x.conjuncts[0].env], [t, c])
-                {
-                    break;
+                let envs = [env, x.conjuncts[0].env];
+                // Once the selector has stepped to the next binding,
+                // earlier calls in this chain need only compare inputs.
+                chain_step = chain_step || self.inline_chain_step(parent, c, e);
+                // The literal scopes created for this comparison never escape.
+                let saved = self.store.envs.len();
+                let distinct = self.distinct_inputs(e, envs, [t, c], chain_step);
+                self.store.envs.truncate(saved);
+                if distinct {
+                    cur = next;
+                    continue;
                 }
                 // Go's newInlineVertex has no parent. The path of a cycle in
                 // a field copied from one is handled in detect_cycle instead.
@@ -322,19 +330,28 @@ impl Engine {
 
     /// Before the new operand has expanded, only references to outer bindings
     /// can establish progress. Embedded references count the literal as a scope.
-    fn distinct_inputs(&mut self, e: ExprId, scopes: [EnvId; 2], roots: [VertexId; 2]) -> bool {
+    fn distinct_inputs(
+        &mut self,
+        e: ExprId,
+        scopes: [EnvId; 2],
+        roots: [VertexId; 2],
+        step: bool,
+    ) -> bool {
         crate::engine::grow_stack(|| match *self.prog.ir(e) {
             Ir::Unify(a, b) => {
-                self.distinct_inputs(a, scopes, roots) || self.distinct_inputs(b, scopes, roots)
+                self.distinct_inputs(a, scopes, roots, step)
+                    || self.distinct_inputs(b, scopes, roots, step)
             }
             Ir::Struct(sid) => {
                 let mut inner = None;
                 for i in 0..self.prog.strukt(sid).decls.len() {
-                    if let crate::ir::Decl::Embed(x) = self.prog.strukt(sid).decls[i] {
+                    if let crate::ir::Decl::Embed(x) | crate::ir::Decl::Field { value: x, .. } =
+                        self.prog.strukt(sid).decls[i]
+                    {
                         let envs = *inner.get_or_insert_with(|| {
                             [0, 1].map(|i| self.new_env(Some(scopes[i]), roots[i]))
                         });
-                        if self.distinct_inputs(x, envs, roots) {
+                        if self.distinct_inputs(x, envs, roots, step) {
                             return true;
                         }
                     }
@@ -346,6 +363,15 @@ impl Engine {
                 else {
                     return false;
                 };
+                // A loop's value binding forwards to the item. Different
+                // iterations may select the same template on different nodes.
+                let binding = |v| {
+                    let x = self.store.v(v);
+                    x.conjuncts.is_empty() && x.forward.is_some()
+                };
+                if !(step || binding(a) && binding(b)) {
+                    return false;
+                }
                 let a = self.follow_inline_ref(a, &mut 64);
                 let b = self.follow_inline_ref(b, &mut 64);
                 let inputs = |v| {
