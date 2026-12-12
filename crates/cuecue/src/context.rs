@@ -2255,6 +2255,72 @@ o: required field missing: c:
     }
 
     #[test]
+    fn conditional_fields_wait_only_on_possible_producers() {
+        for (left, right, expected) in [
+            ("new", "new", r#"{"a":{"new":1},"b":{"new":2}}"#),
+            ("bar", "new", r#"{"a":{"bar":1},"b":{}}"#),
+            ("new", "foo", r#"{"a":{},"b":{"foo":2}}"#),
+        ] {
+            let src = format!(
+                "a: {{if b.foo == _|_ {{{left}: 1}}}}\nb: {{if a.bar == _|_ {{{right}: 2}}}}"
+            );
+            let mut ctx = super::Context::new();
+            let value = ctx.compile_str("x.cue", &src).unwrap();
+            assert_eq!(ctx.export_json(value).unwrap(), expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn bottom_checks_force_pending_children_in_dependency_order() {
+        for base in ["{}", "_"] {
+            for (start, first, second, path) in [
+                ("a", "a == _|_ {b: z: 1}", "b != _|_ {a: z: 1}", "b"),
+                ("b", "b != _|_ {a: z: 1}", "a == _|_ {b: z: 1}", "a"),
+            ] {
+                let src = format!("{start}: {base}\nif {first}\n{path}: {base}\nif {second}");
+                let errors = export_diagnostics(&src);
+                let error = errors.iter().find(|e| e.path == path).unwrap();
+                assert_eq!(error.msg, "cyclic reference to field z", "{src}");
+                assert_eq!(error.positions, ["./x.cue:4:4", "./x.cue:3:1"]);
+                if base == "_" && path == "a" {
+                    assert_eq!(errors.len(), 2);
+                    assert_eq!(errors[0].msg, "incomplete value _");
+                } else {
+                    assert_eq!(errors.len(), 1);
+                }
+            }
+        }
+        let errors = export_diagnostics(
+            "a: {}\nif a == _|_ {b: z: 1}\nb: {}\nif b != _|_ {c: z: 1}\nc: {}\nif c == _|_ {a: y: 1}",
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "b");
+        assert_eq!(errors[0].msg, "cyclic reference to field z");
+        for operand in ["a", "a.b"] {
+            let errors =
+                export_diagnostics(&format!("a: b: {{}}\nif {operand} != _|_ {{a: b: z: 1}}"));
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].path, "a.b");
+            assert_eq!(errors[0].msg, "cyclic reference to field z");
+            assert_eq!(errors[0].positions, ["./x.cue:2:4", "./x.cue:1:4"]);
+        }
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str(
+                "x.cue",
+                "a: {}\nif a == _|_ {b: z: 1}\nb: {}\nif b != _|_ {c: z: 1}",
+            )
+            .unwrap();
+        assert_eq!(
+            ctx.export_json(value).unwrap(),
+            r#"{"a":{},"b":{},"c":{"z":1}}"#
+        );
+        let errors = export_diagnostics("a: {}\nif a != _|_ {a: z: 1}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].msg, "cyclic reference to field z");
+    }
+
+    #[test]
     fn pending_fields_of_an_expanded_struct_can_still_form_a_cycle() {
         for op in ["==", "!="] {
             let errors = export_diagnostics(&format!(

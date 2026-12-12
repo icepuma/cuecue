@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 492 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 493 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -123,7 +123,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Match `cue/builtins/closed`. Preserve incomplete references and scalar
       source positions through `close()`. Evaluate nested calls in their own scope.
 - [x] Check whether a conditional changed the error status of its operand
-      after evaluation. Other cycle errors in `compbottom2` still differ.
+      after evaluation.
 - [x] Match `cue/builtins/reclose`. Evaluate closed literals in their destination.
       Track how each alternative closes its fields. A spread conjunction
       checks its operands against each other and permits unrelated outer fields.
@@ -131,9 +131,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Keep the original error when another comprehension later adds the field.
 - [x] Match `cue/cycle/issue241`. Keep scalar dependencies between alternatives.
       Report the reference and bound positions when a cycle prevents a default choice.
+- [x] Match `cue/cycle/compbottom2`. Track the fields that active conditions can add.
+      Preserve nested cycle errors when a later condition rebuilds a field.
 - [ ] Match the printed fields in both `cue/cycle/issue4228` messages.
-- [ ] Match the 41 remaining export errors in `docs/PARITY.md`. These include
-      34 language cases and 7 cuenv cases.
+- [ ] Match the 40 remaining export errors in `docs/PARITY.md`. These include
+      33 language cases and 7 cuenv cases.
 
 ### CLI
 
@@ -206,6 +208,3 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
   the coordinator merges into the PR branch.
 - **Machine:** keep the Mac awake and on power for long runs. Sleep freezes test
   processes while timeouts keep counting, which looks like a hang.
-- **Known stray change:** `crates/cuecue-eval/src/ir.rs` in the main worktree
-  has three uncommitted `#[allow(dead_code)]` removals of unknown origin; don't
-  commit them by accident.

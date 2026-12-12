@@ -505,8 +505,8 @@ impl Engine {
             .into_iter()
             .map(|(p, ..)| p);
         for p in comps.chain(pending) {
-            if let Pending::Comp { .. } = p {
-                self.comp_done(ctx.v);
+            if let Pending::Comp { comp, .. } = &p {
+                self.comp_done(ctx.v, comp.body);
             }
         }
     }
@@ -588,14 +588,14 @@ impl Engine {
                 .partition(|(.., failed)| *failed);
             ctx.pending = keep;
             for (p, ..) in dropped {
-                if let Pending::Comp { .. } = p {
-                    self.comp_done(ctx.v);
+                if let Pending::Comp { comp, .. } = &p {
+                    self.comp_done(ctx.v, comp.body);
                 }
             }
         }
         for (p, b, failed) in std::mem::take(&mut ctx.pending) {
-            if let Pending::Comp { .. } = p {
-                self.comp_done(ctx.v);
+            if let Pending::Comp { comp, .. } = &p {
+                self.comp_done(ctx.v, comp.body);
             }
             // A reference cycle through a vertex that has a concrete value from another
             // conjunct is resolved by that value (`z3: z1 - 3, z3: 8`).
@@ -657,8 +657,8 @@ impl Engine {
         if b.is_incomplete() {
             ctx.pending.push((p, b, failed));
         } else {
-            if let Pending::Comp { .. } = p {
-                self.comp_done(ctx.v);
+            if let Pending::Comp { comp, .. } = &p {
+                self.comp_done(ctx.v, comp.body);
             }
             self.add_err(ctx.v, b);
         }

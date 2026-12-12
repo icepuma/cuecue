@@ -374,7 +374,12 @@ impl Engine {
         let mut w = self.store.v(v).parent;
         while let Some(x) = w {
             let vx = self.store.v(x);
-            if vx.status != Status::Final && vx.extra.as_ref().is_some_and(|e| e.comps_active > 0) {
+            if vx.status != Status::Final
+                && vx
+                    .extra
+                    .as_ref()
+                    .is_some_and(|e| !e.comps_active.is_empty())
+            {
                 return false;
             }
             w = vx.parent;

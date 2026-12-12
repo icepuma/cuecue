@@ -62,7 +62,9 @@ impl Engine {
     /// fails only if it contains a permanent error. An unresolved disjunction
     /// has no default to test and keeps the initial non-error result.
     fn compare_bottom(&mut self, expr: ExprId, env: EnvId, op: BinOp) -> Value {
-        let value = self.eval_expr(expr, env);
+        let value = crate::engine::grow_stack(|| {
+            self.eval_expr_inner(expr, env, super::expr::ReadMode::BottomCheck)
+        });
         let resolved = self.concrete(&value);
         let failed = match &resolved {
             Value::Bottom(b) if b.code == ErrCode::Cycle => return resolved,
@@ -81,6 +83,7 @@ impl Engine {
                         true
                     } else {
                         self.finalize(w);
+                        self.check_pending_children(env, w, self.prog.pos(expr));
                         self.fault(w).is_some_and(|(_, err)| !err.is_incomplete())
                     }
                 } else {
@@ -108,13 +111,17 @@ impl Engine {
         {
             return;
         }
-        self.store.vm(v).extra().post_checks.push(PostCheck {
-            env,
-            expr,
-            expect_error,
-            cyclic: self.ci_cyclic,
-            chain: self.copying.clone(),
-        });
+        self.store
+            .vm(v)
+            .extra()
+            .post_checks
+            .push(PostCheck::Comparison {
+                env,
+                expr,
+                expect_error,
+                cyclic: self.ci_cyclic,
+                chain: self.copying.clone(),
+            });
     }
 
     /// Check error status after the fields are complete. A constraint
@@ -124,9 +131,28 @@ impl Engine {
             return;
         };
         for check in std::mem::take(&mut extra.post_checks) {
-            let cyclic = std::mem::replace(&mut self.ci_cyclic, check.cyclic);
-            let chain = std::mem::replace(&mut self.copying, check.chain);
-            let value = self.eval_expr(check.expr, check.env);
+            let (env, expr, expect_error, cyclic, chain) = match check {
+                PostCheck::Frozen { path, error } => {
+                    if let Some(w) = path
+                        .into_iter()
+                        .try_fold(v, |w, l| self.store.arc(self.store.deref(w), l))
+                    {
+                        self.store.vm(w).extra().failed_cycle = true;
+                        self.add_err(w, error);
+                    }
+                    continue;
+                }
+                PostCheck::Comparison {
+                    env,
+                    expr,
+                    expect_error,
+                    cyclic,
+                    chain,
+                } => (env, expr, expect_error, cyclic, chain),
+            };
+            let cyclic = std::mem::replace(&mut self.ci_cyclic, cyclic);
+            let chain = std::mem::replace(&mut self.copying, chain);
+            let value = self.eval_expr(expr, env);
             let failed = match self.concrete(&value) {
                 Value::Bottom(_) => true,
                 Value::Vertex(w) => self.finalized_fault(w).is_some(),
@@ -134,13 +160,13 @@ impl Engine {
             };
             self.copying = chain;
             self.ci_cyclic = cyclic;
-            if failed != check.expect_error {
+            if failed != expect_error {
                 let msg = format!(
                     "circular dependency in evaluation of conditionals: {} changed after evaluation",
-                    self.fmt_expr(check.expr)
+                    self.fmt_expr(expr)
                 );
                 let err = Bottom::new(ErrCode::Cycle, msg)
-                    .at(self.prog.pos(check.expr))
+                    .at(self.prog.pos(expr))
                     .primary_if_placed();
                 self.add_err(v, err.arc());
             }

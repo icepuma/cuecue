@@ -5,8 +5,8 @@ use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::{Bottom, EvalResult};
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, Pos};
 use crate::label::Label;
-use crate::store::Status;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
+use crate::store::{PostCheck, Status};
 use crate::value::Value;
 
 /// Go's tryBody. The inline root isolates trial declarations from the eventual target.
@@ -21,7 +21,8 @@ pub(crate) struct Trial {
 /// What a comprehension evaluated on trial read.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Probe {
-    /// `(vertex, label)` reads (`None`: its whole field set) and the vertex found.
+    /// A selector records its label and target. A field-set read records
+    /// the target alone. A recursive bottom check records neither.
     reads: Vec<(VertexId, Option<Label>, Option<VertexId>)>,
     /// Vertices first evaluated during the trial.
     pub(crate) expanded: Vec<VertexId>,
@@ -39,8 +40,6 @@ impl Probe {
 pub(crate) struct Unblock {
     pub(crate) v: VertexId,
     pub(crate) freeze: bool,
-    /// The fields the waiting comprehensions declare (Go's pending arcs, `pushDownDeps`).
-    pub(crate) declared: Vec<Label>,
 }
 
 /// The fields a comprehension body may yield into, by label path.
@@ -77,7 +76,7 @@ impl Engine {
     /// (or ranges over a field set) that another one, not yet run, may still yield into
     /// waits for it (`for k, v in a.items` before `if c {a: items: x: 1}`). The clauses are
     /// evaluated on trial; a waiting comprehension forgets what the trial evaluated. When
-    /// all wait, the first in source order runs.
+    /// all wait, recursive checks first run the tasks that supply their fields.
     pub(crate) fn run_comps(&mut self, ctx: &mut NodeCtx, comps: Vec<Pending>) {
         let yields: Vec<Option<Yields>> = comps
             .iter()
@@ -93,21 +92,21 @@ impl Engine {
             return;
         }
         let mut comps: Vec<Option<Pending>> = comps.into_iter().map(Some).collect();
+        let mut producers = vec![None; comps.len()];
         let mut left: Vec<usize> = (0..comps.len()).collect();
         while !left.is_empty() {
             let mut waiting = Vec::new();
             for (k, &i) in left.iter().enumerate() {
-                let others: Vec<&Yields> = (left[k + 1..].iter().chain(&waiting))
-                    .filter_map(|&j| yields[j].as_ref())
+                let others: Vec<_> = (left[k + 1..].iter().chain(&waiting))
+                    .filter_map(|&j| yields[j].as_ref().map(|y| (j, y)))
                     .collect();
                 if let Some(Pending::Comp { comp, env, close }) = &comps[i]
                     && !others.is_empty()
                 {
-                    let (comp, env) = (comp.clone(), *env);
                     let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
-                    let waits = self.waits(ctx.v, &comp, env, &others);
+                    producers[i] = self.waits(ctx.v, i, comp, *env, &others);
                     self.ci_cyclic = outer;
-                    if waits {
+                    if producers[i].is_some() {
                         waiting.push(i);
                         continue;
                     }
@@ -117,12 +116,16 @@ impl Engine {
                 }
             }
             if waiting.len() == left.len() {
-                // All wait on each other: Go's `unblockTasks` runs them in the order their
-                // waits were registered (the order they were tried). In the first, a field
-                // that another may still yield is a pending arc whose parent task is waiting:
-                // `cyclic reference to field` (Go's `lookup`, `ArcPending`), which a test
-                // against `_|_` passes on.
-                let first = waiting.remove(0);
+                // Go runs ready parent tasks on demand during a recursive
+                // bottom check. Stop at a producer already on the call stack.
+                // Ordinary missing selectors unblock in registration order.
+                let mut first = waiting[0];
+                while let Some(next) = producers[first].take()
+                    && producers[next].is_some()
+                {
+                    first = next;
+                }
+                waiting.retain(|&i| i != first);
                 let others: Vec<Yields> = (waiting.iter())
                     .filter_map(|&j| yields[j].clone())
                     .collect();
@@ -153,46 +156,21 @@ impl Engine {
                 .into_iter()
                 .partition(|p| matches!(p.0, Pending::Comp { .. }));
             ctx.pending = rest;
-            let labels: Vec<Vec<Label>> = (comps.iter())
-                .map(|(p, ..)| match p {
-                    Pending::Comp { comp, .. } => self
-                        .comp_yields(comp)
-                        .fields
-                        .into_iter()
-                        .map(|f| f.0)
-                        .collect(),
-                    _ => Vec::new(),
-                })
-                .collect();
-            // Go first lets the waits on arcs no task declares find them absent; a task
-            // waiting on a pending arc (including its own) runs only once conditions are frozen, in
-            // order: one that ran is done, so its fields are no longer pending arcs, and one
-            // meeting a pending arc fails the node (`cyclic reference to field`).
-            let mut waiting = vec![true; comps.len()];
-            for (k, (p, ..)) in comps.into_iter().enumerate() {
-                let declared: Vec<Label> = (0..labels.len())
-                    .filter(|&j| waiting[j])
-                    .flat_map(|j| labels[j].iter().copied())
-                    .collect();
-                let outer = self.unblocking.replace(Unblock {
-                    v: ctx.v,
-                    freeze,
-                    declared,
-                });
+            // Completed tasks no longer own pending arcs.
+            for (p, ..) in comps {
+                let outer = self.unblocking.replace(Unblock { v: ctx.v, freeze });
                 let hits = self.pending_hits.get();
                 let n = ctx.pending.len();
                 self.run_pending(ctx, p);
                 self.unblocking = outer;
-                let deferred = ctx.pending.len() > n;
-                if deferred && self.pending_hits.get() != hits {
-                    if freeze && let Some((_, b, _)) = ctx.pending.pop() {
-                        self.comp_done(ctx.v);
-                        self.add_err(ctx.v, b);
-                        ctx.progress += 1;
-                        waiting[k] = false;
-                    }
-                } else {
-                    waiting[k] = deferred;
+                if freeze
+                    && ctx.pending.len() > n
+                    && self.pending_hits.get() != hits
+                    && let Some((Pending::Comp { comp, .. }, b, _)) = ctx.pending.pop()
+                {
+                    self.comp_done(ctx.v, comp.body);
+                    self.add_err(ctx.v, b);
+                    ctx.progress += 1;
                 }
             }
             self.drain(ctx);
@@ -200,19 +178,104 @@ impl Engine {
         ctx.progress != before
     }
 
-    /// Whether arc `label` of `p`, not there, is known to be absent: no waiting
-    /// comprehension declares it (see [`Engine::unblock`]).
+    fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
+        self.store
+            .v(v)
+            .extra
+            .iter()
+            .flat_map(|x| &x.comps_active)
+            .flat_map(|&(body, fallback)| std::iter::once(body).chain(fallback))
+    }
+
+    fn declared_fields(&self, body: ExprId) -> impl Iterator<Item = (Label, ExprId)> + '_ {
+        let decls = match self.prog.ir(body) {
+            Ir::Struct(sid) => self.prog.strukt(*sid).decls.as_slice(),
+            _ => &[],
+        };
+        decls.iter().filter_map(|d| match d {
+            Decl::Field { label, value, .. } => Some((*label, *value)),
+            _ => None,
+        })
+    }
+
+    /// Go's pushDownDeps registers literal fields from both branches.
+    fn pending_labels(&self, v: VertexId) -> impl Iterator<Item = Label> + '_ {
+        self.active_bodies(v)
+            .flat_map(|b| self.declared_fields(b))
+            .map(|(l, _)| l)
+    }
+
+    /// Go completeAllArcs freezes an absent child when its parent is
+    /// validated while a comprehension that can supply it is still running.
+    pub(super) fn check_pending_children(&mut self, env: EnvId, w: VertexId, pos: Pos) {
+        if let Some(probe) = &mut self.probe {
+            probe.read(w, None, None);
+            return;
+        }
+        let owner = self.store.deref(self.store.env(env).vertex);
+        let mut bodies: Vec<_> = self.active_bodies(owner).collect();
+        if bodies.is_empty() {
+            return;
+        }
+        let Some(path) = self.rel_path(owner, w) else {
+            return;
+        };
+        for l in path {
+            bodies = bodies
+                .into_iter()
+                .flat_map(|b| self.declared_fields(b))
+                .filter_map(|(k, body)| (k == l).then_some(body))
+                .collect();
+        }
+        let mut stack: Vec<_> = bodies.into_iter().map(|b| (w, b)).collect();
+        while let Some((parent, body)) = stack.pop() {
+            let mut missing = None;
+            for (l, value) in self.declared_fields(body) {
+                if let Some(child) = self.store.arc(parent, l) {
+                    stack.push((child, value));
+                } else {
+                    missing = Some(l);
+                }
+            }
+            if let Some(l) = missing
+                && let Some(path) = self.rel_path(owner, parent)
+            {
+                let name = l.selector(&self.int);
+                let error = Bottom::new(
+                    crate::error::ErrCode::Cycle,
+                    format!("cyclic reference to field {name}"),
+                )
+                .at(pos)
+                .primary_if_placed()
+                .at_all(&self.decl_positions(parent))
+                .arc();
+                self.store
+                    .vm(owner)
+                    .extra()
+                    .post_checks
+                    .push(PostCheck::Frozen { path, error });
+            }
+        }
+    }
+
+    /// Go unblocks reads of absent fields across vertex boundaries. A
+    /// suspended guard on another vertex can still supply its declared fields.
     pub(crate) fn absent_now(&self, p: VertexId, label: Label) -> bool {
-        self.unblocking
-            .as_ref()
-            .is_some_and(|u| u.v == p && !u.declared.contains(&label))
+        let Some(u) = &self.unblocking else {
+            return false;
+        };
+        if u.v == p {
+            return !self.pending_labels(p).any(|l| l == label);
+        }
+        let mut active = self.active_bodies(p).peekable();
+        active.peek().is_some() && active.all(|body| !self.yields(body).reaches(&[label]))
     }
 
     /// Whether arc `label` of `p` is one a comprehension still waiting declares, while
     /// another one is forced: a pending arc whose parent task is blocked.
     pub(crate) fn declared_now(&self, p: VertexId, label: Label) -> bool {
-        let hit =
-            (self.unblocking.as_ref()).is_some_and(|u| u.v == p && u.declared.contains(&label));
+        let hit = (self.unblocking.as_ref())
+            .is_some_and(|u| u.v == p && self.pending_labels(p).any(|l| l == label));
         if hit {
             self.pending_hits.set(self.pending_hits.get() + 1);
         }
@@ -221,13 +284,13 @@ impl Engine {
 
     /// A comprehension task of `v` completed, failed or was dropped (see
     /// `Extra::comps_active`).
-    pub(crate) fn comp_done(&mut self, v: VertexId) {
-        let x = self.store.vm(v).extra();
-        debug_assert!(
-            x.comps_active > 0,
-            "comprehension task count of {v:?} underflows"
-        );
-        x.comps_active = x.comps_active.saturating_sub(1);
+    pub(crate) fn comp_done(&mut self, v: VertexId, body: ExprId) {
+        let tasks = &mut self.store.vm(v).extra().comps_active;
+        if let Some(i) = tasks.iter().position(|t| t.0 == body) {
+            tasks.swap_remove(i);
+        } else {
+            debug_assert!(false, "unscheduled comprehension on {v:?}");
+        }
     }
 
     /// Whether arc `label` of `p` is one that a comprehension waiting in the deadlock being
@@ -243,8 +306,16 @@ impl Engine {
         others.iter().any(|y| y.reaches(&path))
     }
 
-    /// Whether `comp` reads something one of `others` may yield into.
-    fn waits(&mut self, v: VertexId, comp: &Comprehension, env: EnvId, others: &[&Yields]) -> bool {
+    /// A recursive check runs the producer of its fields first. Other
+    /// blocked tasks wait in registration order and retain their own index.
+    fn waits(
+        &mut self,
+        v: VertexId,
+        current: usize,
+        comp: &Comprehension,
+        env: EnvId,
+        others: &[(usize, &Yields)],
+    ) -> Option<usize> {
         let outer = self.probe.replace(Probe::default());
         // A clause that met a field still being evaluated (a cycle) waits too.
         let ok = match self.yield_envs(comp, env) {
@@ -253,19 +324,21 @@ impl Engine {
         };
         let probe = std::mem::replace(&mut self.probe, outer).unwrap_or_default();
         let reads = &probe.reads;
-        let hit = ok
-            && reads.iter().any(|&(p, l, found)| {
-                // A vertex only passed through (`a` of `a.b`) is not read itself.
-                if l.is_some() && found.is_some_and(|f| reads.iter().any(|r| r.0 == f)) {
-                    return false;
-                }
-                let Some(mut path) = self.rel_path(v, p) else {
-                    return false;
-                };
-                path.extend(l);
-                others.iter().any(|y| y.reaches(&path))
-            });
-        if hit {
+        let wait = reads.iter().find_map(|&(p, l, found)| {
+            // A selector prefix (the a of a.b) only leads to another read.
+            if !ok || (l.is_some() && found.is_some_and(|f| reads.iter().any(|r| r.0 == f))) {
+                return None;
+            }
+            let mut path = self.rel_path(v, p)?;
+            path.extend(l);
+            let &(i, _) = others.iter().find(|(_, y)| y.reaches(&path))?;
+            Some(if l.is_none() && found.is_none() {
+                i
+            } else {
+                current
+            })
+        });
+        if wait.is_some() {
             for &w in probe.expanded.iter().rev() {
                 if self.store.v(w).status != Status::Expanding {
                     self.reset(w);
@@ -274,7 +347,7 @@ impl Engine {
         } else if let Some(o) = &mut self.probe {
             o.expanded.extend(probe.expanded);
         }
-        hit
+        wait
     }
 
     /// A `for` source still being evaluated whose arcs all exist: ranging over it needs only
@@ -396,7 +469,7 @@ impl Engine {
                     self.add_expr(ctx, body, e, close);
                 }
                 ctx.comp = prev;
-                self.comp_done(ctx.v);
+                self.comp_done(ctx.v, comp.body);
             }
             // A forced lookup of a pending arc reports a cycle immediately.
             // There is no suspended read to retry after a sibling adds it.
@@ -405,7 +478,7 @@ impl Engine {
                     && self.waits.get() == waits
                     && self.comp_cycle.as_ref().is_some_and(|(v, _)| *v == ctx.v) =>
             {
-                self.comp_done(ctx.v);
+                self.comp_done(ctx.v, comp.body);
                 self.add_err(ctx.v, b);
             }
             Err(b) => {
@@ -486,7 +559,7 @@ impl Engine {
                                     && u.freeze
                                     && u.v == w
                                 {
-                                    let d = u.declared.clone();
+                                    let d = self.pending_labels(w).collect();
                                     let x = self.store.vm(w).extra();
                                     if x.frozen.is_none() {
                                         x.frozen = Some((*at, d));

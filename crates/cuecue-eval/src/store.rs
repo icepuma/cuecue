@@ -278,12 +278,20 @@ pub(crate) struct LetArc {
 
 /// A comparison that can change when a conditional adds fields.
 #[derive(Clone, Debug)]
-pub(crate) struct PostCheck {
-    pub env: EnvId,
-    pub expr: ExprId,
-    pub expect_error: bool,
-    pub cyclic: bool,
-    pub chain: Vec<VertexId>,
+pub(crate) enum PostCheck {
+    Comparison {
+        env: EnvId,
+        expr: ExprId,
+        expect_error: bool,
+        cyclic: bool,
+        chain: Vec<VertexId>,
+    },
+    /// A pending child was frozen by recursive validation. A later
+    /// conjunct can rebuild its parent, so retain the path, not its ID.
+    Frozen {
+        path: Vec<Label>,
+        error: Arc<Bottom>,
+    },
 }
 
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.
@@ -306,9 +314,9 @@ pub(crate) struct Extra {
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
     /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running
-    /// or deferred: they may still add conjuncts. Each is counted from when its struct
+    /// or deferred: they may still add conjuncts. Track the body and fallback from when its struct
     /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
-    pub comps_active: u32,
+    pub comps_active: Vec<(ExprId, Option<ExprId>)>,
     /// The vertex's error when it is only that of comprehensions still blocked when it was
     /// expanded (Go keeps their tasks, and the error in `nodeContext.errs`, until the node is
     /// finalized): a lookup before then reads the fields so far.

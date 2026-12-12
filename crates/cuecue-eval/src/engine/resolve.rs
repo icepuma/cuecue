@@ -459,9 +459,12 @@ impl Engine {
                 .extra
                 .as_ref()
                 .and_then(|x| x.blocked_err.as_ref())
-                .map(std::sync::Arc::as_ptr)
-                == px.err.as_ref().map(std::sync::Arc::as_ptr)
-            && px.err.is_some();
+                .zip(px.err.as_ref())
+                .is_some_and(|(task, err)| std::sync::Arc::ptr_eq(task, err));
+        let unrelated = blocked
+            && px.extra.as_ref().is_some_and(|x| {
+                !x.blocked.is_empty() && x.blocked.iter().all(|(_, _, ls)| !ls.contains(&label))
+            });
         // During completeAllArcs a struct can still read its declared fields.
         let arc = self.store.arc(p, label);
         if let Some(e) = &px.err
@@ -561,7 +564,9 @@ impl Engine {
                 };
                 // Go's reportFieldError: the code of the value's own error, else incomplete
                 // as the field may still be added, unless the value can never accept it.
-                let code = if let Some(e) = &self.store.v(p).err {
+                // An error from a suspended comprehension belongs to the task.
+                // It cannot determine the error code of an unrelated lookup.
+                let code = if !unrelated && let Some(e) = &self.store.v(p).err {
                     e.code
                 } else if self.accepts(p, label) {
                     ErrCode::Incomplete
@@ -703,7 +708,7 @@ impl Engine {
     }
 
     /// Go's `addVertexPositions`: where `p` was declared, by field or by expression.
-    fn decl_positions(&self, p: VertexId) -> Vec<Pos> {
+    pub(super) fn decl_positions(&self, p: VertexId) -> Vec<Pos> {
         (self.store.v(p).conjuncts.iter())
             .filter_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),

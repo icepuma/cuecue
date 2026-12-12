@@ -21,6 +21,7 @@ pub(super) enum ReadMode {
     Concrete,
     ClosedArgument,
     ErrorArgument,
+    BottomCheck,
 }
 
 impl Engine {
@@ -51,7 +52,7 @@ impl Engine {
         }
     }
 
-    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
+    pub(super) fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
         }
@@ -604,7 +605,11 @@ impl Engine {
                 return Value::Vertex(w);
             }
         }
-        self.expanded_value(w)
+        let value = self.expanded_value(w);
+        if mode == ReadMode::BottomCheck && matches!(value, Value::Top) {
+            return Value::Vertex(self.store.deref(w));
+        }
+        value
     }
 
     pub(crate) fn value_of(&mut self, w: VertexId) -> Value {

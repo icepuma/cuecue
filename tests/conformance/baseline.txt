@@ -703,6 +703,7 @@ cue/cycle/chain
 cue/cycle/chain msg
 cue/cycle/compbottom
 cue/cycle/compbottom2
+cue/cycle/compbottom2 msg
 cue/cycle/compbottomnofinal
 cue/cycle/compbottomnofinal msg
 cue/cycle/comprehension
