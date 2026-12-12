@@ -14,6 +14,7 @@ const LIMIT: Duration = Duration::from_secs(20);
 
 /// Runs `cmd` (stdout and stderr captured), writing `stdin` to it if given; kills it after
 /// [`LIMIT`].
+#[allow(dead_code)] // `script` spawns and waits itself
 pub(crate) fn output(cmd: &mut Command, stdin: Option<&str>) -> Result<Output, String> {
     spawn(cmd, stdin)?.wait()
 }
@@ -102,6 +103,8 @@ pub(crate) struct Running {
     pub(crate) stderr: Arc<Stream>,
     pumps: Vec<JoinHandle<()>>,
     start: Instant,
+    /// `None` for the Go toolchain, which testscript runs with no per-command limit.
+    limit: Option<Duration>,
 }
 
 /// Starts `cmd` (stdout and stderr captured), writing `stdin` to it if given; otherwise the
@@ -136,17 +139,26 @@ pub(crate) fn spawn(cmd: &mut Command, stdin: Option<&str>) -> Result<Running, S
         stderr,
         pumps,
         start: Instant::now(),
+        limit: Some(LIMIT),
     })
 }
 
 impl Running {
+    /// Drops the per-invocation limit: `go build` compiles into a cold cache and testscript
+    /// gives the Go toolchain no per-command limit (the test's own timeout still applies).
+    #[allow(dead_code)] // `export_corpus` never runs the Go toolchain
+    pub(crate) fn unlimited(mut self) -> Self {
+        self.limit = None;
+        self
+    }
+
     /// Waits for the process to exit, killing it [`LIMIT`] after it started.
     pub(crate) fn wait(mut self) -> Result<Output, String> {
         let status = loop {
             if let Some(s) = self.child.try_wait().map_err(|e| e.to_string())? {
                 break s;
             }
-            if self.start.elapsed() > LIMIT {
+            if self.limit.is_some_and(|l| self.start.elapsed() > l) {
                 self.stop();
                 return Err(format!("timed out after {}s", LIMIT.as_secs()));
             }

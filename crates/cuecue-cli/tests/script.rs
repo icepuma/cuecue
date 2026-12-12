@@ -409,7 +409,8 @@ impl Script {
                     self.stdout.clear();
                     self.stderr.clear();
                 } else {
-                    let o = timeout::output(&mut cmd, stdin.as_deref())?;
+                    let run = timeout::spawn(&mut cmd, stdin.as_deref())?;
+                    let o = if name == "go" { run.unlimited() } else { run }.wait()?;
                     drop(held);
                     self.finish(&line, (neg, maybe, exitzero), o)?;
                 }
@@ -786,7 +787,11 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         ("CUE_REGISTRY".into(), "none".into()),
         // `gotooltest.Setup`: the Go toolchain's target (`cmpenv` expands `$GOOS`).
         ("GOTOOLCHAIN".into(), "local".into()),
-        ("GOCACHE".into(), tmp.join("go-build").display().to_string()),
+        // `gotooltest.Setup` passes the host's `go env GOCACHE` through.
+        (
+            "GOCACHE".into(),
+            go_cache().unwrap_or_else(|| tmp.join("go-build").display().to_string()),
+        ),
         ("GOOS".into(), go_os().into()),
         ("GOARCH".into(), go_arch().into()),
     ];
@@ -1035,6 +1040,18 @@ fn scripts() -> Result<(), String> {
     } else {
         Err(format!("{} scripts regressed", regressed.len()))
     }
+}
+
+/// The host's `go env GOCACHE`, as `gotooltest.Setup` uses it.
+fn go_cache() -> Option<String> {
+    static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let o = Command::new("go").args(["env", "GOCACHE"]).output().ok()?;
+            let p = String::from_utf8(o.stdout).ok()?.trim().to_owned();
+            (o.status.success() && !p.is_empty()).then_some(p)
+        })
+        .clone()
 }
 
 /// Go's `runtime.GOOS` for this host.
