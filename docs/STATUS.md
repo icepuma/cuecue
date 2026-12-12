@@ -56,12 +56,15 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `cuecue-syntax` (inspect, `worktree-agent-a7de8af31371d14e3`).
 - [x] Lets resolved through the let vertex, as Go.
 - [ ] Go's semantics for references into a disjunct in progress, replacing
-      `current_disjunct` (E2), then `issue4430` (branch `e2-issue4430-v2`):
-      `detectCycle`'s non-rooted branch (patch on branch `e2-issue4430-wip`;
-      alone it hangs issue4495 and loses issue4210/4373 exports).
-
-### Evaluator and language
-
+      `current_disjunct`, then `issue4430`. Parked work on local branches (not
+      pushed): `e2-disj-wip@b175890` (the port: lookup starts at the disjunct in
+      progress, `DerefNonDisjunct`, no forwarding when v is a disjunct) and
+      `e2-issue4430-v2@23557d2` (non-rooted `detectCycle` for inline values,
+      let `refTarget`, `processResolver`'s structural-cycle check). Merged
+      together (one conflict in `add_resolved`), issue4373 and issue4430 pass,
+      but `cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults`
+      is lost: it passes today only by field order. It needs Go's yield-mode
+      (partial) evaluation of fields read during a disjunct attempt first.
 - [ ] `issue3571`, `defaultsMulti` (drops a default), `issue217`
       (`#A: string | [#A]` drops an arm), and the `eval_ignore` cycle error naming
       `a` where Go names `b` (E2's queue).
