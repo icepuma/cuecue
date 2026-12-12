@@ -282,17 +282,18 @@ impl Engine {
     /// Records the `let` clauses of `sid` written before its `idx`-th declaration where Go's
     /// `scheduleStruct` inserts their arcs, for the field order (`order.rs`).
     fn note_let_arcs(&mut self, env: EnvId, sid: StructId, idx: usize, via: Option<ExprId>) {
-        let lets = self.prog.struct_lets(sid);
-        if lets.is_empty() {
-            return;
-        }
-        let x = self.store.vm(self.store.env(env).vertex);
-        let n = x.arcs.len();
-        let ex = x.extra();
-        for &(at, id) in lets {
+        let parent = self.store.env(env).vertex;
+        for i in 0..self.prog.struct_lets(sid).len() {
+            let (at, id) = self.prog.struct_lets(sid)[i];
             if at as usize != idx {
                 continue;
             }
+            // Go creates the raw arc at declaration time. Cycle detection
+            // can follow its conjunct before the first read evaluates it.
+            self.let_vertex(env, id);
+            let x = self.store.vm(parent);
+            let n = x.arcs.len();
+            let ex = x.extra();
             if let Some(arc) = ex.let_arcs.iter_mut().find(|l| l.id == id) {
                 arc.env = None;
                 arc.via.push(via);

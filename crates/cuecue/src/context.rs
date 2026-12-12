@@ -1699,26 +1699,48 @@ mod tests {
             .collect()
     }
 
+    fn export_diagnostics(src: &str) -> Vec<super::Diagnostic> {
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let mut err = ctx.export_json(v).unwrap_err();
+        err.sanitize(std::path::Path::new("."));
+        err.diagnostics
+    }
+
+    #[test]
+    fn inline_cycles_follow_unevaluated_let_bindings() {
+        for (src, path, pos, total) in [
+            (
+                "f: {n: _, let N = n, out: {r: {f, n: N}.out}}\nout: {f, n: 1}.out",
+                "f.out.r.r",
+                "./x.cue:1:31",
+                2,
+            ),
+            (
+                "fns: g: {x: _, let X = x, out: {n: _, out: (fns.g & {x: X}).out}}\nout: (fns.g & {x: fns.g}).out",
+                "fns.g.out.out.out",
+                "./x.cue:1:44",
+                4,
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), total, "{errors:?}");
+            let cycle = errors.iter().find(|e| e.path == path).unwrap();
+            assert_eq!(cycle.msg, "structural cycle");
+            assert_eq!(cycle.positions, [pos]);
+        }
+    }
+
     #[test]
     fn export_validates_shared_arcs_in_insertion_order() {
-        let mut ctx = super::Context::new();
-        let v = ctx
-            .compile_str("x.cue", "a: {#T, x: #T, x: x: #T, #T:{in:x,x:_}}")
-            .unwrap();
-        let errors = ctx.export_json(v).unwrap_err().diagnostics;
+        let errors = export_diagnostics("a: {#T, x: #T, x: x: #T, #T:{in:x,x:_}}");
         let paths: Vec<_> = errors.iter().map(|d| d.path.as_str()).collect();
         assert_eq!(paths, ["a.x.x.in", "a.x.x.x"]);
     }
 
     #[test]
     fn match_n_cannot_override_a_nested_default() {
-        let mut ctx = super::Context::new();
-        let v = ctx
-            .compile_str("x.cue", "v: {a: *3 | int} & matchN(1, [{a: 2}])")
-            .unwrap();
-        let mut err = ctx.export_json(v).unwrap_err();
-        err.sanitize(std::path::Path::new("."));
-        let errors = err.diagnostics;
+        let errors = export_diagnostics("v: {a: *3 | int} & matchN(1, [{a: 2}])");
         assert_eq!(errors.len(), 2, "{errors:?}");
         assert_eq!(errors[0].msg, "conflicting values 2 and 3");
         assert_eq!(errors[0].positions, ["./x.cue:1:9", "./x.cue:1:35"]);
