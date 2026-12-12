@@ -2,8 +2,9 @@
 
 use crate::engine::Engine;
 use crate::error::Bottom;
-use crate::ir::ArcType;
+use crate::ir::{ArcType, BoundOp};
 use crate::store::{Status, VertexId};
+use crate::value::Value;
 
 impl Engine {
     /// Go's runChecks. A validator error must not replace the errors of
@@ -14,19 +15,23 @@ impl Engine {
             return;
         }
         // The validator receives the vertex, including the source of its scalar.
-        let value = crate::value::Value::Vertex(v);
-        let vds: Vec<_> = x
-            .constraints()
-            .iter()
-            .filter_map(|(c, p)| match c {
-                crate::value::Value::Validator(vd) => Some((vd.clone(), *p)),
-                _ => None,
-            })
-            .collect();
-        // Go's `runChecks` runs every check on the value, then adds each error.
+        let value = Value::Vertex(v);
+        let composite = x.is_struct || x.is_list;
+        // Scalar bounds are checked during unification. Composite equality
+        // requires the fields and elements completed by completeAllArcs.
         let mut errs = Vec::new();
         let mut pending = Vec::new();
-        for (vd, p) in vds {
+        for (c, p) in x.constraints().to_vec() {
+            let Value::Validator(vd) = c else {
+                if composite && let Value::Bound(op @ (BoundOp::Eq | BoundOp::Ne), rhs) = &c {
+                    if let Some(err) = self.invalid_operands(&value, rhs, op.token(), true) {
+                        errs.push(err.at(p).primary_if_placed().arc());
+                    } else if let Err(b) = self.check_constraint(&value, &c) {
+                        errs.push(self.constraint_error(v, b, &c, p, &[]).arc());
+                    }
+                }
+                continue;
+            };
             // A validator that unifies the value with a schema (`matchN(1, [#x])` embedded in
             // the value) meets itself on that copy: only the outer application checks.
             let key = (vd.func, p);
@@ -110,6 +115,31 @@ impl Engine {
         self.fault(a).filter(|(_, b)| !b.is_incomplete())
     }
 
+    /// Go's `reportFieldMismatch` uses the field value as its primary position.
+    fn field_mismatch(&mut self, v: VertexId, a: VertexId) -> Bottom {
+        let name = crate::label::quote(&self.store.v(a).label.selector(&self.int));
+        let field = self.store.deref(a);
+        let x = self.store.v(field);
+        let pos = if x.scalar.is_some() {
+            self.scalar_positions(field)
+        } else if x.is_struct || x.is_list {
+            Vec::new()
+        } else {
+            self.value_pos(field)
+        };
+        let node = self.store.v(v);
+        let inputs = if node.scalar.is_some() {
+            self.scalar_positions(v)
+        } else {
+            self.node_positions(v)
+        };
+        let value = self.fmt_value(&Value::Vertex(v));
+        Bottom::eval(format!("cannot combine regular field {name} with {value}"))
+            .at_all(&pos)
+            .primary_if_placed()
+            .at_all(&inputs)
+    }
+
     fn finalize_inner(&mut self, v: VertexId) {
         self.expand(v);
         let t = self.store.deref(v);
@@ -173,6 +203,7 @@ impl Engine {
         };
         let outer = std::mem::replace(&mut self.field_start, self.parked.len());
         let mut lets = lets.into_iter().peekable();
+        let mut mismatches = Vec::new();
         for i in 0..=arcs.len() {
             // Complete let bindings alongside fields. Their own errors do not
             // fault the parent. A MultiLet is evaluated per reference.
@@ -186,6 +217,14 @@ impl Engine {
             let at = self.store.v(a).arc_type;
             if at != ArcType::NotPresent {
                 self.finalize(a);
+                if at <= ArcType::Required
+                    && self.store.v(a).label.is_regular()
+                    && !self.store.v(v).kind.overlaps(crate::kind::Kind::STRUCT)
+                    && self.store.v(v).err.is_none()
+                    && self.fault(a).is_none()
+                {
+                    mismatches.push(self.field_mismatch(v, a));
+                }
                 // Go's `failsDisjunct`: in a disjunct, a field that fails fails the disjunct,
                 // so the remaining fields need no evaluation.
                 if self.fatal_child(a).is_some() && self.in_disjunct(v) {
@@ -194,6 +233,9 @@ impl Engine {
             }
         }
         self.field_start = outer;
+        for err in mismatches {
+            self.add_err(v, err.arc());
+        }
         // Go's `completeAllArcs`: the first fatal error of a field (or required field) that
         // `faultsParent` becomes the error of `v` (`AddChildError`).
         if let Some(f) = arcs.iter().find_map(|&a| self.fatal_child(a)) {

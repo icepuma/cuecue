@@ -183,7 +183,7 @@ impl Engine {
             }
             Ir::Bound { op, x } => {
                 let (op, x) = (*op, *x);
-                self.bound_expr(op, x, env)
+                self.bound_expr(op, x, env, pos)
             }
             Ir::Binary { op, x, y } => {
                 let (op, x, y) = (*op, *x, *y);
@@ -1192,7 +1192,13 @@ impl Engine {
 
     /// A bound `op x` (Go's `BoundExpr.evaluate`): ordered bounds take numbers, strings and
     /// bytes; `==` and `!=` also null, bools, lists and structs.
-    fn bound_expr(&mut self, op: crate::ir::BoundOp, x: ExprId, env: EnvId) -> Value {
+    fn bound_expr(
+        &mut self,
+        op: crate::ir::BoundOp,
+        x: ExprId,
+        env: EnvId,
+        pos: crate::ir::Pos,
+    ) -> Value {
         use crate::ir::BoundOp;
         let xv = self.eval_scalar(x, env);
         let c = self.concrete(&xv);
@@ -1230,7 +1236,7 @@ impl Engine {
         if unordered.contains(&k) {
             if !eq {
                 let msg = format!("cannot use {} for bound {}", k.name(), op.token());
-                return Value::bottom(Bottom::eval(msg).at(at));
+                return Value::bottom(Bottom::eval(msg).at(at).primary_if_placed());
             }
         } else if !ordered.contains(&k) {
             let mut mask = Kind::NUMBER | Kind::STRING | Kind::BYTES;
@@ -1246,7 +1252,7 @@ impl Engine {
                 k.name(),
                 op.token()
             );
-            return Value::bottom(Bottom::eval(msg).at(at));
+            return Value::bottom(Bottom::eval(msg).at(at).primary_if_placed());
         }
         // A struct or list is concrete as a bound value; a scalar must be.
         let concrete = k.leq(Kind::STRUCT | Kind::LIST) || c.is_concrete_scalar();
@@ -1261,7 +1267,11 @@ impl Engine {
                     | Ir::Str(_)
                     | Ir::Bytes(_)
             ) {
-                return Value::bottom(Bottom::eval("bound has fixed non-concrete value"));
+                return Value::bottom(
+                    Bottom::eval("bound has fixed non-concrete value")
+                        .at(pos)
+                        .primary_if_placed(),
+                );
             }
             return non_concrete(self);
         }

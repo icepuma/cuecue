@@ -915,6 +915,7 @@ cue/disjunctions/specdeviation msg
 cue/eval/basictypes
 cue/eval/basictypes msg
 cue/eval/bounds
+cue/eval/bounds msg
 cue/eval/bulk
 cue/eval/bulk msg
 cue/eval/closed_disjunction
@@ -1003,6 +1004,7 @@ cue/eval/notify msg
 cue/eval/openinline
 cue/eval/openinline msg
 cue/eval/required
+cue/eval/required msg
 cue/eval/resolve_basic
 cue/eval/resolve_basic msg
 cue/eval/resolve_env

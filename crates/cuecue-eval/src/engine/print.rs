@@ -411,7 +411,15 @@ impl Engine {
             s.push(']');
             return;
         }
-        if x.is_struct {
+        // Before a field mismatch is recorded, a non-concrete embedding
+        // still displays the fields that made it a struct.
+        if x.is_struct
+            || (x.scalar.is_none()
+                && x.arcs.iter().any(|&a| {
+                    let field = self.store.v(a);
+                    field.label.is_regular() && field.arc_type <= ArcType::Required
+                }))
+        {
             s.push('{');
             let mut first = true;
             let mut failed = false;

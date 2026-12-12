@@ -2853,6 +2853,49 @@ o: required field missing: c:
     }
 
     #[test]
+    fn required_fields_conflict_with_embedded_scalars() {
+        let errors = export_diagnostics("x: {1,a!:string,b!:bool}");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].msg, r#"cannot combine regular field "a" with 1"#);
+        assert_eq!(errors[0].positions, ["./x.cue:1:10", "./x.cue:1:5"]);
+        assert_eq!(errors[1].positions, ["./x.cue:1:20", "./x.cue:1:5"]);
+        let errors = export_diagnostics("x: {int,a!:int}");
+        assert_eq!(
+            errors[0].msg,
+            r#"cannot combine regular field "a" with {a!:int}"#
+        );
+        let errors = export_diagnostics("x: {>3,a!:int}");
+        assert_eq!(
+            errors[0].msg,
+            r#"cannot combine regular field "a" with {a!:int}"#
+        );
+    }
+
+    #[test]
+    fn composite_bounds_validate_both_operands() {
+        for (src, msg) in [
+            (
+                "x: =={a:1} & {a:int}",
+                "invalid left-hand value to '==' (type struct): x.a: incomplete value int",
+            ),
+            (
+                "x: !=[int] & [1]",
+                "invalid right-hand value to '!=' (type list): 0: incomplete value int",
+            ),
+            (
+                "x: !={a:1} & [1]",
+                "conflicting values [1] and !={a:1} (mismatched types list and struct)",
+            ),
+            ("x: !=[1] & [1]", "invalid value [1] (out of bound !=[1])"),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src} {errors:?}");
+            assert_eq!(errors[0].msg, msg, "{src}");
+            assert_eq!(errors[0].positions[0], "./x.cue:1:4");
+        }
+    }
+
+    #[test]
     fn recursive_scalar_reads_partial_inline_fields() {
         let errors = export_diagnostics(
             "g: {x: _, let X = x, out: {r: (X & {x: X}).out.r + 1}}\ny: (g & {x: g}).out",

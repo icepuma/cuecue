@@ -218,22 +218,8 @@ impl Engine {
             first.children = unresolved.into_iter().map(Bottom::arc).collect();
             return Value::bottom(first);
         }
-        // Go's `BinOp`: a struct or list operand must be concrete throughout.
-        for (v, side) in [(&a, "left"), (&b, "right")] {
-            if let Some(w) = self.composite(v)
-                && let Some(err) = self.validate_operand(w)
-            {
-                let k = self.kind_of(v).name();
-                let mut b = (*err).clone();
-                b.prepend(&format!(
-                    "invalid {side}-hand value to '{}' (type {k})",
-                    op.token()
-                ));
-                b.pos = Vec::new();
-                b.path = None;
-                b.children = Vec::new();
-                return Value::bottom(b.at(at.2).primary());
-            }
+        if let Some(err) = self.invalid_operands(&a, &b, op.token(), false) {
+            return Value::bottom(err.at(at.2).primary());
         }
         if matches!(op, BinOp::Eq | BinOp::Ne) {
             let eq = self.values_equal(&a, &b);
@@ -370,19 +356,40 @@ impl Engine {
         (x.is_struct || x.is_list).then_some(w)
     }
 
-    /// Go's `validateValue(v, checkConcrete)` of a struct or list operand: the first error
-    /// or non-concrete field, as `path: message` relative to the operand.
-    fn validate_operand(&mut self, w: VertexId) -> Option<Arc<Bottom>> {
-        let errs = self.export(w).err()?;
-        let e = errs.into_iter().next()?;
-        let base = self.path_of(w);
-        let path = e.err.path.clone().unwrap_or(e.path);
-        let rel = path.strip_prefix(base.as_slice()).unwrap_or(&path);
-        let mut b = (*e.err).clone();
-        if !rel.is_empty() {
-            b.prepend(&self.path_string(rel));
+    /// Go's `BinOp` validates both composite operands. A bound checks the
+    /// named field itself, while ordinary operands have relative paths.
+    pub(super) fn invalid_operands(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        op: &str,
+        bound: bool,
+    ) -> Option<Bottom> {
+        for (value, side, named) in [(left, "left", bound), (right, "right", false)] {
+            let Some(w) = self.composite(value) else {
+                continue;
+            };
+            let Err(errors) = self.export(w) else {
+                continue;
+            };
+            let e = errors.into_iter().next()?;
+            let path = e.err.path.clone().unwrap_or(e.path);
+            let base = if named { Vec::new() } else { self.path_of(w) };
+            let rel = path.strip_prefix(base.as_slice()).unwrap_or(&path);
+            let mut err = (*e.err).clone();
+            if !rel.is_empty() {
+                err.prepend(&self.path_string(rel));
+            }
+            let kind = self.kind_of(value).name();
+            err.prepend(&format!(
+                "invalid {side}-hand value to '{op}' (type {kind})"
+            ));
+            err.pos.clear();
+            err.path = None;
+            err.children.clear();
+            return Some(err);
         }
-        Some(b.arc())
+        None
     }
 
     /// Go's `appendNodePositions` of an operand: those of the conjuncts of the vertex it is

@@ -236,7 +236,14 @@ impl Engine {
     }
 
     /// The error of a bound at `cp` failing for the scalar of `v` at `vals`.
-    fn constraint_error(&self, v: VertexId, b: Bottom, c: &Value, cp: Pos, vals: &[Pos]) -> Bottom {
+    pub(super) fn constraint_error(
+        &self,
+        v: VertexId,
+        b: Bottom,
+        c: &Value,
+        cp: Pos,
+        vals: &[Pos],
+    ) -> Bottom {
         let mut rest = vals.to_vec();
         rest.extend(self.check_positions(v, c));
         bound_first(b, c, cp, &rest)
@@ -283,6 +290,10 @@ impl Engine {
                 .func(f.func)
                 .and_then(|f| f.params.first().copied())
                 .unwrap_or(Kind::TOP),
+            Value::Bound(BoundOp::Eq | BoundOp::Ne, arg) => match arg.as_ref() {
+                Value::Vertex(w) => self.store.v(self.store.deref(*w)).kind,
+                _ => val.scalar_kind(),
+            },
             other => other.scalar_kind(),
         }
     }

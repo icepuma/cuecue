@@ -457,8 +457,13 @@ impl Engine {
         // (Go's `LetReference` cache vertex) only as far as a lookup needs (`processRef`):
         // its errors stay with its tasks (`nodeContext.errs`) until it is finalized or has
         // disjunctions, so a lookup reads its fields so far.
-        let let_errs_pending =
-            self.let_vertices.contains(&p) && px.status != Status::Final && !px.is_disjunction;
+        // A temporary operand also exposes its partial fields before
+        // completion, even when a required input is still missing.
+        let task_errs_pending = !px.is_disjunction
+            && ((self.let_vertices.contains(&p) && px.status != Status::Final)
+                || (px.in_temp
+                    && px.status < Status::Finalizing
+                    && px.err.as_ref().is_some_and(|e| e.is_incomplete())));
         // The error of comprehensions blocked when it was expanded becomes the value only
         // when it is finalized (Go's `nodeContext.errs`).
         let blocked = px.status != Status::Final
@@ -477,7 +482,7 @@ impl Engine {
         let arc = scheduled.filter(|&a| self.store.v(a).arc_type != ArcType::NotPresent);
         if let Some(e) = &px.err
             && !(px.status == Status::Finalizing && px.is_struct && arc.is_some())
-            && !let_errs_pending
+            && !task_errs_pending
             && !blocked
             && (!e.is_incomplete() || (e.code != ErrCode::Cycle && px.status != Status::Expanding))
         {
