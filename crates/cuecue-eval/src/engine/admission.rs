@@ -770,7 +770,7 @@ impl Engine {
                     self.corr_walk(s, env, *expr, m);
                     env = self.empty_scope(env);
                 }
-                Clause::If(x) => self.corr_walk(s, env, *x, m),
+                Clause::If(x, _) => self.corr_walk(s, env, *x, m),
             }
         }
         self.corr_walk(s, env, c.body, m);

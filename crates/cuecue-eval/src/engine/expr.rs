@@ -194,6 +194,7 @@ impl Engine {
         pos: crate::ir::Pos,
     ) -> Result<VertexId, Value> {
         let parent = self.store.env(env).vertex;
+        let t = self.temp_vertex(ConjExpr::Expr(e), env);
         let mut cur = Some(parent);
         while let Some(c) = cur {
             let x = self.store.v(c);
@@ -201,6 +202,11 @@ impl Engine {
             if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e))
                 && self.same_inline_site(parent, c)
             {
+                if self.inline_chain_step(parent, c, e)
+                    && self.distinct_inputs(e, [env, x.conjuncts[0].env], [t, c])
+                {
+                    break;
+                }
                 // Go's newInlineVertex has no parent. The path of a cycle in
                 // a field copied from one is handled in detect_cycle instead.
                 let mut b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
@@ -209,11 +215,83 @@ impl Engine {
             }
             cur = next;
         }
-        let t = self.temp_vertex(ConjExpr::Expr(e), env);
+
         self.store.set_parent(t, Some(parent));
         self.store.vm(t).is_disjunct = true; // not part of paths
         self.store.mark_temp(t, e);
         Ok(t)
+    }
+
+    /// A selector can step through different bindings of the same expression.
+    /// Let `detect_cycle` compare the new operands with the earlier ones once
+    /// the selection resolves (Go's detectCycle chainStep).
+    fn inline_chain_step(&self, parent: VertexId, previous: VertexId, e: ExprId) -> bool {
+        let Some(ctx) = self.parked.last() else {
+            return false;
+        };
+        let Some((selector, mut r)) = ctx.resolver else {
+            return false;
+        };
+        let mut base = selector;
+        while let Ir::Selector { x, .. } | Ir::Index { x, .. } = *self.prog.ir(base) {
+            base = x;
+        }
+        if base != e {
+            return false;
+        }
+        let v = self.store.deref(ctx.v);
+        let scope = self.store.deref(parent);
+        while r.0 != 0 {
+            let n = self.refs[r.0 as usize];
+            if n.x == selector
+                && self.store.deref(n.node) == v
+                && self.is_ancestor(previous, n.arc)
+                && (scope == v || scope == self.store.deref(previous))
+            {
+                return true;
+            }
+            r = n.next;
+        }
+        false
+    }
+
+    /// Before the new operand has expanded, only references to outer bindings
+    /// can establish progress. Embedded references count the literal as a scope.
+    fn distinct_inputs(&mut self, e: ExprId, scopes: [EnvId; 2], roots: [VertexId; 2]) -> bool {
+        crate::engine::grow_stack(|| match *self.prog.ir(e) {
+            Ir::Unify(a, b) => {
+                self.distinct_inputs(a, scopes, roots) || self.distinct_inputs(b, scopes, roots)
+            }
+            Ir::Struct(sid) => {
+                let mut inner = None;
+                for i in 0..self.prog.strukt(sid).decls.len() {
+                    if let crate::ir::Decl::Embed(x) = self.prog.strukt(sid).decls[i] {
+                        let envs = *inner.get_or_insert_with(|| {
+                            [0, 1].map(|i| self.new_env(Some(scopes[i]), roots[i]))
+                        });
+                        if self.distinct_inputs(x, envs, roots) {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+            _ => {
+                let [Some(a), Some(b)] = scopes.map(|env| self.inline_ref_target(e, env, &mut 64))
+                else {
+                    return false;
+                };
+                let a = self.follow_inline_ref(a, &mut 64);
+                let b = self.follow_inline_ref(b, &mut 64);
+                let inputs = |v| {
+                    self.store.v(v).conjuncts.iter().map(|c| match c.expr {
+                        ConjExpr::Expr(x) => Some((x, self.inline_ref_target(x, c.env, &mut 64))),
+                        ConjExpr::Value(..) => None,
+                    })
+                };
+                a != b && inputs(a).ne(inputs(b))
+            }
+        })
     }
 
     /// Go's inlineRoots: two selections along the same labels, into separate

@@ -143,6 +143,9 @@ impl Parser<'_> {
         if !self.diags.is_empty() {
             return; // likely not a CUE file at all
         }
+        if self.tok.kind != T::Eof {
+            self.ast.file_start = self.pos();
+        }
         // (attribute, leading) for every top-level attribute, for check_version_attrs.
         let mut top: Vec<(Attribute, bool)> = Vec::new();
         let attr_start = self.ast.attrs.len();

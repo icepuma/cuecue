@@ -2290,7 +2290,7 @@ impl Syn<'_> {
                     env = self.frame(env, None);
                     (label.selector(&self.rt.eng.int), expr)
                 })),
-                IrClause::If(x) => Clause::If(self.inner(*x, env, depth + 1)),
+                IrClause::If(x, _) => Clause::If(self.inner(*x, env, depth + 1)),
                 IrClause::Let { label, expr } => {
                     let value = self.inner(*expr, env, depth + 1);
                     env = self.frame(env, None);

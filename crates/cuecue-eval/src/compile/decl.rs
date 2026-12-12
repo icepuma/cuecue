@@ -720,8 +720,10 @@ impl Compiler<'_> {
                         pos: self.pos(span),
                     });
                 }
-                AstClause::If { condition, .. } => {
-                    clauses.push(Clause::If(self.expr(condition)));
+                AstClause::If {
+                    condition, span, ..
+                } => {
+                    clauses.push(Clause::If(self.expr(condition), self.pos(span)));
                 }
                 AstClause::Let { ident, expr, .. } => {
                     let e = self.expr(expr);

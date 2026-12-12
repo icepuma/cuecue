@@ -292,7 +292,8 @@ impl<'a> Compiler<'a> {
                 self.prog.explicit_open.push(f.file);
             }
             let decls = f.ast.file.decls;
-            let span = Span::new(0, 0);
+            let start = f.ast.file_start();
+            let span = Span::new(start, start);
             let e = self.struct_lit(decls, false, span, true);
             self.leading_attrs(f, e);
             self.prog.file_lits.insert(e);

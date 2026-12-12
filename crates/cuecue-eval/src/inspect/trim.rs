@@ -500,7 +500,7 @@ impl Runtime {
                     out.push((*expr, env));
                     env = self.push_scope(env);
                 }
-                Clause::If(x) => out.push((*x, env)),
+                Clause::If(x, _) => out.push((*x, env)),
             }
         }
         out.push((c.body, env));
@@ -544,7 +544,7 @@ impl Runtime {
                         ..
                     }
                     | Clause::Let { expr, .. } => (*expr, true),
-                    Clause::If(x) => (*x, false),
+                    Clause::If(x, _) => (*x, false),
                 };
                 self.references_in(vec![(x, env)], &mut reads);
                 if scopes {

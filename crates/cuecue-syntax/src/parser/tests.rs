@@ -341,10 +341,11 @@ fn expressions() {
 
 #[test]
 fn file_preamble() {
-    let src = "@extern(go)\npackage foo\n\n@a()\nimport (\n\t\"strings\"\n\tx \"a.b/c:d\"\n)\nimport \"list\"\nz: 1\n";
+    let src = "// doc\n@extern(go)\npackage foo\n\n@a()\nimport (\n\t\"strings\"\n\tx \"a.b/c:d\"\n)\nimport \"list\"\nz: 1\n";
     let r = parse_file(src, FileId(0));
     assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
     let ast = &r.ast;
+    assert_eq!(ast.file_start(), 7);
     assert_eq!(ast.file.package.map(|p| ast.name(p.name)), Some("foo"));
     let attrs: Vec<_> = ast[ast.file.attrs].iter().map(|a| a.name(src)).collect();
     assert_eq!(attrs, ["extern", "a"]);

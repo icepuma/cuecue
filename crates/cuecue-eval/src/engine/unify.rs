@@ -48,6 +48,7 @@ pub(crate) struct NodeCtx {
     pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
     pub(crate) comps: Vec<Pending>,
     pub(crate) disjunctions: Vec<Disj>,
+    pub(super) disjunction_source: Pos,
     /// Internal scalar reads whose remaining tasks belong to this rooted task.
     deferred_reads: Vec<NodeCtx>,
     /// Readers that already supplied a scalar but still have constraints
@@ -57,6 +58,8 @@ pub(crate) struct NodeCtx {
     pub(super) operand_waits: Vec<(VertexId, Pos)>,
     /// Disjunction tasks waiting for this node's disjunction to start.
     pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos)>,
+    /// The selector and reference history of a resolver evaluating its operand.
+    pub(super) resolver: Option<(ExprId, crate::store::RefId)>,
     /// Struct scopes that admit declarations beside legacy embeddings.
     pub(super) legacy: BTreeMap<u32, super::fields::LegacyScope>,
     /// Vertices already unified in, with the closedness context of the first time. A vertex
@@ -113,16 +116,25 @@ pub(crate) struct NodeCtx {
 }
 
 impl NodeCtx {
+    fn schedule_disjunction(&mut self, d: Disj) {
+        if self.disjunctions.is_empty() {
+            self.queue.push_back(Task::Disjunctions);
+        }
+        self.disjunctions.push(d);
+    }
+
     pub(crate) fn new(v: VertexId) -> NodeCtx {
         NodeCtx {
             v,
             pending: Vec::new(),
             comps: Vec::new(),
             disjunctions: Vec::new(),
+            disjunction_source: Pos::NONE,
             deferred_reads: Vec::new(),
             waiting_scalars: Vec::new(),
             waiting_disjunctions: Vec::new(),
             operand_waits: Vec::new(),
+            resolver: None,
             seen: Vec::new(),
             aliases: Vec::new(),
             legacy: BTreeMap::new(),
@@ -401,8 +413,12 @@ impl Engine {
 
     pub(super) fn complete_tasks(&mut self, mut ctx: NodeCtx) {
         let v = ctx.v;
-        if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
-            self.process_disjunctions(&mut ctx);
+        if !ctx.disjunctions.is_empty() {
+            if ctx.ancestor_cycle {
+                self.apply_disjunction_kinds(&ctx);
+            } else if self.init_arcs(v) {
+                self.process_disjunctions(&mut ctx);
+            }
         }
         for (waiting, _) in std::mem::take(&mut ctx.waiting_disjunctions) {
             crate::engine::grow_stack(|| self.complete_tasks(waiting));
@@ -462,7 +478,7 @@ impl Engine {
     /// Runs the scheduled tasks, then the chosen disjunct terms, first come first served.
     pub(crate) fn drain(&mut self, ctx: &mut NodeCtx) {
         loop {
-            if self.run_task(ctx) {
+            if self.run_task(ctx, Pos::NONE) {
                 continue;
             }
             let Some((x, env, close, d)) = ctx.terms.pop_front() else {
@@ -671,7 +687,6 @@ impl Engine {
 
     fn add_expr_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         self.count_conjunct(ctx, Some(e));
-        let target = ctx.v;
         let pos = self.prog.pos(e);
         ctx.mark_non_cyclic(close);
         match self.prog.ir(e) {
@@ -742,7 +757,7 @@ impl Engine {
                         )
                     })
                     .collect();
-                ctx.disjunctions.push(Disj {
+                ctx.schedule_disjunction(Disj {
                     key,
                     terms,
                     has_defaults,
@@ -762,40 +777,12 @@ impl Engine {
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
             | Ir::SelfRef
-            // Resolved with the vertex's state parked, as Go's `handleResolver` task runs:
-            // a lookup in the vertex meanwhile may run the tasks it has not started.
-            | Ir::Import(_) => match self.parked(ctx, |s| s.resolve_into(e, env, Some(target))) {
-                Ok(Some(w)) => {
-                    // Go's `addResolver`: the reference is where what it brings in came from.
-                    let close = CloseCtx {
-                        scope: self.reference_scope(e, env, w),
-                        via: close.via.or(Some(e)),
-                        def: self.new_def(close.def, pos),
-                        ..close
-                    };
-                    ctx.progress += 1;
-                    let w = self.current_disjunct(w, ctx.v);
-                    ctx.queue.push_back(Task::Ref {
-                        w,
-                        x: e,
-                        close,
-                        pos,
-                        chain: self.copying.clone(),
-                    });
-                }
-                Ok(None) => {
-                    let val = self.parked(ctx, |s| s.eval_expr(e, env));
-                    self.add_value_or_defer(ctx, val, e, env, close, pos);
-                }
-                Err(b) => {
-                    let p = Pending::Conj(Conjunct {
-                        expr: ConjExpr::Expr(e),
-                        env,
-                        close,
-                    });
-                    self.defer(ctx, p, b);
-                }
-            },
+            | Ir::Import(_) => ctx.queue.push_back(Task::Expr {
+                e,
+                env,
+                close,
+                chain: self.copying.clone(),
+            }),
             _ if self.is_task(e) => {
                 self.unshare_ctx(ctx);
                 ctx.queue.push_back(Task::Expr {
@@ -821,6 +808,44 @@ impl Engine {
                     self.unshare_ctx(ctx);
                 }
                 self.eval_task(ctx, e, env, close);
+            }
+        }
+    }
+
+    pub(super) fn resolve_task(
+        &mut self,
+        ctx: &mut NodeCtx,
+        e: ExprId,
+        env: EnvId,
+        close: CloseCtx,
+    ) {
+        let target = ctx.v;
+        let pos = self.prog.pos(e);
+        let prior = ctx.resolver.replace((e, close.refs));
+        let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+        let resolved = self.parked(ctx, |s| s.resolve_into(e, env, Some(target)));
+        self.ci_cyclic = outer;
+        ctx.resolver = prior;
+        match resolved {
+            Ok(Some(w)) => {
+                // Go's `addResolver`: the reference is where what it brings in came from.
+                let close = CloseCtx {
+                    scope: self.reference_scope(e, env, w),
+                    via: close.via.or(Some(e)),
+                    def: self.new_def(close.def, pos),
+                    ..close
+                };
+                ctx.progress += 1;
+                self.add_resolved(ctx, w, e, close, pos);
+            }
+            Ok(None) => unreachable!("only references are scheduled for resolution"),
+            Err(b) => {
+                let p = Pending::Conj(Conjunct {
+                    expr: ConjExpr::Expr(e),
+                    env,
+                    close,
+                });
+                self.defer(ctx, p, b);
             }
         }
     }
@@ -1355,8 +1380,7 @@ impl Engine {
             placement.via = first.via;
         }
         ctx.seen.push((w, close));
-        let conjuncts = self.store.v(w).conjuncts.clone();
-        if conjuncts.is_empty() {
+        if self.store.v(w).conjuncts.is_empty() {
             self.add_computed(ctx, w, close);
             return;
         }
@@ -1391,9 +1415,11 @@ impl Engine {
             placement.def.outer = placement.def.id;
         }
         self.copying.push(w);
-        let copied = conjuncts.len();
+        let mut copied = 0;
         let keep = close.scope != RefScope::Detached && self.keeps_closedness(w);
-        for c in conjuncts {
+        // An embedding of a field can append conjuncts to that field.
+        while let Some(c) = self.store.v(w).conjuncts.get(copied).cloned() {
+            copied += 1;
             let c = self.drop_inherited(c, keep);
             let close = self.combine_ctx(c.close, placement);
             self.add_conjunct(
@@ -1476,7 +1502,7 @@ impl Engine {
                     if self.deferred(ctx.v, key) {
                         return;
                     }
-                    ctx.disjunctions.push(Disj {
+                    ctx.schedule_disjunction(Disj {
                         key,
                         terms,
                         has_defaults,

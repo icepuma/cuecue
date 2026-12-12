@@ -417,13 +417,21 @@ impl Engine {
             let mut next = Vec::new();
             for e in envs {
                 match cl {
-                    Clause::If(cond) => {
+                    Clause::If(cond, pos) => {
                         let v = self.eval_expr(*cond, e);
                         match self.concrete(&v) {
                             Value::Bool(true) => next.push(e),
                             Value::Bool(false) => {}
                             Value::Bottom(b) => return Err(b),
-                            other => return Err(self.bool_error(*cond, e, &other).arc()),
+                            other => {
+                                // Go typeError uses the clause as the primary source
+                                // for a type mismatch and the value for incompleteness.
+                                let mut err = self.bool_error(*cond, e, &other);
+                                if !err.is_incomplete() {
+                                    err = err.first_at(*pos).primary();
+                                }
+                                return Err(err.arc());
+                            }
                         }
                     }
                     Clause::Let { label, expr } => {

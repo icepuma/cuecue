@@ -645,7 +645,7 @@ impl Engine {
                     self.write_expr(s, *src, depth);
                     s.push(' ');
                 }
-                Clause::If(x) => {
+                Clause::If(x, _) => {
                     s.push_str("if ");
                     self.write_expr(s, *x, depth);
                     s.push(' ');
@@ -671,7 +671,7 @@ impl Engine {
         self.write_expr(s, c.body, depth);
         if let Some(fb) = c.fallback {
             s.push_str(
-                if matches!(c.clauses.as_slice(), [Clause::If(_) | Clause::Try { .. }]) {
+                if matches!(c.clauses.as_slice(), [Clause::If(..) | Clause::Try { .. }]) {
                     " else "
                 } else {
                     " fallback "

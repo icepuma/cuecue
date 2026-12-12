@@ -10,10 +10,15 @@ use std::sync::Arc;
 use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, Ir, Pos};
+use crate::ir::{ArcType, BoundOp, ExprId, Ir, Pos};
 use crate::kind::{DefaultMode, Kind};
-use crate::store::{ConjExpr, DisjKey, Disjunct, Status, VertexId};
+use crate::store::{ConjExpr, Conjunct, DisjKey, Disjunct, EnvId, Status, VertexId};
 use crate::value::Value;
+
+struct PatternGroup {
+    filter: Value,
+    terms: Vec<(ExprId, EnvId)>,
+}
 
 /// Go's `CheckStructural`, with `IgnoreClosedness` and `IgnoreVacuous` when comparing
 /// finalized disjuncts and `sharedByIdentity` inside patterns.
@@ -50,6 +55,42 @@ struct Inserted {
 }
 
 impl Engine {
+    /// Go's runTask applies only the known kinds when an ancestor cycle
+    /// would send a disjunct back into its own evaluation.
+    pub(super) fn apply_disjunction_kinds(&mut self, ctx: &NodeCtx) {
+        for d in &ctx.disjunctions {
+            let Some((first, _)) = d.terms.first() else {
+                continue;
+            };
+            let mut k = Kind::BOTTOM;
+            for (term, _) in &d.terms {
+                k = k | match &term.expr {
+                    ConjExpr::Expr(e) => match self.prog.ir(*e) {
+                        Ir::Struct(s) if !self.prog.strukt(*s).has_embed() => Kind::STRUCT,
+                        Ir::List { .. } => Kind::LIST,
+                        Ir::Basic(k) => *k,
+                        Ir::Null => Kind::NULL,
+                        Ir::Bool(_) => Kind::BOOL,
+                        Ir::Num(n) => crate::num::kind(n),
+                        Ir::Str(_) => Kind::STRING,
+                        Ir::Bytes(_) => Kind::BYTES,
+                        _ => Kind::TOP,
+                    },
+                    ConjExpr::Value(Value::Func(..), _) => Kind::TOP,
+                    ConjExpr::Value(Value::Vertex(v), _) => self.store.v(self.store.deref(*v)).kind,
+                    ConjExpr::Value(val, _) => val.scalar_kind(),
+                };
+            }
+            if k != Kind::TOP {
+                let (lit, pos) = match first.expr {
+                    ConjExpr::Expr(e) => (Some(e), self.prog.pos(e)),
+                    ConjExpr::Value(_, pos) => (None, pos),
+                };
+                self.meet_kind_only(ctx.v, k, lit, pos, first.close.def.id);
+            }
+        }
+    }
+
     /// Go's `processDisjunctions`: the disjunctions of `v` fold left into a cross product.
     /// Each step evaluates every partial result with each term of the next disjunction (the
     /// later disjunctions deferred), drops failures and duplicates, and combines default
@@ -58,7 +99,10 @@ impl Engine {
     pub(crate) fn process_disjunctions(&mut self, ctx: &mut NodeCtx) {
         let v = ctx.v;
         // Go's c.src is the operand that started this pending disjunction.
-        let source = ctx.waiting_disjunctions.first().map_or(Pos::NONE, |w| w.1);
+        let source = ctx
+            .waiting_disjunctions
+            .first()
+            .map_or(ctx.disjunction_source, |w| w.1);
         let disjs = ctx.disjunctions.clone();
         let ex = self.store.v(v).extra.as_ref();
         let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
@@ -694,51 +738,78 @@ impl Engine {
         same
     }
 
+    /// Go's insertConstraint groups declarations by evaluated filter, in
+    /// order of first occurrence. Keep the original indices for closedness.
+    fn pattern_groups(&mut self, v: VertexId) -> Vec<PatternGroup> {
+        let mut groups: Vec<PatternGroup> = Vec::new();
+        let node = self.store.v(v);
+        let fields = node
+            .patterns()
+            .iter()
+            .map(|p| (Some(p.filter), 0, p.value, p.env));
+        let rest = node
+            .extra
+            .iter()
+            .flat_map(|e| e.list_rest.iter().zip(&e.list_rest_start))
+            .map(|(&(expr, env, _), &start)| (None, start, expr, env));
+        for (filter, start, expr, env) in fields.chain(rest).collect::<Vec<_>>() {
+            let filter = match filter {
+                Some(e) => self.eval_expr(e, env),
+                None => Value::Bound(BoundOp::Ge, Arc::new(Value::int(i64::from(start)))),
+            };
+            if let Some(group) = groups
+                .iter_mut()
+                .find(|g| self.same_value(&g.filter, &filter))
+            {
+                if !group
+                    .terms
+                    .iter()
+                    .any(|&(x, e)| x == expr && self.env_equal(e, env))
+                {
+                    group.terms.push((expr, env));
+                }
+            } else {
+                groups.push(PatternGroup {
+                    filter,
+                    terms: vec![(expr, env)],
+                });
+            }
+        }
+        groups
+    }
+
+    fn pattern_constraint(&mut self, terms: &[(ExprId, EnvId)]) -> VertexId {
+        let (expr, env) = terms[0];
+        let v = self.temp_vertex(ConjExpr::Expr(expr), env);
+        self.store
+            .vm(v)
+            .conjuncts
+            .extend(terms[1..].iter().map(|&(e, env)| Conjunct {
+                expr: ConjExpr::Expr(e),
+                env,
+                close: crate::store::CloseCtx::default(),
+            }));
+        self.finalize(v);
+        v
+    }
+
     fn equal_patterns(&mut self, x: VertexId, y: VertexId, cmp: &mut Comparison) -> bool {
-        let (a, b) = (self.store.v(x), self.store.v(y));
-        if cmp.disjunction && Self::fixed_length_list(a) {
+        if cmp.disjunction && Self::fixed_length_list(self.store.v(x)) {
             return true;
         }
-        // A list ellipsis is a pattern over indices at or above its starting index.
-        let patterns = |v: &crate::store::Vertex| {
-            let fields = v
-                .patterns()
-                .iter()
-                .map(|p| (Some(p.filter), p.value, p.env));
-            let rest = v
-                .extra
-                .iter()
-                .flat_map(|e| &e.list_rest)
-                .map(|&(expr, env, _)| (None, expr, env));
-            fields.chain(rest).collect::<Vec<_>>()
-        };
-        if a.extra
-            .iter()
-            .flat_map(|e| &e.list_rest_start)
-            .ne(b.extra.iter().flat_map(|e| &e.list_rest_start))
-        {
-            return false;
-        }
-        let (lhs, rhs) = (patterns(a), patterns(b));
+        let (lhs, rhs) = (self.pattern_groups(x), self.pattern_groups(y));
         if lhs.len() != rhs.len() {
             return false;
         }
-        for ((f, p, env), (g, q, other)) in lhs.into_iter().zip(rhs) {
-            if let (Some(f), Some(g)) = (f, g) {
-                let (f, g) = (self.eval_expr(f, env), self.eval_expr(g, other));
-                if !self.equal_structural(&f, &g, cmp) {
-                    return false;
-                }
-            } else if f != g {
+        for (p, q) in lhs.into_iter().zip(rhs) {
+            if !self.equal_structural(&p.filter, &q.filter, cmp) {
                 return false;
             }
-            if p == q && env == other {
+            if p.terms == q.terms {
                 continue;
             }
-            let a = self.temp_vertex(ConjExpr::Expr(p), env);
-            let b = self.temp_vertex(ConjExpr::Expr(q), other);
-            self.finalize(a);
-            self.finalize(b);
+            let a = self.pattern_constraint(&p.terms);
+            let b = self.pattern_constraint(&q.terms);
             if !self.equal_structural(&Value::Vertex(a), &Value::Vertex(b), cmp) {
                 return false;
             }

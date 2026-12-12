@@ -13,16 +13,8 @@ use crate::store::{CloseCtx, EnvId, VertexId};
 /// cycle through copies is still seen when the task runs.
 #[derive(Clone, Debug)]
 pub(crate) enum Task {
-    /// `handleResolver`: a resolved reference, unified in when run.
-    Ref {
-        w: VertexId,
-        /// The reference.
-        x: ExprId,
-        close: CloseCtx,
-        pos: Pos,
-        chain: Vec<VertexId>,
-    },
-    /// `handleExpr`: an operator, call or other evaluated expression.
+    Disjunctions,
+    /// `handleResolver` or `handleExpr`, according to the expression kind.
     Expr {
         e: ExprId,
         env: EnvId,
@@ -81,22 +73,12 @@ impl Engine {
 
     /// Runs the next scheduled task, if any: first come first served, so tasks it schedules
     /// queue behind the others.
-    pub(crate) fn run_task(&mut self, ctx: &mut NodeCtx) -> bool {
+    pub(crate) fn run_task(&mut self, ctx: &mut NodeCtx, source: Pos) -> bool {
         let Some(t) = ctx.queue.pop_front() else {
             return false;
         };
         match t {
-            Task::Ref {
-                w,
-                x,
-                close,
-                pos,
-                chain,
-            } => {
-                let outer = std::mem::replace(&mut self.copying, chain);
-                self.add_resolved(ctx, w, x, close, pos);
-                self.copying = outer;
-            }
+            Task::Disjunctions => ctx.disjunction_source = source,
             Task::Expr {
                 e,
                 env,
@@ -104,7 +86,11 @@ impl Engine {
                 chain,
             } => {
                 let outer = std::mem::replace(&mut self.copying, chain);
-                self.eval_task(ctx, e, env, close);
+                if self.is_task(e) {
+                    self.eval_task(ctx, e, env, close);
+                } else {
+                    self.resolve_task(ctx, e, env, close);
+                }
                 self.copying = outer;
             }
             Task::Dynamic {
@@ -147,7 +133,7 @@ impl Engine {
     /// (`state.process(valueKnown|fieldConjunctsKnown, attemptOnly)`). Only a vertex one of
     /// whose tasks is evaluating has its tasks here; one expanding otherwise has its state
     /// in use.
-    pub(crate) fn run_unstarted(&mut self, p: VertexId) {
+    pub(crate) fn run_unstarted(&mut self, p: VertexId, source: Pos) {
         let Some(i) = self.parked.iter().rposition(|c| c.v == p) else {
             return;
         };
@@ -156,7 +142,7 @@ impl Engine {
         }
         let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(p));
         let outer = std::mem::replace(&mut self.attempt_only, true);
-        while self.run_task(&mut ctx) {}
+        crate::engine::grow_stack(|| while self.run_task(&mut ctx, source) {});
         self.attempt_only = outer;
         self.parked[i] = ctx;
     }

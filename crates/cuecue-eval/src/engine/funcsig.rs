@@ -341,7 +341,7 @@ impl Engine {
     }
 
     /// Go's `Environment.Equal`: the same parent and the same vertex.
-    fn env_equal(&self, a: EnvId, b: EnvId) -> bool {
+    pub(super) fn env_equal(&self, a: EnvId, b: EnvId) -> bool {
         if a == b {
             return true;
         }
@@ -730,7 +730,7 @@ fn walk_comprehension(
                 }
                 depth += 1;
             }
-            Clause::If(x) => {
+            Clause::If(x, _) => {
                 if !walk_escapes(prog, *x, depth, out) {
                     return false;
                 }

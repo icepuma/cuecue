@@ -1191,3 +1191,67 @@ fn later_selections_keep_all_nested_field_errors() {
     let earlier = "#D: {port?: int}\nx: #D & {port: z.b.E, z: {a:1, b: E:2}}";
     assert_eq!(export(earlier).unwrap_err(), "x.z: field not allowed");
 }
+
+#[test]
+fn inline_selection_can_follow_distinct_bindings() {
+    for operand in ["({} & input)", "{input}", "(input & {})"] {
+        ok(
+            &"_lib: {input: result: _,result: OPERAND.result}
+        _a: _lib & {input: _b}
+        _b: _lib & {input: _c}
+        _c: _lib & {input: _d}
+        _d: _lib & {input: {result:42}}
+        answer: _a.result"
+                .replace("OPERAND", operand),
+            r#"{"answer":42}"#,
+        );
+    }
+    fails_fast(
+        "f: {objects: ({} & IMPORT).objects, IMPORT: f & {}}",
+        "structural cycle",
+    );
+    fails_fast("f: out: (f & {}).out", "structural cycle");
+}
+
+#[test]
+fn equal_pattern_filters_combine_their_constraints() {
+    fails(
+        "a: {[string]:int} | ({[string]:number} & {[string]:int}) | 4",
+        "incomplete value {} | 4",
+    );
+    fails(
+        "a: {[string]:int} | ({[string]:string} & {[string]:int}) | 4",
+        "incomplete value {} | {} | 4",
+    );
+}
+
+#[test]
+fn guard_type_error_points_to_the_failing_if_and_value() {
+    let source = "n: 2\na: {if true if n {b:1}}";
+    let (mut rt, root) = compile(source).unwrap();
+    let errors = rt.export_json(root).unwrap_err();
+    let positions = &errors[0].err.pos;
+    assert_eq!(positions.len(), 2);
+    assert_eq!(&source[positions[0].offset as usize..], "if n {b:1}}");
+    assert_eq!(positions[1].offset, 3);
+}
+
+#[test]
+fn lookup_keeps_the_source_of_the_reference() {
+    for operand in ["root.foo", r#"root["foo"]"#] {
+        let source = format!("x~root: {{\nfoo: foo: 25 | 44\nfoo\nfoo: {operand}\n}}");
+        let (mut rt, root) = compile(&source).unwrap();
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(
+            errors[0].err.pos[0].offset as usize,
+            source.rfind(operand).unwrap(),
+            "{operand}"
+        );
+    }
+}
+
+#[test]
+fn lookup_can_start_many_sibling_tasks() {
+    let source = format!("_v: 1\n{}", "_v\n".repeat(512));
+    ok(&source, "1");
+}

@@ -409,7 +409,12 @@ impl Engine {
         self.expand(p);
         let mut p = self.store.deref(p);
         if self.store.v(p).status == Status::Expanding {
-            self.run_unstarted(p);
+            let source = self
+                .parked
+                .last()
+                .and_then(|ctx| ctx.resolver)
+                .map_or(pos, |(e, _)| self.prog.pos(e));
+            self.run_unstarted(p, source);
             p = self.store.deref(p);
         }
         // Selecting into a disjunction uses its default, a vertex without conjuncts of its

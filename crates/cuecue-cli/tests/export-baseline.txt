@@ -720,6 +720,7 @@ cue/benchmarks/functions msg
 cue/benchmarks/inlinedisjunction
 cue/benchmarks/inlinedisjunction msg
 cue/benchmarks/issue1684
+cue/benchmarks/issue1684 msg
 cue/benchmarks/issue2176
 cue/benchmarks/issue2176 msg
 cue/benchmarks/issue3307
@@ -850,6 +851,7 @@ cue/comprehensions/fields msg
 cue/comprehensions/for
 cue/comprehensions/for msg
 cue/comprehensions/iferror
+cue/comprehensions/iferror msg
 cue/comprehensions/incomplete
 cue/comprehensions/incomplete msg
 cue/comprehensions/issue1732
@@ -977,6 +979,7 @@ cue/cycle/issue3393 yaml
 cue/cycle/issue3527
 cue/cycle/issue3527 yaml
 cue/cycle/issue3570
+cue/cycle/issue3570 msg
 cue/cycle/issue3571
 cue/cycle/issue3571 msg
 cue/cycle/issue3827
@@ -1021,6 +1024,7 @@ cue/cycle/issue4397 yaml
 cue/cycle/issue4399
 cue/cycle/issue4399 yaml
 cue/cycle/issue4430
+cue/cycle/issue4430 msg
 cue/cycle/issue4475
 cue/cycle/issue4475 yaml
 cue/cycle/issue4495
@@ -1588,6 +1592,7 @@ cue/references/labels msg
 cue/references/labelstop
 cue/references/labelstop yaml
 cue/references/let
+cue/references/let msg
 cue/references/letcycle
 cue/references/letcycle msg
 cue/references/optional

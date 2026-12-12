@@ -356,7 +356,7 @@ pub(crate) enum Clause {
         /// Where the clause is written.
         pos: Pos,
     },
-    If(ExprId),
+    If(ExprId, Pos),
     Let {
         label: Label,
         expr: ExprId,

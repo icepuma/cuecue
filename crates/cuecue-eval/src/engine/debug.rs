@@ -282,7 +282,7 @@ impl Engine {
                     self.debug_expr(s, *src, lvl, ind);
                     s.push(' ');
                 }
-                Clause::If(x) => {
+                Clause::If(x, _) => {
                     s.push_str("if ");
                     self.debug_expr(s, *x, lvl, ind);
                     s.push(' ');
@@ -308,7 +308,7 @@ impl Engine {
         self.debug_expr(s, c.body, lvl, ind);
         if let Some(fb) = c.fallback {
             s.push_str(
-                if matches!(c.clauses.as_slice(), [Clause::If(_) | Clause::Try { .. }]) {
+                if matches!(c.clauses.as_slice(), [Clause::If(..) | Clause::Try { .. }]) {
                     " else "
                 } else {
                     " fallback "

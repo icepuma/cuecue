@@ -214,7 +214,7 @@ impl Runtime {
                     ..
                 }
                 | Clause::For { src: x, .. }
-                | Clause::If(x)
+                | Clause::If(x, _)
                 | Clause::Let { expr: x, .. } => {
                     self.mark_marked(*x, m);
                 }
@@ -386,7 +386,7 @@ impl Runtime {
                     self.mark_expr(src, env, s);
                     env = self.local_env(env, s);
                 }
-                Clause::If(x) => self.mark_expr(x, env, s),
+                Clause::If(x, _) => self.mark_expr(x, env, s),
                 Clause::Try { binding: None, .. } => {}
                 Clause::Try {
                     binding: Some((_, expr)),

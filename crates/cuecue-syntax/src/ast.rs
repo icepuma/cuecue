@@ -419,6 +419,7 @@ pub enum ExprKind {
 #[derive(Clone, Debug, Default)]
 pub struct Ast {
     pub file: File,
+    pub(crate) file_start: u32,
     pub(crate) exprs: Vec<Expr>,
     pub(crate) decls: Vec<Decl>,
     pub(crate) ids: Vec<ExprId>,
@@ -443,6 +444,12 @@ pub struct Ast {
 }
 
 impl Ast {
+    /// Byte offset of the first declaration, including file attributes and
+    /// the package clause. An empty file starts at zero (Go's `File.Pos`).
+    pub fn file_start(&self) -> u32 {
+        self.file_start
+    }
+
     /// The experiments that apply to the file and the language version it was parsed at
     /// (Go's `File.Experiment`); empty if parsing stopped before the file's attributes were read.
     pub fn experiments(&self) -> crate::version::FileExperiments {
