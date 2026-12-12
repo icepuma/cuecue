@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 472 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 477 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -57,16 +57,18 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       field…", "alias redeclared", …) as parse errors, one shared copy in
       `cuecue-syntax` (inspect, `worktree-agent-a7de8af31371d14e3`).
 - [x] Lets resolved through the let vertex, as Go.
-- [ ] Go's semantics for references into a disjunct in progress, replacing
-      `current_disjunct`, then `issue4430`. Parked work on local branches (not
-      pushed): `e2-disj-wip@b175890` (the port: lookup starts at the disjunct in
-      progress, `DerefNonDisjunct`, no forwarding when v is a disjunct) and
-      `e2-issue4430-v2@23557d2` (non-rooted `detectCycle` for inline values,
-      let `refTarget`, `processResolver`'s structural-cycle check). Merged
-      together (one conflict in `add_resolved`), issue4373 and issue4430 pass,
-      but `cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults`
-      is lost: it passes today only by field order. It needs Go's yield-mode
-      (partial) evaluation of fields read during a disjunct attempt first.
+- [x] `issue4430` follows distinct inputs through repeated inline selections.
+      Tests include embedded references and recursive inputs.
+- [x] `issue3570` resolves references in task order. A lookup that starts a
+      disjunction retains the source position of the reference.
+- [x] `issue1684` groups equal pattern filters before comparison. On an
+      ancestor cycle, a disjunction contributes its known kinds.
+- [x] `iferror` and `references/let` retain the positions of individual
+      guards and the first declaration in each file.
+- [ ] Replace `current_disjunct` with Go's lookup in a disjunct in progress.
+      Check `issue4373` and cycle case 052 in both field orders. The earlier
+      branch `e2-disj-wip@b175890` lost case 052 when combined with
+      `e2-issue4430-v2@23557d2`. Check partial evaluation during each attempt.
 - [x] `eval_ignore` cycle error naming `a` where Go names `b` (export, `eval -c`).
 - [x] `eval -i -c` prints non-concrete values as their errors (`eval_ignore` passes).
 - [x] `defaultsMulti` retains field declarations when equal partial alternatives
@@ -100,8 +102,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       test covers all 27 combinations of defaults and concrete values.
 - [x] The full `matchN` case matches Go. Nested defaults apply before schema
       checks. Errors retain the positions of definitions and copied values.
-- [ ] Match the 61 remaining export errors in `docs/PARITY.md`. These include
-      50 language cases and 11 cuenv cases.
+- [ ] Match the 56 remaining export errors in `docs/PARITY.md`. These include
+      45 language cases and 11 cuenv cases.
 
 ### CLI
 
