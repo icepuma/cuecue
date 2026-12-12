@@ -77,6 +77,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 ### CLI
 
+- [ ] `cue eval` still prints a passing `matchN` (cue drops it); a conflict with
+      `matchN`'s data copy prints `struct` where cue prints `{}`.
+
 - [ ] A pattern alias referenced outside its pattern (`labels.txtar`, `Z`) gives
       two extra compiler errors cue doesn't (`unreferenced alias…`, `reference "Z" not found`).
 
