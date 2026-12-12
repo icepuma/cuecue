@@ -75,8 +75,8 @@ impl Context {
                         .all(|d| self.orphan_heads.contains_key(&d.path)) =>
             {
                 for d in &inst.data {
-                    let (i, text) = &self.orphan_heads[&d.path];
-                    let mut fc = converted_comments(*i, text, package.is_some());
+                    let (i, head) = &self.orphan_heads[&d.path];
+                    let mut fc = converted_comments(*i, head, package.is_some());
                     fc.package = package.map(str::to_owned);
                     files.push(fc);
                 }
@@ -119,8 +119,8 @@ impl Context {
             package: f.package.clone().filter(|p| p != "_"),
             ..FileComments::default()
         };
-        if let Some(i) = self.interpreted.get(&(f.path.clone(), f.src.clone())) {
-            let mut fc = converted_comments(*i, src, out.package.is_some());
+        if let Some((i, head)) = self.interpreted.get(&(f.path.clone(), f.src.clone())) {
+            let mut fc = converted_comments(*i, head, out.package.is_some());
             fc.package = out.package;
             return finish(fc);
         }
@@ -300,25 +300,16 @@ fn merge_docs(t: &mut Tree<'static>, cgs: Vec<NodeId>) -> Vec<NodeId> {
     doc.into_iter().chain(rest).collect()
 }
 
-/// The comments of a converted schema: where Go's generator attaches its title (the leading
-/// comment), which the text cannot show. JSON Schema makes it a file comment; `OpenAPI` the
-/// package clause's doc, or, without a package, a comment declaration that is not printed.
-fn converted_comments(i: Interpretation, src: &str, package: bool) -> FileComments {
-    let parsed = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
-    let ast = &parsed.ast;
+/// The comments of a converted schema: where Go's generator attaches its title (`head`, the
+/// file's comment). JSON Schema makes it a file comment; `OpenAPI` the package clause's doc,
+/// or, without a package, a comment declaration that is not printed.
+fn converted_comments(i: Interpretation, head: &[String], package: bool) -> FileComments {
     let mut out = FileComments::default();
-    let lead = ast
-        .comments()
-        .first()
-        .filter(|g| src[..g.span.start as usize].trim().is_empty());
-    let Some(g) = lead else {
+    if head.is_empty() {
         return out;
-    };
+    }
     // Generated comments have no position.
-    let comments = ast[g.comments]
-        .iter()
-        .map(|s| (s.text(src).trim_end().to_owned(), RelPos::None))
-        .collect();
+    let comments = head.iter().map(|l| (l.clone(), RelPos::None)).collect();
     let group = |doc| Group {
         comments,
         doc,

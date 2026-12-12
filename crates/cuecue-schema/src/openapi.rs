@@ -53,10 +53,12 @@ pub fn extract_with_map(
     cfg: &Config,
 ) -> Result<(String, Vec<(u32, u32)>), Error> {
     let root = data.root().ok_or_else(|| Error::msg("empty input"))?.id();
-    extract_document(data, root, name, src, format, cfg)
+    extract_document(data, root, name, src, format, cfg).map(|c| (c.text, c.map))
 }
 
-/// Like [`extract_with_map`], for document `root` of `data` (a YAML stream has several).
+/// Like [`extract_with_map`], for document `root` of `data` (a YAML stream has several),
+/// as [`cuecue::Converted`] with the number of `//` lines the text starts with that are the
+/// file's own comment.
 pub fn extract_document(
     data: &Data<'_>,
     root: cuecue_encoding::NodeId,
@@ -64,7 +66,7 @@ pub fn extract_document(
     src: &str,
     format: Format,
     cfg: &Config,
-) -> Result<(String, Vec<(u32, u32)>), Error> {
+) -> Result<cuecue::Converted, Error> {
     let doc = Doc::new(data, root, name, src, format);
     let r = doc.root();
     let version = doc
@@ -162,7 +164,8 @@ pub fn extract_document(
     }
     out.extend_from_slice(body);
     let new = o.push(Node::File { decls: out });
-    Ok(o.print_with_map(new))
+    let (text, map) = o.print_with_map(new);
+    Ok(cuecue::Converted::new(text, map, o.head_lines(new)))
 }
 
 /// Like [`extract`], decoding `src` as JSON or, for `.yaml`/`.yml` names, YAML.

@@ -458,10 +458,12 @@ pub fn extract_with_map(
     cfg: &ExtractConfig,
 ) -> Result<(String, Vec<(u32, u32)>), Error> {
     let root = data.root().ok_or_else(|| Error::msg("empty input"))?.id();
-    extract_document(data, root, name, src, format, cfg)
+    extract_document(data, root, name, src, format, cfg).map(|c| (c.text, c.map))
 }
 
-/// Like [`extract_with_map`], for document `root` of `data` (a YAML stream has several).
+/// Like [`extract_with_map`], for document `root` of `data` (a YAML stream has several),
+/// as [`cuecue::Converted`] with the number of `//` lines the text starts with that are the
+/// file's own comment.
 pub fn extract_document(
     data: &Data<'_>,
     root: cuecue_encoding::NodeId,
@@ -469,7 +471,7 @@ pub fn extract_document(
     src: &str,
     format: Format,
     cfg: &ExtractConfig,
-) -> Result<(String, Vec<(u32, u32)>), Error> {
+) -> Result<cuecue::Converted, Error> {
     let doc = Doc::new(data, root, name, src, format);
     let r = doc.root();
     let version = match cfg.version {
@@ -503,7 +505,8 @@ pub fn extract_document(
     };
     let (mut o, file) = extract_tree(&doc, r, &js, |_, _| Vec::new())?;
     arrange_decls(&mut o, file);
-    Ok(o.print_with_map(file))
+    let (text, map) = o.print_with_map(file);
+    Ok(cuecue::Converted::new(text, map, o.head_lines(file)))
 }
 
 /// Go's `arrangeDecls`: `openapi` and `info` first, then the definitions, then the rest of

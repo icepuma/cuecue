@@ -62,6 +62,9 @@ pub struct DataOptions {
     pub after_files: bool,
 }
 
+/// A generated file's source, and the map of its offsets into it.
+type Remap = (String, Vec<(u32, u32)>);
+
 /// Holds everything one evaluation needs. Values are handles into it.
 pub struct Context {
     pub(crate) rt: Runtime,
@@ -78,12 +81,14 @@ pub struct Context {
     pub(crate) interpreter: Option<crate::interpret::Interpreter>,
     /// Generated CUE files by (path, text): the source they were converted from and the
     /// map of their offsets into it.
-    remaps: HashMap<(String, String), crate::interpret::Converted>,
-    /// The interpretation of converted files, by path and CUE source (for their comments).
-    pub(crate) interpreted: HashMap<(String, String), cuecue_load::Interpretation>,
-    /// Schema files read as values (no other data): the interpretation and converted CUE of
-    /// their first document, by path, for the comments `cue def` prints.
-    pub(crate) orphan_heads: HashMap<String, (cuecue_load::Interpretation, String)>,
+    remaps: HashMap<(String, String), Remap>,
+    /// The interpretation of converted files, by path and CUE source, with the generator's
+    /// comment of the file (for their comments).
+    pub(crate) interpreted: HashMap<(String, String), (cuecue_load::Interpretation, Vec<String>)>,
+    /// Schema files read as values (no other data): the interpretation and the generator's
+    /// comment of the file of their first document, by path, for the comments `cue def`
+    /// prints.
+    pub(crate) orphan_heads: HashMap<String, (cuecue_load::Interpretation, Vec<String>)>,
 }
 
 impl std::fmt::Debug for Context {
