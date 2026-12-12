@@ -54,7 +54,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Go's `astutil.Resolve` checks after parsing ("cannot have both alias and
       field…", "alias redeclared", …) as parse errors, one shared copy in
       `cuecue-syntax` (inspect, `worktree-agent-a7de8af31371d14e3`).
-- [ ] Lets resolved through the let vertex, as Go (E2), then `issue4430`:
+- [x] Lets resolved through the let vertex, as Go.
+- [ ] `issue4430` (E2):
       `detectCycle`'s non-rooted branch (patch on branch `e2-issue4430-wip`;
       alone it hangs issue4495 and loses issue4210/4373 exports).
 
