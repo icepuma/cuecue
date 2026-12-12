@@ -80,6 +80,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 - [ ] `cue eval` still prints a passing `matchN` (cue drops it); a conflict with
       `matchN`'s data copy prints `struct` where cue prints `{}`.
+      Cause of the first: `matchN` checks each schema with `Call::final_errors`,
+      which requires concreteness; Go validates with `{ReportIncomplete, Final}`.
+      Use non-concrete validation (as `check_final_partial`); `matchIf` too.
 
 - [x] A pattern alias referenced outside its pattern (`labels.txtar`, `Z`) gives
       two extra compiler errors cue doesn't (`unreferenced alias…`, `reference "Z" not found`).
