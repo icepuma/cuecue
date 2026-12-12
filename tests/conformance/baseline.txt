@@ -891,6 +891,7 @@ cue/disjunctions/elimination
 cue/disjunctions/embed
 cue/disjunctions/embed msg
 cue/disjunctions/errors
+cue/disjunctions/errors msg
 cue/disjunctions/incomplete
 cue/disjunctions/incomplete msg
 cue/disjunctions/issue1445
@@ -1433,10 +1434,13 @@ cuenv/reject/service-typo msg
 cuenv/reject/service-typo-typed
 cuenv/reject/service-typo-typed msg
 cuenv/reject/task-both-modes
+cuenv/reject/task-both-modes msg
 cuenv/reject/task-input-parent-path
+cuenv/reject/task-input-parent-path msg
 cuenv/reject/task-typo
 cuenv/reject/task-typo msg
 cuenv/reject/task-typo-typed
+cuenv/reject/task-typo-typed msg
 cuenv/reject/top-level-typo
 cuenv/reject/top-level-typo msg
 cuenv/reject/vcs-typo

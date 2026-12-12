@@ -11,7 +11,7 @@ use crate::engine::Engine;
 use crate::engine::expr::ReadMode;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, BoundOp, ExprId, Ir, Pos};
+use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos};
 use crate::kind::{DefaultMode, Kind};
 use crate::store::{ConjExpr, Conjunct, DisjKey, Disjunct, EnvId, Status, VertexId};
 use crate::value::Value;
@@ -53,6 +53,7 @@ struct Inserted {
     scalars: Vec<Value>,
     checks: Vec<Value>,
     tasks: Vec<(u8, u32)>,
+    fields: crate::hash::FxMap<crate::label::Label, (ArcType, Vec<Conjunct>)>,
 }
 
 impl Engine {
@@ -473,7 +474,8 @@ impl Engine {
             if xs.status != ys.status {
                 return false;
             }
-            let (px, py) = (self.inserted(x), self.inserted(y));
+            let (a, b) = (xs.conjuncts.clone(), ys.conjuncts.clone());
+            let (px, py) = (self.inserted(a), self.inserted(b));
             return self.same_inserted(&px, &py);
         }
         let (ax, ay) = (xs.arcs.clone(), ys.arcs.clone());
@@ -517,30 +519,59 @@ impl Engine {
     /// Go's view of an unevaluated vertex in `equalPartialNode`: the literal values
     /// inserted at once and the expressions scheduled as tasks (`equalTasks` compares those
     /// by expression only).
-    fn inserted(&mut self, v: VertexId) -> Inserted {
+    fn inserted(&mut self, conjuncts: Vec<Conjunct>) -> Inserted {
         let mut r = Inserted {
             kind: Kind::TOP,
             has_top: false,
             scalars: Vec::new(),
             checks: Vec::new(),
             tasks: Vec::new(),
+            fields: crate::hash::FxMap::default(),
         };
-        for c in self.store.v(v).conjuncts.clone() {
+        let mut operands = Vec::new();
+        for c in conjuncts {
             match c.expr {
-                ConjExpr::Expr(e) => match self.prog.ir(e).clone() {
-                    Ir::Top => r.has_top = true,
-                    Ir::Basic(k) => r.kind = r.kind & k,
-                    Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => {
-                        let val = self.eval_expr(e, c.env);
-                        r.kind = r.kind & val.scalar_kind();
-                        r.scalars.push(val);
+                ConjExpr::Expr(e) => {
+                    self.and_operands(e, &mut operands);
+                    for e in operands.drain(..) {
+                        match self.prog.ir(e).clone() {
+                            Ir::Top => r.has_top = true,
+                            Ir::Bottom(_) => r.kind = Kind::BOTTOM,
+                            Ir::Struct(s) => {
+                                if !self.prog.strukt(s).has_embed() {
+                                    r.kind = r.kind & Kind::STRUCT;
+                                }
+                                // initArcs merges repeated labels, including
+                                // fields from separate struct conjuncts.
+                                for decl in &self.prog.strukt(s).decls {
+                                    if let Decl::Field { label, arc, value } = *decl {
+                                        let (at, terms) = r
+                                            .fields
+                                            .entry(label)
+                                            .or_insert_with(|| (arc, Vec::new()));
+                                        *at = at.unify(arc);
+                                        terms.push(Conjunct {
+                                            expr: ConjExpr::Expr(value),
+                                            ..c
+                                        });
+                                    }
+                                }
+                                r.tasks.push((0, e.0));
+                            }
+                            Ir::Basic(k) => r.kind = r.kind & k,
+                            Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => {
+                                let val = self.eval_expr(e, c.env);
+                                r.kind = r.kind & val.scalar_kind();
+                                r.scalars.push(val);
+                            }
+                            Ir::Bound { x, .. } if !self.is_task_expr(x) => {
+                                let val = self.eval_expr(e, c.env);
+                                r.checks.push(val);
+                            }
+                            _ => r.tasks.push((0, e.0)),
+                        }
                     }
-                    Ir::Bound { x, .. } if !self.is_task_expr(x) => {
-                        let val = self.eval_expr(e, c.env);
-                        r.checks.push(val);
-                    }
-                    _ => r.tasks.push((0, e.0)),
-                },
+                }
                 ConjExpr::Value(Value::Vertex(w), _) => {
                     r.tasks.push((1, w.0));
                 }
@@ -595,25 +626,33 @@ impl Engine {
     /// A field not evaluated yet has failed if the literal values Go would have inserted
     /// into it conflict.
     pub(crate) fn init_arcs(&mut self, v: VertexId) -> bool {
+        let mut pending = Vec::new();
         for a in self.store.v(v).arcs.clone() {
             let x = self.store.v(a);
-            let member = x.arc_type == ArcType::Member;
-            let failed = if x.status == Status::Unprocessed {
-                let r = self.inserted(a);
-                let s = r.scalars;
-                r.kind.is_bottom()
-                    || s.split_first()
-                        .is_some_and(|(p, rest)| rest.iter().any(|q| !self.same_value(p, q)))
-            } else {
-                x.err.as_ref().is_some_and(|e| !e.is_incomplete())
-            };
-            if failed {
-                if member {
+            if x.status == Status::Unprocessed {
+                pending.push((x.arc_type, x.conjuncts.clone()));
+            } else if x.err.as_ref().is_some_and(|e| !e.is_incomplete()) {
+                if x.arc_type == ArcType::Member {
                     return false;
                 }
             } else if !self.init_arcs(a) {
                 return false;
             }
+        }
+        // Go initializes nested literal fields before running any resolver.
+        while let Some((arc, conjuncts)) = pending.pop() {
+            let r = self.inserted(conjuncts);
+            if r.kind.is_bottom()
+                || r.scalars
+                    .split_first()
+                    .is_some_and(|(p, rest)| rest.iter().any(|q| !self.same_value(p, q)))
+            {
+                if arc == ArcType::Member {
+                    return false;
+                }
+                continue;
+            }
+            pending.extend(r.fields.into_values());
         }
         true
     }
@@ -635,6 +674,9 @@ impl Engine {
         source: Pos,
     ) {
         let b = self.disjunct_error(v, others, user, source);
+        // The alternatives have already collected their field errors.
+        // Revisiting the original arcs must not add another alternative.
+        self.store.vm(v).extra().task_error_committed = true;
         // Only failed branches reach this point. Their cycle errors remain
         // failures on the enclosing disjunction, even after deduplication.
         if b.code == ErrCode::Cycle {
@@ -920,6 +962,11 @@ impl Engine {
         if x.status != Status::Final && x.status != Status::Finalizing {
             return None;
         }
+        if let Some((_, child)) = x.extra.as_ref().and_then(|e| e.child_err.as_ref())
+            && !child.close_check
+        {
+            return Some(child.clone());
+        }
         let close_errs = x.extra.as_ref().map_or_default(|e| e.close_errs.clone());
         let arcs = x.arcs.clone();
         // Go's `completeAllArcs`: the first error of a field, before `checkTypos` marks the
@@ -993,7 +1040,10 @@ impl Engine {
         let extra = pos.first().map_or_default(|e| input_positions(e));
         if let [only] = disjuncts.as_slice() {
             let mut b = (**only).clone();
+            // collectErrors creates a new bottom even for a single
+            // message. The failed alternative owns any closedness check.
             b.code = code;
+            b.close_check = false;
             return b.at_all(&extra).arc();
         }
         let mut b = Bottom::new(

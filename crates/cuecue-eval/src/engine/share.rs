@@ -319,7 +319,7 @@ impl Engine {
     }
 
     /// The operands of a conjunction `e`, descending into nested conjunctions, or `e` itself.
-    fn and_operands(&self, e: ExprId, out: &mut Vec<ExprId>) {
+    pub(super) fn and_operands(&self, e: ExprId, out: &mut Vec<ExprId>) {
         match self.prog.ir(e) {
             Ir::Unify(x, y) => {
                 let (x, y) = (*x, *y);

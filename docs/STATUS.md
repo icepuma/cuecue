@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 512 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 516 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -153,8 +153,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Match `cue/eval/sharing`. Keep the original target of a shared reference
       in each alternative. Select list element defaults in `list.FlattenN` at
       depth zero and preserve the source of a cycle during finalization.
-- [ ] Match the 21 remaining export errors in `docs/PARITY.md`. These include
-      16 language cases and 5 cuenv cases.
+- [x] Match `cue/disjunctions/errors` and the three cuenv task diagnostics.
+      Check nested literal conflicts before evaluating alternatives. Combine
+      pending task errors with the first failed field. Keep a custom error
+      from a later field if a previous lookup already evaluated that field.
+- [ ] Match the 17 remaining export errors in `docs/PARITY.md`. These include
+      15 language cases and 2 cuenv cases.
 
 ### CLI
 

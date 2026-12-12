@@ -1710,6 +1710,54 @@ mod tests {
     }
 
     #[test]
+    fn literal_conflicts_precede_disjunction_tasks() {
+        for (src, path, msg) in [
+            ("x: {a:1&2} & (2|3)", "x.a", "conflicting values 2 and 1"),
+            (
+                "x: {a:{b:1}&{b:2}} & (2|3)",
+                "x.a.b",
+                "conflicting values 2 and 1",
+            ),
+            (
+                "x: {a:_|_} & (2|3)",
+                "",
+                "explicit error (_|_ literal) in source",
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert_eq!(errors[0].path, path);
+            assert_eq!(errors[0].msg, msg);
+        }
+        let errors = export_diagnostics("x: {a:(1+2)&5} & (2|3)");
+        assert_eq!(errors[0].msg, "2 errors in empty disjunction:");
+    }
+
+    #[test]
+    fn disjunct_combines_pending_errors_with_the_first_failed_field() {
+        let errors = export_diagnostics("x: {a:1&2, _|_} | {d:3 & 4}");
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert_eq!(errors[0].msg, "3 errors in empty disjunction:");
+        assert_eq!(errors[1].path, "x.a");
+        assert_eq!(errors[2].path, "x.d");
+        assert_eq!(errors[3].msg, "explicit error (_|_ literal) in source");
+    }
+
+    #[test]
+    fn an_earlier_lookup_can_expose_a_later_custom_error() {
+        let errors = export_diagnostics(
+            "#A:{a:int}\nx:{early?:later, B:#A & {b:1}, later:c:error(\"custom\")} | {d:3 & 4}",
+        );
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].path, "x.later.c");
+        assert_eq!(errors[0].msg, "custom");
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:2:40", "./x.cue:2:62", "./x.cue:2:66"]
+        );
+    }
+
+    #[test]
     fn custom_error_inherits_the_severity_of_a_child_conflict() {
         let errors =
             export_diagnostics("x: {a:1, b:{v:1,w:1}, *{} | error(\"bad\")}\nx:b:#D\n#D:{}");

@@ -236,14 +236,27 @@ impl Engine {
         for err in mismatches {
             self.add_err(v, err.arc());
         }
-        // Go's `completeAllArcs`: the first fatal error of a field (or required field) that
-        // `faultsParent` becomes the error of `v` (`AddChildError`).
-        if let Some(f) = arcs.iter().find_map(|&a| self.fatal_child(a)) {
-            // AddChildError keeps the parent's own message and the worse code.
-            match &mut self.store.vm(v).err {
-                Some(own) if own.code > f.1.code => std::sync::Arc::make_mut(own).code = f.1.code,
-                Some(_) => {}
-                None => self.store.vm(v).extra().child_err = Some(f),
+        // Go's completeAllArcs stops at the first fatal field in a disjunct.
+        // A later field may already hold a custom error from an earlier read.
+        let mut failures = arcs.iter().filter_map(|&a| self.fatal_child(a));
+        if let Some(mut first) = failures.next() {
+            if first.1.close_check
+                && let Some(user) = failures.find(|(_, e)| e.code == crate::error::ErrCode::User)
+            {
+                first = user;
+            }
+            // AddChildError sets the base value before unify commits pending
+            // task errors. A shallow read may already have committed them.
+            let x = self.store.vm(v);
+            match x.err.take() {
+                Some(mut own) if x.extra.as_ref().is_some_and(|e| e.task_error_committed) => {
+                    if own.code > first.1.code {
+                        std::sync::Arc::make_mut(&mut own).code = first.1.code;
+                    }
+                    x.err = Some(own);
+                }
+                Some(own) => x.err = Some(crate::error::combine(first.1, own)),
+                None => x.extra().child_err = Some(first),
             }
         }
         let x = self.store.v(v);
@@ -257,7 +270,7 @@ impl Engine {
             self.check_closedness(v);
         }
         let node = self.store.v(v);
-        if node.err.is_none()
+        if node.err.as_ref().is_none_or(|b| b.close_check)
             && let Some(ex) = &node.extra
             && ex.child_err.as_ref().is_none_or(|(_, b)| b.close_check)
             && let Some((a, b)) = ex.close_errs.first()
@@ -268,7 +281,10 @@ impl Engine {
                     .children
                     .extend(ex.close_errs.iter().skip(1).map(|(_, b)| b.clone()));
             }
-            self.store.vm(v).extra().child_err = Some((*a, err));
+            let failure = (*a, err);
+            let x = self.store.vm(v);
+            x.err = None;
+            x.extra().child_err = Some(failure);
         }
         self.run_post_checks(v);
         self.run_default_checks(v);
