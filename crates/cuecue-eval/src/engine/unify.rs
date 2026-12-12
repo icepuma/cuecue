@@ -301,7 +301,6 @@ impl Engine {
         if ctx.disjunctions.is_empty() && self.in_disjunct(v) {
             self.check_closedness(v);
         }
-        self.check_list_len(v);
         // Go's Disjunctions task runs whatever errors the node has: the disjuncts inherit them.
         if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
@@ -1333,16 +1332,14 @@ impl Engine {
         }
         if wx.is_list {
             self.mark_list(v, Pos::NONE, lit, close.def.id);
-            let n = wx.arcs.len();
-            // A list created open (`@experiment(openlists)` data, Go's `ListMarker.IsOpen`)
-            // has no length to copy.
-            let open_data = wx.extra.as_ref().is_none_or(|e| e.list_len.is_none())
-                && lit.is_some_and(|e| self.prog.open_lists.contains(&self.prog.pos(e).file));
             if wx.list_open {
                 self.store.vm(v).list_open = true;
-            } else if !open_data {
-                let p = lit.map_or(Pos::NONE, |e| self.prog.pos(e));
-                self.set_list_len(v, u32::try_from(n).unwrap_or(u32::MAX), p, true);
+            }
+            let closed = wx.extra.as_ref().is_some_and(|e| e.list_len.is_some());
+            let n = u32::try_from(wx.arcs.len()).unwrap_or(u32::MAX);
+            let p = lit.map_or(Pos::NONE, |e| self.prog.pos(e));
+            if !self.record_list_len(v, n, p, closed, true) {
+                return;
             }
         }
         for a in wx.arcs {

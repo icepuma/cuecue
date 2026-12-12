@@ -21,6 +21,8 @@ use crate::store::{Allowed, CloseCtx, DefId, GroupId, VertexId};
 struct Node {
     parent: GroupId,
     recursive: bool,
+    /// A closed literal closes one level but preserves an enclosing definition.
+    literal: bool,
     /// The closing instance the group belongs to: itself for a definition, `close()` or
     /// nested copy of one, the instance's group for its fields (Go's defID).
     base: GroupId,
@@ -53,6 +55,7 @@ impl Default for Groups {
             nodes: vec![Node {
                 parent: GroupId::NONE,
                 recursive: false,
+                literal: false,
                 base: GroupId::NONE,
             }],
             child: FxMap::default(),
@@ -69,6 +72,7 @@ impl Groups {
         self.nodes.push(Node {
             parent,
             recursive,
+            literal: false,
             base: id,
         });
         id
@@ -102,6 +106,12 @@ impl Groups {
     /// A fresh group (for `close()`: not recursive).
     pub(crate) fn fresh(&mut self, recursive: bool) -> GroupId {
         self.add(GroupId::NONE, recursive)
+    }
+
+    pub(crate) fn closed_literal(&mut self, parent: GroupId) -> GroupId {
+        let g = self.add(parent, false);
+        self.nodes[g.0 as usize].literal = true;
+        g
     }
 
     /// How the closing groups of `g` close (Go's `Vertex.closing`): a recursive group in
@@ -138,6 +148,9 @@ impl Groups {
             return GroupId::NONE;
         }
         let node = self.nodes[g.0 as usize];
+        if node.literal {
+            return self.child(node.parent, label);
+        }
         if !node.recursive {
             return GroupId::NONE;
         }
@@ -169,6 +182,7 @@ impl Groups {
             self.nest(node.parent, p)
         };
         let n = self.add(parent, node.recursive);
+        self.nodes[n.0 as usize].literal = node.literal;
         self.nest.insert((g, p), n);
         if node.base != g {
             let b = self.nest(node.base, p);

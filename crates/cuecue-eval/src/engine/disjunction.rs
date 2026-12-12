@@ -275,16 +275,21 @@ impl Engine {
 
     /// Go's `appendDisjunct`: adds `x` unless an equal result is there, whose default mode
     /// then becomes `Is` if `x`'s is.
-    fn append_disjunct(&mut self, out: &mut Vec<Partial>, x: Partial) {
+    fn append_disjunct(&mut self, out: &mut Vec<Partial>, mut x: Partial) {
         for d in out.iter_mut() {
-            let same = if self.comparable(&d.value) && self.comparable(&x.value) {
-                self.same_value(&d.value, &x.value)
+            let complete = self.comparable(&d.value) && self.comparable(&x.value);
+            let same = if complete {
+                self.same_value_mode(&d.value, &x.value, true)
             } else if let (Value::Vertex(a), Value::Vertex(b)) = (&d.value, &x.value) {
                 self.equal_partial(*a, *b)
             } else {
                 false
             };
             if same {
+                // Go appendDisjunct keeps the open alternative, in either order.
+                if complete && self.closed_disjunct(&d.value) && !self.closed_disjunct(&x.value) {
+                    std::mem::swap(d, &mut x);
+                }
                 if x.mode == DefaultMode::Is {
                     d.mode = DefaultMode::Is;
                 }
@@ -500,8 +505,20 @@ impl Engine {
         self.add_err(v, b);
     }
 
+    fn closed_disjunct(&self, value: &Value) -> bool {
+        let Value::Vertex(w) = value else {
+            return false;
+        };
+        let v = self.store.v(self.store.deref(*w));
+        v.closed_recursive || v.allowed().iter().any(|a| !a.open)
+    }
+
     /// Equality of evaluated values, including non-concrete ones (for deduplication).
     fn same_value(&mut self, a: &Value, b: &Value) -> bool {
+        self.same_value_mode(a, b, false)
+    }
+
+    fn same_value_mode(&mut self, a: &Value, b: &Value, ignore_closedness: bool) -> bool {
         // Go's `equalTerminal`: function values by `equalFuncValues`, builtins with their
         // types.
         let func = |e: &Self, v: &Value| match v {
@@ -550,7 +567,7 @@ impl Engine {
         if xs.is_struct != ys.is_struct || xs.is_list != ys.is_list || xs.kind != ys.kind {
             return false;
         }
-        if xs.allowed().len() != ys.allowed().len() {
+        if !ignore_closedness && xs.allowed().len() != ys.allowed().len() {
             return false;
         }
         let fx = self.data_arcs(x);
@@ -566,7 +583,7 @@ impl Engine {
                 return false;
             }
             let (v1, v2) = (self.value_of(a1), self.value_of(a2));
-            if !self.same_value(&v1, &v2) {
+            if !self.same_value_mode(&v1, &v2, ignore_closedness) {
                 return false;
             }
         }

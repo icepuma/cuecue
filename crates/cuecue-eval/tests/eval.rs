@@ -988,3 +988,34 @@ fn diagnostic_source_expressions() {
         "write x: {a: int, b?: string} = {a: 1} instead",
     );
 }
+
+#[test]
+fn slices_inherit_open_lists_from_the_slice_expression() {
+    ok(
+        "@experiment(openlists)\na: #[1,2][:1] & [_,3]\nb: [1,2][:1]\nc: b & [_,4]",
+        r#"{"a":[1,3],"b":[1],"c":[1,4]}"#,
+    );
+    fails("a: [1,2][:1] & [_,3]", "incompatible list lengths");
+}
+
+#[test]
+fn open_lists_and_structs_keep_the_open_alternative() {
+    ok(
+        "@experiment(openlists)\na: close({x:1}) | {x:1}\nb: a & {y:2}",
+        r#"{"a":{"x":1},"b":{"x":1,"y":2}}"#,
+    );
+    ok(
+        "@experiment(openlists)\na: close([1]) | [1]\nb: a & [1,2]",
+        r#"{"a":[1],"b":[1,2]}"#,
+    );
+    fails(
+        "@experiment(openlists)\n#S: #{a:{b:int}}\nbad: #S & {a:{b:1,c:2}}",
+        "bad.a.c: field not allowed",
+    );
+    for expr in ["[1,2] & #[1]", "#[1] & [1,2]"] {
+        fails(
+            &format!("@experiment(openlists)\na: {expr}"),
+            "incompatible list lengths (1 and 2)",
+        );
+    }
+}

@@ -176,8 +176,7 @@ impl Engine {
         }
         let mut close = close;
         if closed_lit {
-            let g = self.groups.fresh(false);
-            close.group = self.groups.nest(g, close.group);
+            close.group = self.groups.closed_literal(close.group);
             // Go's `closedScope`.
             close.def = self.new_def(close.def, pos);
         } else if has_embed

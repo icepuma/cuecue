@@ -1140,7 +1140,9 @@ cue/lists/closelist msg
 cue/lists/closeslice
 cue/lists/closeslice msg
 cue/lists/openlists
+cue/lists/openlists msg
 cue/lists/openlists_gate
+cue/lists/openlists_gate msg
 cue/lists/openlists_noexp
 cue/lists/openlists_noexp msg
 cue/packages/builtin

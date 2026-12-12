@@ -404,14 +404,17 @@ impl Engine {
     pub(crate) fn data_all(&mut self, v: VertexId) -> Value {
         self.expand(v);
         let w = self.store.deref(v);
-        let (is_struct, is_list, err) = {
-            let x = self.store.v(w);
-            (x.is_struct, x.is_list, x.err.is_some())
-        };
-        if err || !(is_struct || is_list) {
+        let x = self.store.v(w);
+        if x.err.is_some() || !(x.is_struct || x.is_list) {
             return Value::Vertex(v);
         }
+        let is_list = x.is_list;
+        let open = x.extra.as_ref().is_none_or(|e| e.list_len.is_none());
         let arcs = self.data_arcs(w);
+        if is_list {
+            let elems = arcs.into_iter().map(|(_, a)| self.data_all(a)).collect();
+            return self.make_list(elems, open);
+        }
         let elems: Vec<(Label, Value)> = arcs
             .into_iter()
             .map(|(l, a)| (l, self.data_all(a)))
@@ -419,9 +422,8 @@ impl Engine {
         let x = self.store.new_vertex(Label::index(0), None);
         {
             let xm = self.store.vm(x);
-            xm.is_struct = is_struct;
-            xm.is_list = is_list;
-            xm.kind = if is_list { Kind::LIST } else { Kind::STRUCT };
+            xm.is_struct = true;
+            xm.kind = Kind::STRUCT;
             xm.arc_type = ArcType::Member;
         }
         for (l, e) in elems {
@@ -433,11 +435,16 @@ impl Engine {
     }
 
     /// Builds a finished list value.
-    pub(crate) fn make_list(&mut self, elems: Vec<Value>) -> Value {
+    pub(crate) fn make_list(&mut self, elems: Vec<Value>, open: bool) -> Value {
         let v = self.store.new_vertex(Label::index(0), None);
         {
             let x = self.store.vm(v);
             x.is_list = true;
+            // Go's ListMarkerAt records openness at creation, before another file
+            // can reference the result. Open data has no ellipsis or length limit.
+            if !open {
+                x.extra().list_len = Some(u32::try_from(elems.len()).unwrap_or(u32::MAX));
+            }
             x.kind = Kind::LIST;
             x.arc_type = ArcType::Member;
         }

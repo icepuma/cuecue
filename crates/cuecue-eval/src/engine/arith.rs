@@ -489,7 +489,7 @@ impl Engine {
             _ => {
                 let elems = self.list_elems(&xv).unwrap_or_default();
                 let vals = elems[l..h].iter().map(|&e| Value::Vertex(e)).collect();
-                self.make_list(vals)
+                self.make_list(vals, self.prog.open_lists.contains(&pos.file))
             }
         }
     }

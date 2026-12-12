@@ -414,6 +414,7 @@ impl Engine {
         let name = func.name.clone();
         let mut call = Call {
             eng: self,
+            pos,
             args,
             arg_pos: arg_pos.to_vec(),
             name,
