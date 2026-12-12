@@ -25,14 +25,9 @@ impl Call<'_> {
     ///
     /// `v` is not a scalar.
     pub fn lit(&mut self, v: &Val, file: u32, offset: u32) -> Result<Lit, CallError> {
-        let ir = match &v.0 {
-            Value::Null => Ir::Null,
-            Value::Bool(b) => Ir::Bool(*b),
-            Value::Num(n) => Ir::Num(n.clone()),
-            Value::Str(s) => Ir::Str(s.clone()),
-            Value::Bytes(b) => Ir::Bytes(b.clone()),
-            _ => return Err(CallError::new("not a scalar")),
-        };
+        let ir =
+            v.0.literal_ir()
+                .ok_or_else(|| CallError::new("not a scalar"))?;
         Ok(self.add(ir, file, offset))
     }
 
@@ -109,5 +104,18 @@ impl Call<'_> {
 
     fn add(&mut self, ir: Ir, file: u32, offset: u32) -> Lit {
         Lit(self.eng.prog.add(ir, Pos { file, offset }))
+    }
+}
+
+impl Value {
+    pub(crate) fn literal_ir(&self) -> Option<Ir> {
+        Some(match self {
+            Value::Null => Ir::Null,
+            Value::Bool(b) => Ir::Bool(*b),
+            Value::Num(n) => Ir::Num(n.clone()),
+            Value::Str(s) => Ir::Str(s.clone()),
+            Value::Bytes(b) => Ir::Bytes(b.clone()),
+            _ => return None,
+        })
     }
 }

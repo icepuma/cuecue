@@ -398,6 +398,14 @@ impl SchemaValue for CueValue<'_> {
         Some(v)
     }
 
+    fn unify_accept(&self, other: &Self, accept: &Self) -> Option<Self> {
+        let (a, b, allowed) = (self.value()?, other.value()?, accept.value()?);
+        let u = self.ctx.borrow_mut().unify_accept(a, b, allowed);
+        let mut v = self.with(N::Value(u));
+        v.evaluated = false;
+        Some(v)
+    }
+
     fn package(&self) -> String {
         self.pkg.as_deref().unwrap_or("").to_owned()
     }
@@ -407,6 +415,17 @@ impl SchemaValue for CueValue<'_> {
             (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes(a, b),
             _ => false,
         }
+    }
+
+    fn subsumes_int(&self) -> bool {
+        let Some(pattern) = self.value() else {
+            return matches!(self.node, N::Top);
+        };
+        let mut ctx = self.ctx.borrow_mut();
+        let Ok(int) = ctx.compile_str("int.cue", "int") else {
+            return false;
+        };
+        ctx.subsumes(pattern, int)
     }
 
     fn accepts_all_strings(&self) -> bool {

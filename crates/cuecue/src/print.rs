@@ -631,7 +631,11 @@ impl Printer<'_> {
         if self.opts.schema {
             return v;
         }
-        self.ctx.default(v).unwrap_or(v)
+        // A single surviving arm needs no default. Print its value without
+        // reintroducing the rejected arms from the original expression.
+        self.ctx
+            .default(v)
+            .unwrap_or_else(|| self.ctx.deref_disjunct(v))
     }
 
     /// The alternatives of an unresolved disjunction `v`: in `cue def` as written (Go's
@@ -1045,11 +1049,12 @@ impl Printer<'_> {
                 })
             }
             Decl::Comprehension {
+                fallback,
                 clauses,
                 rels,
                 body,
                 ..
-            } => self.comprehension(clauses, rels, body, depth),
+            } => self.comprehension(clauses, rels, body, fallback.as_ref(), depth),
             _ => {
                 let x = self.ident("_");
                 self.embed(x)
@@ -1124,6 +1129,7 @@ impl Printer<'_> {
         cs: &[Clause],
         rels: &[cuecue_syntax::RelPos],
         body: &Expr,
+        fallback: Option<&Expr>,
         depth: usize,
     ) -> NodeId {
         let mut clauses = Vec::new();
@@ -1145,6 +1151,13 @@ impl Printer<'_> {
                     let cond = self.expr(e, depth, 0);
                     self.t.push(Node::If { pos, cond })
                 }
+                Clause::Try(binding) => {
+                    let (ident, expr) = binding
+                        .as_ref()
+                        .map(|(name, x)| (self.ident(name), self.expr(x, depth, 0)))
+                        .unzip();
+                    self.t.push(Node::Try { pos, ident, expr })
+                }
                 Clause::Let { name, value } => {
                     let ident = self.ident(name);
                     let expr = self.expr(value, depth, 0);
@@ -1155,10 +1168,17 @@ impl Printer<'_> {
             clauses.push(n);
         }
         let value = self.expr(body, depth, 0);
+        let fallback = fallback.map(|fb| {
+            let body = self.expr(fb, depth, 0);
+            self.t.push(Node::Fallback {
+                pos: Pos::NONE,
+                body,
+            })
+        });
         self.t.push(Node::Comprehension {
             clauses,
             value,
-            fallback: None,
+            fallback,
         })
     }
 
@@ -1282,7 +1302,7 @@ impl Printer<'_> {
                 for (i, part) in parts.iter().enumerate() {
                     let mut s = String::new();
                     s.push(if i == 0 { q } else { ')' });
-                    escape(&mut s, part, false);
+                    cuecue_syntax::literal::append_escaped(&mut s, part);
                     if exprs.get(i).is_some() {
                         s.push_str("\\(");
                     } else {
@@ -1310,7 +1330,7 @@ impl Printer<'_> {
                             rels,
                             body,
                             ..
-                        } => self.comprehension(clauses, rels, body, d),
+                        } => self.comprehension(clauses, rels, body, None, d),
                         _ => self.ident("_"),
                     };
                     elts.push(n);
@@ -1414,6 +1434,14 @@ impl Printer<'_> {
                 let n = acc.unwrap_or_else(|| self.ident("_"));
                 if outer > 1 { self.paren(n) } else { n }
             }
+            Expr::Optional(x) => {
+                let x = self.expr(x, depth, 8);
+                self.t.push(Node::Postfix {
+                    x,
+                    op: T::Option,
+                    pos: Pos::NONE,
+                })
+            }
             Expr::Open(x) => {
                 let x = self.expr(x, depth, 8);
                 self.t.push(Node::Postfix {
@@ -1446,32 +1474,6 @@ fn kind(k: Kind) -> String {
         .replace('|', " | ")
 }
 
-fn escape(o: &mut String, s: &str, multiline: bool) {
-    for c in s.chars() {
-        match c {
-            '"' if !multiline => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            '\n' => o.push_str("\\n"),
-            '\t' if !multiline => o.push_str("\\t"),
-            '\t' => o.push('\t'),
-            '\r' => o.push_str("\\r"),
-            '\u{7}' => o.push_str("\\a"),
-            '\u{8}' => o.push_str("\\b"),
-            '\u{c}' => o.push_str("\\f"),
-            '\u{b}' => o.push_str("\\v"),
-            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
-                let n = c as u32;
-                if n < 0x10000 {
-                    let _ = write!(o, "\\u{n:04x}");
-                } else {
-                    let _ = write!(o, "\\U{n:08x}");
-                }
-            }
-            c => o.push(c),
-        }
-    }
-}
-
 /// Whether aliases of `v`'s output print in the postfix form (`a~(X)`) rather than as `X=`
 /// (Go's `newExporter`): the target language version has `aliasv2`, or an experiment
 /// carried into the output enables it. Without a package clause in the output, the
@@ -1495,157 +1497,19 @@ fn postfix_aliases(ctx: &Context, v: Value, opts: &PrintOptions) -> bool {
     FileExperiments::new(version, &carried).is_ok_and(|e| e.alias_v2)
 }
 
-/// The `#` count that lets `s` be written raw: no `"#…` or `\#…` (`"""#…` in a block).
-fn hashes(s: &str, multiline: bool) -> String {
-    let mut h = String::new();
-    loop {
-        let q = if multiline {
-            format!("\"\"\"{h}")
-        } else {
-            format!("\"{h}")
-        };
-        if !s.contains(&q) && !s.contains(&format!("\\{h}")) {
-            return h;
-        }
-        h.push('#');
-    }
-}
-
-/// A string as `cue` writes it: `"…"`, `#"…"#` when that avoids escapes, and `"""` blocks
-/// (indented one level past `depth`) for multi-line text.
 fn string(s: &str, depth: usize, unit: &str) -> String {
-    let multiline = s.contains('\n');
-    let ctrl = s
-        .chars()
-        .any(|c| (c.is_control() && c != '\n') || c == '\u{2028}' || c == '\u{2029}');
-    if !multiline {
-        let mut o = String::new();
-        if ctrl || !s.contains(['"', '\\']) {
-            o.push('"');
-            escape(&mut o, s, false);
-            o.push('"');
-            return o;
-        }
-        let h = hashes(s, false);
-        return format!("{h}\"{s}\"{h}");
-    }
-    if ctrl && s.contains("\"\"\"") {
-        let mut o = String::from("\"");
-        escape(&mut o, s, false);
-        o.push('"');
-        return o;
-    }
-    let pad = unit.repeat(depth + 1);
-    let h = if ctrl { String::new() } else { hashes(s, true) };
-    let mut o = format!("{h}\"\"\"\n");
-    for line in s.split('\n') {
-        if !line.is_empty() {
-            o.push_str(&pad);
-            if h.is_empty() {
-                escape(&mut o, line, true);
-            } else {
-                o.push_str(line);
-            }
-        }
-        o.push('\n');
-    }
-    if s.ends_with('\n') {
-        o.pop();
-        o.push('\n');
-    }
-    o.push_str(&pad);
-    o.push_str("\"\"\"");
-    o.push_str(&h);
-    o
+    cuecue_syntax::literal::quote_indented(
+        s,
+        cuecue_syntax::literal::Form {
+            optional_tabs: Some(depth + 1),
+            hashes: true,
+        },
+        unit,
+    )
 }
 
-/// Go's `literal.Bytes.WithOptionalTabIndent(depth).Quote`: single-line with `\xNN` for
-/// bytes that are not UTF-8 and escapes for runes `strconv.IsPrint` rejects; multi-line
-/// (with as many `#` as a `'''` in the data needs) when the data has a newline.
 fn bytes(b: &[u8], depth: usize, unit: &str) -> String {
-    let multiline = b.contains(&b'\n');
-    let hash = "#".repeat(if multiline { triple_quote_hashes(b) } else { 0 });
-    let pad = unit.repeat(depth + 1);
-    let mut o = hash.clone();
-    if multiline {
-        o.push_str("'''\n");
-        if b[0] != b'\n' {
-            o.push_str(&pad);
-        }
-    } else {
-        o.push('\'');
-    }
-    let esc = |o: &mut String| {
-        o.push('\\');
-        o.push_str(&hash);
-    };
-    let mut at = 0;
-    for chunk in b.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            at += c.len_utf8();
-            if multiline && c == '\n' {
-                o.push('\n');
-                if b.get(at).is_some_and(|&n| n != b'\n') {
-                    o.push_str(&pad);
-                }
-                continue;
-            }
-            if (!multiline && c == '\'') || c == '\\' {
-                esc(&mut o);
-                o.push(c);
-                continue;
-            }
-            if cuecue_stdlib::text::strconv::is_print(i64::from(u32::from(c))) {
-                o.push(c);
-                continue;
-            }
-            esc(&mut o);
-            let _ = match c {
-                '\u{7}' => write!(o, "a"),
-                '\u{8}' => write!(o, "b"),
-                '\u{c}' => write!(o, "f"),
-                '\n' => write!(o, "n"),
-                '\r' => write!(o, "r"),
-                '\t' => write!(o, "t"),
-                '\u{b}' => write!(o, "v"),
-                c if u32::from(c) < 0x20 || c == '\u{7f}' => write!(o, "x{:02x}", u32::from(c)),
-                c if u32::from(c) < 0x10000 => write!(o, "u{:04x}", u32::from(c)),
-                c => write!(o, "U{:08x}", u32::from(c)),
-            };
-        }
-        for &x in chunk.invalid() {
-            at += 1;
-            esc(&mut o);
-            let _ = write!(o, "x{x:02x}");
-        }
-    }
-    if multiline {
-        o.push('\n');
-        o.push_str(&pad);
-        o.push_str("'''");
-    } else {
-        o.push('\'');
-    }
-    o.push_str(&hash);
-    o
-}
-
-/// Go's `requiredHashCount`: one more `#` than follows any `'''` in `b`.
-fn triple_quote_hashes(b: &[u8]) -> usize {
-    let mut n = 0;
-    let mut i = 0;
-    while let Some(j) = b[i..].windows(3).position(|w| w == b"'''") {
-        i += j + 3;
-        while b.get(i) == Some(&b'\'') {
-            i += 1;
-        }
-        let e = i - 1;
-        while b.get(i) == Some(&b'#') {
-            i += 1;
-        }
-        n = n.max(i - e);
-    }
-    n
+    cuecue_syntax::literal::quote_bytes(b, Some(&unit.repeat(depth + 1)))
 }
 
 /// The function literal `src` formatted (Go's `format.Node` in `reparseFunc`), parsed as

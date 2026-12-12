@@ -360,7 +360,7 @@ fn registry_routing_to_none() {
 }
 
 #[test]
-#[ignore = "network: registry.cue.works"]
+/// Check the live registry in addition to the local server. Requires network access.
 fn real_registry() {
     let home = tempdir("real");
     let env = Env::from_vars([

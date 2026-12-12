@@ -2,7 +2,30 @@
 //!
 //! The parser keeps literals as spans; callers decode what they use.
 
+mod ident_tables;
 mod print_tables;
+mod quote;
+pub use quote::{
+    Form, append_escaped, append_quote, go_quote, quote, quote_bytes, quote_indented, quote_with,
+};
+
+/// Go's unicode.IsLetter.
+pub fn is_letter(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphabetic()
+    } else {
+        in_ranges(ident_tables::LETTER, u32::from(c))
+    }
+}
+
+/// Go's unicode.IsDigit.
+pub fn is_digit(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_digit()
+    } else {
+        in_ranges(ident_tables::DIGIT, u32::from(c))
+    }
+}
 
 use crate::Span;
 use std::fmt;
@@ -396,11 +419,14 @@ fn unquote_char<'s>(s: &'s str, q: &Quote<'_>) -> Result<(Ch, &'s str), LiteralE
     Ok((v, s))
 }
 
+/// Go's `ast.StringLabelNeedsQuoting`. Quoting preserves a regular field
+/// whose name would otherwise be a definition or a hidden identifier.
+pub fn label_needs_quoting(name: &str) -> bool {
+    name.starts_with(['#', '_']) || !is_valid_ident(name)
+}
+
 /// Go's `ast.IsValidIdent`: whether `ident` can be written as an identifier.
 pub fn is_valid_ident(ident: &str) -> bool {
-    // Go's `isLetter`/`isDigit` of the scanner.
-    let letter = |c: char| c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic());
-    let digit = |c: char| c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric());
     if ident.is_empty() {
         return false;
     }
@@ -415,11 +441,11 @@ pub fn is_valid_ident(ident: &str) -> bool {
         rest = r;
         consumed = false;
     }
-    if !consumed && rest.chars().next().is_some_and(digit) {
+    if !consumed && rest.chars().next().is_some_and(is_digit) {
         return false;
     }
     rest.chars()
-        .all(|c| letter(c) || digit(c) || c == '_' || c == '$')
+        .all(|c| is_letter(c) || is_digit(c) || c == '_' || c == '$')
 }
 
 fn in_ranges(table: &[(u32, u32)], c: u32) -> bool {
@@ -436,42 +462,6 @@ pub fn is_print(c: char) -> bool {
 /// Go's `strconv.IsGraphic`: printable or a Unicode space separator (`Zs`).
 pub fn is_graphic(c: char) -> bool {
     is_print(c) || in_ranges(print_tables::IS_GRAPHIC_EXTRA, u32::from(c))
-}
-
-/// Go's `literal.String.Quote`: `s` as a single-line, double-quoted CUE string.
-pub fn quote(s: &str) -> String {
-    use fmt::Write as _;
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        if c == '"' || c == '\\' {
-            out.push('\\');
-            out.push(c);
-            continue;
-        }
-        if is_print(c) {
-            out.push(c);
-            continue;
-        }
-        out.push('\\');
-        match c {
-            '\x07' => out.push('a'),
-            '\x08' => out.push('b'),
-            '\x0c' => out.push('f'),
-            '\n' => out.push('n'),
-            '\r' => out.push('r'),
-            '\t' => out.push('t'),
-            '\x0b' => out.push('v'),
-            c if (c as u32) < 0x10000 => {
-                let _ = write!(out, "u{:04x}", c as u32);
-            }
-            c => {
-                let _ = write!(out, "U{:08x}", c as u32);
-            }
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]

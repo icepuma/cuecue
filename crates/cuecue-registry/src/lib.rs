@@ -48,7 +48,7 @@ mod config;
 mod error;
 mod flate;
 mod httplog;
-mod localtime;
+use cuecue_stdlib::time::local as localtime;
 mod login;
 mod mirror;
 mod modfile;

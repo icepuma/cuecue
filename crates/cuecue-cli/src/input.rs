@@ -5,7 +5,7 @@
 use std::io::{self, Read as _};
 
 use cuecue::{DataOptions, LoadConfig, Loader, OsFs};
-use cuecue_encoding::{Data, FileId, json, yaml};
+use cuecue_encoding::{Data, FileId};
 use cuecue_load::{FileKind, Interpretation, TagVar};
 
 use crate::{Fail, Result};
@@ -155,10 +155,7 @@ impl DataFile {
     pub(crate) fn decode(&self) -> Result<Data<'_>> {
         self.file.decode(FileId(0)).map_err(|e| {
             let mut m = e.cue_message(&self.long_name);
-            if e.location == cuecue_encoding::Location::Span
-                && let Some(sp) = e.span
-            {
-                let lc = cuecue_encoding::line_col(self.src(), sp);
+            if let Some(lc) = e.position(self.src()) {
                 m = format!("{m}:\n    {}:{}:{}", self.display, lc.line, lc.col);
             }
             Fail::new(m)
@@ -322,55 +319,6 @@ fn now() -> String {
     )
 }
 
-/// Decodes `@embed(type=jsonschema|openapi)` files (`path`, relative to the embedding file)
-/// to CUE source; errors point into the schema file.
-fn embed_schema(
-    typ: &str,
-    bytes: &[u8],
-    path: &str,
-) -> std::result::Result<String, cuecue_load::LoadError> {
-    use cuecue_load::{ErrorPos, LoadError};
-    use cuecue_schema::{jsonschema, openapi};
-    let src = String::from_utf8_lossy(bytes);
-    let yaml = path.ends_with(".yaml") || path.ends_with(".yml");
-    let data = if yaml {
-        yaml::decode(&src, FileId(0))
-    } else {
-        json::decode(&src, FileId(0))
-    }
-    .map_err(|e| LoadError::new(e.to_string()))?;
-    let format = if yaml {
-        jsonschema::Format::Yaml
-    } else {
-        jsonschema::Format::Json
-    };
-    let res = match typ {
-        "jsonschema" => {
-            jsonschema::extract(&data, path, &src, format, &jsonschema::Config::default())
-        }
-        "openapi" => openapi::extract(&data, path, &src, format, &openapi::Config::default()),
-        _ => return Err(LoadError::new(format!("unknown file type {typ:?}"))),
-    };
-    res.map_err(|e| {
-        let d = e.diagnostics.first();
-        let pos = d.and_then(|d| {
-            let mut it = d.position.rsplitn(3, ':');
-            let col = it.next()?.parse().ok()?;
-            let line = it.next()?.parse().ok()?;
-            Some(ErrorPos {
-                path: it.next()?.to_owned(),
-                line,
-                col,
-            })
-        });
-        LoadError(
-            d.map_or_else(|| e.to_string(), |d| d.message.clone()),
-            pos.into_iter().collect(),
-            cuecue_load::ErrorKind::Other,
-        )
-    })
-}
-
 /// Loads the positional arguments: CUE instances with their data files, `-d` schemas and
 /// `-e` expressions applied.
 pub(crate) fn load(env: &Env, args: &[String], opts: &LoadOpts<'_>) -> Result<Loaded> {
@@ -413,7 +361,7 @@ pub(crate) fn instances(
 ) -> Result<(Vec<cuecue::Instance>, cuecue::Context)> {
     stat(args)?;
     let mut cfg = LoadConfig::new(env.cwd.clone());
-    cfg.embed_decoder = Some(cuecue::EmbedDecoder::new(embed_schema));
+    cfg.embed_decoder = Some(cuecue_schema::embed_decoder());
     cfg.tags = opts.tags.to_vec();
     cfg.tools = opts.tools;
     cfg.proto_paths = opts.proto.0.to_vec();

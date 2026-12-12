@@ -160,8 +160,23 @@ impl Compiler<'_> {
             ExprKind::Unary { op, x } => return self.unary(op, x, pos),
             ExprKind::Binary { op, x, y } => return self.binary(op, x, y, pos),
             ExprKind::Open(x) => Ir::Open(self.expr(x)),
-            ExprKind::Optional(_) => {
-                return self.err(pos, "optional expressions are not supported");
+            ExprKind::Optional(inner) => {
+                if self.try_owner.is_none() {
+                    self.err(pos, "optional marker (?) is only valid within a try clause");
+                }
+                let x = self.expr(inner);
+                match self.prog.ir(x) {
+                    Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Index { .. } => {
+                        if let Some(owner) = self.try_owner {
+                            self.prog.optional_refs.insert(x, owner);
+                        }
+                        return x;
+                    }
+                    Ir::Bottom(_) => return x,
+                    _ => {
+                        return self.err(pos, "optional marker (?) can only be used on references");
+                    }
+                }
             }
             ExprKind::Alias { .. } => return self.err(pos, "alias not allowed here"),
             ExprKind::Func(f) => {

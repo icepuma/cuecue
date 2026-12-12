@@ -4,8 +4,8 @@
 //! It implements the testscript built-ins those scripts use and the commands Go's `TestScript`
 //! adds (`env-fill`, `env-read`, `find-files`, `mod-time`, `strconv-unquote`, `memregistry`,
 //! `curl`, ...), and sets up the environment of Go's `cuetestscript.Setup`, including a local
-//! registry for each `_registry*` directory (see `registry`). A script using anything else
-//! (`go`, `cue` commands cuecue does not implement, ...) is *unsupported*. Passing scripts are ratcheted in
+//! registry for each `_registry*` directory (see `registry`). Run every CLI command.
+//! Passing scripts are ratcheted in
 //! `tests/script-baseline.txt`; `CUECUE_BLESS=1` rewrites it.
 
 #![allow(clippy::too_many_lines, clippy::match_same_arms)]
@@ -27,7 +27,6 @@ use regex::Regex;
 enum Outcome {
     Pass,
     Fail(String),
-    Unsupported(String),
 }
 
 struct Script {
@@ -55,50 +54,13 @@ struct Background {
     _stdin: Option<std::io::PipeWriter>,
 }
 
-/// `cue` commands cuecue does not implement.
-const OUT_OF_SCOPE: &[&str] = &["lsp", "completion"];
-
-const SUPPORTED: &[&str] = &[
-    "exec",
-    "cmp",
-    "cmpenv",
-    "stdout",
-    "stderr",
-    "cd",
-    "env",
-    "cp",
-    "stdin",
-    "exists",
-    "rm",
-    "mkdir",
-    "mv",
-    "grep",
-    "skip",
-    "stop",
-    "wait",
-    "waitmatch",
-    "curl",
-    "chmod",
-    "symlink",
-    "env-fill",
-    "env-read",
-    "find-files",
-    "mod-time",
-    "strconv-unquote",
-    "memregistry",
-    "get-manifest",
-    "oauthregistry",
-];
-
 /// The program `exec` runs: the `cue` binary (also as Go's `cue_exitzero`, which ignores the
 /// exit status, and `cue_stdinpipe`, whose stdin is a pipe nothing writes to), this test
-/// binary for `cuectx_export` (see [`main`]), or a host program found on `$PATH`. `None` for
-/// the Go toolchain.
+/// binary for `cuectx_export` (see [`main`]), or a host program found on `$PATH`.
 fn program(name: &str, bin: &Path) -> Option<PathBuf> {
     match name {
         "cue" | "cue_exitzero" | "cue_stdinpipe" => Some(bin.to_path_buf()),
         programs::CUECTX_EXPORT => std::env::current_exe().ok(),
-        "go" | "gofmt" => None,
         "testcmd" => Some(test_bin().join("testcmd")),
         _ => lookpath(name),
     }
@@ -374,9 +336,11 @@ impl Script {
                 .ok_or_else(|| format!("{}: missing argument", w[0]))
         };
         match w[0].as_str() {
-            "skip" | "stop" => return Ok(true),
-            "exec" => {
-                let name = arg(0)?;
+            "skip" => return Err(format!("unmet script requirement: {}", args.join(" "))),
+            "stop" => return Ok(true),
+            "exec" | "go" => {
+                let args = if w[0] == "go" { w } else { args };
+                let name = args.first().ok_or("exec: missing program")?.clone();
                 // `&` or `&name&` (testscript's `backgroundSpecifier`).
                 let bg_name = |l: &str| {
                     let n = l.strip_prefix('&')?;
@@ -395,12 +359,24 @@ impl Script {
                 };
                 let prog = program(&name, bin)
                     .ok_or_else(|| format!("exec: {name:?}: executable file not found in $PATH"))?;
-                let mut cmd = Command::new(prog);
+                // Only the test executable can supply counter files. Exercise
+                // the installed CLI entry point for all other commands.
+                let use_test_cli = prog == bin
+                    && (!self.getenv("CUE_TEST_MEMSTATS").is_empty()
+                        || !self.getenv("CUE_TEST_SYSUSAGE").is_empty());
+                let mut cmd = if use_test_cli {
+                    Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                } else {
+                    Command::new(&prog)
+                };
                 cmd.args(&args[1..])
                     .current_dir(&self.cwd)
                     .env_clear()
                     .envs(self.env.iter().map(|(a, b)| (a, b)))
                     .stdin(Stdio::null());
+                if use_test_cli {
+                    cmd.env(programs::PROGRAM_ENV, "cue");
+                }
                 if name == programs::CUECTX_EXPORT {
                     cmd.env(programs::PROGRAM_ENV, programs::CUECTX_EXPORT);
                 }
@@ -783,45 +759,6 @@ fn cond(c: &str) -> Option<bool> {
 
 fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
     let (comment, sections) = parse_txtar(text);
-    // Pre-scan: unsupported commands or conditions make the script unsupported.
-    for line in comment.lines() {
-        let mut l = line.trim();
-        while let Some(r) = l.strip_prefix('[') {
-            let Some((c, rest)) = r.split_once(']') else {
-                break;
-            };
-            if cond(c).is_none() {
-                return Outcome::Unsupported(format!("condition [{c}]"));
-            }
-            l = rest.trim_start();
-        }
-        let l = l.trim_start_matches(['!', '?']).trim_start();
-        let cmd = l.split_whitespace().next().unwrap_or_default();
-        if !cmd.is_empty() && !cmd.starts_with('#') && !SUPPORTED.contains(&cmd) {
-            return Outcome::Unsupported(format!("command {cmd}"));
-        }
-        let mut ws = l.split_whitespace().skip(1);
-        if cmd == "exec" {
-            let prog = ws.next().unwrap_or_default();
-            if program(prog, bin).is_none() {
-                return Outcome::Unsupported(format!("program {prog}"));
-            }
-            if !matches!(prog, "cue" | "cue_exitzero" | "cue_stdinpipe") {
-                continue;
-            }
-            let sub = ws.next().unwrap_or_default();
-            if OUT_OF_SCOPE.contains(&sub) {
-                return Outcome::Unsupported(format!("cue {sub}"));
-            }
-            if sub == "exp" && !matches!(ws.clone().next(), Some("ast" | "gengotypes" | "writefs"))
-            {
-                return Outcome::Unsupported(format!("cue exp {}", ws.next().unwrap_or_default()));
-            }
-            if sub == "get" && ws.next() == Some("go") {
-                return Outcome::Unsupported("cue get go".to_owned());
-            }
-        }
-    }
     // Go's testscript names the work directory `script-<name>`.
     let work = tmp.join(format!("script-{name}"));
     remove_all(&work);
@@ -869,6 +806,8 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
         ("CUE_LANGUAGE_VERSION_BUGFIX".into(), "v0.18.99".into()),
         ("CUE_REGISTRY".into(), "none".into()),
         // `gotooltest.Setup`: the Go toolchain's target (`cmpenv` expands `$GOOS`).
+        ("GOTOOLCHAIN".into(), "local".into()),
+        ("GOCACHE".into(), tmp.join("go-build").display().to_string()),
         ("GOOS".into(), go_os().into()),
         ("GOARCH".into(), go_arch().into()),
     ];
@@ -889,7 +828,10 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             env.extend(penv);
             Some(server)
         }
-        Ok(None) => None,
+        Ok(None) => {
+            env.push(("GOPROXY".into(), "off".into()));
+            None
+        }
         Err(e) => {
             remove_all(&work);
             return Outcome::Fail(format!("setup: {e}"));
@@ -912,7 +854,10 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
             let Some((c, rest)) = r.split_once(']') else {
                 break;
             };
-            skip |= !cond(c).unwrap_or(false);
+            let Some(enabled) = cond(c) else {
+                return Outcome::Fail(format!("unknown condition [{c}]"));
+            };
+            skip |= !enabled;
             l = rest.trim_start();
         }
         if skip {
@@ -943,17 +888,24 @@ fn run_script(bin: &Path, name: &str, text: &str, tmp: &Path) -> Outcome {
     Outcome::Pass
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    if std::env::var_os(programs::PROGRAM_ENV).is_some_and(|p| p == "cue") {
+        return cuecue_cli::run(&cuecue_cli::StatsFiles {
+            memory: std::env::var_os("CUE_TEST_MEMSTATS"),
+            usage: std::env::var_os("CUE_TEST_SYSUSAGE"),
+        });
+    }
     if std::env::var_os(programs::PROGRAM_ENV).is_some_and(|p| p == programs::CUECTX_EXPORT) {
         programs::cuectx_export();
     }
     if !libtest_selects("scripts") {
-        return;
+        return std::process::ExitCode::SUCCESS;
     }
     if let Err(e) = scripts() {
         eprintln!("{e}");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 
 /// The part of libtest's command line that cargo and cargo-nextest use, for this binary's one
@@ -995,16 +947,16 @@ fn libtest_selects(name: &str) -> bool {
 fn scripts() -> Result<(), String> {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_cuecue"));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut names: Vec<String> = fs::read_dir(dir.join("script"))
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| {
-            e.ok()?
-                .file_name()
-                .to_str()?
-                .strip_suffix(".txtar")
-                .map(str::to_owned)
-        })
-        .collect();
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir.join("script")).map_err(|e| e.to_string())? {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| format!("invalid script name {}", name.display()))?;
+        if let Some(script) = name.strip_suffix(".txtar") {
+            names.push(script.to_owned());
+        }
+    }
     names.sort();
     let filter = std::env::var("CUECUE_SCRIPT").ok();
     let tmp = std::env::temp_dir().join(format!("cuecue-script-{}", std::process::id()));
@@ -1028,7 +980,7 @@ fn scripts() -> Result<(), String> {
                         .map(|n| {
                             let text =
                                 fs::read_to_string(dir.join("script").join(format!("{n}.txtar")))
-                                    .unwrap_or_default();
+                                    .expect("read script");
                             let o = run_script(bin, &n, &text, tmp);
                             (n, o)
                         })
@@ -1037,12 +989,12 @@ fn scripts() -> Result<(), String> {
             })
             .collect();
         hs.into_iter()
-            .flat_map(|h| h.join().unwrap_or_default())
+            .flat_map(|h| h.join().expect("script worker panicked"))
             .collect()
     });
     remove_all(&tmp);
     let mut passing = BTreeSet::new();
-    let (mut fail, mut unsup) = (0, 0);
+    let mut fail = 0;
     let verbose = std::env::var_os("CUECUE_VERBOSE").is_some();
     // `CUECUE_SCRIPT_FAILURES=path`: every failure as `=== name` and its detail (for
     // `scripts/parity-report.sh`).
@@ -1059,26 +1011,30 @@ fn scripts() -> Result<(), String> {
                     println!("FAIL {n}: {e}\n");
                 }
             }
-            Outcome::Unsupported(why) => {
-                unsup += 1;
-                if verbose {
-                    println!("UNSUPPORTED {n}: {why}");
-                }
-            }
         }
     }
-    println!(
-        "scripts: {} pass, {fail} fail, {unsup} unsupported",
-        passing.len()
-    );
+    println!("scripts: {} pass, {fail} fail", passing.len());
     if let Some(path) = std::env::var_os("CUECUE_SCRIPT_FAILURES") {
         fs::write(path, &failures).map_err(|e| e.to_string())?;
     }
     if filter.is_some() {
+        if results.is_empty() || fail != 0 {
+            return Err(format!(
+                "{} matching scripts, {fail} failed\n{failures}",
+                results.len()
+            ));
+        }
         return Ok(());
     }
     let baseline_path = dir.join("script-baseline.txt");
-    if std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
+    let baseline: BTreeSet<String> = fs::read_to_string(&baseline_path)
+        .map_err(|e| e.to_string())?
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    let regressed: Vec<_> = baseline.difference(&passing).collect();
+    if regressed.is_empty() && std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
         let mut t = String::from("# Passing CLI scripts. Rewrite with CUECUE_BLESS=1.\n");
         for n in &passing {
             t.push_str(n);
@@ -1086,13 +1042,6 @@ fn scripts() -> Result<(), String> {
         }
         return fs::write(&baseline_path, t).map_err(|e| e.to_string());
     }
-    let baseline: BTreeSet<String> = fs::read_to_string(&baseline_path)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_owned)
-        .collect();
-    let regressed: Vec<_> = baseline.difference(&passing).collect();
     for n in &regressed {
         println!("REGRESSED {n}");
     }

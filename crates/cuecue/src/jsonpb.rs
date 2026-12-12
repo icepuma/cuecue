@@ -60,7 +60,7 @@ impl<'d, 'a> Node<'d, 'a> {
         match &self.x {
             X::Orig(n) => t.value(*n),
             X::Null => t.text.push_str("null"),
-            X::Str(s) => quote(&mut t.text, s, '"'),
+            X::Str(s) => quote(&mut t.text, s),
             X::Bytes(b) => quote_bytes(&mut t.text, b),
             X::Int(s) | X::Float(s) | X::Raw(s) => t.text.push_str(s),
             X::List(xs) => {
@@ -81,7 +81,7 @@ impl<'d, 'a> Node<'d, 'a> {
                     }
                     let o = t.off();
                     t.map.push((o, k.span().start));
-                    quote(&mut t.text, k.as_str().unwrap_or_default(), '"');
+                    quote(&mut t.text, k.as_str().unwrap_or_default());
                     t.text.push_str(": ");
                     v.render(t);
                 }
@@ -393,7 +393,7 @@ fn zero_value<'d, 'a>(k: Kind) -> Option<X<'d, 'a>> {
 fn selector(name: &str) -> String {
     if name.starts_with(['#', '_']) || !is_ident(name) {
         let mut s = String::new();
-        quote(&mut s, name, '"');
+        quote(&mut s, name);
         s
     } else {
         name.to_owned()

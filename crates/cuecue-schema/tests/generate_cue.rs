@@ -24,9 +24,8 @@ fn go_testdata_generate() {
         if only.as_deref().is_some_and(|o| !name.contains(o)) {
             continue;
         }
-        let Some(want) = common::section(&sections, "out/generate-v3/schema") else {
-            continue;
-        };
+        let want = common::section(&sections, "out/generate-v3/schema")
+            .unwrap_or_else(|| panic!("missing schema oracle for {name}"));
         total += 1;
         let ctx = RefCell::new(Context::new());
         let fs = common::fs(&sections);
@@ -57,13 +56,15 @@ fn go_testdata_generate() {
     }
     eprintln!("generate (via cuecue): {pass}/{total} agree; failing: {failed:?}");
     assert!(
-        only.is_some() || pass >= KNOWN_PASSING,
-        "regressed: {pass} < {KNOWN_PASSING}"
+        only.is_some() || total >= MIN_INPUTS,
+        "missing inputs: {total} < {MIN_INPUTS}"
     );
+    assert!(total > 0);
+    assert_eq!(pass, total, "mismatches: {failed:?}");
 }
 
-/// Ratchet: raise as the facade and generator close gaps.
-const KNOWN_PASSING: usize = 36;
+/// All upstream inputs plus the overlapping list patterns regression.
+const MIN_INPUTS: usize = 37;
 
 /// Go's `TestGenerateMany`: two roots sharing one definition.
 #[test]

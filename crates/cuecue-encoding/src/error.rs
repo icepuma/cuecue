@@ -9,6 +9,9 @@ use cuecue_syntax::{FileId, Span};
 pub enum Location {
     /// `message` followed by the span's `file:line:col` on its own line (JSON, TOML).
     Span,
+    /// Position relative to a single value parsed as CUE in a JSON stream.
+    /// The span still points into the complete input file.
+    Value(cuecue_syntax::LineCol),
     /// `file: message`: YAML errors without a line number.
     FileName,
     /// `file:line: message`: YAML errors carry only a line.
@@ -43,11 +46,20 @@ impl Error {
         }
     }
 
+    /// The position printed on a separate line, given the decoded source.
+    pub fn position(&self, src: &str) -> Option<cuecue_syntax::LineCol> {
+        match self.location {
+            Location::Span => self.span.map(|span| crate::line_col(src, span)),
+            Location::Value(pos) => Some(pos),
+            _ => None,
+        }
+    }
+
     /// The first line `cue` prints for this error, given the file name it was decoded under.
     /// For [`Location::Span`] errors the position follows on its own line, rendered by the host.
     pub fn cue_message(&self, filename: &str) -> String {
         let m = match self.location {
-            Location::Span => self.message.clone(),
+            Location::Span | Location::Value(_) => self.message.clone(),
             Location::FileName => format!("{filename}: {}", self.message),
             Location::FileLine(line) => format!("{filename}:{line}: {}", self.message),
             Location::LineCol(line, col) if filename.is_empty() => {

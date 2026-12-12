@@ -141,12 +141,32 @@ impl Runtime {
         out
     }
 
+    /// Go's `finalizeDisjunctions` clears the conjuncts of individual
+    /// alternatives. The declaration belongs to the whole disjunction.
+    fn source_conjuncts(&self, v: VertexId) -> &[Conjunct] {
+        let x = self.eng.store.v(v);
+        if x.is_disjunct
+            && let Some(parent) = x.parent
+            && self.eng.store.v(parent).is_disjunction
+            && self
+                .eng
+                .store
+                .v(parent)
+                .disjuncts()
+                .iter()
+                .any(|d| matches!(d.value, Value::Vertex(w) if w == v))
+        {
+            return &[];
+        }
+        &x.conjuncts
+    }
+
     /// The doc comment and attributes declared with the field `v`.
     fn meta(&self, v: VertexId) -> (Vec<String>, Vec<Attr>, bool) {
         let mut docs: Vec<String> = Vec::new();
         let mut section = false;
         let mut attrs = Vec::new();
-        for c in &self.eng.store.v(v).conjuncts {
+        for c in self.source_conjuncts(v) {
             let ConjExpr::Expr(e) = c.expr else { continue };
             let Some(m) = self.eng.prog.meta.get(&e) else {
                 continue;
@@ -169,7 +189,7 @@ impl Runtime {
     /// (Go's `extractDocs` keeps those of `Position != 0`, skipping repeated texts).
     fn trailing(&self, v: VertexId) -> Vec<(String, bool)> {
         let mut out: Vec<(String, bool)> = Vec::new();
-        for c in &self.eng.store.v(v).conjuncts {
+        for c in self.source_conjuncts(v) {
             let ConjExpr::Expr(e) = c.expr else { continue };
             if let Some((d, section)) = self.eng.prog.meta.get(&e).and_then(|m| m.trailing.as_ref())
                 && !out.iter().any(|(t, _)| **t == **d)
@@ -183,7 +203,7 @@ impl Runtime {
     /// The doc comment of the first declaration of field `v` that has one (Go's
     /// `Value.Doc()[0]`).
     pub fn first_doc(&self, v: VertexId) -> Option<String> {
-        self.eng.store.v(v).conjuncts.iter().find_map(|c| {
+        self.source_conjuncts(v).iter().find_map(|c| {
             let ConjExpr::Expr(e) = c.expr else {
                 return None;
             };

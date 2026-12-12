@@ -249,7 +249,7 @@ impl Runtime {
         let mut cur = v;
         for name in path {
             let l = Label::ident(&mut self.eng.int, name, &scope);
-            cur = self.eng.lookup(cur, l, Pos::NONE, false).ok()?;
+            cur = self.eng.lookup_arc(cur, l, Pos::NONE, false).ok()?;
         }
         Some(cur)
     }
@@ -318,40 +318,6 @@ impl Runtime {
         // like references to top-level fields; the expression is its last (embedded)
         // declaration.
         let mut src = String::new();
-        let mut imports = Vec::new();
-        // ponytail: package names are found textually (`name.` not after `.`); an AST walk
-        // would skip names inside string literals (their unused imports are ignored below).
-        let b = expr.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            let start = i;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
-                i += 1;
-            }
-            if i > start
-                && b.get(i) == Some(&b'.')
-                && (start == 0 || !matches!(b[start - 1], b'.' | b'#' | b'_'))
-                && b[start].is_ascii_lowercase()
-            {
-                let w = &expr[start..i];
-                if !names.iter().any(|n| n == w) {
-                    let path = ["", "encoding/", "crypto/", "math/", "text/", "net/"]
-                        .iter()
-                        .map(|d| format!("{d}{w}"))
-                        .find(|p| self.eng.registry.has_package(p));
-                    if let Some(p) = path
-                        && !imports.iter().any(|(q, _)| *q == p)
-                        && let Some(id) = self.builtin_package(&p)
-                    {
-                        imports.push((p, id));
-                    }
-                }
-            }
-            i = i.max(start + 1);
-        }
-        for (p, _) in &imports {
-            let _ = writeln!(src, "import \"{p}\"");
-        }
         for n in &names {
             src.push_str(n);
             src.push_str(": _\n");
@@ -372,25 +338,32 @@ impl Runtime {
         }];
         let registry = self.eng.registry.clone();
         let empty = Ast::default();
-        let lookup = |p: &str| imports.iter().find(|(q, _)| q == p).map(|(_, id)| *id);
+        // A lexical binding always wins. The compiler consults this table only
+        // for unresolved identifiers, immediately before predeclared names.
+        let mut inferred = crate::hash::FxMap::default();
+        for name in parsed.ast.identifier_expressions() {
+            if !inferred.contains_key(name)
+                && let Some(path) = registry.builtin_path(name)
+                && let Some(id) = self.builtin_package(path)
+            {
+                inferred.insert(name.to_owned(), id);
+            }
+        }
         let (exprs, errors) = {
             let mut c = Compiler::new(
                 &mut self.eng.prog,
                 &mut self.eng.int,
                 &registry,
                 &pkg,
-                &lookup,
+                &|_| None,
                 &empty,
             );
             c.legacy_embed = self.legacy_embed;
+            c.inferred = inferred;
             c.anon_file_scope = true;
             let exprs = c.compile_files(&files);
             (exprs, c.errors)
         };
-        let errors: Vec<CompileError> = errors
-            .into_iter()
-            .filter(|e| !e.msg.starts_with("imported and not used"))
-            .collect();
         if !errors.is_empty() {
             return (prefix, Err(errors));
         }
@@ -470,6 +443,41 @@ impl Runtime {
         for u in [v, w] {
             let cs = self.eng.store.v(u).conjuncts.clone();
             self.eng.store.vm(x).conjuncts.extend(cs);
+        }
+        x
+    }
+
+    /// Go's Value.UnifyAccept. Each operand forms an embedding. If an operand
+    /// itself came from `UnifyAccept`, its inner definitions must still agree.
+    pub fn unify_accept(&mut self, v: VertexId, w: VertexId, accept: VertexId) -> VertexId {
+        let x = self.eng.store.new_vertex(Label::index(0), None);
+        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
+        let scopes = self.eng.groups.open_pair();
+        for (u, scope) in [v, w].into_iter().zip(scopes) {
+            let mut cs = self.eng.store.v(u).conjuncts.clone();
+            for c in &mut cs {
+                if self.eng.groups.is_embedding(c.close.group) {
+                    c.close.group = self.eng.groups.nest(c.close.group, scope);
+                } else if self.eng.store.v(u).label.is_def() {
+                    c.close.group = scope;
+                }
+            }
+            self.eng.store.vm(x).conjuncts.extend(cs);
+        }
+        self.eng.finalize(x);
+        self.eng.store.vm(x).label = self.eng.store.v(v).label;
+        self.eng.store.set_parent(x, self.eng.store.v(v).parent);
+        if self.eng.finalized_fault(x).is_none() {
+            self.eng.expand(accept);
+            for a in self.eng.store.v(x).arcs.clone() {
+                let label = self.eng.store.v(a).label;
+                if !self.eng.accepts(accept, label) {
+                    let msg = format!("field not allowed: {}", label.selector(&self.eng.int));
+                    self.eng
+                        .add_err(x, Arc::new(crate::error::Bottom::eval(msg)));
+                    break;
+                }
+            }
         }
         x
     }
@@ -624,7 +632,7 @@ impl Runtime {
     }
 
     /// Go's `cue.Dereference`: the value `v` refers to when its single conjunct is a
-    /// reference, else `v`; `None` when the reference does not resolve.
+    /// reference, else `v`. A failed resolution returns an error at the original path.
     pub fn dereference(&mut self, v: VertexId) -> Option<VertexId> {
         let cs = self.eng.store.v(v).conjuncts.clone();
         let [c] = cs.as_slice() else {
@@ -635,11 +643,19 @@ impl Runtime {
         };
         match self.eng.resolve(e, c.env) {
             Ok(Some(w)) => {
-                self.eng.expand(w);
+                self.eng.finalize(w);
                 Some(w)
             }
             Ok(None) => Some(v),
-            Err(_) => None,
+            Err(b) => {
+                // Go newErrValue keeps the original path, and the bottom as
+                // a conjunct so that another unification sees the same error.
+                let node = self.eng.value_vertex(crate::value::Value::Bottom(b));
+                self.eng.store.vm(node).label = self.eng.store.v(v).label;
+                self.eng.store.set_parent(node, self.eng.store.v(v).parent);
+                self.eng.finalize(node);
+                Some(node)
+            }
         }
     }
 

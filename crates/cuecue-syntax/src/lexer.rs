@@ -38,13 +38,7 @@ pub struct Scanner<'a> {
     errors: Vec<Diagnostic>,
 }
 
-fn is_letter(c: char) -> bool {
-    c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic())
-}
-
-fn is_digit(c: char) -> bool {
-    c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric())
-}
+use crate::literal::{is_digit, is_letter};
 
 fn is_ident_char(c: Option<char>) -> bool {
     matches!(c, Some(c) if is_letter(c) || is_digit(c) || c == '_' || c == '$')

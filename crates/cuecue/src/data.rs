@@ -1,8 +1,6 @@
 //! Data documents (YAML, TOML, ...) as CUE source text, with an offset map back to the data
 //! file so errors point into it. JSON is valid CUE and is compiled as written.
 
-use std::fmt::Write as _;
-
 use cuecue_encoding::{Kind, NodeRef};
 
 /// The source offset of text that has no position in its data file.
@@ -100,7 +98,17 @@ impl Text {
                 }
                 t.push_str(s);
             }
-            Kind::String(s) | Kind::DateTime(s, _) => quote(t, s, '"'),
+            Kind::String(s) => quote(t, s),
+            Kind::DateTime(s, kind) => {
+                const IMPORT: &str = "_tomlTime \"time\"";
+                if !self.imports.iter().any(|i| i == IMPORT) {
+                    self.imports.push(IMPORT.into());
+                }
+                quote(t, s);
+                self.map
+                    .push((u32::try_from(t.len()).unwrap_or(u32::MAX), NOPOS));
+                kind.append_constraint(t, "_tomlTime");
+            }
             Kind::Bytes(b) => quote_bytes(t, b),
             Kind::List(_) => {
                 t.push('[');
@@ -120,7 +128,7 @@ impl Text {
                     }
                     let o = self.off();
                     self.map.push((o, k.span().start));
-                    quote(&mut self.text, k.as_str().unwrap_or_default(), '"');
+                    quote(&mut self.text, k.as_str().unwrap_or_default());
                     self.text.push_str(": ");
                     self.value(v);
                 }
@@ -131,44 +139,9 @@ impl Text {
     }
 }
 
-/// A CUE bytes literal.
+pub(crate) use cuecue_syntax::literal::append_quote as quote;
 pub(crate) fn quote_bytes(t: &mut String, b: &[u8]) {
-    t.push('\'');
-    for &c in b {
-        match c {
-            b'\'' | b'\\' => {
-                t.push('\\');
-                t.push(char::from(c));
-            }
-            0x20..=0x7e => t.push(char::from(c)),
-            _ => {
-                let _ = write!(t, "\\x{c:02x}");
-            }
-        }
-    }
-    t.push('\'');
-}
-
-/// A quoted CUE string or label.
-pub(crate) fn quote(t: &mut String, s: &str, q: char) {
-    t.push(q);
-    for c in s.chars() {
-        match c {
-            '\\' => t.push_str("\\\\"),
-            '\n' => t.push_str("\\n"),
-            '\r' => t.push_str("\\r"),
-            '\t' => t.push_str("\\t"),
-            c if c == q => {
-                t.push('\\');
-                t.push(c);
-            }
-            c if c.is_control() => {
-                let _ = write!(t, "\\u{:04x}", c as u32);
-            }
-            c => t.push(c),
-        }
-    }
-    t.push(q);
+    t.push_str(&cuecue_syntax::literal::quote_bytes(b, None));
 }
 
 /// A placement label (`-l`): its name, and whether it was written as an identifier (Go's
@@ -185,7 +158,7 @@ pub(crate) fn place(out: &mut Text, labels: &[Label], value: &Text) {
         if l.ident {
             out.text.push_str(&l.name);
         } else {
-            quote(&mut out.text, &l.name, '"');
+            quote(&mut out.text, &l.name);
         }
         out.text.push_str(": ");
     }
@@ -193,21 +166,7 @@ pub(crate) fn place(out: &mut Text, labels: &[Label], value: &Text) {
     out.text.push('\n');
 }
 
-/// Go's `ast.StringLabelNeedsQuoting`.
-fn label_needs_quoting(s: &str) -> bool {
-    let mut cs = s.chars();
-    s.starts_with(['#', '_'])
-        || !cs.next().is_some_and(|c| c.is_alphabetic() || c == '$')
-        || !cs.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-}
-
-/// Whether `s` is a CUE identifier (a label written without quotes).
-pub(crate) fn is_ident(s: &str) -> bool {
-    let mut cs = s.chars();
-    cs.next()
-        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$' || c == '#')
-        && cs.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-}
+pub(crate) use cuecue_syntax::literal::{is_valid_ident as is_ident, label_needs_quoting};
 
 /// Text read like `cue`'s decoders, through `unicode.BOMOverride`: a leading UTF-8 byte
 /// order mark is dropped.

@@ -32,6 +32,28 @@ pub enum DateTimeKind {
     DateTime,
 }
 
+impl DateTimeKind {
+    /// Append the TOML decoder's CUE constraint using the caller's time package name.
+    pub fn append_constraint(self, out: &mut String, package: &str) {
+        out.push_str(" & ");
+        out.push_str(package);
+        out.push_str(".Format(");
+        match self {
+            Self::LocalDate | Self::DateTime => {
+                out.push_str(package);
+                out.push_str(if self == Self::LocalDate {
+                    ".RFC3339Date"
+                } else {
+                    ".RFC3339"
+                });
+            }
+            Self::LocalTime => out.push_str("\"15:04:05\""),
+            Self::LocalDateTime => out.push_str("\"2006-01-02T15:04:05\""),
+        }
+        out.push(')');
+    }
+}
+
 /// The value of a node.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

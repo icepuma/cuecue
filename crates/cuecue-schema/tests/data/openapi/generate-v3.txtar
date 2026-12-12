@@ -1,0 +1,516 @@
+Go CUE v0.18.0, encoding/openapi.Gen, default evaluator.
+Upstream excludes these inputs from TestGenerateOpenAPI for v3. Load in.cue
+beside generate/cue.mod and apply the archive tags as in TestGenerateOpenAPI.
+For successful generation encode the built AST with HTML escaping disabled
+and three spaces of indentation, as in the upstream test.
+-- oneof.txtar/error --
+explicit error (_|_ literal) in source
+-- oneof-funcs.txtar/error --
+explicit error (_|_ literal) in source
+-- openapi.txtar/error --
+explicit error (_|_ literal) in source
+-- oneof-resolve.txtar/out.json --
+{
+   "openapi": "3.0.0",
+   "info": {
+      "title": "OpenAPI title.",
+      "version": "v1alpha1"
+   },
+   "paths": {},
+   "components": {
+      "schemas": {
+         "Embed": {
+            "type": "object",
+            "properties": {
+               "a": {
+                  "type": "integer"
+               },
+               "d": {
+                  "type": "object",
+                  "properties": {
+                     "b": {
+                        "type": "integer"
+                     }
+                  }
+               },
+               "e": {
+                  "type": "integer"
+               },
+               "b": {
+                  "type": "object",
+                  "properties": {
+                     "b": {
+                        "type": "integer"
+                     }
+                  }
+               },
+               "c": {
+                  "type": "integer"
+               }
+            },
+            "allOf": [
+               {
+                  "oneOf": [
+                     {
+                        "not": {
+                           "anyOf": [
+                              {
+                                 "required": [
+                                    "b"
+                                 ]
+                              },
+                              {
+                                 "required": [
+                                    "c"
+                                 ]
+                              }
+                           ]
+                        }
+                     },
+                     {
+                        "required": [
+                           "b"
+                        ]
+                     },
+                     {
+                        "required": [
+                           "c"
+                        ]
+                     }
+                  ]
+               },
+               {
+                  "oneOf": [
+                     {
+                        "not": {
+                           "anyOf": [
+                              {
+                                 "required": [
+                                    "d"
+                                 ]
+                              },
+                              {
+                                 "required": [
+                                    "e"
+                                 ]
+                              }
+                           ]
+                        }
+                     },
+                     {
+                        "required": [
+                           "d"
+                        ]
+                     },
+                     {
+                        "required": [
+                           "e"
+                        ]
+                     }
+                  ]
+               }
+            ]
+         },
+         "Embed.T": {
+            "type": "object",
+            "properties": {
+               "b": {
+                  "type": "integer"
+               }
+            }
+         },
+         "Foo": {
+            "type": "object",
+            "required": [
+               "include",
+               "exclude",
+               "count"
+            ],
+            "properties": {
+               "include": {
+                  "type": "object",
+                  "properties": {
+                     "shared": {
+                        "type": "integer"
+                     },
+                     "shared2": {
+                        "type": "integer"
+                     },
+                     "count": {
+                        "type": "integer"
+                     },
+                     "amount": {
+                        "type": "integer"
+                     },
+                     "exact": {
+                        "type": "string"
+                     },
+                     "regex": {
+                        "type": "string"
+                     }
+                  },
+                  "allOf": [
+                     {
+                        "required": [
+                           "shared"
+                        ],
+                        "oneOf": [
+                           {
+                              "not": {
+                                 "anyOf": [
+                                    {
+                                       "required": [
+                                          "exact"
+                                       ]
+                                    },
+                                    {
+                                       "required": [
+                                          "regex"
+                                       ]
+                                    }
+                                 ]
+                              }
+                           },
+                           {
+                              "required": [
+                                 "exact"
+                              ]
+                           },
+                           {
+                              "required": [
+                                 "regex"
+                              ]
+                           }
+                        ]
+                     },
+                     {
+                        "oneOf": [
+                           {
+                              "not": {
+                                 "anyOf": [
+                                    {
+                                       "required": [
+                                          "count"
+                                       ]
+                                    },
+                                    {
+                                       "required": [
+                                          "amount"
+                                       ]
+                                    }
+                                 ]
+                              }
+                           },
+                           {
+                              "required": [
+                                 "count"
+                              ]
+                           },
+                           {
+                              "required": [
+                                 "amount"
+                              ]
+                           }
+                        ],
+                        "required": [
+                           "shared2"
+                        ]
+                     }
+                  ]
+               },
+               "exclude": {
+                  "type": "array",
+                  "items": {
+                     "type": "object",
+                     "properties": {
+                        "shared": {
+                           "type": "integer"
+                        },
+                        "shared2": {
+                           "type": "integer"
+                        },
+                        "count": {
+                           "type": "integer"
+                        },
+                        "amount": {
+                           "type": "integer"
+                        },
+                        "exact": {
+                           "type": "string"
+                        },
+                        "regex": {
+                           "type": "string"
+                        }
+                     },
+                     "allOf": [
+                        {
+                           "required": [
+                              "shared"
+                           ],
+                           "oneOf": [
+                              {
+                                 "not": {
+                                    "anyOf": [
+                                       {
+                                          "required": [
+                                             "exact"
+                                          ]
+                                       },
+                                       {
+                                          "required": [
+                                             "regex"
+                                          ]
+                                       }
+                                    ]
+                                 }
+                              },
+                              {
+                                 "required": [
+                                    "exact"
+                                 ]
+                              },
+                              {
+                                 "required": [
+                                    "regex"
+                                 ]
+                              }
+                           ]
+                        },
+                        {
+                           "oneOf": [
+                              {
+                                 "not": {
+                                    "anyOf": [
+                                       {
+                                          "required": [
+                                             "count"
+                                          ]
+                                       },
+                                       {
+                                          "required": [
+                                             "amount"
+                                          ]
+                                       }
+                                    ]
+                                 }
+                              },
+                              {
+                                 "required": [
+                                    "count"
+                                 ]
+                              },
+                              {
+                                 "required": [
+                                    "amount"
+                                 ]
+                              }
+                           ],
+                           "required": [
+                              "shared2"
+                           ]
+                        }
+                     ]
+                  }
+               },
+               "count": {
+                  "type": "integer"
+               }
+            }
+         },
+         "Incompatible": {
+            "type": "object",
+            "properties": {
+               "shared": {
+                  "type": "integer"
+               },
+               "extra1": {
+                  "type": "integer"
+               },
+               "extra2": {
+                  "type": "integer"
+               }
+            },
+            "oneOf": [
+               {
+                  "allOf": [
+                     {
+                        "required": [
+                           "shared"
+                        ]
+                     },
+                     {
+                        "not": {
+                           "anyOf": [
+                              {
+                                 "required": [
+                                    "shared",
+                                    "extra1"
+                                 ]
+                              },
+                              {
+                                 "required": [
+                                    "shared",
+                                    "extra2"
+                                 ]
+                              }
+                           ]
+                        }
+                     }
+                  ]
+               },
+               {
+                  "required": [
+                     "shared",
+                     "extra1"
+                  ]
+               },
+               {
+                  "required": [
+                     "shared",
+                     "extra2"
+                  ]
+               }
+            ]
+         },
+         "MyInt": {
+            "type": "integer"
+         },
+         "T": {
+            "description": "This should be dedupped.",
+            "type": "object",
+            "properties": {
+               "shared": {
+                  "type": "integer"
+               },
+               "shared2": {
+                  "type": "integer"
+               },
+               "count": {
+                  "type": "integer"
+               },
+               "amount": {
+                  "type": "integer"
+               },
+               "exact": {
+                  "type": "string"
+               },
+               "regex": {
+                  "type": "string"
+               }
+            },
+            "allOf": [
+               {
+                  "required": [
+                     "shared"
+                  ],
+                  "oneOf": [
+                     {
+                        "not": {
+                           "anyOf": [
+                              {
+                                 "required": [
+                                    "exact"
+                                 ]
+                              },
+                              {
+                                 "required": [
+                                    "regex"
+                                 ]
+                              }
+                           ]
+                        }
+                     },
+                     {
+                        "required": [
+                           "exact"
+                        ]
+                     },
+                     {
+                        "required": [
+                           "regex"
+                        ]
+                     }
+                  ]
+               },
+               {
+                  "oneOf": [
+                     {
+                        "not": {
+                           "anyOf": [
+                              {
+                                 "required": [
+                                    "count"
+                                 ]
+                              },
+                              {
+                                 "required": [
+                                    "amount"
+                                 ]
+                              }
+                           ]
+                        }
+                     },
+                     {
+                        "required": [
+                           "count"
+                        ]
+                     },
+                     {
+                        "required": [
+                           "amount"
+                        ]
+                     }
+                  ],
+                  "required": [
+                     "shared2"
+                  ]
+               }
+            ]
+         },
+         "WithMap": {
+            "type": "object",
+            "properties": {
+               "shared": {},
+               "extra": {
+                  "type": "integer"
+               }
+            },
+            "oneOf": [
+               {
+                  "allOf": [
+                     {
+                        "required": [
+                           "shared"
+                        ]
+                     },
+                     {
+                        "not": {
+                           "anyOf": [
+                              {
+                                 "required": [
+                                    "shared",
+                                    "extra"
+                                 ]
+                              }
+                           ]
+                        }
+                     }
+                  ]
+               },
+               {
+                  "required": [
+                     "shared",
+                     "extra"
+                  ]
+               },
+               {
+                  "required": [
+                     "shared",
+                     "extra"
+                  ]
+               }
+            ]
+         }
+      }
+   }
+}

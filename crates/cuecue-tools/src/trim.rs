@@ -6,7 +6,9 @@
 //! ([`Src`]: file, start offset, node kind) are matched to the nodes of the files' trees by the
 //! same key, taking the outermost node where nested nodes share it.
 
-use std::collections::HashMap;
+mod sort;
+
+use std::collections::{HashMap, HashSet};
 
 use cuecue::{Conjunct, Context, Src, SrcKind, Value};
 use cuecue_format::{Constraint, Node, NodeId, Tree};
@@ -36,7 +38,7 @@ struct Meta {
     /// Go's `src.Pos()` for ordering: (file path, offset).
     pos: (String, u32),
     parent: Option<usize>,
-    /// The static children, for nodes of the instance's files.
+    /// Syntax children that keepAllChildren must also mark.
     children: Vec<usize>,
     required: bool,
     ignore: bool,
@@ -72,17 +74,46 @@ pub fn files(
     root: Value,
     files: &mut [TrimFile<'_, '_>],
 ) -> Result<(), Vec<Error>> {
-    let mut t = Trimmer {
-        ctx,
-        metas: Vec::new(),
-        by_node: HashMap::new(),
-        srcs: HashMap::new(),
-        by_src: HashMap::new(),
-        pending: Vec::new(),
-        undecided: Vec::new(),
-    };
+    files_with_imports(ctx, root, files, std::iter::empty())
+}
+
+/// Trim the instance files. Imported files supply the syntax of referenced
+/// declarations for Go's `keepAllChildren` but are never rewritten.
+///
+/// # Errors
+/// Returns parse errors in dependencies and errors sanitizing the trimmed files.
+pub fn files_with_imports<'a>(
+    ctx: &mut Context,
+    root: Value,
+    files: &mut [TrimFile<'_, '_>],
+    imports: impl Iterator<Item = &'a cuecue::Instance>,
+) -> Result<(), Vec<Error>> {
+    let mut t = Trimmer::new(ctx);
     for (i, f) in files.iter().enumerate() {
         t.index(i, f);
+    }
+    // Only the instance files participate in findStaticDependencies.
+    // Walk each dependency once even when several packages import it.
+    let mut pending: Vec<_> = imports.collect();
+    let mut visited = HashSet::new();
+    let mut indexed = HashSet::new();
+    while let Some(inst) = pending.pop() {
+        if !visited.insert(std::ptr::from_ref(inst)) {
+            continue;
+        }
+        pending.extend(inst.imports.iter().map(|(_, dep)| dep.as_ref()));
+        for file in &inst.files {
+            if t.srcs.contains_key(&file.path) || !indexed.insert(&file.path) {
+                continue;
+            }
+            let source =
+                SourceFile::parse(&file.src, file.language_version.as_deref()).map_err(|ds| {
+                    ds.into_iter()
+                        .map(|d| Error::new(format!("{}: {}", file.path, d.message)))
+                        .collect::<Vec<_>>()
+                })?;
+            t.index_import(&file.path, &source);
+        }
     }
     t.find_static_dependencies(files);
     t.find_patterns(root);
@@ -119,7 +150,19 @@ fn src_key(t: &Tree<'_>, id: NodeId) -> Option<(u32, SrcKind)> {
     start_pos(t, id).offset().map(|o| (o, kind))
 }
 
-impl Trimmer<'_> {
+impl<'c> Trimmer<'c> {
+    fn new(ctx: &'c mut Context) -> Self {
+        Self {
+            ctx,
+            metas: Vec::new(),
+            by_node: HashMap::new(),
+            srcs: HashMap::new(),
+            by_src: HashMap::new(),
+            pending: Vec::new(),
+            undecided: Vec::new(),
+        }
+    }
+
     /// Records the nodes of file `i` by source key, outermost first.
     fn index(&mut self, i: usize, f: &TrimFile<'_, '_>) {
         let mut m = HashMap::new();
@@ -135,6 +178,37 @@ impl Trimmer<'_> {
             stack.extend(kids.iter().rev());
         }
         self.srcs.insert(f.path.to_owned(), (i, m));
+    }
+
+    /// Imported declarations need the syntax descendants of each source.
+    /// No dependency edges or rewrite targets are created for them.
+    fn index_import(&mut self, path: &str, file: &SourceFile<'_>) {
+        let mut stack = vec![(file.root, None::<usize>)];
+        let mut children = Vec::new();
+        while let Some((id, mut parent)) = stack.pop() {
+            if let Some((offset, kind)) = src_key(&file.tree, id) {
+                let src = Src {
+                    file: path.to_owned(),
+                    offset,
+                    kind,
+                };
+                // In a.b[0].c both selectors have the same source key.
+                // Keep distinct nodes and resolve the key to the outer selector.
+                let index = self.metas.len();
+                self.metas.push(Meta {
+                    pos: (src.file.clone(), offset),
+                    ..Meta::default()
+                });
+                self.by_src.entry(src).or_insert(index);
+                if let Some(p) = parent {
+                    self.metas[p].children.push(index);
+                }
+                parent = Some(index);
+            }
+            children.clear();
+            file.tree.children(id, &mut children);
+            stack.extend(children.iter().rev().map(|&child| (child, parent)));
+        }
     }
 
     /// Go's `getNodeMeta` for a node of a file.
@@ -167,8 +241,6 @@ impl Trimmer<'_> {
         {
             m
         } else {
-            // ponytail: nodes of files outside the instance (imported packages) are not
-            // parsed here, so they have no children for keepAllChildren to mark.
             self.metas.push(Meta {
                 node,
                 pos: (src.file.clone(), src.offset),
@@ -593,7 +665,7 @@ impl Trimmer<'_> {
             }
             self.pos_cmp(a, b).is_lt()
         };
-        insertion_sort(nms, less);
+        sort::sort(nms, less);
     }
 
     fn seen_sum(&self, nms: &[usize]) -> usize {
@@ -612,7 +684,7 @@ impl Trimmer<'_> {
                 ds.clear();
             }
         }
-        insertion_sort(&mut undecided, |a: &Vec<usize>, b: &Vec<usize>| {
+        sort::sort(&mut undecided, |a: &Vec<usize>, b: &Vec<usize>| {
             let (sa, sb) = (self.seen_sum(a), self.seen_sum(b));
             if sa != sb {
                 return sa > sb;
@@ -677,16 +749,25 @@ impl Trimmer<'_> {
     }
 }
 
-/// Go's `insertionSortCmpFunc`, which `slices.SortFunc` uses for the short sets trim sorts;
-/// it tolerates the set order, which is not a strict weak order.
-// ponytail: Go switches to pdqsort past 12 elements; sets that large differ only where the
-// order is inconsistent.
-fn insertion_sort<T, F: Fn(&T, &T) -> bool>(xs: &mut [T], less: F) {
-    for i in 1..xs.len() {
-        let mut j = i;
-        while j > 0 && less(&xs[j], &xs[j - 1]) {
-            xs.swap(j, j - 1);
-            j -= 1;
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imported_selectors_with_the_same_start_have_distinct_children() {
+        let file = SourceFile::parse("x: a.b[0].c", None).expect("valid selector");
+        let mut ctx = Context::new();
+        let mut t = Trimmer::new(&mut ctx);
+        t.index_import("dep.cue", &file);
+        let outer = t.by_src[&Src {
+            file: "dep.cue".into(),
+            offset: 3,
+            kind: SrcKind::Selector,
+        }];
+        let index = t.metas[outer].children[0];
+        let inner = t.metas[index].children[0];
+        assert_ne!(outer, inner);
+        t.keep_all_children(outer);
+        assert!(t.metas[inner].required);
     }
 }

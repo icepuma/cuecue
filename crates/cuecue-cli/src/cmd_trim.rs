@@ -88,9 +88,13 @@ pub(crate) fn trim(a: &TrimArgs, ignore: bool) -> Result<()> {
                 trim: user || f.path.starts_with(&dir),
             })
             .collect();
-        trim::files(&mut ctx, s.value, &mut tfs).map_err(|es| {
-            Fail::new(es.into_iter().map(|e| e.msg).collect::<Vec<_>>().join("\n"))
-        })?;
+        trim::files_with_imports(
+            &mut ctx,
+            s.value,
+            &mut tfs,
+            inst.imports.iter().map(|(_, dep)| dep.as_ref()),
+        )
+        .map_err(|es| Fail::new(es.into_iter().map(|e| e.msg).collect::<Vec<_>>().join("\n")))?;
         for (f, sf) in inst.files.iter().zip(&mut parsed) {
             let b = cuecue_format::print(&mut sf.tree, sf.root, &FormatOptions::default());
             if f.path == "-" {

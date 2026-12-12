@@ -5,7 +5,6 @@
 //! compiles as an extra conjunct.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use cuecue_syntax::{Ast, Attribute, Field, Span};
 
@@ -126,26 +125,7 @@ pub(crate) fn find_tags(ast: &Ast, src: &str) -> (Vec<Tag>, Vec<TagError>) {
     (v.inner.tags, v.inner.errs)
 }
 
-/// A CUE string literal for `s`.
-pub(crate) fn quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
+pub(crate) use cuecue_syntax::literal::quote;
 
 /// Whether `s` is a CUE number literal, and whether an integer (Go's `literal.ParseNum`).
 fn number(s: &str) -> Result<bool, String> {

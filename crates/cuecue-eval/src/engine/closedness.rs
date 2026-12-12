@@ -40,6 +40,9 @@ pub(crate) struct Groups {
     nodes: Vec<Node>,
     child: FxMap<(GroupId, Label), GroupId>,
     nest: FxMap<(GroupId, GroupId), GroupId>,
+    // A field declared in the opposite embedding satisfies a requirement
+    // inside this one (Go injectEmbedNode and hasEvidenceForOne).
+    opposite: FxMap<GroupId, GroupId>,
     def_roots: FxMap<(u32, Label), GroupId>,
 }
 
@@ -54,6 +57,7 @@ impl Default for Groups {
             }],
             child: FxMap::default(),
             nest: FxMap::default(),
+            opposite: FxMap::default(),
             def_roots: FxMap::default(),
         }
     }
@@ -184,10 +188,24 @@ impl Groups {
         g
     }
 
+    pub(crate) fn open_pair(&mut self) -> [GroupId; 2] {
+        let a = self.fresh(true);
+        let b = self.fresh(true);
+        self.opposite.insert(a, b);
+        self.opposite.insert(b, a);
+        [a, b]
+    }
+
+    pub(crate) fn is_embedding(&self, g: GroupId) -> bool {
+        self.chain(g)
+            .iter()
+            .any(|id| self.opposite.contains_key(id))
+    }
+
     /// The group and its ancestors.
     fn chain(&self, mut g: GroupId) -> Vec<GroupId> {
         let mut out = Vec::new();
-        while !g.is_none() && out.len() < 10_000 {
+        while !g.is_none() {
             out.push(g);
             g = self.parent(g);
         }
@@ -215,6 +233,7 @@ impl Engine {
         };
         CloseCtx {
             group,
+            from_def: ctx.from_def,
             open: ctx.open,
             via: ctx.via,
             cycle: ctx.cycle,
@@ -275,6 +294,7 @@ impl Engine {
         };
         CloseCtx {
             group,
+            from_def: inner.from_def || outer.from_def,
             open: inner.open,
             via: outer.via.or(inner.via),
             // Go's `scheduleVertexConjuncts`: the conjuncts take the reference's cycle info.
@@ -462,6 +482,20 @@ impl Engine {
             for &p in &a.patterns {
                 if self.pattern_matches(v, p as usize, label) {
                     continue 'groups;
+                }
+            }
+            if !self.groups.opposite.is_empty() {
+                for g in self.groups.chain(a.group) {
+                    if let Some(other) = self.groups.opposite.get(&g)
+                        && let Some(sibling) = allowed.iter().find(|s| s.group == *other)
+                        && (sibling.labels.contains(&label)
+                            || sibling
+                                .patterns
+                                .iter()
+                                .any(|&p| self.pattern_matches(v, p as usize, label)))
+                    {
+                        continue 'groups;
+                    }
                 }
             }
             out.push(a.group);

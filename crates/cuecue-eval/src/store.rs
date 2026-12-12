@@ -65,6 +65,9 @@ impl std::hash::Hash for DefId {
 /// The closedness context a conjunct is evaluated in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) struct CloseCtx {
+    /// Go's `FromDef`. A field admitted by a sibling embedding can have a
+    /// closedness group without coming from that definition.
+    pub from_def: bool,
     /// The group the conjunct's declarations belong to.
     pub group: GroupId,
     /// Inside a spread (`x...`): closedness of referenced values is dropped at every level.
@@ -372,6 +375,8 @@ pub(crate) struct Vertex {
     pub is_struct: bool,
     /// The vertex is a disjunct being evaluated (not a field of the tree).
     pub is_disjunct: bool,
+    /// Recursive closedness known at this point in evaluation (Go `ClosedRecursive`).
+    pub closed_recursive: bool,
     /// What last changed the kind (Go's `nodeContext.kindExpr`), which kind conflicts name.
     pub kind_expr: KindExpr,
     /// Where [`Vertex::kind_expr`] is written.
@@ -407,6 +412,7 @@ impl Vertex {
             list_open: false,
             is_struct: false,
             is_disjunct: false,
+            closed_recursive: label.is_def(),
             kind_expr: KindExpr::None,
             kind_pos: Pos::NONE,
             pos: Vec::new(),
@@ -457,6 +463,7 @@ impl Store {
     pub(crate) fn new_vertex(&mut self, label: Label, parent: Option<VertexId>) -> VertexId {
         let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
         let mut x = Vertex::new(label, parent);
+        x.closed_recursive |= parent.is_some_and(|p| self.v(p).closed_recursive);
         x.in_temp = parent.is_some_and(|p| self.v(p).in_temp);
         self.vertices.push(x);
         id
@@ -557,6 +564,7 @@ impl Store {
             }
             _ => self.new_vertex(label, Some(v)),
         };
+        self.vm(a).closed_recursive |= self.v(v).closed_recursive;
         let n = self.v(v).arcs.len();
         if n == INDEX_THRESHOLD {
             let arcs = self.v(v).arcs.clone();

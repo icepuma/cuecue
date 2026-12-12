@@ -113,6 +113,11 @@ impl<'a> List<'a> {
         }
     }
 
+    /// Like reflect.Value.Pointer, a slice points at the first element of its range.
+    pub(crate) fn as_ptr(&self) -> *const Data {
+        self.data.as_ptr().wrapping_add(self.start)
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.len
     }

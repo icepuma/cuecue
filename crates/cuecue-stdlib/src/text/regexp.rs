@@ -30,6 +30,11 @@ impl Regexp {
         Ok(Regexp { re, names: t.names })
     }
 
+    /// Go's `Regexp.MatchString`.
+    pub fn is_match(&self, s: &str) -> bool {
+        self.re.is_match(s)
+    }
+
     /// Go's `SubexpNames`: index 0 is the whole match.
     pub fn names(&self) -> &[String] {
         &self.names
@@ -308,7 +313,7 @@ pub fn valid(pattern: &str) -> Result<bool, StdError> {
 
 /// `regexp.Match`: whether `s` contains a match of `pattern`.
 pub fn match_(pattern: &str, s: &str) -> Result<bool, StdError> {
-    Ok(compile_cached(pattern)?.re.is_match(s))
+    Ok(compile_cached(pattern)?.is_match(s))
 }
 
 /// `regexp.QuoteMeta`: escapes `\.+*?()|[]{}^$`.

@@ -263,13 +263,18 @@ impl Printer {
         }
     }
 
-    /// Stand-in for `fmtPointer`: Go prints a machine address, which cannot be reproduced.
+    /// Go's `fmtPointer`. Slices use the start of their backing data.
     fn fmt_pointer(&mut self, g: &Go<'_>, verb: char) {
-        if !matches!(g, Go::List(_) | Go::Map(_) | Go::Big(_) | Go::Bytes(_)) {
-            self.bad_verb(Some(g), verb);
-            return;
-        }
-        let u = 0x00c0_0001_0000;
+        let u = match g {
+            Go::List(v) => v.as_ptr().addr(),
+            Go::Bytes(v) => v.as_ptr().addr(),
+            Go::Map(v) => std::ptr::from_ref(*v).addr(),
+            Go::Big(v) => std::ptr::from_ref(*v).addr(),
+            _ => {
+                self.bad_verb(Some(g), verb);
+                return;
+            }
+        } as u64;
         match verb {
             'v' if self.f.sharp_v => {
                 self.buf.push(b'(');

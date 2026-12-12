@@ -1,14 +1,14 @@
 //! Loads `tests/data/text/<pkg>.json` and checks every case against the Rust implementation.
 
+#[path = "../support/export.rs"]
+mod export;
 use serde_json::Value;
 use std::fmt::Write as _;
 
 /// What a call produced: a JSON value (as `cue export` would print it) or an error message.
 pub(crate) type Outcome = Result<Value, String>;
 
-/// Runs every case of `pkg` through `call` and asserts 100% agreement. `call` returns `None`
-/// for cases that fail in the evaluator before the function runs (argument conversion); those
-/// are counted as skipped. `same` compares an expected `cue export` text with the produced value.
+/// Run every case. The evaluator handles argument conversion and export errors.
 pub(crate) fn check(
     pkg: &str,
     call: impl Fn(&str, &[Value]) -> Option<Outcome>,
@@ -17,20 +17,17 @@ pub(crate) fn check(
     let path = format!("{}/tests/data/text/{pkg}.json", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).expect("test data (run generate.py)");
     let cases: Vec<Value> = serde_json::from_str(&text).expect("valid JSON");
-    let (mut agree, mut skipped, mut report) = (0, 0, String::new());
+    let (mut agree, mut report) = (0, String::new());
     for case in &cases {
         let f = case["fn"].as_str().expect("fn");
         let args = case["args"].as_array().expect("args");
-        if case.get("cue_err").is_some() {
-            // An error raised by the evaluator before the function runs (argument conversion).
-            skipped += 1;
-            continue;
-        }
-        let Some(got) = call(f, args) else {
-            skipped += 1;
-            continue;
+        let got = if case.get("cue_err").is_some() {
+            export::call(pkg, f, args)
+        } else {
+            call(f, args).unwrap_or_else(|| export::call(pkg, f, args))
         };
-        let ok = match (&got, case.get("out"), case.get("err")) {
+        let error = case.get("err").or_else(|| case.get("cue_err"));
+        let ok = match (&got, case.get("out"), error) {
             (Ok(v), Some(Value::String(want)), _) => same(f, want, v),
             (Err(e), _, Some(Value::String(want))) => e == want,
             _ => false,
@@ -38,18 +35,12 @@ pub(crate) fn check(
         if ok {
             agree += 1;
         } else {
-            let want = case
-                .get("out")
-                .or(case.get("err"))
-                .cloned()
-                .unwrap_or_default();
+            let want = case.get("out").or(error).cloned().unwrap_or_default();
             let _ = writeln!(report, "{f}{args:?}\n    want {want}\n    got  {got:?}");
         }
     }
-    let total = cases.len() - skipped;
-    eprintln!(
-        "{pkg}: {agree}/{total} agree with cue v0.18.0 ({skipped} evaluator-level cases skipped)"
-    );
+    let total = cases.len();
+    eprintln!("{pkg}: {agree}/{total} agree with cue v0.18.0");
     assert!(
         agree == total,
         "{pkg}: {} disagreements\n{report}",
@@ -103,7 +94,7 @@ pub(crate) fn bytes_out(b: &[u8]) -> Value {
     Value::from(out)
 }
 
-#[allow(clippy::unnecessary_wraps)] // `None` means "unsupported" to `check`.
+#[allow(clippy::unnecessary_wraps)] // `None` requests evaluation through the embedding API.
 pub(crate) fn ok(v: impl Into<Value>) -> Option<Outcome> {
     Some(Ok(v.into()))
 }

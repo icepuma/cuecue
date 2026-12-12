@@ -460,6 +460,14 @@ impl Ast {
         &self.symbols[sym.0 as usize]
     }
 
+    /// Names used as expressions. Excludes comments, literal text and selector labels.
+    pub fn identifier_expressions(&self) -> impl Iterator<Item = &str> {
+        self.exprs.iter().filter_map(|e| match e.kind {
+            ExprKind::Ident(sym) => Some(self.name(sym)),
+            _ => None,
+        })
+    }
+
     /// Number of expression nodes.
     pub fn expr_count(&self) -> usize {
         self.exprs.len()

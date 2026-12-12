@@ -1,7 +1,6 @@
 //! Differential tests against `cue` v0.18.0 outputs recorded by `tests/oracle.sh`.
 //!
-//! Every case must agree unless it is listed in `tests/data/known-failures.txt` (a ratchet: a
-//! listed case that starts agreeing fails too, so the list only shrinks).
+//! Every case must agree.
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::pedantic, unreachable_pub)]
 
@@ -12,7 +11,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use cuecue_encoding::{Data, Error, FileId, Location, json, line_col, toml, yaml};
+use cuecue_encoding::{Data, Error, FileId, json, toml, yaml};
 
 fn decode<'a>(ext: &str, src: &'a str) -> Result<Data<'a>, Error> {
     match ext {
@@ -27,9 +26,7 @@ fn decode<'a>(ext: &str, src: &'a str) -> Result<Data<'a>, Error> {
 /// `cue`'s rendering of a decode error.
 fn render(e: &Error, name: &str, src: &str) -> String {
     let mut s = e.cue_message(name);
-    if let (Location::Span, Some(span)) = (e.location, e.span) {
-        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-        let lc = line_col(src, span);
+    if let Some(lc) = e.position(src.strip_prefix('\u{feff}').unwrap_or(src)) {
         s.push_str(&format!(":\n    ./{name}:{}:{}", lc.line, lc.col));
     }
     s
@@ -76,11 +73,6 @@ fn decode_against_oracle() {
 
 fn decode_cases() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let known = fs::read_to_string(dir.join("known-failures.txt")).unwrap_or_default();
-    let known: Vec<&str> = known
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .collect();
     let mut stats: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut bad = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(dir.join("decode"))
@@ -100,15 +92,9 @@ fn decode_cases() {
         if ok {
             s.0 += 1;
         }
-        let listed = known.contains(&name.as_str());
-        if ok == listed {
+        if !ok {
             bad.push(format!(
-                "{name}: {}\n--- want\n{want}--- ours\n{}",
-                if listed {
-                    "listed as known failure but agrees"
-                } else {
-                    "disagrees"
-                },
+                "{name}: disagrees\n--- want\n{want}--- ours\n{}",
                 match ours {
                     Ok(s) => s,
                     Err(p) => format!("evaluation error containing {p:?}\n"),

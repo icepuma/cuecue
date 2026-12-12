@@ -29,6 +29,7 @@ impl Expr {
             Expr::Selector(x, _)
             | Expr::Unary(_, x)
             | Expr::Bound(_, x)
+            | Expr::Optional(x)
             | Expr::Open(x)
             | Expr::Alias(_, x) => boxed(x, stack),
             Expr::Index(x, y) | Expr::Binary(_, x, y) => {
@@ -54,7 +55,13 @@ impl Expr {
                         Decl::Dynamic { key, value, .. } => stack.extend([key, value]),
                         Decl::Pattern { filter, value, .. } => stack.extend([filter, value]),
                         Decl::Embed(e) => stack.push(e),
-                        Decl::Comprehension { clauses, body, .. } => {
+                        Decl::Comprehension {
+                            clauses,
+                            body,
+                            fallback,
+                            ..
+                        } => {
+                            stack.extend(fallback);
                             clauses_and(clauses, body, stack);
                         }
                         Decl::Ellipsis | Decl::Attr { .. } | Decl::Blank => {}
@@ -85,7 +92,11 @@ fn boxed(b: &mut Box<Expr>, stack: &mut Vec<Expr>) {
 
 fn clauses_and(clauses: Vec<Clause>, body: Expr, stack: &mut Vec<Expr>) {
     stack.push(body);
-    stack.extend(clauses.into_iter().map(|c| match c {
-        Clause::For { source: e, .. } | Clause::If(e) | Clause::Let { value: e, .. } => e,
+    stack.extend(clauses.into_iter().filter_map(|c| match c {
+        Clause::Try(None) => None,
+        Clause::Try(Some((_, e)))
+        | Clause::For { source: e, .. }
+        | Clause::If(e)
+        | Clause::Let { value: e, .. } => Some(e),
     }));
 }

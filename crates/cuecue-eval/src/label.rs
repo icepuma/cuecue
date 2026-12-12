@@ -5,7 +5,6 @@
 //! package: `_x` in package `a` and `_x` in package `b` are different labels, so the interned
 //! text is `_x` + `\0` + package path.
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::hash::FxMap;
@@ -176,34 +175,11 @@ impl Label {
 
 /// Whether `s` is a valid CUE identifier that refers to a regular field.
 pub(crate) fn is_identifier(s: &str) -> bool {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) if c.is_alphabetic() || c == '$' => {}
-        _ => return false,
-    }
-    chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    !cuecue_syntax::literal::label_needs_quoting(s)
 }
 
 /// Quotes a string like Go's `strconv.Quote`, as used in CUE paths and messages.
-pub(crate) fn quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                let _ = write!(out, "\\x{:02x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
+pub(crate) use cuecue_syntax::literal::go_quote as quote;
 
 #[cfg(test)]
 mod tests {

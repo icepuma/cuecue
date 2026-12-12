@@ -91,11 +91,11 @@ fn pkg_cases() {
     assert!(passing >= MIN_PASSING, "{passing} < {MIN_PASSING} passing");
 }
 
-/// Debugging aid: `CUECUE_PKG_FILE=x.cue cargo test -p cuecue-pkg --test conformance eval_file
-/// -- --ignored --nocapture` prints the export of a file.
+/// Exercise single-file evaluation. Set `CUECUE_PKG_FILE` to print an additional export.
 #[test]
-#[ignore = "debugging aid"]
 fn eval_file() {
+    let source = "import \"math\"\nout: math.Sqrt(81)\n";
+    assert_eq!(common::export(source).expect("single file"), r#"{"out":9}"#);
     if let Some(f) = std::env::var_os("CUECUE_PKG_FILE") {
         let src = std::fs::read_to_string(f).expect("readable file");
         match common::export(&src) {

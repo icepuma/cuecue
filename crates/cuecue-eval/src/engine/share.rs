@@ -30,7 +30,6 @@ impl Engine {
             || ctx.share.is_some()
             || !x.arcs.is_empty()
             || x.err.is_some()
-            || x.extra.as_ref().is_some_and(|e| e.temp_of.is_some())
         {
             return false;
         }
@@ -42,12 +41,8 @@ impl Engine {
         // Go: an open value is not shared into a recursively closed node (`#def: sub: reg`), as
         // the node would take its closedness from it; a target closed by a definition, or by
         // a conjunct from or naming one (`closedByConjunct`), may be.
-        // ponytail: Go reads `ClosedRecursive` flags as evaluation has set them so far (a
-        // vertex takes its parent's when its evaluation starts); the closedness context of
-        // the reference and the target's definition label stand in for them.
         let t = self.store.deref(w);
-        if !close.group.is_none() && !self.store.v(t).label.is_def() && !self.closed_by_conjunct(t)
-        {
+        if x.closed_recursive && !self.store.v(t).closed_recursive && !self.closed_by_conjunct(t) {
             return false;
         }
         // Go: sharing a let is not supported.
@@ -87,8 +82,7 @@ impl Engine {
             return false;
         }
         x.conjuncts.iter().any(|c| {
-            if self.groups.closing(c.close.group) == crate::engine::closedness::Closing::Recursively
-            {
+            if c.close.from_def {
                 return true;
             }
             // Go's `directExpr`: neither opened nor embedded.
@@ -235,6 +229,7 @@ impl Engine {
         vx.shared = true;
         vx.opened_shared = opened;
         vx.closed_shared = closed;
+        vx.closed_recursive |= closed;
         vx.status = Status::Expanded;
         // Go's `processRef` goes on to the vertex shared: a lookup counts for it too.
         let looked_up = vx.extra.as_ref().is_some_and(|e| e.looked_up);

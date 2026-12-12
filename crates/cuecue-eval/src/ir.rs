@@ -330,15 +330,23 @@ pub(crate) enum Decl {
 /// `for ... if ... let ... { body }`
 #[derive(Clone, Debug)]
 pub(crate) struct Comprehension {
+    /// Position of the first clause, used for errors in embedded comprehensions.
+    pub pos: Pos,
     pub clauses: Vec<Clause>,
     /// The whitespace before each clause in the source, which Go's exporter keeps.
     pub rels: Vec<cuecue_syntax::RelPos>,
     /// The struct literal body.
     pub body: ExprId,
+    /// Evaluated in the outer environment if no clause chain yields a value.
+    pub fallback: Option<ExprId>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum Clause {
+    Try {
+        pos: Pos,
+        binding: Option<(Label, ExprId)>,
+    },
     For {
         key: Option<Label>,
         value: Label,
@@ -363,6 +371,8 @@ pub(crate) struct Node {
 /// All compiled IR of a runtime.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Program {
+    /// Each ?-marked reference belongs to its lexically enclosing try expression.
+    pub(crate) optional_refs: crate::hash::FxMap<ExprId, Pos>,
     pub(crate) exprs: Vec<Node>,
     pub(crate) structs: Vec<StructLit>,
     /// Let expressions by [`LetId`].

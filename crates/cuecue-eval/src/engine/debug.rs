@@ -208,6 +208,9 @@ impl Engine {
             // Literals, types, builtins and errors print as in the compact form.
             _ => s.push_str(&self.fmt_expr(e)),
         }
+        if self.prog.optional_refs.contains_key(&e) {
+            s.push('?');
+        }
     }
 
     fn debug_binary(
@@ -284,6 +287,15 @@ impl Engine {
                     self.debug_expr(s, *x, lvl, ind);
                     s.push(' ');
                 }
+                Clause::Try { binding, .. } => {
+                    s.push_str("try ");
+                    if let Some((label, expr)) = binding {
+                        s.push_str(&label.selector(&self.int));
+                        s.push_str(" = ");
+                        self.debug_expr(s, *expr, lvl, ind);
+                        s.push(' ');
+                    }
+                }
                 Clause::Let { label, expr } => {
                     s.push_str("let ");
                     s.push_str(&label.selector(&self.int));
@@ -294,6 +306,16 @@ impl Engine {
             }
         }
         self.debug_expr(s, c.body, lvl, ind);
+        if let Some(fb) = c.fallback {
+            s.push_str(
+                if matches!(c.clauses.as_slice(), [Clause::If(_) | Clause::Try { .. }]) {
+                    " else "
+                } else {
+                    " fallback "
+                },
+            );
+            self.debug_expr(s, fb, lvl, ind);
+        }
     }
 
     /// Go's `printer.label`: a string label quoted, others as selectors.

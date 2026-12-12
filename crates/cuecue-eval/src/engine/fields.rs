@@ -85,7 +85,9 @@ impl Engine {
         let deferred = x.extra.as_ref().map_or_default(|e| e.deferred.clone());
         let left = x.extra.as_ref().map(|e| e.left_mode);
         let attempt = x.extra.as_ref().is_some_and(|e| e.attempt_only);
+        let closed = x.closed_recursive;
         *x = crate::store::Vertex::new(label, parent);
+        x.closed_recursive = closed;
         x.in_temp = in_temp;
         x.conjuncts = conjuncts;
         x.arc_type = at;
@@ -189,15 +191,12 @@ impl Engine {
             close.def.outer = true;
         }
         // Go's `injectEmbedNode`: before v0.18, an embedding is a scope of its own.
-        let embed_ctx = |eng: &mut Self, x: Option<ExprId>| {
+        let embed_ctx = |eng: &mut Self, at: Option<Pos>| {
             let mut c = close;
             if legacy_lang {
                 c.def.from_embed = true;
-                if let Some(x) = x
-                    && !matches!(eng.prog.ir(x), Ir::Binary { .. })
-                {
-                    c.def = eng.new_def(c.def, eng.prog.pos(x));
-                    c.def.from_embed = true;
+                if let Some(at) = at {
+                    c.def = eng.new_def(c.def, at);
                 }
             }
             c
@@ -258,11 +257,13 @@ impl Engine {
                 // Go's `scheduleStruct`: in declaration order; what must wait (references,
                 // calls, operators) waits as a task (`sched.rs`).
                 Decl::Embed(x) => {
-                    let close = embed_ctx(self, Some(x));
+                    let at =
+                        (!matches!(self.prog.ir(x), Ir::Binary { .. })).then(|| self.prog.pos(x));
+                    let close = embed_ctx(self, at);
                     self.add_expr(ctx, x, env2, close);
                 }
                 Decl::Comprehension(c) => {
-                    let close = embed_ctx(self, None);
+                    let close = embed_ctx(self, Some(c.pos));
                     self.store.vm(ctx.v).extra().comps_active += 1;
                     ctx.comps.push(Pending::Comp {
                         comp: Box::new(c),
@@ -335,14 +336,16 @@ impl Engine {
         // the struct's own, those it did not yield are not.
         let mut i = 0;
         while let Some(d) = decls.get(i) {
-            if let Decl::Comprehension(c) = d
-                && let Ir::Struct(body) = self.prog.ir(c.body)
-            {
-                let body = *body;
-                let yielded = (self.store.v(v).extra.as_ref())
-                    .is_some_and(|e| e.structs.iter().any(|r| r.sid == body && r.comp != 0));
-                if yielded {
-                    decls.extend(self.prog.strukt(body).decls.iter().cloned());
+            if let Decl::Comprehension(c) = d {
+                for expr in [Some(c.body), c.fallback].into_iter().flatten() {
+                    let Ir::Struct(body) = *self.prog.ir(expr) else {
+                        continue;
+                    };
+                    let yielded = (self.store.v(v).extra.as_ref())
+                        .is_some_and(|e| e.structs.iter().any(|r| r.sid == body && r.comp != 0));
+                    if yielded {
+                        decls.extend(self.prog.strukt(body).decls.iter().cloned());
+                    }
                 }
             }
             i += 1;

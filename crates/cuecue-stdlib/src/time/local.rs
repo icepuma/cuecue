@@ -5,16 +5,36 @@
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
-use crate::auth::{civil_from_days, days_from_civil};
+// Howard Hinnant's civil calendar algorithms.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
 
 /// RFC 3339 in the local zone, as Go's `time.Unix(sec, 0).Format(time.RFC3339)` (and
 /// `json.Marshal` of such a time): `Z` for a zero offset.
-pub(crate) fn format_rfc3339(sec: i64) -> String {
+pub fn format_rfc3339(sec: i64) -> String {
     format(local(), sec, None)
 }
 
 /// slog's `appendRFC3339Millis` of a time in the local zone.
-pub(crate) fn format_rfc3339_millis(sec: i64, millis: u32) -> String {
+pub fn format_rfc3339_millis(sec: i64, millis: u32) -> String {
     format(local(), sec, Some(millis))
 }
 
@@ -43,8 +63,12 @@ fn format(loc: &Location, sec: i64, millis: Option<u32>) -> String {
 }
 
 /// The local zone's offset east of UTC at Unix time `sec`.
-pub(crate) fn offset(sec: i64) -> i32 {
+pub fn offset(sec: i64) -> i32 {
     local().offset(sec)
+}
+
+pub(super) fn lookup(sec: i64) -> (&'static str, i32) {
+    local().lookup(sec)
 }
 
 fn local() -> &'static Location {
@@ -96,13 +120,14 @@ fn init_local(tz: Option<&str>) -> Location {
 }
 
 /// A zone: its offset east of UTC and whether it is daylight saving time.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Zone {
+    name: String,
     offset: i32,
     is_dst: bool,
 }
 
-/// Go's `Location`, without names (only offsets are formatted). The default is UTC.
+/// Go's `Location`, with transition names and offsets. The default is UTC.
 #[derive(Debug, Default, PartialEq)]
 struct Location {
     zones: Vec<Zone>,
@@ -137,7 +162,7 @@ impl Location {
         let txtimes = d.read(n[3] * size)?;
         let txzones = d.read(n[3])?;
         let zonedata = d.read(n[4] * 6)?;
-        let abbrev_len = d.read(n[5])?.len();
+        let names = d.read(n[5])?;
         d.read(n[2] * (size + 4))?;
         d.read(n[1])?;
         d.read(n[0])?;
@@ -152,10 +177,12 @@ impl Location {
         }
         let mut zones = Vec::with_capacity(n[4]);
         for z in zonedata.as_chunks::<6>().0 {
-            if usize::from(z[5]) >= abbrev_len {
+            if usize::from(z[5]) >= names.len() {
                 return None;
             }
+            let name = names[usize::from(z[5])..].split(|&b| b == 0).next()?;
             zones.push(Zone {
+                name: String::from_utf8_lossy(name).into_owned(),
                 offset: i32::from_be_bytes([z[0], z[1], z[2], z[3]]),
                 is_dst: z[4] != 0,
             });
@@ -181,11 +208,16 @@ impl Location {
 
     /// The offset of Go's `Location.lookup(sec)`.
     fn offset(&self, sec: i64) -> i32 {
+        self.lookup(sec).1
+    }
+
+    fn lookup(&self, sec: i64) -> (&str, i32) {
         if self.zones.is_empty() {
-            return 0;
+            return ("UTC", 0);
         }
         if self.tx.is_empty() || sec < self.tx[0].0 {
-            return self.zones[self.lookup_first_zone()].offset;
+            let z = &self.zones[self.lookup_first_zone()];
+            return (&z.name, z.offset);
         }
         let (mut lo, mut hi) = (0, self.tx.len());
         while hi - lo > 1 {
@@ -196,14 +228,14 @@ impl Location {
                 lo = m;
             }
         }
-        let zone = self.zones[self.tx[lo].1];
+        let zone = &self.zones[self.tx[lo].1];
         if lo == self.tx.len() - 1
             && !self.extend.is_empty()
             && let Some(off) = tzset(&self.extend, sec)
         {
             return off;
         }
-        zone.offset
+        (&zone.name, zone.offset)
     }
 
     /// Go's `lookupFirstZone`.
@@ -241,15 +273,15 @@ impl<'a> DataIo<'a> {
     }
 }
 
-/// The offset Go's `tzset` gives for `sec` under the POSIX TZ string `s`.
-fn tzset(s: &str, sec: i64) -> Option<i32> {
-    let (_, s) = tzset_name(s)?;
+/// The name and offset Go's `tzset` gives for `sec` under the POSIX TZ string `s`.
+fn tzset(s: &str, sec: i64) -> Option<(&str, i32)> {
+    let (std_name, s) = tzset_name(s)?;
     let (std_off, mut s) = tzset_offset(s)?;
     let std_off = -std_off;
     if s.is_empty() || s.starts_with(',') {
-        return Some(std_off);
+        return Some((std_name, std_off));
     }
-    let (_, rest) = tzset_name(s)?;
+    let (dst_name, rest) = tzset_name(s)?;
     s = rest;
     let dst_off = if s.is_empty() || s.starts_with(',') {
         std_off + 3600
@@ -274,7 +306,7 @@ fn tzset(s: &str, sec: i64) -> Option<i32> {
     let ysec = (yday - 1) * 86400 + sec % 86400;
     let mut start_sec = tzrule_time(year, start, std_off);
     let mut end_sec = tzrule_time(year, end, dst_off);
-    let (mut std, mut dst) = (std_off, dst_off);
+    let (mut std, mut dst) = ((std_name, std_off), (dst_name, dst_off));
     if end_sec < start_sec {
         std::mem::swap(&mut start_sec, &mut end_sec);
         std::mem::swap(&mut std, &mut dst);
@@ -440,9 +472,6 @@ mod tests {
     /// Outputs of Go's `time.Unix(sec, 0).Local()` under these `TZ` values (go1.27.4).
     #[test]
     fn matches_go_time_local() {
-        if !std::path::Path::new("/usr/share/zoneinfo/Europe/Berlin").exists() {
-            return;
-        }
         // 2024-07-01 12:00 UTC (summer), 2024-01-15 12:00 UTC, 2100-06-30 20:00 UTC and
         // 2100-01-01 00:00 UTC (past the table: from the footer rule).
         let cases = [
@@ -490,6 +519,8 @@ mod tests {
         }
         // `Format(time.RFC3339)` and slog's milliseconds: `Z` only for a zero offset.
         let berlin = init_local(Some("Europe/Berlin"));
+        assert_eq!(berlin.lookup(1_705_320_000), ("CET", 3600));
+        assert_eq!(berlin.lookup(4_118_068_800), ("CEST", 7200));
         assert_eq!(
             format(&berlin, 1_705_320_000, None),
             "2024-01-15T13:00:00+01:00"

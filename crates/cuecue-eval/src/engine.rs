@@ -120,13 +120,16 @@ pub struct Engine {
     pub(crate) sort_fields: bool,
     steps: u64,
     depth: u32,
-    /// How often a vertex that failed with a reference cycle was evaluated again.
-    pub(crate) cycle_retries: FxMap<VertexId, u8>,
+    /// Reads blocked on a vertex still expanding, or on one of its fields.
+    /// A failed evaluation can resume only when a dependency becomes available.
+    pub(crate) cycle_waits: FxMap<VertexId, Vec<(VertexId, Option<Label>)>>,
+    pub(crate) blocked_reads: Vec<(VertexId, Option<Label>)>,
     /// The disjuncts being expanded, per vertex whose disjunction they belong to (innermost
     /// last): references to the vertex from inside resolve to its current disjunct.
     pub(crate) disjunct_of: FxMap<VertexId, Vec<VertexId>>,
     /// Last comprehension firing id handed out.
     pub(crate) next_comp: u32,
+    pub(crate) trials: Vec<comprehension::Trial>,
     /// Reads of a comprehension evaluated on trial (see `run_comps`).
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
     /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
@@ -182,6 +185,9 @@ pub struct Engine {
     /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
     /// the errors its `Validate` makes are.
     pub(crate) validator_src: crate::ir::Pos,
+    /// A builtin is validating a `cue.Value` in a fresh Go `OpContext`. Errors
+    /// added to that context separately from the vertex stay local to it.
+    pub(crate) value_validation: bool,
     /// Whether a vertex was made part of a call ([`crate::store::CallPart`]).
     pub(crate) call_parts: bool,
     /// The calls each environment created for a call belongs to, innermost last (see
@@ -216,6 +222,7 @@ impl Engine {
             groups: Groups::default(),
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            trials: Vec::new(),
             waits: std::cell::Cell::new(0),
             comp_cycle: None,
             wait_target: std::cell::Cell::new(None),
@@ -239,7 +246,8 @@ impl Engine {
             validating: Vec::new(),
             embed_closing: crate::hash::FxMap::default(),
             printing: Vec::new(),
-            cycle_retries: FxMap::default(),
+            cycle_waits: FxMap::default(),
+            blocked_reads: Vec::new(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
             let_vertices: crate::hash::FxSet::default(),
@@ -251,6 +259,7 @@ impl Engine {
             exhausted: false,
             next_call: 0,
             validator_src: crate::ir::Pos::NONE,
+            value_validation: false,
             call_parts: false,
             env_chains: FxMap::default(),
             default_checks: FxMap::default(),
@@ -598,7 +607,7 @@ impl Engine {
                 value,
             } => *l == label && *value == e && *arc == crate::ir::ArcType::Required,
             Decl::Embed(x) => nested(*x),
-            Decl::Comprehension(c) => nested(c.body),
+            Decl::Comprehension(c) => nested(c.body) || c.fallback.is_some_and(nested),
             _ => false,
         })
     }
@@ -614,7 +623,7 @@ impl Engine {
         self.prog.strukt(sid).decls.iter().any(|d| match d {
             Decl::Field { label: l, .. } => *l == label,
             Decl::Embed(e) => nested(*e),
-            Decl::Comprehension(c) => nested(c.body),
+            Decl::Comprehension(c) => nested(c.body) || c.fallback.is_some_and(nested),
             _ => false,
         })
     }

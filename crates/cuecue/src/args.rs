@@ -27,6 +27,33 @@ pub struct ArgOptions {
     pub schema_package: Option<String>,
 }
 
+impl ArgOptions {
+    /// Check data placement options before loading any files.
+    ///
+    /// # Errors
+    ///
+    /// Returns the flag conflict reported by Go's `parsePlacementFlags`.
+    pub fn validate_placement(
+        placement: bool,
+        with_context: bool,
+        schema: bool,
+    ) -> Result<(), Error> {
+        // Go's `parsePlacementFlags`.
+        if !placement {
+            if with_context {
+                return Err(Error::msg(
+                    "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
+                ));
+            }
+        } else if schema {
+            return Err(Error::msg(
+                "cannot combine --schema flag with flag \"path\", \"list\", or \"files\"",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// One selected value.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -66,6 +93,11 @@ impl Context {
         args: &[String],
         opts: &ArgOptions,
     ) -> Result<Built, Error> {
+        ArgOptions::validate_placement(
+            !opts.data.path.is_empty() || opts.data.list,
+            opts.data.with_context,
+            !opts.schema.is_empty(),
+        )?;
         let insts = loader
             .load_args(args)
             .map_err(|e| Error::msg(e.to_string()))?;

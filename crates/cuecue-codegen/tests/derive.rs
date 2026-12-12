@@ -46,10 +46,6 @@ fn snapshots() {
 
 #[test]
 fn cue_vet_accepts_serialized_values() {
-    if Command::new("cue").arg("version").output().is_err() {
-        eprintln!("skipped: no `cue` on PATH");
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("cuecue-derive-vet-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("schema.cue"), all_schemas()).unwrap();

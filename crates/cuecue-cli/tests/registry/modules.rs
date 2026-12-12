@@ -209,7 +209,7 @@ impl Registry {
 
 /// Lists the regular files below `dir` in lexical order, as `fs.WalkDir`.
 /// Every file under `dir`, depth first in name order, with paths relative to `dir`.
-fn walk(dir: &Path, rel: &str, out: &mut Files) -> Result<(), String> {
+pub(super) fn walk(dir: &Path, rel: &str, out: &mut Files) -> Result<(), String> {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)

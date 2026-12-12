@@ -941,16 +941,16 @@ impl Decoder<'_, '_, '_> {
                 }
             }
             if nexcluded == npossible {
-                // ponytail: output nodes do not record input positions, so these errors have
-                // none; Go points at each constraint's keyword.
-                for (_, i) in excluded {
-                    self.errf(
-                        None,
-                        format!(
-                            "constraint not allowed because type {} is excluded",
-                            CORE_TYPE_NAME[i]
-                        ),
+                for (constraint, i) in excluded {
+                    let msg = format!(
+                        "constraint not allowed because type {} is excluded",
+                        CORE_TYPE_NAME[i]
                     );
+                    let diag = match self.o.input_offset(constraint) {
+                        Some(off) => self.doc.diag_at(off, msg),
+                        None => self.doc.diag(None, msg),
+                    };
+                    self.errs.push(diag);
                 }
             }
         }

@@ -208,12 +208,22 @@ impl Runtime {
     fn mark_marked_comprehension(&self, c: &Comprehension, m: &mut HashSet<ExprId>) {
         for cl in &c.clauses {
             match cl {
-                Clause::For { src: x, .. } | Clause::If(x) | Clause::Let { expr: x, .. } => {
+                Clause::Try { binding: None, .. } => {}
+                Clause::Try {
+                    binding: Some((_, x)),
+                    ..
+                }
+                | Clause::For { src: x, .. }
+                | Clause::If(x)
+                | Clause::Let { expr: x, .. } => {
                     self.mark_marked(*x, m);
                 }
             }
         }
         self.mark_marked(c.body, m);
+        if let Some(fb) = c.fallback {
+            self.mark_marked(fb, m);
+        }
     }
 
     /// The package reference `e` is rooted at, if an import (Go's `importRef`).
@@ -369,6 +379,7 @@ impl Runtime {
 
     /// Go's `markComprehension` with `markClauses`.
     fn mark_comprehension(&mut self, c: &Comprehension, mut env: EnvId, s: &mut Visit<'_>) {
+        let outer = env;
         for cl in &c.clauses {
             match *cl {
                 Clause::For { src, .. } => {
@@ -376,13 +387,21 @@ impl Runtime {
                     env = self.local_env(env, s);
                 }
                 Clause::If(x) => self.mark_expr(x, env, s),
-                Clause::Let { expr, .. } => {
+                Clause::Try { binding: None, .. } => {}
+                Clause::Try {
+                    binding: Some((_, expr)),
+                    ..
+                }
+                | Clause::Let { expr, .. } => {
                     self.mark_expr(expr, env, s);
                     env = self.local_env(env, s);
                 }
             }
         }
         self.mark_expr(c.body, env, s);
+        if let Some(fb) = c.fallback {
+            self.mark_expr(fb, outer, s);
+        }
     }
 
     /// Go's `reportDependency`: `arc` is what reference `e` resolves to. A value computed in

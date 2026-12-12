@@ -369,6 +369,17 @@ impl Registry {
         Some((&p.0, p.2.as_deref()?))
     }
 
+    /// Go's `BuiltinPackagePath` accepts only unambiguous base names.
+    pub(crate) fn builtin_path(&self, name: &str) -> Option<&str> {
+        let mut paths = self
+            .packages
+            .iter()
+            .map(|(path, ..)| path.as_str())
+            .filter(|path| path.rsplit('/').next() == Some(name));
+        let path = paths.next()?;
+        paths.next().is_none().then_some(path)
+    }
+
     pub fn has_package(&self, path: &str) -> bool {
         self.package_index(path).is_some()
     }
@@ -906,7 +917,12 @@ impl Call<'_> {
             final_: true,
             ..Default::default()
         };
-        self.validate_with(v, cfg)
+        // Value.Validate calls ValidateAll with v.ctx(). Only vertices
+        // finalized here run their validators in this fresh context.
+        let outer = std::mem::replace(&mut self.eng.value_validation, true);
+        let errors = self.validate_with(v, cfg);
+        self.eng.value_validation = outer;
+        errors
     }
 
     /// Go's `Validate(c, v, finalCfg)` with `finalCfg = {ReportIncomplete, Final}`: the

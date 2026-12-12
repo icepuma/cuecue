@@ -2,6 +2,7 @@
 //! the allocations and resource usage of the process.
 
 use std::alloc::System;
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::time::Instant;
 
@@ -33,16 +34,21 @@ pub(crate) fn encoder() -> Result<Option<Sink>> {
     Sink::new(None, Some(&file), true, false).map(Some)
 }
 
-/// Go's `fetchStats`. Under test, `CUE_TEST_MEMSTATS` and `CUE_TEST_SYSUSAGE` name JSON
-/// files replacing the allocation and process counters, which are not deterministic.
-fn fetch() -> Result<Stats> {
+/// Files supplied only by the script runner, like Go's testing.Testing branch.
+#[derive(Debug, Default)]
+pub struct StatsFiles {
+    pub memory: Option<OsString>,
+    pub usage: Option<OsString>,
+}
+
+fn fetch(files: &StatsFiles) -> Result<Stats> {
     let mut s = Stats {
         cue: cuecue::total_stats(),
         alloc_bytes: 0,
         alloc_objects: 0,
         proc: [("UserNano", 0), ("SysNano", 0), ("MaxRssBytes", 0)],
     };
-    if let Some(m) = mock("CUE_TEST_MEMSTATS")? {
+    if let Some(m) = mock(files.memory.as_deref())? {
         s.alloc_bytes = field(&m, "TotalAlloc")?;
         s.alloc_objects = field(&m, "Mallocs")?;
     } else {
@@ -51,7 +57,7 @@ fn fetch() -> Result<Stats> {
         s.alloc_bytes = a.bytes_allocated as u64 + grown;
         s.alloc_objects = (a.allocations + a.reallocations) as u64;
     }
-    if let Some(m) = mock("CUE_TEST_SYSUSAGE")? {
+    if let Some(m) = mock(files.usage.as_deref())? {
         for (k, v) in &mut s.proc {
             *v = field(&m, k)?;
         }
@@ -61,12 +67,12 @@ fn fetch() -> Result<Stats> {
     Ok(s)
 }
 
-/// The text of the file named by environment variable `var`, if set.
-fn mock(var: &str) -> Result<Option<String>> {
-    let Some(name) = std::env::var_os(var).filter(|n| !n.is_empty()) else {
+/// Read a counter file when the test supplies one.
+fn mock(file: Option<&std::ffi::OsStr>) -> Result<Option<String>> {
+    let Some(name) = file.filter(|n| !n.is_empty()) else {
         return Ok(None);
     };
-    std::fs::read_to_string(&name)
+    std::fs::read_to_string(name)
         .map(Some)
         .map_err(|e| Fail::new(format!("{}: {}", name.display(), crate::os_err(&e))))
 }
@@ -110,8 +116,8 @@ fn proc_stats() -> [(&'static str, u64); 3] {
 }
 
 /// Writes the stats with `sink`, to stderr if it names no file.
-pub(crate) fn write(sink: &Sink) -> Result<()> {
-    let s = fetch()?;
+pub(crate) fn write(sink: &Sink, files: &StatsFiles) -> Result<()> {
+    let s = fetch(files)?;
     let mut json = String::from("{\"CUE\":{");
     for (i, (k, v)) in s.cue.fields().into_iter().enumerate() {
         let sep = if i > 0 { "," } else { "" };
@@ -165,9 +171,9 @@ impl Bench {
     }
 
     /// Prints the result line.
-    pub(crate) fn finish(&self) {
+    pub(crate) fn finish(&self, files: &StatsFiles) {
         let ns = self.start.elapsed().as_nanos();
-        let Ok(s) = fetch() else { return };
+        let Ok(s) = fetch(files) else { return };
         let [(_, user), (_, sys), (_, rss)] = s.proc;
         println!(
             "Benchmark{}\t1\t{ns} ns/op\t{} B/op\t{} allocs/op\t{rss} max-RSS-B/op\t{user} user-ns/op\t{sys} sys-ns/op",

@@ -26,7 +26,7 @@ impl Engine {
             Ir::FieldRef { up, label } => {
                 let env = self.env_up(env, up);
                 let p = self.store.env(env).vertex;
-                self.lookup(p, label, pos, true).map(Some)
+                self.lookup_ref(e, p, label, pos, true).map(Some)
             }
             Ir::LetRef { up, id, .. } => {
                 let env = self.env_up(env, up);
@@ -53,7 +53,8 @@ impl Engine {
                 let w = self.resolve_vertex(x, env)?;
                 self.operand_node(e, x, w, label.is_data())?;
                 // Go reports selector errors at the selector (`b` of `x.b`).
-                self.lookup(w, label, self.prog.sel_pos(x), false).map(Some)
+                self.lookup_ref(e, w, label, self.prog.sel_pos(x), false)
+                    .map(Some)
             }
             Ir::Index { x, index } => {
                 let w = self.resolve_vertex(x, env)?;
@@ -64,10 +65,70 @@ impl Engine {
                 };
                 let label = self.index_label(index, &raw, env, pos)?;
                 // Go reports at the index (`x.Src.Index.Pos()`).
-                self.lookup(w, label, self.prog.pos(index), false).map(Some)
+                self.lookup_ref(e, w, label, self.prog.pos(index), false)
+                    .map(Some)
             }
             _ => Ok(None),
         }
+    }
+
+    /// Go's lookupRef. Only the marked lookup can discard its own trial.
+    /// A failed operand, required field or impossible selection stays an error.
+    fn lookup_ref(
+        &mut self,
+        expr: ExprId,
+        base: VertexId,
+        label: Label,
+        pos: Pos,
+        lexical: bool,
+    ) -> EvalResult<VertexId> {
+        let result = self.lookup(base, label, pos, lexical);
+        if self.trials.is_empty() || !result.as_ref().is_err_and(|e| e.is_incomplete()) {
+            return result;
+        }
+        let Some(&owner) = self.prog.optional_refs.get(&expr) else {
+            return result;
+        };
+        let Some(i) = self.trials.iter().rposition(|t| t.owner == owner) else {
+            return result;
+        };
+        let base = self.store.deref(base);
+        if self
+            .store
+            .arc(base, label)
+            .is_some_and(|a| self.store.v(a).arc_type == ArcType::Required)
+        {
+            return result;
+        }
+        if let Some(found) = self.lookup_in_try_target(base, label, pos) {
+            return Ok(found);
+        }
+        self.trials[i].skip = true;
+        result
+    }
+
+    /// The struct body may shadow fields already present in the enclosing
+    /// value. Follow the same relative path through each enclosing target.
+    fn lookup_in_try_target(
+        &mut self,
+        mut base: VertexId,
+        label: Label,
+        pos: Pos,
+    ) -> Option<VertexId> {
+        for i in (0..self.trials.len()).rev() {
+            let trial = &self.trials[i];
+            let Some(path) = self.rel_path(trial.root, base) else {
+                continue;
+            };
+            base = trial.target?;
+            for key in path {
+                base = self.lookup(base, key, pos, false).ok()?;
+            }
+            if let Ok(arc) = self.lookup(base, label, pos, false) {
+                return Some(arc);
+            }
+        }
+        None
     }
 
     /// Go's `LabelFromValue`: the label an index value selects. `pos` is the index
@@ -265,14 +326,23 @@ impl Engine {
         pos: Pos,
         lexical: bool,
     ) -> EvalResult<VertexId> {
-        let r = self.lookup_arc(p, label, pos, lexical);
+        // Go's handleResolver follows shared values except through an opened
+        // reference, which also opens the referring field.
+        let r = self.lookup_arc(p, label, pos, lexical).map(|a| {
+            if self.shares_opened(a) {
+                a
+            } else {
+                self.store.deref(a)
+            }
+        });
         if let Some(pr) = &mut self.probe {
             pr.read(p, Some(label), r.as_ref().ok().copied());
         }
         r
     }
 
-    fn lookup_arc(
+    /// Return the declared arc, preserving its source for Value.LookupPath.
+    pub(crate) fn lookup_arc(
         &mut self,
         p: VertexId,
         label: Label,
@@ -336,10 +406,7 @@ impl Engine {
             Some(a) => {
                 let at = self.store.v(a).arc_type;
                 match at {
-                    // Go's `handleResolver`: a field sharing through an opened reference opens
-                    // what refers to it, so it stands for itself, not the vertex it shares.
-                    ArcType::Member if self.shares_opened(a) => Ok(a),
-                    ArcType::Member => Ok(self.store.deref(a)),
+                    ArcType::Member => Ok(a),
                     ArcType::NotPresent if expanding => Err(self.not_yet(p, label, pos)),
                     _ => {
                         let n = label.selector(&self.int);
@@ -374,6 +441,7 @@ impl Engine {
                 Err(
                     Bottom::new(ErrCode::Cycle, format!("cyclic reference to field {n}"))
                         .at(pos)
+                        .primary()
                         .arc(),
                 )
             }
@@ -381,8 +449,6 @@ impl Engine {
             None => {
                 if let Some(s) = scalar {
                     let s = self.fmt_value(&s);
-                    let k = s.clone();
-                    let _ = k;
                     return Err(Bottom::eval(format!(
                         "invalid selector {}: {s} is not a struct or list",
                         label.selector(&self.int)
@@ -485,7 +551,8 @@ impl Engine {
     /// A field of a vertex still being evaluated: a reference cycle, which a concrete value
     /// from another conjunct or a later retry may resolve.
     /// (Go's `ArcPending` arc, reported by `reportFieldIndexError` with the cycle's code.)
-    fn not_yet(&self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
+    fn not_yet(&mut self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
+        self.blocked_reads.push((p, Some(label)));
         self.waits.set(self.waits.get() + 1);
         self.wait_target.set(Some(p));
         let n = label.selector(&self.int);

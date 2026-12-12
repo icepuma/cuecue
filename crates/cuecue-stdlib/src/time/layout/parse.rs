@@ -242,7 +242,7 @@ fn parse_signed_offset(value: &[u8]) -> usize {
     }
 }
 
-/// `time.ParseInLocation(layout, value, UTC)`; the evaluator treats `Local` as UTC too.
+/// `time.ParseInLocation(layout, value, UTC)`; CUE uses UTC for abbreviation lookup.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn parse<'a>(layout: &'a [u8], value: &'a [u8]) -> Result<Time<'a>, ParseError<'a>> {
     let (alayout, avalue) = (layout, value);
@@ -610,7 +610,7 @@ pub(crate) fn parse<'a>(layout: &'a [u8], value: &'a [u8]) -> Result<Time<'a>, P
     let zone_name = std::str::from_utf8(zone_name).unwrap_or("");
     if zone_offset != -1 {
         t.add_sec(-zone_offset);
-        // `Local` (UTC here) has offset 0 and name "UTC".
+        // The UTC location has offset 0 and name "UTC".
         if zone_offset == 0 && (zone_name.is_empty() || zone_name == "UTC") {
             return Ok(t);
         }

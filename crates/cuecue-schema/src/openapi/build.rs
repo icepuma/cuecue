@@ -1,6 +1,7 @@
 //! CUE definitions to an `OpenAPI` 3 document (Go's `openapi.Generate`/`Gen`, the builder of
 //! `encoding/openapi/build.go`), over [`SchemaValue`].
 
+use cuecue_stdlib::text::regexp::Regexp;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -141,7 +142,8 @@ fn document<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<J, GenError<V>>
     let filter = if cfg.field_filter.is_empty() {
         None
     } else {
-        let re = regex_lite(&cfg.field_filter)?;
+        let re =
+            Regexp::compile(&cfg.field_filter).map_err(|e| format!("invalid field filter: {e}"))?;
         for f in [
             "version",
             "title",
@@ -306,7 +308,7 @@ struct Ctx<'c, V> {
     /// Expand the references of the next `value` (a builtin's own schema).
     expand_next: bool,
     exclusive_bool: bool,
-    filter: Option<Regex>,
+    filter: Option<Regexp>,
     schemas: Obj,
     path: Vec<Selector>,
     errs: Vec<GenError<V>>,
@@ -687,7 +689,12 @@ impl<V: SchemaValue> Ctx<'_, V> {
             || self.cfg.expand_references
             || !b.format.is_empty()
         {
-            values.push(deref(v));
+            let Some(target) = v.dereference() else {
+                self.errs
+                    .push(GenError::from(format!("reference {} not found", v.path())));
+                return false;
+            };
+            values.push(target);
         } else {
             let mut refs: Vec<String> = Vec::new();
             let mut has_no_ref = false;
@@ -713,7 +720,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     if r.is_empty() {
                         if let Some(t) = root.lookup(&path) {
                             has_no_ref = true;
-                            push_unified(&mut values, t);
+                            push_unified(&mut values, t, v);
                         }
                         continue;
                     }
@@ -732,7 +739,7 @@ impl<V: SchemaValue> Ctx<'_, V> {
                     continue;
                 }
                 has_no_ref = true;
-                push_unified(&mut values, c);
+                push_unified(&mut values, c, v);
             }
             is_ref = !has_no_ref && refs.len() == 1;
         }
@@ -748,6 +755,14 @@ impl<V: SchemaValue> Ctx<'_, V> {
             })
             .collect();
         for c in values.iter().flat_map(|x| split(Op::And, x)) {
+            // Go emits a concrete bottom in the enum. Building the resulting
+            // file for JSON encoding reports the explicit bottom literal.
+            if c.incomplete_kind() == Kind::BOTTOM && !c.is_incomplete() && b.core.is_none() {
+                self.errs.push(GenError::from(
+                    "explicit error (_|_ literal) in source".to_owned(),
+                ));
+                return false;
+            }
             if is_scalar_concrete(&c) {
                 self.dispatch(b, &c);
                 if b.core.is_none()
@@ -1242,8 +1257,8 @@ fn format_range(f: &str) -> Option<(&'static str, &'static str)> {
 /// Go's `values = values.UnifyAccept(v, accept)`: the conjuncts that are not references
 /// make one value. `accept` is the value they all come from, so it allows every field of
 /// their unification.
-fn push_unified<V: SchemaValue>(values: &mut Vec<V>, c: V) {
-    if let Some(u) = values.last().and_then(|l| l.unify(&c)) {
+fn push_unified<V: SchemaValue>(values: &mut Vec<V>, c: V, accept: &V) {
+    if let Some(u) = values.last().and_then(|l| l.unify_accept(&c, accept)) {
         *values.last_mut().expect("last") = u;
     } else {
         values.push(c);
@@ -1301,13 +1316,6 @@ fn eval_arm<V: SchemaValue>(v: &V) -> V {
         return x.clone();
     }
     v.clone()
-}
-
-/// Go's `cue.Dereference`.
-fn deref<V: SchemaValue>(v: &V) -> V {
-    // ponytail: an unresolvable reference stays as written; Go gets an error value there,
-    // which the evaluation reports anyway.
-    v.dereference().unwrap_or_else(|| v.clone())
 }
 
 /// Go's `appendSplit`: the operands of nested `op`.
@@ -1428,51 +1436,6 @@ fn quote(out: &mut String, s: &str) {
         }
     }
     out.push('"');
-}
-
-/// A regular expression for the field filter: alternatives of literals with `.*`.
-// ponytail: only `|`, `.` and `*` are supported (what Go's testdata uses); pull in a regex
-// engine when filters need more.
-struct Regex(Vec<String>);
-
-fn regex_lite(s: &str) -> Result<Regex, String> {
-    if s.chars().any(|c| "()[]{}+?^$\\".contains(c)) {
-        return Err(format!("invalid field filter: unsupported pattern {s:?}"));
-    }
-    Ok(Regex(s.split('|').map(str::to_owned).collect()))
-}
-
-impl Regex {
-    /// Unanchored match, like Go's `MatchString`.
-    fn is_match(&self, s: &str) -> bool {
-        self.0.iter().any(|alt| {
-            (0..=s.len()).any(|i| s.is_char_boundary(i) && glob(alt.as_bytes(), &s.as_bytes()[i..]))
-        })
-    }
-}
-
-/// Whether pattern `p` (literals, `.` and `x*`) matches a prefix of `s`.
-fn glob(p: &[u8], s: &[u8]) -> bool {
-    match p {
-        [] => true,
-        [c, b'*', rest @ ..] => {
-            let mut i = 0;
-            loop {
-                if glob(rest, &s[i..]) {
-                    return true;
-                }
-                if i < s.len() && (*c == b'.' || s[i] == *c) {
-                    i += 1;
-                } else {
-                    return false;
-                }
-            }
-        }
-        [c, rest @ ..] => match s {
-            [x, srest @ ..] if *c == b'.' || x == c => glob(rest, srest),
-            _ => false,
-        },
-    }
 }
 
 /// Standard base64 with padding, as Go's `encoding/json` writes `[]byte`.

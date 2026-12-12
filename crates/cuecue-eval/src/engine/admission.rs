@@ -752,13 +752,21 @@ impl Engine {
         c: &Comprehension,
         m: &mut FxSet<Label>,
     ) {
+        if let Some(fb) = c.fallback {
+            self.corr_walk(s, env, fb, m);
+        }
         for cl in &c.clauses {
             match cl {
                 Clause::For { src, .. } => {
                     self.corr_walk(s, env, *src, m);
                     env = self.empty_scope(env);
                 }
-                Clause::Let { expr, .. } => {
+                Clause::Try { binding: None, .. } => {}
+                Clause::Try {
+                    binding: Some((_, expr)),
+                    ..
+                }
+                | Clause::Let { expr, .. } => {
                     self.corr_walk(s, env, *expr, m);
                     env = self.empty_scope(env);
                 }

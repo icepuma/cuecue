@@ -157,6 +157,9 @@ impl SchemaValue for M {
             _ => (Vec::new(), None),
         }
     }
+    fn subsumes_int(&self) -> bool {
+        matches!(self, M::Kind(Kind::INT | Kind::TOP))
+    }
     fn is_closed(&self) -> bool {
         false
     }

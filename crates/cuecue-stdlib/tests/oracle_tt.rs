@@ -93,17 +93,28 @@ fn call(name: &str, a: &[Value]) -> Result<Value, StdError> {
 fn check(pkg: &str) {
     let path = format!("{}/tests/oracle_tt/{pkg}.jsonl", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let (mut total, mut skipped, mut bad) = (0, 0, Vec::new());
+    let (mut total, mut bad) = (0, Vec::new());
     for line in text.lines() {
         let rec: Value = serde_json::from_str(line).expect("valid jsonl");
-        let args = rec["args"].as_array().expect("args");
-        // `%p` prints addresses, which differ from run to run.
-        if args[0].as_str().is_some_and(|t| t.contains("%p"))
-            && rec["ok"].as_str().is_some_and(|o| o.contains("0x"))
+        // The Go process used a different address. Compare with the exact
+        // address of the live input, keeping the oracle's formatting.
+        if rec["args"][0] == r#"{{printf "%p" .}}"#
+            && rec["ok"].as_str().is_some_and(|s| s.starts_with("0x"))
         {
-            skipped += 1;
+            let input = data(&rec["args"][1]);
+            let want = match &input {
+                Data::List(v) => format!("{:p}", v.as_ptr()),
+                Data::Bytes(v) => format!("{:p}", v.as_ptr()),
+                Data::Map(v) => format!("{v:p}"),
+                Data::BigInt(v) => format!("{v:p}"),
+                _ => panic!("unexpected pointer fixture {line}"),
+            };
+            let got = template::execute(s(&rec["args"][0]), &input);
+            assert_eq!(got.expect("printf"), want, "{line}");
+            total += 1;
             continue;
         }
+        let args = rec["args"].as_array().expect("args");
         total += 1;
         let got = call(rec["fn"].as_str().expect("fn"), args);
         let ok = match (&got, rec.get("ok"), rec.get("err")) {
@@ -116,10 +127,7 @@ fn check(pkg: &str) {
             bad.push(format!("{line}\n    got {got}"));
         }
     }
-    eprintln!(
-        "{pkg}: {}/{total} agree ({skipped} skipped)",
-        total - bad.len()
-    );
+    eprintln!("{pkg}: {}/{total} agree", total - bad.len());
     let shown: Vec<_> = bad.iter().take(100).collect();
     assert!(
         bad.is_empty(),
@@ -133,9 +141,40 @@ fn check(pkg: &str) {
     );
 }
 
+// Go caches Local on first use. Isolate each time zone in its own process.
+fn in_zone(test: &str, tz: &str, run: impl FnOnce()) {
+    if std::env::var("TZ").as_deref() == Ok(tz) {
+        run();
+    } else {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("TZ", tz)
+            .status()
+            .unwrap();
+        assert!(result.success());
+    }
+}
+
 #[test]
 fn time_oracle() {
-    check("time");
+    in_zone("time_oracle", "UTC", || check("time"));
+}
+
+#[test]
+fn berlin_zone() {
+    in_zone("berlin_zone", "Europe/Berlin", || {
+        assert_eq!(
+            time::parse(time::RFC822, "01 Jul 21 17:54 CEST").unwrap(),
+            "2021-07-01T17:54:00Z"
+        );
+        for (value, name) in [
+            ("2021-07-01T17:54:00+02:00", "CEST"),
+            ("2021-07-01T17:54:00+00:00", "+0000"),
+            ("2021-07-01T17:54:00Z", "UTC"),
+        ] {
+            assert_eq!(time::format_string("MST", value).unwrap(), name);
+        }
+    });
 }
 
 #[test]

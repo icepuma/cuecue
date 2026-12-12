@@ -183,7 +183,11 @@ pub fn run_case(runner: Option<&dyn Runner>, case: &Case) -> (Outcome, Option<bo
     let Some(runner) = runner else {
         return (Outcome::Skip("no runner".into()), None);
     };
-    match (&case.expect, runner.export(case)) {
+    compare(case, runner.export(case))
+}
+
+fn compare(case: &Case, result: Result<Vec<Value>, String>) -> (Outcome, Option<bool>) {
+    match (&case.expect, result) {
         (Expect::Skip(why), _) => (Outcome::Skip(why.clone()), None),
         (Expect::Export(want), Ok(got)) if same_json(want, &got) => (Outcome::Pass, None),
         (Expect::Export(want), Ok(got)) => (
@@ -231,14 +235,16 @@ pub struct Report {
     pub suites: BTreeMap<String, SuiteStats>,
     pub passing: BTreeSet<String>,
     pub failures: Vec<(String, String)>,
+    pub matching_messages: BTreeSet<String>,
+    pub message_diffs: Vec<(String, String, String)>,
 }
 
 /// Runs every case and tallies the results per suite, in corpus order.
 ///
 /// # Panics
 ///
-/// If a worker thread panics outside a runner (runners catch their own panics).
-pub fn run_corpus(runner: Option<&dyn Runner>, cases: &[Case]) -> Report {
+/// If the runner or a worker thread panics.
+pub fn run_corpus(runner: &dyn Runner, cases: &[Case]) -> Report {
     // Cases are independent: run them on a few threads, keep the report in corpus order.
     // `CUECUE_JOBS` overrides the thread count (capped at 4 by default to bound memory).
     let jobs = std::env::var("CUECUE_JOBS")
@@ -255,7 +261,14 @@ pub fn run_corpus(runner: Option<&dyn Runner>, cases: &[Case]) -> Report {
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(case) = cases.get(i) else { break };
-                        out.push((i, run_case(runner, case)));
+                        let result = runner.export(case);
+                        let diff = match (&case.expect, &result) {
+                            (Expect::Error(want), Err(got)) if want.trim() != got.trim() => {
+                                Some((want.clone(), got.clone()))
+                            }
+                            _ => None,
+                        };
+                        out.push((i, compare(case, result), diff));
                     }
                     out
                 })
@@ -265,13 +278,16 @@ pub fn run_corpus(runner: Option<&dyn Runner>, cases: &[Case]) -> Report {
             .into_iter()
             .flat_map(|w| w.join().expect("corpus worker panicked"))
             .collect();
-        all.sort_unstable_by_key(|(i, _)| *i);
+        all.sort_unstable_by_key(|(i, ..)| *i);
         all
     });
 
     let mut r = Report::default();
-    for (i, (outcome, agree)) in results {
+    for (i, (outcome, agree), diff) in results {
         let case = &cases[i];
+        if let Some((want, got)) = diff {
+            r.message_diffs.push((case.id.clone(), want, got));
+        }
         let row = r.suites.entry(case.suite().to_owned()).or_default();
         row.total += 1;
         match outcome {
@@ -286,6 +302,9 @@ pub fn run_corpus(runner: Option<&dyn Runner>, cases: &[Case]) -> Report {
             Outcome::Skip(_) => row.skip += 1,
         }
         if let Some(agree) = agree {
+            if agree {
+                r.matching_messages.insert(case.id.clone());
+            }
             row.errors_passed += 1;
             row.messages_agree += usize::from(agree);
         }

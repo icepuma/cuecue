@@ -1,4 +1,4 @@
-//! Interoperability with the Go `cue` binary (skipped when `cue` is not on `PATH`): modules
+//! Interoperability with the Go `cue` binary: modules
 //! published by `cue mod publish` to the mock registry are fetched by us, `cue` reads a cache we
 //! populated (with the registry unreachable), we read a cache `cue` populated, and `tidy`
 //! writes the same `module.cue` as `cue mod tidy`.
@@ -79,10 +79,6 @@ fn snapshot(cache: &Path) -> Vec<(String, Vec<u8>, u32)> {
 
 #[test]
 fn shares_cache_and_tidy_output_with_go_cue() {
-    if Command::new("cue").arg("version").output().is_err() {
-        eprintln!("skipping: cue not on PATH");
-        return;
-    }
     let srv = Server::start(None);
     let registry = format!("{}+insecure", srv.addr);
     let home = tempdir("cue-compat");

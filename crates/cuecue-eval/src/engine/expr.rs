@@ -242,6 +242,7 @@ impl Engine {
             {
                 return Value::Vertex(w);
             }
+            self.blocked_reads.push((w, None));
             self.waits.set(self.waits.get() + 1);
             return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
         }
@@ -514,6 +515,7 @@ impl Engine {
             env,
             close: CloseCtx {
                 group: g,
+                from_def: recursive,
                 open: false,
                 via: None,
                 cycle: crate::store::CycleType::No,
@@ -542,6 +544,7 @@ impl Engine {
                 env,
                 close: CloseCtx {
                     group: g,
+                    from_def: recursive,
                     open: false,
                     via: None,
                     cycle: crate::store::CycleType::No,
@@ -555,6 +558,7 @@ impl Engine {
                 .map(|c| Conjunct {
                     close: CloseCtx {
                         group: self.groups.nest(c.close.group, g),
+                        from_def: recursive || c.close.from_def,
                         open: c.close.open,
                         via: c.close.via,
                         cycle: c.close.cycle,

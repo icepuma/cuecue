@@ -9,6 +9,15 @@ use crate::store::Status;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::Value;
 
+/// Go's tryBody. The inline root isolates trial declarations from the eventual target.
+#[derive(Clone, Debug)]
+pub(crate) struct Trial {
+    pub owner: Pos,
+    pub root: VertexId,
+    pub target: Option<VertexId>,
+    pub skip: bool,
+}
+
 /// What a comprehension evaluated on trial read.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Probe {
@@ -46,14 +55,18 @@ impl Yields {
     /// Whether the body may add a conjunct at `path`.
     fn reaches(&self, path: &[Label]) -> bool {
         let mut node = self;
-        for l in path {
+        for (i, l) in path.iter().enumerate() {
             if node.any {
                 return true;
             }
-            match node.fields.iter().find(|(k, _)| k == l) {
-                Some((_, n)) => node = n,
-                None => return false,
+            let mut found = node.fields.iter().filter(|(k, _)| k == l);
+            let Some((_, child)) = found.next() else {
+                return false;
+            };
+            if found.any(|(_, other)| other.reaches(&path[i + 1..])) {
+                return true;
             }
+            node = child;
         }
         true
     }
@@ -69,7 +82,7 @@ impl Engine {
         let yields: Vec<Option<Yields>> = comps
             .iter()
             .map(|p| match p {
-                Pending::Comp { comp, .. } => Some(self.yields(comp.body)),
+                Pending::Comp { comp, .. } => Some(self.comp_yields(comp)),
                 _ => None,
             })
             .collect();
@@ -143,7 +156,7 @@ impl Engine {
             let labels: Vec<Vec<Label>> = (comps.iter())
                 .map(|(p, ..)| match p {
                     Pending::Comp { comp, .. } => self
-                        .yields(comp.body)
+                        .comp_yields(comp)
                         .fields
                         .into_iter()
                         .map(|f| f.0)
@@ -152,13 +165,13 @@ impl Engine {
                 })
                 .collect();
             // Go first lets the waits on arcs no task declares find them absent; a task
-            // waiting on a pending arc of another runs only once conditions are frozen, in
+            // waiting on a pending arc (including its own) runs only once conditions are frozen, in
             // order: one that ran is done, so its fields are no longer pending arcs, and one
             // meeting a pending arc fails the node (`cyclic reference to field`).
             let mut waiting = vec![true; comps.len()];
             for (k, (p, ..)) in comps.into_iter().enumerate() {
                 let declared: Vec<Label> = (0..labels.len())
-                    .filter(|&j| j != k && waiting[j])
+                    .filter(|&j| waiting[j])
                     .flat_map(|j| labels[j].iter().copied())
                     .collect();
                 let outer = self.unblocking.replace(Unblock {
@@ -287,7 +300,7 @@ impl Engine {
     }
 
     /// The labels from `v` down to `p`, if `p` is a regular descendant of `v`.
-    fn rel_path(&self, v: VertexId, mut p: VertexId) -> Option<Vec<Label>> {
+    pub(crate) fn rel_path(&self, v: VertexId, mut p: VertexId) -> Option<Vec<Label>> {
         let mut path = Vec::new();
         while p != v {
             let x = self.store.v(p);
@@ -299,6 +312,16 @@ impl Engine {
         }
         path.reverse();
         Some(path)
+    }
+
+    fn comp_yields(&self, comp: &Comprehension) -> Yields {
+        let mut y = self.yields(comp.body);
+        if let Some(fb) = comp.fallback {
+            let other = self.yields(fb);
+            y.any |= other.any;
+            y.fields.extend(other.fields);
+        }
+        y
     }
 
     fn yields(&self, e: ExprId) -> Yields {
@@ -347,7 +370,12 @@ impl Engine {
         if on.is_some() || had {
             let body = comp.body;
             let labels = match on {
-                Some(_) => self.yields(body).fields.into_iter().map(|f| f.0).collect(),
+                Some(_) => self
+                    .comp_yields(comp)
+                    .fields
+                    .into_iter()
+                    .map(|f| f.0)
+                    .collect(),
                 None => Vec::new(),
             };
             let x = self.store.vm(ctx.v).extra();
@@ -357,12 +385,12 @@ impl Engine {
             }
         }
         match r {
-            Ok(envs) => {
+            Ok((body, envs)) => {
                 ctx.progress += 1;
                 self.next_comp += 1;
                 let prev = std::mem::replace(&mut ctx.comp, self.next_comp);
                 for e in envs {
-                    self.add_expr(ctx, comp.body, e, close);
+                    self.add_expr(ctx, body, e, close);
                 }
                 ctx.comp = prev;
                 self.comp_done(ctx.v);
@@ -383,7 +411,7 @@ impl Engine {
         &mut self,
         comp: &Comprehension,
         env: EnvId,
-    ) -> EvalResult<Vec<EnvId>> {
+    ) -> EvalResult<(ExprId, Vec<EnvId>)> {
         let mut envs = vec![env];
         for cl in &comp.clauses {
             let mut next = Vec::new();
@@ -399,16 +427,28 @@ impl Engine {
                         }
                     }
                     Clause::Let { label, expr } => {
-                        let b = self.binding_vertex();
-                        let a = self.store.push_arc(b, *label);
-                        let ax = self.store.vm(a);
-                        ax.arc_type = ArcType::Member;
-                        ax.conjuncts.push(Conjunct {
-                            expr: ConjExpr::Expr(*expr),
-                            env: e,
-                            close: CloseCtx::default(),
+                        next.push(self.bind_expression(e, *label, *expr));
+                    }
+                    Clause::Try { pos, binding } => {
+                        let expr = binding.map_or(comp.body, |(_, x)| x);
+                        let root = self.inline_vertex(e, &[(expr, e)]);
+                        let target = binding.is_none().then(|| self.store.env(env).vertex);
+                        self.trials.push(Trial {
+                            owner: *pos,
+                            root,
+                            target,
+                            skip: false,
                         });
-                        next.push(self.new_env(Some(e), b));
+                        self.finalize(root);
+                        let trial = self.trials.pop().expect("active try body");
+                        if !trial.skip {
+                            // Yield fresh conjuncts, so constraints on the target
+                            // apply when the successful expression is evaluated.
+                            next.push(match binding {
+                                Some((label, x)) => self.bind_expression(e, *label, *x),
+                                None => e,
+                            });
+                        }
                     }
                     Clause::For {
                         key,
@@ -474,7 +514,12 @@ impl Engine {
             }
             envs = next;
         }
-        Ok(envs)
+        if envs.is_empty()
+            && let Some(fb) = comp.fallback
+        {
+            return Ok((fb, vec![env]));
+        }
+        Ok((comp.body, envs))
     }
 
     /// Go's `newRequiredFieldInComprehensionError` for the required regular fields of the
@@ -507,6 +552,19 @@ impl Engine {
             }
         }
         out
+    }
+
+    fn bind_expression(&mut self, env: EnvId, label: Label, expr: ExprId) -> EnvId {
+        let b = self.binding_vertex();
+        let a = self.store.push_arc(b, label);
+        let ax = self.store.vm(a);
+        ax.arc_type = ArcType::Member;
+        ax.conjuncts.push(Conjunct {
+            expr: ConjExpr::Expr(expr),
+            env,
+            close: CloseCtx::default(),
+        });
+        self.new_env(Some(env), b)
     }
 
     fn binding_vertex(&mut self) -> VertexId {

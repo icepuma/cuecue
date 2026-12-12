@@ -502,6 +502,9 @@ impl Engine {
                 s.push_str("...");
             }
         }
+        if self.prog.optional_refs.contains_key(&e) {
+            s.push('?');
+        }
     }
 
     fn write_binary(&self, s: &mut String, op: &str, x: ExprId, y: ExprId, depth: u32) {
@@ -568,6 +571,15 @@ impl Engine {
                     self.write_expr(s, *x, depth);
                     s.push(' ');
                 }
+                Clause::Try { binding, .. } => {
+                    s.push_str("try ");
+                    if let Some((label, expr)) = binding {
+                        s.push_str(&label.selector(&self.int));
+                        s.push_str(" = ");
+                        self.write_expr(s, *expr, depth);
+                        s.push(' ');
+                    }
+                }
                 Clause::Let { label, expr } => {
                     s.push_str("let ");
                     s.push_str(&label.selector(&self.int));
@@ -578,6 +590,16 @@ impl Engine {
             }
         }
         self.write_expr(s, c.body, depth);
+        if let Some(fb) = c.fallback {
+            s.push_str(
+                if matches!(c.clauses.as_slice(), [Clause::If(_) | Clause::Try { .. }]) {
+                    " else "
+                } else {
+                    " fallback "
+                },
+            );
+            self.write_expr(s, fb, depth);
+        }
     }
 }
 

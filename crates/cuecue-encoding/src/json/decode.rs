@@ -50,7 +50,12 @@ pub fn decode_stream(src: &str, file: FileId) -> Result<Data<'_>, Error> {
         // `1` followed by an invalid value.
         // `cue` then parses the value's text as CUE, which rejects byte order marks.
         if let Some(i) = src[start..p.i].find('\u{feff}') {
-            return Err(Error::at(file, start + i, "illegal byte order mark"));
+            // Go's Decoder.extract parses just the raw value. A parser error
+            // escapes before patchPos maps its location to the stream.
+            let mut err = Error::at(file, start + i, "illegal byte order mark");
+            let pos = cuecue_syntax::SourceMap::new(&src[start..p.i]).line_col(to_u32(i));
+            err.location = crate::Location::Value(pos);
+            return Err(err);
         }
         if let Some(e) = p.surrogate.take() {
             return Err(e);

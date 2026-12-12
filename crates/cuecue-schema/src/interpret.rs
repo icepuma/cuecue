@@ -57,3 +57,57 @@ pub fn experiment(name: &str) -> bool {
     let env = std::env::var("CUE_EXPERIMENT").unwrap_or_default();
     cuecue_syntax::version::global_experiments(&env).is_ok_and(|e| e.contains(&name))
 }
+
+/// Decode embedded JSON Schema and `OpenAPI` files with the same options as the CLI.
+pub fn embed_decoder() -> cuecue::EmbedDecoder {
+    cuecue::EmbedDecoder::new(embed_schema)
+}
+
+/// Decodes `@embed(type=jsonschema|openapi)` files (`path`, relative to the embedding file)
+/// to CUE source; errors point into the schema file.
+fn embed_schema(
+    typ: &str,
+    bytes: &[u8],
+    path: &str,
+) -> std::result::Result<String, cuecue_load::LoadError> {
+    use cuecue_encoding::{FileId, json, yaml};
+    use cuecue_load::{ErrorPos, LoadError};
+    let src = String::from_utf8_lossy(bytes);
+    let yaml = cuecue_load::FileKind::of_path(path) == Some(cuecue_load::FileKind::Yaml);
+    let data = if yaml {
+        yaml::decode(&src, FileId(0))
+    } else {
+        json::decode(&src, FileId(0))
+    }
+    .map_err(|e| LoadError::new(e.to_string()))?;
+    let format = if yaml {
+        jsonschema::Format::Yaml
+    } else {
+        jsonschema::Format::Json
+    };
+    let res = match typ {
+        "jsonschema" => {
+            jsonschema::extract(&data, path, &src, format, &jsonschema::Config::default())
+        }
+        "openapi" => openapi::extract(&data, path, &src, format, &openapi::Config::default()),
+        _ => return Err(LoadError::new(format!("unknown file type {typ:?}"))),
+    };
+    res.map_err(|e| {
+        let d = e.diagnostics.first();
+        let pos = d.and_then(|d| {
+            let mut it = d.position.rsplitn(3, ':');
+            let col = it.next()?.parse().ok()?;
+            let line = it.next()?.parse().ok()?;
+            Some(ErrorPos {
+                path: it.next()?.to_owned(),
+                line,
+                col,
+            })
+        });
+        LoadError(
+            d.map_or_else(|| e.to_string(), |d| d.message.clone()),
+            pos.into_iter().collect(),
+            cuecue_load::ErrorKind::Other,
+        )
+    })
+}

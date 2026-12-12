@@ -687,6 +687,9 @@ impl Engine {
 /// as `validateWithBuiltin`'s `NewPosf(src, …)`), then the positions it wraps and the value.
 fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]) -> Bottom {
     match c {
+        // A predeclared range (int8, uint) has no source. Go's AddPosition
+        // lists the value as an input without making it the primary position.
+        Value::Bound(..) if cp.is_none() => b.at_all(rest),
         Value::Bound(..) => b.first_at(cp).at_all(rest).primary(),
         // A bare validator (`uuid.Valid`) has no call, so no position of its own.
         Value::Validator(vd) if !vd.src.is_none() => b.first_at(cp).at_all(rest).primary(),

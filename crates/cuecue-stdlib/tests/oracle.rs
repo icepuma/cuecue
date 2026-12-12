@@ -2,6 +2,8 @@
 //! results, generated once by `tests/oracle/gen.py`.
 #![allow(clippy::panic, clippy::unwrap_used)] // test harness: malformed fixtures should abort loudly
 
+#[path = "support/export.rs"]
+mod export;
 use cuecue_stdlib::StdError;
 use serde_json::{Value, json};
 
@@ -30,16 +32,20 @@ fn call(name: &str, a: &[Value]) -> Result<Value, StdError> {
 fn check(pkg: &str) {
     let path = format!("{}/tests/oracle/{pkg}.jsonl", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let (mut total, mut skipped, mut bad) = (0, 0, Vec::new());
+    let (mut total, mut bad) = (0, Vec::new());
     for line in text.lines() {
         let rec: Value = serde_json::from_str(line).expect("valid jsonl");
-        if rec.get("cue_err").is_some() {
-            skipped += 1;
-            continue;
-        }
         total += 1;
         let name = rec["fn"].as_str().expect("fn");
         let args = rec["args"].as_array().expect("args");
+        if let Some(want) = rec["cue_err"].as_str() {
+            let (package, function) = name.split_once('.').expect("package.function");
+            let got = export::call(package, function, args);
+            if got.as_ref().err().map(String::as_str) != Some(want) {
+                bad.push(format!("{line}\n    got {got:?}"));
+            }
+            continue;
+        }
         let got = call(name, args);
         let ok = match (&got, rec.get("ok"), rec.get("err")) {
             (Ok(v), Some(want), _) => same(v, want),
@@ -54,10 +60,7 @@ fn check(pkg: &str) {
             bad.push(format!("{line}\n    got {got}"));
         }
     }
-    eprintln!(
-        "{pkg}: {}/{total} agree ({skipped} skipped)",
-        total - bad.len()
-    );
+    eprintln!("{pkg}: {}/{total} agree", total - bad.len());
     assert!(
         bad.is_empty(),
         "{pkg}: {} of {total} disagree:\n{}",

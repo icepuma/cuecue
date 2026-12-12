@@ -77,19 +77,16 @@ fn from_node(n: NodeRef<'_, '_>) -> R<V> {
     })
 }
 
-/// `time.Format` checks for TOML date/times, approximated by shape.
+/// Use the same time.Format implementation as the evaluator.
 fn check_time(s: &str, k: DateTimeKind) -> R<()> {
-    let b = s.as_bytes();
-    let ok = match k {
-        DateTimeKind::LocalDate => b.len() == 10,
-        DateTimeKind::LocalTime => true,
-        DateTimeKind::LocalDateTime | DateTimeKind::DateTime => b.get(10) == Some(&b'T'),
+    use cuecue_stdlib::time;
+    let layout = match k {
+        DateTimeKind::LocalDate => time::RFC3339_DATE,
+        DateTimeKind::LocalTime => "15:04:05",
+        DateTimeKind::LocalDateTime => "2006-01-02T15:04:05",
+        DateTimeKind::DateTime => time::RFC3339,
     };
-    if ok {
-        Ok(())
-    } else {
-        Err("does not satisfy time.Format".into())
-    }
+    time::format(s, layout).map_err(|e| e.to_string())
 }
 
 fn unify(a: V, b: V) -> R<V> {

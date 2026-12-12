@@ -1,14 +1,14 @@
 //! CUE package `time`: Go layouts, RFC 3339 instants and durations.
 //!
-//! Time values are RFC 3339 strings. Every function is pure: there is no clock, and Go's `Local`
-//! location is UTC, as in a hermetic `cue` run (`TZ=UTC`). No time zone database is needed: CUE
-//! parses in UTC, and Go maps unknown zone abbreviations such as `CEST` to a zero offset.
+//! CUE parses in UTC. For display, Go's time.FormatString recognizes numeric
+//! RFC 3339 offsets that match the local time zone at that instant.
 //!
 //! Errors are Go's error messages; the evaluator adds the `error in call to time.X:` prefix.
 
 mod date;
 mod duration;
 mod layout;
+pub mod local;
 
 pub use duration::format_duration;
 
@@ -104,7 +104,17 @@ pub fn format(value: &str, layout: &str) -> Result<(), StdError> {
 
 /// `time.FormatString(layout, value)`.
 pub fn format_string(layout: &str, value: &str) -> Result<String, StdError> {
-    let t = parse_rfc3339(value)?;
+    let mut t = parse_rfc3339(value)?;
+    // Go time.Parse preserves an explicit Z. For numeric offsets it uses
+    // Local when the offset matches, and an unnamed fixed zone otherwise.
+    if !value.ends_with('Z') {
+        let (name, offset) = local::lookup(t.unix_sec());
+        t.zone_name = if t.offset == i64::from(offset) {
+            name
+        } else {
+            ""
+        };
+    }
     // Layout text is copied verbatim and the elements are ASCII, so the result is UTF-8.
     Ok(String::from_utf8_lossy(&layout::format(&t, layout.as_bytes())).into_owned())
 }

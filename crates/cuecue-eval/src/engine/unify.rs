@@ -7,6 +7,7 @@ use crate::engine::sched::Task;
 use crate::error::{Bottom, ErrCode, combine};
 use crate::ir::{BoundOp, Comprehension, ExprId, Ir, Pos, StructId};
 use crate::kind::Kind;
+use crate::label::Label;
 use crate::store::{
     CloseCtx, ConjExpr, Conjunct, CycleType, DisjKey, EnvId, GroupId, Status, VertexId,
 };
@@ -191,12 +192,39 @@ impl Engine {
         } else {
             Vec::new()
         };
+        let start = self.blocked_reads.len();
         crate::engine::grow_stack(|| self.expand_inner(v));
+        let target = self.store.deref(v);
+        let x = self.store.v(target);
+        if self.depth == 0 || x.err.as_ref().is_none_or(|e| e.code != ErrCode::Cycle) {
+            self.blocked_reads.truncate(start);
+        } else if self.blocked_reads.len() == start
+            && let Some(reads) = self.cycle_waits.get(&target)
+        {
+            // A cached cycle blocks its caller on the same reads.
+            self.blocked_reads.extend_from_slice(reads);
+        }
         if fresh {
             self.copying = outer;
         }
         self.attempt_only = attempt;
         self.unblocking = unblocking;
+    }
+
+    fn read_ready(&self, w: VertexId, label: Option<Label>) -> bool {
+        let w = self.store.deref(w);
+        let x = self.store.v(w);
+        // Once expansion finishes, even an absent field has a definite answer.
+        if x.status >= Status::Expanded && x.err.is_none() {
+            return true;
+        }
+        match label {
+            Some(l) => self
+                .store
+                .arc(w, l)
+                .is_some_and(|a| self.store.v(a).arc_type == crate::ir::ArcType::Member),
+            None => x.err.is_none() && x.scalar.is_some(),
+        }
     }
 
     fn expand_inner(&mut self, v: VertexId) {
@@ -208,12 +236,12 @@ impl Engine {
             && x.status != Status::Finalizing
             && x.err.as_ref().is_some_and(|e| e.code == ErrCode::Cycle)
             && !x.is_disjunct
+            && self
+                .cycle_waits
+                .get(&v)
+                .is_some_and(|reads| reads.iter().any(|&(w, label)| self.read_ready(w, label)))
         {
-            let n = self.cycle_retries.entry(v).or_insert(0);
-            if *n < 8 {
-                *n += 1;
-                self.reset(v);
-            }
+            self.reset(v);
         }
         if self.store.v(v).status != Status::Unprocessed {
             return;
@@ -227,6 +255,8 @@ impl Engine {
             vx.status = Status::Final;
             return;
         }
+        self.cycle_waits.remove(&v);
+        let first_read = self.blocked_reads.len();
         self.store.vm(v).status = Status::Expanding;
         self.stat_unify(v);
         let mut ctx = NodeCtx::new(v);
@@ -281,6 +311,18 @@ impl Engine {
         let vx = self.store.vm(v);
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
+        }
+        if self
+            .store
+            .v(v)
+            .err
+            .as_ref()
+            .is_some_and(|e| e.code == ErrCode::Cycle)
+        {
+            let reads = &self.blocked_reads[first_read..];
+            if !reads.is_empty() {
+                self.cycle_waits.insert(v, reads.to_vec());
+            }
         }
         self.leave();
     }
@@ -489,6 +531,9 @@ impl Engine {
     }
 
     pub(crate) fn add_conjunct(&mut self, ctx: &mut NodeCtx, c: Conjunct) {
+        if c.close.from_def {
+            self.store.vm(ctx.v).closed_recursive = true;
+        }
         if let Err(b) = self.step() {
             self.add_err(ctx.v, b);
             return;
@@ -804,6 +849,9 @@ impl Engine {
         let scope = loop {
             match self.prog.ir(e) {
                 Ir::Selector { x, .. } | Ir::Index { x, .. } => e = *x,
+                // An opened operand also opens the selected or indexed value,
+                // even if the operand shares the original definition.
+                Ir::Open(_) => return true,
                 Ir::FieldRef { up, .. } | Ir::ValueRef { up, .. } => {
                     break self.store.env(self.env_up(env, *up)).vertex;
                 }
@@ -1072,6 +1120,21 @@ impl Engine {
         close: CloseCtx,
         pos: Pos,
     ) {
+        // Go's arcMap schedules an external vertex only once. A second
+        // copy for closedness must keep its original position. A field
+        // of the node being built can still acquire new conjuncts.
+        let mut placement = close;
+        if !close.open
+            && (self.store.v(w).label.is_def()
+                || close.via.is_some_and(|e| self.names_definition(e)))
+        {
+            placement.from_def = true;
+        }
+        if self.store.v(w).parent != Some(ctx.v)
+            && let Some((_, first)) = ctx.seen.iter().find(|(arc, _)| *arc == w)
+        {
+            placement.via = first.via;
+        }
         ctx.seen.push((w, close));
         let conjuncts = self.store.v(w).conjuncts.clone();
         if conjuncts.is_empty() {
@@ -1096,7 +1159,7 @@ impl Engine {
         let keep = !std::mem::take(&mut self.open_inline) && self.keeps_closedness(w);
         for c in conjuncts {
             let c = self.drop_inherited(c, keep);
-            let close = self.combine_ctx(c.close, close);
+            let close = self.combine_ctx(c.close, placement);
             self.add_conjunct(
                 ctx,
                 Conjunct {

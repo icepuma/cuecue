@@ -28,10 +28,10 @@ impl Engine {
                     close,
                 }),
                 ListElem::Comprehension(c) => match self.yield_envs(c, env2) {
-                    Ok(envs) => {
+                    Ok((body, envs)) => {
                         for en in envs {
                             items.push(Conjunct {
-                                expr: ConjExpr::Expr(c.body),
+                                expr: ConjExpr::Expr(body),
                                 env: en,
                                 close,
                             });

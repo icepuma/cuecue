@@ -307,6 +307,16 @@ impl<'d, 'a> Doc<'d, 'a> {
             .any(|(k, val)| spaced(k.span().start) || spaced(val.span().start))
     }
 
+    pub(crate) fn diag_at(&self, off: u32, message: String) -> Diagnostic {
+        let lc = cuecue_encoding::line_col(self.src, cuecue_encoding::Span::new(off, off));
+        Diagnostic {
+            message,
+            position: format!("{}:{}:{}", self.name, lc.line, lc.col),
+            offset: Some(off),
+            has_pos: true,
+        }
+    }
+
     /// A diagnostic at `v` (or without position).
     pub(crate) fn diag(&self, v: Option<V>, message: String) -> Diagnostic {
         let Some(v) = v else {
@@ -318,15 +328,7 @@ impl<'d, 'a> Doc<'d, 'a> {
             };
         };
         match self.offset(v) {
-            Some(off) => {
-                let lc = cuecue_encoding::line_col(self.src, cuecue_encoding::Span::new(off, off));
-                Diagnostic {
-                    message,
-                    position: format!("{}:{}:{}", self.name, lc.line, lc.col),
-                    offset: Some(off),
-                    has_pos: true,
-                }
-            }
+            Some(off) => self.diag_at(off, message),
             None => Diagnostic {
                 message,
                 position: self.name.to_owned(),

@@ -40,11 +40,11 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
     for (p, body) in &case.files {
         let f = work.join(p);
         if let Some(d) = f.parent() {
-            let _ = fs::create_dir_all(d);
+            fs::create_dir_all(d).expect("create fixture directory");
         }
-        let _ = fs::write(&f, body);
+        fs::write(&f, body).expect("write fixture");
     }
-    let _ = fs::create_dir_all(&work);
+    fs::create_dir_all(&work).expect("create fixture directory");
     let export = |fmt: &str| {
         timeout::output(
             Command::new(bin)
@@ -105,7 +105,7 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
             };
             e.miss(&case.id, "exit", &want("expect/export.json"), &got);
         }
-        Expect::Error(_) if !out.status.success() => {
+        Expect::Error(_) if out.status.code() == Some(1) => {
             // `cue` prints the real path (macOS temp dirs live under /private).
             let w = fs::canonicalize(tmp)
                 .unwrap_or_else(|_| tmp.to_path_buf())
@@ -124,19 +124,47 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
             let w = want("expect/error");
             e.miss(&case.id, "exit", &format!("(failed)\n{w}"), &stdout);
         }
-        Expect::Skip(_) => {}
+        Expect::Skip(why) => e.miss(&case.id, "exit", "oracle expectation", why),
     }
     e
+}
+
+#[test]
+fn data_errors_keep_their_source_positions() -> Result<(), String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cuecue-encoding/tests/data/decode");
+    for name in [
+        "bom_in_stream.jsonl",
+        "t_bad_date.toml",
+        "t_bad_time.toml",
+        "t_datetime_bad_offset.toml",
+        "t_datetime_space_local.toml",
+    ] {
+        let expected =
+            fs::read_to_string(dir.join(format!("{name}.out"))).map_err(|e| e.to_string())?;
+        let output = Command::new(env!("CARGO_BIN_EXE_cuecue"))
+            .args(["export", name])
+            .current_dir(&dir)
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        assert_eq!(
+            format!("exit 1\n{}", String::from_utf8_lossy(&output.stderr)),
+            expected,
+            "{name}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
 fn export_corpus() -> Result<(), String> {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_cuecue"));
     let dir = corpus_dir();
-    let cases: Vec<Case> = load_corpus(&dir)?
-        .into_iter()
-        .filter(|c| !matches!(c.expect, Expect::Skip(_)))
-        .collect();
+    let cases = load_corpus(&dir)?;
+    assert!(
+        cases.iter().all(|c| !matches!(c.expect, Expect::Skip(_))),
+        "missing oracle expectations"
+    );
     let oracle =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/export-yaml.oracle"))
             .map_err(|e| e.to_string())?;
@@ -151,7 +179,7 @@ fn export_corpus() -> Result<(), String> {
                     for c in cases.iter().skip(i).step_by(4) {
                         let raw =
                             fs::read_to_string(dir.join("cases").join(format!("{}.txtar", c.id)))
-                                .unwrap_or_default();
+                                .expect("read corpus input");
                         out.push(run(bin, c, &raw, yaml.get(&c.id), tmp));
                     }
                     out
@@ -159,7 +187,7 @@ fn export_corpus() -> Result<(), String> {
             })
             .collect();
         hs.into_iter()
-            .flat_map(|h| h.join().unwrap_or_default())
+            .flat_map(|h| h.join().expect("export worker panicked"))
             .collect::<Vec<Earned>>()
     });
     // `CUECUE_EXPORT_FAILURES=path`: every missed key's expected and actual output (for
@@ -184,7 +212,14 @@ fn export_corpus() -> Result<(), String> {
         yaml.len()
     );
     let baseline_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/export-baseline.txt");
-    if std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
+    let regressed: Vec<String> = fs::read_to_string(&baseline_path)
+        .map_err(|e| e.to_string())?
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| !earned.contains(*l))
+        .map(str::to_owned)
+        .collect();
+    if regressed.is_empty() && std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
         let mut t = String::from("# `cuecue export` exact matches. Rewrite with CUECUE_BLESS=1.\n");
         for k in &earned {
             t.push_str(k);
@@ -192,16 +227,6 @@ fn export_corpus() -> Result<(), String> {
         }
         return fs::write(&baseline_path, t).map_err(|e| e.to_string());
     }
-    let present: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
-    let regressed: Vec<String> = fs::read_to_string(&baseline_path)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        // cuenv fixtures are gitignored; absent cases are not regressions.
-        .filter(|l| present.contains(l.split(' ').next().unwrap_or_default()))
-        .filter(|l| !earned.contains(*l))
-        .map(str::to_owned)
-        .collect();
     for r in &regressed {
         println!("REGRESSED {r}");
     }
@@ -210,4 +235,52 @@ fn export_corpus() -> Result<(), String> {
     } else {
         Err(format!("{} export cases regressed", regressed.len()))
     }
+}
+
+#[test]
+fn import_preserves_toml_time_constraints() -> Result<(), String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cuecue-encoding/tests/data/decode");
+    let output = Command::new(env!("CARGO_BIN_EXE_cuecue"))
+        .args(["import", "-o", "-", "t_datetimes.toml"])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        r#"
+odt1: "1979-05-27T07:32:00Z" & time.Format(time.RFC3339)
+odt2: "1979-05-27T00:32:00-07:00" & time.Format(time.RFC3339)
+odt3: "1979-05-27T00:32:00.999999-07:00" & time.Format(time.RFC3339)
+ldt1: "1979-05-27T07:32:00" & time.Format("2006-01-02T15:04:05")
+ldt2: "1979-05-27T00:32:00.999999" & time.Format("2006-01-02T15:04:05")
+ld1:  "1979-05-27" & time.Format(time.RFC3339Date)
+lt1:  "07:32:00" & time.Format("15:04:05")
+lt2:  "00:32:00.999999" & time.Format("15:04:05")
+"#
+        .trim_start()
+    );
+    Ok(())
+}
+
+#[test]
+fn production_stats_ignore_test_files() -> std::io::Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_cuecue"))
+        .args(["export", "-"])
+        .env("CUE_STATS_FILE", "-")
+        .env("CUE_TEST_MEMSTATS", "missing-memstats.json")
+        .env("CUE_TEST_SYSUSAGE", "missing-sysusage.json")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stats: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert!(stats["Go"]["AllocBytes"].as_u64().is_some_and(|n| n > 0));
+    Ok(())
 }

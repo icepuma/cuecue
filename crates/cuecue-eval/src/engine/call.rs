@@ -670,8 +670,17 @@ impl Engine {
                 }
                 other => other,
             };
+            // Go parses package constants as expressions in <builtin:name>.
+            // A validator using one reports that source as an input position.
+            let expr = if let Some(ir) = val.literal_ir() {
+                let src = self.fmt_value(&val);
+                let file = self.decoded_file(&format!("<builtin:{name}>"), &src);
+                ConjExpr::Expr(self.prog.add(ir, Pos { file, offset: 0 }))
+            } else {
+                ConjExpr::Value(val)
+            };
             self.store.vm(a).conjuncts.push(Conjunct {
-                expr: ConjExpr::Value(val),
+                expr,
                 env,
                 close: CloseCtx::default(),
             });

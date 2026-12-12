@@ -504,15 +504,7 @@ impl Scanner {
     }
 }
 
-/// Approximates Go's `unicode.IsPrint` (exact for ASCII and Latin-1).
-pub(crate) fn is_print(c: char) -> bool {
-    c == ' '
-        || !(c.is_control()
-            || c.is_whitespace()
-            || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
-            || (0xe000..0xf900).contains(&(c as u32))
-            || (c as u32) >= 0xf0000)
-}
+pub(crate) use cuecue_syntax::literal::is_print;
 
 /// Go's `strconv.QuoteRune`.
 fn quote_rune(c: char) -> String {

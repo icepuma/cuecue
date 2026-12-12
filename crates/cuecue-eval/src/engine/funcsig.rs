@@ -706,6 +706,11 @@ fn walk_comprehension(
     mut depth: u32,
     out: &mut Vec<(ExprId, u32)>,
 ) -> bool {
+    if let Some(fb) = c.fallback
+        && !walk_escapes(prog, fb, depth, out)
+    {
+        return false;
+    }
     for cl in &c.clauses {
         match cl {
             Clause::For { src, .. } => {
@@ -714,7 +719,12 @@ fn walk_comprehension(
                 }
                 depth += 1;
             }
-            Clause::Let { expr, .. } => {
+            Clause::Try { binding: None, .. } => {}
+            Clause::Try {
+                binding: Some((_, expr)),
+                ..
+            }
+            | Clause::Let { expr, .. } => {
                 if !walk_escapes(prog, *expr, depth, out) {
                     return false;
                 }

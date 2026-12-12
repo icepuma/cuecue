@@ -81,6 +81,7 @@ pub enum Expr {
     Or(Vec<(Expr, bool)>),
     /// `x...`
     Open(Box<Expr>),
+    Optional(Box<Expr>),
     /// A function literal or type, as its source text (Go exports a function literal by
     /// re-parsing its formatted source).
     Func(String),
@@ -133,6 +134,7 @@ pub enum Decl {
         /// The whitespace before each clause in the source.
         rels: Vec<RelPos>,
         body: Expr,
+        fallback: Option<Expr>,
     },
     /// `let name = value`
     Let {
@@ -166,6 +168,7 @@ pub enum Elem {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Clause {
+    Try(Option<(String, Expr)>),
     For {
         key: Option<String>,
         value: String,
@@ -204,6 +207,7 @@ impl Expr {
             Expr::Selector(x, _)
             | Expr::Unary(_, x)
             | Expr::Bound(_, x)
+            | Expr::Optional(x)
             | Expr::Open(x)
             | Expr::Alias(_, x) => {
                 x.walk(f);
@@ -242,11 +246,19 @@ impl Decl {
                 key.walk(f);
                 value.walk(f);
             }
-            Decl::Comprehension { clauses, body, .. } => {
+            Decl::Comprehension {
+                clauses,
+                body,
+                fallback,
+                ..
+            } => {
                 for c in clauses {
                     c.walk(f);
                 }
                 body.walk(f);
+                if let Some(fb) = fallback {
+                    fb.walk(f);
+                }
             }
             Decl::Ellipsis | Decl::Attr { .. } | Decl::Blank => {}
         }
@@ -257,7 +269,8 @@ impl Clause {
     fn walk(&self, f: &mut dyn FnMut(&Expr)) {
         match self {
             Clause::For { source, .. } => source.walk(f),
-            Clause::If(e) | Clause::Let { value: e, .. } => e.walk(f),
+            Clause::Try(None) => {}
+            Clause::Try(Some((_, e))) | Clause::If(e) | Clause::Let { value: e, .. } => e.walk(f),
         }
     }
 }
@@ -2272,6 +2285,11 @@ impl Syn<'_> {
                         source,
                     }
                 }
+                IrClause::Try { binding, .. } => Clause::Try(binding.map(|(label, x)| {
+                    let expr = self.inner(x, env, depth + 1);
+                    env = self.frame(env, None);
+                    (label.selector(&self.rt.eng.int), expr)
+                })),
                 IrClause::If(x) => Clause::If(self.inner(*x, env, depth + 1)),
                 IrClause::Let { label, expr } => {
                     let value = self.inner(*expr, env, depth + 1);
@@ -2287,15 +2305,17 @@ impl Syn<'_> {
     }
 
     fn comprehension(&mut self, c: &crate::ir::Comprehension, env: EnvId, d: u32) -> Decl {
-        let (clauses, env) = self.clauses(&c.clauses, env, d);
+        let (clauses, inner) = self.clauses(&c.clauses, env, d);
         // Go's `pushFrame(empty)` for the clauses.
         let saved = (self.links.node, self.links.spliced);
         (self.links.node, self.links.spliced) = (None, false);
-        let body = self.ir_syntax(c.body, env, d);
+        let body = self.ir_syntax(c.body, inner, d);
+        let fallback = c.fallback.map(|fb| self.ir_syntax(fb, env, d));
         (self.links.node, self.links.spliced) = saved;
         Decl::Comprehension {
             clauses,
             rels: c.rels.clone(),
+            fallback,
             body,
         }
     }
@@ -2313,7 +2333,7 @@ impl Syn<'_> {
     fn ir_syntax(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
         let d = depth + 1;
         let b = |s: &mut Self, x: ExprId| Box::new(s.inner(x, env, d));
-        match self.rt.eng.prog.ir(e).clone() {
+        let result = match self.rt.eng.prog.ir(e).clone() {
             Ir::Top => Expr::Top,
             Ir::Bottom(msg) => Expr::Error(msg.map_or_else(
                 || "explicit error (_|_ literal) in source".to_owned(),
@@ -2586,6 +2606,7 @@ impl Syn<'_> {
                                     clauses,
                                     rels,
                                     body,
+                                    ..
                                 } => Elem::Comprehension {
                                     clauses,
                                     rels,
@@ -2715,6 +2736,11 @@ impl Syn<'_> {
             ),
             Ir::Open(x) => Expr::Open(b(self, x)),
             Ir::Func(_) => Expr::Func(self.rt.eng.prog.func_src(e).to_owned()),
+        };
+        if self.rt.eng.prog.optional_refs.contains_key(&e) {
+            Expr::Optional(Box::new(result))
+        } else {
+            result
         }
     }
 }

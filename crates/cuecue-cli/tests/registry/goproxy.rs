@@ -1,10 +1,10 @@
 //! A Go module proxy serving a script's `.gomodproxy` directory, ported from go-internal's
 //! `goproxytest` (which Go's `TestScript` sets up): `GOPROXY` points at it. It serves the
-//! `list`, `.info`, `.mod` and `@latest` endpoints; `.zip`, which only `go` itself fetches,
-//! is not served.
+//! `list`, `.info`, `.mod`, `.zip` and `@latest` endpoints.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::{Cursor, Write};
+use std::path::Path;
 use std::sync::Arc;
 
 use cuecue_registry::server::{Request, Response, Server};
@@ -96,7 +96,11 @@ fn handle(dir: &Path, mods: &[(String, String)], req: &Request) -> Response {
     let Some(vers) = unescape(vers) else {
         return not_found();
     };
+    if !mods.iter().any(|(p, v)| p == &m && v == &vers) {
+        return not_found();
+    }
     match ext {
+        "zip" => module_zip(dir, &m, &vers).map_or_else(not_found, body),
         "info" | "mod" => match file(dir, &m, &vers, &format!(".{ext}")) {
             Some(b) => body(b),
             None => not_found(),
@@ -105,42 +109,46 @@ fn handle(dir: &Path, mods: &[(String, String)], req: &Request) -> Response {
     }
 }
 
-/// File `name` of the archive of module `path` at `vers`: a `.txtar`/`.txt` archive or a
-/// directory (`readArchive`).
-fn file(dir: &Path, path: &str, vers: &str, name: &str) -> Option<Vec<u8>> {
-    let base: PathBuf = dir.join(format!(
-        "{}_{}",
-        escape(path).replace('/', "_"),
-        escape(vers)
-    ));
+/// Go's goproxytest.readArchive accepts both directories and text archives.
+fn archive(dir: &Path, path: &str, vers: &str) -> Option<Vec<(String, Vec<u8>)>> {
+    let name = format!("{}_{}", escape(path).replace('/', "_"), escape(vers));
     for ext in ["txtar", "txt"] {
-        if let Ok(text) = fs::read_to_string(base.with_extension(ext)) {
-            return txtar_file(&text, name);
+        if let Ok(text) = fs::read_to_string(dir.join(format!("{name}.{ext}"))) {
+            let (_, files) = cuecue_conformance::parse_txtar(&text);
+            return Some(
+                files
+                    .into_iter()
+                    .map(|(n, s)| (n, s.into_bytes()))
+                    .collect(),
+            );
         }
     }
-    fs::read(base.join(name)).ok()
+    let mut files = Vec::new();
+    super::modules::walk(&dir.join(name), "", &mut files).ok()?;
+    Some(files)
 }
 
-/// File `name` of a txtar archive.
-fn txtar_file(text: &str, name: &str) -> Option<Vec<u8>> {
-    let mut cur: Option<&str> = None;
-    let mut out = String::new();
-    let mut found = false;
-    for line in text.split_inclusive('\n') {
-        let l = line.trim_end_matches('\n');
-        if let Some(n) = l.strip_prefix("-- ").and_then(|r| r.strip_suffix(" --")) {
-            if found {
-                break;
-            }
-            cur = Some(n.trim());
-            found = cur == Some(name);
-            continue;
-        }
-        if found && cur.is_some() {
-            out.push_str(line);
+fn file(dir: &Path, path: &str, vers: &str, name: &str) -> Option<Vec<u8>> {
+    archive(dir, path, vers)?
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, data)| data)
+}
+
+/// The proxy metadata (.info, .mod) stays outside the module zip.
+fn module_zip(dir: &Path, path: &str, vers: &str) -> Option<Vec<u8>> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in archive(dir, path, vers)? {
+        if !name.starts_with('.') {
+            zip.start_file(
+                format!("{path}@{vers}/{name}"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .ok()?;
+            zip.write_all(&data).ok()?;
         }
     }
-    found.then(|| out.into_bytes())
+    Some(zip.finish().ok()?.into_inner())
 }
 
 /// `module.EscapePath`: upper-case letters as `!` and the lower-case letter.

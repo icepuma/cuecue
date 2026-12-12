@@ -574,6 +574,14 @@ impl Out {
     }
 
     /// Prints `root` like `cue fmt`.
+    /// The most recent input position assigned to a generated node.
+    pub(crate) fn input_offset(&self, n: NodeId) -> Option<u32> {
+        self.marks
+            .iter()
+            .rev()
+            .find_map(|&(id, off)| (id == n).then_some(off))
+    }
+
     /// Records that `n` was decoded from the input value at offset `input`.
     pub(crate) fn mark(&mut self, n: NodeId, input: u32) {
         self.marks.push((n, input));

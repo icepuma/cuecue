@@ -685,6 +685,7 @@ impl Compiler<'_> {
         let mut clauses = Vec::new();
         let mut rels = Vec::new();
         let mut pushed = 0;
+        let outer = self.try_owner;
         for cl in &ast[c.clauses] {
             let n = clauses.len();
             match *cl {
@@ -729,10 +730,29 @@ impl Compiler<'_> {
                     self.path.push("let[]".into());
                     clauses.push(Clause::Let { label: l, expr: e });
                 }
-                AstClause::Try { span, .. } => {
-                    let p = self.pos(span);
-                    let e = self.err(p, "try clauses are not supported");
-                    clauses.push(Clause::If(e));
+                AstClause::Try { span, binding } => {
+                    let pos = self.pos(span);
+                    self.try_owner = Some(pos);
+                    let binding = if let Some((ident, source)) = binding {
+                        let expr = self.expr(source);
+                        self.try_owner = outer;
+                        self.push_frame(1);
+                        pushed += 1;
+                        let name = ast.name(ident.name).to_owned();
+                        let label = self.ident_label(&name);
+                        self.bind(&name, Binding::Var(label));
+                        self.path.push("try[]".into());
+                        Some((label, expr))
+                    } else {
+                        if n + 1 != ast[c.clauses].len() {
+                            self.err(
+                                pos,
+                                "struct-form try clause must be the last clause in a comprehension",
+                            );
+                        }
+                        None
+                    };
+                    clauses.push(Clause::Try { pos, binding });
                 }
                 _ => {}
             }
@@ -741,16 +761,18 @@ impl Compiler<'_> {
             }
         }
         let body = self.expr(c.value);
+        self.try_owner = outer;
         for _ in 0..pushed {
             self.pop_frame();
             self.path.pop();
         }
-        // The fallback body cannot see clause variables. The IR has no fallback yet, so it is
-        // compiled only for its errors.
-        if let Some(fb) = c.fallback {
-            let _ = self.expr(fb);
-        }
+        let fallback = c.fallback.map(|fb| self.expr(fb));
         Comprehension {
+            fallback,
+            pos: ast[c.clauses]
+                .first()
+                .and_then(clause_span)
+                .map_or(crate::ir::Pos::NONE, |span| self.pos(span)),
             clauses,
             rels,
             body,

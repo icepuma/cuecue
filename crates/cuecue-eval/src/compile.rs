@@ -136,9 +136,12 @@ pub(crate) struct Compiler<'a> {
     pub(crate) legacy_embed: bool,
     /// The file being compiled has `@experiment(functions)`.
     pub(crate) functions: bool,
+    try_owner: Option<Pos>,
     /// Files without a package clause declare their fields across files too (the synthetic
     /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
     pub(crate) anon_file_scope: bool,
+    /// Go's `compile.Config.Imports`, used only for expression evaluation.
+    pub(crate) inferred: FxMap<String, PkgId>,
     /// The labels of the vertex the package is compiled in the scope of (Go's
     /// `compile.Config.Scope`): unresolved identifiers naming one refer to it, one
     /// environment above the package.
@@ -186,7 +189,9 @@ impl<'a> Compiler<'a> {
             errors: Vec::new(),
             legacy_embed: false,
             functions: false,
+            try_owner: None,
             anon_file_scope: false,
+            inferred: FxMap::default(),
             outer: FxSet::default(),
             frames: Vec::new(),
             file_scope: FxSet::default(),
@@ -671,6 +676,7 @@ impl<'a> Compiler<'a> {
                     label: Label::ident(self.int, name, self.pkg),
                 }
             }
+            None if let Some(&id) = self.inferred.get(name) => Ir::Import(id),
             None => match self.predeclared(name, pos) {
                 Some(e) => return e,
                 None => return self.err(pos, format!("reference \"{name}\" not found")),

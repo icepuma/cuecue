@@ -17,18 +17,11 @@ fn reject_unsupported(a: &EvalArgs) -> Result<()> {
             "unknown shorthand flag: 'n' in -n".to_owned()
         }));
     }
-    // Go's `parsePlacementFlags`.
-    if a.path.is_empty() && !EvalArgs::on(a.list) && !EvalArgs::on(a.files) {
-        if EvalArgs::on(a.with_context) {
-            return Err(Fail::new(
-                "flag \"with-context\" must be used with at least one of flag \"path\", \"list\", or \"files\"",
-            ));
-        }
-    } else if !a.schema.is_empty() {
-        return Err(Fail::new(
-            "cannot combine --schema flag with flag \"path\", \"list\", or \"files\"",
-        ));
-    }
+    cuecue::ArgOptions::validate_placement(
+        !a.path.is_empty() || EvalArgs::on(a.list) || EvalArgs::on(a.files),
+        EvalArgs::on(a.with_context),
+        !a.schema.is_empty(),
+    )?;
     Ok(())
 }
 

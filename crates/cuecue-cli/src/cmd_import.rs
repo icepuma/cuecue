@@ -9,12 +9,12 @@ use crate::{EvalArgs, Fail, Result, output};
 use cuecue::Interpretation;
 
 pub(crate) fn import(a: &EvalArgs) -> Result<()> {
-    if !a.schema.is_empty() {
-        // `cue` has the flag, but importing always conflicts with it.
-        return Err(Fail::new(
-            "cannot combine --schema flag with flag \"path\", \"list\", or \"files\"",
-        ));
-    }
+    // Import always places the input into files.
+    cuecue::ArgOptions::validate_placement(
+        true,
+        EvalArgs::on(a.with_context),
+        !a.schema.is_empty(),
+    )?;
     let name = match &a.name {
         Some(n) => {
             Some(regex::Regex::new(&format!("^(?:{n})$")).map_err(|e| Fail::new(e.to_string()))?)

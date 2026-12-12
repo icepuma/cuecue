@@ -19,8 +19,7 @@ const ABSOLUTE_TO_UNIX: i64 = ABSOLUTE_TO_INTERNAL + INTERNAL_TO_UNIX;
 
 /// A Go `time.Time` without monotonic reading, plus its location reduced to a fixed zone.
 ///
-/// The evaluator is hermetic: `Local` is treated as UTC, so every location is either UTC
-/// (`name == "UTC"`, `offset == 0`) or a `FixedZone(name, offset)`.
+/// The zone name and offset apply at this instant.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Time<'a> {
     /// Seconds since January 1, year 1 00:00:00 UTC.

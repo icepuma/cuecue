@@ -179,11 +179,16 @@ pub trait SchemaValue: Clone {
     fn eval(&self) -> Self {
         self.clone()
     }
-    /// `self` unified with `other` at the place of `self` (Go's `Value.UnifyAccept(other,
-    /// accept)` where `accept` holds both). `None` if the implementation cannot unify.
+    /// Go's `Value.Unify`, or `None` if the implementation cannot unify.
     fn unify(&self, _other: &Self) -> Option<Self> {
         None
     }
+    /// As in Go, only take field admission from the enclosing schema.
+    fn unify_accept(&self, other: &Self, _accept: &Self) -> Option<Self> {
+        self.unify(other)
+    }
+    /// Whether this index pattern subsumes the entire CUE integer type.
+    fn subsumes_int(&self) -> bool;
     /// Whether the value accepts every string once unified with `string` (Go's
     /// `acceptsAllString`): `_` and `string` do, `=~"x"` does not.
     fn accepts_all_strings(&self) -> bool {
@@ -1152,22 +1157,15 @@ impl<V: SchemaValue> Gen<'_, V> {
             prefix_len = pos.keys().map(|i| i + 1).fold(prefix_len, usize::max);
             prefix_len = bounds.iter().map(|b| b.0).fold(prefix_len, usize::max);
         }
-        // ponytail: Go unifies the patterns that apply to an index; their items are combined
-        // with allOf instead, which the optimizer merges when they don't conflict.
         let mut prefix = Vec::with_capacity(prefix_len);
         for i in 0..prefix_len {
             if let Some(e) = elems.get(i) {
                 prefix.push(self.make_item(e, mode));
                 continue;
             }
-            let mut parts: Vec<I> = Vec::new();
-            for e in pos.get(&i).into_iter().flatten() {
-                parts.push(self.make_item(e, mode));
-            }
-            for (_, b) in bounds.iter().filter(|b| b.0 <= i) {
-                parts.push(self.make_item(b, mode));
-            }
-            prefix.push(self.combine(parts));
+            let exact = pos.get(&i).into_iter().flatten();
+            let suffix = bounds.iter().filter(|b| b.0 <= i).map(|(_, b)| b);
+            prefix.push(self.index_item(exact.chain(suffix), mode));
         }
         let mut a = vec![self.intern(Item::Type(vec!["array"]))];
         let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
@@ -1178,9 +1176,7 @@ impl<V: SchemaValue> Gen<'_, V> {
         if closed {
             a.push(self.intern(Item::ItemsBounds(Op::LessEqual, count(prefix.len()))));
         } else if !bounds.is_empty() {
-            let parts = bounds.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>();
-            let parts = parts.iter().map(|b| self.make_item(b, mode)).collect();
-            let r = self.combine(parts);
+            let r = self.index_item(bounds.iter().map(|(_, b)| b), mode);
             if !self.is_true(r) {
                 rest_item = Some(r);
             }
@@ -1191,13 +1187,21 @@ impl<V: SchemaValue> Gen<'_, V> {
         Item::AllOf(a)
     }
 
-    /// The items as one: `true` for none, the item for one, else `allOf`.
-    fn combine(&mut self, parts: Vec<I>) -> I {
-        match parts.as_slice() {
-            [] => self.intern(Item::True),
-            [p] => *p,
-            _ => self.intern(Item::AllOf(parts)),
-        }
+    /// Go's `unifyOptional`. Combine the CUE constraints before generating
+    /// a schema so that bounds, disjunctions and references simplify together.
+    fn index_item<'a>(&mut self, values: impl Iterator<Item = &'a V>, mode: Mode) -> I
+    where
+        V: 'a,
+    {
+        let mut constrained = values.filter(|v| v.incomplete_kind() != Kind::TOP);
+        let Some(first) = constrained.next() else {
+            return self.intern(Item::True);
+        };
+        let Some(value) = constrained.try_fold(first.clone(), |a, b| a.unify(b)) else {
+            self.errs.push("cannot unify list index constraints".into());
+            return self.intern(Item::False);
+        };
+        self.make_item(&value, mode)
     }
 
     /// Go's `listValidators`: the validator calls among the conjuncts of a list, or `None` if
@@ -1766,11 +1770,12 @@ fn index_pattern<V: SchemaValue>(p: &V) -> Option<IndexPattern> {
         Some(Literal::Int(n)) => n.parse::<i64>().ok(),
         _ => None,
     };
+    if p.subsumes_int() {
+        return Some(IndexPattern::From(0));
+    }
     match p.expr() {
-        // ponytail: Go asks whether the pattern subsumes `int`; a bare `int` is that case.
-        (Op::None, _) if p.incomplete_kind() == Kind::INT => Some(IndexPattern::From(0)),
         (op @ (Op::GreaterEqual | Op::Greater), a) => {
-            let i = int(a.first())? + i64::from(op == Op::Greater);
+            let i = int(a.first())?.wrapping_add(i64::from(op == Op::Greater));
             Some(IndexPattern::From(usize::try_from(i.max(0)).ok()?))
         }
         (Op::And, a) => {

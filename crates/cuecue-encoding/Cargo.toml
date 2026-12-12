@@ -16,6 +16,7 @@ dashu-int = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+cuecue-stdlib = { path = "../cuecue-stdlib" }
 divan = { workspace = true }
 
 [[bench]]

@@ -46,28 +46,34 @@ pub(super) fn package() -> Package {
 /// Go's `finalizeSelf` and `bottom`: the validated value as data (`ToDataAll`, which drops
 /// all but the regular fields present, without checking them), or `None` if the value is
 /// an error itself. A value that is not a struct or list is checked as is.
-fn data_or_self(c: &mut Call<'_>, v: Val) -> Option<Val> {
+fn data_or_self(c: &mut Call<'_>) -> Result<Option<Val>, CallError> {
+    if !c.in_validator() {
+        return Err(CallError::new(format!(
+            "{} is a validator and should not be used as a function",
+            c.name()
+        )));
+    }
+    let v = c.arg(0);
     let k = c.kind_of(&v);
     match &v.0 {
-        crate::value::Value::Bottom(_) => return None,
+        crate::value::Value::Bottom(_) => return Ok(None),
         crate::value::Value::Vertex(w) => {
             let w = c.eng.store.deref(*w);
             if c.eng.store.v(w).err.is_some() {
-                return None;
+                return Ok(None);
             }
         }
         _ => {}
     }
     if !k.overlaps(Kind::STRUCT | Kind::LIST) {
-        return Some(v);
+        return Ok(Some(v));
     }
-    Some(c.data_all(&v))
+    Ok(Some(c.data_all(&v)))
 }
 
 /// `matchN(n, [schemas])`: the value satisfies `n` of the schemas.
 fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
-    let v = c.arg(0);
-    let Some(v) = data_or_self(c, v) else {
+    let Some(v) = data_or_self(c)? else {
         return Ok(Val::bool(false));
     };
     let n = c.arg(1);
@@ -105,16 +111,20 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
     };
     // Go adds the errors of the schemas that failed, only those that may still resolve if
     // the count may.
-    e.children = (errs.into_iter())
-        .filter(|x| !could || x.incomplete)
-        .collect();
+    // AddBottom records schema errors on the current OpContext. Only
+    // the count error belongs to the vertex returned by Value.Validate.
+    if !c.eng.value_validation {
+        e.children = errs
+            .into_iter()
+            .filter(|x| !could || x.incomplete)
+            .collect();
+    }
     Err(e)
 }
 
 /// `matchIf(if, then, else)`: the value satisfies `then` if it satisfies `if`, else `else`.
 fn match_if(c: &mut Call<'_>) -> Result<Val, CallError> {
-    let v = c.arg(0);
-    let Some(v) = data_or_self(c, v) else {
+    let Some(v) = data_or_self(c)? else {
         return Ok(Val::bool(false));
     };
     let cond = c.unify(vec![v.clone(), c.arg(1)]);

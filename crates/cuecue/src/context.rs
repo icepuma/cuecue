@@ -36,6 +36,21 @@ struct SrcFile {
     remap: Vec<(u32, u32)>,
 }
 
+impl SrcFile {
+    /// Generated syntax such as a TOML time validator has no source of its own.
+    fn source_offset(&self, offset: u32) -> Option<u32> {
+        let i = self.remap.partition_point(|&(g, _)| g <= offset);
+        let (g, s) = match i {
+            0 => self
+                .remap
+                .first()
+                .map_or((offset, offset), |&(_, s)| (offset, s)),
+            _ => self.remap[i - 1],
+        };
+        (s != crate::data::NOPOS).then(|| s + (offset - g))
+    }
+}
+
 /// How the data files of an instance become values (`cue`'s `-l`, `--with-context` and
 /// `--list` flags).
 #[derive(Clone, Debug, Default)]
@@ -413,7 +428,7 @@ impl Context {
                             }
                             _ => "-".to_owned(),
                         };
-                        crate::data::quote(&mut c.text, &name, '"');
+                        crate::data::quote(&mut c.text, &name);
                         let _ = write!(c.text, "\nindex: {index}\nrecordCount: {n}\n");
                         c
                     } else {
@@ -477,7 +492,7 @@ impl Context {
         if kind == cuecue_load::FileKind::Text {
             let mut t = crate::data::Text::default();
             t.map.push((0, 0));
-            crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
+            crate::data::quote(&mut t.text, crate::data::strip_bom(src));
             return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
         }
         if kind != cuecue_load::FileKind::Textproto {
@@ -522,7 +537,10 @@ impl Context {
             incomplete: false,
             primary: true,
         };
-        if e.location == cuecue_encoding::Location::Span
+        if let cuecue_encoding::Location::Value(lc) = e.location {
+            d.positions
+                .push(format!("{}:{}:{}", self.files[fi].display, lc.line, lc.col));
+        } else if e.location == cuecue_encoding::Location::Span
             && let Some(sp) = e.span
         {
             d.positions = self.positions(&[Pos {
@@ -866,6 +884,11 @@ impl Context {
         Value(self.rt.unify(&ids))
     }
 
+    /// Unify two open operands and check the resulting fields against `accept`.
+    pub fn unify_accept(&mut self, v: Value, w: Value, accept: Value) -> Value {
+        Value(self.rt.unify_accept(v.0, w.0, accept.0))
+    }
+
     /// `v` unified with `w`, keeping the path of `v` (Go's `Value.Unify`).
     pub fn unify_at(&mut self, v: Value, w: Value) -> Value {
         Value(self.rt.unify_at(v.0, w.0))
@@ -1099,12 +1122,20 @@ impl Context {
     }
 
     fn push_bottom(&self, out: &mut Vec<Diagnostic>, path: &str, b: &Bottom) {
+        // A missing primary position must not promote the first input
+        // position. Go sorts all inputs by file and offset in that case.
+        let primary = b.primary
+            && b.pos.first().is_some_and(|p| {
+                self.files
+                    .get(p.file as usize)
+                    .is_none_or(|f| f.source_offset(p.offset).is_some())
+            });
         out.push(Diagnostic {
             path: path.to_owned(),
             msg: b.msg.clone(),
-            positions: self.positions_from(&b.pos, b.primary),
+            positions: self.positions_from(&b.pos, primary),
             incomplete: b.is_incomplete(),
-            primary: b.primary,
+            primary,
         });
         let mut children: Vec<&Bottom> = b.children.iter().map(|c| &**c).collect();
         if b.sorted_children {
@@ -1157,18 +1188,7 @@ impl Context {
                         format!("{path}{sep}{}:{}", lc.line, lc.col),
                     ));
                 };
-                let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
-                    0 => f
-                        .remap
-                        .first()
-                        .map_or((p.offset, p.offset), |&(_, s)| (p.offset, s)),
-                    i => f.remap[i - 1],
-                };
-                // Text decoded without positions (textproto) has none.
-                if s == crate::data::NOPOS {
-                    return None;
-                }
-                let off = s + (p.offset - g);
+                let off = f.source_offset(p.offset)?;
                 let lc = f.map.line_col(off);
                 Some((
                     false,
@@ -1365,7 +1385,7 @@ impl Context {
         let mut t = crate::data::Text::default();
         for l in labels {
             t.text.push('{');
-            crate::data::quote(&mut t.text, l, '"');
+            crate::data::quote(&mut t.text, l);
             t.text.push_str(": ");
         }
         let src = match &file.content {
@@ -1401,7 +1421,7 @@ impl Context {
             (_, FileKind::Text) => {
                 t.map
                     .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
-                crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
+                crate::data::quote(&mut t.text, crate::data::strip_bom(src));
             }
             _ => {
                 let data = file
@@ -1503,7 +1523,7 @@ fn exported_cue(out: &mut String, e: &Exported) {
         Exported::Null => out.push_str("null"),
         Exported::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Exported::Num(n) => out.push_str(&n.to_cue()),
-        Exported::String(s) => crate::data::quote(out, s, '"'),
+        Exported::String(s) => crate::data::quote(out, s),
         Exported::Bytes(b) => crate::data::quote_bytes(out, b),
         Exported::List(xs) => {
             out.push('[');
@@ -1521,7 +1541,7 @@ fn exported_cue(out: &mut String, e: &Exported) {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                crate::data::quote(out, k, '"');
+                crate::data::quote(out, k);
                 out.push_str(": ");
                 exported_cue(out, x);
             }
@@ -1544,6 +1564,40 @@ fn abs_key(path: &str) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    #[test]
+    fn reopening_an_import_keeps_the_first_reference_for_field_order() {
+        let files = [
+            (
+                "cue.mod/module.cue",
+                "module: \"example.org/app\"\nlanguage: version: \"v0.18.0\"\n",
+            ),
+            (
+                "schema/base.cue",
+                "package schema\n#Base: {env?: {#Env}}\n#Env: {x?: int, ...}\n#Project: {#Base..., name!: string}\n",
+            ),
+            (
+                "root.cue",
+                "package app\nimport \"example.org/app/schema\"\nschema.#Base...\nenv: A: 1\n",
+            ),
+            ("sub/base.cue", "package app\nenv: B: 2\n"),
+            (
+                "sub/app/main.cue",
+                "package app\nimport \"example.org/app/schema\"\nschema.#Project\nname: \"app\"\n",
+            ),
+        ];
+        let fs: cuecue_load::MemFs = files
+            .into_iter()
+            .map(|(p, s)| (p.to_owned(), s.to_owned()))
+            .collect();
+        let mut ctx = super::Context::new();
+        let v = ctx.load(&fs, "", &["./sub/app".into()]).unwrap()[0];
+        // The optional x precedes A. B is in another file and sorts before x.
+        assert_eq!(
+            ctx.export_json(v).unwrap(),
+            r#"{"env":{"B":2,"A":1},"name":"app"}"#
+        );
+    }
+
     #[test]
     fn label_paths() {
         assert_eq!(
@@ -1598,6 +1652,26 @@ mod tests {
         );
         let (_, pos) = e.iter().find(|(m, _)| m.contains("int and")).unwrap();
         assert_eq!(pos.len(), 2, "{pos:?}");
+    }
+
+    #[test]
+    fn unify_accept_checks_outer_fields_and_nested_definitions() {
+        let mut ctx = crate::Context::new();
+        let root = ctx
+            .compile_str(
+                "test.cue",
+                "#T: {a: int}\n#T: {b: int}\n#T: {c: int}\n#OnlyA: {a: int}\n",
+            )
+            .unwrap();
+        let schema = ctx.lookup(root, "#T").unwrap();
+        let only_a = ctx.lookup(root, "#OnlyA").unwrap();
+        let (_, parts) = ctx.expr(schema);
+        let pair = ctx.unify_accept(parts[0], parts[1], schema);
+        ctx.validate(pair, false).unwrap();
+        let rejected = ctx.unify_accept(parts[0], parts[1], only_a);
+        assert!(ctx.error_message(rejected).contains("field not allowed: b"));
+        let nested = ctx.unify_accept(pair, parts[2], schema);
+        assert!(ctx.validate(nested, false).is_err());
     }
 
     #[test]

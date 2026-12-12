@@ -1,0 +1,31 @@
+# Generated with Go CUE v0.18.0 encoding/jsonschema.Generate and format.Node.
+-- test.cue --
+package test
+
+a: {
+    [...]
+    [0]: 1 | 2
+    [>=0]: int & >1
+    [>=2]: <=9
+}
+-- out/generate-v3/schema --
+{
+	$schema: "https://json-schema.org/draft/2020-12/schema"
+	type:    "object"
+	properties: a: {
+		type: "array"
+		items: {
+			type:             "integer"
+			exclusiveMinimum: 1
+			maximum:          9
+		}
+		prefixItems: [{
+			type:             "integer"
+			enum:             [1, 2]
+			exclusiveMinimum: 1
+		}, {
+			type:             "integer"
+			exclusiveMinimum: 1
+		}]
+	}
+}

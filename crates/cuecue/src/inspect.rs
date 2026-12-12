@@ -211,7 +211,7 @@ impl Context {
 
     /// Go's `cue.Dereference`: what `v` refers to when its single conjunct is a reference
     /// (resolved in that conjunct's environment, so it works below an unresolved
-    /// disjunction), else `v`. `None` when the reference does not resolve.
+    /// disjunction), else `v`. A failed resolution returns an error value at the original path.
     pub fn dereference(&mut self, v: Value) -> Option<Value> {
         self.rt.dereference(v.0).map(Value)
     }
@@ -828,6 +828,20 @@ mod syntax_tests {
     #![allow(clippy::unwrap_used, clippy::panic, clippy::many_single_char_names)]
 
     use super::*;
+
+    #[test]
+    fn dereference_preserves_failed_selection() {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("in.cue", "a: {}\nb: a.missing\n").unwrap();
+        let field = ctx.lookup(root, "b").unwrap();
+        let resolved = ctx.dereference(field).unwrap();
+        assert_ne!(resolved, field);
+        let err = ctx.validate(resolved, true).unwrap_err();
+        assert!(
+            err.to_string().contains("b: undefined field: missing"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn references_as_written() {

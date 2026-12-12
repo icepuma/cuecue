@@ -155,7 +155,7 @@ impl Struct {
                 out.push_str(d);
                 out.push('\n');
             }
-            quote(&mut out, &e.label, '"');
+            quote(&mut out, &e.label);
             out.push_str(": ");
             match &e.value {
                 Val::Text(s) => out.push_str(s),
@@ -361,7 +361,7 @@ impl Decoder<'_> {
                         s.clone()
                     } else {
                         let mut q = String::new();
-                        quote(&mut q, s, '"');
+                        quote(&mut q, s);
                         q
                     });
                 }
@@ -406,7 +406,7 @@ impl Decoder<'_> {
                 };
                 let mut out = String::new();
                 if f.info.value_type == ValueType::String {
-                    quote(&mut out, &String::from_utf8_lossy(&s), '"');
+                    quote(&mut out, &String::from_utf8_lossy(&s));
                 } else {
                     quote_bytes(&mut out, &s);
                 }

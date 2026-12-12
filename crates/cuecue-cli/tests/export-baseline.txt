@@ -279,6 +279,7 @@ cmd/export_issue3511.1 yaml
 cmd/export_issue3616.1
 cmd/export_issue3616.1 msg
 cmd/export_issue3986.1
+cmd/export_issue3986.1 msg
 cmd/export_issue3999.1
 cmd/export_issue3999.1 msg
 cmd/export_issue3999.2
@@ -831,6 +832,7 @@ cue/comprehensions/closed msg
 cue/comprehensions/deferfieldsetknown
 cue/comprehensions/deferfieldsetknown yaml
 cue/comprehensions/else
+cue/comprehensions/else msg
 cue/comprehensions/else_compile_errors
 cue/comprehensions/else_compile_errors msg
 cue/comprehensions/else_on_error
@@ -910,6 +912,7 @@ cue/comprehensions/pushdown_inline_cyclic
 cue/comprehensions/pushdown_inline_cyclic yaml
 cue/comprehensions/try
 cue/comprehensions/try_compile_errors
+cue/comprehensions/try_compile_errors msg
 cue/cycle/015_reference_across_tuples_and_back
 cue/cycle/015_reference_across_tuples_and_back yaml
 cue/cycle/021_delayed_constraint_failure
@@ -1632,6 +1635,7 @@ cue/resolve/045_range_unification msg
 cue/resolve/046_predefined_ranges
 cue/resolve/046_predefined_ranges msg
 cue/resolve/046_predefined_ranges_error
+cue/resolve/046_predefined_ranges_error msg
 cue/resolve/047_struct_comprehensions
 cue/resolve/047_struct_comprehensions yaml
 cue/resolve/048_builtins

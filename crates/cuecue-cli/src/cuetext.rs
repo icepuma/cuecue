@@ -336,7 +336,11 @@ impl Gen<'_> {
                 self.out.push_str(&float(s));
             }
             Kind::String(s) if self.plain => self.out.push_str(&quote(s)),
-            Kind::String(s) | Kind::DateTime(s, _) => self.out.push_str(&string(s, depth)),
+            Kind::String(s) => self.out.push_str(&string(s, depth)),
+            Kind::DateTime(s, kind) => {
+                self.out.push_str(&string(s, depth));
+                kind.append_constraint(&mut self.out, "time");
+            }
             Kind::Bytes(b) => self.out.push_str(&bytes(b)),
             Kind::List(_) => {
                 // JSON input and reflowed lists are written with JSON's commas and line breaks:
@@ -479,123 +483,27 @@ fn float(s: &str) -> String {
 
 /// A label: an identifier when it is one, else a quoted string.
 pub(crate) fn label(s: &str) -> String {
-    let mut cs = s.chars();
-    let ident = cs
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '$')
-        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
-    if ident { s.to_owned() } else { quote(s) }
-}
-
-/// A double-quoted CUE string (Go's `strconv.Quote` rules, printable Unicode kept).
-pub(crate) fn quote(s: &str) -> String {
-    let mut o = String::with_capacity(s.len() + 2);
-    o.push('"');
-    escape(&mut o, s, false);
-    o.push('"');
-    o
-}
-
-fn escape(o: &mut String, s: &str, multiline: bool) {
-    for c in s.chars() {
-        match c {
-            '"' if !multiline => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            '\n' => o.push_str("\\n"),
-            '\t' if !multiline => o.push_str("\\t"),
-            '\t' => o.push('\t'),
-            '\r' => o.push_str("\\r"),
-            '\u{7}' => o.push_str("\\a"),
-            '\u{8}' => o.push_str("\\b"),
-            '\u{c}' => o.push_str("\\f"),
-            '\u{b}' => o.push_str("\\v"),
-            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
-                let n = c as u32;
-                if n < 0x10000 {
-                    let _ = write!(o, "\\u{n:04x}");
-                } else {
-                    let _ = write!(o, "\\U{n:08x}");
-                }
-            }
-            c => o.push(c),
-        }
+    if cuecue_syntax::literal::label_needs_quoting(s) {
+        quote(s)
+    } else {
+        s.to_owned()
     }
 }
 
-/// The `#` count that lets `s` be written raw: no `"#…` or `\#…` (or `"""#…` in a block)
-/// inside it.
-fn hashes(s: &str, multiline: bool) -> String {
-    let mut h = String::new();
-    loop {
-        let q = if multiline {
-            format!("\"\"\"{h}")
-        } else {
-            format!("\"{h}")
-        };
-        let b = format!("\\{h}");
-        if !s.contains(&q) && !s.contains(&b) {
-            return h;
-        }
-        h.push('#');
-    }
-}
+pub(crate) use cuecue_syntax::literal::quote;
 
-/// A string value as `cue` writes it: `"…"`, `#"…"#` when that avoids escaping quotes or
-/// backslashes, and `"""` blocks (indented to `depth`) for multi-line text.
 fn string(s: &str, depth: usize) -> String {
-    let multiline = s.contains('\n');
-    let ctrl = s
-        .chars()
-        .any(|c| (c.is_control() && c != '\n') || c == '\u{2028}' || c == '\u{2029}');
-    if !multiline {
-        if ctrl || !s.contains(['"', '\\']) {
-            return quote(s);
-        }
-        let h = hashes(s, false);
-        return format!("{h}\"{s}\"{h}");
-    }
-    if ctrl && s.contains("\"\"\"") {
-        return quote(s);
-    }
-    let h = if ctrl { String::new() } else { hashes(s, true) };
-    let mut o = format!("{h}\"\"\"\n");
-    for line in s.split('\n') {
-        if !line.is_empty() {
-            indent(&mut o, depth + 1);
-            if h.is_empty() {
-                escape(&mut o, line, true);
-            } else {
-                o.push_str(line);
-            }
-        }
-        o.push('\n');
-    }
-    // `split` yields a trailing empty line for a trailing newline; the closing quotes follow.
-    if s.ends_with('\n') {
-        o.pop();
-        o.push('\n');
-    }
-    indent(&mut o, depth + 1);
-    o.push_str("\"\"\"");
-    o.push_str(&h);
-    o
+    cuecue_syntax::literal::quote_with(
+        s,
+        cuecue_syntax::literal::Form {
+            optional_tabs: Some(depth + 1),
+            hashes: true,
+        },
+    )
 }
 
 fn bytes(b: &[u8]) -> String {
-    let mut o = String::from("'");
-    for &c in b {
-        match c {
-            b'\'' => o.push_str("\\'"),
-            b'\\' => o.push_str("\\\\"),
-            b'\n' => o.push_str("\\n"),
-            0x20..=0x7e => o.push(char::from(c)),
-            _ => {
-                let _ = write!(o, "\\x{c:02x}");
-            }
-        }
-    }
-    o.push('\'');
-    o
+    cuecue_syntax::literal::quote_bytes(b, None)
 }
 
 /// Formats generated CUE text like `cue` prints values.

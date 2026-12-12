@@ -150,27 +150,10 @@ impl Runtime {
     /// evaluating it.
     pub fn leaf_conjuncts(&mut self, v: VertexId) -> Vec<ConjunctInfo> {
         self.resolved(v);
-        if self.is_cleared_disjunct(v) {
-            return Vec::new();
-        }
-        let cs = self.eng.store.v(v).conjuncts.clone();
-        cs.iter().map(|c| self.conjunct_info(v, c)).collect()
-    }
-
-    /// Whether `v` is one of the values of a disjunction of several: Go's
-    /// `finalizeDisjunctions` drops their conjuncts (they would tell more than the value).
-    fn is_cleared_disjunct(&self, v: VertexId) -> bool {
-        let x = self.eng.store.v(v);
-        if !x.is_disjunct {
-            return false;
-        }
-        let Some(p) = x.parent else { return false };
-        let px = self.eng.store.v(p);
-        px.is_disjunction
-            && px
-                .disjuncts()
-                .iter()
-                .any(|d| matches!(d.value, crate::value::Value::Vertex(w) if w == v))
+        self.source_conjuncts(v)
+            .iter()
+            .map(|c| self.conjunct_info(v, c))
+            .collect()
     }
 
     /// The struct literals unified into `v` (Go's `Vertex.Structs[].StructLit.Src`).
@@ -499,13 +482,21 @@ impl Runtime {
         mut env: EnvId,
         out: &mut Vec<(ExprId, EnvId)>,
     ) {
+        if let Some(fb) = c.fallback {
+            out.push((fb, env));
+        }
         for cl in &c.clauses {
             match cl {
                 Clause::For { src, .. } => {
                     out.push((*src, env));
                     env = self.push_scope(env);
                 }
-                Clause::Let { expr, .. } => {
+                Clause::Try { binding: None, .. } => {}
+                Clause::Try {
+                    binding: Some((_, expr)),
+                    ..
+                }
+                | Clause::Let { expr, .. } => {
                     out.push((*expr, env));
                     env = self.push_scope(env);
                 }
@@ -547,7 +538,12 @@ impl Runtime {
             for cl in &comp.clauses {
                 let (x, scopes) = match cl {
                     Clause::For { src, .. } => (*src, true),
-                    Clause::Let { expr, .. } => (*expr, true),
+                    Clause::Try { binding: None, .. } => continue,
+                    Clause::Try {
+                        binding: Some((_, expr)),
+                        ..
+                    }
+                    | Clause::Let { expr, .. } => (*expr, true),
                     Clause::If(x) => (*x, false),
                 };
                 self.references_in(vec![(x, env)], &mut reads);

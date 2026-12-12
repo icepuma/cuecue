@@ -146,6 +146,18 @@ fn lists_patterns_comprehensions() {
 }
 
 #[test]
+fn schema_validators_reject_direct_calls() {
+    fails(
+        "a: matchN(1, 1, [int])",
+        "error in call to matchN: matchN is a validator and should not be used as a function",
+    );
+    fails(
+        "b: matchIf(1, int, int, string)",
+        "error in call to matchIf: matchIf is a validator and should not be used as a function",
+    );
+}
+
+#[test]
 fn builtins() {
     ok(
         "a: div(7, 2)\nb: mod(-7, 2)\nc: quo(-7, 2)\nd: rem(-7, 2)",
@@ -839,4 +851,108 @@ fn reference_path_follows_index_expressions() {
     assert_eq!(path("x").as_deref(), Some("m.r"));
     assert_eq!(path("y").as_deref(), Some("m.l.0"));
     assert_eq!(path("z"), None);
+}
+
+#[test]
+fn fallback_runs_once_in_the_outer_scope() {
+    ok(
+        "@experiment(try)
+x: 4
+a: { if false { n: 1 } else { n: x } }
+b: [for x in [1,2] if x>2 {x} fallback {x}]
+c: [for x in [1,2] if x>1 {x} fallback {x}]
+d: [if false {1} else {2}]
+",
+        r#"{"x":4,"a":{"n":4},"b":[4],"c":[2],"d":[2]}"#,
+    );
+}
+
+#[test]
+fn guard_reading_its_own_output_is_a_cycle() {
+    for body in ["{ n: true }", "{} else { n: true }"] {
+        fails(
+            &format!("@experiment(try)\nx: {{ if x.n {body} }}"),
+            "cyclic reference to field n",
+        );
+    }
+}
+
+#[test]
+fn try_yields_fresh_bindings_and_only_discards_the_owning_body() {
+    ok(
+        r#"@experiment(try)
+a?: int
+b: 4
+try { omit: a? }
+try { keep: b? + 1 }
+try v = { x: a? + 1 } if v.x > 0 { w: v.x } fallback { absent: true }
+try x = b? if x > 2 { found: x }
+list: [try {a?} else {-1}]
+nested: {try { try {z: a?} else {n: 2} } else {no: true}}
+s: {x: a: 3, try {x: b: x["a"]?} else {missing: true}}
+"#,
+        r#"{"keep":5,"absent":true,"found":4,"b":4,"list":[-1],"nested":{"n":2},"s":{"x":{"a":3,"b":3}}}"#,
+    );
+}
+
+#[test]
+fn try_keeps_required_fields_and_hard_errors() {
+    fails(
+        "@experiment(try)\na!: int\ntry {x: a?} else {fallback: true}",
+        "required field missing: a",
+    );
+    fails(
+        "@experiment(try)\na: [1]\ntry {x: a[1]?} else {fallback: true}",
+        "index out of range",
+    );
+    fails(
+        "@experiment(try)\na: int\ntry {x: a?} else {fallback: true}",
+        "incomplete value int",
+    );
+    fails(
+        "@experiment(try)\na?: int\ntry x = 1 {y: a?}",
+        "optional marker (?) is only valid within a try clause",
+    );
+}
+
+#[test]
+fn repeated_reads_wait_until_a_conjunct_supplies_the_value() {
+    let source = "x: y + 1\n".repeat(16) + "x: z + 1\ny: x - 1\nz: 3\n";
+    ok(&source, r#"{"x":4,"y":3,"z":3}"#);
+}
+
+#[test]
+fn infer_builtins_only_for_unresolved_identifiers() {
+    use cuecue_eval::builtin::{Const, Package};
+    let mut registry = Registry::with_core();
+    for path in ["host/tools/numbers", "one/ambiguous", "two/ambiguous"] {
+        registry.register(Package::new(path).constant("N", Const::Int(7)));
+    }
+    let mut rt = Runtime::new(registry);
+    let id = rt.declare_package("main");
+    let src = "a: 1";
+    let p = parse_file(src, FileId(0));
+    let files = [SourceFile {
+        file: 0,
+        ast: &p.ast,
+        src,
+    }];
+    let errors = rt.compile_package(id, "main", &files, &|_| None);
+    assert!(errors.is_empty(), "{errors:?}");
+    let root = rt.root(id);
+    for (expr, want) in [
+        ("numbers [\"N\"]", "7"),
+        ("numbers .N", "7"),
+        ("{numbers: {N: 2}, x: numbers.N}.x", "2"),
+        (r#""numbers.N""#, r#""numbers.N""#),
+        (r#""\(numbers.N)""#, r#""7""#),
+    ] {
+        let (_, v) = rt.compile_expr(root, 1, expr);
+        assert_eq!(rt.export_json(v.unwrap()).unwrap(), want, "{expr}");
+    }
+    let (_, bad) = rt.compile_expr(root, 1, "ambiguous.N");
+    assert_eq!(
+        bad.unwrap_err()[0].msg,
+        r#"reference "ambiguous" not found"#
+    );
 }

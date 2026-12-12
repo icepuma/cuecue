@@ -1,5 +1,5 @@
 //! Runs the conformance corpus against cuecue with a ratchet on
-//! `tests/conformance/baseline.txt` (ids of passing cases).
+//! `tests/conformance/baseline.txt` (case IDs, plus `ID msg` for exact diagnostics).
 //! `CUECUE_BLESS=1` rewrites the baseline.
 
 use std::collections::BTreeSet;
@@ -13,14 +13,7 @@ struct Cuecue;
 
 impl Runner for Cuecue {
     fn export(&self, case: &Case) -> Result<Vec<serde_json::Value>, String> {
-        // Deeply nested evaluation recurses; give it a stack like Go's growable one.
-        let case = case.clone();
-        std::thread::Builder::new()
-            .stack_size(512 << 20)
-            .spawn(move || export(&case))
-            .map_err(|e| e.to_string())?
-            .join()
-            .map_err(|_| "evaluator panicked".to_owned())?
+        export(case)
     }
 }
 
@@ -64,12 +57,17 @@ fn export(case: &Case) -> Result<Vec<serde_json::Value>, String> {
         }
     }
     let fs: cuecue::MemFs = case.files.iter().cloned().collect();
-    let loader = cuecue::Loader::with_config(&fs, cuecue::LoadConfig::new("").with_tags(tags));
+    let mut config = cuecue::LoadConfig::new("").with_tags(tags);
+    config.embed_decoder = Some(cuecue_schema::embed_decoder());
+    let loader = cuecue::Loader::with_config(&fs, config);
     let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_interpreter(cuecue_schema::interpreter());
     let built = ctx
         .load_instances(&loader, &positional, &opts)
-        .map_err(|e| e.to_string())?;
+        .map_err(|mut e| {
+            e.sanitize(std::path::Path::new("/"));
+            e.to_string()
+        })?;
     let mut out = Vec::new();
     for s in built.values {
         // `cue` prints errors sanitized (Go's `errors.Sanitize`).
@@ -92,52 +90,60 @@ fn corpus() -> Result<(), String> {
     let cases = load_corpus(&dir)?;
     assert!(!cases.is_empty(), "no cases under {}", dir.display());
 
-    // The implementation under test (`None` skips every case).
-    let runner: Option<Box<dyn Runner>> = Some(Box::new(Cuecue));
-    let report = run_corpus(runner.as_deref(), &cases);
+    let report = run_corpus(&Cuecue, &cases);
+    assert!(
+        report.suites.values().all(|s| s.skip == 0),
+        "missing oracle expectations"
+    );
     println!("{}", report.table());
     if let Some(path) = std::env::var_os("CUECUE_FAILURES") {
         let mut text = String::new();
         for (id, why) in &report.failures {
             let _ = writeln!(text, "=== {id}\n{why}");
         }
+        for (id, want, got) in &report.message_diffs {
+            let _ = writeln!(text, "=== {id} msg\n--- want\n{want}\n--- got\n{got}");
+        }
         fs::write(path, text).map_err(|e| format!("failures: {e}"))?;
     }
 
     let baseline_path = dir.join("baseline.txt");
     let baseline: BTreeSet<String> = fs::read_to_string(&baseline_path)
-        .unwrap_or_default()
+        .map_err(|e| e.to_string())?
         .lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(str::to_owned)
         .collect();
 
-    for id in report.passing.difference(&baseline) {
+    let mut passing = report.passing;
+    passing.extend(
+        report
+            .matching_messages
+            .iter()
+            .map(|id| format!("{id} msg")),
+    );
+    for id in passing.difference(&baseline) {
         println!("newly passing: {id}");
     }
-    if runner.is_none() {
-        return Ok(());
-    }
-    // Baseline ids whose case file is absent (e.g. cuenv fixtures not fetched) are not
-    // regressions, and blessing keeps them.
-    let present: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
-    if std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
-        let kept = baseline.iter().filter(|id| !present.contains(id.as_str()));
-        let ids: BTreeSet<&String> = report.passing.iter().chain(kept).collect();
+    let regressed: Vec<_> = baseline.difference(&passing).collect();
+    if regressed.is_empty() && std::env::var_os("CUECUE_BLESS").is_some_and(|v| v == "1") {
         let mut text = String::from("# Passing conformance cases. Rewrite with CUECUE_BLESS=1.\n");
-        for id in ids {
+        for id in &passing {
             text.push_str(id);
             text.push('\n');
         }
         return fs::write(&baseline_path, text).map_err(|e| format!("bless: {e}"));
     }
-    let (regressed, absent): (Vec<_>, Vec<_>) = baseline
-        .difference(&report.passing)
-        .partition(|id| present.contains(id.as_str()));
-    for id in &absent {
-        println!("not fetched: {id}");
-    }
     for id in &regressed {
+        if let Some(case) = id.strip_suffix(" msg")
+            && let Some((_, want, got)) = report
+                .message_diffs
+                .iter()
+                .find(|(name, _, _)| name == case)
+        {
+            println!("REGRESSED {id}\n--- want\n{want}\n--- got\n{got}");
+            continue;
+        }
         let why = report
             .failures
             .iter()
