@@ -402,6 +402,21 @@ impl Engine {
         let v = ctx.v;
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
+        // Go clones resolved references into each alternative. Replay
+        // must retain their original target if finalization forwarded it.
+        if !ctx.disjunctions.is_empty() {
+            for (w, c) in ctx
+                .seen
+                .iter()
+                .copied()
+                .chain(ctx.shared.iter().map(|s| (s.0, s.1)))
+            {
+                if c.refs.0 != 0 && self.store.v(w).shared && self.refs[c.refs.0 as usize].arc == w
+                {
+                    self.store.vm(v).extra().shared_refs.push(c.refs);
+                }
+            }
+        }
         if self.finish_sharing(&mut ctx) {
             self.complete_tasks(ctx);
             return;
@@ -417,7 +432,9 @@ impl Engine {
             {
                 self.store.vm(v).extra().pending_structural_cycle = true;
             } else {
-                let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
+                let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle")
+                    .at(self.sharing_source)
+                    .primary_if_placed();
                 self.add_err(v, b.arc());
             }
         }
@@ -588,7 +605,7 @@ impl Engine {
             ctx.stat.counting = true;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
-            if !(ctx.share.is_some() && self.has_resolver(d) && self.shares_single_value(ctx)) {
+            if !self.keep_disjunct_share(ctx, d, close) {
                 self.unshare_ctx(ctx);
             }
             let mut close = close;
@@ -886,7 +903,7 @@ impl Engine {
                 // (Go: the disjuncts keep or end it on their own). Decided as Go's original
                 // node scheduled the disjunction, which its disjuncts are cloned from: so also
                 // where this disjunct has the term chosen or leaves it to a later step.
-                if !(ctx.share.is_some() && self.has_resolver(e) && self.shares_single_value(ctx)) {
+                if !self.keep_disjunct_share(ctx, e, close) {
                     self.unshare_ctx(ctx);
                 }
                 let key = Self::disj_key(ctx, e);
@@ -1262,6 +1279,20 @@ impl Engine {
         close: CloseCtx,
     ) {
         let pos = self.prog.pos(x);
+        let node = self.store.v(ctx.v);
+        let mut w = w;
+        if node.is_disjunct
+            && let Some(parent) = node.parent
+            && let Some(ex) = &self.store.v(parent).extra
+        {
+            for id in &ex.shared_refs {
+                let r = self.refs[id.0 as usize];
+                if r.x == x && self.store.deref(r.arc) == w {
+                    w = r.arc;
+                    break;
+                }
+            }
+        }
         // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
         let w = self.current_disjunct(w, ctx.v);
         let Some(close) = self.detect_cycle(ctx, w, x, env, close, pos) else {
@@ -1327,6 +1358,14 @@ impl Engine {
             return Some(close);
         }
         let v = self.store.deref(ctx.v);
+        // The resolver keeps the wrapper for replay. Cycle detection
+        // compares the selected value at the time of resolution.
+        let identity = self
+            .store
+            .v(w)
+            .forward
+            .filter(|&f| self.store.v(f).selected_disjunct())
+            .unwrap_or(w);
         let mut chain_step = false;
         let mut r = close.refs;
         while r.0 != 0 {
@@ -1381,7 +1420,7 @@ impl Engine {
                     return ctx.mark_cyclic(w, close, pos, true);
                 }
             }
-            if n.arc != w {
+            if n.arc != identity {
                 continue;
             }
             // The same reference on the same node is equality (`x: x`).
@@ -1424,7 +1463,7 @@ impl Engine {
         }
         self.refs.push(crate::store::RefNode {
             x,
-            arc: w,
+            arc: identity,
             node: v,
             next: close.refs,
             depth: ctx.depth,
@@ -1655,7 +1694,8 @@ impl Engine {
                 // Structure sharing retains the reference conjunct, including
                 // the definition it names. Only a selected disjunct replaces it.
                 let node = self.store.v(*w);
-                !node.conjuncts.is_empty() && (node.forward.is_none() || node.shared)
+                (node.selected_disjunct() || !node.conjuncts.is_empty())
+                    && (node.forward.is_none() || node.shared)
             }
             _ => false,
         };
@@ -1731,7 +1771,11 @@ impl Engine {
                 }
                 if self.store.v(w).conjuncts.is_empty() {
                     ctx.update_cyclic_status(close);
-                    self.add_computed(ctx, w, close);
+                    if self.store.v(w).is_list {
+                        ctx.queue.push_back(Task::ListVertex(w, close));
+                    } else {
+                        self.add_computed(ctx, w, close);
+                    }
                 } else {
                     self.add_vertex(ctx, w, close, pos);
                 }
@@ -1770,7 +1814,7 @@ impl Engine {
     }
 
     /// Unifies an already evaluated vertex without conjuncts (a builtin result).
-    fn add_computed(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx) {
+    pub(super) fn add_computed(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx) {
         let v = ctx.v;
         let wx = self.store.v(w).clone();
         if let Some(e) = wx.err {

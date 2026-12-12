@@ -15,6 +15,8 @@ use crate::store::{CloseCtx, EnvId, VertexId};
 #[derive(Clone, Debug)]
 pub(crate) enum Task {
     Disjunctions,
+    /// Go's `handleListVertex` runs after previously scheduled literals.
+    ListVertex(VertexId, CloseCtx),
     /// `handleListLit`, `handleResolver` or `handleExpr`, according to the expression kind.
     Expr {
         e: ExprId,
@@ -103,6 +105,7 @@ impl Engine {
         };
         match t {
             Task::Disjunctions => ctx.disjunction_source = source,
+            Task::ListVertex(w, close) => self.add_computed(ctx, w, close),
             Task::Expr {
                 e,
                 env,

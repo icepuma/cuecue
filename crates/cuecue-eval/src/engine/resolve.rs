@@ -415,6 +415,8 @@ impl Engine {
         let r = self.lookup_arc(p, label, pos, target).map(|a| {
             if self.shares_opened(a) {
                 a
+            } else if target.is_some() {
+                self.store.deref_non_disjunct(a)
             } else {
                 self.store.deref(a)
             }

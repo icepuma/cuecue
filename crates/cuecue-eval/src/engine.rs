@@ -173,6 +173,8 @@ pub struct Engine {
     field_start: usize,
     /// Source of the builtin currently reading its arguments.
     builtin_source: Pos,
+    /// Resolver that requested completion of a shared target.
+    sharing_source: Pos,
     /// Disjunctions suspended until a product supplies its scalar.
     scalar_readers: FxMap<VertexId, Vec<unify::NodeCtx>>,
     /// Tasks run in Go's `attemptOnly` mode: by a lookup, ahead of their turn.
@@ -258,6 +260,7 @@ impl Engine {
             parked: Vec::new(),
             field_start: 0,
             builtin_source: Pos::NONE,
+            sharing_source: Pos::NONE,
             scalar_readers: FxMap::default(),
             attempt_only: false,
             nil_lookup: None,

@@ -345,6 +345,8 @@ pub(crate) struct Extra {
     pub disjuncts: Vec<Disjunct>,
     /// For disjunct vertices: the term chosen for each disjunction.
     pub choices: Vec<(DisjKey, u32)>,
+    /// References resolved before a shared target started forwarding.
+    pub shared_refs: Vec<RefId>,
     /// For disjunct vertices: disjunctions of the vertex not chosen yet, left out (later
     /// steps of the cross product).
     pub deferred: Vec<DisjKey>,
@@ -496,6 +498,16 @@ impl Vertex {
         self.extra.get_or_insert_with(Box::default)
     }
 
+    /// A selected alternative is a value. Lets and function frames also
+    /// hide their path via `is_disjunct`, but have no disjunction choices.
+    pub(crate) fn has_choices(&self) -> bool {
+        self.is_disjunct && self.extra.as_ref().is_some_and(|e| !e.choices.is_empty())
+    }
+
+    pub(crate) fn selected_disjunct(&self) -> bool {
+        self.conjuncts.is_empty() && self.has_choices()
+    }
+
     pub(crate) fn has_deferred_tasks(&self) -> bool {
         self.extra
             .as_ref()
@@ -610,6 +622,16 @@ impl Store {
     /// Follows forwarding to the vertex that holds the value.
     pub(crate) fn deref(&self, mut id: VertexId) -> VertexId {
         while let Some(f) = self.v(id).forward {
+            id = f;
+        }
+        id
+    }
+
+    /// Go's `DerefNonDisjunct` keeps the reference that selected a disjunct.
+    pub(crate) fn deref_non_disjunct(&self, mut id: VertexId) -> VertexId {
+        while let Some(f) = self.v(id).forward
+            && !self.v(f).selected_disjunct()
+        {
             id = f;
         }
         id

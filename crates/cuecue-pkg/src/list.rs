@@ -133,6 +133,7 @@ fn concat(c: &mut Call<'_>) -> R {
 fn flatten_n(c: &mut Call<'_>) -> R {
     fn go(c: &mut Call<'_>, v: &Val, depth: i64, out: &mut Vec<Val>) -> Result<(), CallError> {
         for e in list_of(c, v)? {
+            let e = c.default_value(e);
             if depth != 0 && c.kind_of(&e) == Kind::LIST {
                 go(c, &e, depth - 1, out)?;
             } else {

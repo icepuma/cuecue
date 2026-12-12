@@ -2896,6 +2896,62 @@ o: required field missing: c:
     }
 
     #[test]
+    fn sharing_keeps_the_resolver_that_requested_finalization() {
+        let errors =
+            export_diagnostics("#A:{x:1}\n#B:{x:2}\nD:*#A|#B\nc:b\nc:E\nE:D\nb:d\nd:{x:2,y:d}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].path, "d.y");
+        assert_eq!(errors[0].positions, ["./x.cue:6:3"]);
+        let direct = export_diagnostics("d:{x:2,y:d}");
+        assert_eq!(direct[0].positions, Vec::<String>::new());
+    }
+
+    #[test]
+    fn comprehension_replays_a_selected_default_from_an_inline_list() {
+        let src = r#"import "list"
+_a: null | *{name:"foo"}
+let xs = list.FlattenN([_a],0)
+by: {for v in xs {(v.name): v}}
+out: {for k,v in by {(k): v & {name:string}}}"#;
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        assert_eq!(
+            ctx.export_json(v).unwrap(),
+            r#"{"by":{"foo":{"name":"foo"}},"out":{"foo":{"name":"foo"}}}"#
+        );
+        for source in ["(xs & _)", "(xs & __no_sharing)"] {
+            let errors = export_diagnostics(&src.replace("in xs", &format!("in {source}")));
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].path, "out.foo.name");
+            assert_eq!(errors[0].msg, "incomplete value string");
+            assert_eq!(errors[0].positions, ["./x.cue:5:37"]);
+        }
+    }
+
+    #[test]
+    fn flatten_selects_defaults_even_at_depth_zero() {
+        let errors = export_diagnostics("import \"list\"\na: list.FlattenN([*1|2],0) & [2]");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].msg, "conflicting values 1 and 2");
+        assert_eq!(errors[0].positions, ["./x.cue:2:20", "./x.cue:2:31"]);
+        let errors = export_diagnostics("import \"list\"\na: list.FlattenN([*1|*2|3],0) & [3]");
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert_eq!(errors[0].msg, "2 errors in empty disjunction:");
+        assert_eq!(errors[1].positions, ["./x.cue:2:20", "./x.cue:2:34"]);
+        assert_eq!(errors[2].positions, ["./x.cue:2:23", "./x.cue:2:34"]);
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str(
+                "x.cue",
+                r#"import "list"
+a: list.FlattenN([[1,...int]],0) & [[1,2]]
+b: list.Repeat([*1|2],1) & [2]"#,
+            )
+            .unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":[[1,2]],"b":[2]}"#);
+    }
+
+    #[test]
     fn no_sharing_is_a_conjunct_marker() {
         let mut ctx = super::Context::new();
         let v = ctx.compile_str("x.cue", "x: __no_sharing & 4").unwrap();

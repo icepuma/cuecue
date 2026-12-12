@@ -1350,6 +1350,7 @@ cue/eval/resolve_env msg
 cue/eval/selectors
 cue/eval/selectors msg
 cue/eval/sharing
+cue/eval/sharing msg
 cue/eval/shortcircuit
 cue/eval/shortcircuit msg
 cue/eval/shortcircuit_noexp

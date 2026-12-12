@@ -901,6 +901,47 @@ impl Call<'_> {
         l.iter().map(|v| self.as_string(v)).collect()
     }
 
+    /// Go's cue.Value.Default selects the marked alternatives and closes
+    /// lists with an explicit ellipsis. Other values keep their source.
+    pub fn default_value(&mut self, value: Val) -> Val {
+        let Value::Vertex(w) = value.0 else {
+            return value;
+        };
+        let w = self.eng.store.deref(w);
+        let x = self.eng.store.v(w);
+        if x.is_disjunction {
+            let mut values: Vec<_> = x
+                .disjuncts()
+                .iter()
+                .filter(|d| d.mode == crate::kind::DefaultMode::Is)
+                .map(|d| Val(d.value.clone()))
+                .collect();
+            for v in &mut values {
+                *v = self.default_value(v.clone());
+            }
+            return match values.len() {
+                0 => value,
+                1 => values.remove(0),
+                _ => self.disjunction(values),
+            };
+        }
+        if x.list_open || x.has_choices() {
+            // Use the evaluated alternative. Its original conjuncts would
+            // schedule the whole disjunction again.
+            let mut selected = x.clone();
+            if selected.has_choices() {
+                selected.conjuncts.clear();
+            }
+            if selected.list_open {
+                selected.list_open = false;
+                selected.extra().list_len =
+                    Some(u32::try_from(selected.arcs.len()).unwrap_or(u32::MAX));
+            }
+            return Val::vertex(self.eng.store.push_vertex(selected));
+        }
+        value
+    }
+
     /// Builds a list value.
     pub fn make_list(&mut self, elems: Vec<Val>) -> Val {
         let open = self.eng.prog.open_lists.contains(&self.pos.file);

@@ -47,7 +47,7 @@ impl Engine {
         }
         // Go: sharing a let is not supported.
         !self.let_vertices.contains(&t)
-            && !self.store.v(w).conjuncts.is_empty()
+            && (!self.store.v(w).conjuncts.is_empty() || self.store.v(w).selected_disjunct())
             && t != v
             && !self.is_ancestor(t, v)
             && !self.is_ancestor(v, t)
@@ -166,7 +166,7 @@ impl Engine {
 
     /// Whether a term of the disjunction `e` is a reference, possibly in a conjunction (Go's
     /// `hasResolver`).
-    pub(crate) fn has_resolver(&self, e: ExprId) -> bool {
+    fn has_resolver(&self, e: ExprId) -> bool {
         let Ir::Disjunction { elems, .. } = self.prog.ir(e) else {
             return false;
         };
@@ -184,11 +184,33 @@ impl Engine {
 
     /// Whether the shared vertex holds a value that is not a disjunction, finalizing it to know
     /// (Go's `sharesSingleValue`).
-    pub(crate) fn shares_single_value(&mut self, ctx: &NodeCtx) -> bool {
+    pub(super) fn keep_disjunct_share(
+        &mut self,
+        ctx: &NodeCtx,
+        e: ExprId,
+        close: CloseCtx,
+    ) -> bool {
         let Some(w) = ctx.share else {
             return false;
         };
-        self.finalize(w);
+        if !self.has_resolver(e) {
+            return false;
+        }
+        // A cyclic share can still depend on this node. Go leaves it
+        // to finalizeSharing. Otherwise the scheduling resolver is active
+        // while the target is finalized.
+        if ctx
+            .shared
+            .iter()
+            .all(|s| s.1.cycle == crate::store::CycleType::No)
+        {
+            let outer = self.sharing_source;
+            if close.refs.0 != 0 {
+                self.sharing_source = self.prog.pos(self.refs[close.refs.0 as usize].x);
+            }
+            self.finalize(w);
+            self.sharing_source = outer;
+        }
         let t = self.store.deref(w);
         self.store.v(t).status == Status::Final && !self.store.v(t).is_disjunction
     }
@@ -331,6 +353,8 @@ impl Engine {
                 None => return self.pkgs.iter().any(|p| p.root == Some(c)),
                 Some(p) => {
                     if x.is_disjunct
+                        && !self.let_vertices.contains(&c)
+                        && !x.selected_disjunct()
                         && self.store.deref(p) != self.store.deref(c)
                         && (x.in_temp || !reader.is_some_and(|v| self.is_ancestor(c, v)))
                     {
