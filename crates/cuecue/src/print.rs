@@ -598,18 +598,13 @@ impl Printer<'_> {
         Some(self.expr(&e, depth, 0))
     }
 
-    /// The default of a disjunction, else `v`.
+    /// The default of a disjunction, else `v`: that of the evaluated value (Go's
+    /// `Vertex.Default`), so a default nested in a term counts, as in `(string | *"x") | int`.
     fn resolve(&mut self, v: Value) -> Value {
         if self.opts.schema {
             return v;
         }
-        match self.ctx.disjunction(v) {
-            Some(d) => d
-                .default
-                .and_then(|i| d.values.get(i).copied())
-                .unwrap_or(v),
-            None => v,
-        }
+        self.ctx.default(v).unwrap_or(v)
     }
 
     /// With [`PrintOptions::errors`], the first error of a value that is an error itself.
