@@ -349,6 +349,36 @@ impl Context {
             Err(self.error(errs))
         }
     }
+
+    /// Go's `Value.Int64`: the integer `v` is, or why it is not one, at its path and
+    /// position.
+    pub fn int64(&mut self, v: Value) -> Result<i64, Error> {
+        if let Some(i) = crate::jsonpb::int64(self, v) {
+            return Ok(i);
+        }
+        self.validate(v, false)?;
+        let s = self.final_syntax(v);
+        let k = self.kind(v);
+        let msg = if k == Kind::BOTTOM {
+            format!("non-concrete value {s}")
+        } else {
+            format!("cannot use value {s} (type {}) as int", k.name())
+        };
+        let ps = match self.rt.position(v.0) {
+            Some(p) => vec![p],
+            None => self.rt.node_positions(v.0),
+        };
+        let positions = self.positions(&ps);
+        Err(Error {
+            diagnostics: vec![crate::error::Diagnostic {
+                path: crate::flow::field_path(self, v).join("."),
+                msg,
+                primary: !positions.is_empty(),
+                positions,
+                incomplete: k == Kind::BOTTOM,
+            }],
+        })
+    }
 }
 
 /// Where a conjunct or expression was written (see [`Context::leaf_conjuncts`]).

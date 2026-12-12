@@ -83,8 +83,8 @@ fn lit(l: &Literal) -> J {
 
 /// Generates the `OpenAPI` document for the definitions of `root` as JSON indented like Go's
 /// test (`json.Encoder` with a three-space indent).
-pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, String> {
-    let top = document(root, cfg).map_err(|e| e.to_string())?;
+pub fn generate<V: SchemaValue>(root: &V, cfg: &GenConfig) -> Result<String, GenError<V>> {
+    let top = document(root, cfg)?;
     let mut out = String::new();
     write_json(&mut out, &top, 0);
     out.push('\n');
