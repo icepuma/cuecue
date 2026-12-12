@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 470 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 472 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -83,7 +83,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] `definitions/embed`, `explicitopen`, `explicitopen_cycle` and
       `selectclosed` match Go. The evaluator keeps separate embedding scopes
       and preserves field declarations in reference cycles.
-- [ ] `eval/embed` still lacks errors for nested fields in `fieldNotAllowed`.
+- [x] `eval/embed` and `032_definitions_with_embedding` match Go.
+      A lookup can use any matching pattern. Final validation checks each
+      definition. Later references retain the errors of all rejected fields.
 - [x] A concrete scalar can satisfy a reader before its remaining constraints
       run. The evaluator resumes the constraints when the reader completes.
       Optional fields participate in cycle detection in declaration order.
@@ -98,8 +100,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       test covers all 27 combinations of defaults and concrete values.
 - [x] The full `matchN` case matches Go. Nested defaults apply before schema
       checks. Errors retain the positions of definitions and copied values.
-- [ ] Match the 63 remaining export errors in `docs/PARITY.md`. These include
-      52 language cases and 11 cuenv cases.
+- [ ] Match the 61 remaining export errors in `docs/PARITY.md`. These include
+      50 language cases and 11 cuenv cases.
 
 ### CLI
 
