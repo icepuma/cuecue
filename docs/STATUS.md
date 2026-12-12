@@ -65,9 +65,14 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       but `cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults`
       is lost: it passes today only by field order. It needs Go's yield-mode
       (partial) evaluation of fields read during a disjunct attempt first.
-- [ ] `issue3571`, `defaultsMulti` (drops a default), `issue217`
-      (`#A: string | [#A]` drops an arm), and the `eval_ignore` cycle error naming
-      `a` where Go names `b` (E2's queue).
+- [x] `eval_ignore` cycle error naming `a` where Go names `b` (export, `eval -c`).
+- [ ] `eval -i -c` still prints `a: b + 100` where Go prints
+      `_|_ // a: cycle with field: b` (CLI presentation of `-i`).
+- [ ] `defaultsMulti` (drops a default). Not crossProduct, which matches Go: in
+      `#def: {*{} | {a: string} | {b: string}, ...} & {a: "foo", e: "bar"}` Go's
+      typo check accepts `a` in the `{}` disjunct, so the all-default combination
+      survives; ours rejects it. A closedness-in-disjuncts fix.
+- [ ] `issue3571`, `issue217` (`#A: string | [#A]` drops an arm).
 - [ ] cuenv `services-api`.
 - [ ] Legacy embed closedness (pre-v0.18 modules): `#B2 & #A2` wrongly allowed
       when `#B2` embeds a definition (`definitions/embed` reclose3,
