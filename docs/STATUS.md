@@ -51,7 +51,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] `def_comments`: fix is uncommitted in the runner's worktree
       (`worktree-agent-a617944054fd42b44`); verify, commit, merge.
 - [x] `alias_target_version` script (Go's `carriedExperiments`).
-- [ ] Go's `astutil.Resolve` checks after parsing ("cannot have both alias and
+- [x] Go's `astutil.Resolve` checks after parsing ("cannot have both alias and
       field…", "alias redeclared", …) as parse errors, one shared copy in
       `cuecue-syntax` (inspect, `worktree-agent-a7de8af31371d14e3`).
 - [ ] Lets resolved through the let vertex, as Go (E2), then `issue4430`:
@@ -75,6 +75,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       names, their order, and positions (CLI agent's list; `docs/PARITY.md`).
 
 ### CLI
+
+- [ ] A pattern alias referenced outside its pattern (`labels.txtar`, `Z`) gives
+      two extra compiler errors cue doesn't (`unreferenced alias…`, `reference "Z" not found`).
 
 - [ ] Remaining failing scripts: `eval_try_err`, `export_incomplete`,
       `export_issue3986`, `vet_issue1319`, `encoding_comments` (plus the
