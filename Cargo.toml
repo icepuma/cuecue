@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/icepuma/cuecue"
 
 [workspace.dependencies]
+backtrace = "0.3"
 base64 = "0.23"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 crc32fast = "1"
@@ -21,6 +22,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 hmac = "0.12"
 md-5 = "0.10"
 nix = { version = "0.32", default-features = false, features = ["resource"] }
+pprof = { version = "0.15", default-features = false, features = ["prost-codec"] }
 proc-macro2 = "1"
 quote = "1"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
@@ -33,6 +35,7 @@ signal-hook = "0.4"
 stacker = "0.1"
 stats_alloc = "0.1"
 syn = "2"
+tracking-allocator = { version = "0.4", default-features = false }
 trybuild = "1"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

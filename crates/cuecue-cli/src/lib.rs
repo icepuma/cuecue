@@ -30,6 +30,8 @@ mod encodings;
 mod help;
 mod input;
 mod output;
+#[cfg(unix)]
+mod profile;
 mod signal;
 mod stats;
 mod tool;
@@ -101,6 +103,12 @@ struct Cli {
     /// proceed in the presence of errors
     #[arg(short = 'i', long = "ignore", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     ignore: Option<bool>,
+    #[cfg(unix)]
+    #[arg(long, global = true, hide = true, default_value = "")]
+    cpuprofile: String,
+    #[cfg(unix)]
+    #[arg(long, global = true, hide = true, default_value = "")]
+    memprofile: String,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -333,6 +341,9 @@ fn dispatch(files: &StatsFiles) -> ExitCode {
             Err(f) => return report(&f),
         },
     };
+    #[cfg(unix)]
+    let res = profile::run(cli);
+    #[cfg(not(unix))]
     let res = run_cmd(cli);
     if let Some(s) = stats
         && let Err(f) = stats::write(&s, files)

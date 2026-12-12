@@ -12,8 +12,13 @@ use crate::output::{Format, Sink};
 use crate::{Fail, Result};
 
 /// Counts allocations for `AllocBytes` and `AllocObjects` (Go's `runtime.MemStats`).
-#[global_allocator]
+#[cfg_attr(not(unix), global_allocator)]
 static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+
+#[cfg(unix)]
+#[global_allocator]
+static TRACKED: tracking_allocator::Allocator<&StatsAlloc<System>> =
+    tracking_allocator::Allocator::from_allocator(GLOBAL);
 
 /// Go's `Stats`: the evaluator's counters, the allocations and the process's resource
 /// usage.

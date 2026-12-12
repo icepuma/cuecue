@@ -15,8 +15,6 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-cuecue-stdlib = { path = "../cuecue-stdlib" }
-serde_json = { workspace = true }
 clap = { workspace = true }
 cuecue = { path = "../cuecue" }
 cuecue-encoding = { path = "../cuecue-encoding" }
@@ -24,22 +22,27 @@ cuecue-format = { path = "../cuecue-format" }
 cuecue-load = { path = "../cuecue-load", features = ["registry"] }
 cuecue-registry = { path = "../cuecue-registry" }
 cuecue-schema = { path = "../cuecue-schema" }
+cuecue-stdlib = { path = "../cuecue-stdlib" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 cuecue-tools = { path = "../cuecue-tools" }
+flate2 = { workspace = true }
 regex = { workspace = true }
 rustls = { workspace = true }
+serde_json = { workspace = true }
 signal-hook = { workspace = true }
 stacker = { workspace = true }
 stats_alloc = { workspace = true }
 ureq = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
+backtrace = { workspace = true }
+pprof = { workspace = true }
+tracking-allocator = { workspace = true }
 nix = { workspace = true, features = ["user"] }
 
 [dev-dependencies]
 base64 = { workspace = true }
 cuecue-conformance = { path = "../cuecue-conformance" }
-flate2 = { workspace = true }
 sha2 = { workspace = true }
 zip = { workspace = true }
 
