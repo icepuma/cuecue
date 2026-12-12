@@ -506,14 +506,15 @@ impl Runtime {
         let recurse = cb.dependency(self, d);
         s.cb = Some(cb);
         if recurse {
-            // Go's `Dependency.Recurse`.
+            // Go's Dependency.Recurse visits the resolved arc's conjuncts.
+            // A shared value would omit the reference that made it shared.
             let saved = (s.all, s.top, s.marked.take());
             s.all = s.recurse;
             s.top = true;
             if s.dynamic {
-                self.visit_dynamic(w, false, s);
+                self.visit_dynamic(arc, false, s);
             } else {
-                self.visit(w, false, s);
+                self.visit(arc, false, s);
             }
             (s.all, s.top, s.marked) = saved;
             if let Some(cb) = s.cb.take() {

@@ -8,6 +8,21 @@ use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, Pattern, Status, VertexId};
 use crate::value::Value;
 
+impl crate::ir::StructLit {
+    pub(super) fn has_embed(&self) -> bool {
+        self.decls
+            .iter()
+            .any(|d| matches!(d, Decl::Embed(_) | Decl::Comprehension(_)))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LegacyScope {
+    outer: u32,
+    pub(super) from: Option<usize>,
+    pub(super) literals: Vec<(StructId, EnvId)>,
+}
+
 impl Engine {
     /// Adds a field conjunct to `v`'s arc `label`.
     pub(crate) fn insert_field(
@@ -131,11 +146,7 @@ impl Engine {
         ctx.progress += 1;
         let v = ctx.v;
         let lit = self.prog.strukt(sid);
-        // Go's `hasEmbed`: an embedding or a comprehension.
-        let has_embed = lit
-            .decls
-            .iter()
-            .any(|d| matches!(d, Decl::Embed(_) | Decl::Comprehension(_)));
+        let has_embed = lit.has_embed();
         // Go's `markStructLit`: a regular field, not an optional or required one.
         let has_field = lit.decls.iter().any(|d| match d {
             Decl::Field { label, arc, .. } => label.is_regular() && *arc == ArcType::Member,
@@ -181,13 +192,13 @@ impl Engine {
             close.def = self.new_def(close.def, pos);
         } else if has_embed
             && legacy_lang
-            && !close.def.outer
+            && close.def.outer == 0
             && !close.def.from_embed
             && self.store.v(v).parent.is_some()
         {
             // Go's `splitStruct` (not for files).
             close.def = self.new_def(close.def, pos);
-            close.def.outer = true;
+            close.def.outer = close.def.id;
         }
         // Go's `injectEmbedNode`: before v0.18, an embedding is a scope of its own.
         let embed_ctx = |eng: &mut Self, at: Option<Pos>| {
@@ -273,9 +284,25 @@ impl Engine {
             }
         }
         self.note_let_arcs(env2, sid, n, close.via);
-        if legacy {
-            // After the other conjuncts settled: embeddings may be deferred.
-            ctx.legacy.push((sid, groups_before, env2));
+        // Declarations in the same outer scope contribute evidence even
+        // when they came from different files or repeated field literals.
+        let outer = close.def.outer;
+        if legacy || (outer != 0 && close.def.id == outer) {
+            let from = legacy.then_some(groups_before);
+            if let Some(scope) = ctx
+                .legacy
+                .iter_mut()
+                .find(|s| outer != 0 && s.outer == outer)
+            {
+                scope.literals.push((sid, env2));
+                scope.from = scope.from.or(from);
+            } else {
+                ctx.legacy.push(LegacyScope {
+                    outer,
+                    from,
+                    literals: vec![(sid, env2)],
+                });
+            }
         }
     }
 

@@ -103,7 +103,7 @@ impl Compiler<'_> {
         let id = self.prog.add_struct(StructLit {
             decls: out,
             closed,
-            legacy_embed: self.legacy_embed,
+            legacy_embed: self.legacy_embed && !self.prog.explicit_open.contains(&pos.file),
         });
         if !lets.is_empty() {
             self.prog.struct_lets.insert(id, lets);

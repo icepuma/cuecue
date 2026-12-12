@@ -42,8 +42,8 @@ impl GroupId {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DefId {
     pub id: u32,
-    /// Inside a struct scope of the node (Go's `outerID != 0`).
-    pub outer: bool,
+    /// Enclosing struct scope (Go's `outerID`), zero outside a scope.
+    pub outer: u32,
     /// An embedding of a struct literal (Go's `FromEmbed`).
     pub from_embed: bool,
     /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).

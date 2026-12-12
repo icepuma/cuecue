@@ -342,6 +342,53 @@ fn undefined_field_of_closed_struct_is_an_error() {
 }
 
 #[test]
+fn scalar_reads_resume_delayed_constraints() {
+    for b in ["b: a+110, b: 200", "b: 200, b: a+110"] {
+        for src in [format!("a: b-100, {b}"), format!("{b}, a: b-100")] {
+            fails(&src, "b: conflicting values 210 and 200");
+        }
+    }
+    fails(
+        "a:b-100, b:c+1, b:200, c:a+110",
+        "b: conflicting values 211 and 200",
+    );
+    ok(
+        "a:b-100, b:200, b:a+100, c:b+1",
+        r#"{"a":100,"b":200,"c":201}"#,
+    );
+}
+
+#[test]
+fn optional_cycle_faults_only_the_member_that_closes_it() {
+    fails("D: a?: T, T: b: D", "T.b: structural cycle");
+    ok("T: b: D, D: a?: T", r#"{"T":{"b":{}},"D":{}}"#);
+}
+
+#[test]
+fn nested_definitions_keep_their_inherited_requirements() {
+    for declarations in ["a: #D, a: #foo: b: int", "a: #foo: b: int, a: #D"] {
+        let src = format!("#D: #foo: a: int, {declarations}");
+        assert_eq!(export(&src).unwrap_err(), "a.#foo.b: field not allowed");
+    }
+    ok("#D: {}, a: #D, a: #foo: b: int", r#"{"a":{}}"#);
+    ok(
+        "#D: #foo: {a: int, ...}, a: #D, a: #foo: b: int",
+        r#"{"a":{}}"#,
+    );
+}
+
+#[test]
+fn compact_disjunctions_preserve_composite_paths() {
+    for term in ["{b:4}", "[4]", "{}"] {
+        fails(
+            &format!("x: {{a:{term}|{term}}} | {{c:1}}"),
+            "x: incomplete value {a:value at path 'x.a'} | {c:1}",
+        );
+    }
+    fails("x: {a:4|4} | {c:1}", "x: incomplete value {a:4} | {c:1}");
+}
+
+#[test]
 fn concrete_operands_cannot_select_each_others_disjuncts() {
     for a in ["0 | 1", "*0 | 1", "0 | *1"] {
         for b in ["0 | 1", "*0 | 1", "0 | *1"] {

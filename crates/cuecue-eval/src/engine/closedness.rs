@@ -231,20 +231,13 @@ impl Engine {
     /// The closedness context for a field `label` declared by a conjunct in `ctx` inside struct
     /// literal `site`.
     pub(crate) fn child_ctx(&mut self, ctx: CloseCtx, label: Label, site: u32) -> CloseCtx {
-        let group = if label.is_def() && !ctx.open {
-            if ctx.group.is_none() {
-                self.groups.def_root(site, label)
-            } else {
-                let c = self.groups.child(ctx.group, label);
-                if c.is_none() {
-                    self.groups.def_root(site, label)
-                } else {
-                    c
-                }
-            }
-        } else {
-            self.groups.child(ctx.group, label)
-        };
+        let mut group = self.groups.child(ctx.group, label);
+        if label.is_def() && !ctx.open {
+            // Declarations of one definition close it together. Inherited
+            // requirements still constrain fields from other declarations.
+            let root = self.groups.def_root(site, label);
+            group = self.groups.nest(group, root);
+        }
         CloseCtx {
             group,
             from_def: ctx.from_def,

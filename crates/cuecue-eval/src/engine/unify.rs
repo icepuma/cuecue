@@ -49,12 +49,15 @@ pub(crate) struct NodeCtx {
     pub(crate) disjunctions: Vec<Disj>,
     /// Internal scalar reads whose remaining tasks belong to this rooted task.
     deferred_reads: Vec<NodeCtx>,
+    /// Readers that already supplied a scalar but still have constraints
+    /// blocked on this vertex (Go's scalarKnown before allTasksCompleted).
+    waiting_scalars: Vec<NodeCtx>,
     /// A concrete operand that yielded on a field still under evaluation.
     pub(super) operand_waits: Vec<(VertexId, Pos)>,
     /// Disjunction tasks waiting for this node's disjunction to start.
     pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos)>,
-    /// Pre-v0.18 struct literals embedding a definition: (literal, first group index, env).
-    pub(crate) legacy: Vec<(crate::ir::StructId, usize, EnvId)>,
+    /// Struct scopes that admit declarations beside legacy embeddings.
+    pub(super) legacy: Vec<super::fields::LegacyScope>,
     /// Vertices already unified in, with the closedness context of the first time. A vertex
     /// is unified in once (Go's `arcMap`); met again, only its closedness applies (`aliases`).
     seen: Vec<(VertexId, CloseCtx)>,
@@ -116,6 +119,7 @@ impl NodeCtx {
             comps: Vec::new(),
             disjunctions: Vec::new(),
             deferred_reads: Vec::new(),
+            waiting_scalars: Vec::new(),
             waiting_disjunctions: Vec::new(),
             operand_waits: Vec::new(),
             seen: Vec::new(),
@@ -280,11 +284,35 @@ impl Engine {
             self.add_conjunct(&mut ctx, c);
         }
         self.drain(&mut ctx);
+        // Return a known scalar to the requesting expression before forcing
+        // a constraint that needs its result. Resume it on the blocked field.
+        let x = self.store.v(v);
+        if scalar_known
+            && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
+            && x.err.is_none()
+            && ctx
+                .pending
+                .iter()
+                .any(|(_, b, failed)| !failed && b.code == ErrCode::Cycle)
+            && let Some(reader) = self
+                .parked
+                .iter_mut()
+                .rev()
+                .find(|c| self.blocked_reads[first_read..].contains(&(c.v, None)))
+        {
+            reader.waiting_scalars.push(ctx);
+        } else {
+            self.finish_expansion(ctx, scalar_known, first_read);
+        }
+        self.leave();
+    }
+
+    fn finish_expansion(&mut self, mut ctx: NodeCtx, scalar_known: bool, first_read: usize) {
+        let v = ctx.v;
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         if self.finish_sharing(&mut ctx) {
             self.complete_tasks(ctx);
-            self.leave();
             return;
         }
         self.mark_embedding_struct(&ctx);
@@ -295,8 +323,12 @@ impl Engine {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
-        for (sid, from, env) in std::mem::take(&mut ctx.legacy) {
-            self.allow_own_fields(v, sid, from, env);
+        for scope in std::mem::take(&mut ctx.legacy) {
+            if let Some(from) = scope.from {
+                for (sid, env) in scope.literals {
+                    self.allow_own_fields(v, sid, from, env);
+                }
+            }
         }
         if ctx.disjunctions.is_empty() && ctx.pending.is_empty() {
             self.store.vm(v).extra().fields_known = true;
@@ -332,7 +364,6 @@ impl Engine {
             })
         {
             self.parked[reader].waiting_disjunctions.push((ctx, pos));
-            self.leave();
             return;
         }
         // A scalar read can finish before the disjunction task. An internal
@@ -351,7 +382,6 @@ impl Engine {
                 .rposition(|c| !self.store.v(c.v).in_temp)
                 .unwrap_or(self.parked.len() - 1);
             self.parked[owner].deferred_reads.push(ctx);
-            self.leave();
             return;
         }
         self.complete_tasks(ctx);
@@ -367,7 +397,6 @@ impl Engine {
                 self.cycle_waits.insert(v, reads.to_vec());
             }
         }
-        self.leave();
     }
 
     pub(super) fn complete_tasks(&mut self, mut ctx: NodeCtx) {
@@ -377,6 +406,17 @@ impl Engine {
         }
         for (waiting, _) in std::mem::take(&mut ctx.waiting_disjunctions) {
             crate::engine::grow_stack(|| self.complete_tasks(waiting));
+        }
+        for waiting in std::mem::take(&mut ctx.waiting_scalars) {
+            if let Err(err) = self.enter() {
+                self.add_err(waiting.v, err);
+                self.store.vm(waiting.v).status = Status::Final;
+                continue;
+            }
+            let start = self.blocked_reads.len();
+            crate::engine::grow_stack(|| self.finish_expansion(waiting, false, start));
+            self.blocked_reads.truncate(start);
+            self.leave();
         }
         // Go processDeferred takes over a failed read only when the reader
         // has no error of its own.
@@ -1300,6 +1340,23 @@ impl Engine {
             let b = Bottom::new(code, "structural cycle").at(pos);
             self.add_err(ctx.v, b.arc());
             return;
+        }
+        // Go's splitPackage establishes one boundary for all files when
+        // a package is referenced, unless an enclosing literal owns it.
+        if placement.def.outer == 0
+            && !placement.def.from_embed
+            && !placement.open
+            && self.store.v(w).parent.is_none()
+            && let Some(pkg) = self.pkgs.iter().find(|p| p.root == Some(w))
+            && pkg.files.iter().any(|&e| {
+                let Ir::Struct(s) = *self.prog.ir(e) else {
+                    return false;
+                };
+                let lit = self.prog.strukt(s);
+                lit.legacy_embed && lit.has_embed()
+            })
+        {
+            placement.def.outer = placement.def.id;
         }
         self.copying.push(w);
         let copied = conjuncts.len();

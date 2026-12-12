@@ -247,10 +247,26 @@ impl Engine {
             s.push(')');
             return;
         }
+        // A single surviving disjunct remains wrapped in a vertex. Go's
+        // printShared pushes the target, then the composite pushes it again.
+        if t != a
+            && !self.store.v(a).shared
+            && (self.store.v(t).is_struct || self.store.v(t).is_list)
+            && self.store.v(t).err.is_none()
+        {
+            self.write_path_reference(s, a);
+            return;
+        }
         match self.value_of(a) {
             Value::Bottom(b) => self.write_bottom(s, &b, Some(a)),
             v => self.write_value(s, &v, depth),
         }
+    }
+
+    fn write_path_reference(&self, s: &mut String, w: VertexId) {
+        s.push_str("value at path '");
+        s.push_str(&self.path_string(&self.path_of(w)));
+        s.push('\'');
     }
 
     fn write_vertex(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
@@ -262,9 +278,7 @@ impl Engine {
         let w = self.store.deref(w);
         // Go's `pushVertex`: a value inside itself is printed as its path.
         if self.printing.contains(&w) {
-            s.push_str("value at path '");
-            s.push_str(&self.path_string(&self.path_of(w)));
-            s.push('\'');
+            self.write_path_reference(s, w);
             return;
         }
         self.printing.push(w);

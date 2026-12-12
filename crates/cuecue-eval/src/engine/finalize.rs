@@ -61,8 +61,7 @@ impl Engine {
         }
     }
 
-    /// Fully evaluates `v`: expands it and finalizes every member arc. Optional and required
-    /// field constraints are left unevaluated (they are only evaluated when looked up).
+    /// Complete all declared arcs in order. Optional errors stay on their arcs.
     pub(crate) fn finalize(&mut self, v: VertexId) {
         crate::engine::grow_stack(|| self.finalize_inner(v));
     }
@@ -163,13 +162,14 @@ impl Engine {
                 }
             }
             let Some(&a) = arcs.get(i) else { break };
-            if self.store.v(a).arc_type == ArcType::Member {
+            let at = self.store.v(a).arc_type;
+            if at != ArcType::NotPresent {
                 self.finalize(a);
                 // Go's `failsDisjunct`: in a disjunct, a field that fails fails the disjunct,
                 // so the remaining fields need no evaluation.
                 let failed = (self.store.v(self.store.deref(a)).err.as_ref())
                     .is_some_and(|e| !e.is_incomplete());
-                if failed && self.in_disjunct(v) {
+                if failed && at <= ArcType::Required && self.in_disjunct(v) {
                     break;
                 }
             }
