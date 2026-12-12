@@ -72,7 +72,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `#def: {*{} | {a: string} | {b: string}, ...} & {a: "foo", e: "bar"}` Go's
       typo check accepts `a` in the `{}` disjunct, so the all-default combination
       survives; ours rejects it. A closedness-in-disjuncts fix.
-- [ ] `issue3571`, `issue217` (`#A: string | [#A]` drops an arm).
+- [ ] `issue217`: the engine already drops the `[#A]` arm (export and `x: #A`
+      give `string`); only `cue eval` printing the field `#A` itself differs,
+      `string | list` vs Go's `string`. Printer/inspect rendering of a chosen
+      disjunct (print.rs or inspect/syntax.rs).
+- [ ] `issue3571`: extra incomplete paths under `simplified.in.in.*` and different
+      positions; Go reports only `simplified.in.x.in` and `simplified.in.x.x`.
+      Not investigated; possibly value copying/sharing under `#T` embedding.
 - [ ] cuenv `services-api`.
 - [ ] Legacy embed closedness (pre-v0.18 modules): `#B2 & #A2` wrongly allowed
       when `#B2` embeds a definition (`definitions/embed` reclose3,
