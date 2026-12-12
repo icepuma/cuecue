@@ -45,7 +45,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 ### In flight (verify, merge, push)
 
-- [ ] Push `1585424` (local): Go's `dep.go` ported in full, plus `cue def -l`
+- [x] Push `1585424`: Go's `dep.go` ported in full, plus `cue def -l`
       file comments. Fixes `eval_issue4449`, `eval_issue2944`, `def_issue3476`.
       Needs one green full check (earlier runs were frozen by the Mac sleeping).
 - [ ] `def_comments`: fix is uncommitted in the runner's worktree
@@ -54,8 +54,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [ ] Go's `astutil.Resolve` checks after parsing ("cannot have both alias and
       field…", "alias redeclared", …) as parse errors, one shared copy in
       `cuecue-syntax` (inspect, `worktree-agent-a7de8af31371d14e3`).
-- [ ] `issue4430`: `detectCycle`'s non-rooted branch, `engine/instantiation.rs`
-      (E2, `worktree-agent-a0b847873cbecd7fe`, uncommitted).
+- [ ] Lets resolved through the let vertex, as Go (E2), then `issue4430`:
+      `detectCycle`'s non-rooted branch (patch on branch `e2-issue4430-wip`;
+      alone it hangs issue4495 and loses issue4210/4373 exports).
 
 ### Evaluator and language
 
