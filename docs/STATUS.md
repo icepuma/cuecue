@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 483 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 484 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -113,9 +113,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       addresses. Rust currently formats the node text for these directives.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict
       resolves a cycle. Preserve child errors in failed disjunctions.
+- [x] Match `cuenv/reject/readiness-typo`. Keep nested disjunctions in evaluation
+      order. Move defaults to the front of the result. Include the package
+      name in hidden field paths when printing shared and cyclic values.
 - [ ] Match the printed fields in both `cue/cycle/issue4228` messages.
-- [ ] Match the 50 remaining export errors in `docs/PARITY.md`. These include
-      42 language cases and 8 cuenv cases.
+- [ ] Match the 49 remaining export errors in `docs/PARITY.md`. These include
+      42 language cases and 7 cuenv cases.
 
 ### CLI
 

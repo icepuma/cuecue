@@ -163,9 +163,7 @@ impl Runtime {
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
         if x.is_disjunction {
-            // Go's `Disjunction.Values`: the defaults first.
-            let mut ds = x.disjuncts().to_vec();
-            ds.sort_by_key(|d| d.mode != DefaultMode::Is);
+            let ds = x.disjunction_values();
             let values: Vec<VertexId> = ds
                 .iter()
                 .map(|d| self.eng.value_vertex(d.value.clone()))

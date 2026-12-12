@@ -1496,12 +1496,12 @@ impl Engine {
                     let terms: Vec<(Conjunct, bool)> = self
                         .store
                         .v(w)
-                        .disjuncts()
-                        .iter()
+                        .disjunction_values()
+                        .into_iter()
                         .map(|d| {
                             (
                                 Conjunct {
-                                    expr: ConjExpr::value(d.value.clone()),
+                                    expr: ConjExpr::value(d.value),
                                     env: crate::store::EnvId(0),
                                     close,
                                 },

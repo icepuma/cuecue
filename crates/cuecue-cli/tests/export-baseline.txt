@@ -1806,6 +1806,7 @@ cuenv/reject/infrastructure-typo msg
 cuenv/reject/project-reference-removed
 cuenv/reject/project-reference-removed msg
 cuenv/reject/readiness-typo
+cuenv/reject/readiness-typo msg
 cuenv/reject/remote-cache-auth-conflict
 cuenv/reject/remote-cache-auth-conflict msg
 cuenv/reject/rules-typo

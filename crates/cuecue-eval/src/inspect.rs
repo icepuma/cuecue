@@ -274,7 +274,12 @@ impl Runtime {
         {
             return Some(d);
         }
-        self.evaluated_disjunction(v, false)
+        // Preserve term order for references to a disjunction, too.
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        x.is_disjunction
+            .then(|| x.disjuncts().to_vec())
+            .map(|ds| self.disjunction_terms(ds))
     }
 
     /// The alternatives of `v` as evaluated (Go's `Disjunction.Values`), if it is an
@@ -286,23 +291,26 @@ impl Runtime {
         if !x.is_disjunction {
             return None;
         }
-        let mut ds = x.disjuncts().to_vec();
+        let mut ds = x.disjunction_values();
         if defaults && ds.iter().filter(|d| d.mode == DefaultMode::Is).count() > 1 {
             ds.retain(|d| d.mode == DefaultMode::Is);
         }
-        let marked: Vec<usize> = (0..ds.len())
-            .filter(|&i| ds[i].mode == DefaultMode::Is)
-            .collect();
+        Some(self.disjunction_terms(ds))
+    }
+
+    fn disjunction_terms(&mut self, ds: Vec<crate::store::Disjunct>) -> Disjunction {
+        let mut marked = (0..ds.len()).filter(|&i| ds[i].mode == DefaultMode::Is);
+        let default = marked.next().filter(|_| marked.next().is_none());
         let references = vec![None; ds.len()];
         let values = ds
             .into_iter()
             .map(|d| self.eng.value_vertex(d.value))
             .collect();
-        Some(Disjunction {
+        Disjunction {
             values,
-            default: (marked.len() == 1).then(|| marked[0]),
+            default,
             references,
-        })
+        }
     }
 
     fn expr_disjunction(&mut self, v: VertexId) -> Option<Disjunction> {
@@ -315,7 +323,8 @@ impl Runtime {
             return None;
         };
         let elems = elems.clone();
-        let marked: Vec<usize> = (0..elems.len()).filter(|&i| elems[i].1).collect();
+        let mut marked = (0..elems.len()).filter(|&i| elems[i].1);
+        let default = marked.next().filter(|_| marked.next().is_none());
         let mut values = Vec::with_capacity(elems.len());
         let mut references = Vec::with_capacity(elems.len());
         for (x, _) in elems {
@@ -333,7 +342,7 @@ impl Runtime {
         }
         Some(Disjunction {
             values,
-            default: (marked.len() == 1).then(|| marked[0]),
+            default,
             references,
         })
     }

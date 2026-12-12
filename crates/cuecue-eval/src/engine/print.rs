@@ -313,8 +313,7 @@ impl Engine {
         let t = self.store.deref(a);
         if self.store.v(a).shared && !self.store.v(t).arcs.is_empty() {
             s.push_str("~(");
-            let path = self.path_of(t);
-            s.push_str(&self.path_string(&path));
+            self.write_debug_path(s, t);
             s.push(')');
             return;
         }
@@ -334,9 +333,18 @@ impl Engine {
         }
     }
 
+    fn write_debug_path(&self, s: &mut String, w: VertexId) {
+        for (i, label) in self.path_of(w).into_iter().enumerate() {
+            if i != 0 {
+                s.push('.');
+            }
+            s.push_str(&self.debug_label(label));
+        }
+    }
+
     fn write_path_reference(&self, s: &mut String, w: VertexId) {
         s.push_str("value at path '");
-        s.push_str(&self.path_string(&self.path_of(w)));
+        self.write_debug_path(s, w);
         s.push('\'');
     }
 
@@ -368,13 +376,12 @@ impl Engine {
         {
             // Structure shared with another value (`x: #a`): Go prints a reference to it.
             s.push_str("~(");
-            let path = self.path_of(t);
-            s.push_str(&self.path_string(&path));
+            self.write_debug_path(s, t);
             s.push(')');
             return;
         }
         if x.is_disjunction {
-            for (i, d) in x.disjuncts().iter().enumerate() {
+            for (i, d) in x.disjunction_values().iter().enumerate() {
                 if i > 0 {
                     s.push_str(" | ");
                 }
@@ -804,6 +811,18 @@ mod tests {
             out.push(eng.fmt_expr(e));
         }
         out
+    }
+
+    #[test]
+    fn shared_paths_identify_the_package_of_hidden_fields() {
+        let mut rt = Runtime::new(Registry::with_core());
+        let eng = &mut rt.eng;
+        let root = eng.store.new_vertex(Label::index(0), None);
+        let label = Label::ident(&mut eng.int, "_mode", "example.org/config");
+        let v = eng.store.new_vertex(label, Some(root));
+        let mut out = String::new();
+        eng.write_path_reference(&mut out, v);
+        assert_eq!(out, "value at path '_mode(example.org/config)'");
     }
 
     #[test]

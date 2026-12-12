@@ -468,8 +468,23 @@ impl Vertex {
         self.extra.as_ref().map_or(&[], |e| &e.patterns)
     }
 
+    /// Go's nodeContext.disjuncts: nested cross products still use evaluation order.
     pub(crate) fn disjuncts(&self) -> &[Disjunct] {
         self.extra.as_ref().map_or(&[], |e| &e.disjuncts)
+    }
+
+    /// Go's finalizeDisjunctions builds Disjunction.Values separately. Each
+    /// default swaps with the first non-default, moving that value to its slot.
+    pub(crate) fn disjunction_values(&self) -> Vec<Disjunct> {
+        let mut values = self.disjuncts().to_vec();
+        let mut next = 0;
+        for i in 0..values.len() {
+            if values[i].mode == DefaultMode::Is {
+                values.swap(i, next);
+                next += 1;
+            }
+        }
+        values
     }
 
     pub(crate) fn constraints(&self) -> &[(Value, Pos)] {

@@ -1760,6 +1760,21 @@ x:b:#D
     }
 
     #[test]
+    fn evaluated_disjunctions_exchange_defaults_with_the_first_alternatives() {
+        let errors = export_diagnostics(
+            r#"a: v: bool | {x:1} | *true
+b: error("bad \(a)")"#,
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].msg, "bad {v:*true | {x:1} | bool}");
+        let errors = export_diagnostics("a: {v:1|2|*3|*4} | {w:1}");
+        assert_eq!(
+            errors[0].msg,
+            "incomplete value {v:*3 | *4 | 1 | 2} | {w:1}"
+        );
+    }
+
+    #[test]
     fn custom_error_format_directives() {
         for (src, want) in [
             (r#"x: error("50%% %s")"#, "50%% %s"),
