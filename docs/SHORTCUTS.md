@@ -27,6 +27,7 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 
 | Where | Shortcut | Root-cause fix | Owner |
 |---|---|---|---|
+| `cuecue-cli/src/cmd_lsp` | Editor requests use individual open files. Workspace edits, code actions and external validation are incomplete. | Load packages with editor overlays and use package references for navigation and edits. Implement the validator protocol. | cli |
 | `cuecue-cli/src/cmd_add.rs` `--list` | refused with an error: Go executes stdin as a `text/template` over the `*build.Instance`, whose fields and methods cuecue's `Instance` does not mirror | a template data kind for Go structs in `cuecue_stdlib::template` (field and method lookup, `can't evaluate field` errors) and a `build.Instance` view of the loaded instance | cli |
 | `cuecue-eval/src/store.rs` `reset` / `Store::recycled` | a vertex is reset and its arcs recycled by label; an arc still evaluating when its parent re-adds the label gets a fresh vertex. Go never resets a vertex, so arc identity never changes | add conjuncts to a live evaluation in place of `reset()`, as Go does | evaluator |
 | `cuecue-eval` inline values | an inline struct's arcs are evaluated eagerly; Go only completes them shallowly (`CompleteArcsShallow`) and evaluates an arc when it is looked up. No known case differs since the errs-vs-BaseValue split and unevaluated-arc printing | lazy arcs for inline values, as Go's scheduler does | evaluator |

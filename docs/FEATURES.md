@@ -66,6 +66,19 @@ scripts pass. The type checker currently covers a subset of Go. For example, it
 does not check all assignments to named types or compute all struct layouts for
 `unsafe.Sizeof`.
 
+## Editor support and profiling
+
+`cue lsp` and `cue lsp serve` accept editor requests over standard I/O, TCP
+and Unix sockets. Sessions keep separate copies of open files. The server
+handles incremental edits, diagnostics, formatting and symbol requests.
+It resolves local field references. Package analysis and external validation
+are incomplete.
+
+On Unix, `--cpuprofile` samples the process at 100 Hz. `--memprofile` records
+allocation stacks and totals for allocated and live memory. Use `go tool pprof`
+to read either file. The allocation tracker adds bookkeeping to Unix CLI
+allocations even when recording is off.
+
 ## Later
 
-LSP, protobuf, a C ABI and Python bindings. Async resolver traits are a deliberate non-goal: hosts prefetch.
+Protobuf, a C ABI and Python bindings. Async resolver traits are a deliberate non-goal: hosts prefetch.

@@ -37,11 +37,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
 | Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 437 of 533 cases. |
-| CLI test scripts (upstream `testdata/script`) | 519 pass, 2 fail | All 521 scripts run. |
+| CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `cue trim` | 89 / 92 | Previous trim suite result. |
-| Open entries in `docs/SHORTCUTS.md` | 5 | plus the Go-limit table |
+| Open entries in `docs/SHORTCUTS.md` | 6 | plus the Go-limit table |
 
 ## Checklist
 
@@ -124,7 +124,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `resolve.rs` field-reference change, unverified; trim's last 3 cases.
 - [x] Run all 25 upstream `cue get go` scripts. All pass.
 - [ ] Complete Go type checking, constant evaluation and target-specific layout in `get go`.
-- [ ] Implement `cue lsp` and CPU and memory profiling. Each has one failing script.
+- [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
+- [ ] Complete language server support for packages, workspace changes, code actions and external validators.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 
