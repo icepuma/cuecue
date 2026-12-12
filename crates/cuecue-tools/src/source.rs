@@ -40,7 +40,7 @@ impl<'a> SourceFile<'a> {
             opts = opts.with_version(v);
         }
         let r = cuecue_syntax::parse_file_with(src, FileId(0), &opts);
-        let f = if r.aborted {
+        let (f, _) = if r.aborted {
             Self::from_ast(&cuecue_syntax::Ast::default(), src)
         } else {
             Self::from_ast(&r.ast, src)
@@ -48,17 +48,20 @@ impl<'a> SourceFile<'a> {
         (f, r.diagnostics, r.aborted)
     }
 
-    /// The file `ast`, parsed from `src` with node comments.
-    pub fn from_ast(ast: &cuecue_syntax::Ast, src: &'a str) -> Self {
+    /// The file `ast`, parsed from `src` with node comments, and its unresolved identifiers.
+    pub fn from_ast(ast: &cuecue_syntax::Ast, src: &'a str) -> (Self, Vec<NodeId>) {
         let (mut tree, root) = cuecue_format::lower(ast, src);
         let mut refs = Refs::default();
-        astutil::resolve(&mut tree, root, &mut refs);
-        SourceFile {
-            tree,
-            root,
-            refs,
-            experiments: ast.experiments(),
-        }
+        let unresolved = astutil::resolve(&mut tree, root, &mut refs);
+        (
+            SourceFile {
+                tree,
+                root,
+                refs,
+                experiments: ast.experiments(),
+            },
+            unresolved,
+        )
     }
 
     /// Prints the file as Go's `format.Node` does.

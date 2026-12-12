@@ -5,6 +5,11 @@ use cuecue_stdlib::template::{Data, Method, Object, Output};
 use cuecue_stdlib::text::path::{self, Os};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// The Go loader appends these entries to a nil slice.
+pub(super) fn slice(name: &'static str, values: Vec<Data>) -> Data {
+    Data::Slice(name, (!values.is_empty()).then_some(values))
+}
+
 fn text(s: &str) -> Data {
     Data::String(s.to_owned())
 }
@@ -34,7 +39,7 @@ fn lookup<'a>(o: &'a Object, name: &str) -> Output<'a> {
         missing.nil = true;
         missing
     };
-    if let Some(Data::List(deps)) = o.field("Imports") {
+    if let Some(Data::Slice(_, Some(deps))) = o.field("Imports") {
         for dep in deps {
             if let Data::Object(i) = dep
                 && string(i, "ImportPath") == name
@@ -54,31 +59,57 @@ fn location(s: &str) -> Data {
     loc.into()
 }
 
-fn error(name: &'static str, message: Option<&str>) -> Data {
-    let mut err = Object::new(if message.is_some() {
-        name
-    } else {
-        "errors.Error"
-    });
-    if let Some(message) = message {
-        err.display = Some(message.into());
-        err.methods.push(("Error", Method::Getter(text(message))));
-    } else {
-        err.nil = true;
-    }
+pub(super) fn error_object(name: &'static str, message: &str) -> Object {
+    let mut err = Object::new(name);
+    err.display = Some(message.into());
+    err.methods.push(("Error", Method::Getter(text(message))));
+    err
+}
+
+pub(super) fn nil_error() -> Data {
+    let mut err = Object::new("errors.Error");
+    err.nil = true;
     err.into()
+}
+
+fn error(name: &'static str, message: Option<&str>) -> Data {
+    message.map_or_else(nil_error, |msg| error_object(name, msg).into())
 }
 
 fn build_file(name: &str, encoding: &str, src: Option<&str>, reason: Data) -> Data {
     let mut file = Object::new("*build.File");
+    // Encoding defaults from internal/filetypes/types.cue.
+    let flags = match encoding {
+        "cue" | "json" => Some(("compact", false)),
+        "yaml" => Some(("indentSequences", true)),
+        "xml" => Some(("koala", false)),
+        _ => None,
+    };
+    let form = if matches!(encoding, "text" | "binary") {
+        "data"
+    } else {
+        ""
+    };
     file.fields = vec![
         ("Filename", text(name)),
         ("FilenameLoc", location(name)),
-        ("Encoding", text(encoding)),
-        ("Interpretation", text("")),
-        ("Form", text("")),
-        ("Tags", Data::Map(BTreeMap::new())),
-        ("BoolTags", Data::Map(BTreeMap::new())),
+        (
+            "Encoding",
+            Data::NamedString("build.Encoding", encoding.into()),
+        ),
+        (
+            "Interpretation",
+            Data::NamedString("build.Interpretation", String::new()),
+        ),
+        ("Form", Data::NamedString("build.Form", form.into())),
+        ("Tags", Data::TypedMap("map[string]string", None)),
+        (
+            "BoolTags",
+            Data::TypedMap(
+                "map[string]bool",
+                flags.map(|(key, value)| BTreeMap::from([(key.into(), Data::Bool(value))])),
+            ),
+        ),
         ("ExcludeReason", reason),
         (
             "Source",
@@ -121,36 +152,31 @@ fn module_file(m: Option<&cuecue_load::Module>) -> Data {
 #[derive(Default)]
 struct Files {
     build: Vec<Data>,
-    syntax: Vec<Data>,
     ignored: Vec<Data>,
     unknown: Vec<Data>,
     orphaned: Vec<Data>,
     invalid: Vec<Data>,
-    imports: BTreeMap<String, Data>,
+    imports: BTreeMap<String, Vec<Data>>,
 }
 
 impl Files {
-    fn add(&mut self, env: &Env, f: &File, references: &mut Vec<Data>) {
+    fn add(&mut self, env: &Env, f: &File) {
         let name = env.root.join(&f.path).display().to_string();
-        self.build.push(build_file(
-            &name,
-            "cue",
-            Some(&f.src),
-            error("errors.Error", None),
-        ));
+        self.build
+            .push(build_file(&name, "cue", Some(&f.src), nil_error()));
         let ast = &f.parsed.ast;
         let map = cuecue_syntax::SourceMap::new(&f.src);
         for (spec, key) in ast[ast.file.imports].iter().zip(&f.imports) {
             let pos = map.line_col(spec.path.start);
-            let points = self
-                .imports
+            self.imports
                 .entry(key.clone())
-                .or_insert_with(|| Data::List(Vec::new()));
-            if let Data::List(list) = points {
-                list.push(Data::String(format!("{name}:{}:{}", pos.line, pos.col)));
-            }
+                .or_default()
+                .push(super::syntax::position(
+                    &name,
+                    Some(spec.path.start),
+                    Some((pos.line, pos.col)),
+                ));
         }
-        self.syntax.push(super::syntax::file(f, &name, references));
     }
 
     fn excluded(&mut self, env: &Env, i: &Instance) {
@@ -187,7 +213,7 @@ impl Files {
                     &name.to_string_lossy(),
                     kind.encoding(),
                     None,
-                    error("errors.Error", None),
+                    nil_error(),
                 ));
             } else {
                 self.unknown.push(build_file(
@@ -207,7 +233,7 @@ fn dependencies(imports: &[Data], seen: &mut BTreeSet<String>, out: &mut Vec<Dat
             && seen.insert(string(o, "ImportPath").to_owned())
         {
             out.push(dep.clone());
-            if let Some(Data::List(children)) = o.field("Imports") {
+            if let Some(Data::Slice(_, Some(children))) = o.field("Imports") {
                 dependencies(children, seen, out);
             }
         }
@@ -287,11 +313,15 @@ fn instance(
         format!("{module}:{pkg}")
     };
     let display = inst.map_or(arg, |i| i.display_path.as_str());
+    let (syntax, resolution) = inst.map_or_else(
+        || (Vec::new(), nil_error()),
+        |i| super::syntax::package(env, i, references),
+    );
     let mut files = Files::default();
     let mut imports = Vec::new();
     if let Some(i) = inst {
         for f in &i.files {
-            files.add(env, f, references);
+            files.add(env, f);
         }
         files.excluded(env, i);
         for (key, dep) in &i.imports {
@@ -307,17 +337,17 @@ fn instance(
     dependencies(&imports, &mut paths, &mut deps);
     let err = build.and_then(|b| b.err.as_ref());
     o.fields = vec![
-        ("BuildFiles", Data::List(files.build)),
-        ("IgnoredFiles", Data::List(files.ignored)),
-        ("OrphanedFiles", Data::List(files.orphaned)),
-        ("InvalidFiles", Data::List(files.invalid)),
-        ("UnknownFiles", Data::List(files.unknown)),
+        ("BuildFiles", slice("[]*build.File", files.build)),
+        ("IgnoredFiles", slice("[]*build.File", files.ignored)),
+        ("OrphanedFiles", slice("[]*build.File", files.orphaned)),
+        ("InvalidFiles", slice("[]*build.File", files.invalid)),
+        ("UnknownFiles", slice("[]*build.File", files.unknown)),
         ("User", Data::Bool(user)),
-        ("Files", Data::List(files.syntax)),
+        ("Files", slice("[]*ast.File", syntax)),
         ("PkgName", text(pkg)),
         ("ImportPath", text(&import)),
         ("CanonicalID", text(if build.is_none() { arg } else { "" })),
-        ("Imports", Data::List(imports)),
+        ("Imports", slice("[]*build.Instance", imports)),
         (
             "Err",
             error(
@@ -329,7 +359,7 @@ fn instance(
                 err.map(cuecue_load::LoadError::message),
             ),
         ),
-        ("ResolutionErr", error("errors.Error", None)),
+        ("ResolutionErr", resolution),
         ("DisplayPath", text(display)),
         ("Module", text(&module)),
         ("ModuleVersion", module_version(&module)),
@@ -341,20 +371,38 @@ fn instance(
         ("Incomplete", Data::Bool(inst.is_some_and(|i| i.incomplete))),
         (
             "ImportPaths",
-            Data::List(files.imports.keys().map(|k| text(k)).collect()),
+            Data::Slice(
+                "[]string",
+                inst.map(|_| files.imports.keys().map(|k| text(k)).collect()),
+            ),
         ),
-        ("ImportPos", Data::Map(files.imports)),
+        (
+            "ImportPos",
+            Data::TypedMap(
+                "map[string][]token.Pos",
+                inst.map(|_| {
+                    files
+                        .imports
+                        .into_iter()
+                        .map(|(key, points)| (key, slice("[]token.Pos", points)))
+                        .collect()
+                }),
+            ),
+        ),
         (
             "Deps",
-            Data::List(paths.into_iter().map(Data::String).collect()),
+            slice("[]string", paths.into_iter().map(Data::String).collect()),
         ),
-        ("DepsErrors", Data::List(Vec::new())),
+        ("DepsErrors", Data::Slice("[]error", None)),
     ];
     o.methods = vec![
         ("ID", Method::Getter(text(&id))),
         ("LanguageVersion", Method::Getter(text(lang))),
         ("TargetLanguageVersion", Method::Getter(text(target))),
-        ("Dependencies", Method::Getter(Data::List(deps))),
+        (
+            "Dependencies",
+            Method::Getter(slice("[]*build.Instance", deps)),
+        ),
         ("LookupImport", Method::String(lookup)),
         ("RelPath", Method::Object("*build.File", relative)),
         ("Abs", Method::String(abs)),

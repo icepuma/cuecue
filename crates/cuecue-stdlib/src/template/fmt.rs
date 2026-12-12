@@ -46,7 +46,7 @@ pub(crate) fn sprint(args: &[Arg<'_>]) -> Vec<u8> {
     let mut p = Printer::default();
     let mut prev_string = false;
     for (i, arg) in args.iter().enumerate() {
-        let is_string = matches!(arg, Some(Go::Str(_)));
+        let is_string = matches!(arg, Some(Go::Str(_, _)));
         if i > 0 && !is_string && !prev_string {
             p.buf.push(b' ');
         }
@@ -268,7 +268,7 @@ impl Printer {
         let u = match g {
             Go::List(v) => v.as_ptr().addr(),
             Go::Bytes(v) => v.as_ptr().addr(),
-            Go::Map(v) => std::ptr::from_ref(*v).addr(),
+            Go::Map(v, ..) => std::ptr::from_ref(*v).addr(),
             Go::Object(v) => std::ptr::from_ref(*v).addr(),
             Go::Big(v) => std::ptr::from_ref(*v).addr(),
             _ => {
@@ -314,7 +314,7 @@ impl Printer {
         }
         match g {
             // `%w` is only valid in `Errorf`; `handleMethods` rejects it for composite values.
-            Go::List(_) | Go::Map(_) | Go::Big(_) if verb == 'w' && !self.erroring => {
+            Go::List(_) | Go::Map(..) | Go::Big(_) if verb == 'w' && !self.erroring => {
                 self.bad_verb(Some(g), verb);
             }
             Go::Bytes(b) => self.fmt_bytes(b, verb, "[]byte"),
@@ -337,14 +337,19 @@ impl Printer {
             Go::Uint8(u) => self.fmt_int(g, u64::from(*u), false, verb),
             Go::Float(f) => self.fmt_float(g, *f, verb),
             Go::Complex(re, im) => self.fmt_complex(g, *re, *im, verb),
-            Go::Str(s) => self.fmt_string(g, s, verb),
+            Go::Str(s, _) => self.fmt_string(g, s, verb),
             Go::Bytes(b) => match verb {
                 's' | 'q' | 'x' | 'X' => self.fmt_bytes(b, verb, "[]uint8"),
                 _ => self.fmt_bytes_value(b, verb, depth),
             },
-            Go::Map(m) => {
+            Go::Map(m, _, nil) => {
                 if self.f.sharp_v {
-                    self.buf.extend_from_slice(b"map[string]interface {}{");
+                    self.buf.extend_from_slice(g.type_name().as_bytes());
+                    if *nil {
+                        self.buf.extend_from_slice(b"(nil)");
+                        return;
+                    }
+                    self.buf.push(b'{');
                 } else {
                     self.buf.extend_from_slice(b"map[");
                 }
@@ -353,7 +358,7 @@ impl Printer {
                         self.buf
                             .extend_from_slice(if self.f.sharp_v { b", " } else { b" " });
                     }
-                    self.print_value(&Go::Str(k.as_bytes().into()), verb, depth + 1);
+                    self.print_value(&Go::Str(k.as_bytes().into(), "string"), verb, depth + 1);
                     self.buf.push(b':');
                     self.print_elem(v, verb, depth + 1);
                 }
@@ -361,7 +366,12 @@ impl Printer {
             }
             Go::List(l) => {
                 if self.f.sharp_v {
-                    self.buf.extend_from_slice(b"[]interface {}{");
+                    self.buf.extend_from_slice(g.type_name().as_bytes());
+                    if l.nil {
+                        self.buf.extend_from_slice(b"(nil)");
+                        return;
+                    }
+                    self.buf.push(b'{');
                 } else {
                     self.buf.push(b'[');
                 }

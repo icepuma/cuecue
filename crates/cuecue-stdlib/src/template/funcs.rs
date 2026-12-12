@@ -78,7 +78,7 @@ pub(crate) fn call_builtin<'a>(name: &str, argv: Vec<Val<'a>>) -> Result<Val<'a>
         ))),
         "printf" => {
             let layout = match &argv[0] {
-                Val::V(Go::Str(s), _) => s.clone(),
+                Val::V(Go::Str(s, _), _) => s.clone(),
                 _ => Cow::Borrowed(&[][..]),
             };
             let args: Vec<_> = argv[1..].iter().map(to_arg).collect();
@@ -137,16 +137,16 @@ fn index(argv: Vec<Val<'_>>) -> Result<Val<'_>, String> {
                     *b.get(x).ok_or("reflect: slice index out of range")?,
                 ))
             }
-            Ind::Go(Go::Str(s)) => {
+            Ind::Go(Go::Str(s, _)) => {
                 let x = index_arg(&index, s.len())?;
                 Val::go(Go::Uint8(
                     *s.get(x).ok_or("reflect: string index out of range")?,
                 ))
             }
-            Ind::Go(Go::Map(m)) => {
+            Ind::Go(Go::Map(m, ..)) => {
                 let key = match &index {
                     Val::Invalid => return Err("value is nil; should be of type string".into()),
-                    Val::V(Go::Str(k), _) => k,
+                    Val::V(Go::Str(k, _), _) => k,
                     v => {
                         return Err(format!(
                             "value has type {}; should be string",
@@ -180,7 +180,7 @@ fn slice(argv: Vec<Val<'_>>) -> Result<Val<'_>, String> {
         return Err(format!("too many slice indexes: {}", indexes.len()));
     }
     let (len, cap) = match &ind {
-        Ind::Go(Go::Str(s)) => {
+        Ind::Go(Go::Str(s, _)) => {
             if indexes.len() == 3 {
                 return Err("cannot 3-index slice a string".into());
             }
@@ -202,7 +202,7 @@ fn slice(argv: Vec<Val<'_>>) -> Result<Val<'_>, String> {
     }
     let [i, j, k] = idx;
     Ok(Val::go(match ind {
-        Ind::Go(Go::Str(s)) => Go::Str(sub(s, i, j)),
+        Ind::Go(Go::Str(s, ty)) => Go::Str(sub(s, i, j), ty),
         Ind::Go(Go::Bytes(b)) => Go::Bytes(b.slice(i, j, k)),
         Ind::Go(Go::List(l)) => Go::List(l.slice(i, j, k)),
         _ => return Err("unreachable".into()),
@@ -222,10 +222,10 @@ fn length(item: Val<'_>) -> Result<Val<'_>, String> {
         return Err("len of nil pointer".into());
     }
     match ind {
-        Ind::Go(Go::Str(s)) => Ok(int(s.len())),
+        Ind::Go(Go::Str(s, _)) => Ok(int(s.len())),
         Ind::Go(Go::Bytes(b)) => Ok(int(b.len())),
         Ind::Go(Go::List(l)) => Ok(int(l.len())),
-        Ind::Go(Go::Map(m)) => Ok(int(m.len())),
+        Ind::Go(Go::Map(m, ..)) => Ok(int(m.len())),
         Ind::Invalid => Err("reflect: call of reflect.Value.Type on zero Value".into()),
         other => Err(format!("len of type {}", other.type_name())),
     }
@@ -257,7 +257,7 @@ fn basic<'b>(v: &'b Val<'_>) -> Option<Basic<'b>> {
         Go::Uint8(u) => Basic::Uint(u64::from(*u)),
         Go::Float(f) => Basic::Float(*f),
         Go::Complex(r, i) => Basic::Complex(*r, *i),
-        Go::Str(s) => Basic::String(s),
+        Go::Str(s, _) => Basic::String(s),
         _ => return None,
     })
 }
@@ -283,7 +283,12 @@ fn kind(v: &Val<'_>) -> Option<Kind> {
 }
 
 fn is_nil(v: &Val<'_>) -> bool {
-    matches!(v, Val::Invalid | Val::Nil) || matches!(v, Val::V(Go::Object(o),_) if o.nil)
+    match v {
+        Val::Invalid | Val::Nil | Val::V(Go::Map(_, _, true), _) => true,
+        Val::V(Go::List(l), _) => l.nil,
+        Val::V(Go::Object(o), _) => o.nil,
+        _ => false,
+    }
 }
 
 fn eq(arg1: &Val<'_>, arg2: &[Val<'_>]) -> Result<bool, String> {
@@ -390,14 +395,14 @@ fn le(arg1: &Val<'_>, arg2: &Val<'_>) -> Result<bool, String> {
 #[allow(clippy::similar_names)]
 /// `evalArgs`: a lone string is used as is; anything else is `fmt.Sprint`ed.
 fn eval_args<'b>(argv: &'b [Val<'_>]) -> Cow<'b, [u8]> {
-    if let [Val::V(Go::Str(s), _)] = argv {
+    if let [Val::V(Go::Str(s, _), _)] = argv {
         return Cow::Borrowed(s);
     }
     let args: Vec<Arg<'_>> = argv
         .iter()
         .map(|v| match v {
             Val::V(g, _) => Some(g.clone()),
-            _ => Some(Go::Str(Cow::Borrowed(b"<no value>"))),
+            _ => Some(Go::Str(Cow::Borrowed(b"<no value>"), "string")),
         })
         .collect();
     Cow::Owned(fmt::sprint(&args))

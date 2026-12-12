@@ -36,6 +36,11 @@ impl Refs {
         self.node.get(&id).copied()
     }
 
+    /// The targets of resolved identifiers, in no particular order.
+    pub fn targets(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.node.values().copied()
+    }
+
     pub fn set_node(&mut self, id: NodeId, n: Option<NodeId>) {
         match n {
             Some(n) => self.node.insert(id, n),

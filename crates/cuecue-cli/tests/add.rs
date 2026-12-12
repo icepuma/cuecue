@@ -105,3 +105,32 @@ fn build_instance_templates() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn package_resolution_and_types() {
+    let dir = std::env::temp_dir().join(format!("cuecue-add-resolve-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("a.cue"),
+        "package a\nimport (\"strings\"\nm \"math\")\nx: y\n",
+    )
+    .unwrap();
+    fs::write(dir.join("b.cue"), "package a\ny: 5\n").unwrap();
+    check(
+        &dir,
+        &["-n", "a.cue"],
+        concat!(
+            "{{.ResolutionErr}} {{printf \"%T\" .ResolutionErr}} {{.ResolutionErr.Position.Line}}:{{.ResolutionErr.Position.Column}}\n",
+            "{{with index .Files 0}}{{len .Unresolved}} {{with index .Decls 2}}{{.Value.Node.Value}} {{eq .Value.Scope (index $.Files 0)}}{{end}}{{end}}\n",
+            "{{printf \"%T %T %T %T %T\" .Files .BuildFiles .Imports .Deps .ImportPos}}\n",
+            "{{eq .Imports nil}} {{eq .Deps nil}} {{eq .ImportPos nil}} {{range .BuildFiles}}{{printf \"%T %#v %#v\" .Encoding .Tags .BoolTags}}\n{{end}}"
+        ),
+        concat!(
+            "--- a.cue\nimported and not used: \"strings\" (and 1 more errors) errors.list 2:9\n",
+            "1 5 true\n[]*ast.File []*build.File []*build.Instance []string map[string][]token.Pos\n",
+            "true true false build.Encoding map[string]string(nil) map[string]bool{\"compact\":false}\n",
+            "build.Encoding map[string]string(nil) map[string]bool{\"compact\":false}\n"
+        ),
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

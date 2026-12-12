@@ -310,7 +310,7 @@ impl<'a> State<'a> {
                 }
                 return Ok(());
             }
-            Ind::Go(Go::Map(m)) if !m.is_empty() => {
+            Ind::Go(Go::Map(m, ..)) if !m.is_empty() => {
                 for (k, d) in m {
                     let key = Val::str(k.as_bytes());
                     if self.one_iteration(r, mark, key, &Val::elem(d))? {
@@ -319,7 +319,7 @@ impl<'a> State<'a> {
                 }
                 return Ok(());
             }
-            Ind::Go(Go::List(_) | Go::Bytes(_) | Go::Map(_)) | Ind::Invalid => {}
+            Ind::Go(Go::List(_) | Go::Bytes(_) | Go::Map(..)) | Ind::Invalid => {}
             Ind::BigStruct(b) => {
                 return Err(self.errorf(format!("range can't iterate over {}", fmt::big_struct(b))));
             }
@@ -610,7 +610,7 @@ impl<'a> State<'a> {
                     return Ok(Val::elem(d).indirect_interface());
                 }
             }
-            Ind::Go(Go::Map(m)) => {
+            Ind::Go(Go::Map(m, ..)) => {
                 if has_args {
                     return Err(
                         self.errorf(format!("{field_name} is not a method but has arguments"))
@@ -662,7 +662,7 @@ impl<'a> State<'a> {
                 .ok_or_else(|| self.errorf("invalid object reference")),
             Method::Getter(d) => Ok(Val::elem(d).indirect_interface()),
             Method::String(f) => {
-                let Val::V(Go::Str(s), _) = self.validate_type(arg, param)? else {
+                let Val::V(Go::Str(s, _), _) = self.validate_type(arg, param)? else {
                     return Err(self.errorf("expected string"));
                 };
                 Ok(match f(receiver, &String::from_utf8_lossy(&s)) {
@@ -778,7 +778,7 @@ impl<'a> State<'a> {
         }
         match typ {
             Some(ParamType::String) => match value {
-                Val::V(Go::Str(s), _) => Ok(Val::V(Go::Str(s), false)),
+                Val::V(Go::Str(s, ty), _) => Ok(Val::V(Go::Str(s, ty), false)),
                 Val::V(g, _) => Err(self.errorf(format!(
                     "wrong type for value; expected string; got {}",
                     g.type_name()
@@ -860,7 +860,7 @@ impl<'a> State<'a> {
             Val::Invalid => self.out.extend_from_slice(b"<no value>"),
             Val::Missing => self.out.extend_from_slice(b"{}"),
             Val::Nil => self.out.extend_from_slice(b"<nil>"),
-            Val::V(Go::Str(s), _) => self.out.extend_from_slice(s),
+            Val::V(Go::Str(s, _), _) => self.out.extend_from_slice(s),
             Val::V(g, _) => {
                 let b = fmt::sprint(std::slice::from_ref(&Some(g.clone())));
                 self.out.extend_from_slice(&b);
@@ -872,7 +872,7 @@ impl<'a> State<'a> {
 /// `reflect.Value.String()`.
 fn value_string(v: &Val<'_>) -> String {
     match v {
-        Val::V(Go::Str(s), false) => String::from_utf8_lossy(s).into_owned(),
+        Val::V(Go::Str(s, _), false) => String::from_utf8_lossy(s).into_owned(),
         Val::Invalid => "<invalid Value>".into(),
         v => format!("<{} Value>", v.type_name().unwrap_or("<nil>")),
     }

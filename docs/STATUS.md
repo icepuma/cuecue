@@ -120,7 +120,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Evaluate `try` bindings, struct-form `try`, and optional references.
 - [ ] Match the remaining cycle diagnostics in `comprehensions/try`.
 - [x] `cue add --list` parses a named template and executes it for each build before writing files. Tests cover module data, exclusions, syntax nodes, cycles, and failure before writes.
-- [ ] Complete the template receiver's Go type information, resolution diagnostics, and remaining module and context methods. See `SHORTCUTS.md`.
+- [x] Preserve Go collection types and nil values in build templates. Link identifiers across files and report unused or redeclared imports in `ResolutionErr`.
+- [ ] Complete the remaining module, context, token, and error methods. See `SHORTCUTS.md`.
 - [ ] Paused `cue fix`/trim branch `b11d680`: `eval -c` concrete printing and a
       `resolve.rs` field-reference change, unverified.
 - [x] Run all 92 upstream trim cases in `cargo test -p cuecue-cli --test trim`.

@@ -21,6 +21,10 @@ pub enum Data {
     Bytes(Vec<u8>),
     List(Vec<Data>),
     Map(BTreeMap<String, Data>),
+    /// Go struct fields preserve their declared type and distinguish nil from empty.
+    Slice(&'static str, Option<Vec<Data>>),
+    TypedMap(&'static str, Option<BTreeMap<String, Data>>),
+    NamedString(&'static str, String),
     Object(std::sync::Arc<Object>),
 }
 
@@ -91,10 +95,10 @@ pub(crate) enum Go<'a> {
     Uint8(u8),
     Float(f64),
     Complex(f64, f64),
-    Str(Cow<'a, [u8]>),
+    Str(Cow<'a, [u8]>, &'static str),
     Bytes(Bytes<'a>),
     List(List<'a>),
-    Map(&'a BTreeMap<String, Data>),
+    Map(&'a BTreeMap<String, Data>, &'static str, bool),
     Big(&'a IBig),
     Object(&'a Object),
 }
@@ -152,6 +156,8 @@ impl std::ops::Deref for Bytes<'_> {
 /// array of capacity `start + cap`, whose elements past the data are nil.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct List<'a> {
+    name: &'static str,
+    pub(crate) nil: bool,
     data: &'a [Data],
     start: usize,
     len: usize,
@@ -161,8 +167,10 @@ pub(crate) struct List<'a> {
 static NIL: Data = Data::Null;
 
 impl<'a> List<'a> {
-    fn new(data: &'a [Data]) -> Self {
+    fn new(data: &'a [Data], name: &'static str, nil: bool) -> Self {
         Self {
+            name,
+            nil,
             data,
             start: 0,
             len: data.len(),
@@ -201,6 +209,8 @@ impl<'a> List<'a> {
     /// `i <= j <= k <= cap`.
     pub(crate) fn slice(self, i: usize, j: usize, k: usize) -> Self {
         Self {
+            name: self.name,
+            nil: self.nil,
             data: self.data,
             start: self.start + i,
             len: j - i,
@@ -310,10 +320,20 @@ impl<'a> Go<'a> {
             Data::Int(i) => Go::Int64(*i),
             Data::BigInt(b) => Go::Big(b),
             Data::Float(f) => Go::Float(*f),
-            Data::String(s) => Go::Str(Cow::Borrowed(s.as_bytes())),
+            Data::String(s) => Go::Str(Cow::Borrowed(s.as_bytes()), "string"),
             Data::Bytes(b) => Go::Bytes(Bytes::new(b)),
-            Data::List(l) => Go::List(List::new(l)),
-            Data::Map(m) => Go::Map(m),
+            Data::List(l) => Go::List(List::new(l, "[]interface {}", false)),
+            Data::Slice(name, l) => Go::List(List::new(
+                l.as_deref().unwrap_or_default(),
+                name,
+                l.is_none(),
+            )),
+            Data::NamedString(name, s) => Go::Str(Cow::Borrowed(s.as_bytes()), name),
+            Data::TypedMap(name, m) => {
+                static EMPTY: BTreeMap<String, Data> = BTreeMap::new();
+                Go::Map(m.as_ref().unwrap_or(&EMPTY), name, m.is_none())
+            }
+            Data::Map(m) => Go::Map(m, "map[string]interface {}", false),
         })
     }
 
@@ -324,9 +344,9 @@ impl<'a> Go<'a> {
             Go::Uint8(_) => Kind::Uint,
             Go::Float(_) => Kind::Float,
             Go::Complex(..) => Kind::Complex,
-            Go::Str(_) => Kind::String,
+            Go::Str(_, _) => Kind::String,
             Go::Bytes(_) | Go::List(_) => Kind::Slice,
-            Go::Map(_) => Kind::Map,
+            Go::Map(..) => Kind::Map,
             Go::Big(_) | Go::Object(_) => Kind::Pointer,
         }
     }
@@ -339,10 +359,9 @@ impl<'a> Go<'a> {
             Go::Uint8(_) => "uint8",
             Go::Float(_) => "float64",
             Go::Complex(..) => "complex128",
-            Go::Str(_) => "string",
+            Go::Str(_, name) | Go::Map(_, name, _) => name,
             Go::Bytes(_) => "[]uint8",
-            Go::List(_) => "[]interface {}",
-            Go::Map(_) => "map[string]interface {}",
+            Go::List(l) => l.name,
             Go::Big(_) => "*big.Int",
             Go::Object(o) => o.name,
         }
@@ -351,10 +370,10 @@ impl<'a> Go<'a> {
     /// `reflect.Value.Len` for the kinds that have one.
     pub(crate) fn len(&self) -> Option<usize> {
         match self {
-            Go::Str(s) => Some(s.len()),
+            Go::Str(s, _) => Some(s.len()),
             Go::Bytes(b) => Some(b.len()),
             Go::List(l) => Some(l.len()),
-            Go::Map(m) => Some(m.len()),
+            Go::Map(m, ..) => Some(m.len()),
             _ => None,
         }
     }
@@ -374,7 +393,7 @@ impl<'a> Val<'a> {
     }
 
     pub(crate) fn str(s: impl Into<Cow<'a, [u8]>>) -> Val<'a> {
-        Val::V(Go::Str(s.into()), false)
+        Val::V(Go::Str(s.into(), "string"), false)
     }
 
     pub(crate) fn is_valid(&self) -> bool {
