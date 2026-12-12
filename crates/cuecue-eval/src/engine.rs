@@ -112,6 +112,9 @@ pub struct Engine {
     /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
     pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
     let_memo: FxMap<(EnvId, LetId), VertexId>,
+    /// An independent computation of a failed or running let arc, and whether
+    /// it replaced a provisional cycle (Go's letCacheEntry).
+    let_cache: FxMap<VertexId, (VertexId, bool)>,
     /// The vertices of `let` declarations (Go's let labels, `Feature.IsLet`).
     pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
@@ -250,6 +253,7 @@ impl Engine {
             blocked_reads: Vec::new(),
             disjunct_of: FxMap::default(),
             let_memo: FxMap::default(),
+            let_cache: FxMap::default(),
             let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
@@ -428,6 +432,12 @@ impl Engine {
         if let Some(&v) = self.let_memo.get(&(env, id)) {
             return v;
         }
+        let v = self.new_let_vertex(env, id);
+        self.let_memo.insert((env, id), v);
+        v
+    }
+
+    fn new_let_vertex(&mut self, env: EnvId, id: LetId) -> VertexId {
         let parent = self.store.env(env).vertex;
         let v = self.store.new_vertex(Label::index(0), Some(parent));
         let label = Label::ident(&mut self.int, self.prog.let_name(id), "");
@@ -440,7 +450,6 @@ impl Engine {
             env,
             close: crate::store::CloseCtx::default(),
         });
-        self.let_memo.insert((env, id), v);
         self.let_vertices.insert(v);
         v
     }
@@ -716,6 +725,20 @@ impl Engine {
                 ConjExpr::Value(_, pos) => (!pos.is_none()).then_some(pos),
             })
             .collect()
+    }
+
+    /// Go's validator.validate takes the conjunct returned by `SingleConjunct`.
+    /// That search stops at the second leaf, returning the last leaf visited.
+    pub(crate) fn shared_position(&self, v: VertexId) -> Option<Pos> {
+        let x = self.store.v(v);
+        if !x.shared {
+            return None;
+        }
+        let c = x.conjuncts.get(1).or_else(|| x.conjuncts.first())?;
+        match c.expr {
+            ConjExpr::Expr(e) => Some(self.prog.pos(e)),
+            ConjExpr::Value(_, pos) => (!pos.is_none()).then_some(pos),
+        }
     }
 
     /// Positions of the conjuncts of `v`.

@@ -236,12 +236,9 @@ impl Exporter<'_> {
     }
 
     fn vertex(&mut self, v: VertexId) -> Exported {
-        // A shared vertex has a single conjunct: the reference it shares.
         let n = self.shared.len();
-        if self.eng.store.v(v).shared
-            && let Some(p) = self.eng.conjunct_positions(v).first()
-        {
-            self.shared.push(*p);
+        if let Some(p) = self.eng.shared_position(v) {
+            self.shared.push(p);
         }
         // Go validates each dereferenced node once (`visited`); the value is still exported.
         let w = self.eng.store.deref(v);

@@ -704,6 +704,7 @@ cue/benchmarks/chain msg
 cue/benchmarks/cycle
 cue/benchmarks/cycle msg
 cue/benchmarks/cycleshare
+cue/benchmarks/cycleshare msg
 cue/benchmarks/decimal
 cue/benchmarks/decimal yaml
 cue/benchmarks/deduparc
@@ -791,6 +792,7 @@ cue/builtins/or
 cue/builtins/or msg
 cue/builtins/reclose
 cue/builtins/validators
+cue/builtins/validators msg
 cue/builtins/versionchk
 cue/builtins/versionchk msg
 cue/choosedefault/000_pick_first
@@ -923,6 +925,7 @@ cue/cycle/021_delayed_constraint_failure
 cue/cycle/023_reentrance
 cue/cycle/023_reentrance msg
 cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
+cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous msg
 cue/cycle/049_self-reference_cycles_conflicts_with_strings
 cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
 cue/cycle/050_resolved_self-reference_cycles_with_disjunctions
@@ -981,6 +984,7 @@ cue/cycle/issue4161 yaml
 cue/cycle/issue4203
 cue/cycle/issue4203 yaml
 cue/cycle/issue4210
+cue/cycle/issue4210 msg
 cue/cycle/issue4228
 cue/cycle/issue4230
 cue/cycle/issue4230 yaml
@@ -1575,6 +1579,7 @@ cue/references/package
 cue/references/package yaml
 cue/references/self
 cue/references/value
+cue/references/value msg
 cue/resolve/000_convert___to_top
 cue/resolve/000_convert___to_top yaml
 cue/resolve/001

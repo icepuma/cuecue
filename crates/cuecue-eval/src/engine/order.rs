@@ -129,18 +129,13 @@ impl Engine {
 
         // Positions: a literal sits at its last field, or at the reference it came through.
         // Go walks the arcs, its let arcs among them where `scheduleStruct` inserted them.
-        let let_arcs = self
+        let mut lets = self
             .store
             .v(v)
-            .extra
-            .as_ref()
-            .map_or_else(Vec::new, |e| e.let_arcs.clone());
-        // One arc per let, holding the conjuncts of every literal writing it.
-        let first = |id| let_arcs.iter().position(|l: &(_, u32, _)| l.0 == id);
-        let mut let_arcs_sorted = let_arcs.clone();
-        let_arcs_sorted.sort_by_key(|l| (l.1, first(l.0)));
-        let let_arcs = let_arcs_sorted;
-        let mut lets = let_arcs.iter().peekable();
+            .let_arcs()
+            .iter()
+            .flat_map(|l| l.via.iter().map(|&via| (l.id, l.at, via)))
+            .peekable();
         let mut graph = Graph {
             allow_edges: !self.sort_fields,
             ..Graph::default()
@@ -169,8 +164,7 @@ impl Engine {
             }
         };
         for (i, &a) in arcs.iter().enumerate() {
-            while let Some(&&(id, _, via)) = lets.peek().filter(|l| l.1 as usize <= i) {
-                lets.next();
+            while let Some((id, _, via)) = lets.next_if(|l| l.1 <= i) {
                 place(
                     self.prog.let_expr(id),
                     self.prog.let_pos[id.0 as usize],
@@ -188,7 +182,7 @@ impl Engine {
                 place(e, self.prog.pos(e), c.close.via, &mut metas);
             }
         }
-        for &(id, _, via) in lets {
+        for (id, _, via) in lets {
             place(
                 self.prog.let_expr(id),
                 self.prog.let_pos[id.0 as usize],

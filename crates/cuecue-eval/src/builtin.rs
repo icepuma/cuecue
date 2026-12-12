@@ -543,7 +543,8 @@ pub struct Call<'a> {
     /// Source positions of the arguments given (defaults have none).
     pub(crate) arg_pos: Vec<Pos>,
     pub(crate) name: String,
-    pub(crate) validating: bool,
+    /// Go's `OpContext` errors shared by the checks on one value.
+    pub(crate) validation: Option<&'a mut Vec<Arc<Bottom>>>,
     /// The argument expressions, when called from CUE (not as a validator).
     pub(crate) exprs: Vec<ExprId>,
     /// The environment of [`Call::exprs`].
@@ -574,7 +575,25 @@ impl Call<'_> {
     /// Whether the builtin runs as a validator (`"ab" & strings.MinRunes(3)`) rather than
     /// being called directly; validators may explain a failure instead of returning `false`.
     pub fn in_validator(&self) -> bool {
-        self.validating
+        self.validation.is_some()
+    }
+
+    /// Go's `OpContext.NewInt64` returns any pending errors and clears the context.
+    fn new_int(&mut self, n: i64) -> Val {
+        if let Some(errors) = &mut self.validation
+            && let Some(err) = errors.drain(..).reduce(crate::error::combine)
+        {
+            return Val(Value::Bottom(err));
+        }
+        Val::int(n)
+    }
+
+    /// `OpContext.AddBottom` records an error separately from the validator result.
+    fn add_bottom(&mut self, error: CallError) {
+        if let Some(errors) = &mut self.validation {
+            let b = Engine::call_error(&self.name, error, self.pos, true, self.eng.validator_src);
+            errors.push(b.arc());
+        }
     }
 
     /// Runs `f` with the evaluator as a [`Runtime`](crate::Runtime) and the arguments as
@@ -884,13 +903,11 @@ impl Call<'_> {
                 .map(|(l, f)| (l, self.data_all(&f)))
                 .collect();
             let d = self.make_struct(fields);
-            // Go copies the vertex (`w := *v`): its struct literals stay, and its position
-            // (`Vertex.Pos`, of its first conjunct).
+            // Go copies the vertex (`w := *v`), including its struct literals and
+            // all leaf conjuncts used by appendNodePositions.
             if let (Value::Vertex(w), Value::Vertex(n)) = (&v.0, &d.0) {
                 let w = self.eng.store.deref(*w);
-                if let Some(&p) = self.eng.conjunct_positions(w).first() {
-                    self.eng.store.vm(*n).pos = vec![p];
-                }
+                self.eng.store.vm(*n).pos = self.eng.node_positions(w);
                 let structs = (self.eng.store.v(w).extra.as_ref())
                     .map_or_else(Vec::new, |e| e.structs.clone());
                 if !structs.is_empty() {
@@ -1171,7 +1188,7 @@ impl Engine {
     /// at the error's own positions; a validator's error is not (the validator explains it),
     /// nor is a raw one.
     pub(crate) fn call_error(
-        f: &Func,
+        name: &str,
         e: CallError,
         src: Pos,
         validating: bool,
@@ -1184,7 +1201,7 @@ impl Engine {
         };
         let wrap = !e.raw && !validating;
         let msg = if wrap {
-            format!("error in call to {}: {}", f.name, e.msg)
+            format!("error in call to {name}: {}", e.msg)
         } else {
             e.msg
         };
@@ -1194,23 +1211,21 @@ impl Engine {
         }
         b = b.at_all(&e.pos);
         b.primary |= e.primary;
+        if !wrap {
+            b.call_rel = e.path.map(Into::into);
+        }
+        if e.at_call && !validator_src.is_none() {
+            b = b.first_at(validator_src).primary();
+        }
         b.children = e
             .children
             .into_iter()
-            .map(|mut c| {
-                let rel = c.path.take();
-                let at_call = c.at_call;
-                let c = CallError { raw: e.raw, ..c };
-                let mut b = Engine::call_error(f, c, src, validating, validator_src);
-                if !wrap {
-                    b.call_rel = rel.map(Into::into);
-                }
-                // One `Validate` made while the validator ran (`ctx.Newf`) is at the call; one
-                // the value already had keeps its own position.
-                if at_call && !validator_src.is_none() {
-                    b = b.first_at(validator_src).primary();
-                }
-                Arc::new(b)
+            .map(|child| {
+                let child = CallError {
+                    raw: e.raw,
+                    ..child
+                };
+                Engine::call_error(name, child, src, validating, validator_src).arc()
             })
             .collect();
         b

@@ -48,7 +48,21 @@ impl Engine {
                 );
             }
         }
-        let f = match self.concrete(&fv) {
+        // getValidators returns a sole validator directly, unless a narrower
+        // kind is also needed to describe the value.
+        let mut callee = self.concrete(&fv);
+        if let Value::Vertex(w) = callee {
+            let x = self.store.v(w);
+            if !x.is_struct
+                && !x.is_list
+                && !x.is_disjunction
+                && let [(check @ Value::Validator(_), _)] = x.constraints()
+                && x.kind == self.constraint_kind(check)
+            {
+                callee = check.clone();
+            }
+        }
+        let f = match callee {
             Value::Fn(fv) => return self.call_fn(&fv, call, env, src),
             Value::Func(..) if partial => {
                 let s = self.fmt_expr(func);
@@ -60,8 +74,7 @@ impl Engine {
                 );
             }
             Value::Func(f, types) => (f, types.as_deref().cloned().unwrap_or_default()),
-            // A one-parameter validator (`net.IPv4`) can also be called directly.
-            Value::Validator(vd) if vd.args.is_empty() => {
+            Value::Validator(vd) => {
                 if labeled {
                     let s = self.fmt_expr(func);
                     return Value::bottom(
@@ -78,20 +91,15 @@ impl Engine {
                         "partial application of builtin {s} is not supported"
                     )));
                 }
-                (vd.func, Vec::new())
-            }
-            Value::Vertex(w) if self.bare_validator(w).is_some() => {
-                if labeled {
+                if !vd.src.is_none() {
                     let s = self.fmt_expr(func);
                     return Value::bottom(
-                        Bottom::eval(format!(
-                            "labeled arguments are not supported for validator {s}"
-                        ))
-                        .at(src)
-                        .primary_if_placed(),
+                        Bottom::eval(format!("cannot call previously called validator {s}"))
+                            .at(src)
+                            .primary_if_placed(),
                     );
                 }
-                (self.bare_validator(w).unwrap_or(FuncId(0)), Vec::new())
+                (vd.func, Vec::new())
             }
             b @ Value::Bottom(_) => return b,
             other => {
@@ -149,7 +157,7 @@ impl Engine {
                     .unwrap_or(Pos::NONE)
             })
             .collect();
-        self.call_func_as((f, &types), vals, &arg_pos, false, (args, env), src)
+        self.call_func_as((f, &types), vals, &arg_pos, None, (args, env), src)
     }
 
     /// Marks `v` as part `part` of a call: its errors are reported at the call site (Go's
@@ -297,16 +305,6 @@ impl Engine {
         Value::Vertex(self.store.deref(w))
     }
 
-    /// The function of a vertex holding just a one-parameter validator (a package member).
-    fn bare_validator(&mut self, w: VertexId) -> Option<FuncId> {
-        self.expand(w);
-        let w = self.store.deref(w);
-        match self.store.v(w).constraints() {
-            [(Value::Validator(vd), _)] if vd.args.is_empty() => Some(vd.func),
-            _ => None,
-        }
-    }
-
     /// Calls builtin `f` with arguments `vals`, whose values come from `arg_pos` (Go's
     /// `Pos(arg)`), or makes a validator of it when one argument is missing. `pos` is the
     /// call's position and `exprs` its argument expressions in `env`, if called from CUE.
@@ -315,7 +313,7 @@ impl Engine {
         (f, types): (FuncId, &[FuncType]),
         mut vals: Vec<Value>,
         arg_pos: &[Pos],
-        validating: bool,
+        validation: Option<&mut Vec<Arc<Bottom>>>,
         (exprs, env): (&[ExprId], EnvId),
         pos: Pos,
     ) -> Value {
@@ -382,7 +380,7 @@ impl Engine {
                 // A vertex with an incomplete child can still be used as a schema.
                 let fault = match &v {
                     Value::Bottom(b) => Some(b.clone()),
-                    Value::Vertex(w) if !validating => self.finalized_fault(*w),
+                    Value::Vertex(w) => self.finalized_fault(*w),
                     _ => None,
                 };
                 if let Some(b) = fault
@@ -412,20 +410,21 @@ impl Engine {
             };
         }
         let name = func.name.clone();
+        let validating = validation.is_some();
         let mut call = Call {
             eng: self,
             pos,
             args,
             arg_pos: arg_pos.to_vec(),
             name,
-            validating,
+            validation,
             exprs: exprs.to_vec(),
             env,
         };
         match func.imp.call(&mut call) {
             Ok(v) => self.apply_result_types(&func, types, v.0),
             Err(e) => {
-                let mut b = Engine::call_error(&func, e, pos, validating, self.validator_src);
+                let mut b = Engine::call_error(&func.name, e, pos, validating, self.validator_src);
                 if func.name == "error" {
                     b.code = ErrCode::User;
                 }
@@ -576,9 +575,14 @@ impl Engine {
     }
 
     /// Checks a concrete value against a validator.
-    pub(crate) fn run_validator(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
+    pub(crate) fn run_validator(
+        &mut self,
+        vd: &Validator,
+        val: &Value,
+        pending: &mut Vec<Arc<Bottom>>,
+    ) -> Result<(), Bottom> {
         let saved = std::mem::replace(&mut self.validator_src, vd.src);
-        let r = self.run_validator_inner(vd, val);
+        let r = self.run_validator_inner(vd, val, pending);
         self.validator_src = saved;
         r.map_err(|b| {
             let b = if vd.src.is_none() {
@@ -597,7 +601,12 @@ impl Engine {
         })
     }
 
-    fn run_validator_inner(&mut self, vd: &Validator, val: &Value) -> Result<(), Bottom> {
+    fn run_validator_inner(
+        &mut self,
+        vd: &Validator,
+        val: &Value,
+        pending: &mut Vec<Arc<Bottom>>,
+    ) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
         let mut arg_pos = vec![Pos::NONE];
@@ -614,7 +623,7 @@ impl Engine {
             (vd.func, &[]),
             args,
             &arg_pos,
-            true,
+            Some(pending),
             (&[], EnvId(0)),
             Pos::NONE,
         ) {
@@ -626,6 +635,10 @@ impl Engine {
             // Go's validateWithBuiltin wraps the builtin's error whatever its code.
             Value::Bottom(b) => {
                 let mut b = (*b).clone();
+                // validateWithBuiltin reports the wrapped error at the validated
+                // node, even when a value in the validator arguments failed.
+                b.path = None;
+                b.call_rel = None;
                 b.msg = format!(
                     "invalid value {} (does not satisfy {shown}): {}",
                     self.fmt_value(val),

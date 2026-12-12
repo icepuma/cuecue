@@ -203,7 +203,7 @@ impl Engine {
         self.ensure_groups(v, close.group);
         let groups_before = self.store.v(v).allowed().len();
         for idx in 0..n {
-            self.note_let_arcs(v, sid, idx, close.via);
+            self.note_let_arcs(env2, sid, idx, close.via);
             let decl = self.prog.strukt(sid).decls[idx].clone();
             match decl {
                 Decl::Field {
@@ -272,7 +272,7 @@ impl Engine {
                 }
             }
         }
-        self.note_let_arcs(v, sid, n, close.via);
+        self.note_let_arcs(env2, sid, n, close.via);
         if legacy {
             // After the other conjuncts settled: embeddings may be deferred.
             ctx.legacy.push((sid, groups_before, env2));
@@ -281,20 +281,29 @@ impl Engine {
 
     /// Records the `let` clauses of `sid` written before its `idx`-th declaration where Go's
     /// `scheduleStruct` inserts their arcs, for the field order (`order.rs`).
-    fn note_let_arcs(&mut self, v: VertexId, sid: StructId, idx: usize, via: Option<ExprId>) {
+    fn note_let_arcs(&mut self, env: EnvId, sid: StructId, idx: usize, via: Option<ExprId>) {
         let lets = self.prog.struct_lets(sid);
         if lets.is_empty() {
             return;
         }
-        let x = self.store.vm(v);
-        let n = u32::try_from(x.arcs.len()).unwrap_or(u32::MAX);
+        let x = self.store.vm(self.store.env(env).vertex);
+        let n = x.arcs.len();
         let ex = x.extra();
         for &(at, id) in lets {
             if at as usize != idx {
                 continue;
             }
-            let first = ex.let_arcs.iter().find(|l| l.0 == id).map_or(n, |l| l.1);
-            ex.let_arcs.push((id, first, via));
+            if let Some(arc) = ex.let_arcs.iter_mut().find(|l| l.id == id) {
+                arc.env = None;
+                arc.via.push(via);
+            } else {
+                ex.let_arcs.push(crate::store::LetArc {
+                    id,
+                    at: n,
+                    env: Some(env),
+                    via: vec![via],
+                });
+            }
         }
     }
 

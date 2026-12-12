@@ -50,7 +50,7 @@ impl Engine {
                 return Value::Bool(err == (op == BinOp::Eq));
             }
         }
-        let xv = self.eval_expr(x, env);
+        let xv = self.eval_operand(x, env);
         // Short-circuit logical operators (`@experiment(shortcircuit)`).
         if matches!(op, BinOp::And | BinOp::Or)
             && self.prog.short_circuit.contains(&self.prog.pos(x).file)
@@ -62,7 +62,7 @@ impl Engine {
                 _ => {}
             }
         }
-        let yv = self.eval_expr(y, env);
+        let yv = self.eval_operand(y, env);
         self.binop(op, &xv, &yv, ([x, y], env, pos))
     }
 

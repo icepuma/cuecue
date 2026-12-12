@@ -45,7 +45,7 @@ pub(super) fn package() -> Package {
 
 /// Go's `finalizeSelf` and `bottom`: the validated value as data (`ToDataAll`, which drops
 /// all but the regular fields present, without checking them), or `None` if the value is
-/// an error itself. A value that is not a struct or list is checked as is.
+/// an error itself. Scalar data retains the source of its value.
 fn data_or_self(c: &mut Call<'_>) -> Result<Option<Val>, CallError> {
     if !c.in_validator() {
         return Err(CallError::new(format!(
@@ -54,7 +54,6 @@ fn data_or_self(c: &mut Call<'_>) -> Result<Option<Val>, CallError> {
         )));
     }
     let v = c.arg(0);
-    let k = c.kind_of(&v);
     match &v.0 {
         crate::value::Value::Bottom(_) => return Ok(None),
         crate::value::Value::Vertex(w) => {
@@ -64,9 +63,6 @@ fn data_or_self(c: &mut Call<'_>) -> Result<Option<Val>, CallError> {
             }
         }
         _ => {}
-    }
-    if !k.overlaps(Kind::STRUCT | Kind::LIST) {
-        return Ok(Some(v));
     }
     Ok(Some(c.data_all(&v)))
 }
@@ -90,7 +86,8 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
         }
         errs.extend(es);
     }
-    let u = c.unify(vec![n.clone(), Val::int(count)]);
+    let cnt = c.new_int(count);
+    let u = c.unify(vec![n.clone(), cnt]);
     if !c.kind_of(&u).is_bottom() {
         return Ok(Val::bool(true));
     }
@@ -104,20 +101,13 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
         let u = c.unify(vec![n, ge, le]);
         !c.kind_of(&u).is_bottom()
     };
-    let mut e = if could {
+    let e = if could {
         CallError::incomplete(msg)
     } else {
         CallError::raw(msg)
     };
-    // Go adds the errors of the schemas that failed, only those that may still resolve if
-    // the count may.
-    // AddBottom records schema errors on the current OpContext. Only
-    // the count error belongs to the vertex returned by Value.Validate.
-    if !c.eng.value_validation {
-        e.children = errs
-            .into_iter()
-            .filter(|x| !could || x.incomplete)
-            .collect();
+    for err in errs.into_iter().filter(|x| !could || x.incomplete) {
+        c.add_bottom(err);
     }
     Err(e)
 }

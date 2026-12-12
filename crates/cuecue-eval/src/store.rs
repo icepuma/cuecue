@@ -248,11 +248,24 @@ pub(crate) enum KindExpr {
     Vertex(VertexId),
 }
 
+/// A let binding in field order. Repeated declarations share an arc but
+/// resolve in the environment of each reference.
+#[derive(Clone, Debug)]
+pub(crate) struct LetArc {
+    pub id: crate::ir::LetId,
+    pub at: usize,
+    pub env: Option<EnvId>,
+    pub via: Vec<Option<ExprId>>,
+}
+
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// The inline expression reached an ancestor during expansion. A later
+    /// selection can still encounter this cycle after its tasks have finished.
+    pub inline_ancestor_cycle: bool,
     /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
     /// the result take the path of the call site followed by their path within the
     /// result; errors at or under the arguments take the path of the call site.
@@ -267,6 +280,9 @@ pub(crate) struct Extra {
     /// expanded (Go keeps their tasks, and the error in `nodeContext.errs`, until the node is
     /// finalized): a lookup before then reads the fields so far.
     pub blocked_err: Option<std::sync::Arc<crate::error::Bottom>>,
+    /// The cycle came from a task that failed without yielding. Go's
+    /// temporary cycle placeholder is the only cycle a branch can ignore.
+    pub failed_cycle: bool,
     /// The field set was iterated over while still being evaluated (Go's
     /// `frozen&fieldSetKnown`): where, and the fields its comprehensions declared then
     /// (Go's pending arcs), the only ones that may still be added.
@@ -309,9 +325,7 @@ pub(crate) struct Extra {
     pub kind_constraint: Option<Value>,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
-    /// The `let` clauses of those literals, as Go's let arcs: (let, how many arcs there
-    /// were when its first conjunct came, the reference the literal came through).
-    pub let_arcs: Vec<(crate::ir::LetId, u32, Option<ExprId>)>,
+    pub let_arcs: Vec<LetArc>,
     /// The length of a closed list.
     pub list_len: Option<u32>,
     /// Where a computed list (a builtin result) set `list_len`: Go reports length conflicts
@@ -432,6 +446,10 @@ impl Vertex {
 
     pub(crate) fn extra(&mut self) -> &mut Extra {
         self.extra.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn let_arcs(&self) -> &[LetArc] {
+        self.extra.as_ref().map_or(&[], |e| &e.let_arcs)
     }
 
     pub(crate) fn patterns(&self) -> &[Pattern] {

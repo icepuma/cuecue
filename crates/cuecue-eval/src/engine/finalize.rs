@@ -6,13 +6,15 @@ use crate::ir::ArcType;
 use crate::store::{Status, VertexId};
 
 impl Engine {
-    /// Runs validators on a list or struct once its elements are final
-    /// (`[] & list.MinItems(1)`); scalar validators run when the scalar is set.
-    fn check_composite_validators(&mut self, v: VertexId) {
+    /// Go's runChecks. A validator error must not replace the errors of
+    /// the fields of an already failed value.
+    pub(super) fn run_checks(&mut self, v: VertexId) {
         let x = self.store.v(v);
-        if x.err.is_some() || !(x.is_list || x.is_struct) {
+        if x.constraints().is_empty() || self.fault(v).is_some() || self.kind_conflicted(v) {
             return;
         }
+        // The validator receives the vertex, including the source of its scalar.
+        let value = crate::value::Value::Vertex(v);
         let vds: Vec<_> = x
             .constraints()
             .iter()
@@ -23,6 +25,7 @@ impl Engine {
             .collect();
         // Go's `runChecks` runs every check on the value, then adds each error.
         let mut errs = Vec::new();
+        let mut pending = Vec::new();
         for (vd, p) in vds {
             // A validator that unifies the value with a schema (`matchN(1, [#x])` embedded in
             // the value) meets itself on that copy: only the outer application checks.
@@ -40,13 +43,19 @@ impl Engine {
                 self.check_closedness(v);
                 self.validator_src = saved;
             }
-            let r = self.run_validator(&vd, &crate::value::Value::Vertex(v));
+            let r = self.run_validator(&vd, &value, &mut pending);
             self.validating.pop();
             if let Err(b) = r {
                 // Go names the validated vertex, so the error is at its positions.
                 let ps = self.node_positions(v);
                 errs.push(b.at_all(&ps).arc());
             }
+        }
+        // Value.Validate reports only the errors on the vertex itself.
+        if !self.value_validation
+            && let Some(last) = errs.last_mut()
+        {
+            std::sync::Arc::make_mut(last).children.extend(pending);
         }
         for b in errs {
             self.add_err(v, b);
@@ -131,12 +140,30 @@ impl Engine {
         // A value that came out a disjunction is its disjuncts, which are finalized already;
         // Go clears such a node's own arcs (`finalizeDisjunctions`).
         let disjunction = self.store.v(v).is_disjunction;
-        let arcs = if cycle || conflict || disjunction {
-            Vec::new()
+        let (arcs, lets) = if cycle || conflict || disjunction {
+            (Vec::new(), Vec::new())
         } else {
-            self.store.v(v).arcs.clone()
+            (
+                self.store.v(v).arcs.clone(),
+                self.store
+                    .v(v)
+                    .let_arcs()
+                    .iter()
+                    .map(|l| (l.at, l.id, l.env))
+                    .collect(),
+            )
         };
-        for &a in &arcs {
+        let mut lets = lets.into_iter().peekable();
+        for i in 0..=arcs.len() {
+            // Complete let bindings alongside fields. Their own errors do not
+            // fault the parent. A MultiLet is evaluated per reference.
+            while let Some((_, id, env)) = lets.next_if(|l| l.0 <= i) {
+                if let Some(env) = env {
+                    let a = self.let_vertex(env, id);
+                    self.finalize(a);
+                }
+            }
+            let Some(&a) = arcs.get(i) else { break };
             if self.store.v(a).arc_type == ArcType::Member {
                 self.finalize(a);
                 // Go's `failsDisjunct`: in a disjunct, a field that fails fails the disjunct,
@@ -164,7 +191,10 @@ impl Engine {
                 self.store.vm(v).extra().child_err = Some(f);
             }
         }
-        self.check_composite_validators(v);
+        let x = self.store.v(v);
+        if x.is_list || x.is_struct {
+            self.run_checks(v);
+        }
         // Go's `checkTypos` after `completeAllArcs` and `runChecks`; its errors join the
         // vertex's (`AddChildError`). A disjunction is its disjuncts, checked as they are
         // made (`unify` returns at `DerefDisjunct` before it).

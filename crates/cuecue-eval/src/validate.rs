@@ -101,12 +101,9 @@ impl Validator<'_> {
     }
 
     fn validate(&mut self, v: VertexId) {
-        // A shared vertex has a single conjunct: the reference it shares.
         let n = self.shared.len();
-        if self.eng.store.v(v).shared
-            && let Some(p) = self.eng.conjunct_positions(v).first()
-        {
-            self.shared.push(*p);
+        if let Some(p) = self.eng.shared_position(v) {
+            self.shared.push(p);
         }
         crate::engine::grow_stack(|| self.validate_inner(v));
         self.shared.truncate(n);

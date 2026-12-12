@@ -57,6 +57,8 @@ impl Engine {
     /// inside its disjunct vertex and unrolled here.
     pub(crate) fn process_disjunctions(&mut self, ctx: &mut NodeCtx) {
         let v = ctx.v;
+        // Go's c.src is the operand that started this pending disjunction.
+        let source = ctx.waiting_disjunctions.first().map_or(Pos::NONE, |w| w.1);
         let disjs = ctx.disjunctions.clone();
         let ex = self.store.v(v).extra.as_ref();
         let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
@@ -91,6 +93,9 @@ impl Engine {
                     // Go's `attemptOnly`, it is only expanded, and only its own errors that no
                     // further conjunct can resolve eliminate it.
                     self.enter_disjunct(v, dv);
+                    for (waiting, _) in std::mem::take(&mut ctx.waiting_disjunctions) {
+                        crate::engine::grow_stack(|| self.complete_tasks(waiting));
+                    }
                     if last {
                         self.finalize(dv);
                     } else {
@@ -186,7 +191,7 @@ impl Engine {
                 }
             }
             if dst.is_empty() {
-                self.empty_disjunction(v, &errs);
+                self.empty_disjunction(v, &errs, source);
                 return;
             }
             // Go frees the partial results of the steps before the last.
@@ -497,8 +502,13 @@ impl Engine {
     }
 
     /// All terms of a disjunction failed.
-    fn empty_disjunction(&mut self, v: VertexId, errs: &[Arc<Bottom>]) {
-        let b = self.disjunct_error(v, errs);
+    fn empty_disjunction(&mut self, v: VertexId, errs: &[Arc<Bottom>], source: Pos) {
+        let b = self.disjunct_error(v, errs, source);
+        // Only failed branches reach this point. Their cycle errors remain
+        // failures on the enclosing disjunction, even after deduplication.
+        if b.code == ErrCode::Cycle {
+            self.store.vm(v).extra().failed_cycle = true;
+        }
         // The disjuncts inherited the error of a task that failed on `v` and failed with it
         // alone: Go's `CombineErrors` of two bottoms sharing that error is the one-element
         // list of it.
@@ -735,7 +745,7 @@ impl Engine {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         if let Some(e) = &x.err
-            && e.code != ErrCode::Cycle
+            && (e.code != ErrCode::Cycle || x.extra.as_ref().is_some_and(|e| e.failed_cycle))
             && !not_allowed
         {
             // An error keeps the path of the field it is in (Go's `errNode`).
@@ -797,7 +807,7 @@ impl Engine {
     /// The error of a disjunction none of whose disjuncts survived (Go's `collectErrors` and
     /// `disjunctError`): user errors (`_|_`) take precedence, the others then only lend
     /// their positions; a single remaining error is reported as is.
-    fn disjunct_error(&self, v: VertexId, errs: &[Arc<Bottom>]) -> Arc<Bottom> {
+    fn disjunct_error(&self, v: VertexId, errs: &[Arc<Bottom>], source: Pos) -> Arc<Bottom> {
         let (user, others): (Vec<_>, Vec<_>) =
             errs.iter().cloned().partition(|e| e.code == ErrCode::User);
         let code = others.iter().map(|e| e.code).fold(ErrCode::Eval, |a, b| {
@@ -822,6 +832,8 @@ impl Engine {
             code,
             format!("{} errors in empty disjunction:", disjuncts.len()),
         )
+        .at(source)
+        .primary_if_placed()
         .at_all(&extra);
         b.children = disjuncts;
         b.sorted_children = true;

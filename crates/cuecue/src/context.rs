@@ -1642,6 +1642,29 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_let_values_follow_declaration_order() {
+        assert_eq!(
+            export_err("x: {a: 1, let A = a, z: A + 1}\nz: x + 1")[0].0,
+            "invalid operands {a:1,let A#1=1,z:2} and 1 to '+' (type struct and int)"
+        );
+        assert_eq!(
+            export_err("x: {let X = self, v: X + 1, v: 4}")[0].0,
+            "invalid operands {let X#1=_|_(x.X: structural cycle),v:_|_} and 1 to '+' (type struct and int)"
+        );
+    }
+
+    #[test]
+    fn let_aliases_keep_the_enclosing_scope_in_comprehensions() {
+        let mut ctx = super::Context::new();
+        let src = "a: {let X = self, let obj = X, b: {x: 2}, for k,v in obj.b {c: (k): v}}";
+        let value = ctx.compile_str("x.cue", src).unwrap();
+        assert_eq!(
+            ctx.export_json(value).unwrap(),
+            r#"{"a":{"b":{"x":2},"c":{"x":2}}}"#
+        );
+    }
+
+    #[test]
     fn label_paths() {
         assert_eq!(
             super::split_path(r#"a: "x\(b: 1)y": c:"#),

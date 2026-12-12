@@ -342,6 +342,20 @@ fn undefined_field_of_closed_struct_is_an_error() {
 }
 
 #[test]
+fn concrete_operands_cannot_select_each_others_disjuncts() {
+    for a in ["0 | 1", "*0 | 1", "0 | *1"] {
+        for b in ["0 | 1", "*0 | 1", "0 | *1"] {
+            let src = format!("a: {a}\na: 1-b\nb: {b}\nb: 1-a");
+            fails(&src, "a: 2 errors in empty disjunction");
+            ok(&format!("{src}\nb: 0"), r#"{"a":1,"b":0}"#);
+            ok(&format!("{src}\na: 1"), r#"{"a":1,"b":0}"#);
+        }
+    }
+    ok("a: 1-b\nb: *0|1\nb: 1-a", r#"{"a":1,"b":0}"#);
+    fails("a: 0|*1\na: 1-b\nb: 1-a", "a: cycle with field: b");
+}
+
+#[test]
 fn cycles() {
     fails("a: {b: a}", "structural cycle");
     fails("a: b\nb: a", "incomplete");

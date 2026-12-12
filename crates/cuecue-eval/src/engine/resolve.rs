@@ -2,7 +2,7 @@
 
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, EvalResult};
-use crate::ir::{ArcType, ExprId, Ir, Pos};
+use crate::ir::{ArcType, ExprId, Ir, LetId, Pos};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::store::{EnvId, Status, VertexId};
@@ -31,6 +31,48 @@ impl Engine {
         Ok(w.map(|w| self.current_disjunct(self.store.deref(w), site)))
     }
 
+    /// Go's LetReference.resolve. A failed binding may still have usable
+    /// fields. For example, `let X = a` inside `a` is cyclic but `X.b` need
+    /// not be. Resolve through a separately cached, partially evaluated arc.
+    fn let_reference(&mut self, env: EnvId, id: LetId) -> VertexId {
+        let arc = self.let_vertex(env, id);
+        let status = self.store.v(arc).status;
+        let Some((_, fault)) = self.fault(arc) else {
+            return arc;
+        };
+        // Go keeps the arc for a provisional cycle. Our expanding vertex
+        // itself represents that placeholder until a value is known.
+        if status != Status::Final && fault.code == ErrCode::Cycle {
+            return arc;
+        }
+        let cached = self.let_cache.get(&arc).copied();
+        if let Some((v, recomputed)) = cached {
+            // A cycle placeholder can be replaced once before finalization.
+            // Recomputing a second time could recurse without limit.
+            let x = self.store.v(self.store.deref(v));
+            if recomputed
+                || status == Status::Final
+                || x.status == Status::Final
+                || x.err.as_ref().is_none_or(|e| e.code != ErrCode::Cycle)
+            {
+                return v;
+            }
+        }
+        let v = self.new_let_vertex(env, id);
+        self.let_cache.insert(arc, (v, cached.is_some()));
+        // A reference to an ancestor is cyclic as a declaration but can
+        // supply fields to a selector. Keep its identity here. Copying its
+        // conjuncts would rebind self and create another copy of this let.
+        if fault.code == ErrCode::StructuralCycle
+            && let Ok(Some(target)) = self.resolve(self.prog.let_expr(id), env)
+            && self.is_ancestor(target, v)
+        {
+            self.let_cache.insert(arc, (target, cached.is_some()));
+            return target;
+        }
+        v
+    }
+
     fn resolve_ref(
         &mut self,
         e: ExprId,
@@ -53,7 +95,7 @@ impl Engine {
                 if matches!(self.prog.ir(x), Ir::SelfRef | Ir::ValueRef { .. }) {
                     return self.resolve(x, env);
                 }
-                Ok(Some(self.let_vertex(env, id)))
+                Ok(Some(self.let_reference(env, id)))
             }
             Ir::ValueRef { up, .. } => {
                 let env = self.env_up(env, up);

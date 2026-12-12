@@ -1,9 +1,11 @@
 //! Printing values as CUE syntax, for messages.
 
+use std::fmt::Write as _;
+
 use crate::builtin::FuncId;
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, ListElem, UnOp};
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, LetId, ListElem, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
 use crate::store::{ConjExpr, VertexId};
@@ -200,8 +202,25 @@ impl Engine {
         (t != w).then_some(t)
     }
 
+    /// Go's `MakeLetLabel` stores a one-based hexadecimal ID after the name.
+    fn write_let(&self, s: &mut String, id: LetId, multi: bool) {
+        s.push_str("let ");
+        s.push_str(self.prog.let_name(id));
+        let _ = write!(s, "#{:X}", id.0 + 1);
+        if multi {
+            s.push('m');
+        }
+        s.push('=');
+    }
+
     /// A field or element, so that an error in it prints with its path.
     fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32) {
+        // The error being built includes its own enclosing value. Go's
+        // compactNode prints only bottom when an error would repeat itself.
+        if self.parked.last().is_some_and(|c| c.v == a) {
+            s.push_str("_|_");
+            return;
+        }
         // Go's compact printer: a field not evaluated yet (no `BaseValue`, as the arcs of an
         // inline value only completed shallowly) is printed as its conjuncts.
         if self.store.v(a).status == crate::store::Status::Unprocessed {
@@ -218,10 +237,10 @@ impl Engine {
             return;
         }
         self.expand(a);
-        // A field sharing another value stands for it with its own (single) reference.
-        if self.store.v(a).shared
-            && let Some(t) = self.shared_target(a)
-        {
+        // Go's printShared only uses a reference for a shared vertex with
+        // children. Scalars keep their value, including in let bindings.
+        let t = self.store.deref(a);
+        if self.store.v(a).shared && !self.store.v(t).arcs.is_empty() {
             s.push_str("~(");
             let path = self.path_of(t);
             s.push_str(&self.path_string(&path));
@@ -301,7 +320,22 @@ impl Engine {
         if x.is_struct {
             s.push('{');
             let mut first = true;
-            for a in x.arcs {
+            let mut lets = x.let_arcs().iter().peekable();
+            for i in 0..=x.arcs.len() {
+                while let Some(l) = lets.next_if(|l| l.at <= i) {
+                    let (id, env) = (l.id, l.env);
+                    if !first {
+                        s.push(',');
+                    }
+                    first = false;
+                    self.write_let(s, id, env.is_none());
+                    if let Some(&a) = env.and_then(|e| self.let_memo.get(&(e, id))) {
+                        self.write_arc(s, a, depth + 1);
+                    } else {
+                        self.write_expr(s, self.prog.let_expr(id), depth + 1);
+                    }
+                }
+                let Some(&a) = x.arcs.get(i) else { break };
                 let ax = self.store.v(a).clone();
                 if ax.arc_type == ArcType::NotPresent {
                     continue;
@@ -410,8 +444,19 @@ impl Engine {
             }
             Ir::Struct(id) => {
                 s.push('{');
-                for (i, decl) in self.prog.strukt(*id).decls.iter().enumerate() {
-                    if i > 0 {
+                let decls = &self.prog.strukt(*id).decls;
+                let mut lets = self.prog.struct_lets(*id).iter().peekable();
+                let start = s.len();
+                for i in 0..=decls.len() {
+                    while let Some(&(_, id)) = lets.next_if(|l| l.0 as usize <= i) {
+                        if s.len() > start {
+                            s.push(',');
+                        }
+                        self.write_let(s, id, false);
+                        self.write_expr(s, self.prog.let_expr(id), d);
+                    }
+                    let Some(decl) = decls.get(i) else { break };
+                    if s.len() > start {
                         s.push(',');
                     }
                     self.write_decl(s, decl, d);
@@ -699,6 +744,7 @@ mod tests {
     #[test]
     fn compact_source_form() {
         assert_eq!(exprs("let _source = 1\na: {v: _source}"), ["{v:_source}"]);
+        assert_eq!(exprs("a: {x: 1, let L = x, y: L}"), ["{x:1,let L#1=x,y:L}"]);
         let got = exprs(
             "a: {x: 1, y?: string, [=~\"^z\"]: int, ...}\nb: [1, \"s\", ...int]\n\
              c: *1 | >2 & <5\nd: a.x + len(b)\n",

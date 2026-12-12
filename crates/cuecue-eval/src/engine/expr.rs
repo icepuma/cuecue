@@ -18,10 +18,15 @@ impl Engine {
     /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
     /// vertices; errors as [`Value::Bottom`].
     pub(crate) fn eval_expr(&mut self, e: ExprId, env: EnvId) -> Value {
-        crate::engine::grow_stack(|| self.eval_expr_inner(e, env))
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, false))
     }
 
-    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId) -> Value {
+    /// Go's concrete requests concreteKnown for an operator operand.
+    pub(super) fn eval_operand(&mut self, e: ExprId, env: EnvId) -> Value {
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, true))
+    }
+
+    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, concrete: bool) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
         }
@@ -76,23 +81,53 @@ impl Engine {
             | Ir::Import(_) => match self.resolve(e, env) {
                 // Go's `unifyNode`: a finalized value whose field failed is that error.
                 Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
+                // Go evalStateCI: a concrete operand outside an evaluating
+                // disjunct cannot read the speculative value of that disjunct.
+                Ok(Some(w))
+                    if concrete
+                        && self.disjunct_of.contains_key(&w)
+                        && self.parked.last().is_none_or(|c| {
+                            self.store.v(c.v).is_disjunct || self.store.v(c.v).scalar.is_none()
+                        })
+                        && self.store.v(w).scalar.is_none() =>
+                {
+                    let mut b = Bottom::new(
+                        crate::error::ErrCode::Cycle,
+                        format!("unresolved disjunction: {}", self.fmt_expr(e)),
+                    );
+                    b.path = self.parked.last().map(|c| self.err_path(c.v));
+                    Value::bottom(b.at(pos).primary_if_placed())
+                }
                 Ok(Some(w)) => match self.read_operand(w) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to. So is one whose evaluation only
                     // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
                     // Go's task for it yields rather than settling on that error.
                     Value::Bottom(b)
-                        if b.code == crate::error::ErrCode::Cycle
-                            && (b.msg == IN_PROGRESS || self.cycle_pending(w)) =>
+                        if b.code == crate::error::ErrCode::Cycle && self.cycle_pending(w) =>
                     {
-                        Value::bottom(
-                            Bottom::new(
-                                crate::error::ErrCode::Cycle,
-                                format!("cycle with field: {}", self.fmt_expr(e)),
-                            )
-                            .at(pos)
-                            .primary_if_placed(),
+                        if concrete
+                            && self.store.v(self.store.deref(w)).status == Status::Expanding
+                            && let Some(reader) = self.parked.last_mut()
+                        {
+                            reader.operand_waits.push((w, pos));
+                        }
+                        let mut cycle = Bottom::new(
+                            crate::error::ErrCode::Cycle,
+                            format!("cycle with field: {}", self.fmt_expr(e)),
                         )
+                        .at(pos)
+                        .primary_if_placed();
+                        if self
+                            .store
+                            .v(self.store.deref(w))
+                            .extra
+                            .as_ref()
+                            .is_some_and(|e| e.failed_cycle)
+                        {
+                            cycle.children.push(b);
+                        }
+                        Value::bottom(cycle)
                     }
                     v => v,
                 },
@@ -110,7 +145,7 @@ impl Engine {
                 if let Some(b) = self.concrete_impossible(tok, x) {
                     return b;
                 }
-                let xv = self.eval_expr(x, env);
+                let xv = self.eval_operand(x, env);
                 self.unary(op, &xv, x, e)
             }
             Ir::Bound { op, x } => {
@@ -163,24 +198,13 @@ impl Engine {
         while let Some(c) = cur {
             let x = self.store.v(c);
             let next = x.parent;
-            let inline = x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e));
-            let repeats = if inline {
-                self.same_inline_site(parent, c)
-            } else {
-                // A field whose value selects from this expression, copied below itself
-                // (`out: (X & {x: X}).out` applied to itself): every copy evaluates it again.
-                c != parent && self.selects_from(c, e)
-            };
-            if repeats {
-                // Go's reportCycleError names the vertex that re-entered the
-                // expression. A fresh inline vertex has no parent, but a copied
-                // field already has a path in the enclosing value.
+            if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e))
+                && self.same_inline_site(parent, c)
+            {
+                // Go's newInlineVertex has no parent. The path of a cycle in
+                // a field copied from one is handled in detect_cycle instead.
                 let mut b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
-                b.path = Some(if inline {
-                    Vec::new()
-                } else {
-                    self.err_path(parent)
-                });
+                b.path = Some(Vec::new());
                 return Err(Value::bottom(b.at(pos).primary_if_placed()));
             }
             cur = next;
@@ -192,14 +216,166 @@ impl Engine {
         Ok(t)
     }
 
-    /// Whether a conjunct of `v` is `e.sel` (or `e[i]`).
-    fn selects_from(&self, v: VertexId, e: ExprId) -> bool {
-        self.store.v(v).conjuncts.iter().any(|c| {
-            matches!(c.expr, ConjExpr::Expr(x) if matches!(
-                self.prog.ir(x),
-                Ir::Selector { x, .. } | Ir::Index { x, .. } if *x == e
-            ))
+    /// Go's inlineRoots: two selections along the same labels, into separate
+    /// instantiations of one expression. Our inline vertices retain a parent.
+    pub(super) fn inline_roots(
+        &self,
+        mut a: VertexId,
+        mut b: VertexId,
+    ) -> Option<(VertexId, VertexId, ExprId)> {
+        while a != b {
+            let (x, y) = (self.store.v(a), self.store.v(b));
+            if !x.in_temp || !y.in_temp {
+                break;
+            }
+            let left = x.extra.as_ref().and_then(|e| e.temp_of);
+            let right = y.extra.as_ref().and_then(|e| e.temp_of);
+            if left.is_some() || right.is_some() {
+                let expr = left?;
+                return (right == Some(expr) && x.conjuncts.len() == 1 && y.conjuncts.len() == 1)
+                    .then_some((a, b, expr));
+            }
+            if x.label != y.label {
+                break;
+            }
+            a = x.parent?;
+            b = y.parent?;
+        }
+        None
+    }
+
+    /// Go's sameOperands. Compare the argument arcs of each struct literal
+    /// and the targets of the templates it embeds, without evaluating them.
+    pub(super) fn same_inline_operands(
+        &mut self,
+        a: VertexId,
+        b: VertexId,
+        e: ExprId,
+        envs: [EnvId; 2],
+    ) -> bool {
+        use crate::ir::Decl;
+        crate::engine::grow_stack(|| match *self.prog.ir(e) {
+            Ir::Top => true,
+            Ir::Unify(x, y) => {
+                self.same_inline_operands(a, b, x, envs) && self.same_inline_operands(a, b, y, envs)
+            }
+            Ir::Struct(sid) => {
+                let scope = |v| {
+                    let structs = &self.store.v(v).extra.as_ref()?.structs;
+                    structs.iter().find(|r| r.sid == sid).map(|r| r.env)
+                };
+                let (Some(x), Some(y)) = (scope(a), scope(b)) else {
+                    return false;
+                };
+                for i in 0..self.prog.strukt(sid).decls.len() {
+                    let same = match self.prog.strukt(sid).decls[i] {
+                        Decl::Field { label, .. } => self.same_inline_argument(
+                            self.store.arc(a, label),
+                            self.store.arc(b, label),
+                        ),
+                        Decl::Embed(xpr) => self.same_inline_operands(a, b, xpr, [x, y]),
+                        _ => false,
+                    };
+                    if !same {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => self.same_inline_argument(
+                self.inline_ref_target(e, envs[0], &mut 64),
+                self.inline_ref_target(e, envs[1], &mut 64),
+            ),
         })
+    }
+
+    fn same_inline_argument(&mut self, a: Option<VertexId>, b: Option<VertexId>) -> bool {
+        let (Some(a), Some(b)) = (a, b) else {
+            return false;
+        };
+        let [a, b] = [a, b].map(|v| self.follow_inline_ref(v, &mut 64));
+        a == b
+            || [a, b].iter().all(|&v| {
+                let x = self.store.v(v);
+                x.status == Status::Final && x.err.is_none()
+            }) && self.same_value(&Value::Vertex(a), &Value::Vertex(b))
+    }
+
+    /// Go's followReferences follows a single reference and any number of
+    /// top conjuncts. Share the bound with selectors to stop reference loops.
+    fn follow_inline_ref(&self, mut v: VertexId, remaining: &mut u32) -> VertexId {
+        while *remaining != 0 {
+            *remaining -= 1;
+            v = self.store.deref(v);
+            let mut reference = None;
+            for c in &self.store.v(v).conjuncts {
+                let ConjExpr::Expr(e) = c.expr else {
+                    return v;
+                };
+                if !matches!(self.prog.ir(e), Ir::Top) && reference.replace((e, c.env)).is_some() {
+                    return v;
+                }
+            }
+            let Some((e, env)) = reference else { break };
+            let Some(w) = self.inline_ref_target(e, env, remaining) else {
+                break;
+            };
+            if w == v {
+                break;
+            }
+            v = w;
+        }
+        v
+    }
+
+    fn inline_ref_target(&self, e: ExprId, env: EnvId, remaining: &mut u32) -> Option<VertexId> {
+        match *self.prog.ir(e) {
+            Ir::FieldRef { up, label } => {
+                let p = self.store.env(self.env_up(env, up)).vertex;
+                self.store.arc(self.store.deref(p), label)
+            }
+            Ir::LetRef { up, id } => {
+                let scope = self.env_up(env, up);
+                let parent = self.store.deref(self.store.env(scope).vertex);
+                // A MultiLet has a different value in each iteration.
+                let arc = self
+                    .store
+                    .v(parent)
+                    .let_arcs()
+                    .iter()
+                    .find(|l| l.id == id)?;
+                self.let_memo.get(&(arc.env?, id)).copied()
+            }
+            Ir::Selector { x, label } if *remaining > 0 => {
+                *remaining -= 1;
+                let p = self.inline_ref_target(x, env, remaining)?;
+                self.store.arc(self.follow_inline_ref(p, remaining), label)
+            }
+            _ => None,
+        }
+    }
+
+    /// Go's instantiatedWithin. The same call made beside a previous call
+    /// can consume its result. Only a call made inside it is a re-entry.
+    pub(super) fn instantiated_within(&self, env: EnvId, previous: VertexId) -> bool {
+        let previous = self.store.deref(previous);
+        let mut scope = Some(env);
+        while let Some(e) = scope {
+            let frame = self.store.env(e);
+            let mut arc = Some(frame.vertex);
+            while let Some(v) = arc {
+                if self.store.deref(v) == previous {
+                    return true;
+                }
+                let x = self.store.v(v);
+                if x.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                    break;
+                }
+                arc = x.parent;
+            }
+            scope = frame.up;
+        }
+        false
     }
 
     /// Whether evaluating an inline expression in scope `p`, below an earlier evaluation `t`
@@ -234,11 +410,12 @@ impl Engine {
     /// task waiting, with no value that breaks the cycle).
     fn cycle_pending(&self, w: VertexId) -> bool {
         let x = self.store.v(self.store.deref(w));
-        x.status < Status::Final
-            && x.scalar.is_none()
-            && x.err
-                .as_ref()
-                .is_some_and(|e| e.code == crate::error::ErrCode::Cycle)
+        x.status == Status::Expanding
+            || (x.status < Status::Final
+                && x.scalar.is_none()
+                && x.err
+                    .as_ref()
+                    .is_some_and(|e| e.code == crate::error::ErrCode::Cycle))
     }
 
     fn read_operand(&mut self, w: VertexId) -> Value {

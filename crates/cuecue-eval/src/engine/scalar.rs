@@ -56,7 +56,11 @@ impl Engine {
                     return;
                 }
                 typed(self);
-                if let Some(s) = self.store.v(v).scalar.clone() {
+                // Builtin checks run after the remaining conjuncts have supplied
+                // their validators and SimplifyValidator has merged equivalent ones.
+                if matches!(val, Value::Bound(..))
+                    && let Some(s) = self.store.v(v).scalar.clone()
+                {
                     if let Err(b) = self.check_constraint(&s, &val) {
                         let ps = self.scalar_positions(v);
                         let b = self.constraint_error(v, b, &val, pos, &ps);
@@ -91,7 +95,9 @@ impl Engine {
                 }
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
-                    if let Err(b) = self.check_constraint(&concrete, c) {
+                    if matches!(c, Value::Bound(..))
+                        && let Err(b) = self.check_constraint(&concrete, c)
+                    {
                         let b = self.constraint_error(v, b, c, *cp, &[pos]);
                         self.add_err(v, b.arc());
                         return;
@@ -198,23 +204,11 @@ impl Engine {
         }
     }
 
-    /// The error of constraint `c` at `cp` failing for the value of `v` at `vals`. A failed
-    /// validator names the vertex it validates (Go validates the node, not its scalar), so it is
-    /// reported at the vertex's positions instead of the validator's.
+    /// The error of a bound at `cp` failing for the scalar of `v` at `vals`.
     fn constraint_error(&self, v: VertexId, b: Bottom, c: &Value, cp: Pos, vals: &[Pos]) -> Bottom {
-        if let Value::Validator(_) = c {
-            // The scalar's own position: the one set, else the one being set.
-            let b = if self.store.v(v).scalar_pos.is_none() {
-                b.at_all(vals)
-            } else {
-                b
-            };
-            b.at_all(&self.node_positions(v))
-        } else {
-            let mut rest = vals.to_vec();
-            rest.extend(self.check_positions(v, c));
-            bound_first(b, c, cp, &rest)
-        }
+        let mut rest = vals.to_vec();
+        rest.extend(self.check_positions(v, c));
+        bound_first(b, c, cp, &rest)
     }
 
     /// The further positions of a failed check `c` of `v`. Go validates `=~`, `!~`, `!=`
@@ -317,6 +311,9 @@ impl Engine {
     /// `appendNodePositions` of the kind expression).
     fn kind_positions(&self, v: VertexId) -> Vec<Pos> {
         let vx = self.store.v(v);
+        if let KindExpr::Vertex(w) = vx.kind_expr {
+            return self.node_positions(w);
+        }
         if vx.kind_expr != KindExpr::None {
             return if vx.kind_pos.is_none() {
                 Vec::new()
@@ -609,7 +606,7 @@ impl Engine {
                     )))
                 }
             }
-            Value::Validator(vd) => self.run_validator(vd, val),
+            Value::Validator(vd) => self.run_validator(vd, val, &mut Vec::new()),
             Value::Basic(k) => {
                 if val.scalar_kind().leq(*k) {
                     Ok(())

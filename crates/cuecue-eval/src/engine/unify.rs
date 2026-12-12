@@ -49,6 +49,10 @@ pub(crate) struct NodeCtx {
     pub(crate) disjunctions: Vec<Disj>,
     /// Internal scalar reads whose remaining tasks belong to this rooted task.
     deferred_reads: Vec<NodeCtx>,
+    /// A concrete operand that yielded on a field still under evaluation.
+    pub(super) operand_waits: Vec<(VertexId, Pos)>,
+    /// Disjunction tasks waiting for this node's disjunction to start.
+    pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos)>,
     /// Pre-v0.18 struct literals embedding a definition: (literal, first group index, env).
     pub(crate) legacy: Vec<(crate::ir::StructId, usize, EnvId)>,
     /// Vertices already unified in, with the closedness context of the first time. A vertex
@@ -112,6 +116,8 @@ impl NodeCtx {
             comps: Vec::new(),
             disjunctions: Vec::new(),
             deferred_reads: Vec::new(),
+            waiting_disjunctions: Vec::new(),
+            operand_waits: Vec::new(),
             seen: Vec::new(),
             aliases: Vec::new(),
             legacy: Vec::new(),
@@ -307,10 +313,31 @@ impl Engine {
         if ctx.disjunctions.is_empty() && self.in_disjunct(v) {
             self.check_closedness(v);
         }
+        // A nested disjunction blocked on the reader cannot select a default
+        // ahead of that reader. Resume it with the outer disjunct active.
+        let x = self.store.v(v);
+        if scalar_known
+            && x.scalar.is_none()
+            && x.err.is_none()
+            && !ctx.disjunctions.is_empty()
+            && let Some((reader, pos)) = ctx.operand_waits.iter().find_map(|&(target, pos)| {
+                self.parked
+                    .iter()
+                    .rposition(|c| {
+                        target == c.v
+                            && !c.disjunctions.is_empty()
+                            && self.store.v(c.v).scalar.is_none()
+                    })
+                    .map(|i| (i, pos))
+            })
+        {
+            self.parked[reader].waiting_disjunctions.push((ctx, pos));
+            self.leave();
+            return;
+        }
         // A scalar read can finish before the disjunction task. An internal
         // field has no independent finalizer. Go's rootedTaskNode schedules
         // its remaining work on the innermost rooted reader.
-        let x = self.store.v(v);
         if scalar_known
             && x.in_temp
             && x.scalar.is_some()
@@ -343,10 +370,13 @@ impl Engine {
         self.leave();
     }
 
-    fn complete_tasks(&mut self, mut ctx: NodeCtx) {
+    pub(super) fn complete_tasks(&mut self, mut ctx: NodeCtx) {
         let v = ctx.v;
         if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
             self.process_disjunctions(&mut ctx);
+        }
+        for (waiting, _) in std::mem::take(&mut ctx.waiting_disjunctions) {
+            crate::engine::grow_stack(|| self.complete_tasks(waiting));
         }
         // Go processDeferred takes over a failed read only when the reader
         // has no error of its own.
@@ -364,6 +394,15 @@ impl Engine {
         let vx = self.store.vm(v);
         if vx.status == Status::Expanding {
             vx.status = Status::Expanded;
+            // Go's validateScalar runs the collected checks once all tasks finish.
+            if vx.scalar.is_some()
+                && !vx.is_list
+                && !vx.is_struct
+                && !vx.is_disjunction
+                && vx.forward.is_none()
+            {
+                self.run_checks(v);
+            }
         }
     }
 
@@ -462,7 +501,7 @@ impl Engine {
                 }
             }
         }
-        for (p, b, _) in std::mem::take(&mut ctx.pending) {
+        for (p, b, failed) in std::mem::take(&mut ctx.pending) {
             if let Pending::Comp { .. } = p {
                 self.comp_done(ctx.v);
             }
@@ -470,10 +509,14 @@ impl Engine {
             // conjunct is resolved by that value (`z3: z1 - 3, z3: 8`).
             let x = self.store.v(ctx.v);
             if b.code == ErrCode::Cycle
+                && !failed
                 && x.err.is_none()
                 && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
             {
                 continue;
+            }
+            if failed && b.code == ErrCode::Cycle {
+                self.store.vm(ctx.v).extra().failed_cycle = true;
             }
             let comp = matches!(p, Pending::Comp { .. }) && b.is_incomplete();
             let first = self.store.v(ctx.v).err.is_none()
@@ -960,6 +1003,15 @@ impl Engine {
             ctx.progress += 1;
             return;
         };
+        // Go's processResolver propagates a structural cycle already on the
+        // resolved vertex, including one inherited from a finalized child.
+        // Replaying the template here would create the same cycle again.
+        if let Some((_, err)) = self.fault(w)
+            && err.code == ErrCode::StructuralCycle
+        {
+            self.add_err(ctx.v, err);
+            return;
+        }
         // Go's addResolver reuses the first reference's ID. addReplacement
         // links it to an earlier enclosing declaration before arc deduplication.
         if let Some((_, first)) = ctx.seen.iter().find(|(arc, _)| *arc == w) {
@@ -989,6 +1041,11 @@ impl Engine {
         self.sync_lookups(ctx);
         // A reference to an ancestor, or to a vertex being evaluated, is a structural cycle.
         if self.has_ancestor(ctx.v, w) {
+            if let Some(extra) = &mut self.store.vm(ctx.v).extra
+                && extra.temp_of.is_some()
+            {
+                extra.inline_ancestor_cycle = true;
+            }
             return ctx.mark_cyclic(w, close, pos, true);
         }
         // Optional conjuncts that went round a cycle once proceed unchecked while the vertex
@@ -997,12 +1054,60 @@ impl Engine {
             return Some(close);
         }
         let v = self.store.deref(ctx.v);
+        let mut chain_step = false;
         let mut r = close.refs;
         while r.0 != 0 {
             let n = self.refs[r.0 as usize];
             r = n.next;
-            // The vertex whose conjuncts were unified in (Go dereferences it first, as it
-            // unifies in the shared vertex rather than the one sharing it).
+            if Some(n.x) == x
+                && let Some((a, b, expr)) = self.inline_roots(w, n.arc)
+            {
+                // A reference can select a fresh inline vertex on every turn.
+                // Compare the arguments only when the earlier instantiation
+                // encloses this one. Adjacent applications can return equal data.
+                let envs = [a, b].map(|t| self.store.v(t).conjuncts[0].env);
+                if !close.is_cyclic()
+                    && self.instantiated_within(envs[0], b)
+                    && self.same_inline_operands(a, b, expr, envs)
+                {
+                    let err = Bottom::new(ErrCode::StructuralCycle, "structural cycle")
+                        .at(pos)
+                        .primary_if_placed();
+                    self.add_err(ctx.v, err.arc());
+                    return None;
+                }
+                if self.store.deref(n.node) == v {
+                    if chain_step {
+                        continue;
+                    }
+                    // A chain of distinct bindings can re-enter one node
+                    // in the scope of that node or the previous selection.
+                    let scope = self.store.deref(self.store.env(envs[0]).vertex);
+                    if scope == v
+                        || self
+                            .store
+                            .v(n.arc)
+                            .parent
+                            .is_some_and(|p| self.store.deref(p) == scope)
+                    {
+                        chain_step = true;
+                        continue;
+                    }
+                    return ctx.mark_cyclic(w, close, pos, false);
+                }
+                // An ancestor cycle survives even when the arguments differ
+                // or an argument has no value that can be compared yet.
+                if self.store.v(w).parent == Some(a)
+                    && self
+                        .store
+                        .v(a)
+                        .extra
+                        .as_ref()
+                        .is_some_and(|e| e.inline_ancestor_cycle)
+                {
+                    return ctx.mark_cyclic(w, close, pos, true);
+                }
+            }
             if n.arc != w {
                 continue;
             }
@@ -1225,7 +1330,10 @@ impl Engine {
         let reference = match &val {
             Value::Top => true,
             Value::Vertex(w) => {
-                !self.store.v(*w).conjuncts.is_empty() && self.store.v(*w).forward.is_none()
+                // Structure sharing retains the reference conjunct, including
+                // the definition it names. Only a selected disjunct replaces it.
+                let node = self.store.v(*w);
+                !node.conjuncts.is_empty() && (node.forward.is_none() || node.shared)
             }
             _ => false,
         };
@@ -1243,7 +1351,7 @@ impl Engine {
                 ctx.update_cyclic_status(close);
             }
             Value::Vertex(w) => {
-                if !self.store.v(w).conjuncts.is_empty() && self.store.v(w).forward.is_none() {
+                if reference {
                     // A value with conjuncts (temporary or field): unify its conjuncts.
                     self.add_vertex(ctx, w, close, pos);
                     return;
