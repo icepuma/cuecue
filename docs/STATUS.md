@@ -35,7 +35,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | cuenv cases | 114 / 115 | `services-api` still fails |
 | Standard-library cases | 57 / 57 | |
 | Export corpus (CLI bytes) | values 926/926, `--out yaml` 430/430 | about 92 cases still differ, almost all in error text |
-| CLI test scripts (upstream `testdata/script`) | 481 pass, 9 fail, 31 unsupported | |
+| CLI test scripts (upstream `testdata/script`) | 486 pass, 4 fail, 31 unsupported | |
 | JSON Schema / OpenAPI / CRDs, both directions | all of Go's cases | |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `cue trim` | 89 / 92 | |
@@ -84,9 +84,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [ ] A pattern alias referenced outside its pattern (`labels.txtar`, `Z`) gives
       two extra compiler errors cue doesn't (`unreferenced alias…`, `reference "Z" not found`).
 
-- [ ] Remaining failing scripts: `eval_try_err`, `export_incomplete`,
-      `export_issue3986`, `vet_issue1319`, `encoding_comments` (plus the
-      language ones above).
+- [x] `encoding_comments`, `vet_issue1319`, `export_incomplete`.
+- [ ] Remaining failing scripts: `export_issue3986` (CLI agent), `eval_try_err`
+      (needs the `try` experiment), plus the language ones above.
 - [x] `openapi generate` in the CLI reports Go's `openapiError`.
 - [x] `can_share` (`engine/share.rs`) follows Go's `shareIfPossible` (except the
       `ClosedRecursive` timing, in `docs/SHORTCUTS.md`); was: differs: refuses
