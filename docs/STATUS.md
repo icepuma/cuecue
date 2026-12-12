@@ -35,7 +35,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | cuenv cases | 114 / 115 | `services-api` still fails |
 | Standard-library cases | 57 / 57 | |
 | Export corpus (CLI bytes) | values 926/926, `--out yaml` 430/430 | about 92 cases still differ, almost all in error text |
-| CLI test scripts (upstream `testdata/script`) | 479 pass, 11 fail, 31 unsupported | 480 with the pending `def_comments` fix |
+| CLI test scripts (upstream `testdata/script`) | 481 pass, 9 fail, 31 unsupported | |
 | JSON Schema / OpenAPI / CRDs, both directions | all of Go's cases | |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `cue trim` | 89 / 92 | |
@@ -50,7 +50,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Needs one green full check (earlier runs were frozen by the Mac sleeping).
 - [x] `def_comments`: fix is uncommitted in the runner's worktree
       (`worktree-agent-a617944054fd42b44`); verify, commit, merge.
-- [ ] `alias_target_version` script (runner, next).
+- [x] `alias_target_version` script (Go's `carriedExperiments`).
 - [ ] Go's `astutil.Resolve` checks after parsing ("cannot have both alias and
       field…", "alias redeclared", …) as parse errors, one shared copy in
       `cuecue-syntax` (inspect, `worktree-agent-a7de8af31371d14e3`).
