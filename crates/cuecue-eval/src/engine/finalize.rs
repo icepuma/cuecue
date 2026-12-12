@@ -103,6 +103,13 @@ impl Engine {
             .map(|(_, b)| b.clone())
     }
 
+    pub(super) fn fatal_child(&self, a: VertexId) -> Option<(VertexId, std::sync::Arc<Bottom>)> {
+        if self.store.v(a).arc_type > ArcType::Required {
+            return None;
+        }
+        self.fault(a).filter(|(_, b)| !b.is_incomplete())
+    }
+
     fn finalize_inner(&mut self, v: VertexId) {
         self.expand(v);
         let t = self.store.deref(v);
@@ -168,27 +175,19 @@ impl Engine {
                 self.finalize(a);
                 // Go's `failsDisjunct`: in a disjunct, a field that fails fails the disjunct,
                 // so the remaining fields need no evaluation.
-                let failed = (self.store.v(self.store.deref(a)).err.as_ref())
-                    .is_some_and(|e| !e.is_incomplete());
-                if failed && at <= ArcType::Required && self.in_disjunct(v) {
+                if self.fatal_child(a).is_some() && self.in_disjunct(v) {
                     break;
                 }
             }
         }
         // Go's `completeAllArcs`: the first fatal error of a field (or required field) that
         // `faultsParent` becomes the error of `v` (`AddChildError`).
-        if self.store.v(v).err.is_none() {
-            let fault = arcs
-                .iter()
-                .filter(|&&a| {
-                    matches!(
-                        self.store.v(a).arc_type,
-                        ArcType::Member | ArcType::Required
-                    )
-                })
-                .find_map(|&a| self.fault(a).filter(|(_, b)| !b.is_incomplete()));
-            if let Some(f) = fault {
-                self.store.vm(v).extra().child_err = Some(f);
+        if let Some(f) = arcs.iter().find_map(|&a| self.fatal_child(a)) {
+            // AddChildError keeps the parent's own message and the worse code.
+            match &mut self.store.vm(v).err {
+                Some(own) if own.code > f.1.code => std::sync::Arc::make_mut(own).code = f.1.code,
+                Some(_) => {}
+                None => self.store.vm(v).extra().child_err = Some(f),
             }
         }
         let x = self.store.v(v);

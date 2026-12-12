@@ -184,6 +184,8 @@ pub struct Engine {
     /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
     /// the errors its `Validate` makes are.
     pub(crate) validator_src: crate::ir::Pos,
+    /// The reference being evaluated as an operand by Go's unifyNode.
+    operand_source: Option<(VertexId, crate::ir::Pos)>,
     /// A builtin is validating a `cue.Value` in a fresh Go `OpContext`. Errors
     /// added to that context separately from the vertex stay local to it.
     pub(crate) value_validation: bool,
@@ -260,6 +262,7 @@ impl Engine {
             exhausted: false,
             next_call: 0,
             validator_src: crate::ir::Pos::NONE,
+            operand_source: None,
             value_validation: false,
             call_parts: false,
             env_chains: FxMap::default(),

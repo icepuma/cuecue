@@ -730,6 +730,7 @@ cue/benchmarks/issue3334 yaml
 cue/benchmarks/issue3514
 cue/benchmarks/issue3514 yaml
 cue/benchmarks/issue3517
+cue/benchmarks/issue3517 msg
 cue/benchmarks/issue3633
 cue/benchmarks/issue3633 yaml
 cue/benchmarks/issue4513

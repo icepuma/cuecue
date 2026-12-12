@@ -8,7 +8,7 @@ use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, LetId, ListElem, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
-use crate::store::{ConjExpr, VertexId};
+use crate::store::{ConjExpr, Status, VertexId};
 use crate::value::Value;
 
 /// A bytes literal: `'a\'b'`.
@@ -165,6 +165,25 @@ impl Engine {
         }
     }
 
+    /// `NewPosf` saves the current fields before their parent can acquire this
+    /// error. Only copy the field IDs and let bindings. Their values stay live.
+    pub(super) fn message_value(&mut self, w: VertexId) -> VertexId {
+        let x = self.store.v(w);
+        if x.status == Status::Final || !(x.is_struct || x.is_list) {
+            return w;
+        }
+        let mut copy = crate::store::Vertex::new(x.label, x.parent);
+        copy.status = Status::Final;
+        copy.is_list = x.is_list;
+        copy.is_struct = x.is_struct;
+        copy.is_disjunct = x.is_disjunct;
+        copy.arcs.clone_from(&x.arcs);
+        if !x.let_arcs().is_empty() {
+            copy.extra().let_arcs = x.let_arcs().to_vec();
+        }
+        self.store.push_vertex(copy)
+    }
+
     pub(crate) fn render_error(&mut self, err: &mut std::sync::Arc<Bottom>) {
         if err.deferred.as_ref().is_none_or(|d| d.values.is_empty()) && err.children.is_empty() {
             return;
@@ -238,7 +257,7 @@ impl Engine {
     }
 
     /// A field or element, so that an error in it prints with its path.
-    fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32) {
+    fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32, failed: bool) {
         // The error being built includes its own enclosing value. Go's
         // compactNode prints only bottom when an error would repeat itself.
         if self
@@ -251,7 +270,12 @@ impl Engine {
         }
         // Go's compact printer: a field not evaluated yet (no `BaseValue`, as the arcs of an
         // inline value only completed shallowly) is printed as its conjuncts.
-        if self.store.v(a).status == crate::store::Status::Unprocessed {
+        if self.store.v(a).status == Status::Unprocessed {
+            // completeAllArcs leaves the cycle placeholder after a failed field.
+            if failed {
+                s.push_str("_|_(cycle error)");
+                return;
+            }
             let cs = self.store.v(a).conjuncts.clone();
             for (i, c) in cs.iter().enumerate() {
                 if i > 0 {
@@ -265,6 +289,12 @@ impl Engine {
             return;
         }
         self.expand(a);
+        if let Some((origin, b)) = self.fault(a)
+            && origin != a
+        {
+            self.write_bottom(s, &b, Some(origin));
+            return;
+        }
         // Go's printShared only uses a reference for a shared vertex with
         // children. Scalars keep their value, including in let bindings.
         let t = self.store.deref(a);
@@ -345,6 +375,7 @@ impl Engine {
         if x.is_list {
             s.push('[');
             let mut first = true;
+            let mut failed = false;
             for a in x.arcs {
                 if self.store.v(a).label.as_index().is_none() {
                     continue;
@@ -353,7 +384,8 @@ impl Engine {
                     s.push(',');
                 }
                 first = false;
-                self.write_arc(s, a, depth + 1);
+                self.write_arc(s, a, depth + 1, failed);
+                failed |= x.is_disjunct && self.fatal_child(a).is_some();
             }
             // Go prints an open list by its elements only.
             s.push(']');
@@ -362,6 +394,7 @@ impl Engine {
         if x.is_struct {
             s.push('{');
             let mut first = true;
+            let mut failed = false;
             let mut lets = x.let_arcs().iter().peekable();
             for i in 0..=x.arcs.len() {
                 while let Some(l) = lets.next_if(|l| l.at <= i) {
@@ -372,7 +405,7 @@ impl Engine {
                     first = false;
                     self.write_let(s, id, env.is_none());
                     if let Some(&a) = env.and_then(|e| self.let_memo.get(&(e, id))) {
-                        self.write_arc(s, a, depth + 1);
+                        self.write_arc(s, a, depth + 1, failed);
                     } else {
                         self.write_expr(s, self.prog.let_expr(id), depth + 1);
                     }
@@ -393,7 +426,8 @@ impl Engine {
                     _ => {}
                 }
                 s.push(':');
-                self.write_arc(s, a, depth + 1);
+                self.write_arc(s, a, depth + 1, failed);
+                failed |= x.is_disjunct && self.fatal_child(a).is_some();
             }
             s.push('}');
             return;

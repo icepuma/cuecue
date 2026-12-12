@@ -326,7 +326,12 @@ impl Engine {
     pub(crate) fn resolve_vertex(&mut self, x: ExprId, env: EnvId) -> EvalResult<VertexId> {
         let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
         if let Some(w) = r? {
+            // unifyNode keeps the operand source while it evaluates the reference.
+            let outer = self
+                .operand_source
+                .replace((self.store.deref(w), self.prog.pos(x)));
             self.process_ref(w);
+            self.operand_source = outer;
             return Ok(w);
         }
         match self.eval_expr(x, env) {
@@ -452,7 +457,10 @@ impl Engine {
                 .map(std::sync::Arc::as_ptr)
                 == px.err.as_ref().map(std::sync::Arc::as_ptr)
             && px.err.is_some();
+        // During completeAllArcs a struct can still read its declared fields.
+        let arc = self.store.arc(p, label);
         if let Some(e) = &px.err
+            && !(px.status == Status::Finalizing && px.is_struct && arc.is_some())
             && !let_errs_pending
             && !blocked
             && (!e.is_incomplete() || (e.code != ErrCode::Cycle && px.status != Status::Expanding))
@@ -462,7 +470,7 @@ impl Engine {
         // Go's `unblockTasks`: an arc no waiting task declares is absent.
         let expanding = px.status == Status::Expanding && !self.absent_now(p, label);
         let scalar = px.scalar.clone();
-        match self.store.arc(p, label) {
+        match arc {
             Some(a) => {
                 let at = self.store.v(a).arc_type;
                 match at {

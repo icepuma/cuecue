@@ -1710,6 +1710,42 @@ mod tests {
     }
 
     #[test]
+    fn custom_error_inherits_the_severity_of_a_child_conflict() {
+        let errors =
+            export_diagnostics("x: {a:1, b:{v:1,w:1}, *{} | error(\"bad\")}\nx:b:#D\n#D:{}");
+        assert_eq!(errors[0].msg, "3 errors in empty disjunction:");
+        assert_eq!(errors[1].msg, "field not allowed");
+        assert_eq!(errors[2].msg, "field not allowed");
+        assert_eq!(errors[3].msg, "bad");
+    }
+
+    #[test]
+    fn for_source_looks_up_shared_self_before_expansion() {
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", "@experiment(aliasv2)\nlet G = self\na:1\n#y: {b:[G], c:[for e in b for k,v in e {v}]}.c").unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn custom_error_reads_the_parent_before_it_fails() {
+        let errors = export_diagnostics(
+            r#"@experiment(aliasv2)
+x: {b:1, *{b:2} | error("bad \(self)")}"#,
+        );
+        assert_eq!(errors[0].msg, "bad {b:1}");
+        let errors = export_diagnostics(
+            r#"@experiment(aliasv2)
+x: {a:1, b:{v:1,w:1}, name:string, *{} | error("bad \(self)")}
+x:b:#D
+#D:{}"#,
+        );
+        assert_eq!(
+            errors[3].msg,
+            "bad {a:1,b:_|_(x.b.v: field not allowed (and 1 more errors)),name:_|_(cycle error)}"
+        );
+    }
+
+    #[test]
     fn custom_error_interpolates_each_part_independently() {
         let errors = export_diagnostics(r#"x: error("value \({x:1}) \(1 & 2) \(1+2)")"#);
         assert_eq!(errors.len(), 1);

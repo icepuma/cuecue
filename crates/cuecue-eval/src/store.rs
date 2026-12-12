@@ -498,10 +498,14 @@ pub(crate) const INDEX_THRESHOLD: usize = 8;
 
 impl Store {
     pub(crate) fn new_vertex(&mut self, label: Label, parent: Option<VertexId>) -> VertexId {
-        let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
         let mut x = Vertex::new(label, parent);
         x.closed_recursive |= parent.is_some_and(|p| self.v(p).closed_recursive);
         x.in_temp = parent.is_some_and(|p| self.v(p).in_temp);
+        self.push_vertex(x)
+    }
+
+    pub(crate) fn push_vertex(&mut self, x: Vertex) -> VertexId {
+        let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
         self.vertices.push(x);
         id
     }

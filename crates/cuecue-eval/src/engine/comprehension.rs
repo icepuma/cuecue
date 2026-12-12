@@ -287,6 +287,8 @@ impl Engine {
             return None;
         }
         let w = self.resolve(src, env).ok()??;
+        // A for clause looks up its source before requesting its field set.
+        self.process_ref(w);
         let w = self.store.deref(w);
         let x = self.store.v(w);
         let frozen = self

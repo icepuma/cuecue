@@ -103,6 +103,10 @@ impl Engine {
             .waiting_disjunctions
             .first()
             .map_or(ctx.disjunction_source, |w| w.1);
+        let source = match self.operand_source {
+            Some((target, pos)) if target == v && source.is_none() => pos,
+            _ => source,
+        };
         let disjs = ctx.disjunctions.clone();
         let ex = self.store.v(v).extra.as_ref();
         let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());

@@ -14,19 +14,26 @@ use crate::value::Value;
 /// reports it as a cycle with the field it names.
 const IN_PROGRESS: &str = "cycle in evaluation";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadMode {
+    Value,
+    Concrete,
+    ErrorArgument,
+}
+
 impl Engine {
     /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
     /// vertices; errors as [`Value::Bottom`].
     pub(crate) fn eval_expr(&mut self, e: ExprId, env: EnvId) -> Value {
-        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, false))
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Value))
     }
 
     /// Go's concrete requests concreteKnown for an operator operand.
     pub(super) fn eval_operand(&mut self, e: ExprId, env: EnvId) -> Value {
-        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, true))
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Concrete))
     }
 
-    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, concrete: bool) -> Value {
+    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
         }
@@ -84,7 +91,7 @@ impl Engine {
                 // Go evalStateCI: a concrete operand outside an evaluating
                 // disjunct cannot read the speculative value of that disjunct.
                 Ok(Some(w))
-                    if concrete
+                    if mode == ReadMode::Concrete
                         && self.disjunct_of.contains_key(&w)
                         && self.parked.last().is_none_or(|c| {
                             self.store.v(c.v).is_disjunct || self.store.v(c.v).scalar.is_none()
@@ -98,6 +105,15 @@ impl Engine {
                     b.path = self.parked.last().map(|c| self.err_path(c.v));
                     Value::bottom(b.at(pos).primary_if_placed())
                 }
+                // EvaluateKeepState can read the field set of a pending struct.
+                Ok(Some(w))
+                    if mode == ReadMode::ErrorArgument && {
+                        let x = self.store.v(self.store.deref(w));
+                        x.status == Status::Expanding && x.is_struct && x.err.is_none()
+                    } =>
+                {
+                    Value::Vertex(self.store.deref(w))
+                }
                 Ok(Some(w)) => match self.read_operand(w) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to. So is one whose evaluation only
@@ -106,7 +122,7 @@ impl Engine {
                     Value::Bottom(b)
                         if b.code == crate::error::ErrCode::Cycle && self.cycle_pending(w) =>
                     {
-                        if concrete
+                        if mode == ReadMode::Concrete
                             && self.store.v(self.store.deref(w)).status == Status::Expanding
                             && let Some(reader) = self.parked.last_mut()
                         {
@@ -1038,6 +1054,12 @@ impl Engine {
                         Err(b) => (b, None),
                     }
                 }
+                _ if error_site.is_some() => (
+                    crate::engine::grow_stack(|| {
+                        self.eval_expr_inner(x, env, ReadMode::ErrorArgument)
+                    }),
+                    None,
+                ),
                 _ => (self.eval_expr(x, env), None),
             };
             let c = self.concrete(&v);
@@ -1059,7 +1081,7 @@ impl Engine {
                     out.extend_from_slice(self.fmt_value(&c).as_bytes());
                     if let Value::Vertex(w) = c {
                         inputs.extend(self.node_positions(w));
-                        values.push((start..out.len(), w));
+                        values.push((start..out.len(), self.message_value(w)));
                     } else {
                         inputs.extend(self.arg_pos(&v, Some((x, env))));
                     }

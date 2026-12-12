@@ -245,7 +245,12 @@ impl Engine {
         let w = self.store.deref(w);
         let x = self.store.v(w);
         // Once expansion finishes, even an absent field has a definite answer.
-        if x.status >= Status::Expanded && x.err.is_none() {
+        // A definite failure also resolves a pending operand read.
+        if x.status >= Status::Expanded
+            && x.err
+                .as_ref()
+                .is_none_or(|e| label.is_none() && !e.is_incomplete())
+        {
             return true;
         }
         match label {

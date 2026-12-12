@@ -756,7 +756,8 @@ impl Call<'_> {
             && self.eng.store.v(w).is_list
         {
             self.eng.finalize(w);
-            if let Some((_, b)) = self.eng.fault(w) {
+            if let Some((_, mut b)) = self.eng.fault(w) {
+                self.eng.render_error(&mut b);
                 return Err(CallError::from_bottom(&b));
             }
         }

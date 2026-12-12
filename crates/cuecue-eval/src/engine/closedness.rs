@@ -516,11 +516,13 @@ impl Engine {
                 if self.store.v(a).status < crate::store::Status::Finalizing {
                     self.inherit_groups(a, label, disallowing);
                 }
-                // Go reports the field's label.
-                // Go's `NewErrf` is at the source being evaluated (`OpContext.src`): the
-                // validator whose argument completed the vertex, if any.
+                // NewErrf uses the source that forced the field check, then its labels.
                 let mut b = Bottom::eval("field not allowed")
-                    .at(self.validator_src)
+                    .at(if self.validator_src.is_none() {
+                        self.operand_source.map_or(Pos::NONE, |(_, pos)| pos)
+                    } else {
+                        self.validator_src
+                    })
                     .primary_if_placed();
                 for c in &self.store.v(a).conjuncts {
                     use crate::store::ConjExpr;
