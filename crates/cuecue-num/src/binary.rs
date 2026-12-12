@@ -2,7 +2,7 @@
 use dashu_int::{UBig, ops::BitTest as _};
 use std::cmp::Ordering;
 
-/// `m × 2^e`; `m` is normalised to exactly `prec` bits by [`round`].
+/// `m × 2^e`; `m` is normalised to exactly `prec` bits by `round`.
 #[derive(Clone, Debug)]
 pub struct BigFloat {
     pub m: UBig,
