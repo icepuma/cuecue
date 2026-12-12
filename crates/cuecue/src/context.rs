@@ -1717,6 +1717,28 @@ mod tests {
     }
 
     #[test]
+    fn required_let_keeps_fields_for_later_selectors() {
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str(
+                "x.cue",
+                "a: {b!: {c!: int, k: 3}}\nlet x = a.b\no: x.c\np: x\nq: x.k + 1\n",
+            )
+            .unwrap();
+        let mut error = ctx.export_json(value).unwrap_err();
+        error.sanitize(std::path::Path::new("."));
+        assert_eq!(
+            error.to_string(),
+            "a.b: field is required but not present:
+    ./x.cue:1:5
+p: required field missing: b:
+    ./x.cue:2:11
+o: required field missing: c:
+    ./x.cue:3:6"
+        );
+    }
+
+    #[test]
     fn failed_bound_is_reported_at_the_bound_first() {
         let e = export_err("b: 5\nb: <3\n");
         let (msg, pos) = &e[0];

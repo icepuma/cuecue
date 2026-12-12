@@ -372,7 +372,7 @@ impl Engine {
         let w = match self.prog.ir(r).clone() {
             Ir::FieldRef { label, .. } => {
                 let p = self.store.env(env).vertex;
-                self.lookup(p, label, pos, true).ok()?
+                self.lookup(p, label, pos, None).ok()?
             }
             Ir::LetRef { id, .. } => {
                 let x = self.prog.let_expr(id);
@@ -388,7 +388,7 @@ impl Engine {
             Ir::ValueRef { .. } => {
                 let x = *self.store.env(env);
                 match x.label {
-                    Some(l) => self.lookup(x.vertex, l, pos, true).ok()?,
+                    Some(l) => self.lookup(x.vertex, l, pos, None).ok()?,
                     None => x.vertex,
                 }
             }

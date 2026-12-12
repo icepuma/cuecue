@@ -249,7 +249,7 @@ impl Runtime {
         let mut cur = v;
         for name in path {
             let l = Label::ident(&mut self.eng.int, name, &scope);
-            cur = self.eng.lookup_arc(cur, l, Pos::NONE, false).ok()?;
+            cur = self.eng.lookup_arc(cur, l, Pos::NONE, None).ok()?;
         }
         Some(cur)
     }
@@ -784,7 +784,7 @@ impl Runtime {
 
     /// Field `l` of `v` if it exists as a regular, hidden or definition field (or element).
     pub fn lookup_label(&mut self, v: VertexId, l: Label) -> Option<VertexId> {
-        let w = self.eng.lookup(v, l, Pos::NONE, false).ok()?;
+        let w = self.eng.lookup(v, l, Pos::NONE, None).ok()?;
         self.eng.expand(w);
         (self.eng.store.v(w).arc_type == crate::ir::ArcType::Member).then_some(w)
     }

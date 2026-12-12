@@ -556,6 +556,7 @@ impl Engine {
 
     fn add_expr_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         self.count_conjunct(ctx, Some(e));
+        let target = ctx.v;
         let pos = self.prog.pos(e);
         ctx.mark_non_cyclic(close);
         match self.prog.ir(e) {
@@ -648,7 +649,7 @@ impl Engine {
             | Ir::SelfRef
             // Resolved with the vertex's state parked, as Go's `handleResolver` task runs:
             // a lookup in the vertex meanwhile may run the tasks it has not started.
-            | Ir::Import(_) => match self.parked(ctx, |s| s.resolve(e, env)) {
+            | Ir::Import(_) => match self.parked(ctx, |s| s.resolve_into(e, env, Some(target))) {
                 Ok(Some(w)) => {
                     // Go's `addResolver`: the reference is where what it brings in came from.
                     // Go's `crossesDefinition`: selecting from an inline struct into a

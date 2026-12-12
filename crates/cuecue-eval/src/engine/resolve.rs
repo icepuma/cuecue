@@ -12,7 +12,18 @@ impl Engine {
     /// Resolves a reference-like expression to the vertex it denotes. `Ok(None)` means the
     /// expression is not a reference and must be evaluated as a value.
     pub(crate) fn resolve(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
-        let w = self.resolve_ref(e, env)?;
+        self.resolve_into(e, env, None)
+    }
+
+    /// A resolver task can receive a required arc and a diagnostic together.
+    /// Expression evaluation has no destination for a partial result.
+    pub(crate) fn resolve_into(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        target: Option<VertexId>,
+    ) -> EvalResult<Option<VertexId>> {
+        let w = self.resolve_ref(e, env, target)?;
         if self.disjunct_of.is_empty() {
             return Ok(w);
         }
@@ -20,13 +31,18 @@ impl Engine {
         Ok(w.map(|w| self.current_disjunct(self.store.deref(w), site)))
     }
 
-    fn resolve_ref(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
+    fn resolve_ref(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        target: Option<VertexId>,
+    ) -> EvalResult<Option<VertexId>> {
         let pos = self.prog.pos(e);
         match self.prog.ir(e).clone() {
             Ir::FieldRef { up, label } => {
                 let env = self.env_up(env, up);
                 let p = self.store.env(env).vertex;
-                self.lookup_ref(e, p, label, pos, true).map(Some)
+                self.lookup_ref(e, p, label, pos, target).map(Some)
             }
             Ir::LetRef { up, id, .. } => {
                 let env = self.env_up(env, up);
@@ -43,7 +59,7 @@ impl Engine {
                 let env = self.env_up(env, up);
                 let x = *self.store.env(env);
                 match x.label {
-                    Some(l) => self.lookup(x.vertex, l, pos, true).map(Some),
+                    Some(l) => self.lookup(x.vertex, l, pos, target).map(Some),
                     None => Ok(Some(x.vertex)),
                 }
             }
@@ -53,7 +69,7 @@ impl Engine {
                 let w = self.resolve_vertex(x, env)?;
                 self.operand_node(e, x, w, label.is_data())?;
                 // Go reports selector errors at the selector (`b` of `x.b`).
-                self.lookup_ref(e, w, label, self.prog.sel_pos(x), false)
+                self.lookup_ref(e, w, label, self.prog.sel_pos(x), target)
                     .map(Some)
             }
             Ir::Index { x, index } => {
@@ -65,7 +81,7 @@ impl Engine {
                 };
                 let label = self.index_label(index, &raw, env, pos)?;
                 // Go reports at the index (`x.Src.Index.Pos()`).
-                self.lookup_ref(e, w, label, self.prog.pos(index), false)
+                self.lookup_ref(e, w, label, self.prog.pos(index), target)
                     .map(Some)
             }
             _ => Ok(None),
@@ -80,9 +96,9 @@ impl Engine {
         base: VertexId,
         label: Label,
         pos: Pos,
-        lexical: bool,
+        target: Option<VertexId>,
     ) -> EvalResult<VertexId> {
-        let result = self.lookup(base, label, pos, lexical);
+        let result = self.lookup(base, label, pos, target);
         if self.trials.is_empty() || !result.as_ref().is_err_and(|e| e.is_incomplete()) {
             return result;
         }
@@ -122,9 +138,9 @@ impl Engine {
             };
             base = trial.target?;
             for key in path {
-                base = self.lookup(base, key, pos, false).ok()?;
+                base = self.lookup(base, key, pos, None).ok()?;
             }
-            if let Ok(arc) = self.lookup(base, label, pos, false) {
+            if let Ok(arc) = self.lookup(base, label, pos, None) {
                 return Some(arc);
             }
         }
@@ -317,18 +333,17 @@ impl Engine {
         }
     }
 
-    /// Looks up arc `label` of `p`, expanding `p` as needed. `lexical` lookups (plain
-    /// identifiers) see the arc even while `p` is still being expanded.
+    /// Look up arc `label` of `p`, expanding `p` as needed.
     pub(crate) fn lookup(
         &mut self,
         p: VertexId,
         label: Label,
         pos: Pos,
-        lexical: bool,
+        target: Option<VertexId>,
     ) -> EvalResult<VertexId> {
         // Go's handleResolver follows shared values except through an opened
         // reference, which also opens the referring field.
-        let r = self.lookup_arc(p, label, pos, lexical).map(|a| {
+        let r = self.lookup_arc(p, label, pos, target).map(|a| {
             if self.shares_opened(a) {
                 a
             } else {
@@ -347,9 +362,8 @@ impl Engine {
         p: VertexId,
         label: Label,
         pos: Pos,
-        lexical: bool,
+        target: Option<VertexId>,
     ) -> EvalResult<VertexId> {
-        let _ = lexical;
         self.expand(p);
         let mut p = self.store.deref(p);
         if self.store.v(p).status == Status::Expanding {
@@ -416,7 +430,17 @@ impl Engine {
                             format!("cannot reference optional field: {n}")
                         };
                         // Go's `NewPosf(pos, …)`.
-                        Err(Bottom::incomplete(msg).at(pos).primary().arc())
+                        let error = Bottom::incomplete(msg).at(pos).primary().arc();
+                        // Vertex.lookup returns arcReturn after AddBottom for ArcRequired.
+                        // A pending let can still expose the arc's fields to a selector.
+                        if at == ArcType::Required
+                            && let Some(v) = target
+                        {
+                            self.add_err(v, error);
+                            Ok(a)
+                        } else {
+                            Err(error)
+                        }
                     }
                 }
             }
