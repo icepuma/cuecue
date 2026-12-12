@@ -513,15 +513,7 @@ impl Engine {
                     e.path = Some(p);
                     // Errors a validator listed on their own (matchN's failed schemas) are
                     // at their paths within the value it checked.
-                    for c in &mut e.children {
-                        if let Some(rel) = c.call_rel.as_deref().filter(|_| c.path.is_none()) {
-                            let mut p = base.clone();
-                            p.extend(rel.iter().copied());
-                            let c = Arc::make_mut(c);
-                            c.path = Some(p);
-                            c.call_rel = None;
-                        }
-                    }
+                    e.resolve_child_paths(&base);
                 }
             }
             e.arc()

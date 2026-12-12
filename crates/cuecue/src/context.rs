@@ -1717,6 +1717,31 @@ mod tests {
     }
 
     #[test]
+    fn nested_validators_keep_field_paths_and_positions() {
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str("x.cue", "x: {b:{}} & matchN(1, [{b:matchN(1, [{a!: _}])}])")
+            .unwrap();
+        let mut error = ctx.export_json(value).unwrap_err();
+        error.sanitize(std::path::Path::new("."));
+        assert_eq!(
+            error.to_string(),
+            "x: invalid value {b:{}} (does not satisfy matchN): 0 matched, expected 1:
+    ./x.cue:1:13
+    ./x.cue:1:4
+    ./x.cue:1:20
+x.b: invalid value {} (does not satisfy matchN): 0 matched, expected 1:
+    ./x.cue:1:27
+    ./x.cue:1:7
+    ./x.cue:1:34
+x.b.a: field is required but not present:
+    ./x.cue:1:27
+    ./x.cue:1:7
+    ./x.cue:1:39"
+        );
+    }
+
+    #[test]
     fn required_let_keeps_fields_for_later_selectors() {
         let mut ctx = super::Context::new();
         let value = ctx

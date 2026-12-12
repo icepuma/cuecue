@@ -134,6 +134,7 @@ cmd/eval_incomplete.1 msg
 cmd/eval_incomplete.2
 cmd/eval_incomplete.2 msg
 cmd/eval_incomplete.3
+cmd/eval_incomplete.3 msg
 cmd/eval_incomplete.4
 cmd/eval_incomplete.4 msg
 cmd/eval_issue2944.1

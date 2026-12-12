@@ -51,6 +51,21 @@ pub struct Bottom {
 }
 
 impl Bottom {
+    pub(crate) fn resolve_child_paths(&mut self, base: &[Label]) {
+        for child in &mut self.children {
+            if child.path.is_some() || child.call_rel.is_none() && child.children.is_empty() {
+                continue;
+            }
+            let child = Arc::make_mut(child);
+            if let Some(rel) = child.call_rel.take() {
+                let mut path = base.to_vec();
+                path.extend_from_slice(&rel);
+                child.path = Some(path);
+            }
+            child.resolve_child_paths(base);
+        }
+    }
+
     pub fn new(code: ErrCode, msg: impl Into<String>) -> Bottom {
         Bottom {
             code,

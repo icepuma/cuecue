@@ -419,6 +419,8 @@ pub struct CallError {
     /// Made by [`Call::final_errors`]'s check itself rather than an error the value already
     /// had (Go's `Validate` makes it with `ctx.Newf`, at the call).
     pub at_call: bool,
+    /// The first position is the source of an existing error.
+    pub primary: bool,
 }
 
 impl CallError {
@@ -431,31 +433,22 @@ impl CallError {
             pos: Vec::new(),
             path: None,
             at_call: false,
+            primary: false,
         }
     }
 
     pub fn incomplete(msg: impl Into<String>) -> CallError {
         CallError {
-            msg: msg.into(),
             incomplete: true,
-            raw: false,
-            children: Vec::new(),
-            pos: Vec::new(),
-            path: None,
-            at_call: false,
+            ..Self::new(msg)
         }
     }
 
     /// An error reported verbatim.
     pub fn raw(msg: impl Into<String>) -> CallError {
         CallError {
-            msg: msg.into(),
-            incomplete: false,
             raw: true,
-            children: Vec::new(),
-            pos: Vec::new(),
-            path: None,
-            at_call: false,
+            ..Self::new(msg)
         }
     }
 
@@ -479,17 +472,24 @@ impl CallError {
     /// Like any error of a builtin, it is reported in a call as `error in call to F: ...`
     /// (Go wraps every error a builtin returns).
     pub(crate) fn from_bottom(b: &Bottom) -> CallError {
+        Self::from_bottom_in(b, None)
+    }
+
+    /// Validation reports paths relative to the checked value. Ordinary calls
+    /// wrap their errors at the call site and do not expose argument paths.
+    fn from_bottom_in(b: &Bottom, root: Option<&[Label]>) -> CallError {
         CallError {
             msg: b.msg.clone(),
             incomplete: b.is_incomplete(),
             raw: false,
             pos: b.pos.clone(),
-            path: None,
+            path: root.and_then(|r| b.path.as_deref()?.strip_prefix(r).map(<[_]>::to_vec)),
             at_call: false,
+            primary: b.primary,
             children: b
                 .children
                 .iter()
-                .map(|c| CallError::from_bottom(c))
+                .map(|c| Self::from_bottom_in(c, root))
                 .collect(),
         }
     }
@@ -942,13 +942,12 @@ impl Call<'_> {
     fn validate_with(&mut self, v: &Val, cfg: crate::validate::Config) -> Vec<CallError> {
         let w = self.eng.value_vertex(v.0.clone());
         let errs = self.eng.validate_all(w, cfg);
-        let root = self.eng.path_of(w).len();
+        let root = self.eng.path_of(w);
         errs.iter()
             .map(|e| CallError {
-                raw: false,
-                path: Some(e.path.get(root..).unwrap_or_default().to_vec()),
+                path: Some(e.path.get(root.len()..).unwrap_or_default().to_vec()),
                 at_call: e.made,
-                ..CallError::from_bottom(&e.err)
+                ..CallError::from_bottom_in(&e.err, Some(&root))
             })
             .collect()
     }
@@ -1133,6 +1132,7 @@ impl Engine {
             b = b.at(src).primary();
         }
         b = b.at_all(&e.pos);
+        b.primary |= e.primary;
         b.children = e
             .children
             .into_iter()
@@ -1141,13 +1141,13 @@ impl Engine {
                 let at_call = c.at_call;
                 let c = CallError { raw: e.raw, ..c };
                 let mut b = Engine::call_error(f, c, src, validating, validator_src);
-                b.call_rel = rel.map(Into::into);
+                if !wrap {
+                    b.call_rel = rel.map(Into::into);
+                }
                 // One `Validate` made while the validator ran (`ctx.Newf`) is at the call; one
                 // the value already had keeps its own position.
                 if at_call && !validator_src.is_none() {
-                    b.pos.retain(|p| *p != validator_src);
-                    b.pos.insert(0, validator_src);
-                    b.primary = true;
+                    b = b.first_at(validator_src).primary();
                 }
                 Arc::new(b)
             })

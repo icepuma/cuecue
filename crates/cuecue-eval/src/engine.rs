@@ -676,6 +676,9 @@ impl Engine {
         if !x.scalar_pos.is_none() {
             out.push(x.scalar_pos);
         }
+        if x.conjuncts.is_empty() {
+            out.extend_from_slice(&x.pos);
+        }
         for c in &x.conjuncts {
             match &c.expr {
                 ConjExpr::Expr(e) => out.push(self.prog.pos(*e)),
