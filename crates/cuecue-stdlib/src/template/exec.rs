@@ -6,7 +6,7 @@ use super::fmt;
 use super::funcs::{self, ParamType};
 use super::node::{Arg, Branch, Command, Node, Pipe, Var};
 use super::parse::TreeSet;
-use super::value::{Data, Go, Method, Object, Output, Val};
+use super::value::{Argument, Data, Go, Method, Object, Parameter, Val};
 
 const MAX_EXEC_DEPTH: usize = 100_000;
 
@@ -57,6 +57,7 @@ impl At<'_> {
 
 pub(crate) struct State<'a> {
     references: &'a [Data],
+    results: &'a boxcar::Vec<Data>,
     set: &'a TreeSet,
     text: &'a str,
     name: &'a str,
@@ -118,6 +119,14 @@ impl Ind<'_> {
 }
 
 pub(crate) fn indirect_val(v: Val<'_>) -> (Ind<'_>, bool) {
+    if let Val::V(Go::Object(o), _) = &v
+        && let Some(items) = &o.elements
+    {
+        return (
+            Ind::Go(Go::List(super::value::List::new(items, o.name, o.nil))),
+            false,
+        );
+    }
     indirect(v)
 }
 
@@ -132,7 +141,7 @@ pub(crate) fn is_true(v: &Val<'_>) -> bool {
             Go::Uint8(u) => *u != 0,
             Go::Float(f) => *f != 0.0,
             Go::Complex(re, im) => *re != 0.0 || *im != 0.0,
-            Go::Object(o) => !o.nil,
+            Go::Object(o) => !o.nil && o.integer_value() != Some(0),
             Go::Big(_) => true,
             g => g.len().is_some_and(|n| n > 0),
         },
@@ -146,9 +155,11 @@ impl<'a> State<'a> {
         text: &'a str,
         data: &'a Data,
         references: &'a [Data],
+        results: &'a boxcar::Vec<Data>,
     ) -> Self {
         State {
             references,
+            results,
             set,
             text,
             name,
@@ -264,11 +275,11 @@ impl<'a> State<'a> {
     }
 
     fn walk_range_inner(&mut self, dot: &Val<'a>, r: &'a Branch) -> R<()> {
-        let (val, _) = indirect(self.eval_pipeline(dot, Some(&r.pipe))?);
+        let (val, _) = indirect_val(self.eval_pipeline(dot, Some(&r.pipe))?);
         let mark = self.vars.len();
         let ndecl = r.pipe.decl.len();
         match val {
-            Ind::Go(Go::Int(_) | Go::Int64(_) | Go::Uint8(_)) => {
+            _ if let Some(count) = n_of(&val) => {
                 if ndecl > 1 {
                     let v = ind_to_val(val);
                     return Err(self.errorf(format!(
@@ -276,12 +287,15 @@ impl<'a> State<'a> {
                         fmt_val('v', &v)
                     )));
                 }
-                let count = n_of(&val).unwrap_or(0);
                 if count > 0 {
                     for i in 0..count {
                         let elem = match val {
                             Ind::Go(Go::Uint8(_)) => Go::Uint8(u8::try_from(i).unwrap_or(0)),
                             Ind::Go(Go::Int(_)) => Go::Int(i),
+                            Ind::Go(Go::Object(o)) if let Some(n) = &o.integer => {
+                                let index = self.results.push((n.make)(i));
+                                Go::of(&self.results[index]).expect("integer constructor")
+                            }
                             _ => Go::Int64(i),
                         };
                         if self.one_iteration(r, mark, Val::Invalid, &Val::go(elem))? {
@@ -602,6 +616,12 @@ impl<'a> State<'a> {
                     return Err(self.errorf(format!("nil pointer evaluating {typ}.{field_name}")));
                 }
                 if let Some(d) = o.field(field_name) {
+                    if field_name.starts_with(char::is_lowercase) {
+                        return Err(self.errorf(format!(
+                            "{field_name} is an unexported field of struct type {}",
+                            typ.trim_start_matches('*')
+                        )));
+                    }
                     if has_args {
                         return Err(self.errorf(format!(
                             "{field_name} has arguments but cannot be invoked as function"
@@ -638,48 +658,86 @@ impl<'a> State<'a> {
         pipeline: &Val<'a>,
     ) -> R<Val<'a>> {
         let count = args.len() + usize::from(!matches!(pipeline, Val::Missing));
-        let want = usize::from(!matches!(method, Method::Getter(_) | Method::Reference(_)));
+        let want = match method {
+            Method::Getter(_) | Method::Reference(_) => 0,
+            Method::Call(params, _) => params.len(),
+            Method::Invalid(n, _) => *n,
+        };
         if count != want {
             return Err(self.errorf(format!(
                 "wrong number of args for {name}: want {want} got {count}"
             )));
         }
-        let param = if matches!(method, Method::String(_)) {
-            Some(ParamType::String)
-        } else {
-            None
-        };
-        let arg = match args.first() {
-            Some(arg) => self.eval_arg(dot, param, arg)?,
-            None => pipeline.clone(),
-        }
-        .indirect_interface();
         match method {
+            Method::Invalid(_, reason) => Err(self.errorf(if reason.is_empty() {
+                format!("function {name} has 0 return values; should be 1 or 2")
+            } else {
+                format!("invalid function signature for {name}: {reason}")
+            })),
+            Method::Call(params, f) => {
+                let at = self.node;
+                let mut values = Vec::with_capacity(want);
+                for (i, &ty) in params.iter().enumerate() {
+                    let param =
+                        matches!(ty, Parameter::Type("string")).then_some(ParamType::String);
+                    let node = args.get(i);
+                    let value = match node {
+                        Some(a) => self.eval_arg(dot, param, a)?,
+                        None => self.validate_type(pipeline.clone(), param)?,
+                    };
+                    values.push(self.method_argument(value.indirect_interface(), node, ty)?);
+                }
+                self.node = at;
+                let data = f(receiver, &values)
+                    .map_err(|e| self.errorf(format!("error calling {name}: {e}")))?;
+                let index = self.results.push(data);
+                Ok(Val::elem(&self.results[index]).indirect_interface())
+            }
             Method::Reference(index) => self
                 .references
                 .get(*index)
                 .map(|d| Val::elem(d).indirect_interface())
                 .ok_or_else(|| self.errorf("invalid object reference")),
             Method::Getter(d) => Ok(Val::elem(d).indirect_interface()),
-            Method::String(f) => {
-                let Val::V(Go::Str(s, _), _) = self.validate_type(arg, param)? else {
-                    return Err(self.errorf("expected string"));
-                };
-                Ok(match f(receiver, &String::from_utf8_lossy(&s)) {
-                    Output::Ref(v) => Val::elem(v).indirect_interface(),
-                    Output::Text(s) => Val::str(s.into_bytes()),
-                    Output::Nil(o) => Val::go(Go::Object(o)),
-                })
+        }
+    }
+
+    fn method_argument(
+        &self,
+        value: Val<'a>,
+        node: Option<&Arg>,
+        param: Parameter,
+    ) -> R<Argument<'a>> {
+        let (ty, integer, nullable) = match param {
+            Parameter::Type(name) => (name, false, name.starts_with('*') || name == "error"),
+            Parameter::NamedInt(name) => (name, true, false),
+            Parameter::Func(name) => (name, false, true),
+        };
+        match value {
+            Val::V(Go::Object(o), _)
+                if o.name == ty
+                    || ty == "error" && o.methods.iter().any(|(name, _)| *name == "Error") =>
+            {
+                Ok(Argument::Object(o))
             }
-            Method::Object(typ, f) => {
-                if let Val::V(Go::Object(o), _) = arg
-                    && o.name == *typ
-                {
-                    return Ok(Val::str(f(receiver, o).into_bytes()));
+            Val::V(Go::Int(i), _)
+                if ty == "int" || integer && matches!(node, Some(Arg::Number(_))) =>
+            {
+                Ok(Argument::Int(i))
+            }
+            Val::V(Go::Bool(b), _) if ty == "bool" => Ok(Argument::Bool(b)),
+            Val::V(Go::Str(s, _), _) if ty == "string" => {
+                Ok(Argument::String(String::from_utf8_lossy(&s).into_owned()))
+            }
+            Val::Invalid if nullable => Ok(Argument::Nil),
+            Val::Invalid => Err(self.errorf(format!("cannot assign nil to {ty}"))),
+            _ => {
+                if let Some(n @ (Arg::String { .. } | Arg::Number(_) | Arg::Bool { .. })) = node {
+                    return Err(self.errorf(format!("can't handle {n} for arg of type {ty}")));
                 }
                 Err(self.errorf(format!(
-                    "wrong type for value; expected {typ}; got {}",
-                    arg.type_name().unwrap_or("<nil>")
+                    "wrong type for value; expected {ty}; got {}",
+                    value.type_name().unwrap_or("<nil>")
                 )))
             }
         }
@@ -881,6 +939,7 @@ fn value_string(v: &Val<'_>) -> String {
 fn n_of(v: &Ind<'_>) -> Option<i64> {
     match v {
         Ind::Go(Go::Int(n) | Go::Int64(n)) => Some(*n),
+        Ind::Go(Go::Object(o)) => o.integer_value(),
         Ind::Go(Go::Uint8(n)) => Some(i64::from(*n)),
         _ => None,
     }

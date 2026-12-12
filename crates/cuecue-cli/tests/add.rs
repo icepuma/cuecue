@@ -5,6 +5,11 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+#[path = "add/module.rs"]
+mod module;
+#[path = "add/token.rs"]
+mod token;
+
 fn add(dir: &Path, args: &[&str], template: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_cuecue"))
         .current_dir(dir)
@@ -132,5 +137,48 @@ fn package_resolution_and_types() {
             "build.Encoding map[string]string(nil) map[string]bool{\"compact\":false}\n"
         ),
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn context_and_error_methods() {
+    let dir = std::env::temp_dir().join(format!("cuecue-add-context-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("a.cue"),
+        "package demo\nimport (\"strings\"\nm \"math\")\nx:1\n",
+    )
+    .unwrap();
+    fs::write(dir.join("tag.cue"), "// test\n@if(foo)\npackage demo\n").unwrap();
+    check(
+        &dir,
+        &["-n", "a.cue"],
+        concat!(
+            "{{with .Context.NewInstance \"abc\" nil}}{{.ID}}|{{.Dir}}|{{.DirLoc}}|{{.Complete}}|{{eq .Context $.Context}}{{end}}\n",
+            "{{with .ResolutionErr}}{{len .}} {{(index . 1).Position.Line}} {{range .}}{{.Position.Line}}{{end}}\n",
+            "{{range .Unwrap}}{{.Message.Error}}|{{.Position.Line}}\n{{end}}{{end}}",
+            "{{with (index .IgnoredFiles 0).ExcludeReason}}{{.Is nil}}|{{.Position.RelPos}}|{{.Position.Offset}}{{end}}"
+        ),
+        "--- a.cue\n_|abc||<nil>|true\n2 3 23\nimported and not used: \"strings\"|2\nimported and not used: \"math\" as m|3\nfalse|newline|8",
+    );
+    for (template, reason) in [
+        (
+            "{{.ReportError nil}}",
+            "function ReportError has 0 return values; should be 1 or 2",
+        ),
+        (
+            "{{.Context.NewInstance \"foo\" 1}}",
+            "can't handle 1 for arg of type build.LoadFunc",
+        ),
+        (
+            "{{.ResolutionErr.Msg}}",
+            "invalid function signature for Msg: second return value should be error; is []interface {}",
+        ),
+    ] {
+        let out = add(&dir, &["-n", "a.cue"], template);
+        assert!(!out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.trim_end().ends_with(reason), "{err}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }

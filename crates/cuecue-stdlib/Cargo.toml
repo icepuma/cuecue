@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+boxcar = { workspace = true }
 cuecue-syntax = { path = "../cuecue-syntax" }
 dashu-int = { workspace = true }
 regex = { workspace = true }

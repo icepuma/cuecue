@@ -99,6 +99,7 @@ fn truth(v: &Val<'_>) -> bool {
 fn index_arg(index: &Val<'_>, cap: usize) -> Result<usize, String> {
     let x = match index {
         Val::V(Go::Int(i) | Go::Int64(i), false) => *i,
+        Val::V(Go::Object(o), false) if let Some(i) = o.integer_value() => i,
         Val::V(Go::Uint8(u), false) => i64::from(*u),
         Val::Invalid => return Err("cannot index slice/array with nil".into()),
         v => {
@@ -254,6 +255,7 @@ fn basic<'b>(v: &'b Val<'_>) -> Option<Basic<'b>> {
     Some(match g {
         Go::Bool(b) => Basic::Bool(*b),
         Go::Int(i) | Go::Int64(i) => Basic::Int(*i),
+        Go::Object(o) => Basic::Int(o.integer_value()?),
         Go::Uint8(u) => Basic::Uint(u64::from(*u)),
         Go::Float(f) => Basic::Float(*f),
         Go::Complex(r, i) => Basic::Complex(*r, *i),
@@ -324,7 +326,14 @@ fn eq(arg1: &Val<'_>, arg2: &[Val<'_>]) -> Result<bool, String> {
                     if is_nil(&a1) || is_nil(&a) {
                         is_nil(&a) == is_nil(&a1)
                     } else if let (Val::V(Go::Object(x), _), Val::V(Go::Object(y), _)) = (&a1, &a) {
-                        std::ptr::eq(*x, *y)
+                        if y.elements.is_some() {
+                            return Err(format!(
+                                "non-comparable type {}: {}",
+                                fmt_val('s', &a),
+                                type_of(&a)
+                            ));
+                        }
+                        x == y
                     } else if let (Val::V(Go::Big(x), _), Val::V(Go::Big(y), _)) = (&a1, &a) {
                         std::ptr::eq(*x, *y)
                     } else {

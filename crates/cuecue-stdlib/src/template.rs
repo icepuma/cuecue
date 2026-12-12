@@ -22,7 +22,7 @@ use crate::StdError;
 
 pub(crate) use strconv::quote;
 pub(crate) use unicode::decode_rune;
-pub use value::{Data, Method, Object, Output};
+pub use value::{Argument, Data, Method, Object, Parameter};
 
 /// Go's `fmt.Sprintf` for string arguments, including named types for `%T`.
 pub fn sprintf_strings<'a>(
@@ -114,7 +114,16 @@ fn render(
             "template: {name}: {name:?} is an incomplete or empty template"
         )));
     };
-    let mut state = exec::State::new(name, &parsed.trees, &parsed.text, data, references);
+    // Method results can be retained in template variables until rendering ends.
+    let results = boxcar::Vec::new();
+    let mut state = exec::State::new(
+        name,
+        &parsed.trees,
+        &parsed.text,
+        data,
+        references,
+        &results,
+    );
     let dot = value::Val::elem(data).indirect_interface();
     // The parser rejects break and continue outside range, so only errors escape.
     if let Err(exec::Flow::Err(e)) = state.walk_list(&dot, root) {

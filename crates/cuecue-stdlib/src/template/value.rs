@@ -14,6 +14,7 @@ use dashu_int::IBig;
 pub enum Data {
     Null,
     Bool(bool),
+    GoInt(i64),
     Int(i64),
     BigInt(IBig),
     Float(f64),
@@ -28,19 +29,34 @@ pub enum Data {
     Object(std::sync::Arc<Object>),
 }
 
+/// A defined integer type retains its methods on values yielded by range.
+#[derive(Debug)]
+pub(crate) struct NamedInteger {
+    value: i64,
+    pub(crate) make: fn(i64) -> Data,
+}
+
 /// A typed receiver. Fields are stored in declaration order, as in Go's fmt.
 #[derive(Debug)]
 pub struct Object {
     pub name: &'static str,
+    /// Underlying values for a named slice with methods.
+    pub elements: Option<Vec<Data>>,
     pub fields: Vec<(&'static str, Data)>,
     pub methods: Vec<(&'static str, Method)>,
     pub display: Option<String>,
     pub nil: bool,
+    pub(crate) integer: Option<NamedInteger>,
 }
 
 impl PartialEq for Object {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self, other)
+            || (!self.name.starts_with('*')
+                && self.name == other.name
+                && self.nil == other.nil
+                && self.integer_value() == other.integer_value()
+                && self.fields == other.fields)
     }
 }
 
@@ -49,10 +65,24 @@ impl Object {
         Self {
             name,
             fields: Vec::new(),
+            elements: None,
             methods: Vec::new(),
             display: None,
             nil: false,
+            integer: None,
         }
+    }
+
+    /// Define an integer receiver and its constructor for range iteration.
+    pub fn named_integer(name: &'static str, value: i64, make: fn(i64) -> Data) -> Self {
+        Self {
+            integer: Some(NamedInteger { value, make }),
+            ..Self::new(name)
+        }
+    }
+
+    pub fn integer_value(&self) -> Option<i64> {
+        self.integer.as_ref().map(|n| n.value)
     }
 
     pub fn field(&self, name: &str) -> Option<&Data> {
@@ -66,21 +96,35 @@ impl From<Object> for Data {
     }
 }
 
-/// A parameterless getter or a method with one typed argument.
+/// Arguments passed to a method after template type checking.
+#[derive(Debug)]
+pub enum Argument<'a> {
+    Int(i64),
+    Object(&'a Object),
+    String(String),
+    Nil,
+    Bool(bool),
+}
+
+type Callback = fn(&Object, &[Argument<'_>]) -> Result<Data, String>;
+
+/// A named integer accepts integer constants. Function parameters accept nil.
+#[derive(Clone, Copy, Debug)]
+pub enum Parameter {
+    Type(&'static str),
+    NamedInt(&'static str),
+    Func(&'static str),
+}
+
+/// A method exposed by a template receiver.
 #[derive(Debug)]
 pub enum Method {
     Getter(Data),
+    Call(&'static [Parameter], Callback),
+    /// Go rejects a signature with unsupported results before calling it.
+    Invalid(usize, &'static str),
     /// Index in the execution's reference table, for cyclic object graphs.
     Reference(usize),
-    String(for<'a> fn(&'a Object, &str) -> Output<'a>),
-    Object(&'static str, fn(&Object, &Object) -> String),
-}
-
-#[derive(Debug)]
-pub enum Output<'a> {
-    Ref(&'a Data),
-    Text(String),
-    Nil(&'static Object),
 }
 
 /// A non-nil Go value of one of the types a template can see.
@@ -167,7 +211,7 @@ pub(crate) struct List<'a> {
 static NIL: Data = Data::Null;
 
 impl<'a> List<'a> {
-    fn new(data: &'a [Data], name: &'static str, nil: bool) -> Self {
+    pub(super) fn new(data: &'a [Data], name: &'static str, nil: bool) -> Self {
         Self {
             name,
             nil,
@@ -317,6 +361,7 @@ impl<'a> Go<'a> {
             Data::Null => return None,
             Data::Object(o) => Go::Object(o),
             Data::Bool(b) => Go::Bool(*b),
+            Data::GoInt(i) => Go::Int(*i),
             Data::Int(i) => Go::Int64(*i),
             Data::BigInt(b) => Go::Big(b),
             Data::Float(f) => Go::Float(*f),
@@ -347,6 +392,7 @@ impl<'a> Go<'a> {
             Go::Str(_, _) => Kind::String,
             Go::Bytes(_) | Go::List(_) => Kind::Slice,
             Go::Map(..) => Kind::Map,
+            Go::Object(o) if o.integer.is_some() => Kind::Int,
             Go::Big(_) | Go::Object(_) => Kind::Pointer,
         }
     }

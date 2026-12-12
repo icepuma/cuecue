@@ -791,10 +791,16 @@ impl<'a> Loader<'a> {
         let mode = Mode::Named(ip.qualifier.clone());
         if let Some(p) = external {
             let ext_fs = p.fs.clone();
-            let module = ext_fs
+            let mut module = ext_fs
                 .read_file(&join(&join(&p.module_root, "cue.mod"), "module.cue"))
                 .ok()
                 .and_then(|src| parse_module(&p.module_root, &src, "module.cue").ok());
+            if let Some(m) = &mut module {
+                if !p.display_root.is_empty() {
+                    m.display_root = Some(join(&p.display_root, &p.module_root));
+                }
+                m.resolved_module = Some(p.module.clone());
+            }
             let loc = Loc {
                 fs: &*ext_fs,
                 display_root: Some(&p.display_root),

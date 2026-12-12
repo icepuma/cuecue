@@ -7,7 +7,7 @@ use dashu_int::IBig;
 use super::strconv;
 use super::unicode::decode_rune;
 use super::unicode::is_print;
-use super::value::{Data, Go};
+use super::value::{Data, Go, Object};
 
 mod format;
 
@@ -269,7 +269,7 @@ impl Printer {
             Go::List(v) => v.as_ptr().addr(),
             Go::Bytes(v) => v.as_ptr().addr(),
             Go::Map(v, ..) => std::ptr::from_ref(*v).addr(),
-            Go::Object(v) => std::ptr::from_ref(*v).addr(),
+            Go::Object(v) if v.integer.is_none() => std::ptr::from_ref(*v).addr(),
             Go::Big(v) => std::ptr::from_ref(*v).addr(),
             _ => {
                 self.bad_verb(Some(g), verb);
@@ -324,13 +324,6 @@ impl Printer {
     }
 
     fn print_value(&mut self, g: &Go<'_>, verb: char, depth: usize) {
-        if depth > 0
-            && let Go::Big(b) = g
-            && !self.erroring
-        {
-            self.format_big(b, verb);
-            return;
-        }
         match g {
             Go::Bool(b) => self.fmt_bool(g, *b, verb),
             Go::Int(i) | Go::Int64(i) => self.fmt_int(g, i.cast_unsigned(), true, verb),
@@ -384,41 +377,52 @@ impl Printer {
                 }
                 self.buf.push(if self.f.sharp_v { b'}' } else { b']' });
             }
-            Go::Object(o) => {
-                if o.nil {
-                    self.buf.extend_from_slice(b"<nil>");
-                } else if let Some(text) = &o.display {
-                    self.fmt_string(g, text.as_bytes(), verb);
-                } else if depth > 0 && o.name.starts_with('*') {
-                    self.fmt_pointer(g, verb);
-                } else {
-                    if o.name.starts_with('*') {
-                        self.buf.push(b'&');
-                    }
-                    if self.f.sharp_v {
-                        self.buf
-                            .extend_from_slice(o.name.trim_start_matches('*').as_bytes());
-                    }
-                    self.buf.push(b'{');
-                    for (i, (name, field)) in o.fields.iter().enumerate() {
-                        if i > 0 {
-                            self.buf
-                                .extend_from_slice(if self.f.sharp_v { b", " } else { b" " });
-                        }
-                        if self.f.plus_v || self.f.sharp_v {
-                            self.buf.extend_from_slice(name.as_bytes());
-                            self.buf.push(b':');
-                        }
-                        self.print_elem(field, verb, depth + 1);
-                    }
-                    self.buf.push(b'}');
-                }
-            }
+            Go::Object(o) => self.fmt_object(o, verb, depth),
             Go::Big(b) if depth == 0 => {
                 self.buf.push(b'&');
                 self.buf.extend_from_slice(big_struct(b).as_bytes());
             }
+            Go::Big(b) if !self.erroring => self.format_big(b, verb),
             Go::Big(_) => self.fmt_pointer(g, verb),
+        }
+    }
+
+    fn fmt_object(&mut self, o: &Object, verb: char, depth: usize) {
+        let g = &Go::Object(o);
+        if o.nil {
+            self.buf.extend_from_slice(b"<nil>");
+        } else if let Some(text) = &o.display
+            && !self.erroring
+            && !self.f.sharp_v
+            && matches!(verb, 'v' | 's' | 'x' | 'X' | 'q')
+        {
+            // Go only calls String for verbs that accept a string.
+            self.fmt_string(g, text.as_bytes(), verb);
+        } else if let Some(i) = o.integer_value() {
+            self.fmt_int(g, i.cast_unsigned(), true, verb);
+        } else if depth > 0 && o.name.starts_with('*') {
+            self.fmt_pointer(g, verb);
+        } else {
+            if o.name.starts_with('*') {
+                self.buf.push(b'&');
+            }
+            if self.f.sharp_v {
+                self.buf
+                    .extend_from_slice(o.name.trim_start_matches('*').as_bytes());
+            }
+            self.buf.push(b'{');
+            for (i, (name, field)) in o.fields.iter().enumerate() {
+                if i > 0 {
+                    self.buf
+                        .extend_from_slice(if self.f.sharp_v { b", " } else { b" " });
+                }
+                if self.f.plus_v || self.f.sharp_v {
+                    self.buf.extend_from_slice(name.as_bytes());
+                    self.buf.push(b':');
+                }
+                self.print_elem(field, verb, depth + 1);
+            }
+            self.buf.push(b'}');
         }
     }
 
@@ -535,6 +539,10 @@ impl Printer {
             match &args[arg_num] {
                 Some(Go::Int(i) | Go::Int64(i)) => {
                     num = *i;
+                    is_int = true;
+                }
+                Some(Go::Object(o)) if let Some(i) = o.integer_value() => {
+                    num = i;
                     is_int = true;
                 }
                 Some(Go::Uint8(u)) => {

@@ -15,17 +15,38 @@ pub const LATEST_LANGUAGE_VERSION: &str = "v0.18.0";
 pub struct Module {
     /// The module root in the filesystem it was loaded from.
     pub root: String,
+    /// Root of a dependency in the host filesystem, if the resolver supplied one.
+    pub display_root: Option<String>,
+    /// The module selected by the resolver (`path@version`), absent for the main module.
+    pub resolved_module: Option<String>,
     /// The module path as written, possibly with a major version (`foo.com/bar@v1`).
     /// Empty for a `cue.mod` without `module.cue` (a legacy module).
     pub path: String,
     /// `language.version`.
     pub language_version: Option<String>,
+    /// An explicitly empty dependency map differs from an omitted one.
+    pub declares_deps: bool,
 }
 
 impl Module {
     /// The module path without its major version suffix.
     pub fn path_unversioned(&self) -> &str {
         self.path.split('@').next().unwrap_or(&self.path)
+    }
+
+    /// Check a module file or its local overlay for a top-level `deps` field.
+    pub fn has_deps_field(ast: &Ast, src: &str) -> bool {
+        ast[ast.file.decls].iter().any(|d| {
+            matches!(d, Decl::Field(f) if field_name(ast, src, f.label).as_deref() == Some("deps"))
+        })
+    }
+}
+
+fn field_name(ast: &Ast, src: &str, label: Label) -> Option<String> {
+    match label {
+        Label::Ident(id) => Some(ast.name(id.name).to_owned()),
+        Label::String(e) => unquote(ast[e].span.text(src)).ok()?.into_string().ok(),
+        _ => None,
     }
 }
 
@@ -60,16 +81,8 @@ fn string_fields(
 ) {
     for d in decls {
         let Decl::Field(f) = d else { continue };
-        let name = match f.label {
-            Label::Ident(id) => ast.name(id.name).to_owned(),
-            Label::String(e) => match unquote(ast[e].span.text(src))
-                .ok()
-                .and_then(|u| u.into_string().ok())
-            {
-                Some(s) => s,
-                None => continue,
-            },
-            _ => continue,
+        let Some(name) = field_name(ast, src, f.label) else {
+            continue;
         };
         let key = if prefix.is_empty() {
             name
@@ -127,6 +140,9 @@ pub(crate) fn parse_module(root: &str, src: &str, display: &str) -> Result<Modul
     }
     Ok(Module {
         root: root.to_owned(),
+        display_root: None,
+        resolved_module: None,
+        declares_deps: Module::has_deps_field(ast, src),
         path,
         language_version: Some(version),
     })

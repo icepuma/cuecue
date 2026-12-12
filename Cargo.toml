@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/icepuma/cuecue"
 
 [workspace.dependencies]
+boxcar = "0.2"
 backtrace = "0.3"
 base64 = "0.23"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
