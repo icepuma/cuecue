@@ -148,6 +148,7 @@ export_err
 export_escape
 export_expr
 export_force
+export_incomplete
 export_issue2354
 export_issue2391
 export_issue3341

@@ -586,7 +586,7 @@ impl Printer<'_> {
     fn written(&mut self, v: Value, depth: usize) -> Option<NodeId> {
         // Go exports the conjuncts of an incomplete value (an `adt.Bottom` base); an
         // unresolved disjunction is a value (`{x: 1} | {x: 2, y: 3}`), printed arm by arm.
-        if self.opts.schema || !self.ctx.is_incomplete(v) || self.ctx.disjunction(v).is_some() {
+        if self.opts.schema || !self.ctx.is_incomplete(v) || self.alternatives(v).is_some() {
             return None;
         }
         let e = if let Some(s) = &mut self.pivot {
@@ -605,6 +605,17 @@ impl Printer<'_> {
             return v;
         }
         self.ctx.default(v).unwrap_or(v)
+    }
+
+    /// The alternatives of an unresolved disjunction `v`: in `cue def` as written (Go's
+    /// `Expr`), in `cue eval` as evaluated, its defaults if it has several (Go's export of
+    /// `Vertex.Default`), so a failed alternative is not printed.
+    fn alternatives(&mut self, v: Value) -> Option<crate::Disjunction> {
+        if self.opts.schema {
+            self.ctx.disjunction(v)
+        } else {
+            self.ctx.evaluated_disjunction(v, true)
+        }
     }
 
     /// With [`PrintOptions::errors`], the first error of a value that is an error itself.
@@ -706,7 +717,7 @@ impl Printer<'_> {
         if let Some(x) = self.written(v, depth) {
             return x;
         }
-        if let Some(d) = self.ctx.disjunction(v) {
+        if let Some(d) = self.alternatives(v) {
             let mut out: Option<NodeId> = None;
             for (i, x) in d.values.into_iter().enumerate() {
                 // A scalar arm with definitions beside it (`#D: int, #D | string`) is
