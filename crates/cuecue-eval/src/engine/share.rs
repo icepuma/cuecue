@@ -33,18 +33,74 @@ impl Engine {
         {
             return false;
         }
-        // The vertex would take its closedness from `w` (Go: an open value is not shared into
-        // a closed node). An opened reference shares (Go's `OpenExpr` schedules its operand),
-        // marking the vertex `opened_shared`.
-        let t = self.store.deref(w);
-        if !close.group.is_none() && !self.store.v(t).label.is_def() {
+        // Go: a cyclic conjunct is evaluated further, to recognize a structural cycle, in a
+        // node that is not rooted.
+        if close.is_cyclic() && !self.rooted(v) {
             return false;
         }
-        !self.store.v(w).conjuncts.is_empty()
+        // Go: an open value is not shared into a recursively closed node (`#def: sub: reg`), as
+        // the node would take its closedness from it; a target closed by a definition, or by
+        // a conjunct from or naming one (`closedByConjunct`), may be.
+        // ponytail: Go reads `ClosedRecursive` flags as evaluation has set them so far (a
+        // vertex takes its parent's when its evaluation starts); the closedness context of
+        // the reference and the target's definition label stand in for them.
+        let t = self.store.deref(w);
+        if !close.group.is_none() && !self.store.v(t).label.is_def() && !self.closed_by_conjunct(t)
+        {
+            return false;
+        }
+        // Go: sharing a let is not supported.
+        !self.let_vertices.contains(&t)
+            && !self.store.v(w).conjuncts.is_empty()
             && t != v
             && !self.is_ancestor(t, v)
             && !self.is_ancestor(v, t)
             && self.rooted(w)
+    }
+
+    /// Go's `Vertex.ClosedRecursive`: `v` is a definition, closed by one (a closedness group
+    /// closing recursively), or its parent is closed recursively.
+    pub(crate) fn closed_recursive(&self, v: VertexId) -> bool {
+        let mut cur = Some(v);
+        while let Some(x) = cur {
+            let vx = self.store.v(x);
+            if vx.label.is_def()
+                || vx.allowed().iter().any(|a| {
+                    !a.open
+                        && self.groups.closing(a.group)
+                            == crate::engine::closedness::Closing::Recursively
+                })
+            {
+                return true;
+            }
+            cur = vx.parent;
+        }
+        false
+    }
+
+    /// Go's `Vertex.closedByConjunct`: `v`, not evaluated yet, has a conjunct from a
+    /// definition or one directly referring to a definition, which closes it once resolved.
+    fn closed_by_conjunct(&self, v: VertexId) -> bool {
+        let x = self.store.v(v);
+        if x.status != Status::Unprocessed {
+            return false;
+        }
+        x.conjuncts.iter().any(|c| {
+            if self.groups.closing(c.close.group) == crate::engine::closedness::Closing::Recursively
+            {
+                return true;
+            }
+            // Go's `directExpr`: neither opened nor embedded.
+            let ConjExpr::Expr(e) = c.expr else {
+                return false;
+            };
+            if c.close.open || c.close.def.from_embed {
+                return false;
+            }
+            let mut ops = Vec::new();
+            self.and_operands(e, &mut ops);
+            ops.into_iter().any(|x| self.names_definition(x))
+        })
     }
 
     /// Whether a reference to `w` keeps the sharing of the vertex being expanded: it denotes
