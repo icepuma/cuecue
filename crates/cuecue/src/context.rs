@@ -2550,6 +2550,98 @@ o: required field missing: c:
     }
 
     #[test]
+    fn builtin_cycle_uses_available_values() {
+        for (src, expected) in [
+            (
+                "x: json.Unmarshal(json.Marshal(x))\nx: a: 5",
+                r#"{"x":{"a":5}}"#,
+            ),
+            (
+                "x: a: 5\nx: json.Unmarshal(json.Marshal(x))",
+                r#"{"x":{"a":5}}"#,
+            ),
+            (
+                "x: json.Unmarshal(y)\ny: json.Marshal(x)\ny: \"5\"",
+                r#"{"x":5,"y":"5"}"#,
+            ),
+            (
+                "x: json.Unmarshal(y)\ny: json.Marshal(x)\nx: 4",
+                r#"{"x":4,"y":"4"}"#,
+            ),
+            (
+                "x: []\ny: json.Marshal(x)\nx: json.Unmarshal(y)",
+                r#"{"x":[],"y":"[]"}"#,
+            ),
+            (
+                "x: a: 1\ny: json.Marshal(x)\nx: json.Unmarshal(y)\ny: \"{}\"",
+                r#"{"x":{"a":1},"y":"{}"}"#,
+            ),
+        ] {
+            let mut ctx = super::Context::new();
+            let v = ctx
+                .compile_str("x.cue", &format!("import \"encoding/json\"\n{src}"))
+                .unwrap();
+            assert_eq!(ctx.export_json(v).unwrap(), expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn builtin_cycle_keeps_call_locations() {
+        for (src, name) in [
+            (
+                "import \"strings\"\nx: strings.ToLower(y)\ny: strings.ToUpper(x)",
+                "strings.ToLower",
+            ),
+            (
+                "import \"encoding/json\"\nx: json.Unmarshal(y)\ny: json.Marshal(x)",
+                "encoding/json.Unmarshal",
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 2, "{errors:?}");
+            let x = errors.iter().find(|e| e.path == "x").unwrap();
+            let y = errors.iter().find(|e| e.path == "y").unwrap();
+            assert_eq!(
+                x.msg,
+                format!("error in call to {name}: non-concrete value _")
+            );
+            assert_eq!(x.positions, ["./x.cue:2:4"]);
+            assert_eq!(y.msg, "incomplete value _");
+            assert_eq!(y.positions, ["./x.cue:3:4"]);
+        }
+    }
+
+    #[test]
+    fn builtin_cycle_preserves_argument_errors() {
+        for (src, msg, positions) in [
+            (
+                "x: json.Unmarshal(json.Marshal(x))\nx: a: int",
+                "cannot convert incomplete value \"int\" to JSON",
+                &["./x.cue:2:19", "./x.cue:3:7"][..],
+            ),
+            (
+                "x: json.Marshal(x)",
+                "non-concrete argument 0",
+                &["./x.cue:2:4"],
+            ),
+        ] {
+            let errors = export_diagnostics(&format!("import \"encoding/json\"\n{src}"));
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(
+                errors[0].msg,
+                format!("error in call to encoding/json.Marshal: {msg}")
+            );
+            assert_eq!(errors[0].positions, positions);
+        }
+        let errors = export_diagnostics(
+            "import \"strings\"\nx: strings.Join(y,\",\")\ny: strings.Split(x,\",\")",
+        );
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].msg, "cycle error");
+        assert_eq!(errors[0].positions, Vec::<String>::new());
+    }
+
+    #[test]
     fn builtin_over_its_own_struct_is_a_cycle_not_a_crash() {
         let start = std::time::Instant::now();
         let e = export_err(

@@ -163,12 +163,11 @@ impl Engine {
         {
             vec![self.closed_arg(*arg, env)]
         } else {
-            let mode =
-                if self.running_comp.is_some() && self.registry.func(f).is_some_and(|f| !f.raw) {
-                    ReadMode::FieldSet
-                } else {
-                    ReadMode::Value
-                };
+            let mode = if self.registry.func(f).is_some_and(|f| !f.raw) {
+                ReadMode::FieldSet
+            } else {
+                ReadMode::Value
+            };
             args.iter()
                 .map(|&a| crate::engine::grow_stack(|| self.eval_expr_inner(a, env, mode)))
                 .collect()
@@ -471,7 +470,12 @@ impl Engine {
         call_pos: Option<Pos>,
     ) -> Result<Value, (Value, bool)> {
         let c = self.concrete(v);
-        if let Value::Bottom(_) = c {
+        if let Value::Bottom(b) = &c {
+            // Go preserves the placeholder for scalar results. A builtin
+            // returning a struct or list must report the dependency cycle.
+            if b.is_placeholder() && matches!(func.result, Kind::STRUCT | Kind::LIST) {
+                return Err((Value::bottom((**b).clone()), false));
+            }
             return Err((c, false));
         }
         let k = self.kind_of(&c);
@@ -527,23 +531,24 @@ impl Engine {
             && !self.is_concrete_deep(&c)
         {
             // Go reads a parameter of any kind as a `cue.Value`, which reports the index.
+            let choices = i + 1 == func.params.len() && !func.choices.is_empty();
             let what = if pk == Kind::TOP {
                 format!("argument {i}")
             } else {
-                format!("value {}", (k & pk).name())
+                let actual = if choices { k & pk } else { k };
+                format!("value {}", actual.name())
             };
             // Go's `Value.checkKind` error (a typed parameter) is at the argument value
             // (`mkErr`), wrapped by `finishCall` at the call. An argument to a parameter of
             // choices was unified with them in a new vertex first (`applyParamTypes`), which
             // has no position.
-            let choices = i + 1 == func.params.len() && !func.choices.is_empty();
             let mut b = Bottom::incomplete(format!(
                 "error in call to {}: non-concrete {what}",
                 func.name
             ));
-            if let Some(p) = call_pos.filter(|_| pk != Kind::TOP) {
+            if let Some(p) = call_pos {
                 b = b.at(p);
-                if !choices {
+                if pk != Kind::TOP && k != Kind::TOP && !choices {
                     let at = self.arg_pos(&c, arg);
                     b = b.at_all(&at);
                 }

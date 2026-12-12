@@ -729,6 +729,7 @@ cue/cycle/issue242
 cue/cycle/issue2526
 cue/cycle/issue2526 msg
 cue/cycle/issue2627
+cue/cycle/issue2627 msg
 cue/cycle/issue2766
 cue/cycle/issue2766 msg
 cue/cycle/issue306

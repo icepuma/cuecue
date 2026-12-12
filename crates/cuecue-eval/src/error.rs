@@ -24,6 +24,15 @@ pub enum ErrCode {
     Cycle,
 }
 
+/// Go's cycle sentinel. Only this instance is temporary. A reported
+/// cycle, even with the same code and text, is a distinct error.
+pub(crate) static CYCLE_PLACEHOLDER: std::sync::LazyLock<Arc<Bottom>> =
+    std::sync::LazyLock::new(|| {
+        let mut cycle = Bottom::new(ErrCode::Cycle, "cycle error");
+        cycle.path = Some(Vec::new());
+        cycle.arc()
+    });
+
 /// An error value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bottom {
@@ -72,6 +81,15 @@ pub(crate) enum MessageArg {
 }
 
 impl Bottom {
+    // The sentinel and its permanent copy have no field or source.
+    pub(crate) fn is_unplaced_cycle(&self) -> bool {
+        self.code == ErrCode::Cycle && self.path.as_deref() == Some(&[]) && self.pos.is_empty()
+    }
+
+    pub(crate) fn is_placeholder(self: &Arc<Self>) -> bool {
+        Arc::ptr_eq(self, &CYCLE_PLACEHOLDER)
+    }
+
     pub(crate) fn deferred(&mut self) -> &mut Deferred {
         self.deferred.get_or_insert_default()
     }

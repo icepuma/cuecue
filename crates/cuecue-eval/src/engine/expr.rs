@@ -131,7 +131,9 @@ impl Engine {
                     // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
                     // Go's task for it yields rather than settling on that error.
                     Value::Bottom(b)
-                        if b.code == crate::error::ErrCode::Cycle && self.cycle_pending(w) =>
+                        if b.code == crate::error::ErrCode::Cycle
+                            && !b.is_unplaced_cycle()
+                            && self.cycle_pending(w) =>
                     {
                         if matches!(
                             mode,
@@ -196,14 +198,15 @@ impl Engine {
             }
         };
         match v {
-            Value::Bottom(b) if b.pos.is_empty() && b.children.is_empty() => {
+            Value::Bottom(b)
+                if b.pos.is_empty() && b.children.is_empty() && !b.is_unplaced_cycle() =>
+            {
                 Value::Bottom(Arc::new((*b).clone().at(pos)))
             }
             v => v,
         }
     }
 
-    /// The value of a vertex after expansion.
     /// Evaluates a composite expression in a fresh vertex below the scope's vertex. The same
     /// expression recurring among its ancestors is an inline structural cycle (`f: out: (f &
     /// {}).out`), which would otherwise recurse forever.
@@ -551,18 +554,30 @@ impl Engine {
     }
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode) -> Value {
-        // A running comprehension can inspect its own declared fields,
-        // as can EvaluateKeepState while formatting a user error.
         if matches!(mode, ReadMode::FieldSet | ReadMode::ErrorArgument) {
             let target = self.store.deref(w);
             let x = self.store.v(target);
-            if x.status == Status::Expanding
-                && x.is_struct
-                && x.err.is_none()
-                && (mode == ReadMode::ErrorArgument
-                    || self.running_comp.is_some_and(|(v, _)| v == target))
-            {
-                return Value::Vertex(target);
+            if x.status == Status::Expanding && x.err.is_none() {
+                if mode == ReadMode::ErrorArgument && x.is_struct {
+                    return Value::Vertex(target);
+                }
+                if mode == ReadMode::FieldSet {
+                    // A final argument read can use its own known fields.
+                    // An attempted read still sees the cycle placeholder
+                    // until a scalar or list has supplied a value.
+                    if self.attempt_only
+                        && self.task_running(target)
+                        && x.scalar.is_none()
+                        && !x.is_list
+                    {
+                        return Value::Bottom(crate::error::CYCLE_PLACEHOLDER.clone());
+                    }
+                    if self.parked.last().is_some_and(|c| c.v == target)
+                        || self.running_comp.is_some_and(|(v, _)| v == target)
+                    {
+                        return self.current_value(target);
+                    }
+                }
             }
         }
         if mode == ReadMode::Scalar
@@ -642,6 +657,11 @@ impl Engine {
             self.waits.set(self.waits.get() + 1);
             return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
         }
+        self.current_value(w)
+    }
+
+    fn current_value(&self, w: VertexId) -> Value {
+        let x = self.store.v(w);
         if let Some(e) = &x.err {
             return Value::Bottom(e.clone());
         }

@@ -211,7 +211,9 @@ impl Engine {
     pub(super) fn expand_to(&mut self, v: VertexId, mode: Option<ReadMode>) {
         // Each evaluation runs its tasks in its own mode: what a lookup ran ahead
         // (`attemptOnly`) ends at the vertices it looked in.
-        let attempt = std::mem::replace(&mut self.attempt_only, false);
+        // A builtin argument first runs its referenced node in attemptOnly.
+        // Nested calls within the same expression retain the caller's mode.
+        let attempt = std::mem::replace(&mut self.attempt_only, mode == Some(ReadMode::FieldSet));
         // Forcing a vertex's waiting tasks concerns their own lookups, not those of the
         // vertices they evaluate.
         let unblocking = self.unblocking.take();
@@ -907,6 +909,11 @@ impl Engine {
         let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
         let val = self.parked(ctx, |s| s.eval_expr(e, env));
         self.ci_cyclic = outer;
+        // A provisional cycle contributes no value when the node settles.
+        // Its other conjuncts still determine the result and its kind.
+        if matches!(&val, Value::Bottom(b) if b.is_placeholder()) {
+            return;
+        }
         if let Value::Bottom(b) = &val
             && b.is_incomplete()
         {
