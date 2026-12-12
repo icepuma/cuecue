@@ -669,6 +669,15 @@ fn dynamic_field_aliases_evaluate_the_label_in_the_field_scope() {
 }
 
 #[test]
+fn a_label_alias_of_a_pattern_names_the_field_it_applies_to() {
+    // `X=[x]: y`, accepted before v0.18.0: Go's `DynamicReference` to the matched field.
+    ok(
+        "@version(v0.17.0)\nZ=[string]: {x: string, y: Z.x}\nq: {x: \"a\"}\n",
+        r#"{"q":{"x":"a","y":"a"}}"#,
+    );
+}
+
+#[test]
 fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
     // cue/eval/issue4512: each level would otherwise finalize every candidate's `deps`.
     let mut src = String::from(
