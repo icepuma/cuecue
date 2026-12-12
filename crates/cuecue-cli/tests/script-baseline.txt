@@ -113,6 +113,7 @@ eval_flags
 eval_force
 eval_hidden
 eval_hiddenfail
+eval_ignore
 eval_import
 eval_import_bad
 eval_import_unused
