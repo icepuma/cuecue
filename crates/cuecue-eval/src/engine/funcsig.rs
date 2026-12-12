@@ -688,6 +688,7 @@ fn walk_escapes(
         }
         Ir::Outer { .. } | Ir::SelfRef => false,
         Ir::Top
+        | Ir::NoShare
         | Ir::Bottom(_)
         | Ir::Null
         | Ir::Bool(_)

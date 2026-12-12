@@ -14,7 +14,7 @@ fn decode_err(e: &cuecue_encoding::Error, file: &str) -> CallError {
 /// Each document of `src` unified with `schema` and checked.
 fn validate(c: &mut Call<'_>, file: &str, concrete: bool) -> Result<Val, CallError> {
     let src = text(c, 0)?;
-    let schema = c.arg(1);
+    let schema = c.schema(1);
     let d = yaml::decode_stream(&src, FileId(0)).map_err(|e| decode_err(&e, file))?;
     let f = c.source_file(file, &src);
     for n in d.documents() {

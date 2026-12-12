@@ -154,6 +154,8 @@ pub(crate) enum Ir {
     Top,
     /// `_|_` or a compile error (with message).
     Bottom(Option<Arc<str>>),
+    /// Go's `NoShareSentinel` disables sharing without supplying a value.
+    NoShare,
     Null,
     Bool(bool),
     Num(Num),

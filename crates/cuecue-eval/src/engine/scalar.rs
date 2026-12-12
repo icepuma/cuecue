@@ -51,7 +51,7 @@ impl Engine {
             Value::Top => {}
             Value::Bottom(b) => {
                 typed(self);
-                let b = if b.pos.is_empty() {
+                let b = if b.pos.is_empty() && !(b.primary && b.path.is_some()) {
                     Arc::new((*b).clone().at(pos))
                 } else {
                     b

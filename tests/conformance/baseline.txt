@@ -756,6 +756,7 @@ cue/cycle/issue4203
 cue/cycle/issue4210
 cue/cycle/issue4210 msg
 cue/cycle/issue4228
+cue/cycle/issue4228 msg
 cue/cycle/issue4230
 cue/cycle/issue4231
 cue/cycle/issue4231 msg
@@ -771,6 +772,7 @@ cue/cycle/issue4367
 cue/cycle/issue4367b
 cue/cycle/issue4367b msg
 cue/cycle/issue4367c
+cue/cycle/issue4367c msg
 cue/cycle/issue4373
 cue/cycle/issue4374
 cue/cycle/issue4377
@@ -904,6 +906,7 @@ cue/disjunctions/issue4447 msg
 cue/disjunctions/issue4453
 cue/disjunctions/issue4453 msg
 cue/disjunctions/nested
+cue/disjunctions/nested msg
 cue/disjunctions/operands
 cue/disjunctions/operands msg
 cue/disjunctions/propagate_err
@@ -1387,8 +1390,10 @@ cuenv/reject/env-identifier-nested msg
 cuenv/reject/env-typo
 cuenv/reject/env-typo msg
 cuenv/reject/file-reference-git-path
+cuenv/reject/file-reference-git-path msg
 cuenv/reject/file-reference-module-project
 cuenv/reject/file-reference-parent-path
+cuenv/reject/file-reference-parent-path msg
 cuenv/reject/file-reference-typo
 cuenv/reject/file-reference-typo msg
 cuenv/reject/formatters-typo

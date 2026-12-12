@@ -291,6 +291,21 @@ impl Engine {
         let wd = self.store.deref(w);
         let k = self.kind_of(&Value::Vertex(wd));
         let wx = self.store.v(wd);
+        // OpContext.node checks the operand before calling CompleteArcsShallow
+        // on a non-rooted value. During completeAllArcs this commits the
+        // pending task error for subsequent selectors, but the current
+        // selector can still read the field it resolved the operand for.
+        if wx.in_temp
+            && wx.status == Status::Finalizing
+            && (wx.is_struct || wx.is_list)
+            && let Some(err) = wx.err.as_ref().filter(|e| !e.is_incomplete())
+        {
+            if wx.extra.as_ref().is_some_and(|e| e.task_error_committed) {
+                return Err(err.clone());
+            }
+            self.store.vm(wd).extra().task_error_committed = true;
+            return Ok(());
+        }
         if wx.err.is_some()
             || (wx.status == Status::Expanding && k.overlaps(Kind::STRUCT.join(Kind::LIST)))
             || wx.is_disjunction

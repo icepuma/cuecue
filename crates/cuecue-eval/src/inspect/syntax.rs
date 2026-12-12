@@ -2335,6 +2335,7 @@ impl Syn<'_> {
         let b = |s: &mut Self, x: ExprId| Box::new(s.inner(x, env, d));
         let result = match self.rt.eng.prog.ir(e).clone() {
             Ir::Top => Expr::Top,
+            Ir::NoShare => Expr::Error("no sharing".into()),
             Ir::Bottom(msg) => Expr::Error(msg.map_or_else(
                 || "explicit error (_|_ literal) in source".to_owned(),
                 |m| m.to_string(),

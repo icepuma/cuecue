@@ -102,7 +102,7 @@ impl Runtime {
             Ir::Call { .. } => SrcKind::Call,
             Ir::Unary { .. } | Ir::Bound { .. } => SrcKind::Unary,
             Ir::Binary { .. } | Ir::Unify(..) | Ir::Disjunction { .. } => SrcKind::Binary,
-            Ir::Bottom(_) | Ir::Open(_) | Ir::Func(_) => SrcKind::Other,
+            Ir::NoShare | Ir::Bottom(_) | Ir::Open(_) | Ir::Func(_) => SrcKind::Other,
         }
     }
 

@@ -2896,6 +2896,55 @@ o: required field missing: c:
     }
 
     #[test]
+    fn no_sharing_is_a_conjunct_marker() {
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", "x: __no_sharing & 4").unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"x":4}"#);
+        let errors = export_diagnostics("x: len(__no_sharing)");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].msg, "no sharing");
+        assert!(errors[0].path.is_empty() && errors[0].positions.is_empty());
+    }
+
+    #[test]
+    fn recursive_schema_stops_at_the_validator_call() {
+        let errors = export_diagnostics(
+            r#"import "encoding/yaml"
+z: x & __no_sharing
+z: y: "{}"
+x: y: yaml.Validate("{}", x)"#,
+        );
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].path, "x.y");
+        assert_eq!(
+            errors[0].msg,
+            "error in call to encoding/yaml.Validate: structural cycle"
+        );
+        assert_eq!(errors[1].path, "z.y");
+        assert_eq!(
+            errors[1].msg,
+            "error in call to encoding/yaml.Validate: error in call to encoding/yaml.Validate: structural cycle"
+        );
+        for e in errors {
+            assert_eq!(e.positions, ["./x.cue:4:7"]);
+        }
+    }
+
+    #[test]
+    fn shared_cycle_keeps_the_reader_path() {
+        let errors = export_diagnostics(
+            r#"b: name: "sub-" + a.spec
+a: spec: b.name
+x: [if a.spec != "" {}]
+y: [for v in x {v}]"#,
+        );
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].path, "b.name");
+        assert_eq!(errors[0].msg, "cycle with field: a.spec");
+        assert_eq!(errors[0].positions, ["./x.cue:1:19"]);
+    }
+
+    #[test]
     fn recursive_scalar_reads_partial_inline_fields() {
         let errors = export_diagnostics(
             "g: {x: _, let X = x, out: {r: (X & {x: X}).out.r + 1}}\ny: (g & {x: g}).out",

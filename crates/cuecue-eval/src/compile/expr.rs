@@ -364,6 +364,9 @@ impl Compiler<'_> {
         {
             return Some(self.add(Ir::Builtin(f), pos));
         }
+        if name == "__no_sharing" {
+            return Some(self.add(Ir::NoShare, Pos::NONE));
+        }
         if name == "__test_experiment" {
             let f = self.registry.lookup("", "testExperiment")?;
             return Some(self.add(Ir::Builtin(f), pos));

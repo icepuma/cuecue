@@ -681,6 +681,16 @@ impl Call<'_> {
         Val(self.args.get(i).cloned().unwrap_or(Value::Top))
     }
 
+    /// Go's `CallCtxt.Schema` completes the input before unification.
+    /// The schema may still contain non-concrete constraints.
+    pub fn schema(&mut self, i: usize) -> Val {
+        let schema = self.arg(i);
+        if let Value::Vertex(v) = schema.0 {
+            self.eng.finalize(v);
+        }
+        schema
+    }
+
     /// The kind of a value (`Kind::TOP` if not yet known).
     pub fn kind_of(&mut self, v: &Val) -> Kind {
         let c = self.eng.concrete(&v.0);
@@ -1145,26 +1155,42 @@ impl Call<'_> {
 
     /// The unification of values (`and`).
     pub fn unify(&mut self, vals: Vec<Val>) -> Val {
-        let v = self
-            .eng
-            .store
-            .new_vertex(crate::label::Label::index(0), None);
+        // Go's adt.Unify places the result at the caller's site. A schema
+        // referring to an ancestor must keep that cycle on its conjuncts.
+        let site = if self.validation.is_some() {
+            self.args.first().and_then(|x| match x {
+                Value::Vertex(v) => Some(*v),
+                _ => None,
+            })
+        } else {
+            self.eng.parked.last().map(|ctx| ctx.v)
+        };
+        let (label, parent) = site.map_or((crate::label::Label::index(0), None), |v| {
+            let x = self.eng.store.v(v);
+            (x.label, x.parent)
+        });
+        let v = self.eng.store.new_vertex(label, parent);
         let env = self.eng.root_env();
-        let vx = self.eng.store.vm(v);
-        vx.arc_type = crate::ir::ArcType::Member;
+        self.eng.store.vm(v).arc_type = crate::ir::ArcType::Member;
         // Go clears FromDef and FromEmbed but retains the definition chain.
         let mut close = crate::store::CloseCtx::default();
         if let Some((id, _)) = &self.validation {
             close.def.id = *id;
         }
         for x in vals {
-            vx.conjuncts.push(Conjunct {
+            let mut close = close;
+            if let Value::Vertex(w) = x.0
+                && self.eng.is_ancestor(self.eng.store.deref(w), v)
+            {
+                close.cycle = crate::store::CycleType::Cyclic;
+            }
+            self.eng.store.vm(v).conjuncts.push(Conjunct {
                 expr: ConjExpr::value(x.0),
                 env,
                 close,
             });
         }
-        if vx.conjuncts.is_empty() {
+        if self.eng.store.v(v).conjuncts.is_empty() {
             return Val::top();
         }
         Val(Value::Vertex(v))

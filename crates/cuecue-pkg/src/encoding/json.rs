@@ -94,7 +94,7 @@ pub fn package() -> Package {
         })
         .raw_validator("Validate", &[sb, Kind::TOP], |c| {
             let src = text(c, 0)?;
-            let schema = c.arg(1);
+            let schema = c.schema(1);
             let v = unmarshal(c, &src, "json.Validate")?;
             let u = c.unify(vec![v, schema]);
             // Go's `Validate(Final)`: errors and missing required fields, not concreteness.

@@ -114,6 +114,8 @@ pub(crate) struct NodeCtx {
     /// References to ancestors parked until such a conjunct shows up (Go's
     /// `cyclicConjuncts`).
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
+    /// Calls that depend on a reference need independent evidence to run.
+    cyclic_calls: Vec<Task>,
     /// Parked references let in by such a conjunct, for [`Engine::settle`] to add (Go's
     /// `overrideCyclicConjuncts` schedules them).
     released: Vec<(VertexId, CloseCtx, Pos)>,
@@ -164,6 +166,7 @@ impl NodeCtx {
             ancestor_cycle: false,
             has_non_cycle: false,
             cyclic_conjuncts: Vec::new(),
+            cyclic_calls: Vec::new(),
             released: Vec::new(),
             stat: crate::engine::stats::NodeStats::new(true),
         }
@@ -211,6 +214,7 @@ impl NodeCtx {
         }
         self.has_non_cycle = true;
         self.released.append(&mut self.cyclic_conjuncts);
+        self.queue.extend(self.cyclic_calls.drain(..));
     }
 }
 
@@ -234,7 +238,7 @@ impl Engine {
         let unblocking = self.unblocking.take();
         // Go's `CycleInfo.Refs` travel with conjuncts: a field evaluated on demand starts with
         // its own, only inline values continue the chain of the conjunct that made them.
-        let fresh = !self.inline_between(VertexId(0), v) && !self.store.v(v).is_disjunct;
+        let fresh = !self.store.v(v).in_temp && !self.store.v(v).is_disjunct;
         let outer = if fresh {
             std::mem::take(&mut self.copying)
         } else {
@@ -322,6 +326,7 @@ impl Engine {
         self.store.vm(v).status = Status::Expanding;
         self.stat_unify(v);
         let mut ctx = NodeCtx::new(v);
+        self.sync_lookups(&mut ctx);
         ctx.depth = self.depth(v);
         ctx.stat = crate::engine::stats::NodeStats::new(self.stat_counting(v));
         let conjuncts = self.store.v(v).conjuncts.clone();
@@ -426,13 +431,11 @@ impl Engine {
         }
         self.apply_patterns(v);
         self.apply_list_rest(v);
-        // A partial disjunct has no final field set. Recover the declarations
-        // merged by the previous step before checking the completed product.
+        // Recover the declarations merged by the previous step. Even in a
+        // disjunct, checkTypos follows completeAllArcs because a field that
+        // is later rejected can still cause reads of its siblings.
         if let Some(previous) = self.store.v(v).extra.as_ref().and_then(|e| e.previous) {
             self.merge_close_info(v, previous);
-        }
-        if ctx.disjunctions.is_empty() && self.in_disjunct(v) && !self.outer_attempt_only(v) {
-            self.check_closedness(v);
         }
         // A nested disjunction blocked on the reader cannot select a default
         // ahead of that reader. Resume it with the outer disjunct active.
@@ -785,12 +788,48 @@ impl Engine {
     }
 
     fn schedule_expr(&self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
-        ctx.queue.push_back(Task::Expr {
+        let task = Task::Expr {
             e,
             env,
             close,
             chain: self.copying.clone(),
-        });
+        };
+        // Go's scheduleConjunct postpones cyclic calls with references.
+        if close.is_cyclic()
+            && !ctx.noncyclic
+            && !ctx.has_non_cycle
+            && let Ir::Call { args, .. } = self.prog.ir(e)
+            && args.iter().any(|&a| self.expr_has_resolver(a))
+        {
+            ctx.ancestor_cycle = true;
+            ctx.cyclic_calls.push(task);
+        } else {
+            ctx.queue.push_back(task);
+        }
+    }
+
+    fn expr_has_resolver(&self, e: ExprId) -> bool {
+        crate::engine::grow_stack(|| match self.prog.ir(e) {
+            Ir::Top
+            | Ir::Bottom(_)
+            | Ir::NoShare
+            | Ir::Basic(_)
+            | Ir::Bool(_)
+            | Ir::Null
+            | Ir::Num(_)
+            | Ir::Str(_)
+            | Ir::Bytes(_)
+            | Ir::Builtin(_) => false,
+            Ir::Binary { x, y, .. } | Ir::Unify(x, y) => {
+                self.expr_has_resolver(*x) || self.expr_has_resolver(*y)
+            }
+            Ir::Unary { x, .. } => self.expr_has_resolver(*x),
+            Ir::Call { args, .. } => args.iter().any(|&x| self.expr_has_resolver(x)),
+            Ir::List { elems, .. } => elems.iter().any(
+                |item| matches!(item, crate::ir::ListElem::Expr(x) if self.expr_has_resolver(*x)),
+            ),
+            _ => true,
+        })
     }
 
     fn add_expr_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
@@ -798,6 +837,7 @@ impl Engine {
         let pos = self.prog.pos(e);
         ctx.mark_non_cyclic(close);
         match self.prog.ir(e) {
+            Ir::NoShare => self.unshare_ctx(ctx),
             Ir::Top => {
                 ctx.progress += 1;
                 ctx.has_top = true;
@@ -952,7 +992,7 @@ impl Engine {
                     ..close
                 };
                 ctx.progress += 1;
-                self.add_resolved(ctx, w, e, close, pos);
+                self.add_resolved(ctx, w, e, env, close);
             }
             Ok(None) => unreachable!("only references are scheduled for resolution"),
             // A nil resolver in attemptOnly supplies no conjunct. Keep
@@ -1082,6 +1122,17 @@ impl Engine {
         n
     }
 
+    fn inline_root(&self, mut v: VertexId) -> Option<VertexId> {
+        while self.store.v(v).in_temp {
+            let node = self.store.v(v);
+            if node.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                return Some(v);
+            }
+            v = node.parent?;
+        }
+        None
+    }
+
     /// Whether an inline value (`({_i: w, o: _i.app}).o`) lies between ancestor `a` and `v`:
     /// it is evaluated only as far as it is selected, so it does not repeat `a` structurally.
     pub(crate) fn inline_between(&self, a: VertexId, v: VertexId) -> bool {
@@ -1202,17 +1253,18 @@ impl Engine {
 
     /// Go's `processResolver`: `w`, which reference `x` resolved to, is unified in unless
     /// the reference is a cycle.
-    pub(crate) fn add_resolved(
+    fn add_resolved(
         &mut self,
         ctx: &mut NodeCtx,
         w: VertexId,
         x: ExprId,
+        env: EnvId,
         close: CloseCtx,
-        pos: Pos,
     ) {
+        let pos = self.prog.pos(x);
         // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
         let w = self.current_disjunct(w, ctx.v);
-        let Some(close) = self.detect_cycle(ctx, w, Some(x), close, pos) else {
+        let Some(close) = self.detect_cycle(ctx, w, x, env, close, pos) else {
             // Go's linkCyclicResolver: a reference dropped as a cycle
             // still shares the declarations of the first resolver.
             if !close.open && !close.group.is_none() {
@@ -1251,7 +1303,8 @@ impl Engine {
         &mut self,
         ctx: &mut NodeCtx,
         w: VertexId,
-        x: Option<ExprId>,
+        x: ExprId,
+        env: EnvId,
         mut close: CloseCtx,
         pos: Pos,
     ) -> Option<CloseCtx> {
@@ -1279,7 +1332,7 @@ impl Engine {
         while r.0 != 0 {
             let n = self.refs[r.0 as usize];
             r = n.next;
-            if Some(n.x) == x
+            if n.x == x
                 && let Some((a, b, expr)) = self.inline_roots(w, n.arc)
             {
                 // A reference can select a fresh inline vertex on every turn.
@@ -1302,7 +1355,7 @@ impl Engine {
                     }
                     // A chain of distinct bindings can re-enter one node
                     // in the scope of that node or the previous selection.
-                    let scope = self.store.deref(self.store.env(envs[0]).vertex);
+                    let scope = self.store.deref(self.store.env(env).vertex);
                     if scope == v
                         || self
                             .store
@@ -1360,7 +1413,7 @@ impl Engine {
                     .is_some_and(|e| e.temp_of.is_some())
             };
             let dynamic = node.is_disjunct && (inline(ctx.v) || node.parent.is_some_and(inline));
-            if Some(n.x) != x
+            if n.x != x
                 && ctx.has_non_cycle
                 && ctx.noncyclic
                 && !(dynamic && self.has_disjunct_conjunct(w))
@@ -1369,16 +1422,14 @@ impl Engine {
             }
             return ctx.mark_cyclic(w, close, pos, false);
         }
-        if let Some(x) = x {
-            self.refs.push(crate::store::RefNode {
-                x,
-                arc: w,
-                node: v,
-                next: close.refs,
-                depth: ctx.depth,
-            });
-            close.refs = crate::store::RefId(u32::try_from(self.refs.len() - 1).unwrap_or(0));
-        }
+        self.refs.push(crate::store::RefNode {
+            x,
+            arc: w,
+            node: v,
+            next: close.refs,
+            depth: ctx.depth,
+        });
+        close.refs = crate::store::RefId(u32::try_from(self.refs.len() - 1).unwrap_or(0));
         Some(close)
     }
 
@@ -1532,7 +1583,13 @@ impl Engine {
             self.add_computed(ctx, w, close);
             return;
         }
-        if self.copying.contains(&w) {
+        // Copies between fields of the same inline expression are checked
+        // by detect_cycle and the destination's own arc map.
+        if self.copying.contains(&w)
+            && self
+                .inline_root(w)
+                .is_none_or(|root| self.inline_root(ctx.v) != Some(root))
+        {
             // Inside an inline value (`total: list.Sum([for v in s {v}])` inside `s`) the
             // cycle only builds new copies: structural. Otherwise a reference cycle, which a
             // concrete conjunct may still resolve (`X: b1, X: 5.0`).

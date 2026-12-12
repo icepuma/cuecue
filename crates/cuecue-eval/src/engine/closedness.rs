@@ -555,13 +555,12 @@ impl Engine {
 
     /// Marks arcs that some group of `v` does not allow.
     pub(crate) fn check_closedness(&mut self, v: VertexId) {
-        if self.store.v(v).allowed().is_empty()
-            || self
-                .store
-                .v(v)
-                .extra
-                .as_ref()
-                .is_some_and(|e| e.typos_checked)
+        // Go's checkTypos skips a struct with its own error. A child
+        // error still permits checks of the other fields.
+        let x = self.store.v(v);
+        if x.allowed().is_empty()
+            || x.extra.as_ref().is_some_and(|e| e.typos_checked)
+            || x.err.as_ref().is_some_and(|b| !b.close_check)
         {
             return;
         }
@@ -575,6 +574,11 @@ impl Engine {
                 continue;
             }
             if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent {
+                continue;
+            }
+            // A typo can replace another typo, but not a field's own
+            // error or an error it inherited from one of its children.
+            if self.fault(a).is_some_and(|(_, b)| !b.close_check) {
                 continue;
             }
             let disallowing = self.disallowing(v, label);

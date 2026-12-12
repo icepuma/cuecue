@@ -515,6 +515,7 @@ impl Engine {
         match self.prog.ir(e) {
             Ir::Top => s.push('_'),
             // Go's compact printer adds the error of the `adt.Bottom` the literal compiles to.
+            Ir::NoShare => s.push_str("_|_(no sharing)"),
             Ir::Bottom(msg) => {
                 s.push_str("_|_(");
                 s.push_str(

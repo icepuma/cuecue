@@ -35,7 +35,7 @@ impl Engine {
         }
         // Go: a cyclic conjunct is evaluated further, to recognize a structural cycle, in a
         // node that is not rooted.
-        if close.is_cyclic() && !self.rooted(v) {
+        if close.is_cyclic() && !self.rooted(v, None) {
             return false;
         }
         // Go: an open value is not shared into a recursively closed node (`#def: sub: reg`), as
@@ -51,7 +51,7 @@ impl Engine {
             && t != v
             && !self.is_ancestor(t, v)
             && !self.is_ancestor(v, t)
-            && self.rooted(w)
+            && self.rooted(w, Some(v))
     }
 
     /// Go's `Vertex.ClosedRecursive`: `v` is a definition, closed by one (a closedness group
@@ -321,15 +321,19 @@ impl Engine {
     }
 
     /// Whether `w` is a node of a package's value tree: not a temporary, `let` or a disjunct
-    /// that is not (yet) the value of its field.
-    fn rooted(&self, w: VertexId) -> bool {
+    /// that is not (yet) the value of its field. A reader inside the same
+    /// disjunct shares its view of the package.
+    fn rooted(&self, w: VertexId, reader: Option<VertexId>) -> bool {
         let mut c = w;
         loop {
             let x = self.store.v(c);
             match x.parent {
                 None => return self.pkgs.iter().any(|p| p.root == Some(c)),
                 Some(p) => {
-                    if x.is_disjunct && self.store.deref(p) != self.store.deref(c) {
+                    if x.is_disjunct
+                        && self.store.deref(p) != self.store.deref(c)
+                        && (x.in_temp || !reader.is_some_and(|v| self.is_ancestor(c, v)))
+                    {
                         return false;
                     }
                     c = p;

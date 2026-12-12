@@ -62,6 +62,11 @@ impl Engine {
         let pos = self.prog.pos(e);
         let v = match self.prog.ir(e) {
             Ir::Top => Value::Top,
+            Ir::NoShare => {
+                let mut err = Bottom::eval("no sharing").primary();
+                err.path = Some(Vec::new());
+                Value::bottom(err)
+            }
             Ir::Bottom(msg) => {
                 let mut b = Bottom::new(
                     crate::error::ErrCode::LegacyUser,
@@ -135,6 +140,7 @@ impl Engine {
                     Value::Bottom(b)
                         if b.code == crate::error::ErrCode::Cycle
                             && !b.is_unplaced_cycle()
+                            && mode != ReadMode::ForSource
                             && self.cycle_pending(w) =>
                     {
                         if matches!(
@@ -151,6 +157,7 @@ impl Engine {
                         )
                         .at(pos)
                         .primary_if_placed();
+                        cycle.path = self.parked.last().map(|c| self.err_path(c.v));
                         if self
                             .store
                             .v(self.store.deref(w))
