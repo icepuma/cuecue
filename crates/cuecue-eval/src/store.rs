@@ -324,10 +324,6 @@ pub(crate) struct Extra {
     /// The cycle came from a task that failed without yielding. Go's
     /// temporary cycle placeholder is the only cycle a branch can ignore.
     pub failed_cycle: bool,
-    /// The field set was iterated over while still being evaluated (Go's
-    /// `frozen&fieldSetKnown`): where, and the fields its comprehensions declared then
-    /// (Go's pending arcs), the only ones that may still be added.
-    pub frozen: Option<(Pos, Vec<Label>)>,
     /// Comprehensions (by body) that last waited on another vertex still being evaluated,
     /// with the fields they declare: Go's pending arcs whose parent task is blocked.
     pub blocked: Vec<(ExprId, VertexId, Vec<Label>)>,

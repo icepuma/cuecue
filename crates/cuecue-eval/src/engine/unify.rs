@@ -1698,6 +1698,7 @@ impl Engine {
                     close: cc,
                 },
                 close.group,
+                wx.pos.first().copied().unwrap_or(Pos::NONE),
             );
         }
     }

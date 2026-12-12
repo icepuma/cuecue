@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::expr::ReadMode;
 use crate::builtin::{Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::engine::builtinsig::{param_default, param_kind};
@@ -162,7 +163,15 @@ impl Engine {
         {
             vec![self.closed_arg(*arg, env)]
         } else {
-            args.iter().map(|&a| self.eval_expr(a, env)).collect()
+            let mode =
+                if self.running_comp.is_some() && self.registry.func(f).is_some_and(|f| !f.raw) {
+                    ReadMode::FieldSet
+                } else {
+                    ReadMode::Value
+                };
+            args.iter()
+                .map(|&a| crate::engine::grow_stack(|| self.eval_expr_inner(a, env, mode)))
+                .collect()
         };
         let arg_pos: Vec<Pos> = (vals.iter().zip(args))
             .map(|(v, &a)| {
@@ -477,6 +486,12 @@ impl Engine {
                 b = b.at(p).primary();
             }
             return Err((Value::bottom(b), false));
+        }
+        // Go requests fieldSetKnown for concrete builtin arguments.
+        if let Value::Vertex(w) = c
+            && let Some((_, at)) = self.running_comp
+        {
+            self.freeze_fields(self.store.deref(w), super::fields::FieldRead::Reference(at));
         }
         // A string is accepted where bytes are (Go declares those `bytes | string`).
         let pk = match func.params[i] {

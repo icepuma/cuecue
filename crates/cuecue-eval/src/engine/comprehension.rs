@@ -1,12 +1,12 @@
 //! Comprehensions: `for`, `if` and `let` clauses yielding environments for the body.
 
+use super::fields::{FieldRead, FrozenFields};
 use crate::engine::Engine;
 use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::{Bottom, EvalResult};
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, Pos};
 use crate::label::Label;
-use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
-use crate::store::{PostCheck, Status};
+use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, PostCheck, Status, VertexId};
 use crate::value::Value;
 
 /// Go's tryBody. The inline root isolates trial declarations from the eventual target.
@@ -205,34 +205,64 @@ impl Engine {
             .map(|(l, _)| l)
     }
 
-    /// Go completeAllArcs freezes an absent child when its parent is
-    /// validated while a comprehension that can supply it is still running.
-    pub(super) fn check_pending_children(&mut self, env: EnvId, w: VertexId, pos: Pos) {
-        if let Some(probe) = &mut self.probe {
-            probe.read(w, None, None);
-            return;
-        }
-        let owner = self.store.deref(self.store.env(env).vertex);
+    fn pending_bodies(&self, owner: VertexId, path: &[Label]) -> Vec<ExprId> {
         let mut bodies: Vec<_> = self.active_bodies(owner).collect();
-        if bodies.is_empty() {
-            return;
-        }
-        let Some(path) = self.rel_path(owner, w) else {
-            return;
-        };
-        for l in path {
+        for &l in path {
+            if bodies.is_empty() {
+                break;
+            }
             bodies = bodies
                 .into_iter()
                 .flat_map(|b| self.declared_fields(b))
                 .filter_map(|(k, body)| (k == l).then_some(body))
                 .collect();
         }
+        bodies
+    }
+
+    /// Go completeAllArcs freezes an absent child when its parent is
+    /// validated while a comprehension that can supply it is still running.
+    pub(super) fn check_pending_children(&mut self, env: EnvId, w: VertexId, pos: Pos) {
+        let owner = self.store.deref(self.store.env(env).vertex);
+        self.check_field_dependencies(owner, w, pos, true);
+    }
+
+    /// Go `lenBuiltin` calls `IsDefined` on each direct field. Unlike a
+    /// comparison with bottom, it does not inspect the fields below it.
+    pub(crate) fn check_length_fields(&mut self, w: VertexId, arg: ExprId) {
+        if let Some((owner, _)) = self.running_comp {
+            let w = self.store.deref(w);
+            let pos = match self.frozen_fields.get(&w).map(|f| f.by) {
+                Some(FieldRead::Iteration(at)) => at,
+                _ => self.prog.pos(arg),
+            };
+            self.check_field_dependencies(owner, w, pos, false);
+        }
+    }
+
+    fn check_field_dependencies(
+        &mut self,
+        owner: VertexId,
+        w: VertexId,
+        pos: Pos,
+        recursive: bool,
+    ) {
+        if let Some(probe) = &mut self.probe {
+            probe.read(w, None, None);
+            return;
+        }
+        let Some(path) = self.rel_path(owner, w) else {
+            return;
+        };
+        let bodies = self.pending_bodies(owner, &path);
         let mut stack: Vec<_> = bodies.into_iter().map(|b| (w, b)).collect();
         while let Some((parent, body)) = stack.pop() {
             let mut missing = None;
             for (l, value) in self.declared_fields(body) {
                 if let Some(child) = self.store.arc(parent, l) {
-                    stack.push((child, value));
+                    if recursive {
+                        stack.push((child, value));
+                    }
                 } else {
                     missing = Some(l);
                 }
@@ -350,6 +380,38 @@ impl Engine {
         wait
     }
 
+    /// A loop may refine its source, but may not create a field that
+    /// was absent when the loop read the source (Go freeze(fieldSetKnown)).
+    pub(super) fn freeze_fields(&mut self, w: VertexId, by: FieldRead) {
+        let x = self.store.v(w);
+        if self.probe.is_some() || !x.is_struct || self.frozen_fields.contains_key(&w) {
+            return;
+        }
+        let Some((owner, _)) = self.running_comp else {
+            return;
+        };
+        // A running task reads its own in-progress struct directly. Only
+        // a loop or a suspended read fixes that field set.
+        if owner == w && matches!(by, FieldRead::Reference(Pos::NONE)) {
+            return;
+        }
+        let path = self.rel_path(owner, w);
+        if x.status != Status::Expanding && path.is_none() {
+            return;
+        }
+        let mut labels: crate::hash::FxSet<_> =
+            x.arcs.iter().map(|&a| self.store.v(a).label).collect();
+        labels.extend(self.pending_labels(w));
+        if let Some(path) = path
+            && !path.is_empty()
+        {
+            for body in self.pending_bodies(owner, &path) {
+                labels.extend(self.declared_fields(body).map(|(l, _)| l));
+            }
+        }
+        self.frozen_fields.insert(w, FrozenFields { by, labels });
+    }
+
     /// A `for` source still being evaluated whose arcs all exist: ranging over it needs only
     /// its field set (`[or([for k, _ in cue {k}])]` inside `cue`'s own pattern).
     fn fields_known_source(&mut self, src: ExprId, env: EnvId) -> Option<VertexId> {
@@ -367,7 +429,7 @@ impl Engine {
         let frozen = self
             .unblocking
             .as_ref()
-            .is_some_and(|u| u.freeze && u.v == w);
+            .is_some_and(|u| u.freeze && (u.v == w || self.active_bodies(w).next().is_some()));
         (x.status == Status::Expanding
             && x.err.is_none()
             && (frozen || x.extra.as_ref().is_some_and(|e| e.fields_known)))
@@ -427,7 +489,15 @@ impl Engine {
     ) {
         self.wait_target.set(None);
         let waits = self.waits.get();
+        // Go unblockTasks records the task that forced the field set.
+        let at = self
+            .unblocking
+            .as_ref()
+            .filter(|u| u.freeze && u.v == ctx.v)
+            .map_or(Pos::NONE, |_| comp.pos);
+        let outer = self.running_comp.replace((ctx.v, at));
         let r = self.yield_envs(comp, env);
+        self.running_comp = outer;
         // Go's blocked parent task: a wait on another vertex still being evaluated.
         let on = self
             .wait_target
@@ -553,20 +623,7 @@ impl Engine {
                     } => {
                         let pos = self.prog.pos(*src);
                         let sv = match self.fields_known_source(*src, e) {
-                            Some(w) => {
-                                // Go's `freeze(fieldSetKnown)` by this clause.
-                                if let Some(u) = &self.unblocking
-                                    && u.freeze
-                                    && u.v == w
-                                {
-                                    let d = self.pending_labels(w).collect();
-                                    let x = self.store.vm(w).extra();
-                                    if x.frozen.is_none() {
-                                        x.frozen = Some((*at, d));
-                                    }
-                                }
-                                Value::Vertex(w)
-                            }
+                            Some(w) => Value::Vertex(w),
                             None => self.eval_expr(*src, e),
                         };
                         let sv = self.concrete(&sv);
@@ -589,6 +646,7 @@ impl Engine {
                         if let Some(pr) = &mut self.probe {
                             pr.read(w, None, Some(w));
                         }
+                        self.freeze_fields(w, FieldRead::Iteration(*at));
                         let items = self.data_arcs(w);
                         // Go's ForClause.yield: a required field not present is an error.
                         if let Some(b) = self.required_in_for(w, *at, pos) {

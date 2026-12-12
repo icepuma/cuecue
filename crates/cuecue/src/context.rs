@@ -2255,6 +2255,124 @@ o: required field missing: c:
     }
 
     #[test]
+    fn loops_freeze_only_the_field_sets_they_read() {
+        for (src, expected) in [
+            ("a: {x:int, for k,v in a {(k):1}}", r#"{"a":{"x":1}}"#),
+            (
+                "a: {x:{y:1}, for k,v in a {(k):{z:1}}}",
+                r#"{"a":{"x":{"y":1,"z":1}}}"#,
+            ),
+            ("a: x: 1\nfor k,v in a {a:z:2}", r#"{"a":{"x":1,"z":2}}"#),
+            (
+                "a: x: 1\nfor k,v in a {a:(\"x-y\"):v}\nif true {a: \"x-y\":1}",
+                r#"{"a":{"x":1,"x-y":1}}"#,
+            ),
+            ("n:len({foo!:int, bar?:string, baz:1})", r#"{"n":1}"#),
+        ] {
+            let mut ctx = super::Context::new();
+            let value = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(value).unwrap(), expected, "{src}");
+        }
+        let errors = export_diagnostics("a: {x:{y:1}, for k,v in a if len(v)>0 {(k):{z:1}}}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "a.x");
+        assert_eq!(
+            errors[0].msg,
+            "adding field z not allowed as field set was already referenced"
+        );
+        assert_eq!(errors[0].positions, ["./x.cue:1:44", "./x.cue:1:14"]);
+    }
+
+    #[test]
+    fn loop_reads_survive_new_conjuncts_on_an_ancestor() {
+        let errors = export_diagnostics("a: x: {y:1}\nfor k,v in a if len(v)>0 {a:(k):{z:1}}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "a.x");
+        assert_eq!(
+            errors[0].msg,
+            "adding field z not allowed as field set was already referenced"
+        );
+        assert_eq!(errors[0].positions, ["./x.cue:2:33"]);
+        let errors = export_diagnostics("a:x:y:1\nfor k,v in a.x {a:x:(\"z\"):1}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "a.x");
+        assert_eq!(
+            errors[0].msg,
+            "adding field z not allowed as field set was already iterated over by comprehension"
+        );
+        assert_eq!(errors[0].positions, ["./x.cue:2:27", "./x.cue:2:1"]);
+    }
+
+    #[test]
+    fn length_considers_only_direct_pending_fields() {
+        for (src, path, positions) in [
+            (
+                "a:x:y:1\nif len(a.x)>0 {a:x:z:1}",
+                "a.x",
+                ["./x.cue:2:8", "./x.cue:1:3"],
+            ),
+            (
+                "a:{x:1, if len(a)>0 {z:1}}",
+                "a",
+                ["./x.cue:1:16", "./x.cue:1:1"],
+            ),
+            (
+                "a:x:1\nfor k,v in a if len(a)>0 {a:z:1}",
+                "a",
+                ["./x.cue:2:1", "./x.cue:1:1"],
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}");
+            assert_eq!(errors[0].path, path, "{src}");
+            assert_eq!(errors[0].msg, "cyclic reference to field z", "{src}");
+            assert_eq!(errors[0].positions, positions, "{src}");
+        }
+        for (src, expected) in [
+            (
+                "a:x:y:1\nif len(a)>0 {a:x:z:1}",
+                r#"{"a":{"x":{"y":1,"z":1}}}"#,
+            ),
+            ("a:{x:1, if len(a)>0 {(\"z\"):1}}", r#"{"a":{"x":1,"z":1}}"#),
+            (
+                "a: x: {y:1}\nfor k,v in a if len(v)>0 {a:(k):{y:1}}",
+                r#"{"a":{"x":{"y":1}}}"#,
+            ),
+        ] {
+            let mut ctx = super::Context::new();
+            let value = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(value).unwrap(), expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn loops_report_new_dynamic_labels_at_the_first_iteration() {
+        let errors = export_diagnostics("a: x: 1\nfor k,v in a {a:(\"x-y\"):v}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "a");
+        assert_eq!(
+            errors[0].msg,
+            "adding field \"x-y\" not allowed as field set was already iterated over by comprehension"
+        );
+        assert_eq!(errors[0].positions, ["./x.cue:2:25", "./x.cue:2:1"]);
+
+        let errors = export_diagnostics(
+            "a: {x: 1, for k,v in b {(k+\"q\"):v}}\nb: {y: 1, for k,v in a {(k): v}}",
+        );
+        assert_eq!(errors.len(), 2);
+        for (error, name) in errors.iter().zip(["xq", "yq"]) {
+            assert_eq!(error.path, "a");
+            assert_eq!(
+                error.msg,
+                format!(
+                    "adding field {name} not allowed as field set was already iterated over by comprehension"
+                )
+            );
+            assert_eq!(error.positions, ["./x.cue:1:33", "./x.cue:2:11"]);
+        }
+    }
+
+    #[test]
     fn conditional_fields_wait_only_on_possible_producers() {
         for (left, right, expected) in [
             ("new", "new", r#"{"a":{"new":1},"b":{"new":2}}"#),

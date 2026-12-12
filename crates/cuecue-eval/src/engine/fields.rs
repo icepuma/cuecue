@@ -8,6 +8,19 @@ use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, GroupId, Pattern, Status, VertexId};
 use crate::value::Value;
 
+/// The first read that fixed the set of fields (Go's frozenBy).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum FieldRead {
+    Iteration(Pos),
+    Reference(Pos),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct FrozenFields {
+    pub(super) by: FieldRead,
+    pub(super) labels: crate::hash::FxSet<Label>,
+}
+
 impl crate::ir::StructLit {
     pub(super) fn has_embed(&self) -> bool {
         self.decls
@@ -57,6 +70,7 @@ impl Engine {
         at: ArcType,
         c: Conjunct,
         group: crate::store::GroupId,
+        pos: Pos,
     ) -> VertexId {
         let a = match self.store.arc(v, label) {
             Some(a) => a,
@@ -66,28 +80,25 @@ impl Engine {
                 a
             }
         };
-        let frozen = self
-            .store
-            .v(v)
-            .extra
-            .as_ref()
-            .and_then(|e| e.frozen.clone());
-        let late =
-            frozen.filter(|(_, d)| self.store.v(a).conjuncts.is_empty() && !d.contains(&label));
+        let late = self
+            .frozen_fields
+            .get(&v)
+            .filter(|f| self.store.v(a).conjuncts.is_empty() && !f.labels.contains(&label))
+            .map(|f| f.by);
         self.add_arc_conjunct(a, c);
-        if let Some((by, _)) = late {
-            // Go's `getArc` on a frozen field set.
-            let n = label.name(&self.int);
-            let pos = match self.store.v(a).conjuncts.last().map(|c| &c.expr) {
-                Some(ConjExpr::Expr(e)) => self.prog.pos(*e),
-                _ => Pos::NONE,
+        if let Some(by) = late {
+            // Go's getArc reports the first field-set read, even after a reset.
+            let n = label.selector(&self.int);
+            let (at, action) = match by {
+                FieldRead::Iteration(at) => (at, "iterated over by comprehension"),
+                FieldRead::Reference(at) => (at, "referenced"),
             };
             let b = Bottom::eval(format!(
-                "adding field {n} not allowed as field set was already iterated over by comprehension"
+                "adding field {n} not allowed as field set was already {action}"
             ))
             .at(pos)
             .primary_if_placed()
-            .at(by);
+            .at(at);
             self.add_err(v, b.arc());
             self.store.vm(a).arc_type = ArcType::NotPresent;
             return a;
@@ -261,6 +272,7 @@ impl Engine {
                             close: cc,
                         },
                         close.group,
+                        pos,
                     );
                 }
                 // Go's `scheduleStruct`: a dynamic field is a task (`handleDynamic`).
@@ -513,6 +525,7 @@ impl Engine {
                 close: cc,
             },
             close.group,
+            self.prog.pos(value),
         );
     }
 

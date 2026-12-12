@@ -22,6 +22,7 @@ pub(super) enum ReadMode {
     ClosedArgument,
     ErrorArgument,
     BottomCheck,
+    FieldSet,
 }
 
 impl Engine {
@@ -123,15 +124,6 @@ impl Engine {
                     );
                     b.path = self.parked.last().map(|c| self.err_path(c.v));
                     Value::bottom(b.at(pos).primary_if_placed())
-                }
-                // EvaluateKeepState can read the field set of a pending struct.
-                Ok(Some(w))
-                    if mode == ReadMode::ErrorArgument && {
-                        let x = self.store.v(self.store.deref(w));
-                        x.status == Status::Expanding && x.is_struct && x.err.is_none()
-                    } =>
-                {
-                    Value::Vertex(self.store.deref(w))
                 }
                 Ok(Some(w)) => match self.read_operand(w, mode) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
@@ -559,6 +551,20 @@ impl Engine {
     }
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode) -> Value {
+        // A running comprehension can inspect its own declared fields,
+        // as can EvaluateKeepState while formatting a user error.
+        if matches!(mode, ReadMode::FieldSet | ReadMode::ErrorArgument) {
+            let target = self.store.deref(w);
+            let x = self.store.v(target);
+            if x.status == Status::Expanding
+                && x.is_struct
+                && x.err.is_none()
+                && (mode == ReadMode::ErrorArgument
+                    || self.running_comp.is_some_and(|(v, _)| v == target))
+            {
+                return Value::Vertex(target);
+            }
+        }
         if mode == ReadMode::Scalar
             && let Some(reader) = self.parked.last().map(|c| c.v)
             && self.store.v(reader).is_disjunct
@@ -770,10 +776,12 @@ impl Engine {
         if !self.store.v(w).is_struct {
             return None;
         }
-        let arcs = self.field_order(w);
         Some(
-            arcs.into_iter()
-                .filter(|&a| {
+            self.store
+                .v(w)
+                .arcs
+                .iter()
+                .filter(|&&a| {
                     let ax = self.store.v(a);
                     ax.label.is_regular() && ax.arc_type == ArcType::Member
                 })

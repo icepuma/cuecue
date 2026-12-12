@@ -962,6 +962,7 @@ cue/cycle/evaluate
 cue/cycle/expression
 cue/cycle/expression yaml
 cue/cycle/freeze
+cue/cycle/freeze msg
 cue/cycle/inline
 cue/cycle/inline_non_recursive
 cue/cycle/inline_non_recursive msg

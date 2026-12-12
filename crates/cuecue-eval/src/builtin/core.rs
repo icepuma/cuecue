@@ -153,7 +153,12 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
     let n = if k == Kind::LIST {
         c.list_shape(0)?.len()
     } else if k == Kind::STRUCT {
-        c.as_fields(&v)?.len()
+        if let Value::Vertex(w) = v.0
+            && let Some(&arg) = c.exprs.first()
+        {
+            c.eng.check_length_fields(w, arg);
+        }
+        c.struct_len(0)?
     } else if let crate::value::Value::Str(s) = &v.0 {
         s.len()
     } else if let crate::value::Value::Bytes(b) = &v.0 {

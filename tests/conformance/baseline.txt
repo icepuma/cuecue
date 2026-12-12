@@ -715,6 +715,7 @@ cue/cycle/disjunction msg
 cue/cycle/evaluate
 cue/cycle/expression
 cue/cycle/freeze
+cue/cycle/freeze msg
 cue/cycle/inline
 cue/cycle/inline_non_recursive
 cue/cycle/inline_non_recursive msg

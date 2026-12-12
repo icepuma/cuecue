@@ -132,6 +132,11 @@ pub struct Engine {
     pub(crate) disjunct_of: FxMap<VertexId, Vec<VertexId>>,
     /// Last comprehension firing id handed out.
     pub(crate) next_comp: u32,
+    /// The running comprehension and its position if the scheduler forced it.
+    running_comp: Option<(VertexId, Pos)>,
+    /// Readers keep their original field set across live updates. The
+    /// store reuses the same arc IDs when expanding a parent again.
+    frozen_fields: FxMap<VertexId, fields::FrozenFields>,
     pub(crate) trials: Vec<comprehension::Trial>,
     /// Reads of a comprehension evaluated on trial (see `run_comps`).
     pub(crate) probe: Option<crate::engine::comprehension::Probe>,
@@ -227,6 +232,8 @@ impl Engine {
             groups: Groups::default(),
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
+            running_comp: None,
+            frozen_fields: FxMap::default(),
             trials: Vec::new(),
             waits: std::cell::Cell::new(0),
             comp_cycle: None,

@@ -91,6 +91,7 @@ impl Engine {
                 ArcType::Member,
                 Conjunct { close: cc, ..c },
                 crate::store::GroupId::NONE,
+                pos,
             );
         }
     }
