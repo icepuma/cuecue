@@ -1,0 +1,395 @@
+//! Go package extraction for `cue get go`. The Go tool selects source files and
+//! resolves modules. The parser and the CUE translation run in Rust.
+mod omit;
+mod render;
+mod tags;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::go::{
+    ast::{self, Cg, Decl, Expr, FieldList, Spec},
+    parser, strconv, token, unicode,
+};
+use cuecue_stdlib::text::regexp::Regexp;
+use cuecue_syntax::literal::quote;
+use serde::Deserialize;
+
+#[derive(Debug)]
+pub struct Config<'a> {
+    pub root: &'a Path,
+    pub version: &'a str,
+    pub local: bool,
+    pub package: Option<&'a str>,
+    pub outfile: Option<&'a str>,
+    pub codec: &'a str,
+    pub omit: &'a [String],
+    pub exclude: &'a str,
+    pub verbose: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct Package {
+    dir: PathBuf,
+    import_path: String,
+    name: String,
+    dep_only: bool,
+    standard: bool,
+    imports: Vec<String>,
+    go_files: Vec<String>,
+    cgo_files: Vec<String>,
+    module: Option<Module>,
+    error: Option<ListError>,
+    #[serde(skip)]
+    files: Vec<File>,
+}
+
+#[derive(Deserialize)]
+struct Module {
+    #[serde(rename = "Main", default)]
+    main: bool,
+}
+
+#[derive(Deserialize)]
+struct ListError {
+    #[serde(rename = "Err")]
+    err: String,
+}
+
+struct File {
+    name: String,
+    src: String,
+    positions: token::File,
+    ast: ast::File,
+    imports: BTreeMap<String, String>,
+}
+
+impl File {
+    fn text(&self, x: &Expr) -> &str {
+        &self.src[self.positions.offset(x.pos())..self.positions.offset(x.end())]
+    }
+
+    fn doc(&self, cg: Cg) -> String {
+        let mut out = String::new();
+        if let Some(i) = cg {
+            for c in &self.ast.comments[i].list {
+                if let Some(line) = c.text.strip_prefix("//") {
+                    if !crate::go::doc_comment::is_directive(line) {
+                        let _ = writeln!(out, "{}", c.text);
+                    }
+                } else {
+                    let text = c.text.trim_start_matches("/*").trim_end_matches("*/");
+                    let text = text.strip_prefix('\n').unwrap_or(text);
+                    let first = text.lines().next().unwrap_or_default();
+                    let mut common = first.len() - first.trim_start_matches([' ', '\t']).len();
+                    for line in text.lines() {
+                        if let Some(i) = line.bytes().zip(first.bytes()).position(|(a, b)| a != b) {
+                            common = common.min(i);
+                        }
+                    }
+                    for line in text.lines() {
+                        if line.len() <= common {
+                            out.push_str("//\n");
+                        } else {
+                            let _ = writeln!(out, "// {}", &line[common..]);
+                        }
+                    }
+                }
+            }
+        }
+        out.trim_start_matches("//\n")
+            .trim_end_matches("//\n")
+            .to_owned()
+    }
+}
+
+fn unquote(s: &str) -> Option<String> {
+    String::from_utf8(strconv::unquote(s.as_bytes())?).ok()
+}
+
+type Packages = BTreeMap<String, Package>;
+
+fn load(args: &[String]) -> Result<Packages, String> {
+    let output = Command::new("go")
+        .args([
+            "list",
+            "-e",
+            "-deps",
+            "-json=Dir,ImportPath,Name,DepOnly,Standard,Imports,GoFiles,CgoFiles,Module,Error",
+            "--",
+        ])
+        .args(args)
+        .output()
+        .map_err(|e| format!("go list: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr)
+            .trim_end()
+            .to_owned());
+    }
+    let mut packages = Packages::new();
+    for item in serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Package>() {
+        let pkg = item.map_err(|e| e.to_string())?;
+        if let Some(err) = pkg.error {
+            return Err(err.err);
+        }
+        packages.insert(pkg.import_path.clone(), pkg);
+    }
+    let names: BTreeMap<_, _> = packages
+        .values()
+        .map(|p| (p.import_path.clone(), p.name.clone()))
+        .collect();
+    let mut direct: BTreeSet<_> = packages
+        .values()
+        .filter(|p| !p.standard || !p.dep_only)
+        .flat_map(|p| p.imports.iter().cloned())
+        .collect();
+    direct.extend(
+        packages
+            .values()
+            .filter(|p| !p.standard || !p.dep_only)
+            .map(|p| p.import_path.clone()),
+    );
+    let mut parsed = BTreeSet::new();
+    while let Some(path) = direct.pop_first() {
+        if !parsed.insert(path.clone()) {
+            continue;
+        }
+        let Some(pkg) = packages.get_mut(&path) else {
+            continue;
+        };
+        for name in pkg.go_files.iter().chain(&pkg.cgo_files) {
+            let path = pkg.dir.join(name);
+            let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let (ast, positions, errors) = parser::parse_file(
+                &path.to_string_lossy(),
+                src.as_bytes(),
+                parser::PARSE_COMMENTS | parser::ALL_ERRORS | parser::SKIP_OBJECT_RESOLUTION,
+            );
+            if let Some(e) = errors {
+                return Err(e.to_string());
+            }
+            let ast = ast.ok_or_else(|| format!("{}: missing package", path.display()))?;
+            let mut imports = BTreeMap::new();
+            for decl in &ast.decls {
+                if let Decl::Gen { specs, .. } = decl {
+                    for spec in specs {
+                        if let Spec::Import { name, path, .. } = spec {
+                            let path = unquote(&path.value).ok_or("invalid Go import")?;
+                            if let Some(alias) =
+                                name.as_ref().map(|n| &n.name).or_else(|| names.get(&path))
+                            {
+                                imports.insert(alias.clone(), path);
+                            }
+                        }
+                    }
+                }
+            }
+            // Follow aliases into their defining packages, even when the import
+            // appears only in a dependency of the Go standard library.
+            for d in &ast.decls {
+                if let Decl::Gen { specs, .. } = d {
+                    for spec in specs {
+                        if let Spec::Type {
+                            assign,
+                            typ: Expr::Selector { x, .. },
+                            ..
+                        } = spec
+                            && *assign != token::NO_POS
+                            && let Expr::Ident(n) = x.as_ref()
+                            && let Some(dep) = imports.get(&n.name)
+                        {
+                            direct.insert(dep.clone());
+                        }
+                    }
+                }
+            }
+            pkg.files.push(File {
+                name: name.clone(),
+                src,
+                positions,
+                ast,
+                imports,
+            });
+        }
+    }
+    Ok(packages)
+}
+
+impl Package {
+    fn decl(&self, ident: &str) -> Option<(&File, &Expr, bool)> {
+        for file in &self.files {
+            for d in &file.ast.decls {
+                if let Decl::Gen { specs, .. } = d {
+                    for spec in specs {
+                        if let Spec::Type {
+                            name, typ, assign, ..
+                        } = spec
+                            && name.name == ident
+                        {
+                            return Some((file, typ, *assign != token::NO_POS));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+fn exported(name: &str) -> bool {
+    name.chars().next().is_some_and(unicode::is_upper)
+}
+
+fn def(name: &str) -> String {
+    format!("{}#{name}", if exported(name) { "" } else { "_" })
+}
+
+struct Extractor<'a> {
+    cfg: &'a Config<'a>,
+    packages: Packages,
+    omissions: omit::Omissions,
+    exclusions: Vec<Regexp>,
+    codecs: Vec<&'a str>,
+}
+
+/// Generate schema files for the requested packages and their referenced types.
+///
+/// # Errors
+/// Returns flag, package loading, translation or file errors.
+pub fn extract(cfg: &Config<'_>, args: &[String]) -> Result<(), String> {
+    let mut codecs = Vec::new();
+    for name in cfg.codec.split(',') {
+        let key = tags::key(name);
+        for &prev in &codecs {
+            if tags::key(prev) == key {
+                return Err(format!("codecs {prev} and {name} both read \"{key}\" tags"));
+            }
+        }
+        codecs.push(name);
+    }
+    let exclusions = cfg
+        .exclude
+        .split(',')
+        .filter(|x| !x.is_empty())
+        .map(|x| {
+            Regexp::compile(x)
+                .map_err(|err| format!("invalid --exclude regexp {}: {err}", quote(x)))
+        })
+        .collect::<Result<_, _>>()?;
+    let selectors = omit::parse(cfg.omit)?;
+    let packages = load(args)?;
+    let mut pending: BTreeSet<_> = packages
+        .values()
+        .filter(|p| !p.dep_only)
+        .map(|p| p.import_path.clone())
+        .collect();
+    if cfg.outfile.is_some() && pending.len() != 1 {
+        return Err("--outfile only allows for one package to be specified".into());
+    }
+    let mut extractor = Extractor {
+        omissions: omit::Omissions::default(),
+        cfg,
+        packages,
+        exclusions,
+        codecs,
+    };
+    extractor.check_declarations()?;
+    extractor.omissions = omit::resolve(&extractor, selectors)?;
+    let mut done = BTreeSet::new();
+    while let Some(path) = pending.pop_first() {
+        if !done.insert(path.clone()) {
+            continue;
+        }
+        let pkg = &extractor.packages[&path];
+        let deps = extractor.package(pkg)?;
+        if cfg.outfile.is_none() {
+            pending.extend(deps);
+        }
+    }
+    Ok(())
+}
+
+impl Extractor<'_> {
+    fn package(&self, pkg: &Package) -> Result<BTreeSet<String>, String> {
+        let cfg = self.cfg;
+        let local = cfg.local && pkg.module.as_ref().is_some_and(|m| m.main);
+        let dir = if local {
+            pkg.dir.clone()
+        } else {
+            cfg.root.join("cue.mod/gen").join(&pkg.import_path)
+        };
+        let mut args = pkg.import_path.clone();
+        if cfg.codec != "json,yaml" {
+            let _ = write!(args, " --codec={}", cfg.codec);
+        }
+        let selectors = self.omissions.for_package(pkg, &self.packages);
+        if !selectors.is_empty() {
+            let _ = write!(args, " --omit={}", selectors.join(","));
+        }
+        if !cfg.exclude.is_empty() {
+            let _ = write!(args, " --exclude={}", cfg.exclude);
+        }
+        let header = format!(
+            "// Code generated by cue get go. DO NOT EDIT.\n\n//cue:generate cue get go {args}\n\n"
+        );
+        let mut writer = render::Writer::new(self, pkg);
+        let mut used = BTreeSet::new();
+        if cfg.outfile.is_none() {
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+        for (i, file) in pkg.files.iter().enumerate() {
+            writer.add_file(file)?;
+            if cfg.outfile.is_some() && i + 1 < pkg.files.len() {
+                continue;
+            }
+            if cfg.outfile.is_none() && writer.empty() {
+                continue;
+            }
+            let out = writer.finish(&header, &mut used)?;
+            let dst = cfg.outfile.map_or_else(
+                || dir.join(file.name.replacen(".go", "_go_gen.cue", 1)),
+                PathBuf::from,
+            );
+            if dst == Path::new("-") {
+                print!("{out}");
+            } else {
+                fs::write(&dst, out).map_err(|e| format!("{}: {e}", dst.display()))?;
+            }
+        }
+        if !local && !pkg.files.is_empty() {
+            for entry in fs::read_dir(&pkg.dir).map_err(|e| e.to_string())? {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.extension().is_none_or(|s| s != "cue") || !path.is_file() {
+                    continue;
+                }
+                let src = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                let parsed = cuecue_syntax::parse_file_with(
+                    &src,
+                    cuecue_syntax::FileId(0),
+                    &cuecue_syntax::ParseOptions::default().with_package_clause_only(),
+                );
+                if let Some(err) = parsed.diagnostics.first() {
+                    return Err(err.message.clone());
+                }
+                if let Some(id) = &parsed.ast.file.package
+                    && parsed.ast.name(id.name) == pkg.name
+                {
+                    let name = path
+                        .file_stem()
+                        .ok_or("missing filename")?
+                        .to_string_lossy();
+                    fs::write(
+                        dir.join(format!("{name}_gen.cue")),
+                        format!("{header}{src}"),
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Ok(used)
+    }
+}

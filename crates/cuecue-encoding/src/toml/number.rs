@@ -4,7 +4,7 @@
 //! text is `Text('g', -1)`. Both steps are ported from Go's `math/big` (floatconv.go, ftoa.go,
 //! decimal.go) so the digits agree, including Go's rounding of `5**n` to 128 bits.
 
-use cuecue_num::parse_literal;
+use cuecue_num::{binary::BigFloat, parse_literal};
 use dashu_int::UBig;
 use dashu_int::ops::BitTest as _;
 use std::cmp::Ordering;
@@ -42,83 +42,6 @@ pub(super) fn float(t: &str) -> Result<f64, String> {
     text.parse().map_err(|_| text)
 }
 
-/// `m × 2^e`; `m` is normalised to exactly `prec` bits by [`round`].
-#[derive(Clone)]
-struct BigFloat {
-    m: UBig,
-    e: i64,
-}
-
-fn bits(m: &UBig) -> i64 {
-    i64::try_from(m.bit_len()).unwrap_or(i64::MAX)
-}
-
-/// Go's `setExpAndRound` with `ToNearestEven`: rounds `m × 2^e` (plus a sticky bit for
-/// discarded nonzero bits) to `prec` bits.
-fn round(m: UBig, e: i64, sticky: bool, prec: i64) -> BigFloat {
-    let shift = bits(&m) - prec;
-    if shift <= 0 {
-        let s = usize::try_from(-shift).unwrap_or(0);
-        return BigFloat {
-            m: m << s,
-            e: e + shift,
-        };
-    }
-    let s = usize::try_from(shift).unwrap_or(0);
-    let half = m.bit(s - 1);
-    let below = sticky || (s > 1 && m.trailing_zeros().is_some_and(|z| z < s - 1));
-    let mut q = m >> s;
-    let mut e = e + shift;
-    if half && (below || q.bit(0)) {
-        q += UBig::ONE;
-        if bits(&q) > prec {
-            q >>= 1;
-            e += 1;
-        }
-    }
-    BigFloat { m: q, e }
-}
-
-fn mul(x: &BigFloat, y: &BigFloat, prec: i64) -> BigFloat {
-    round(&x.m * &y.m, x.e + y.e, false, prec)
-}
-
-/// Go's `uquo`: correctly rounded via a sticky bit from the remainder.
-fn quo(num: &BigFloat, den: &BigFloat, prec: i64) -> BigFloat {
-    let shift = (prec + 2 + bits(&den.m) - bits(&num.m)).max(0);
-    let scaled = &num.m << usize::try_from(shift).unwrap_or(0);
-    let (quot, rem) = (&scaled / &den.m, &scaled % &den.m);
-    round(quot, num.e - den.e - shift, rem != UBig::ZERO, prec)
-}
-
-/// Go's `Float.pow5` on a 128-bit float: exact up to `5^27`, then square-and-multiply with
-/// a 192-bit base.
-fn pow5(mut n: u64) -> BigFloat {
-    const M: u64 = 27;
-    let exact = |k: u64| {
-        round(
-            UBig::from(5u64.pow(u32::try_from(k).unwrap_or(0))),
-            0,
-            false,
-            128,
-        )
-    };
-    if n <= M {
-        return exact(n);
-    }
-    let mut z = exact(M);
-    n -= M;
-    let mut f = round(UBig::from(5u8), 0, false, 192);
-    while n > 0 {
-        if n & 1 != 0 {
-            z = mul(&z, &f, 128);
-        }
-        f = mul(&f, &f, 192);
-        n >>= 1;
-    }
-    z
-}
-
 /// `new(big.Float).Parse(text, 0)` (precision 64) followed by `Text('g', -1)`, for nonzero
 /// values beyond float64 (always `%e` form).
 fn big_float_text(text: &str) -> Option<String> {
@@ -130,13 +53,7 @@ fn big_float_text(text: &str) -> Option<String> {
     if coeff == UBig::ZERO {
         return None;
     }
-    // 10^k = 5^k × 2^k: the 2^k goes into the exponent.
-    let scaled = BigFloat { m: coeff, e: exp10 };
-    let value = match exp10.cmp(&0) {
-        Ordering::Equal => round(scaled.m, scaled.e, false, 64),
-        Ordering::Greater => mul(&scaled, &pow5(exp10.unsigned_abs()), 64),
-        Ordering::Less => quo(&scaled, &pow5(exp10.unsigned_abs()), 64),
-    };
+    let value = BigFloat::scaled(coeff, i32::try_from(exp10).ok()?, false, 64);
     let (digits, dexp) = shortest(&value);
     let mut out = String::new();
     if neg {

@@ -486,9 +486,9 @@ impl Script {
                 } else {
                     self.read(&w[0])?
                 };
-                let re = Regex::new(&format!("(?m){}", go_literal_braces(&pat)))
+                let re = cuecue_stdlib::text::regexp::compile_cached(&format!("(?m){pat}"))
                     .map_err(|e| format!("bad regexp {pat}: {e}"))?;
-                let n = re.find_iter(&text).count();
+                let n = re.count(&text);
                 let ok = count.map_or(n > 0, |c| n == c);
                 if ok == neg {
                     return Err(format!(
@@ -662,27 +662,6 @@ impl Script {
 
 /// `get-manifest`: the manifest `host/repository:tag` refers to, fetched over plain HTTP from a
 /// test registry.
-/// Go's RE2 reads a `{` that does not start a repetition (`{n}`, `{n,}`, `{n,m}`) as a literal;
-/// Rust's `regex` rejects it, so escape those.
-fn go_literal_braces(pat: &str) -> String {
-    let rep = Regex::new(r"^\{\d+(,\d*)?\}").expect("regex");
-    let mut out = String::with_capacity(pat.len());
-    let mut chars = pat.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                out.push(c);
-                if let Some((_, n)) = chars.next() {
-                    out.push(n);
-                }
-            }
-            '{' if !rep.is_match(&pat[i..]) => out.push_str("\\{"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 fn get_manifest(reference: &str) -> Result<Vec<u8>, String> {
     use std::io::{Read as _, Write as _};
     let bad = || format!("invalid OCI reference {reference:?}");

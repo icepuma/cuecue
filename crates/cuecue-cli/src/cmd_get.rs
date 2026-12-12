@@ -1,4 +1,4 @@
-//! `cue get crd`: Kubernetes CRDs to one CUE package per version (`cuecue-schema`).
+//! `cue get go` and `cue get crd`: Kubernetes CRDs to one CUE package per version (`cuecue-schema`).
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -22,20 +22,88 @@ pub(crate) enum GetCmd {
         language_version: Option<String>,
     },
     /// add Go dependencies to the current module
-    Go {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
+    Go(GoArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct GoArgs {
+    #[arg(long)]
+    local: bool,
+    #[arg(short = 'p', long)]
+    package: Option<String>,
+    #[arg(long)]
+    outfile: Option<String>,
+    #[arg(long)]
+    language_version: Option<String>,
+    #[arg(long, default_value = "json,yaml")]
+    codec: String,
+    #[arg(long, value_delimiter = ',')]
+    omit: Vec<String>,
+    #[arg(short = 'e', long, default_value = "")]
+    exclude: String,
+    #[arg(short, long)]
+    verbose: bool,
+    packages: Vec<String>,
+}
+
+fn go(a: &GoArgs) -> Result<()> {
+    if a.local && a.outfile.is_some() {
+        return Err(Fail::new("--local and --outfile are mutually exclusive"));
+    }
+    let env = Env::new()?;
+    let fs = cuecue::OsFs::new(&env.root);
+    let loader = cuecue::Loader::new(&fs, &env.cwd);
+    let root = env.root.join(loader.module_root().unwrap_or(&env.cwd));
+    let version = crate::cmd_import::language_version(&env, a.language_version.as_deref());
+    if let Some(v) = &a.language_version {
+        cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
+    }
+    if loader.module().is_some() {
+        for entry in std::fs::read_dir(".").map_err(|e| Fail::new(e.to_string()))? {
+            let name = entry.map_err(|e| Fail::new(e.to_string()))?.file_name();
+            let path = std::path::Path::new(&env.cwd).join(&name);
+            if path.extension().is_some_and(|s| s == "cue") && env.root.join(&path).is_file() {
+                let src = std::fs::read_to_string(&name).map_err(|e| Fail::new(e.to_string()))?;
+                let parsed = cuecue_syntax::parse_file(&src, cuecue_syntax::FileId(0));
+                if let Some((off, msg)) =
+                    loader.version_attr_error(&path.to_string_lossy(), &src, &parsed.ast)
+                {
+                    let lc = cuecue_syntax::SourceMap::new(&src).line_col(off);
+                    return Err(Fail::new(format!(
+                        "{msg}:\n    ./{}:{}:{}",
+                        name.display(),
+                        lc.line,
+                        lc.col
+                    )));
+                }
+            }
+        }
+    }
+    if !a.exclude.is_empty() {
+        eprintln!("Flag --exclude has been deprecated, use --omit instead");
+    }
+    let cfg = cuecue_tools::getgo::Config {
+        root: &root,
+        version: &version,
+        local: a.local,
+        package: a.package.as_deref(),
+        outfile: a.outfile.as_deref(),
+        codec: &a.codec,
+        omit: &a.omit,
+        exclude: &a.exclude,
+        verbose: a.verbose,
+    };
+    cuecue_tools::getgo::extract(&cfg, &a.packages).map_err(Fail::new)
 }
 
 pub(crate) fn run(cmd: &GetCmd) -> Result<()> {
-    let GetCmd::Crd {
-        files,
-        group,
-        language_version,
-    } = cmd
-    else {
-        return Err(Fail::unsupported("cue get go"));
+    let (files, group, language_version) = match cmd {
+        GetCmd::Go(a) => return go(a),
+        GetCmd::Crd {
+            files,
+            group,
+            language_version,
+        } => (files, group, language_version),
     };
     if files.is_empty() {
         return Err(Fail::new("must specify at least one file"));

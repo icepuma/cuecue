@@ -35,6 +35,7 @@ ureq = { workspace = true }
 nix = { workspace = true }
 
 [dev-dependencies]
+cuecue-stdlib = { path = "../cuecue-stdlib" }
 base64 = { workspace = true }
 cuecue-conformance = { path = "../cuecue-conformance" }
 flate2 = { workspace = true }

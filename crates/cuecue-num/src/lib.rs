@@ -57,6 +57,7 @@
 //! `cue` binary); they match it bit for bit on 200 000 sampled inputs. On amd64, Go uses an
 //! assembly `Log`, so Go CUE itself can differ there in rare last-digit cases.
 
+pub mod binary;
 mod condition;
 mod context;
 mod decimal;

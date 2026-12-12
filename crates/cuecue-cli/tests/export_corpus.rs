@@ -284,3 +284,27 @@ fn production_stats_ignore_test_files() -> std::io::Result<()> {
     assert!(stats["Go"]["AllocBytes"].as_u64().is_some_and(|n| n > 0));
     Ok(())
 }
+
+#[test]
+fn get_go_constants_and_recursive_types() -> std::io::Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
+    for (pkg, valid) in [(".", true), ("./invalid", false)] {
+        let run = |bin: &str| {
+            Command::new(bin)
+                .current_dir(&dir)
+                .args(["get", "go", "--outfile", "-", pkg])
+                .output()
+        };
+        let oracle = run("cue")?;
+        let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
+        for out in [&oracle, &rust] {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.success(), valid, "{stderr}");
+            if !valid {
+                assert!(stderr.contains("invalid recursive type"), "{stderr}");
+            }
+        }
+        assert_eq!(rust.stdout, oracle.stdout);
+    }
+    Ok(())
+}

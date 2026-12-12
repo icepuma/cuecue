@@ -35,6 +35,13 @@ impl Regexp {
         self.re.is_match(s)
     }
 
+    /// Number of matches returned by Go’s `FindAllString` with a negative limit.
+    pub fn count(&self, s: &str) -> usize {
+        let mut n = 0;
+        each_match(self, s, -1, |_| n += 1);
+        n
+    }
+
     /// Go's `SubexpNames`: index 0 is the whole match.
     pub fn names(&self) -> &[String] {
         &self.names

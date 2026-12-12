@@ -219,6 +219,7 @@ dependencies = [
  "cuecue-load",
  "cuecue-registry",
  "cuecue-schema",
+ "cuecue-stdlib",
  "cuecue-syntax",
  "cuecue-tools",
  "flate2",
@@ -394,8 +395,13 @@ dependencies = [
  "cuecue-eval",
  "cuecue-format",
  "cuecue-load",
+ "cuecue-num",
  "cuecue-pkg",
+ "cuecue-stdlib",
  "cuecue-syntax",
+ "dashu-int",
+ "serde",
+ "serde_json",
  "stacker",
 ]
 
