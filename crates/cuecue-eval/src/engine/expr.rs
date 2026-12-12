@@ -292,6 +292,14 @@ impl Engine {
         }
         let v = self.store.deref(ctx.v);
         let scope = self.store.deref(parent);
+        // A dynamic conjunction finalizes its own fields before the
+        // selecting resolver can record the arc in its reference chain.
+        if scope == previous
+            && self.store.v(v).parent == Some(previous)
+            && self.store.v(previous).status == Status::Finalizing
+        {
+            return true;
+        }
         while r.0 != 0 {
             let n = self.refs[r.0 as usize];
             if n.x == selector
