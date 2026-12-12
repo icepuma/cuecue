@@ -961,6 +961,7 @@ cue/cycle/cycle_with_bounds yaml
 cue/cycle/disjunction
 cue/cycle/disjunction msg
 cue/cycle/evaluate
+cue/cycle/evaluate msg
 cue/cycle/expression
 cue/cycle/expression yaml
 cue/cycle/freeze
@@ -1054,6 +1055,7 @@ cue/cycle/patterns msg
 cue/cycle/pushdown_reclaim_inflight
 cue/cycle/pushdown_reclaim_inflight yaml
 cue/cycle/self
+cue/cycle/self msg
 cue/cycle/selfold
 cue/cycle/selfold msg
 cue/cycle/structural

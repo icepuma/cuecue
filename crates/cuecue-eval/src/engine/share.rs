@@ -241,11 +241,21 @@ impl Engine {
         if looked_up && self.store.v(t).status < Status::Expanded {
             self.store.vm(t).extra().looked_up = true;
         }
+        // A field may refer back through a chain of aliases to an active
+        // task at a shallower depth, even outside the lexical parent chain.
+        if self.store.v(t).status == Status::Expanding
+            && self.parked[..self.field_start].iter().any(|c| c.v == t)
+        {
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle")
+                .at(self.builtin_source)
+                .primary_if_placed();
+            self.add_err(v, b.arc());
+            return true;
+        }
         self.expand(w);
         // `w` turned out to hold `v` (`x: y, y: a: x`).
         let t = self.store.deref(v);
         if self.store.v(v).shared && self.is_ancestor(t, v) {
-            self.unshare(v);
             let pos = self.conjunct_positions(v);
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
             self.add_err(v, b.arc());

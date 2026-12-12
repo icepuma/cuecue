@@ -436,6 +436,7 @@ impl Engine {
         }
         let name = func.name.clone();
         let validating = validation.is_some();
+        let outer = std::mem::replace(&mut self.builtin_source, pos);
         let mut call = Call {
             eng: self,
             pos,
@@ -446,7 +447,9 @@ impl Engine {
             exprs: exprs.to_vec(),
             env,
         };
-        match func.imp.call(&mut call) {
+        let result = func.imp.call(&mut call);
+        self.builtin_source = outer;
+        match result {
             Ok(v) => self.apply_result_types(&func, types, v.0),
             Err(e) => Value::bottom(Engine::call_error(
                 &func.name,

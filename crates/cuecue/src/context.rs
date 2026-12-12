@@ -2751,6 +2751,85 @@ o: required field missing: c:
     }
 
     #[test]
+    fn integer_builtins_check_both_argument_values() {
+        for name in ["div", "mod", "quo", "rem"] {
+            let errors = export_diagnostics(&format!("x: {name}(x, 2)"));
+            assert_eq!(errors.len(), 1);
+            assert_eq!(
+                errors[0].msg,
+                format!("incomplete number in argument to {name} builtin: _")
+            );
+            assert_eq!(errors[0].positions, Vec::<String>::new());
+            let errors = export_diagnostics(&format!("x: {name}(int, number)"));
+            assert_eq!(errors.len(), 2, "{errors:?}");
+            for (kind, pos) in [("int", "./x.cue:1:8"), ("number", "./x.cue:1:13")] {
+                let err = errors.iter().find(|e| e.msg.ends_with(kind)).unwrap();
+                assert_eq!(
+                    err.msg,
+                    format!("incomplete number in argument to {name} builtin: {kind}")
+                );
+                assert_eq!(err.positions, [pos]);
+            }
+        }
+        let errors = export_diagnostics("x: div(1,0)");
+        assert_eq!(errors[0].msg, "error in call to div: division by zero");
+        assert_eq!(errors[0].positions, ["./x.cue:1:4"]);
+    }
+
+    #[test]
+    fn self_operand_uses_declared_struct() {
+        let errors = export_diagnostics("x: {a:1}\nx: x+1");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].msg,
+            "invalid operands {a:1} and 1 to '+' (type struct and int)"
+        );
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:2:4", "./x.cue:1:4", "./x.cue:2:6"]
+        );
+    }
+
+    #[test]
+    fn list_argument_cycles_report_the_call_and_dependency() {
+        for (call, dependency, path) in [
+            ("Concat([[c]])", "c: b", "c"),
+            ("Repeat([c], 0)", "c: b", "c"),
+            ("Repeat([c], 2)", "c: [{k: b}]", "c.0.k"),
+            ("Repeat([b], 2)", "", ""),
+        ] {
+            let src = format!("import \"list\"\nb: list.{call}\n{dependency}");
+            let errors = export_diagnostics(&src);
+            assert_eq!(
+                errors.len(),
+                if path.is_empty() { 1 } else { 2 },
+                "{src}: {errors:?}"
+            );
+            let b = errors.iter().find(|e| e.path == "b").unwrap();
+            let name = call.split_once('(').unwrap().0;
+            assert_eq!(
+                b.msg,
+                format!("error in call to list.{name}: structural cycle")
+            );
+            assert_eq!(b.positions, ["./x.cue:2:4"]);
+            if !path.is_empty() {
+                let other = errors.iter().find(|e| e.path == path).unwrap();
+                assert_eq!(other.msg, "structural cycle");
+                assert_eq!(other.positions, b.positions);
+            }
+        }
+        let errors = export_diagnostics("b: [c]\nc: b");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "c");
+        assert_eq!(errors[0].positions, Vec::<String>::new());
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "import \"list\"\nb: list.Repeat([c], 2)\nc: 1")
+            .unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"b":[1,1],"c":1}"#);
+    }
+
+    #[test]
     fn builtin_cycle_uses_available_values() {
         for (src, expected) in [
             (

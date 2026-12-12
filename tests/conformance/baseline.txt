@@ -715,6 +715,7 @@ cue/cycle/cycle_with_bounds
 cue/cycle/disjunction
 cue/cycle/disjunction msg
 cue/cycle/evaluate
+cue/cycle/evaluate msg
 cue/cycle/expression
 cue/cycle/freeze
 cue/cycle/freeze msg
@@ -785,6 +786,7 @@ cue/cycle/patterns
 cue/cycle/patterns msg
 cue/cycle/pushdown_reclaim_inflight
 cue/cycle/self
+cue/cycle/self msg
 cue/cycle/selfold
 cue/cycle/selfold msg
 cue/cycle/structural

@@ -159,6 +159,7 @@ impl Engine {
                     .collect(),
             )
         };
+        let outer = std::mem::replace(&mut self.field_start, self.parked.len());
         let mut lets = lets.into_iter().peekable();
         for i in 0..=arcs.len() {
             // Complete let bindings alongside fields. Their own errors do not
@@ -180,6 +181,7 @@ impl Engine {
                 }
             }
         }
+        self.field_start = outer;
         // Go's `completeAllArcs`: the first fatal error of a field (or required field) that
         // `faultsParent` becomes the error of `v` (`AddChildError`).
         if let Some(f) = arcs.iter().find_map(|&a| self.fatal_child(a)) {

@@ -72,7 +72,7 @@ impl Engine {
                 // `errors.Newf(n.Pos(), …)`).
                 if msg.is_none() {
                     b.path = Some(Vec::new());
-                    b.primary = true;
+                    b = b.at(pos).primary();
                 }
                 Value::bottom(b)
             }
@@ -200,10 +200,11 @@ impl Engine {
             }
         };
         match v {
-            // Go's wrapCycleError never gives a structural cycle the
-            // position of a later expression that reads the failed vertex.
+            // Keep an explicit primary location, including a value with no
+            // source. Go's wrapCycleError also leaves structural cycles alone.
             Value::Bottom(b)
-                if b.pos.is_empty()
+                if !b.primary
+                    && b.pos.is_empty()
                     && b.children.is_empty()
                     && !b.is_unplaced_cycle()
                     && b.code != crate::error::ErrCode::StructuralCycle =>
@@ -574,6 +575,12 @@ impl Engine {
                 // or bound. A queued task can still supply a concrete value.
                 self.run_unstarted(target, pos);
                 let x = self.store.v(target);
+                if mode == ReadMode::Concrete
+                    && x.is_struct
+                    && self.parked.last().is_some_and(|c| c.v == target)
+                {
+                    return self.current_value(target);
+                }
                 if x.err.is_none()
                     && !x.is_struct
                     && !x.is_list

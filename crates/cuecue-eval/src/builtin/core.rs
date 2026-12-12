@@ -29,10 +29,10 @@ pub(super) fn package() -> Package {
             Imp::Static(and),
         )
         .raw_func("or", &[Kind::LIST], Kind::TOP, or)
-        .func("div", &int2, Kind::INT, div)
-        .func("mod", &int2, Kind::INT, modulo)
-        .func("quo", &int2, Kind::INT, quo)
-        .func("rem", &int2, Kind::INT, rem)
+        .func_with("div", &int2, Kind::INT, Mode::Value, Imp::Static(div))
+        .func_with("mod", &int2, Kind::INT, Mode::Value, Imp::Static(modulo))
+        .func_with("quo", &int2, Kind::INT, Mode::Value, Imp::Static(quo))
+        .func_with("rem", &int2, Kind::INT, Mode::Value, Imp::Static(rem))
         .raw_func("error", &[Kind::STRING], Kind::BOTTOM, |c| {
             Ok(Val(c.eng.error_value(&c.arg(0).0, c.pos, c.arg_pos(0))))
         })
@@ -297,8 +297,31 @@ fn int_op(
     c: &mut Call<'_>,
     f: fn(&Num, &Num) -> Result<Num, crate::num::NumError>,
 ) -> Result<Val, CallError> {
-    let a = c.num(0)?;
-    let b = c.num(1)?;
+    // Go's intDivOp reads both numbers before checking for errors.
+    // Pos(v) may be absent, for example when v is a reference to top.
+    let [a, b] = [0, 1].map(|i| {
+        let v = c.arg(i).0;
+        if let Value::Num(n) = v {
+            return Ok(n);
+        }
+        let value = c.eng.fmt_value(&v);
+        let mut err = CallError::incomplete(format!(
+            "incomplete number in argument to {} builtin: {value}",
+            c.name
+        ))
+        .at(c.arg_pos(i));
+        err.raw = true;
+        err.primary = true;
+        Err(err)
+    });
+    let (a, b) = match (a, b) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(mut a), Err(b)) => {
+            a.children.push(b);
+            return Err(a);
+        }
+        (Err(e), _) | (_, Err(e)) => return Err(e),
+    };
     f(&a, &b)
         .map(Val::num)
         // Go's intDivOp returns a Bottom, which finishCall wraps as "error in call to".

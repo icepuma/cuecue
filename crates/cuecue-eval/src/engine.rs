@@ -169,6 +169,10 @@ pub struct Engine {
     /// The state of vertices one of whose tasks is evaluating, innermost last (see
     /// `sched.rs`): Go's `nodeContext` is shared, so a lookup can run the tasks not started.
     pub(crate) parked: Vec<crate::engine::unify::NodeCtx>,
+    /// Tasks parked before descent into the current fields (Go's evalDepth).
+    field_start: usize,
+    /// Source of the builtin currently reading its arguments.
+    builtin_source: Pos,
     /// Disjunctions suspended until a product supplies its scalar.
     scalar_readers: FxMap<VertexId, Vec<unify::NodeCtx>>,
     /// Tasks run in Go's `attemptOnly` mode: by a lookup, ahead of their turn.
@@ -252,6 +256,8 @@ impl Engine {
             }],
             ci_cyclic: false,
             parked: Vec::new(),
+            field_start: 0,
+            builtin_source: Pos::NONE,
             scalar_readers: FxMap::default(),
             attempt_only: false,
             nil_lookup: None,
