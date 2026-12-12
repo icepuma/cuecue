@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 465 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 470 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -69,16 +69,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       (partial) evaluation of fields read during a disjunct attempt first.
 - [x] `eval_ignore` cycle error naming `a` where Go names `b` (export, `eval -c`).
 - [x] `eval -i -c` prints non-concrete values as their errors (`eval_ignore` passes).
-- [ ] `defaultsMulti` (drops a default). Not crossProduct, which matches Go: in
-      `#def: {*{} | {a: string} | {b: string}, ...} & {a: "foo", e: "bar"}` Go's
-      typo check accepts `a` in the `{}` disjunct, so the all-default combination
-      survives; ours rejects it. A closedness-in-disjuncts fix. Minimal repro:
-      `#def: { *{} | {a: string}; *{} | {c: string}; *{} | {e: string} }`,
-      `a: #def & {a: "foo"}` (cue: `a: a: "foo"`). With two disjunctions it
-      matches; with three only fields from the last are accepted, so closedness
-      evidence is lost when a combined pair is crossed with a third. Compare
-      `doDisjunct` (disjunct2.go ~601, `cloneRoot`) and `mergeCloseInfo`
-      (typocheck.go:1078) with `Extra::allowed`.
+- [x] `defaultsMulti` retains field declarations when equal partial alternatives
+      merge. The evaluator compares field patterns and list constraints before
+      it merges alternatives. It checks allowed fields after the final choice.
 - [x] `issue217` (`cue eval` prints only the surviving alternative of `#A`.
       `cue def` keeps the original expression.)
 - [x] Export checks shared fields in insertion order. It reports the same paths
@@ -87,9 +80,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Nested definitions preserve inherited field restrictions. The full
       `exclude`, `issue317` and `embedpackage` cases match Go. Each file
       uses its own `explicitopen` setting in modules before v0.18.
-- [ ] Fix the remaining legacy embedding differences. In `definitions/embed`,
-      `reclose3.x` keeps an extra alternative with `Else: int`. The mixed
-      `explicitopen` case still differs when references share definitions.
+- [x] `definitions/embed`, `explicitopen`, `explicitopen_cycle` and
+      `selectclosed` match Go. The evaluator keeps separate embedding scopes
+      and preserves field declarations in reference cycles.
+- [ ] `eval/embed` still lacks errors for nested fields in `fieldNotAllowed`.
 - [x] A concrete scalar can satisfy a reader before its remaining constraints
       run. The evaluator resumes the constraints when the reader completes.
       Optional fields participate in cycle detection in declaration order.
@@ -104,8 +98,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       test covers all 27 combinations of defaults and concrete values.
 - [x] The full `matchN` case matches Go. Nested defaults apply before schema
       checks. Errors retain the positions of definitions and copied values.
-- [ ] Match the 68 remaining export errors in `docs/PARITY.md`. These include
-      57 language cases and 11 cuenv cases.
+- [ ] Match the 63 remaining export errors in `docs/PARITY.md`. These include
+      52 language cases and 11 cuenv cases.
 
 ### CLI
 
