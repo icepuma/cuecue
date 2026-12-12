@@ -465,7 +465,6 @@ pub(crate) struct FieldMeta {
     pub attr_pos: Vec<Pos>,
     /// Written after a blank line (Go's `token.NewSection`), measured at the doc comment if
     /// there is one; never for the first declaration of a struct.
-    #[allow(dead_code)]
     pub section: bool,
     /// A doc comment right before the closing brace of the struct whose last declaration
     /// this field is, and whether it follows a blank line.
@@ -520,13 +519,11 @@ impl Program {
     }
 
     /// The indices in `decls` of a struct literal's declarations written after a blank line.
-    #[allow(dead_code)]
     pub(crate) fn struct_sections(&self, id: StructId) -> &[u32] {
         self.struct_sections.get(&id).map_or(&[], Vec::as_slice)
     }
 
     /// The import name written for an [`Ir::Import`], if it differs from the default name.
-    #[allow(dead_code)]
     pub(crate) fn import_alias(&self, id: ExprId) -> Option<&str> {
         self.import_specs.get(&id)?.1.as_deref()
     }
