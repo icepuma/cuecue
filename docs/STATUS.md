@@ -86,18 +86,19 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 ### CLI
 
-- [ ] `cue eval` still prints a passing `matchN` (cue drops it); a conflict with
-      `matchN`'s data copy prints `struct` where cue prints `{}`.
-      Cause of the first: `matchN` checks each schema with `Call::final_errors`,
-      which requires concreteness; Go validates with `{ReportIncomplete, Final}`.
-      Use non-concrete validation (as `check_final_partial`); `matchIf` too.
+- [x] `cue eval` printed a passing `matchN`; a conflict with `matchN`'s data
+      copy printed `struct` where cue prints `{}` (Go's `finalCfg`, `updateNodeType`).
 
 - [x] A pattern alias referenced outside its pattern (`labels.txtar`, `Z`) gives
       two extra compiler errors cue doesn't (`unreferenced alias…`, `reference "Z" not found`).
 
 - [x] `encoding_comments`, `vet_issue1319`, `export_incomplete`.
-- [ ] Remaining failing scripts: `export_issue3986` (CLI agent), `eval_try_err`
-      (needs the `try` experiment), plus the language ones above.
+- [ ] `export_issue3986`: one extra error left (`undefined field: #Foo_typo` from
+      `yaml.Marshal`). Go loses matchN's `AddBottom` errors when a `cue.Value` API
+      builtin finalizes its argument in a fresh `OpContext`; matching it means
+      tracking which context first finalized a vertex. Builtins now validate
+      their arguments with Go's `Validate` (`Concrete(true)`), not export.
+- [ ] `eval_try_err` (needs the `try` experiment), plus the language ones above.
 - [x] `openapi generate` in the CLI reports Go's `openapiError`.
 - [x] `can_share` (`engine/share.rs`) follows Go's `shareIfPossible` (except the
       `ClosedRecursive` timing, in `docs/SHORTCUTS.md`); was: differs: refuses
