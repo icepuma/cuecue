@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use cuecue_eval::{Clause, Decl, Elem, Expr, Kind, LinkTarget, Literal};
 use cuecue_format::{Comment, Constraint, FieldData, FormatError, Node, NodeId, Pos, RelPos, Tree};
 use cuecue_syntax::lexer::TokenKind as T;
+use cuecue_syntax::version::FileExperiments;
 
 use crate::context::{Context, Value};
 
@@ -79,6 +80,8 @@ struct Printer<'a> {
     /// In `cue eval` of a value that is not a package root, the pivot its incomplete values
     /// are exported under (Go's `initPivot` in `Profile.Vertex`).
     pivot: Option<cuecue_eval::PivotSession>,
+    /// Aliases print in the postfix form (`a~(X)`), else as `X=` (see [`postfix_aliases`]).
+    postfix: bool,
     t: Tree<'static>,
     /// Import specs in order of first use: the import path and the name written in the spec.
     imports: Vec<(String, Option<String>)>,
@@ -230,10 +233,12 @@ impl Context {
         } else {
             opts
         };
+        let postfix = postfix_aliases(self, v, opts);
         let mut p = Printer {
             ctx: self,
             opts,
             pivot: None,
+            postfix,
             t: Tree::new(""),
             imports: Vec::new(),
             links: Vec::new(),
@@ -258,7 +263,7 @@ impl Context {
                 // An incomplete value prints as written, like Go's fallback to expressions.
                 p.file(v)
             } else {
-                let postfix = p.postfix_aliases();
+                let postfix = p.postfix;
                 p.pivot = p.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
                 if p.pivot.is_some() {
                     // The first pass counts the references leaving `v`.
@@ -505,7 +510,7 @@ impl Printer<'_> {
 
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
     fn file(&mut self, v: Value) -> Vec<NodeId> {
-        let postfix = self.postfix_aliases();
+        let postfix = self.postfix;
         let (ds, lets, links) = if self.opts.schema {
             self.ctx
                 .def_file_links(v, self.opts.inline_imports, postfix)
@@ -596,19 +601,10 @@ impl Printer<'_> {
         let e = if let Some(s) = &mut self.pivot {
             self.ctx.rt.leaf_syntax_in(s, v.0)
         } else {
-            let postfix = self.postfix_aliases();
+            let postfix = self.postfix;
             self.ctx.leaf_syntax_for(v, postfix)
         };
         Some(self.expr(&e, depth, 0))
-    }
-
-    /// Aliases print in the postfix form (`a~(X)`) for a target language version from
-    /// v0.18.0 on, else as `X=` (Go's `aliasv2` experiment of the target version).
-    fn postfix_aliases(&self) -> bool {
-        self.opts
-            .language_version
-            .as_deref()
-            .is_none_or(|v| version_at_least(v, (0, 18, 0)))
     }
 
     /// The default of a disjunction, else `v`.
@@ -934,7 +930,7 @@ impl Printer<'_> {
                 link,
                 ..
             } => {
-                let postfix = self.postfix_aliases();
+                let postfix = self.postfix;
                 let mut l = self.label(label);
                 let mut field_alias = None;
                 if let Some(a) = alias {
@@ -1035,7 +1031,7 @@ impl Printer<'_> {
             return self.embed(top);
         };
         let (alias, field_alias) = (alias.as_deref(), field_alias.as_deref());
-        let postfix = self.postfix_aliases();
+        let postfix = self.postfix;
         let mut filter = self.expr(filter, depth, 0);
         if let Some(name) = alias
             && !postfix
@@ -1436,17 +1432,27 @@ fn escape(o: &mut String, s: &str, multiline: bool) {
     }
 }
 
-/// Whether language version `v` (`v0.17.0`) is at least `min`; a name such as `current`
-/// or `latest` is.
-fn version_at_least(v: &str, min: (u64, u64, u64)) -> bool {
-    let Some(v) = v.strip_prefix('v') else {
-        return true;
+/// Whether aliases of `v`'s output print in the postfix form (`a~(X)`) rather than as `X=`
+/// (Go's `newExporter`): the target language version has `aliasv2`, or an experiment
+/// carried into the output enables it. Without a package clause in the output, the
+/// experiments of `v`'s files are carried, as their attributes go first in it, where
+/// they are file attributes (Go's `carriedExperiments`); one invalid at the target
+/// version is left out. A version named rather than numbered (`latest`) is the latest.
+fn postfix_aliases(ctx: &Context, v: Value, opts: &PrintOptions) -> bool {
+    let version = (opts.language_version.as_deref())
+        .filter(|v| v.starts_with('v'))
+        .unwrap_or("");
+    let (mut carried, package) = if opts.attributes {
+        ctx.file_experiments(v)
+    } else {
+        (Vec::new(), false)
     };
-    let mut parts = v
-        .split(['.', '-', '+'])
-        .map(|p| p.parse::<u64>().unwrap_or(0));
-    let mut next = || parts.next().unwrap_or(0);
-    (next(), next(), next()) >= min
+    if opts.schema && package {
+        carried.clear();
+    }
+    carried.retain(|e| FileExperiments::new(version, &[e]).is_ok());
+    let carried: Vec<&str> = carried.iter().map(String::as_str).collect();
+    FileExperiments::new(version, &carried).is_ok_and(|e| e.alias_v2)
 }
 
 /// The `#` count that lets `s` be written raw: no `"#…` or `\#…` (`"""#…` in a block).

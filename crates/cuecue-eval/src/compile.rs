@@ -283,6 +283,8 @@ impl<'a> Compiler<'a> {
             let e = self.struct_lit(decls, false, span, true);
             self.leading_attrs(f, e);
             self.prog.file_lits.insert(e);
+            let names = f.ast.experiments().experiments().to_vec();
+            (self.prog.file_heads).insert(e, (names, f.ast.file.package.is_some()));
             if let Some(doc) = self.file_doc() {
                 let attrs = Vec::new();
                 self.prog.meta.insert(
