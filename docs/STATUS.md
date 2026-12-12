@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 519 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 522 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -161,7 +161,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       in nested alternatives. Count each inherited conflict once.
 - [x] Match `cue/eval/disjunctioncross`. A guard can start a disjunction
       when it reads its own value. Keep the source of the first read.
-- [ ] Match the 14 remaining language diagnostics in `docs/PARITY.md`.
+- [x] Match `cue/cycle/051` and `052`. Keep shared scalar constraints pending
+      until the evaluator finishes the choice. Keep the source of a failed read.
+- [x] Match `cue/disjunctions/edge`. Propagate embedded fields before the
+      choice. Isolate changes in each alternative. Report the position of
+      the operand when a selector or index cannot resolve a choice.
+- [ ] Match the 11 remaining language diagnostics in `docs/PARITY.md`.
 
 ### CLI
 
