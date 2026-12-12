@@ -70,11 +70,13 @@ impl Engine {
     fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value, at: ([ExprId; 2], EnvId, Pos)) -> Value {
         let a = self.concrete(xv);
         let b = self.concrete(yv);
-        if let Value::Bottom(_) = a {
-            return a;
-        }
-        if let Value::Bottom(_) = b {
-            return b;
+        match (&a, &b) {
+            (Value::Bottom(x), Value::Bottom(y)) => {
+                return Value::Bottom(crate::error::combine(x.clone(), y.clone()));
+            }
+            (Value::Bottom(_), _) => return a,
+            (_, Value::Bottom(_)) => return b,
+            _ => {}
         }
         // Go's `OpContext.concrete`: an operand that is an unresolved disjunction is reported
         // as such (after a value error of the other operand), both if both are.

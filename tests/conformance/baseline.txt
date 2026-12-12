@@ -1416,6 +1416,7 @@ pkg/encoding/yaml/validate msg
 pkg/list/equal
 pkg/list/equal msg
 pkg/list/gen
+pkg/list/gen msg
 pkg/list/issue2569
 pkg/list/issue2569 msg
 pkg/list/issue4171
@@ -1434,6 +1435,7 @@ pkg/list/range_wide msg
 pkg/list/repeat
 pkg/list/repeat msg
 pkg/list/sort
+pkg/list/sort msg
 pkg/list/unique
 pkg/list/unique msg
 pkg/math/bits/gen

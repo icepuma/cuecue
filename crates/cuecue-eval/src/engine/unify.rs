@@ -920,6 +920,15 @@ impl Engine {
             ctx.progress += 1;
             return;
         };
+        // Go's addResolver reuses the first reference's ID. addReplacement
+        // links it to an earlier enclosing declaration before arc deduplication.
+        if let Some((_, first)) = ctx.seen.iter().find(|(arc, _)| *arc == w) {
+            let parent = self.defs[close.def.id as usize].0;
+            let id = first.def.id;
+            if parent != 0 && parent < id && self.defs[id as usize].0 == 0 {
+                self.defs[id as usize].0 = parent;
+            }
+        }
         self.add_vertex(ctx, w, close, pos);
     }
 

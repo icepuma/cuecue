@@ -732,6 +732,42 @@ impl Call<'_> {
         }
     }
 
+    /// Look up an actual member without evaluating its value. Optional and
+    /// required declarations are constraints until a member supplies them.
+    pub fn member(&mut self, v: &Val, name: &str) -> Result<Val, CallError> {
+        let w = self.eng.value_vertex(v.0.clone());
+        self.eng.expand(w);
+        let label = Label::string(&mut self.eng.int, name);
+        self.eng
+            .store
+            .arc(self.eng.store.deref(w), label)
+            .filter(|&a| self.eng.store.v(a).arc_type == ArcType::Member)
+            .map(|a| Val(Value::Vertex(a)))
+            .ok_or_else(|| CallError::new(format!("field not found: {name}")))
+    }
+
+    /// Instantiate the struct from its original conjuncts with inputs in place
+    /// before a comprehension can read them (Go's valueSorter.lessNew).
+    pub fn bind_fields(&mut self, v: &Val, inputs: &[(&str, &Val)]) -> Val {
+        let w = self.eng.value_vertex(v.0.clone());
+        let w = self.eng.store.deref(w);
+        let store = &mut self.eng.store;
+        let x = store.v(w);
+        let n = store.new_vertex(x.label, x.parent);
+        store.vm(n).conjuncts = store.v(w).conjuncts.clone();
+        store.vm(n).arc_type = ArcType::Member;
+        for &(name, input) in inputs {
+            let label = Label::string(&mut self.eng.int, name);
+            let a = self.eng.store.push_arc(n, label);
+            let source = self.eng.value_vertex(input.0.clone());
+            let conjuncts = self.eng.store.v(source).conjuncts.clone();
+            let x = self.eng.store.vm(a);
+            x.arc_type = ArcType::Member;
+            x.conjuncts = conjuncts;
+        }
+        Val(Value::Vertex(n))
+    }
+
     /// The regular fields of a struct, in order.
     pub fn as_fields(&mut self, v: &Val) -> Result<Vec<(String, Val)>, CallError> {
         let c = self.eng.concrete(&v.0);

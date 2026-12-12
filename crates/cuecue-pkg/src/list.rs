@@ -144,7 +144,7 @@ fn flatten_n(c: &mut Call<'_>) -> R {
     let v = c.arg(0);
     let depth = c.int(1)?;
     let mut out = Vec::new();
-    go(c, &v, depth, &mut out)?;
+    go(c, &v, depth, &mut out).map_err(|e| e.at(c.arg_pos(0)))?;
     Ok(c.make_list(out))
 }
 
@@ -305,9 +305,6 @@ fn range(c: &mut Call<'_>) -> R {
             )));
         }
         out.push(Val::num(std::mem::replace(&mut cur, next)));
-        if out.len() > 10_000_000 {
-            return Err(CallError::new("range too large"));
-        }
     }
     Ok(c.make_list(out))
 }
@@ -321,11 +318,8 @@ struct Sorter {
 impl Sorter {
     fn new(c: &mut Call<'_>) -> Result<Sorter, CallError> {
         let cmp = c.arg(1);
-        let fields = c.as_fields(&cmp)?;
         for f in ["less", "x", "y"] {
-            if !fields.iter().any(|(k, _)| k == f) {
-                return Err(CallError::new(format!("field not found: {f}")));
-            }
+            c.member(&cmp, f)?;
         }
         Ok(Sorter { cmp, err: None })
     }
@@ -334,16 +328,8 @@ impl Sorter {
         if self.err.is_some() {
             return false;
         }
-        let xy = c.make_struct(vec![("x".into(), a.clone()), ("y".into(), b.clone())]);
-        let u = c.unify(vec![xy, self.cmp.clone()]);
-        let r = c.as_fields(&u).and_then(|f| {
-            let less = f
-                .into_iter()
-                .find(|(k, _)| k == "less")
-                .map(|(_, v)| v)
-                .ok_or_else(|| CallError::new("field not found: less"))?;
-            as_less(c, &less)
-        });
+        let u = c.bind_fields(&self.cmp, &[("x", a), ("y", b)]);
+        let r = c.member(&u, "less").and_then(|less| as_less(c, &less));
         match r {
             Ok(b) => b,
             Err(e) => {

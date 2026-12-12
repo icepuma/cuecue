@@ -1717,6 +1717,27 @@ mod tests {
     }
 
     #[test]
+    fn list_sort_binds_inputs_before_comparator_comprehensions() {
+        let src = r#"import "list"
+a: list.Sort(list.Range(0, 4, 1), list.Descending)
+b: list.Sort([3, 1, 2], {
+    x: *0 | int
+    y: *0 | int
+    less: bool
+    if x < y {less: true}
+    if x >= y {less: false}
+})
+c: list.Sort([for v in [4, 2, 3] {v}], list.Ascending)
+"#;
+        let mut ctx = super::Context::new();
+        let value = ctx.compile_str("x.cue", src).unwrap();
+        assert_eq!(
+            ctx.export_json(value).unwrap().trim(),
+            r#"{"a":[3,2,1,0],"b":[1,2,3],"c":[2,3,4]}"#
+        );
+    }
+
+    #[test]
     fn nested_validators_keep_field_paths_and_positions() {
         let mut ctx = super::Context::new();
         let value = ctx
