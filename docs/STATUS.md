@@ -102,7 +102,6 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 - [ ] Vertex reset recycles arcs; Go never resets (add conjuncts to a live evaluation).
 - [ ] Inline struct arcs evaluated eagerly; Go completes them shallowly.
-- [ ] `Extra::inline_shared` stands in for Go's sharing inside temporaries.
 - [ ] Duplicate quoting helpers (four crates) and duplicate `IsPrint` tables.
 - [ ] Time zone abbreviations get offset 0.
 - [ ] Schema markers and trim's sort (groups 8–9).

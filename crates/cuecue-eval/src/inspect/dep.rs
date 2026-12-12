@@ -389,8 +389,8 @@ impl Runtime {
     /// place or a `let` is looked into: its own references are the dependencies, unless
     /// none is found and `e` is a field reference, or a selection from outside a literal.
     fn report(&mut self, env: EnvId, e: ExprId, arc: VertexId, s: &mut Visit<'_>) {
-        let w = self.eng.store.deref(arc);
-        if w == s.node || arc == s.empty {
+        // Go compares the vertex `Resolve` gives, which stops at structure sharing.
+        if arc == s.node || arc == s.empty {
             return;
         }
         let saved_top_ref = s.top_ref;
@@ -603,42 +603,13 @@ impl Runtime {
         };
         if let Some((p, label)) = parent {
             let p = self.eng.store.deref(p);
-            let g = self.shared_in_go(p);
-            if let Some(a) = self.eng.store.arc(g, label)
-                && (g != p || self.eng.store.deref(a) == w)
+            if let Some(a) = self.eng.store.arc(p, label)
+                && self.eng.store.deref(a) == w
             {
                 return self.deref_non_rooted(a);
             }
         }
         self.field_of(w)
-    }
-
-    /// The vertex Go has for `v`: below a vertex that Go structure-shares but that was
-    /// unified in here (`Extra::inline_shared`), the arc at the same path of the vertex
-    /// shared, as Go's lookups go through sharing.
-    fn shared_in_go(&self, v: VertexId) -> VertexId {
-        let st = &self.eng.store;
-        let mut labels = Vec::new();
-        let mut a = v;
-        loop {
-            if let Some(w) = st.v(a).extra.as_ref().and_then(|x| x.inline_shared) {
-                let mut cur = st.deref(w);
-                for &l in labels.iter().rev() {
-                    let Some(n) = st.arc(cur, l) else {
-                        return v;
-                    };
-                    cur = st.deref(n);
-                }
-                return cur;
-            }
-            match st.v(a).parent {
-                Some(p) => {
-                    labels.push(st.v(a).label);
-                    a = p;
-                }
-                None => return v,
-            }
-        }
     }
 
     /// Go's `Vertex.DerefNonRooted`, which `OpContext.Resolve` applies: indirections that

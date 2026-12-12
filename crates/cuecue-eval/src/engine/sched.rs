@@ -21,6 +21,8 @@ pub(crate) enum Task {
         close: CloseCtx,
         pos: Pos,
         chain: Vec<VertexId>,
+        /// See [`Engine::open_inline`].
+        open_inline: bool,
     },
     /// `handleExpr`: an operator, call or other evaluated expression.
     Expr {
@@ -92,9 +94,12 @@ impl Engine {
                 close,
                 pos,
                 chain,
+                open_inline,
             } => {
                 let outer = std::mem::replace(&mut self.copying, chain);
+                let saved = std::mem::replace(&mut self.open_inline, open_inline);
                 self.add_resolved(ctx, w, x, close, pos);
+                self.open_inline = saved;
                 self.copying = outer;
             }
             Task::Expr {

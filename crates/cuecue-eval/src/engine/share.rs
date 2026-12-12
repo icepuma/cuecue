@@ -26,6 +26,7 @@ impl Engine {
         let v = ctx.v;
         let x = self.store.v(v);
         if ctx.no_share
+            || self.open_inline
             || ctx.share.is_some()
             || !x.arcs.is_empty()
             || x.err.is_some()
@@ -213,14 +214,9 @@ impl Engine {
             ctx.share = None;
             return false;
         }
-        // Inside a temporary, a reference looks through sharing (Go resolves with
-        // `DerefNonRooted`), so what is selected from it stays the temporary's own and loses
-        // closedness (`(f & {in: #D}).out`, Go's `OpenInline`): unified in as well, though held
-        // till here as Go holds it, so that what came after it is unified in first.
-        if self.inline_between(VertexId(0), v) || !self.store.v(v).arcs.is_empty() {
-            if self.store.v(v).arcs.is_empty() {
-                self.store.vm(v).extra().inline_shared = Some(w);
-            }
+        // A vertex that gained fields of its own while holding the reference no longer shares:
+        // the held reference is unified in after what came after it, as Go's `unshare` does.
+        if !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
             self.settle(ctx);
