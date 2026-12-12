@@ -239,6 +239,7 @@ impl Engine {
             group = self.groups.nest(group, root);
         }
         CloseCtx {
+            scope: crate::store::RefScope::Local,
             group,
             from_def: ctx.from_def,
             open: ctx.open,
@@ -247,7 +248,7 @@ impl Engine {
             refs: ctx.refs,
             // Go's `subField`.
             def: DefId {
-                from_embed: false,
+                embedding: 0,
                 ..ctx.def
             },
         }
@@ -294,12 +295,16 @@ impl Engine {
         // declared at the site satisfy. A reference to the definition itself (the instance's
         // root group) still starts a new one.
         let base = self.groups.base(inner.group);
-        let group = if base != inner.group && self.groups.reaches_base(outer.group, base) {
+        let group = if outer.scope != crate::store::RefScope::External
+            && base != inner.group
+            && self.groups.reaches_base(outer.group, base)
+        {
             outer.group
         } else {
             self.groups.nest(inner.group, outer.group)
         };
         CloseCtx {
+            scope: crate::store::RefScope::Local,
             group,
             from_def: inner.from_def || outer.from_def,
             open: inner.open,
@@ -337,6 +342,55 @@ impl Engine {
         }
     }
 
+    /// Go's mergeCloseInfo. Equal partial values can have field declarations
+    /// from different disjuncts. Merge the evidence for each common requirement.
+    pub(super) fn merge_close_info(&mut self, v: VertexId, other: VertexId) {
+        if v == other {
+            return;
+        }
+        for mut a in self.store.v(other).allowed().to_vec() {
+            if !self.store.v(v).allowed().iter().any(|b| b.group == a.group) {
+                continue;
+            }
+            // Pattern indices are local to the vertex. Locate the same
+            // declaration in the new product before copying its permission.
+            a.patterns.retain_mut(|i| {
+                let p = &self.store.v(other).patterns()[*i as usize];
+                let Some(idx) = self
+                    .store
+                    .v(v)
+                    .patterns()
+                    .iter()
+                    .position(|q| p.filter == q.filter && p.value == q.value)
+                else {
+                    return false;
+                };
+                *i = u32::try_from(idx).unwrap_or(u32::MAX);
+                true
+            });
+            self.add_allowed(v, a.group, &a);
+        }
+        for child in self.store.v(v).arcs.clone() {
+            let Some(source) = self.store.arc(other, self.store.v(child).label) else {
+                continue;
+            };
+            let src = self.store.v(source);
+            let source = if src.allowed().is_empty() && src.arcs.is_empty() {
+                let Some(prev) = src.extra.as_ref().and_then(|e| e.previous) else {
+                    continue;
+                };
+                prev
+            } else {
+                source
+            };
+            if self.store.v(child).status == crate::store::Status::Unprocessed {
+                self.store.vm(child).extra().previous = Some(source);
+            } else {
+                crate::engine::grow_stack(|| self.merge_close_info(child, source));
+            }
+        }
+    }
+
     /// Declares in group `new` of `v` everything group `old` allows.
     pub(crate) fn copy_allowed(&mut self, v: VertexId, new: GroupId, old: GroupId) {
         let Some(a) = self
@@ -349,11 +403,15 @@ impl Engine {
         else {
             return;
         };
+        self.add_allowed(v, new, &a);
+    }
+
+    pub(super) fn add_allowed(&mut self, v: VertexId, new: GroupId, a: &Allowed) {
         self.ensure_groups(v, new);
-        for l in a.labels {
+        for &l in &a.labels {
             self.declare_label(v, new, l);
         }
-        for p in a.patterns {
+        for &p in &a.patterns {
             self.declare_pattern(v, new, p);
         }
         if a.open {

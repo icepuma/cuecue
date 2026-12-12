@@ -26,7 +26,7 @@ impl Engine {
         let v = ctx.v;
         let x = self.store.v(v);
         if ctx.no_share
-            || self.open_inline
+            || close.scope == crate::store::RefScope::Detached
             || ctx.share.is_some()
             || !x.arcs.is_empty()
             || x.err.is_some()
@@ -89,7 +89,7 @@ impl Engine {
             let ConjExpr::Expr(e) = c.expr else {
                 return false;
             };
-            if c.close.open || c.close.def.from_embed {
+            if c.close.open || c.close.def.embedding != 0 {
                 return false;
             }
             let mut ops = Vec::new();
@@ -152,11 +152,15 @@ impl Engine {
         }
         self.stat_shared(ctx);
         ctx.share = None;
-        for (w, close, pos) in std::mem::take(&mut ctx.shared) {
+        for (w, close, pos, chain) in std::mem::take(&mut ctx.shared) {
             if self.unified_before(ctx, w, close) {
                 continue;
             }
+            // The held reference belongs to its original resolution chain.
+            // A sibling that ends sharing can itself be copying the same vertex.
+            let outer = std::mem::replace(&mut self.copying, chain);
             self.copy_vertex(ctx, w, close, pos);
+            self.copying = outer;
         }
     }
 

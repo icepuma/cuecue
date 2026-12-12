@@ -1,5 +1,6 @@
 //! Expansion: processing the conjuncts of a vertex (unification).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::engine::Engine;
@@ -9,7 +10,7 @@ use crate::ir::{BoundOp, Comprehension, ExprId, Ir, Pos, StructId};
 use crate::kind::Kind;
 use crate::label::Label;
 use crate::store::{
-    CloseCtx, ConjExpr, Conjunct, CycleType, DisjKey, EnvId, GroupId, Status, VertexId,
+    CloseCtx, ConjExpr, Conjunct, CycleType, DisjKey, EnvId, GroupId, RefScope, Status, VertexId,
 };
 use crate::value::Value;
 
@@ -57,7 +58,7 @@ pub(crate) struct NodeCtx {
     /// Disjunction tasks waiting for this node's disjunction to start.
     pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos)>,
     /// Struct scopes that admit declarations beside legacy embeddings.
-    pub(super) legacy: Vec<super::fields::LegacyScope>,
+    pub(super) legacy: BTreeMap<u32, super::fields::LegacyScope>,
     /// Vertices already unified in, with the closedness context of the first time. A vertex
     /// is unified in once (Go's `arcMap`); met again, only its closedness applies (`aliases`).
     seen: Vec<(VertexId, CloseCtx)>,
@@ -81,7 +82,7 @@ pub(crate) struct NodeCtx {
     pub(crate) share: Option<VertexId>,
     /// The references held while sharing, unified in if sharing ends: `(vertex, closedness,
     /// position)`.
-    pub(crate) shared: Vec<(VertexId, CloseCtx, Pos)>,
+    pub(crate) shared: Vec<(VertexId, CloseCtx, Pos, Vec<VertexId>)>,
     /// A conjunct ruled sharing out (Go's `noSharing`).
     pub(crate) no_share: bool,
     /// Scheduled tasks not yet run, in order (see `sched.rs`).
@@ -124,7 +125,7 @@ impl NodeCtx {
             operand_waits: Vec::new(),
             seen: Vec::new(),
             aliases: Vec::new(),
-            legacy: Vec::new(),
+            legacy: BTreeMap::new(),
             comp: 0,
             progress: 0,
             origin: None,
@@ -323,26 +324,25 @@ impl Engine {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
-        for scope in std::mem::take(&mut ctx.legacy) {
-            if let Some(from) = scope.from {
-                for (sid, env) in scope.literals {
-                    self.allow_own_fields(v, sid, from, env);
-                }
-            }
+        // A repeated reference must contribute its own declarations before
+        // sibling embeddings can add evidence to its original group.
+        for (new, old) in std::mem::take(&mut ctx.aliases) {
+            self.copy_allowed(v, new, old);
+        }
+        for scope in std::mem::take(&mut ctx.legacy).values() {
+            self.allow_own_fields(v, scope);
         }
         if ctx.disjunctions.is_empty() && ctx.pending.is_empty() {
             self.store.vm(v).extra().fields_known = true;
         }
         self.apply_patterns(v);
         self.apply_list_rest(v);
-        for (new, old) in std::mem::take(&mut ctx.aliases) {
-            self.copy_allowed(v, new, old);
+        // A partial disjunct has no final field set. Recover the declarations
+        // merged by the previous step before checking the completed product.
+        if let Some(previous) = self.store.v(v).extra.as_ref().and_then(|e| e.previous) {
+            self.merge_close_info(v, previous);
         }
-        // With disjunctions, the terms may declare the fields (`#O: {{a: int} | {b: int}, ...}`):
-        // every disjunct checks closedness with its terms in. A disjunct is complete here (Go's
-        // `doDisjunct` unifies it with `checkTypos`); any other vertex is checked once it is
-        // complete (`finalize`), so a reference reads its fields first.
-        if ctx.disjunctions.is_empty() && self.in_disjunct(v) {
+        if ctx.disjunctions.is_empty() && self.in_disjunct(v) && !self.outer_attempt_only(v) {
             self.check_closedness(v);
         }
         // A nested disjunction blocked on the reader cannot select a default
@@ -767,10 +767,8 @@ impl Engine {
             | Ir::Import(_) => match self.parked(ctx, |s| s.resolve_into(e, env, Some(target))) {
                 Ok(Some(w)) => {
                     // Go's `addResolver`: the reference is where what it brings in came from.
-                    // Go's `crossesDefinition`: selecting from an inline struct into a
-                    // definition that does not enclose it opens the definition's closedness.
-                    let open_inline = self.opens_inline(e, env, w);
                     let close = CloseCtx {
+                        scope: self.reference_scope(e, env, w),
                         via: close.via.or(Some(e)),
                         def: self.new_def(close.def, pos),
                         ..close
@@ -783,7 +781,6 @@ impl Engine {
                         close,
                         pos,
                         chain: self.copying.clone(),
-                        open_inline,
                     });
                 }
                 Ok(None) => {
@@ -957,35 +954,49 @@ impl Engine {
         false
     }
 
-    /// Go's `crossesDefinition` for a reference resolved against an inline struct: `e`,
-    /// resolved in `env` to `w`, selects into a definition that does not enclose the scope it
-    /// is resolved against (Go's `refScope`), and that scope has no path from the root, so
-    /// the definition's closedness opens (cue/testdata/eval/openinline.txtar).
-    fn opens_inline(&self, mut e: ExprId, env: EnvId, w: VertexId) -> bool {
+    /// Go's refScope and crossesDefinition. A selection made outside a
+    /// definition keeps its requirements even when evaluated inside it.
+    fn reference_scope(&self, mut e: ExprId, mut env: EnvId, w: VertexId) -> RefScope {
+        let mut lets = Vec::new();
         let scope = loop {
-            match self.prog.ir(e) {
-                Ir::Selector { x, .. } | Ir::Index { x, .. } => e = *x,
-                // An opened operand also opens the selected or indexed value,
-                // even if the operand shares the original definition.
-                Ir::Open(_) => return true,
-                Ir::FieldRef { up, .. } | Ir::ValueRef { up, .. } => {
-                    break self.store.env(self.env_up(env, *up)).vertex;
+            match *self.prog.ir(e) {
+                Ir::Selector { x, .. } | Ir::Index { x, .. } => e = x,
+                Ir::Open(_) => return RefScope::Detached,
+                Ir::LetRef { up, id } => {
+                    if lets.contains(&id) {
+                        return RefScope::Local;
+                    }
+                    lets.push(id);
+                    env = self.env_up(env, up);
+                    e = self.prog.let_expr(id);
                 }
-                _ => return false,
+                Ir::FieldRef { up, .. } | Ir::ValueRef { up, .. } => {
+                    break Some(self.env_up(env, up));
+                }
+                Ir::Import(_) => break None,
+                _ => break Some(env),
             }
         };
-        if !self.inline_between(VertexId(0), scope) {
-            return false;
-        }
-        // The nearest definition enclosing `w`, not `w` itself (Go's `enclosingDef(arc.Parent)`).
-        let w = self.store.deref(w);
         let mut def = self.store.v(w).parent;
         while let Some(d) = def
             && !self.store.v(d).label.is_def()
         {
             def = self.store.v(d).parent;
         }
-        def.is_some_and(|d| !self.is_ancestor(d, scope))
+        let Some(def) = def else {
+            return RefScope::Local;
+        };
+        let Some(env) = scope else {
+            return RefScope::External;
+        };
+        let v = self.store.deref(self.store.env(env).vertex);
+        if self.is_ancestor(def, v) {
+            RefScope::Local
+        } else if self.store.v(v).in_temp {
+            RefScope::Detached
+        } else {
+            RefScope::External
+        }
     }
 
     /// Whether a reference to `w` carries the closedness `w` inherited from an enclosing
@@ -1038,6 +1049,11 @@ impl Engine {
         // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
         let w = self.current_disjunct(w, ctx.v);
         let Some(close) = self.detect_cycle(ctx, w, Some(x), close, pos) else {
+            // Go's linkCyclicResolver: a reference dropped as a cycle
+            // still shares the declarations of the first resolver.
+            if !close.open && !close.group.is_none() {
+                self.unified_before(ctx, w, close);
+            }
             // Either a cycle or unified with another conjunct: no longer sharing.
             self.unshare_ctx(ctx);
             ctx.progress += 1;
@@ -1223,6 +1239,14 @@ impl Engine {
         if close.open {
             self.embed_closed(ctx.v, w);
         }
+        if w == ctx.v && !close.open && !close.group.is_none() {
+            for c in &self.store.v(w).conjuncts {
+                let root = c.close.group;
+                if !root.is_none() && root != close.group {
+                    ctx.aliases.push((close.group, root));
+                }
+            }
+        }
         if w == ctx.v || ctx.seen.contains(&(w, close)) {
             ctx.progress += 1;
             return;
@@ -1231,7 +1255,7 @@ impl Engine {
         // leaves `arcMap` alone).
         if self.keeps_sharing(ctx, w, close) {
             ctx.progress += 1;
-            ctx.shared.push((w, close, pos));
+            ctx.shared.push((w, close, pos, self.copying.clone()));
             return;
         }
         if self.unified_before(ctx, w, close) {
@@ -1240,7 +1264,7 @@ impl Engine {
         ctx.progress += 1;
         if self.can_share(ctx, w, close) {
             ctx.share = Some(w);
-            ctx.shared.push((w, close, pos));
+            ctx.shared.push((w, close, pos, self.copying.clone()));
             return;
         }
         let mut close = close;
@@ -1278,7 +1302,11 @@ impl Engine {
                     let n = self.combine_ctx(c.close, close).group;
                     let o = self.combine_ctx(c.close, old).group;
                     if n != o && !n.is_none() {
-                        if o.is_none() {
+                        // A spread added the enclosing group's fields. Its
+                        // permissions carry over only if the definition itself
+                        // accepts every field.
+                        let reclose = old.open && !close.open && !c.close.group.is_none();
+                        if o.is_none() || (reclose && !self.has_ellipsis(&c.expr)) {
                             usable = false;
                             break;
                         }
@@ -1288,6 +1316,10 @@ impl Engine {
                 if usable {
                     ctx.progress += 1;
                     for p in pairs {
+                        ctx.note_embedding(CloseCtx {
+                            group: p.0,
+                            ..if close.def.embedding == 0 { old } else { close }
+                        });
                         if !ctx.aliases.contains(&p) {
                             ctx.aliases.push(p);
                         }
@@ -1344,7 +1376,7 @@ impl Engine {
         // Go's splitPackage establishes one boundary for all files when
         // a package is referenced, unless an enclosing literal owns it.
         if placement.def.outer == 0
-            && !placement.def.from_embed
+            && placement.def.embedding == 0
             && !placement.open
             && self.store.v(w).parent.is_none()
             && let Some(pkg) = self.pkgs.iter().find(|p| p.root == Some(w))
@@ -1360,7 +1392,7 @@ impl Engine {
         }
         self.copying.push(w);
         let copied = conjuncts.len();
-        let keep = !std::mem::take(&mut self.open_inline) && self.keeps_closedness(w);
+        let keep = close.scope != RefScope::Detached && self.keeps_closedness(w);
         for c in conjuncts {
             let c = self.drop_inherited(c, keep);
             let close = self.combine_ctx(c.close, placement);

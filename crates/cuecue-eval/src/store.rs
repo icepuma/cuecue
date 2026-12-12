@@ -45,7 +45,7 @@ pub(crate) struct DefId {
     /// Enclosing struct scope (Go's `outerID`), zero outside a scope.
     pub outer: u32,
     /// An embedding of a struct literal (Go's `FromEmbed`).
-    pub from_embed: bool,
+    pub embedding: u32,
     /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).
     pub stat: u32,
 }
@@ -62,9 +62,19 @@ impl std::hash::Hash for DefId {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
+/// How a reference reaches a field in a definition (Go's crossesDefinition).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum RefScope {
+    #[default]
+    Local,
+    Detached,
+    External,
+}
+
 /// The closedness context a conjunct is evaluated in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) struct CloseCtx {
+    pub scope: RefScope,
     /// Go's `FromDef`. A field admitted by a sibling embedding can have a
     /// closedness group without coming from that definition.
     pub from_def: bool,
@@ -319,6 +329,8 @@ pub(crate) struct Extra {
     /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
     /// step before the last of the cross product. Disjunctions within it do not finalize.
     pub attempt_only: bool,
+    /// Corresponding vertex of the previous partial cross product.
+    pub previous: Option<VertexId>,
     /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
     pub kind_conflict: bool,
     /// The bound or validator that is the [`Vertex::kind_expr`].

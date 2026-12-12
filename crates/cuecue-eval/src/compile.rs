@@ -280,7 +280,15 @@ impl<'a> Compiler<'a> {
             if experiment("openlists") {
                 self.prog.open_lists.push(f.file);
             }
-            if experiment("explicitopen") || !self.legacy_embed {
+            let explicit_open = if f.ast[f.ast.file.attrs]
+                .iter()
+                .any(|a| a.name(self.src) == "version")
+            {
+                f.ast.experiments().explicit_open
+            } else {
+                experiment("explicitopen") || !self.legacy_embed
+            };
+            if explicit_open {
                 self.prog.explicit_open.push(f.file);
             }
             let decls = f.ast.file.decls;

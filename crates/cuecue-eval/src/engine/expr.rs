@@ -724,11 +724,7 @@ impl Engine {
             close: CloseCtx {
                 group: g,
                 from_def: recursive,
-                open: false,
-                via: None,
-                cycle: crate::store::CycleType::No,
-                refs: crate::store::RefId(0),
-                def: crate::store::DefId::default(),
+                ..CloseCtx::default()
             },
         });
         self.ensure_groups(t, g);
@@ -753,11 +749,7 @@ impl Engine {
                 close: CloseCtx {
                     group: g,
                     from_def: recursive,
-                    open: false,
-                    via: None,
-                    cycle: crate::store::CycleType::No,
-                    refs: crate::store::RefId(0),
-                    def: crate::store::DefId::default(),
+                    ..CloseCtx::default()
                 },
             });
         } else {
@@ -767,11 +759,7 @@ impl Engine {
                     close: CloseCtx {
                         group: self.groups.nest(c.close.group, g),
                         from_def: recursive || c.close.from_def,
-                        open: c.close.open,
-                        via: c.close.via,
-                        cycle: c.close.cycle,
-                        refs: c.close.refs,
-                        def: c.close.def,
+                        ..c.close
                     },
                     ..c
                 })

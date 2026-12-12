@@ -1066,12 +1066,15 @@ cue/definitions/defembed msg
 cue/definitions/dynamic
 cue/definitions/dynamic yaml
 cue/definitions/embed
+cue/definitions/embed msg
 cue/definitions/embedpackage
 cue/definitions/embedpackage msg
 cue/definitions/exclude
 cue/definitions/exclude msg
 cue/definitions/explicitopen
+cue/definitions/explicitopen msg
 cue/definitions/explicitopen_cycle
+cue/definitions/explicitopen_cycle msg
 cue/definitions/fields
 cue/definitions/fields msg
 cue/definitions/files
@@ -1141,6 +1144,7 @@ cue/definitions/root8 yaml
 cue/definitions/root9
 cue/definitions/root9 yaml
 cue/definitions/selectclosed
+cue/definitions/selectclosed msg
 cue/definitions/typocheck
 cue/definitions/visibility
 cue/definitions/visibility msg
@@ -1159,6 +1163,7 @@ cue/disjunctions/discriminator msg
 cue/disjunctions/edge
 cue/disjunctions/elimination
 cue/disjunctions/embed
+cue/disjunctions/embed msg
 cue/disjunctions/errors
 cue/disjunctions/incomplete
 cue/disjunctions/incomplete msg

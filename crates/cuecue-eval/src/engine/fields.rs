@@ -5,7 +5,7 @@ use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::Bottom;
 use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos, StructId};
 use crate::label::Label;
-use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, Pattern, Status, VertexId};
+use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, GroupId, Pattern, Status, VertexId};
 use crate::value::Value;
 
 impl crate::ir::StructLit {
@@ -16,14 +16,39 @@ impl crate::ir::StructLit {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct LegacyScope {
-    outer: u32,
-    pub(super) from: Option<usize>,
-    pub(super) literals: Vec<(StructId, EnvId)>,
+    groups: Vec<(GroupId, u32)>,
+    literals: Vec<(StructId, EnvId, u32)>,
+}
+
+impl NodeCtx {
+    pub(super) fn note_embedding(&mut self, close: CloseCtx) {
+        if close.def.embedding != 0 && !close.group.is_none() {
+            let groups = &mut self.legacy.entry(close.def.outer).or_default().groups;
+            let pair = (close.group, close.def.embedding);
+            if !groups.contains(&pair) {
+                groups.push(pair);
+            }
+        }
+    }
 }
 
 impl Engine {
+    pub(super) fn has_ellipsis(&self, expr: &ConjExpr) -> bool {
+        let ConjExpr::Expr(e) = expr else {
+            return false;
+        };
+        let Ir::Struct(s) = self.prog.ir(*e) else {
+            return false;
+        };
+        self.prog
+            .strukt(*s)
+            .decls
+            .iter()
+            .any(|d| matches!(d, Decl::Ellipsis))
+    }
+
     /// Adds a field conjunct to `v`'s arc `label`.
     pub(crate) fn insert_field(
         &mut self,
@@ -99,6 +124,7 @@ impl Engine {
         let choices = x.extra.as_ref().map_or_default(|e| e.choices.clone());
         let deferred = x.extra.as_ref().map_or_default(|e| e.deferred.clone());
         let left = x.extra.as_ref().map(|e| e.left_mode);
+        let previous = x.extra.as_ref().and_then(|e| e.previous);
         let attempt = x.extra.as_ref().is_some_and(|e| e.attempt_only);
         let closed = x.closed_recursive;
         *x = crate::store::Vertex::new(label, parent);
@@ -107,6 +133,9 @@ impl Engine {
         x.conjuncts = conjuncts;
         x.arc_type = at;
         x.is_disjunct = dj;
+        if previous.is_some() {
+            x.extra().previous = previous;
+        }
         if !choices.is_empty() {
             x.extra().choices = choices;
         }
@@ -193,7 +222,7 @@ impl Engine {
         } else if has_embed
             && legacy_lang
             && close.def.outer == 0
-            && !close.def.from_embed
+            && close.def.embedding == 0
             && self.store.v(v).parent.is_some()
         {
             // Go's `splitStruct` (not for files).
@@ -204,15 +233,13 @@ impl Engine {
         let embed_ctx = |eng: &mut Self, at: Option<Pos>| {
             let mut c = close;
             if legacy_lang {
-                c.def.from_embed = true;
-                if let Some(at) = at {
-                    c.def = eng.new_def(c.def, at);
-                }
+                c.def = eng.new_def(c.def, at.unwrap_or(Pos::NONE));
+                c.def.embedding = c.def.id;
             }
             c
         };
         self.ensure_groups(v, close.group);
-        let groups_before = self.store.v(v).allowed().len();
+        ctx.note_embedding(close);
         for idx in 0..n {
             self.note_let_arcs(env2, sid, idx, close.via);
             let decl = self.prog.strukt(sid).decls[idx].clone();
@@ -287,22 +314,16 @@ impl Engine {
         // Declarations in the same outer scope contribute evidence even
         // when they came from different files or repeated field literals.
         let outer = close.def.outer;
-        if legacy || (outer != 0 && close.def.id == outer) {
-            let from = legacy.then_some(groups_before);
-            if let Some(scope) = ctx
-                .legacy
-                .iter_mut()
-                .find(|s| outer != 0 && s.outer == outer)
-            {
-                scope.literals.push((sid, env2));
-                scope.from = scope.from.or(from);
-            } else {
-                ctx.legacy.push(LegacyScope {
-                    outer,
-                    from,
-                    literals: vec![(sid, env2)],
-                });
-            }
+        if legacy
+            || self.prog.file_lits.contains(&lit_expr)
+            || (outer != 0 && close.def.id == outer)
+            || (close.def.embedding != 0 && (close.group.is_none() || ctx.comp != 0))
+        {
+            ctx.legacy
+                .entry(outer)
+                .or_default()
+                .literals
+                .push((sid, env2, close.def.embedding));
         }
     }
 
@@ -337,102 +358,74 @@ impl Engine {
 
     /// Before v0.18, a struct embedding a definition stays open to its own fields: declare
     /// them in every group the embeddings brought in.
-    pub(crate) fn allow_own_fields(&mut self, v: VertexId, sid: StructId, from: usize, env: EnvId) {
-        let groups: Vec<_> = self.store.v(v).allowed()[from..]
-            .iter()
-            .map(|a| a.group)
-            .collect();
-        // Embedded definitions allow each other's fields (union, not intersection).
-        for &g in &groups {
-            for &h in &groups {
-                if g != h {
-                    self.copy_allowed(v, g, h);
-                }
-            }
+    pub(super) fn allow_own_fields(&mut self, v: VertexId, scope: &LegacyScope) {
+        // Separate embeddings contribute evidence for one another. The
+        // operands of a conjunction in a single embedding do not.
+        if scope.groups.is_empty() {
+            return;
         }
-        let mut decls = self.prog.strukt(sid).decls.clone();
-        // The files of a package form one struct: an embedding in one file allows the
-        // fields of the others.
-        if self.store.v(v).parent.is_none() {
-            let files: Vec<_> = (self.store.v(v).conjuncts.iter())
-                .filter_map(|c| match c.expr {
-                    ConjExpr::Expr(e) => Some(e),
-                    ConjExpr::Value(..) => None,
-                })
-                .collect();
-            for e in files {
-                if let Ir::Struct(s) = self.prog.ir(e)
-                    && *s != sid
+        let allowed = self.store.v(v).allowed().to_vec();
+        for &(g, embed) in &scope.groups {
+            for &(h, sibling) in &scope.groups {
+                if g != h
+                    && embed != sibling
+                    && let Some(a) = allowed.iter().find(|a| a.group == h)
                 {
-                    decls.extend(self.prog.strukt(*s).decls.iter().cloned());
+                    self.add_allowed(v, g, a);
+                }
+            }
+            for &(sid, env, embedding) in &scope.literals {
+                if embedding != embed {
+                    self.allow_literal_fields(v, sid, g, env);
                 }
             }
         }
-        // A comprehension is an embedding too (Go's `hasEmbed`): the fields it yielded are
-        // the struct's own, those it did not yield are not.
-        let mut i = 0;
-        while let Some(d) = decls.get(i) {
-            if let Decl::Comprehension(c) = d {
-                for expr in [Some(c.body), c.fallback].into_iter().flatten() {
-                    let Ir::Struct(body) = *self.prog.ir(expr) else {
-                        continue;
-                    };
-                    let yielded = (self.store.v(v).extra.as_ref())
-                        .is_some_and(|e| e.structs.iter().any(|r| r.sid == body && r.comp != 0));
-                    if yielded {
-                        decls.extend(self.prog.strukt(body).decls.iter().cloned());
+    }
+
+    fn allow_literal_fields(&mut self, v: VertexId, sid: StructId, g: GroupId, env: EnvId) {
+        let decls = self.prog.strukt(sid).decls.clone();
+        for d in &decls {
+            match d {
+                Decl::Field { label, value, .. } => {
+                    self.declare_label(v, g, *label);
+                    // The field's own value is declared in the embedded definition's
+                    // group too, so its fields are allowed recursively.
+                    let child = self.groups.child(g, *label);
+                    if let Some(a) = self.store.arc(v, *label) {
+                        for c in &mut self.store.vm(a).conjuncts {
+                            if matches!(c.expr, ConjExpr::Expr(e) if e == *value)
+                                && c.env == env
+                                && c.close.group.is_none()
+                            {
+                                c.close.group = child;
+                            }
+                        }
                     }
                 }
-            }
-            i += 1;
-        }
-        for g in groups {
-            for d in &decls {
-                match d {
-                    Decl::Field { label, value, .. } => {
-                        self.declare_label(v, g, *label);
-                        // The field's own value is declared in the embedded definition's
-                        // group too, so its fields are allowed recursively.
-                        let child = self.groups.child(g, *label);
-                        if let Some(a) = self.store.arc(v, *label) {
-                            for c in &mut self.store.vm(a).conjuncts {
-                                if matches!(c.expr, ConjExpr::Expr(e) if e == *value)
-                                    && c.env == env
-                                    && c.close.group.is_none()
-                                {
-                                    c.close.group = child;
-                                }
-                            }
+                // The fields a dynamic field made, whatever their labels.
+                Decl::Dynamic { value, .. } => {
+                    let arcs = self.store.v(v).arcs.clone();
+                    for a in arcs {
+                        let made = (self.store.v(a).conjuncts.iter())
+                            .any(|c| matches!(c.expr, ConjExpr::Expr(e) if e == *value));
+                        if made {
+                            let label = self.store.v(a).label;
+                            self.declare_label(v, g, label);
                         }
                     }
-                    // The fields a dynamic field made, whatever their labels.
-                    Decl::Dynamic { value, .. } => {
-                        let arcs = self.store.v(v).arcs.clone();
-                        for a in arcs {
-                            let made = (self.store.v(a).conjuncts.iter())
-                                .any(|c| matches!(c.expr, ConjExpr::Expr(e) if e == *value));
-                            if made {
-                                let label = self.store.v(a).label;
-                                self.declare_label(v, g, label);
-                            }
-                        }
-                    }
-                    Decl::Ellipsis => {
-                        self.declare_open(v, g);
-                    }
-                    Decl::Pattern { .. } => {
-                        let n = self
-                            .store
-                            .v(v)
-                            .extra
-                            .as_ref()
-                            .map_or(0, |e| e.patterns.len());
-                        for i in 0..n {
+                }
+                Decl::Ellipsis => {
+                    self.declare_open(v, g);
+                }
+                Decl::Pattern { filter, value } => {
+                    for i in 0..self.store.v(v).patterns().len() {
+                        let p = &self.store.v(v).patterns()[i];
+                        if p.filter == *filter && p.value == *value {
                             self.declare_pattern(v, g, u32::try_from(i).unwrap_or(u32::MAX));
                         }
                     }
-                    Decl::Embed(_) | Decl::Comprehension(_) => {}
                 }
+                Decl::Embed(_) | Decl::Comprehension(_) => {}
             }
         }
     }

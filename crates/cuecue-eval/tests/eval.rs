@@ -1108,3 +1108,63 @@ fn open_lists_and_structs_keep_the_open_alternative() {
         );
     }
 }
+
+#[test]
+fn selection_scope_survives_let_and_sharing() {
+    for value in ["u: outside.s & {b:2}", "let S = outside.s, u:S & {b:2}"] {
+        fails(
+            &format!("outside:#Out\nlet Out = {{s:{{a:1}}, {value}}}\n#Out:Out\nviaOutside:#Out.u"),
+            "field not allowed",
+        );
+    }
+    ok(
+        "#D: {a:{},b:a & {c:1}}\nd:#D",
+        r#"{"d":{"a":{},"b":{"c":1}}}"#,
+    );
+}
+
+#[test]
+fn partial_disjunctions_preserve_field_evidence_and_patterns() {
+    ok(
+        "#D: {*{}|{a:int}, *{}|{c:string}, *{}|{e:string}}\nx: #D & {a:1}",
+        r#"{"x":{"a":1}}"#,
+    );
+    for source in [
+        r#"x: ({[string]:int}|{[string]:string}) & ({a:"ok"}|{b:true})"#,
+        r#"x: ({[=~"a"]:int}|{[=~"b"]:int}) & ({a:"ok"}|{a:"ok"})"#,
+    ] {
+        ok(source, r#"{"x":{"a":"ok"}}"#);
+    }
+    ok(
+        r#"x: ([...int]|[...string]) & (["ok"]|[false])"#,
+        r#"{"x":["ok"]}"#,
+    );
+}
+
+#[test]
+fn legacy_embedding_evidence_stays_in_its_scope() {
+    let definitions = "@version(v0.17.0)\n#Step:{(#A | #B),#Common}\n#Common:{Name:string}\n#A:{#Common,Something:int}\n#B:{#Common,Else:int}";
+    for expr in ["#Step & #A", "#A & #Step"] {
+        ok(
+            &format!("{definitions}\nx: {expr} & {{Name:\"a\",Something:4}}"),
+            r#"{"x":{"Name":"a","Something":4}}"#,
+        );
+    }
+    ok(
+        &format!("{definitions}\nx: #Step & #B & {{Name:\"a\",Else:4}}"),
+        r#"{"x":{"Name":"a","Else":4}}"#,
+    );
+    let defs = "@version(v0.17.0)\n#A:{a:1}\n#B:{b:1}";
+    ok(&format!("{defs}\nx:{{#A,#B}}"), r#"{"x":{"a":1,"b":1}}"#);
+    fails(&format!("{defs}\nx:{{#A & #B}}"), "field not allowed");
+}
+
+#[test]
+fn cyclic_definitions_share_declarations_and_reject_extra_fields() {
+    let source = "#A:{#B, fieldA:string}\n#B:{#A}\n#C:#A & {}\nx:#C & #B & {fieldA:\"valid\"}";
+    ok(source, r#"{"x":{"fieldA":"valid"}}"#);
+    fails(
+        &format!("{source}\nx: extra:true"),
+        "x.extra: field not allowed",
+    );
+}

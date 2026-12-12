@@ -89,6 +89,11 @@ impl Engine {
                     let mut choices = p.choices.clone();
                     choices.push((d.key, u32::try_from(j).unwrap_or(u32::MAX)));
                     let dv = self.disjunct_vertex(v, choices.clone(), &deferred, p.mode, !last);
+                    if let Value::Vertex(previous) = p.value
+                        && previous != v
+                    {
+                        self.store.vm(dv).extra().previous = Some(previous);
+                    }
                     // Until the last step a disjunct misses the deferred disjunctions: like
                     // Go's `attemptOnly`, it is only expanded, and only its own errors that no
                     // further conjunct can resolve eliminate it.
@@ -275,7 +280,7 @@ impl Engine {
     }
 
     /// Whether the nearest disjunct at or above `v` is only attempted (Go's `outerRunMode`).
-    fn outer_attempt_only(&self, v: VertexId) -> bool {
+    pub(super) fn outer_attempt_only(&self, v: VertexId) -> bool {
         let mut cur = Some(v);
         while let Some(c) = cur {
             let x = self.store.v(c);
@@ -309,6 +314,9 @@ impl Engine {
                 }
                 // Go's `mergeCloseInfo` into the disjunct kept, and `freeDisjunct`.
                 if let (Value::Vertex(a), Value::Vertex(b)) = (&d.value, &x.value) {
+                    if !complete {
+                        self.merge_close_info(*a, *b);
+                    }
                     self.stat_merge_infos(*a, *b);
                     self.stat_free_tree(*b);
                 }
@@ -344,7 +352,6 @@ impl Engine {
             || xs.is_disjunction
             || ys.is_disjunction
             || xs.arcs.len() != ys.arcs.len()
-            || xs.patterns().len() != ys.patterns().len()
             || xs.allowed().len() != ys.allowed().len()
         {
             return false;
@@ -374,6 +381,13 @@ impl Engine {
         if cx.len() != cy.len()
             || !(cx.iter()).all(|(a, _)| cy.iter().any(|(b, _)| self.same_value(a, b)))
         {
+            return false;
+        }
+        let mut cmp = Comparison {
+            pattern: true,
+            ..Comparison::default()
+        };
+        if !self.equal_patterns(x, y, &mut cmp) {
             return false;
         }
         for a in ax {
