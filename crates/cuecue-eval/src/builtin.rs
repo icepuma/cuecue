@@ -832,9 +832,13 @@ impl Call<'_> {
                 .map(|(l, f)| (l, self.data_all(&f)))
                 .collect();
             let d = self.make_struct(fields);
-            // Go copies the vertex (`w := *v`): its struct literals stay.
+            // Go copies the vertex (`w := *v`): its struct literals stay, and its position
+            // (`Vertex.Pos`, of its first conjunct).
             if let (Value::Vertex(w), Value::Vertex(n)) = (&v.0, &d.0) {
                 let w = self.eng.store.deref(*w);
+                if let Some(&p) = self.eng.conjunct_positions(w).first() {
+                    self.eng.store.vm(*n).pos = vec![p];
+                }
                 let structs = (self.eng.store.v(w).extra.as_ref())
                     .map_or_else(Vec::new, |e| e.structs.clone());
                 if !structs.is_empty() {
@@ -894,13 +898,34 @@ impl Call<'_> {
         }
     }
 
-    /// Every error of `v` final and concrete (Go's `Validate(c, v, finalCfg)`), each with its
-    /// path within `v`.
+    /// Every error of `v` final and concrete (Go's `Value.Validate(cue.Concrete(true))`),
+    /// each with its path within `v`.
     pub fn final_errors(&mut self, v: &Val) -> Vec<CallError> {
-        let w = self.eng.value_vertex(v.0.clone());
-        let Err(errs) = self.eng.export(w) else {
-            return Vec::new();
+        let cfg = crate::validate::Config {
+            concrete: true,
+            final_: true,
+            ..Default::default()
         };
+        self.validate_with(v, cfg)
+    }
+
+    /// Go's `Validate(c, v, finalCfg)` with `finalCfg = {ReportIncomplete, Final}`: the
+    /// errors of `v`, incomplete ones included, and its required fields not present, without
+    /// requiring concreteness; it stops after the first error. Each error has its path
+    /// within `v`.
+    pub fn validate_final(&mut self, v: &Val) -> Vec<CallError> {
+        let cfg = crate::validate::Config {
+            final_: true,
+            report_incomplete: true,
+            first_only: true,
+            ..Default::default()
+        };
+        self.validate_with(v, cfg)
+    }
+
+    fn validate_with(&mut self, v: &Val, cfg: crate::validate::Config) -> Vec<CallError> {
+        let w = self.eng.value_vertex(v.0.clone());
+        let errs = self.eng.validate_all(w, cfg);
         let root = self.eng.path_of(w).len();
         errs.iter()
             .map(|e| CallError {

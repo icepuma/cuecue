@@ -309,7 +309,7 @@ impl Engine {
         true
     }
 
-    fn kind_conflicted(&self, v: VertexId) -> bool {
+    pub(crate) fn kind_conflicted(&self, v: VertexId) -> bool {
         (self.store.v(v).extra.as_ref()).is_some_and(|e| e.kind_conflict)
     }
 
@@ -399,6 +399,7 @@ impl Engine {
                     return self.fmt_value(&c);
                 }
             }
+            KindExpr::Vertex(w) => return self.fmt_value(&Value::Vertex(w)),
             KindExpr::None | KindExpr::Scalar | KindExpr::Literal => {}
         }
         if let Some(s) = vx.scalar.clone() {
