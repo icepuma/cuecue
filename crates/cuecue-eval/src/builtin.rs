@@ -825,8 +825,10 @@ impl Call<'_> {
         if k == Kind::STRUCT
             && let Ok(fields) = self.as_fields(v)
         {
+            // A required field that is not present is not defined (Go's `IsDefined`).
             let fields = fields
                 .into_iter()
+                .filter(|(_, f)| !matches!(f.0, Value::Bottom(_)))
                 .map(|(l, f)| (l, self.data_all(&f)))
                 .collect();
             let d = self.make_struct(fields);

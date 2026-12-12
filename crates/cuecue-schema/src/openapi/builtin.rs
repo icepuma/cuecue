@@ -241,4 +241,22 @@ mod tests {
         let want = r#""{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"T\",\"version\":\"1\"},\"paths\":{},\"components\":{\"schemas\":{\"M\":{\"type\":\"object\",\"required\":[\"os\"],\"properties\":{\"os\":{\"type\":\"string\",\"enum\":[\"L\",\"W\"]}}}}}}""#;
         assert_eq!(ctx.export_json(r).unwrap().trim_end(), want);
     }
+
+    /// `cue def --out openapi` (v0.18) of a schema whose `MinRunes` argument is not an int.
+    #[test]
+    fn generate_error() {
+        let src = "import \"strings\"\n#S: s: strings.MinRunes(\"x\")\n";
+        let ctx = std::cell::RefCell::new(Context::with_registry(crate::registry()));
+        let v = ctx.borrow_mut().compile_str("t.cue", src).unwrap();
+        let e = super::super::generate(
+            &crate::cue::CueValue::new(&ctx, v, v),
+            &super::GenConfig::default(),
+        )
+        .unwrap_err()
+        .into_error(&ctx, v);
+        assert_eq!(
+            e.to_string(),
+            "#S.s: could not retrieve int: #S.s: cannot use value \"x\" (type string) as int:\n    ./t.cue:2:25"
+        );
+    }
 }
