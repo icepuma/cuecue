@@ -19,6 +19,7 @@ pub(super) enum ReadMode {
     Scalar,
     Value,
     Concrete,
+    ClosedArgument,
     ErrorArgument,
 }
 
@@ -37,6 +38,17 @@ impl Engine {
     /// Go's concrete requests concreteKnown for an operator operand.
     pub(super) fn eval_operand(&mut self, e: ExprId, env: EnvId) -> Value {
         crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Concrete))
+    }
+
+    /// Go's closedArg keeps incomplete references for the destination.
+    /// A nested call must first evaluate in its own scope.
+    pub(super) fn closed_arg(&mut self, arg: ExprId, env: EnvId) -> Value {
+        let v =
+            crate::engine::grow_stack(|| self.eval_expr_inner(arg, env, ReadMode::ClosedArgument));
+        match v {
+            Value::Vertex(w) if matches!(self.prog.ir(arg), Ir::Call { .. }) => self.value_of(w),
+            _ => v,
+        }
     }
 
     fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
@@ -97,7 +109,7 @@ impl Engine {
                 // Go evalStateCI: a concrete operand outside an evaluating
                 // disjunct cannot read the speculative value of that disjunct.
                 Ok(Some(w))
-                    if mode == ReadMode::Concrete
+                    if matches!(mode, ReadMode::Concrete | ReadMode::ClosedArgument)
                         && self.disjunct_of.contains_key(&w)
                         && self.parked.last().is_none_or(|c| {
                             self.store.v(c.v).is_disjunct || self.store.v(c.v).scalar.is_none()
@@ -128,7 +140,7 @@ impl Engine {
                     Value::Bottom(b)
                         if b.code == crate::error::ErrCode::Cycle && self.cycle_pending(w) =>
                     {
-                        if mode == ReadMode::Concrete
+                        if matches!(mode, ReadMode::Concrete | ReadMode::ClosedArgument)
                             && self.store.v(self.store.deref(w)).status == Status::Expanding
                             && let Some(reader) = self.parked.last_mut()
                         {
@@ -520,6 +532,13 @@ impl Engine {
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode) -> Value {
         self.expand_to(w, Some(mode));
+        if mode == ReadMode::ClosedArgument {
+            let w = self.store.deref(w);
+            let x = self.store.v(w);
+            if x.status != Status::Expanding && x.err.as_ref().is_some_and(|e| e.is_incomplete()) {
+                return Value::Vertex(w);
+            }
+        }
         self.expanded_value(w)
     }
 

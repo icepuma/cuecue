@@ -156,7 +156,14 @@ impl Engine {
         {
             return self.interpolate(*arg, env, Some(src));
         }
-        let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
+        let vals = if let [arg] = args
+            && self.registry.lookup("", "close") == Some(f)
+            && !self.closes_literal(call)
+        {
+            vec![self.closed_arg(*arg, env)]
+        } else {
+            args.iter().map(|&a| self.eval_expr(a, env)).collect()
+        };
         let arg_pos: Vec<Pos> = (vals.iter().zip(args))
             .map(|(v, &a)| {
                 self.arg_pos(v, Some((a, env)))

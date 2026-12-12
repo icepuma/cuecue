@@ -4,11 +4,11 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use crate::engine::Engine;
-use crate::error::Bottom;
+use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
 use crate::kind::Kind;
 use crate::label::Label;
-use crate::store::{EnvId, Status, VertexId};
+use crate::store::{EnvId, PostCheck, Status, VertexId};
 use crate::value::Value;
 
 impl Engine {
@@ -65,13 +65,19 @@ impl Engine {
         let value = self.eval_expr(expr, env);
         let resolved = self.concrete(&value);
         let failed = match &resolved {
-            Value::Bottom(b) if b.code == crate::error::ErrCode::Cycle => return resolved,
-            Value::Bottom(_) => true,
+            Value::Bottom(b) if b.code == ErrCode::Cycle => return resolved,
+            Value::Bottom(b) => {
+                if b.code == ErrCode::Incomplete {
+                    self.defer_comparison(expr, env, true);
+                }
+                true
+            }
             Value::Vertex(w) if self.store.v(*w).is_disjunction => false,
             _ if self.kind_of(&resolved).overlaps(Kind::STRUCT | Kind::LIST) => {
                 if let Value::Vertex(w) = value {
                     // A recursive check of an ancestor is a depth cycle.
                     if self.store.v(self.store.deref(w)).status == Status::Finalizing {
+                        self.defer_comparison(expr, env, true);
                         true
                     } else {
                         self.finalize(w);
@@ -81,9 +87,64 @@ impl Engine {
                     false
                 }
             }
-            _ => !resolved.is_concrete_scalar(),
+            _ => {
+                self.defer_comparison(expr, env, false);
+                !resolved.is_concrete_scalar()
+            }
         };
         Value::Bool(failed == (op == BinOp::Eq))
+    }
+
+    /// Go's `verifyNonMonotonicResult`. A trial read in `waits()` does not
+    /// commit its condition. Nodes expanded by the trial own their checks
+    /// and discard them on reset if the comprehension must wait.
+    fn defer_comparison(&mut self, expr: ExprId, env: EnvId, expect_error: bool) {
+        let v = self.store.deref(self.store.env(env).vertex);
+        if self.store.v(v).status == Status::Final
+            || self
+                .probe
+                .as_ref()
+                .is_some_and(|p| !p.expanded.contains(&v))
+        {
+            return;
+        }
+        self.store.vm(v).extra().post_checks.push(PostCheck {
+            env,
+            expr,
+            expect_error,
+            cyclic: self.ci_cyclic,
+            chain: self.copying.clone(),
+        });
+    }
+
+    /// Check error status after the fields are complete. A constraint
+    /// becoming concrete is valid even if it originally matched `_|_`.
+    pub(super) fn run_post_checks(&mut self, v: VertexId) {
+        let Some(extra) = &mut self.store.vm(v).extra else {
+            return;
+        };
+        for check in std::mem::take(&mut extra.post_checks) {
+            let cyclic = std::mem::replace(&mut self.ci_cyclic, check.cyclic);
+            let chain = std::mem::replace(&mut self.copying, check.chain);
+            let value = self.eval_expr(check.expr, check.env);
+            let failed = match self.concrete(&value) {
+                Value::Bottom(_) => true,
+                Value::Vertex(w) => self.finalized_fault(w).is_some(),
+                _ => false,
+            };
+            self.copying = chain;
+            self.ci_cyclic = cyclic;
+            if failed != check.expect_error {
+                let msg = format!(
+                    "circular dependency in evaluation of conditionals: {} changed after evaluation",
+                    self.fmt_expr(check.expr)
+                );
+                let err = Bottom::new(ErrCode::Cycle, msg)
+                    .at(self.prog.pos(check.expr))
+                    .primary_if_placed();
+                self.add_err(v, err.arc());
+            }
+        }
     }
 
     /// `at` is the operand expressions, their environment and the operator's position.

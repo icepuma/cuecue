@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 489 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 490 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -120,9 +120,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Test defaults and child errors in comparisons with `_|_`. Read known
       scalars before dependent bounds. Resolve nested aliases before field
       checks. Distinguish forward references from completed temporary values.
+- [x] Match `cue/builtins/closed`. Preserve incomplete references and scalar
+      source positions through `close()`. Evaluate nested calls in their own scope.
+- [x] Check whether a conditional changed the error status of its operand
+      after evaluation. Other cycle errors in `compbottom2` still differ.
 - [ ] Match the printed fields in both `cue/cycle/issue4228` messages.
-- [ ] Match the 44 remaining export errors in `docs/PARITY.md`. These include
-      37 language cases and 7 cuenv cases.
+- [ ] Match the 43 remaining export errors in `docs/PARITY.md`. These include
+      36 language cases and 7 cuenv cases.
 
 ### CLI
 

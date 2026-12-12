@@ -2147,6 +2147,50 @@ o: required field missing: c:
     }
 
     #[test]
+    fn conditional_cannot_make_its_own_optional_field_exist() {
+        let errors = export_diagnostics("a: {if a.b == _|_ {b: 1}, b?: int}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "a");
+        assert_eq!(
+            errors[0].msg,
+            "circular dependency in evaluation of conditionals: a.b changed after evaluation"
+        );
+        assert_eq!(errors[0].positions, ["./x.cue:1:8"]);
+
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str("x.cue", "a: {if a.b == _|_ {b: 1}, b: int}")
+            .unwrap();
+        assert_eq!(ctx.export_json(value).unwrap(), r#"{"a":{"b":1}}"#);
+    }
+
+    #[test]
+    fn close_preserves_the_constraints_of_a_reference() {
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str(
+                "x.cue",
+                "_x: {k:int, if k == 1 {y:1}}\na: close(_x) & {k:1}",
+            )
+            .unwrap();
+        assert_eq!(ctx.export_json(value).unwrap(), r#"{"a":{"k":1,"y":1}}"#);
+        let errors = export_diagnostics("_x: {k:int, if k == 1 {y:1}}\na: close(_x) & {k:1,z:2}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "a.z");
+        assert_eq!(errors[0].msg, "field not allowed");
+    }
+
+    #[test]
+    fn close_preserves_the_source_of_its_argument() {
+        let errors = export_diagnostics("n: 1\na: close(n) & {b:2}");
+        assert_eq!(errors[0].positions, ["./x.cue:1:4", "./x.cue:2:15"]);
+        let errors = export_diagnostics("b: close(close({k:int, if k == 1 {y:1}})) & {k:1}");
+        assert_eq!(errors[0].path, "");
+        assert_eq!(errors[0].msg, "non-concrete value int in operand to ==");
+        assert_eq!(errors[0].positions, ["./x.cue:1:27", "./x.cue:1:19"]);
+    }
+
+    #[test]
     fn failed_bound_is_reported_at_the_bound_first() {
         let e = export_err("b: 5\nb: <3\n");
         let (msg, pos) = &e[0];

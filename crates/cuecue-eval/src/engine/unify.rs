@@ -869,15 +869,16 @@ impl Engine {
 
     /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
-        // A builtin has no source position (Go's `Builtin.Source` is nil).
-        let pos = if matches!(self.prog.ir(e), Ir::Builtin(_)) {
-            Pos::NONE
-        } else {
-            self.prog.pos(e)
-        };
         let waits = self.waits.get();
         let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
-        let val = self.parked(ctx, |s| s.eval_expr(e, env));
+        let val = self.parked(ctx, |s| {
+            if let Some(("close", arg)) = s.closing_call(e)
+                && matches!(s.prog.ir(arg), Ir::Struct(_))
+            {
+                return s.close_expr(arg, env, false);
+            }
+            s.eval_expr(e, env)
+        });
         self.ci_cyclic = outer;
         if let Value::Bottom(b) = &val
             && b.is_incomplete()
@@ -891,6 +892,23 @@ impl Engine {
             self.defer_failed(ctx, p, b.clone(), failed);
             return;
         }
+        // A builtin has no source. Closing a scalar returns the argument
+        // unchanged, including its source, even through nested calls.
+        let pos = if matches!(self.prog.ir(e), Ir::Builtin(_)) {
+            Pos::NONE
+        } else if !matches!(val, Value::Vertex(_) | Value::Bottom(_))
+            && let Some(("close", mut arg)) = self.closing_call(e)
+        {
+            while let Some(("close", inner)) = self.closing_call(arg) {
+                arg = inner;
+            }
+            self.arg_pos(&val, Some((arg, env)))
+                .first()
+                .copied()
+                .unwrap_or(Pos::NONE)
+        } else {
+            self.prog.pos(e)
+        };
         self.add_value_or_defer(ctx, val, e, env, close, pos);
     }
 

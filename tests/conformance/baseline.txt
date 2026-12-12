@@ -555,6 +555,7 @@ cue/builtins/args
 cue/builtins/closeall
 cue/builtins/closeall msg
 cue/builtins/closed
+cue/builtins/closed msg
 cue/builtins/default
 cue/builtins/default msg
 cue/builtins/error

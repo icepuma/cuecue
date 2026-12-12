@@ -268,9 +268,20 @@ pub(crate) struct LetArc {
     pub via: Vec<Option<ExprId>>,
 }
 
+/// A comparison that can change when a conditional adds fields.
+#[derive(Clone, Debug)]
+pub(crate) struct PostCheck {
+    pub env: EnvId,
+    pub expr: ExprId,
+    pub expect_error: bool,
+    pub cyclic: bool,
+    pub chain: Vec<VertexId>,
+}
+
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
+    pub post_checks: Vec<PostCheck>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
     /// The inline expression reached an ancestor during expansion. A later

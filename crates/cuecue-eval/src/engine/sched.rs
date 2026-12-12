@@ -37,7 +37,7 @@ impl Engine {
     /// other than `&`, `Evaluator` and non-reference `Resolver` cases) instead of inserting it.
     pub(crate) fn is_task(&self, e: ExprId) -> bool {
         match self.prog.ir(e) {
-            Ir::Call { func, args, .. } => !self.closes_literal(*func, args),
+            Ir::Call { .. } => !self.closes_literal(e),
             Ir::Interpolation { .. }
             | Ir::LabelRef { .. }
             | Ir::Outer { .. }
@@ -51,24 +51,41 @@ impl Engine {
         }
     }
 
-    /// Go's `closedLiteral`: a closing builtin applied to a struct literal closes the literal
-    /// itself, scheduled at once.
-    fn closes_literal(&self, func: ExprId, args: &[ExprId]) -> bool {
-        let Ir::Builtin(f) = self.prog.ir(func) else {
+    /// Go's `closingBuiltin`: a closing builtin with one positional argument.
+    pub(super) fn closing_call(&self, call: ExprId) -> Option<(&str, ExprId)> {
+        let Ir::Call {
+            func,
+            args,
+            labels,
+            partial: false,
+        } = self.prog.ir(call)
+        else {
+            return None;
+        };
+        let ([arg], Ir::Builtin(f)) = (args.as_slice(), self.prog.ir(*func)) else {
+            return None;
+        };
+        let name = self.registry.func(*f)?.name.as_str();
+        (matches!(name, "close" | "__closeAll" | "__reclose")
+            && !labels.iter().any(Option::is_some))
+        .then_some((name, *arg))
+    }
+
+    /// Go's `closedLiteral` schedules a struct directly. Only the nested calls
+    /// produced by the explicitopen rewrite can share the literal's scope.
+    pub(super) fn closes_literal(&self, call: ExprId) -> bool {
+        let Some((outer, arg)) = self.closing_call(call) else {
             return false;
         };
-        let closing = self
-            .registry
-            .func(*f)
-            .is_some_and(|f| matches!(&*f.name, "close" | "__closeAll" | "__reclose"));
-        match args {
-            [a] if closing => match self.prog.ir(*a) {
-                Ir::Struct(_) => true,
-                Ir::Call { func, args, .. } => self.closes_literal(*func, args),
-                _ => false,
-            },
-            _ => false,
-        }
+        let lit = match (outer, self.closing_call(arg)) {
+            ("close", Some(("__reclose" | "__closeAll", lit)))
+            | ("__reclose", Some(("close", lit))) => lit,
+            ("close", None) => return matches!(self.prog.ir(arg), Ir::Struct(_)),
+            (_, None) => arg,
+            _ => return false,
+        };
+        matches!(self.prog.ir(lit), Ir::Struct(_))
+            && self.prog.explicit_open.contains(&self.prog.pos(lit).file)
     }
 
     /// Runs the next scheduled task, if any: first come first served, so tasks it schedules

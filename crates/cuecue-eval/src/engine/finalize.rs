@@ -214,6 +214,7 @@ impl Engine {
             }
             self.store.vm(v).extra().child_err = Some((*a, err));
         }
+        self.run_post_checks(v);
         self.run_default_checks(v);
         self.store.vm(v).status = Status::Final;
         self.stat_reclaim(v);
