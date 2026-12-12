@@ -499,6 +499,23 @@ impl Compiler<'_> {
                     let n = self.ast.name(a.name).to_owned();
                     self.bind(&n, Binding::LabelAlias);
                 }
+                // An old-style label alias `X=[x]: y` names the field the pattern applies
+                // to (Go's `DynamicReference`); the enclosing struct declares it.
+                if let Some(a) = f.alias {
+                    let n = self.ast.name(a.name).to_owned();
+                    let k = self.frames.len() - 1;
+                    if let Some(j) = k
+                        .checked_sub(1)
+                        .and_then(|p| self.frames[p].aliases.iter().position(|x| *x.0 == *n))
+                    {
+                        self.frames[k]
+                            .alias_ref
+                            .insert(n.as_str().into(), (k - 1, j));
+                    }
+                    if n != "_" {
+                        self.bind(&n, Binding::FieldAlias);
+                    }
+                }
                 if let Some(pa) = f.postfix_alias {
                     let n = self.ast.name(pa.field.name).to_owned();
                     if n != "_" {
@@ -531,11 +548,12 @@ impl Compiler<'_> {
                 if let Some(n) = label {
                     self.prog.label_aliases.insert(value, Arc::from(n.as_str()));
                 }
-                if let Some(pa) = f.postfix_alias {
-                    let n = self.ast.name(pa.field.name);
-                    if n != "_" {
-                        self.prog.pattern_aliases.insert(value, Arc::from(n));
-                    }
+                let field_alias = (f.alias.map(|a| a.name))
+                    .or_else(|| f.postfix_alias.map(|pa| pa.field.name))
+                    .map(|n| self.ast.name(n))
+                    .filter(|n| *n != "_");
+                if let Some(n) = field_alias {
+                    self.prog.pattern_aliases.insert(value, Arc::from(n));
                 }
                 Some(Decl::Pattern { filter, value })
             }
