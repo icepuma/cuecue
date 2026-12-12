@@ -832,9 +832,13 @@ impl Call<'_> {
                 .map(|(l, f)| (l, self.data_all(&f)))
                 .collect();
             let d = self.make_struct(fields);
-            // Go copies the vertex (`w := *v`): its struct literals stay.
+            // Go copies the vertex (`w := *v`): its struct literals stay, and its position
+            // (`Vertex.Pos`, of its first conjunct).
             if let (Value::Vertex(w), Value::Vertex(n)) = (&v.0, &d.0) {
                 let w = self.eng.store.deref(*w);
+                if let Some(&p) = self.eng.conjunct_positions(w).first() {
+                    self.eng.store.vm(*n).pos = vec![p];
+                }
                 let structs = (self.eng.store.v(w).extra.as_ref())
                     .map_or_else(Vec::new, |e| e.structs.clone());
                 if !structs.is_empty() {

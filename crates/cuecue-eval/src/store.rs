@@ -233,6 +233,9 @@ pub(crate) enum KindExpr {
     Constraint,
     /// The struct or list literal ([`Extra::literal`]).
     Literal,
+    /// A vertex unified in as a value without a literal (Go's `kindExpr` holding the
+    /// `Vertex`, such as data a validator made), printed as its value.
+    Vertex(VertexId),
 }
 
 /// Rarely used vertex state, boxed to keep [`Vertex`] small.

@@ -1249,7 +1249,14 @@ impl Engine {
         }
         let lit = wx.extra.as_ref().and_then(|e| e.literal);
         if wx.is_struct {
+            let fresh = self.store.v(v).kind_expr == crate::store::KindExpr::None;
             self.mark_struct(v, Pos::NONE, lit, close.def.id);
+            // Go's `updateNodeType` with the vertex as the kind expression, at its position.
+            if lit.is_none() && fresh && !self.kind_conflicted(v) {
+                let vx = self.store.vm(v);
+                vx.kind_expr = crate::store::KindExpr::Vertex(w);
+                vx.kind_pos = wx.pos.first().copied().unwrap_or(Pos::NONE);
+            }
             // Go appends the struct literals of the vertex (`n.node.Structs`).
             let structs = (wx.extra.as_ref()).map_or_else(Vec::new, |e| e.structs.clone());
             let ex = self.store.vm(v).extra();
