@@ -215,7 +215,7 @@ impl Runtime {
         for &v in values {
             let d = self.eng.data_all(v);
             self.eng.store.vm(x).conjuncts.push(crate::store::Conjunct {
-                expr: crate::store::ConjExpr::Value(d),
+                expr: crate::store::ConjExpr::value(d),
                 env,
                 close: crate::store::CloseCtx::default(),
             });
@@ -556,7 +556,7 @@ impl Runtime {
             .iter()
             .find_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.label_pos(e)),
-                crate::store::ConjExpr::Value(_) => None,
+                crate::store::ConjExpr::Value(..) => None,
             })
     }
 
@@ -569,7 +569,7 @@ impl Runtime {
             .iter()
             .find_map(|c| match c.expr {
                 crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.pos(e)),
-                crate::store::ConjExpr::Value(_) => None,
+                crate::store::ConjExpr::Value(_, pos) => (!pos.is_none()).then_some(pos),
             })
     }
 
@@ -832,9 +832,9 @@ impl Runtime {
             .v(v)
             .conjuncts
             .iter()
-            .filter_map(|c| match c.expr {
-                crate::store::ConjExpr::Expr(e) => Some(self.eng.prog.label_pos(e)),
-                crate::store::ConjExpr::Value(_) => None,
+            .map(|c| match c.expr {
+                crate::store::ConjExpr::Expr(e) => self.eng.prog.label_pos(e),
+                crate::store::ConjExpr::Value(_, pos) => pos,
             })
             .filter(|p| !p.is_none())
             .collect()

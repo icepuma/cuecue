@@ -520,7 +520,7 @@ impl Runtime {
             .collect();
         if conj.is_empty() && ellipsis {
             conj.push(Conjunct {
-                expr: ConjExpr::Value(Value::Top),
+                expr: ConjExpr::value(Value::Top),
                 env: self.eng.new_env(None, w),
                 close: crate::store::CloseCtx::default(),
             });

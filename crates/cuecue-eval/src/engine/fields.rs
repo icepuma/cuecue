@@ -321,7 +321,7 @@ impl Engine {
             let files: Vec<_> = (self.store.v(v).conjuncts.iter())
                 .filter_map(|c| match c.expr {
                     ConjExpr::Expr(e) => Some(e),
-                    ConjExpr::Value(_) => None,
+                    ConjExpr::Value(..) => None,
                 })
                 .collect();
             for e in files {
@@ -445,13 +445,17 @@ impl Engine {
                     let b = Bottom::incomplete(format!(
                         "key value of dynamic field must be concrete, found {s}"
                     ))
-                    .at(kpos);
+                    .at(kpos)
+                    .primary_if_placed();
                     self.defer(ctx, pending, b.arc());
                     return;
                 }
                 // Go's ctx.Label(field.Key, v); integer labels are not supported yet.
                 let b = match self.index_label(key, &raw, env, self.prog.pos(value)) {
-                    Ok(_) => Bottom::eval("integer fields not supported").at(kpos).arc(),
+                    Ok(_) => Bottom::eval("integer fields not supported")
+                        .at(kpos)
+                        .primary_if_placed()
+                        .arc(),
                     Err(b) => b,
                 };
                 self.add_err(ctx.v, b);

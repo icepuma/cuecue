@@ -320,7 +320,7 @@ impl Engine {
             }
             for v in entry.values {
                 self.store.vm(root).conjuncts.push(Conjunct {
-                    expr: ConjExpr::Value(crate::value::Value::Vertex(v)),
+                    expr: ConjExpr::value(crate::value::Value::Vertex(v)),
                     env,
                     close: crate::store::CloseCtx::default(),
                 });
@@ -464,7 +464,7 @@ impl Engine {
             return v;
         }
         let env = self.root_env();
-        self.temp_vertex(ConjExpr::Value(value), env)
+        self.temp_vertex(ConjExpr::value(value), env)
     }
 
     /// An environment with no scope, for values that do not refer to anything.
@@ -679,10 +679,14 @@ impl Engine {
         for c in &x.conjuncts {
             match &c.expr {
                 ConjExpr::Expr(e) => out.push(self.prog.pos(*e)),
-                ConjExpr::Value(crate::value::Value::Vertex(w)) => {
+                ConjExpr::Value(crate::value::Value::Vertex(w), _) => {
                     self.add_node_positions(*w, out, seen);
                 }
-                ConjExpr::Value(_) => {}
+                ConjExpr::Value(_, pos) => {
+                    if !pos.is_none() {
+                        out.push(*pos);
+                    }
+                }
             }
         }
     }
@@ -706,7 +710,7 @@ impl Engine {
             .iter()
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some(self.prog.pos(strip(e))),
-                ConjExpr::Value(_) => None,
+                ConjExpr::Value(_, pos) => (!pos.is_none()).then_some(pos),
             })
             .collect()
     }
@@ -719,7 +723,7 @@ impl Engine {
             .iter()
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some(self.prog.pos(e)),
-                ConjExpr::Value(_) => None,
+                ConjExpr::Value(_, pos) => (!pos.is_none()).then_some(pos),
             })
             .collect()
     }

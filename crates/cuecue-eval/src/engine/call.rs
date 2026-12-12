@@ -241,7 +241,7 @@ impl Engine {
                 // The argument as written, where it has a source, for its positions.
                 let (expr, aenv) = match exprs.get(i) {
                     Some(&e) => (ConjExpr::Expr(e), env),
-                    None => (ConjExpr::Value(args[i].clone()), t.env),
+                    None => (ConjExpr::value(args[i].clone()), t.env),
                 };
                 self.store.vm(w).conjuncts.push(Conjunct {
                     expr,
@@ -288,7 +288,7 @@ impl Engine {
         self.store.vm(w).conjuncts.insert(
             0,
             Conjunct {
-                expr: ConjExpr::Value(v),
+                expr: ConjExpr::value(v),
                 env,
                 close: CloseCtx::default(),
             },
@@ -639,7 +639,7 @@ impl Engine {
             let env = c.env;
             let vx = self.store.vm(a);
             vx.conjuncts = vec![Conjunct {
-                expr: ConjExpr::Value(val),
+                expr: ConjExpr::value(val),
                 env,
                 close: CloseCtx::default(),
             }];
@@ -677,7 +677,7 @@ impl Engine {
                 let file = self.decoded_file(&format!("<builtin:{name}>"), &src);
                 ConjExpr::Expr(self.prog.add(ir, Pos { file, offset: 0 }))
             } else {
-                ConjExpr::Value(val)
+                ConjExpr::value(val)
             };
             self.store.vm(a).conjuncts.push(Conjunct {
                 expr,

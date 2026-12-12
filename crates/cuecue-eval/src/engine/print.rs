@@ -186,7 +186,7 @@ impl Engine {
                 }
                 match &c.expr {
                     ConjExpr::Expr(x) => self.write_expr(s, *x, depth),
-                    ConjExpr::Value(v) => self.write_value(s, v, depth),
+                    ConjExpr::Value(v, _) => self.write_value(s, v, depth),
                 }
             }
             return;

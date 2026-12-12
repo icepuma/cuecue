@@ -152,7 +152,14 @@ pub(crate) enum ConjExpr {
     Expr(ExprId),
     /// An already evaluated value (builtin results, comprehension variables, values from the
     /// host).
-    Value(Value),
+    Value(Value, Pos),
+}
+
+impl ConjExpr {
+    /// A host value or builtin result without its own source node.
+    pub(crate) fn value(v: Value) -> Self {
+        Self::Value(v, Pos::NONE)
+    }
 }
 
 #[derive(Clone, Debug)]

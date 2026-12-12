@@ -210,7 +210,7 @@ impl Engine {
             .iter()
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some(e),
-                ConjExpr::Value(_) => None,
+                ConjExpr::Value(..) => None,
             })
             .collect();
         for m in &metas {

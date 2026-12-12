@@ -330,7 +330,7 @@ impl Engine {
         }
         let v = self.inline_vertex(env, &[(xd, env)]);
         self.store.vm(v).conjuncts.push(Conjunct {
-            expr: ConjExpr::Value(d),
+            expr: ConjExpr::value(d),
             env: EnvId(0),
             close: CloseCtx::default(),
         });

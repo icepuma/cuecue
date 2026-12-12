@@ -539,10 +539,10 @@ impl Engine {
             return;
         }
         match c.expr {
-            ConjExpr::Value(val) => {
+            ConjExpr::Value(val, pos) => {
                 ctx.mark_non_cyclic(c.close);
                 self.count_conjunct(ctx, None);
-                self.add_value(ctx, val, c.close, Pos::NONE);
+                self.add_value(ctx, val, c.close, pos);
             }
             ConjExpr::Expr(e) => self.add_expr(ctx, e, c.env, c.close),
         }
@@ -1025,7 +1025,7 @@ impl Engine {
     fn has_disjunct_conjunct(&self, w: VertexId) -> bool {
         (self.store.v(w).conjuncts.iter()).any(|c| match c.expr {
             ConjExpr::Expr(e) => matches!(self.prog.ir(e), Ir::Disjunction { .. }),
-            ConjExpr::Value(_) => false,
+            ConjExpr::Value(..) => false,
         })
     }
 
@@ -1218,7 +1218,7 @@ impl Engine {
                         .map(|d| {
                             (
                                 Conjunct {
-                                    expr: ConjExpr::Value(d.value.clone()),
+                                    expr: ConjExpr::value(d.value.clone()),
                                     env: crate::store::EnvId(0),
                                     close,
                                 },
@@ -1352,7 +1352,7 @@ impl Engine {
                 label,
                 at,
                 Conjunct {
-                    expr: ConjExpr::Value(Value::Vertex(a)),
+                    expr: ConjExpr::value(Value::Vertex(a)),
                     env: crate::store::EnvId(0),
                     close: cc,
                 },

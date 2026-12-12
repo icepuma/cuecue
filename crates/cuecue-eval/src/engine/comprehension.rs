@@ -507,7 +507,7 @@ impl Engine {
                                     Some(i) => Value::int(i64::from(i)),
                                     None => Value::str(&l.name(&self.int)),
                                 };
-                                self.bind(b, *k, kv);
+                                self.bind(b, *k, kv, *at);
                             }
                             let va = self.store.push_arc(b, *value);
                             self.store.vm(va).forward = Some(a);
@@ -581,14 +581,15 @@ impl Engine {
         b
     }
 
-    fn bind(&mut self, b: VertexId, label: Label, v: Value) {
+    fn bind(&mut self, b: VertexId, label: Label, v: Value, pos: Pos) {
         let a = self.store.push_arc(b, label);
         self.stat_detached(a);
         let env = self.root_env();
         let ax = self.store.vm(a);
         ax.arc_type = ArcType::Member;
         ax.conjuncts.push(Conjunct {
-            expr: ConjExpr::Value(v),
+            // Go creates the key literal with the for clause as its source.
+            expr: ConjExpr::Value(v, pos),
             env,
             close: CloseCtx::default(),
         });

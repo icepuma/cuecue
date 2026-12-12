@@ -498,6 +498,7 @@ cue/basicrewrite/016_comparison msg
 cue/basicrewrite/017_null
 cue/basicrewrite/017_null msg
 cue/basicrewrite/018_self-reference_cycles
+cue/basicrewrite/018_self-reference_cycles msg
 cue/basicrewrite/019_resolved_self-reference_cycles
 cue/basicrewrite/019_resolved_self-reference_cycles msg
 cue/basicrewrite/020_resolved_self-reference_cycles__Issue_19
@@ -620,6 +621,7 @@ cue/comprehensions/else_compile_errors msg
 cue/comprehensions/else_on_error
 cue/comprehensions/else_on_error msg
 cue/comprehensions/errors
+cue/comprehensions/errors msg
 cue/comprehensions/fields
 cue/comprehensions/fields msg
 cue/comprehensions/for
@@ -1054,6 +1056,7 @@ cue/fulleval/022_references_from_template_to_concrete
 cue/fulleval/024_Issue_#23
 cue/fulleval/024_Issue_#23 msg
 cue/fulleval/026_dont_convert_incomplete_errors_to_non-incomplete
+cue/fulleval/026_dont_convert_incomplete_errors_to_non-incomplete msg
 cue/fulleval/027_len_of_incomplete_types
 cue/fulleval/027_len_of_incomplete_types msg
 cue/fulleval/028_slice_rewrite_bug

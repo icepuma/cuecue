@@ -133,7 +133,7 @@ impl Runtime {
                 };
                 (field, self.expr_src(e), defaults)
             }
-            ConjExpr::Value(_) => (None, None, 0),
+            ConjExpr::Value(..) => (None, None, 0),
         };
         ConjunctInfo {
             conjunct: Conjunct {

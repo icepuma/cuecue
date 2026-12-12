@@ -1026,7 +1026,7 @@ impl Call<'_> {
         vx.arc_type = crate::ir::ArcType::Member;
         for x in vals {
             vx.conjuncts.push(Conjunct {
-                expr: ConjExpr::Value(x.0),
+                expr: ConjExpr::value(x.0),
                 env,
                 close: crate::store::CloseCtx::default(),
             });

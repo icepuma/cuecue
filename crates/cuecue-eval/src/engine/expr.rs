@@ -85,10 +85,14 @@ impl Engine {
                         if b.code == crate::error::ErrCode::Cycle
                             && (b.msg == IN_PROGRESS || self.cycle_pending(w)) =>
                     {
-                        Value::bottom(Bottom::new(
-                            crate::error::ErrCode::Cycle,
-                            format!("cycle with field: {}", self.fmt_expr(e)),
-                        ))
+                        Value::bottom(
+                            Bottom::new(
+                                crate::error::ErrCode::Cycle,
+                                format!("cycle with field: {}", self.fmt_expr(e)),
+                            )
+                            .at(pos)
+                            .primary_if_placed(),
+                        )
                     }
                     v => v,
                 },
@@ -473,7 +477,7 @@ impl Engine {
         let x = self.store.vm(a);
         x.arc_type = ArcType::Member;
         x.conjuncts.push(Conjunct {
-            expr: ConjExpr::Value(e),
+            expr: ConjExpr::value(e),
             env,
             close: CloseCtx::default(),
         });
@@ -540,7 +544,7 @@ impl Engine {
         tx.arc_type = ArcType::Member;
         if conjuncts.is_empty() {
             tx.conjuncts.push(Conjunct {
-                expr: ConjExpr::Value(Value::Vertex(*w)),
+                expr: ConjExpr::value(Value::Vertex(*w)),
                 env,
                 close: CloseCtx {
                     group: g,
@@ -603,7 +607,8 @@ impl Engine {
                             "operand {s} of '{tok}' not concrete (was {})",
                             k.name()
                         ))
-                        .at(self.prog.pos(xe)),
+                        .at(self.prog.pos(xe))
+                        .primary_if_placed(),
                     )
                 } else {
                     let s = self.fmt_expr(e);

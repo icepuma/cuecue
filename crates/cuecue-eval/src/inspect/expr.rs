@@ -272,7 +272,7 @@ impl Runtime {
     fn remake_value(&mut self, v: Value) -> VertexId {
         let env = self.eng.root_env();
         self.remake_conj(Conjunct {
-            expr: ConjExpr::Value(v),
+            expr: ConjExpr::value(v),
             env,
             close: CloseCtx::default(),
         })
@@ -281,11 +281,11 @@ impl Runtime {
     fn conjunct_expr(&mut self, v: VertexId, c: &Conjunct) -> (Op, Vec<VertexId>) {
         let e = match &c.expr {
             ConjExpr::Expr(e) => *e,
-            ConjExpr::Value(Value::Bound(op, x)) => {
+            ConjExpr::Value(Value::Bound(op, x), _) => {
                 let x = self.remake_value((**x).clone());
                 return (bound_op(*op), vec![x]);
             }
-            ConjExpr::Value(Value::Validator(vd)) => {
+            ConjExpr::Value(Value::Validator(vd), _) => {
                 let vd = vd.clone();
                 let mut a = vec![self.remake_value(Value::Func(vd.func, None))];
                 for x in &vd.args {
@@ -293,7 +293,7 @@ impl Runtime {
                 }
                 return (Op::Call, a);
             }
-            ConjExpr::Value(_) => return (Op::None, vec![v]),
+            ConjExpr::Value(..) => return (Op::None, vec![v]),
         };
         let (env, close) = (c.env, c.close);
         let re = |rt: &mut Runtime, x: ExprId| rt.remake(x, env, close);

@@ -362,7 +362,7 @@ impl Engine {
         let cs: Vec<(ExprId, EnvId)> = (self.store.v(v).conjuncts.iter())
             .filter_map(|c| match c.expr {
                 ConjExpr::Expr(e) => Some((e, c.env)),
-                ConjExpr::Value(_) => None,
+                ConjExpr::Value(..) => None,
             })
             .collect();
         cs.into_iter().any(|(e, env)| self.pending_at(env, e, seen))
@@ -434,7 +434,7 @@ impl Engine {
         vx.is_disjunct = true;
         for x in vs {
             vx.conjuncts.push(crate::store::Conjunct {
-                expr: ConjExpr::Value(x.clone()),
+                expr: ConjExpr::value(x.clone()),
                 env: crate::store::EnvId(0),
                 close: crate::store::CloseCtx::default(),
             });
