@@ -73,18 +73,7 @@ impl From<cuecue::Error> for Fail {
 
 pub(crate) type Result<T, E = Fail> = std::result::Result<T, E>;
 
-/// An OS error as Go prints it (`syscall.Errno.Error`: the C library's message starting
-/// lowercase, `permission denied`), else the error's own text.
-pub(crate) fn os_err(e: &std::io::Error) -> String {
-    let s = e.to_string();
-    let Some(code) = e.raw_os_error() else {
-        return s;
-    };
-    let s = s.strip_suffix(&format!(" (os error {code})")).unwrap_or(&s);
-    let mut cs = s.chars();
-    cs.next()
-        .map_or_else(String::new, |c| c.to_lowercase().chain(cs).collect())
-}
+pub(crate) use cuecue_load::os_err;
 
 #[derive(Parser, Debug)]
 #[command(

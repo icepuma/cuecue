@@ -3,6 +3,7 @@
 
 use super::unicode::decode_rune;
 use super::unicode::is_print;
+pub(crate) use cuecue_syntax::go::unquote_char;
 
 const LOWERHEX: &[u8; 16] = b"0123456789abcdef";
 
@@ -130,129 +131,9 @@ pub(crate) fn can_backquote(s: &[u8]) -> bool {
     true
 }
 
-fn unhex(b: u8) -> Option<u32> {
-    char::from(b).to_digit(16)
-}
-
-/// `strconv.UnquoteChar`: returns (value, multibyte, tail).
-pub(crate) fn unquote_char(s: &[u8], quote: u8) -> Option<(u32, bool, &[u8])> {
-    let c = *s.first()?;
-    if c == quote && (quote == b'\'' || quote == b'"') {
-        return None;
-    }
-    if c >= 0x80 {
-        let (r, size) = decode_rune(s);
-        return Some((r, true, &s[size..]));
-    }
-    if c != b'\\' {
-        return Some((u32::from(c), false, &s[1..]));
-    }
-    let c = *s.get(1)?;
-    let mut s = &s[2..];
-    let mut multibyte = false;
-    let value = match c {
-        b'a' => 7,
-        b'b' => 8,
-        b'f' => 0xC,
-        b'n' => 0xA,
-        b'r' => 0xD,
-        b't' => 9,
-        b'v' => 0xB,
-        b'x' | b'u' | b'U' => {
-            let n = match c {
-                b'x' => 2,
-                b'u' => 4,
-                _ => 8,
-            };
-            let digits = s.get(..n)?;
-            let mut v = 0u32;
-            for &d in digits {
-                v = v << 4 | unhex(d)?;
-            }
-            s = &s[n..];
-            if c != b'x' {
-                char::from_u32(v)?;
-                multibyte = true;
-            }
-            v
-        }
-        b'0'..=b'7' => {
-            let mut v = u32::from(c - b'0');
-            let digits = s.get(..2)?;
-            for &d in digits {
-                if !(b'0'..=b'7').contains(&d) {
-                    return None;
-                }
-                v = (v << 3) | u32::from(d - b'0');
-            }
-            s = &s[2..];
-            if v > 255 {
-                return None;
-            }
-            v
-        }
-        b'\\' => u32::from(b'\\'),
-        b'\'' | b'"' => {
-            if c != quote {
-                return None;
-            }
-            u32::from(c)
-        }
-        _ => return None,
-    };
-    Some((value, multibyte, s))
-}
-
-/// `strconv.Unquote`; `None` is `ErrSyntax`.
-/// Escapes like `\xff` may produce invalid UTF-8; Go keeps the raw bytes, and so do we.
+/// Decode a quoted template token, preserving arbitrary bytes from escapes.
 pub(crate) fn unquote(s: &str) -> Option<Vec<u8>> {
-    let b = s.as_bytes();
-    if b.len() < 2 {
-        return None;
-    }
-    let quote = b[0];
-    let end = b[1..].iter().position(|&c| c == quote)? + 2;
-    match quote {
-        b'`' => {
-            if end != b.len() {
-                return None;
-            }
-            Some(s[1..end - 1].bytes().filter(|&c| c != b'\r').collect())
-        }
-        b'"' | b'\'' => {
-            let mut out = Vec::with_capacity(b.len());
-            let mut rest = &b[1..];
-            while let Some(&c) = rest.first() {
-                if c == quote {
-                    break;
-                }
-                if c == b'\n' {
-                    return None;
-                }
-                let (r, multibyte, tail) = unquote_char(rest, quote)?;
-                rest = tail;
-                if r < 0x80 || !multibyte {
-                    out.push(u8::try_from(r).unwrap_or(b'?'));
-                } else {
-                    let mut tmp = [0u8; 4];
-                    out.extend_from_slice(
-                        char::from_u32(r)
-                            .unwrap_or('\u{FFFD}')
-                            .encode_utf8(&mut tmp)
-                            .as_bytes(),
-                    );
-                }
-                if quote == b'\'' {
-                    break;
-                }
-            }
-            if rest != [quote] {
-                return None;
-            }
-            Some(out)
-        }
-        _ => None,
-    }
+    cuecue_syntax::go::unquote(s.as_bytes())
 }
 
 fn lower(c: u8) -> u8 {

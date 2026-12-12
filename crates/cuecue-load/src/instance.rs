@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use cuecue_encoding::{Data, FileId};
-use cuecue_syntax::literal::unquote;
+use cuecue_syntax::scope::go_unquote;
 use cuecue_syntax::{ParseOptions, ParseResult, Span, parse_file_with};
 
 use crate::error::LoadError;
@@ -58,7 +58,7 @@ impl File {
         let package = ast.file.package.map(|id| ast.name(id.name).to_owned());
         let imports = ast[ast.file.imports]
             .iter()
-            .filter_map(|s| unquote(s.path.text(&src)).ok()?.into_string().ok())
+            .filter_map(|s| go_unquote(s.path.text(&src)))
             .collect();
         File {
             path,

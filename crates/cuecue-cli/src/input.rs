@@ -118,7 +118,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
     Ok(inp)
 }
 
-fn read_stdin() -> Result<String> {
+pub(crate) fn read_stdin() -> Result<String> {
     let mut s = String::new();
     io::stdin()
         .read_to_string(&mut s)

@@ -198,7 +198,8 @@ fn print(a: &PrintArgs) -> Result<()> {
             );
             let shown = shown_path(&cwd, name);
             for diag in &diags {
-                let (l, c) = line_col(&src, diag.span.start);
+                let cuecue_syntax::LineCol { line: l, col: c } =
+                    cuecue_syntax::SourceMap::new(&src).line_col(diag.span.start);
                 errs.push(format!("{}:\n    {shown}:{l}:{c}", diag.message));
             }
             // Files read without the loader must follow its rule for @version too.
@@ -207,7 +208,8 @@ fn print(a: &PrintArgs) -> Result<()> {
                 && let Node::Attribute { pos, .. } = f.tree.node(attr)
                 && let Some(off) = pos.offset()
             {
-                let (l, c) = line_col(&src, off);
+                let cuecue_syntax::LineCol { line: l, col: c } =
+                    cuecue_syntax::SourceMap::new(&src).line_col(off);
                 errs.push(format!(
                     "the @version attribute cannot be used in a file of the module whose {mod_file} declares language version {declared}; the module file decides the version of its files:\n    {shown}:{l}:{c}"
                 ));
@@ -416,19 +418,6 @@ fn loader_module_root(dir: &Path) -> Option<PathBuf> {
             return None;
         }
         dir = parent;
-    }
-}
-
-/// 1-based line and column of `off` in `src`, as Go's `token.File` reports them.
-fn line_col(src: &str, off: u32) -> (u32, u32) {
-    let map = cuecue_syntax::SourceMap::new(src);
-    // A line starting at the very end is no line.
-    if off > 0 && off as usize == src.len() && src.ends_with('\n') {
-        let lc = map.line_col(off - 1);
-        (lc.line, lc.col + 1)
-    } else {
-        let lc = map.line_col(off);
-        (lc.line, lc.col)
     }
 }
 

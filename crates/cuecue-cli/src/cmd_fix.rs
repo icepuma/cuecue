@@ -60,19 +60,6 @@ pub(crate) fn fix(a: &FixArgs) -> Result<()> {
     }
 }
 
-/// 1-based line and column of `off` in `src`, as Go's `token.File` reports them.
-fn line_col(src: &str, off: u32) -> (u32, u32) {
-    let map = SourceMap::new(src);
-    // A line starting at the very end is no line.
-    if off > 0 && off as usize == src.len() && src.ends_with('\n') {
-        let lc = map.line_col(off - 1);
-        (lc.line, lc.col + 1)
-    } else {
-        let lc = map.line_col(off);
-        (lc.line, lc.col)
-    }
-}
-
 /// Go's `fixInstances`: loads the packages `args` name and rewrites their files.
 fn fix_instances(args: &[String], lang: Option<String>, force: bool, opts: &Options) -> Result<()> {
     let env = Env::new()?;
@@ -207,7 +194,7 @@ fn render(env: &Env, file: Option<(&str, &str)>, e: &cuecue_tools::Error) -> Str
     let (Some((path, src)), Some(off)) = (file, e.offset) else {
         return e.msg.clone();
     };
-    let (line, col) = line_col(src, off);
+    let cuecue_syntax::LineCol { line, col } = SourceMap::new(src).line_col(off);
     let shown = match path.strip_prefix(env.cwd.as_str()) {
         Some(r) if !env.cwd.is_empty() => format!(".{r}"),
         _ => format!("/{path}"),
@@ -662,7 +649,8 @@ pub(crate) fn rewrite_module(
                     let r = &mut results[i];
                     r.outcome = Outcome::Skipped;
                     let d = &d[0];
-                    let (line, col) = line_col(src, d.span.start);
+                    let cuecue_syntax::LineCol { line, col } =
+                        SourceMap::new(src).line_col(d.span.start);
                     r.errs
                         .push((format!("{}:{line}:{col}", r.rel), error_text(&d.message)));
                 }
@@ -682,7 +670,8 @@ pub(crate) fn rewrite_module(
                         return Ok((results, Some(e.msg)));
                     };
                     let i = members[k];
-                    let (line, col) = line_col(&srcs[i], off);
+                    let cuecue_syntax::LineCol { line, col } =
+                        SourceMap::new(&srcs[i]).line_col(off);
                     let r = &mut results[i];
                     r.outcome = Outcome::Failed;
                     r.errs
@@ -698,7 +687,8 @@ pub(crate) fn rewrite_module(
             let out = f.format();
             // The rewritten file must parse at the target version.
             if let Err(d) = SourceFile::parse(&out, Some(target)) {
-                let (line, col) = line_col(&out, d[0].span.start);
+                let cuecue_syntax::LineCol { line, col } =
+                    SourceMap::new(&out).line_col(d[0].span.start);
                 let r = &mut results[i];
                 r.outcome = Outcome::Failed;
                 r.errs

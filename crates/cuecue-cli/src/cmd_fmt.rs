@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use cuecue_format::{FormatOptions, format_source};
+use cuecue_format::{FormatOptions, format};
+use cuecue_load::{File, LoadConfig, Loader};
 
 use crate::{Fail, Result, output};
 
@@ -36,171 +37,98 @@ pub(crate) fn fmt(a: &FmtArgs) -> Result<()> {
     }
     let env = crate::input::Env::new()?;
     let fs = cuecue::OsFs::new(&env.root);
-    // A package is parsed at its module's language version, else the flag's (Go's
-    // `cmp.Or(inst.LanguageVersion(), langVersion)`); `--files` at the flag's, which is none.
-    let mut versions: std::collections::BTreeMap<String, Option<String>> =
-        std::collections::BTreeMap::new();
-    let mut version_of = |p: Option<&Path>| {
-        if files_mode {
-            return None;
-        }
-        let dir = p.and_then(Path::parent).unwrap_or(Path::new("."));
-        let abs = crate::input::absolute(dir).unwrap_or_else(|_| dir.to_owned());
-        let dir = abs
-            .strip_prefix(&env.root)
-            .map_or_else(|_| env.cwd.clone(), |d| d.to_string_lossy().into_owned());
-        versions
-            .entry(dir)
-            .or_insert_with_key(|dir| {
-                cuecue::Loader::new(&fs, dir)
-                    .module()
-                    .and_then(|m| m.language_version.clone())
-                    .or_else(|| lang.clone())
-            })
-            .clone()
-    };
-    let mut paths = Vec::new();
-    let mut stdin = false;
-    let args = if a.args.is_empty() {
-        vec![".".to_owned()]
-    } else {
-        a.args.clone()
-    };
-    if files_mode && args.iter().any(|a| a.contains("...")) {
-        return Err(Fail::new("cannot use \"...\" in --files mode"));
-    }
-    // `--files` formats each file as it finds it: an argument that fails stops the walk,
-    // after the files before it (Go's `filepath.WalkDir` per argument).
-    let mut failed = None;
-    let mut forced_cue = false;
-    for arg in &args {
-        // `cue:` makes the files after it CUE whatever their extension.
-        if arg == "cue:" {
-            forced_cue = true;
-            continue;
-        }
-        if arg == "-" {
-            stdin = true;
-            paths.push(None);
-            continue;
-        }
-        let ext = Path::new(arg)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.rsplit_once('.'))
-            .map(|(_, e)| e);
-        if !forced_cue && !arg.ends_with("...") && !Path::new(arg).is_dir() {
-            match ext {
-                None | Some("cue") => {}
-                // Data files are left alone.
-                Some("json" | "jsonl" | "ldjson" | "ndjson" | "yaml" | "yml" | "toml") => continue,
-                Some(e) => return Err(Fail::new(format!("unknown file extension .{e}"))),
-            }
-        }
-        match collect(arg, files_mode, &mut paths) {
-            Err(e) if files_mode => {
-                failed = Some(e);
-                break;
-            }
-            r => r?,
-        }
-    }
-    let _ = stdin;
-    // Files named together form an instance: `cue` orders them by depth, then name.
-    if !files_mode && args.iter().all(|x| x != "-" && Path::new(x).is_file()) {
-        paths.sort_by_key(|p| {
-            p.as_ref().map(|p| {
-                let p = p.strip_prefix(".").unwrap_or(p);
-                (p.components().count(), p.file_name().map(ToOwned::to_owned))
-            })
-        });
-    }
-    let cwd_loader = cuecue::Loader::new(&fs, &env.cwd);
     let mut out = String::new();
     let mut unformatted = false;
-    for p in paths {
-        let (name, src) = match &p {
-            None => {
-                let mut s = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
-                    .map_err(|e| Fail::new(e.to_string()))?;
-                ("-".to_owned(), s)
-            }
-            Some(p) => {
-                let s = std::fs::read_to_string(p).map_err(|e| {
-                    // Go's loader reports the absolute path.
-                    let abs = crate::input::absolute(p).unwrap_or_else(|_| p.clone());
-                    Fail::new(format!(
-                        "add failed: open {}: {}",
-                        abs.display(),
-                        crate::os_err(&e)
-                    ))
-                })?;
-                (display(p), s)
-            }
-        };
-        let opts = FormatOptions {
-            simplify: on(a.simplify),
-            language_version: version_of(p.as_deref()),
-            ..FormatOptions::default()
-        };
-        let Ok(formatted) = format_source(&src, &opts) else {
-            return Err(syntax_error(&name, &src, opts.language_version.as_deref()));
-        };
-        // Files read without the loader follow its rule for `@version` too (Go's
-        // `checkVersionAttr`).
-        if let Some(p) = &p {
-            let abs = crate::input::absolute(p).unwrap_or_else(|_| p.clone());
-            let path = abs
-                .strip_prefix(&env.root)
-                .map_or_else(|_| abs.to_string_lossy(), |r| r.to_string_lossy())
-                .into_owned();
-            let mut popts = cuecue_syntax::ParseOptions::default();
-            if let Some(v) = &opts.language_version {
-                popts = popts.with_version(v);
-            }
-            let r = cuecue_syntax::parse_file_with(&src, cuecue_syntax::FileId(0), &popts);
-            if let Some((at, msg)) = cwd_loader.version_attr_error(&path, &src, &r.ast) {
-                let lc = cuecue_syntax::SourceMap::new(&src).line_col(at);
-                let shown = if files_mode {
-                    name.clone()
-                } else {
-                    format!("./{name}")
-                };
-                return Err(Fail::new(format!(
-                    "{msg}:\n    {shown}:{}:{}",
-                    lc.line, lc.col
-                )));
-            }
-        }
+    let mut emit = |name: &str, path: Option<&Path>, file: &File| -> Result<()> {
+        let src = file.src.as_str();
+        let formatted = format_file(name, file, on(a.simplify))?;
         let changed = formatted != src;
         if on(a.diff) {
             if changed {
                 unformatted = true;
-                out.push_str(&diff(&name, &src, &formatted));
+                out.push_str(&diff(name, src, &formatted));
                 out.push('\n');
             }
         } else if on(a.check) {
             if changed {
                 unformatted = true;
-                out.push_str(&name);
+                out.push_str(name);
                 out.push('\n');
             }
-        } else if let Some(p) = &p {
+        } else if let Some(p) = path {
             if changed {
                 std::fs::write(p, &formatted).map_err(|e| {
-                    let abs = crate::input::absolute(p).unwrap_or_else(|_| p.clone());
+                    let abs = crate::input::absolute(p).unwrap_or_else(|_| p.to_owned());
                     Fail::new(format!("open {}: {}", abs.display(), crate::os_err(&e)))
                 })?;
             }
         } else {
             out.push_str(&formatted);
         }
+        Ok(())
+    };
+    if files_mode {
+        if a.args.iter().any(|arg| arg.contains("...")) {
+            return Err(Fail::new("cannot use \"...\" in --files mode"));
+        }
+        let loader = Loader::new(&fs, &env.cwd);
+        let mut paths = Vec::new();
+        let dot = [String::from(".")];
+        let args = if a.args.is_empty() { &dot[..] } else { &a.args };
+        for arg in args {
+            let walked = if arg == "-" {
+                paths.push(None);
+                Ok(())
+            } else {
+                collect(arg, &mut paths)
+            };
+            for path in paths.drain(..) {
+                let (name, src) = match path.as_deref() {
+                    Some(p) => (
+                        display(p),
+                        std::fs::read_to_string(p).map_err(|e| walk_error("open", p, &e))?,
+                    ),
+                    None => ("-".to_owned(), crate::input::read_stdin()?),
+                };
+                let file = File::parse(name.clone(), src, None);
+                if let Some(p) = path.as_deref() {
+                    let abs = crate::input::absolute(p).map_err(|e| Fail::new(e.to_string()))?;
+                    let key = abs
+                        .strip_prefix(&env.root)
+                        .unwrap_or(&abs)
+                        .to_string_lossy();
+                    if let Some((at, msg)) =
+                        loader.version_attr_error(&key, &file.src, &file.parsed.ast)
+                    {
+                        let lc = cuecue_syntax::SourceMap::new(&file.src).line_col(at);
+                        return Err(Fail::new(format!(
+                            "{msg}:\n    {name}:{}:{}",
+                            lc.line, lc.col
+                        )));
+                    }
+                }
+                emit(&name, path.as_deref(), &file)?;
+            }
+            if let Err(e) = walked {
+                output::stdout(&out)?;
+                return Err(e);
+            }
+        }
+    } else {
+        let mut cfg = format_config(&env.cwd, lang);
+        if a.args.iter().any(|arg| arg == "-") {
+            cfg.stdin = Some(crate::input::read_stdin()?);
+        }
+        let files = Loader::with_config(&fs, cfg)
+            .files_for_format(&a.args)
+            .map_err(|e| Fail::new(e.to_string()))?;
+        for (name, file) in files {
+            let name = name.strip_prefix("./").unwrap_or(&name);
+            let path = (file.path != "-").then(|| env.root.join(&file.path));
+            emit(name, path.as_deref(), &file)?;
+        }
     }
     output::stdout(&out)?;
-    if let Some(e) = failed {
-        return Err(e);
-    }
     if on(a.check) && unformatted {
         return Err(Fail::new(""));
     }
@@ -213,12 +141,27 @@ fn display(p: &Path) -> String {
     s.strip_prefix("./").unwrap_or(&s).to_owned()
 }
 
-fn syntax_error(name: &str, src: &str, version: Option<&str>) -> Fail {
-    let mut popts = cuecue_syntax::ParseOptions::default();
-    if let Some(v) = version {
-        popts = popts.with_version(v);
+fn format_config(cwd: &str, language_version: Option<String>) -> LoadConfig {
+    let mut cfg = LoadConfig::new(cwd).with_package("*");
+    cfg.all_cue_files = true;
+    cfg.skip_imports = true;
+    cfg.tests = true;
+    cfg.tools = true;
+    cfg.language_version = language_version;
+    cfg
+}
+
+fn format_file(name: &str, file: &File, simplify: bool) -> Result<String> {
+    let opts = FormatOptions {
+        simplify,
+        language_version: file.language_version.clone(),
+        ..FormatOptions::default()
+    };
+    let r = &file.parsed;
+    let src = file.src.as_str();
+    if r.diagnostics.is_empty() {
+        return format(&r.ast, src, &opts).map_err(|e| Fail::new(e.to_string()));
     }
-    let r = cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &popts);
     let map = cuecue_syntax::SourceMap::new(src);
     let shown = if name == "-" {
         "-".to_owned()
@@ -229,76 +172,63 @@ fn syntax_error(name: &str, src: &str, version: Option<&str>) -> Fail {
         .diagnostics
         .iter()
         .map(|d| {
-            // Like Go's token.File, a line starting at the very end is no line.
-            let at = d.span.start as usize;
-            let (line, col) = if at > 0 && at == src.len() && src.ends_with('\n') {
-                let lc = map.line_col(d.span.start - 1);
-                (lc.line, lc.col + 1)
-            } else {
-                let lc = map.line_col(d.span.start);
-                (lc.line, lc.col)
-            };
+            let cuecue_syntax::LineCol { line, col } = map.line_col(d.span.start);
             format!("{}:\n    {shown}:{line}:{col}", d.message)
         })
         .collect();
-    Fail::new(msgs.join("\n"))
+    Err(Fail::new(msgs.join("\n")))
 }
 
-/// The `.cue` files named by one argument.
-fn collect(arg: &str, files_mode: bool, out: &mut Vec<Option<PathBuf>>) -> Result<()> {
-    let (base, recursive) = match arg.strip_suffix("...") {
-        Some(b) => (b.trim_end_matches('/'), true),
-        None => (arg, files_mode),
-    };
-    let base = if base.is_empty() { "." } else { base };
-    let p = PathBuf::from(base);
-    if p.is_file() {
-        out.push(Some(p));
-        return Ok(());
-    }
-    if !p.is_dir() {
-        return Err(Fail::new(if files_mode {
-            format!("stat {base}: no such file or directory")
-        } else {
-            format!("cannot find package \"{base}\"")
-        }));
-    }
-    walk(&p, recursive, files_mode, true, out).map_err(|e| Fail::new(e.to_string()))
+/// Go cleans each `--files` argument before lstat. Even an explicitly
+/// named symlink is a leaf of the walk.
+fn collect(arg: &str, out: &mut Vec<Option<PathBuf>>) -> Result<()> {
+    use cuecue_stdlib::text::path::{Os, clean};
+
+    let os = Os::from_name(std::env::consts::OS).unwrap_or_default();
+    let root = PathBuf::from(clean(arg, os));
+    let meta = root
+        .symlink_metadata()
+        .map_err(|e| walk_error("lstat", &root, &e))?;
+    walk(root, meta.is_dir(), out)
 }
 
-/// Package mode lists a directory's files before its subdirectories; `--files` mode walks in
-/// lexical order like `filepath.WalkDir`.
-fn walk(
-    dir: &Path,
-    recursive: bool,
-    lexical: bool,
-    top: bool,
-    out: &mut Vec<Option<PathBuf>>,
-) -> std::io::Result<()> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<std::io::Result<_>>()?;
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    let mut subdirs = Vec::new();
-    for e in entries {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let path = if dir == Path::new(".") {
-            PathBuf::from(&name)
-        } else {
-            dir.join(&name)
-        };
-        if e.file_type()?.is_dir() {
-            if recursive && !name.starts_with(['.', '_']) && name != "cue.mod" {
-                if lexical {
-                    walk(&path, recursive, lexical, false, out)?;
-                } else {
-                    subdirs.push(path);
-                }
-            }
-        } else if name.ends_with(".cue") && (!name.starts_with(['.', '_']) || !top || recursive) {
+fn walk_error(op: &str, path: &Path, err: &std::io::Error) -> Fail {
+    Fail::new(format!("{op} {}: {}", path.display(), crate::os_err(err)))
+}
+
+/// Visit files in lexical order. The directory exclusions apply only
+/// below the root, so an explicit `cue.mod` or hidden directory works.
+fn walk(path: PathBuf, is_dir: bool, out: &mut Vec<Option<PathBuf>>) -> Result<()> {
+    if !is_dir {
+        if path.as_os_str().as_encoded_bytes().ends_with(b".cue") {
             out.push(Some(path));
         }
+        return Ok(());
     }
-    for d in subdirs {
-        walk(&d, recursive, lexical, false, out)?;
+    // Drop the directory handle and its entries before descending.
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&path).map_err(|e| walk_error("open", &path, &e))? {
+        let entry = entry.map_err(|e| walk_error("readdirent", &path, &e))?;
+        let name = entry.file_name();
+        let kind = entry
+            .file_type()
+            .map_err(|e| walk_error("lstat", &entry.path(), &e))?;
+        if kind.is_dir() {
+            let hidden = matches!(name.as_encoded_bytes().first(), Some(b'.' | b'_'));
+            if hidden || name == "cue.mod" {
+                continue;
+            }
+        }
+        entries.push((name, kind.is_dir()));
+    }
+    entries.sort_unstable();
+    for (name, directory) in entries {
+        let child = if path == Path::new(".") {
+            PathBuf::from(name)
+        } else {
+            path.join(name)
+        };
+        walk(child, directory, out)?;
     }
     Ok(())
 }
@@ -373,4 +303,79 @@ pub(crate) fn diff(name: &str, old: &str, new: &str) -> String {
         k = end;
     }
     out
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn files_walk_cleans_roots_and_does_not_follow_directory_links() -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("cuecue-fmt-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    fs::create_dir(root.join("a"))?;
+    fs::write(root.join("a/.cue"), "")?;
+    fs::write(root.join("plain.txt"), "")?;
+    symlink("a", root.join("link"))?;
+    symlink("missing", root.join("z.cue"))?;
+    let mut paths = Vec::new();
+    for arg in ["plain.txt", "link", "missing/../."] {
+        collect(&root.join(arg).to_string_lossy(), &mut paths)
+            .map_err(|e| std::io::Error::other(e.msg))?;
+    }
+    let err = collect(&root.join("missing").to_string_lossy(), &mut paths);
+    fs::remove_dir_all(&root)?;
+    assert_eq!(paths, [Some(root.join("a/.cue")), Some(root.join("z.cue"))]);
+    assert!(matches!(err, Err(e) if e.msg.starts_with("lstat ")));
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../cuecue-syntax/tests/data/cases.rs"]
+mod corpus;
+
+#[test]
+fn format_only_original_cue_sources() -> Result<()> {
+    let mut fs = cuecue_load::MemFs::new();
+    fs.insert("bad.proto", "invalid");
+    fs.insert("data.json", "{}");
+    fs.insert("a.cue", "x:1");
+    let loader = Loader::with_config(&fs, format_config("", None));
+    let files = loader
+        .files_for_format(&["bad.proto".into(), "data.json".into(), "a.cue".into()])
+        .map_err(|e| Fail::new(e.to_string()))?;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].1.path, "a.cue");
+    assert!(loader.files_for_format(&["missing.proto".into()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn upstream_format_inputs() {
+    let fs = cuecue_load::MemFs::new();
+    let mut mismatches = Vec::new();
+    let cases = corpus::cases();
+    for &(want, name, src) in &cases {
+        let mut cfg = format_config("", None);
+        cfg.stdin = Some(src.to_owned());
+        let files = Loader::with_config(&fs, cfg).files_for_format(&["-".to_owned()]);
+        let got = match &files {
+            Err(_) => "loaderr",
+            Ok(files) if files.len() != 1 => "wrong file count",
+            Ok(files) if format_file("-", &files[0].1, false).is_ok() => "ok",
+            Ok(_) => "err",
+        };
+        if got != want {
+            mismatches.push(format!(
+                "{name}: expected {want}, got {got}: {:?}",
+                files.err()
+            ));
+        }
+    }
+    eprintln!(
+        "upstream fmt: {}/{} agree",
+        cases.len() - mismatches.len(),
+        cases.len()
+    );
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

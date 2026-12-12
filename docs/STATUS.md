@@ -29,7 +29,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 | Area | Matching `cue` | Notes |
 |---|---|---|
-| Parser and formatter (v2 and legacy) | 2,046/2,046 parser cases | `cue fmt` output matches byte for byte. |
+| Parser and formatter (v2 and legacy) | 2,046/2,046 parser cases and 2,046/2,046 formatter inputs | All 4,092 stdin comparisons matched exit status, stdout and stderr for `cue fmt -` and `cue fmt --files -`. The 57 syntax errors and 2 package errors are checked separately. |
 | Standard library | All comparisons pass | Includes all 3,407 math, 6,186 strconv and 5,738 template cases. |
 | Data decoders | 927/927 | JSON 71, JSON Lines 10, TOML 158, YAML 688 |
 | Upstream language cases | 538 / 538 | |

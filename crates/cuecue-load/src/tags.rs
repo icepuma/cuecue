@@ -190,17 +190,14 @@ pub(crate) fn var_expr(v: &TagVar) -> String {
 
 impl Loader<'_> {
     pub(crate) fn inject_tags(&self, out: &mut [Instance]) -> Result<(), LoadError> {
-        if self.cfg.tags.is_empty() && self.cfg.tag_vars.is_none() {
-            return Ok(());
-        }
         let loc = self.main_loc();
         // (file path, tag), each file once.
-        let mut found: Vec<(File, Tag)> = Vec::new();
+        let mut found: Vec<(&File, Tag)> = Vec::new();
         let mut seen = BTreeSet::new();
         let mut find_errs: Vec<LoadError> = Vec::new();
         for inst in out.iter() {
             for f in &inst.files {
-                if !seen.insert(f.path.clone()) {
+                if !f.parsed.diagnostics.is_empty() || !seen.insert(f.path.clone()) {
                     continue;
                 }
                 let (ts, errs) = find_tags(&f.parsed.ast, &f.src);
@@ -208,7 +205,7 @@ impl Loader<'_> {
                     errs.into_iter()
                         .map(|(m, off)| LoadError::at(m, self.pos(&loc, f, off))),
                 );
-                found.extend(ts.into_iter().map(|t| (f.clone(), t)));
+                found.extend(ts.into_iter().map(|t| (f, t)));
             }
         }
         // Like `cue`, report injection errors before misplaced tags.
@@ -243,7 +240,7 @@ impl Loader<'_> {
     #[allow(clippy::type_complexity)]
     fn injections(
         &self,
-        found: &[(File, Tag)],
+        found: &[(&File, Tag)],
     ) -> Result<BTreeMap<String, Vec<(cuecue_syntax::Span, String)>>, LoadError> {
         let mut inj: BTreeMap<String, Vec<(cuecue_syntax::Span, String)>> = BTreeMap::new();
         let mut replaced = vec![false; found.len()];

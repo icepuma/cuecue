@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerates upstream.txtar: every `-- *.cue --` section of the CUE v0.18.0 testdata txtar
 files (cue/testdata, cmd/cue/cmd/testdata/script), deduplicated, each labelled with whether
-`cue fmt -` (the oracle, v0.18.0) accepts it.
+`cue fmt --files -` (syntax) and `cue fmt -` (package checks) accept it.
 
 Usage: gen_upstream.py <path to cue-lang/cue checkout at v0.18.0>
 """
@@ -42,10 +42,18 @@ for d in ["cue/testdata", "cmd/cue/cmd/testdata/script"]:
                     cases.append((os.path.relpath(p, root) + "/" + name, content))
 
 def oracle(c):
-    r = subprocess.run(["cue", "fmt", "-"], input=c[1], capture_output=True)
-    return "ok" if r.returncode == 0 else "err"
+    def accepts(*flags):
+        result = subprocess.run(["cue", "fmt", *flags, "-"], input=c[1], capture_output=True)
+        if result.returncode not in (0, 1):
+            raise RuntimeError((c[0], result.stderr))
+        return result.returncode == 0
 
-with ThreadPoolExecutor(8) as ex:
+    syntax, package = accepts("--files"), accepts()
+    if package and not syntax:
+        raise RuntimeError(f"{c[0]} passed only in package mode")
+    return "ok" if package else "loaderr" if syntax else "err"
+
+with ThreadPoolExecutor(2) as ex:
     results = list(ex.map(oracle, cases))
 
 with open(out_path, "wb") as out:
@@ -53,4 +61,4 @@ with open(out_path, "wb") as out:
     for (name, content), res in zip(cases, results):
         out.write(f"-- {res} {name} --\n".encode())
         out.write(content)
-print(f"{len(cases)} cases, {results.count('err')} rejected")
+print(f"{len(cases)} cases, {results.count('err')} syntax errors, {results.count('loaderr')} loader errors")

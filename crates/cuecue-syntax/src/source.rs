@@ -49,8 +49,11 @@ pub struct SourceMap {
 impl SourceMap {
     pub fn new(src: &str) -> Self {
         let mut line_starts = vec![0];
+        // Go's token.File does not add a line starting at EOF.
         line_starts.extend(
-            src.bytes()
+            src.strip_suffix('\n')
+                .unwrap_or(src)
+                .bytes()
                 .enumerate()
                 .filter(|&(_, b)| b == b'\n')
                 .map(|(i, _)| u32::try_from(i + 1).unwrap_or(u32::MAX)),
@@ -122,6 +125,14 @@ mod tests {
 
     #[test]
     fn source_map() {
+        assert_eq!(
+            SourceMap::new("a\n").line_col(2),
+            LineCol { line: 1, col: 3 }
+        );
+        assert_eq!(
+            SourceMap::new("a\n\n").line_col(3),
+            LineCol { line: 2, col: 2 }
+        );
         let m = SourceMap::new("ab\ncd\n\ne");
         assert_eq!(m.line_col(0), LineCol { line: 1, col: 1 });
         assert_eq!(m.line_col(2), LineCol { line: 1, col: 3 });

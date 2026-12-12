@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
-use cuecue_syntax::literal::unquote;
+use cuecue_syntax::scope::go_unquote;
 use cuecue_syntax::{Diagnostic, SourceMap};
 
+use crate::args::Inputs;
 use crate::cache::ParseCache;
 use crate::config::LoadConfig;
 use crate::embed;
@@ -253,11 +254,75 @@ impl<'a> Loader<'a> {
     /// means `.`. Imports are loaded too ([`Instance::imports`]), tags injected and `@embed`s
     /// resolved.
     pub fn load(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
-        let mut out = self.unfinished(args)?;
+        let mut out = self.unfinished(args, Inputs::All)?;
         for inst in &mut out {
             self.finish(inst)?;
         }
         Ok(out)
+    }
+
+    /// Package inputs for `cue fmt`. The loader checks the imports and tags
+    /// without resolving dependencies or reading embedded data. Return the
+    /// path relative to the working directory alongside each parsed file.
+    ///
+    /// # Errors
+    /// Returns package loading errors before the formatter writes any files.
+    pub fn files_for_format(&self, args: &[String]) -> Result<Vec<(String, File)>, LoadError> {
+        let instances = self.unfinished(args, Inputs::CueSource)?;
+        if instances.is_empty() {
+            return Err(LoadError::new("invalid args"));
+        }
+        let loc = self.main_loc();
+        let mut files = Vec::new();
+        for inst in instances {
+            for file in inst.files {
+                if inst.import_path.is_empty()
+                    || file.path == "-"
+                    || parent(&file.path) == Some(&inst.dir)
+                {
+                    let name = self.display(&loc, &file.path);
+                    files.push((name, file));
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    /// Go's `build.Instance` checks import strings even with `SkipImports`.
+    /// Import paths use Go string quoting, after the CUE syntax check.
+    fn check_imports(&self, instances: &[Instance]) -> Result<(), LoadError> {
+        let loc = self.main_loc();
+        let mut empty = LoadError::new("empty import path");
+        let mut errors = Vec::new();
+        for file in instances.iter().flat_map(|i| &i.files) {
+            if !file.parsed.diagnostics.is_empty() {
+                continue;
+            }
+            let ast = &file.parsed.ast;
+            for spec in &ast[ast.file.imports] {
+                let lit = spec.path.text(&file.src);
+                match cuecue_syntax::go::unquote(lit.as_bytes()) {
+                    Some(path) if !path.is_empty() => continue,
+                    None => {
+                        let name = if file.path == "-" {
+                            "-".to_owned()
+                        } else {
+                            format!("/{}", file.path)
+                        };
+                        errors.push(LoadError::at(
+                            format!("{name}: parser returned invalid quoted string: <{lit}>"),
+                            self.pos(&loc, file, spec.path.start),
+                        ));
+                    }
+                    Some(_) => {}
+                }
+                empty.1.extend(self.pos(&loc, file, spec.span.start));
+            }
+        }
+        if !empty.1.is_empty() {
+            errors.insert(0, empty);
+        }
+        LoadError::join(errors).map_or(Ok(()), Err)
     }
 
     /// Like [`Loader::load`], but each instance comes with the errors of its own loading
@@ -270,7 +335,7 @@ impl<'a> Loader<'a> {
     ) -> Result<Vec<(Instance, Option<LoadError>)>, LoadError> {
         let loc = self.main_loc();
         let mut out = Vec::new();
-        for mut inst in self.unfinished(args)? {
+        for mut inst in self.unfinished(args, Inputs::All)? {
             let mut errs = Vec::new();
             inst.invalid_files = inst
                 .files
@@ -292,7 +357,7 @@ impl<'a> Loader<'a> {
     }
 
     /// The instances `args` name, with tags injected but imports and embeds not resolved.
-    fn unfinished(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
+    fn unfinished(&self, args: &[String], inputs: Inputs) -> Result<Vec<Instance>, LoadError> {
         if let Some(e) = &self.module_err {
             return Err(e.clone());
         }
@@ -329,19 +394,26 @@ impl<'a> Loader<'a> {
             let mut cfg = self.cfg.clone();
             cfg.module_root = Some(abs.module_root.clone());
             cfg.overlay.clone_from(&self.fs.files);
-            return Loader::with_config(self.fs.base, cfg)
+            let loader = Loader::with_config(self.fs.base, cfg)
                 .with_resolver(&*abs.resolver)
-                .with_cache(Arc::clone(&self.cache))
-                .load(&args);
+                .with_cache(Arc::clone(&self.cache));
+            return match inputs {
+                Inputs::All => loader.load(&args),
+                Inputs::CueSource => loader.unfinished(&args, inputs),
+            };
         }
         let mut out = Vec::new();
         for a in pkgs {
             out.extend(self.load_pkg_arg(a)?);
         }
         if !files.is_empty() {
-            out.push(self.load_files(&files)?);
+            out.push(self.load_files(&files, inputs)?);
         }
-        self.inject_tags(&mut out)?;
+        let imports = self.check_imports(&out);
+        let tags = self.inject_tags(&mut out);
+        if let Some(e) = LoadError::join(imports.err().into_iter().chain(tags.err()).collect()) {
+            return Err(e);
+        }
         Ok(out)
     }
 
@@ -442,9 +514,13 @@ impl<'a> Loader<'a> {
         if let Some(f) = self.files.borrow().get(&key) {
             return Ok(Arc::clone(f));
         }
-        let src = self
-            .read_text(loc.fs, path)
-            .map_err(|e| LoadError::new(format!("open {}: {e}", self.display(loc, path))))?;
+        let src = self.read_text(loc.fs, path).map_err(|e| {
+            LoadError::new(format!(
+                "open {}: {}",
+                self.display(loc, path),
+                crate::os_err(&e)
+            ))
+        })?;
         let f = self.parse_src(key.clone(), src, loc.version.clone());
         self.files.borrow_mut().insert(key, Arc::clone(&f));
         Ok(f)
@@ -499,6 +575,19 @@ impl<'a> Loader<'a> {
         ));
         self.cache.insert(&f);
         f
+    }
+
+    pub(crate) fn should_build(
+        &self,
+        file: &File,
+        loc: &Loc<'_>,
+    ) -> Result<(), crate::attr::Exclude> {
+        if self.cfg.all_cue_files {
+            return Ok(());
+        }
+        crate::attr::should_build(&file.parsed.ast, &file.src, &mut |t| {
+            !loc.external() && self.tag_is_set(t)
+        })
     }
 
     pub(crate) fn tag_is_set(&self, t: &str) -> bool {
@@ -825,12 +914,9 @@ impl<'a> Loader<'a> {
     fn import_pos(&self, loc: &Loc<'_>, inst: &Instance, path: &str) -> Option<ErrorPos> {
         inst.files.iter().find_map(|f| {
             let ast = &f.parsed.ast;
-            let spec = ast[ast.file.imports].iter().find(|s| {
-                unquote(s.path.text(&f.src))
-                    .ok()
-                    .and_then(|u| u.into_string().ok())
-                    .is_some_and(|u| u == path)
-            })?;
+            let spec = ast[ast.file.imports]
+                .iter()
+                .find(|s| go_unquote(s.path.text(&f.src)).is_some_and(|u| u == path))?;
             self.pos(loc, f, spec.span.start)
         })
     }
@@ -938,10 +1024,7 @@ impl<'a> Loader<'a> {
         for f in files {
             let ast = &f.parsed.ast;
             for spec in &ast[ast.file.imports] {
-                let Some(p) = unquote(spec.path.text(&f.src))
-                    .ok()
-                    .and_then(|u| u.into_string().ok())
-                else {
+                let Some(p) = go_unquote(spec.path.text(&f.src)) else {
                     continue;
                 };
                 if is_builtin(&p) || imports.contains_key(&p) {

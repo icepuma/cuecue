@@ -145,25 +145,10 @@ fn format_u(ch: i32) -> String {
     }
 }
 
-/// Go's `utf8.DecodeRune`: (U+FFFD, 1) for invalid input.
+/// The scanner uses signed runes so it can also represent EOF.
 pub(crate) fn decode_rune(s: &[u8]) -> (i32, usize) {
-    let n = match s.first() {
-        None => return (0xFFFD, 0),
-        Some(b) if *b < 0x80 => return (i32::from(*b), 1),
-        Some(b) if *b >= 0xF8 || (0x80..0xC2).contains(b) => return (0xFFFD, 1),
-        Some(b) if *b >= 0xF0 => 4,
-        Some(b) if *b >= 0xE0 => 3,
-        Some(_) => 2,
-    };
-    for len in (2..=n).rev() {
-        if let Some(p) = s.get(..len)
-            && let Ok(p) = std::str::from_utf8(p)
-            && len == n
-        {
-            return (p.chars().next().map_or(0xFFFD, |c| c as i32), n);
-        }
-    }
-    (0xFFFD, 1)
+    let (r, width) = cuecue_syntax::go::decode_rune(s);
+    (r.cast_signed(), width)
 }
 
 impl<'a> Scanner<'a> {

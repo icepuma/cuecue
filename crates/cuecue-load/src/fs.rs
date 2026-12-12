@@ -17,6 +17,11 @@ pub struct DirEntry {
 
 /// Read-only file access for the loader.
 pub trait FileSystem {
+    /// Check that a named input exists without decoding its contents.
+    fn stat(&self, path: &str) -> io::Result<()> {
+        self.read_bytes(path).map(drop)
+    }
+
     fn read_file(&self, path: &str) -> io::Result<String>;
 
     /// The raw bytes of a file (for `@embed(type=binary)`). Defaults to [`FileSystem::read_file`].
@@ -130,6 +135,10 @@ impl OsFs {
 }
 
 impl FileSystem for OsFs {
+    fn stat(&self, path: &str) -> io::Result<()> {
+        std::fs::metadata(self.path(path)).map(drop)
+    }
+
     fn read_file(&self, path: &str) -> io::Result<String> {
         std::fs::read_to_string(self.path(path))
     }
@@ -169,6 +178,14 @@ pub(crate) struct Overlay<'a> {
 }
 
 impl FileSystem for Overlay<'_> {
+    fn stat(&self, path: &str) -> io::Result<()> {
+        if self.files.contains_key(path) {
+            Ok(())
+        } else {
+            self.base.stat(path)
+        }
+    }
+
     fn read_file(&self, path: &str) -> io::Result<String> {
         match self.files.get(path) {
             Some(s) => Ok(s.clone()),

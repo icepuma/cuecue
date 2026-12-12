@@ -39,6 +39,7 @@
 
 pub mod ast;
 mod diagnostic;
+pub mod go;
 pub mod lexer;
 pub mod literal;
 mod parser;

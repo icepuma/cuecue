@@ -102,3 +102,16 @@ pub(crate) fn go_io_error(e: &std::io::Error) -> String {
     c.next()
         .map_or_default(|f| f.to_lowercase().chain(c).collect())
 }
+
+/// An OS error as Go prints it (`syscall.Errno.Error`: the C library's message starting
+/// lowercase, `permission denied`), else the error's own text.
+pub fn os_err(e: &std::io::Error) -> String {
+    let s = e.to_string();
+    let Some(code) = e.raw_os_error() else {
+        return s;
+    };
+    let s = s.strip_suffix(&format!(" (os error {code})")).unwrap_or(&s);
+    let mut cs = s.chars();
+    cs.next()
+        .map_or_else(String::new, |c| c.to_lowercase().chain(cs).collect())
+}

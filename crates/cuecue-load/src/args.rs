@@ -13,6 +13,12 @@ use crate::package::{Built, Loc, Mode, Request, multiple_packages};
 use crate::path::{ImportPath, base, is_local, join, rel, resolve, within};
 use crate::resolver::AbsolutePackage;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Inputs {
+    All,
+    CueSource,
+}
+
 impl Loader<'_> {
     fn local_display(arg_path: &str) -> String {
         let c = resolve("", arg_path.trim_start_matches("./")).unwrap_or_default();
@@ -242,8 +248,7 @@ impl Loader<'_> {
                 continue;
             }
             let f = self.parse_file(loc, &join(dir, &n))?;
-            let mut set = |t: &str| self.tag_is_set(t);
-            if crate::attr::should_build(&f.parsed.ast, &f.src, &mut set).is_err() {
+            if self.should_build(&f, loc).is_err() {
                 continue;
             }
             let Some(p) = &f.package else { continue };
@@ -385,12 +390,13 @@ impl Loader<'_> {
     /// Files named on the command line: one instance of the CUE files, plus the data files
     /// (Go's `cueFilesPackage`).
     #[allow(clippy::too_many_lines)] // mirrors Go's cueFilesPackage
-    pub(crate) fn load_files(&self, args: &[&str]) -> Result<Instance, LoadError> {
+    pub(crate) fn load_files(&self, args: &[&str], inputs: Inputs) -> Result<Instance, LoadError> {
         let loc = self.main_loc();
         let mut scope = Scope::default();
         let mut b = Built::default();
         let mut data = Vec::new();
         let mut first_file = String::new();
+        let mut has_data = false;
         for (i, a) in args.iter().enumerate() {
             if let Some(q) = a.strip_suffix(':').filter(|q| !q.contains(['/', ':'])) {
                 if i + 1 == args.len() {
@@ -447,6 +453,19 @@ impl Loader<'_> {
             });
             // CUE read as a schema (`openapi+cue:`) is data to convert.
             let schema = interpretation.is_some_and(|i| i != Interpretation::Auto);
+            // Format only original CUE sources. In particular, never write the
+            // result of protobuf extraction back to the .proto input.
+            if inputs == Inputs::CueSource {
+                if path != "-" {
+                    self.fs.stat(&path).map_err(|e| {
+                        LoadError::new(format!("stat /{path}: {}", crate::error::os_err(&e)))
+                    })?;
+                }
+                if schema || kind != FileKind::Cue {
+                    has_data = true;
+                    continue;
+                }
+            }
             if schema || !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
                 let display = self.display(&loc, &path);
                 let content = if kind == FileKind::Binary && path != "-" {
@@ -482,13 +501,7 @@ impl Loader<'_> {
                 }
             }
             let display = self.display(&loc, &path);
-            let mut set = |t: &str| self.tag_is_set(t);
-            let build = if self.cfg.all_cue_files {
-                Ok(())
-            } else {
-                crate::attr::should_build(&file.parsed.ast, &file.src, &mut set)
-            };
-            match build {
+            match self.should_build(&file, &loc) {
                 Ok(()) => {}
                 Err(crate::attr::Exclude::Excluded(why, _)) => {
                     b.ignored.push((display, why, true));
@@ -505,7 +518,7 @@ impl Loader<'_> {
                 if b.name.is_empty() {
                     b.name.clone_from(p);
                     base(&path).clone_into(&mut first_file);
-                } else if *p != b.name {
+                } else if *p != b.name && self.cfg.package.as_deref() != Some("*") {
                     return Err(multiple_packages(
                         ".",
                         [&b.name, p],
@@ -530,7 +543,8 @@ impl Loader<'_> {
                 b.files.push(file);
             }
         }
-        if data.is_empty()
+        if !has_data
+            && data.is_empty()
             && let Some(e) = b.no_files("command-line-arguments")
         {
             return Err(e);

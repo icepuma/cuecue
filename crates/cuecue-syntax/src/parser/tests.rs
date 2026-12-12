@@ -426,6 +426,10 @@ fn experiments() {
 
 #[test]
 fn syntax_errors() {
+    assert_eq!(
+        errors("{ bad syntax\n"),
+        ["expected label or ':', found 'IDENT' syntax"]
+    );
     assert_eq!(errors("a: "), ["expected operand, found 'EOF'"]);
     assert_eq!(errors("a: (1"), ["expected ')', found newline"]);
     assert_eq!(errors("a: 1 b: 2"), ["missing ',' in struct literal"]);

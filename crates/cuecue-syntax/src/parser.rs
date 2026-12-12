@@ -424,16 +424,7 @@ impl<'a> Parser<'a> {
         let map = self
             .line_map
             .get_or_insert_with(|| SourceMap::new(self.src));
-        // Go's token.File has no line starting at the end of the file.
-        let lc = if pos as usize == self.src.len() && self.src.ends_with('\n') {
-            let lc = map.line_col(pos - 1);
-            crate::LineCol {
-                line: lc.line,
-                col: lc.col + 1,
-            }
-        } else {
-            map.line_col(pos)
-        };
+        let lc = map.line_col(pos);
         let mut out = format!("{:5}:{:3}: ", lc.line, lc.col);
         let mut i = 2 * self.indent;
         while i > DOTS.len() {

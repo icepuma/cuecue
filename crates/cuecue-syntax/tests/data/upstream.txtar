@@ -44012,7 +44012,7 @@ _os: string @tag(os,var=os)
 command: user: {
     base: cli.Print & { text: path.Base(wd, _os) }
 }
--- err cmd/cue/cmd/testdata/script/injecterr.txtar/test.cue --
+-- loaderr cmd/cue/cmd/testdata/script/injecterr.txtar/test.cue --
 {
     environment: "prod" | "staging" @tag(env,short=prod|staging)
 
@@ -44065,7 +44065,7 @@ p: 4
 -- ok cmd/cue/cmd/testdata/script/issue1270.txtar/test.cue --
 #Int: int
 #Test: test: #Int
--- err cmd/cue/cmd/testdata/script/issue174.txtar/issue174/issue174.cue --
+-- loaderr cmd/cue/cmd/testdata/script/issue174.txtar/issue174/issue174.cue --
 import 'foo'
 
 a: 1

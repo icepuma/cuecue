@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::attr::{Exclude, should_build};
+use crate::attr::Exclude;
 use crate::error::LoadError;
 use crate::filetype::FileKind;
 use crate::fs::FileSystem;
@@ -164,9 +164,7 @@ impl Processor<'_, '_, '_, '_> {
         } else {
             self.pkgs.get_mut(&pkg).unwrap_or(&mut self.main)
         };
-        let external = loc.external();
-        let mut tag_is_set = |t: &str| !external && self.l.tag_is_set(t);
-        match should_build(&file.parsed.ast, &file.src, &mut tag_is_set) {
+        match self.l.should_build(&file, loc) {
             Ok(()) => {}
             Err(Exclude::Excluded(why, _)) => {
                 target.ignored.push((display, why, pkg == target.name));

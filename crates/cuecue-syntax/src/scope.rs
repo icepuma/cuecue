@@ -1209,13 +1209,9 @@ pub fn resolve_errors(ast: &Ast, src: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// Go's `strconv.Unquote` for the double-quoted single-line strings an import path or a
-/// label may be.
+/// Go's `strconv.Unquote` for names and import paths that must be UTF-8.
 pub fn go_unquote(lit: &str) -> Option<String> {
-    if !lit.starts_with('"') || lit.starts_with("\"\"\"") {
-        return None;
-    }
-    crate::literal::unquote(lit).ok()?.into_string().ok()
+    String::from_utf8(crate::go::unquote(lit.as_bytes())?).ok()
 }
 
 /// The identifier an import path binds without a name (Go's `ImportPath.Qualifier`), or
