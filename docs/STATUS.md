@@ -84,7 +84,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `export_issue3986`, `vet_issue1319`, `encoding_comments` (plus the
       language ones above).
 - [x] `openapi generate` in the CLI reports Go's `openapiError`.
-- [ ] `can_share` (`engine/share.rs`) differs from Go's `shareIfPossible`: refuses
+- [x] `can_share` (`engine/share.rs`) follows Go's `shareIfPossible` (except the
+      `ClosedRecursive` timing, in `docs/SHORTCUTS.md`); was: differs: refuses
       fields closed by an enclosing definition that Go shares, and has no let/dynamic
       arc refusal. Port the exact conditions, then real sharing in temporaries.
 - [ ] `try` experiment (paused branch `49aec05`, hook in `sched.rs`
