@@ -6,7 +6,7 @@ use super::fmt;
 use super::funcs::{self, ParamType};
 use super::node::{Arg, Branch, Command, Node, Pipe, Var};
 use super::parse::TreeSet;
-use super::value::{Data, Go, Val};
+use super::value::{Data, Go, Method, Object, Output, Val};
 
 const MAX_EXEC_DEPTH: usize = 100_000;
 
@@ -56,9 +56,11 @@ impl At<'_> {
 }
 
 pub(crate) struct State<'a> {
+    references: &'a [Data],
     set: &'a TreeSet,
     text: &'a str,
     name: &'a str,
+    origin: &'a str,
     node: At<'a>,
     vars: Vec<(&'a str, Val<'a>)>,
     depth: usize,
@@ -130,6 +132,7 @@ pub(crate) fn is_true(v: &Val<'_>) -> bool {
             Go::Uint8(u) => *u != 0,
             Go::Float(f) => *f != 0.0,
             Go::Complex(re, im) => *re != 0.0 || *im != 0.0,
+            Go::Object(o) => !o.nil,
             Go::Big(_) => true,
             g => g.len().is_some_and(|n| n > 0),
         },
@@ -137,11 +140,19 @@ pub(crate) fn is_true(v: &Val<'_>) -> bool {
 }
 
 impl<'a> State<'a> {
-    pub(crate) fn new(set: &'a TreeSet, text: &'a str, data: &'a Data) -> Self {
+    pub(crate) fn new(
+        name: &'a str,
+        set: &'a TreeSet,
+        text: &'a str,
+        data: &'a Data,
+        references: &'a [Data],
+    ) -> Self {
         State {
+            references,
             set,
             text,
-            name: "",
+            name,
+            origin: name,
             node: At::None,
             vars: vec![("$", Val::elem(data).indirect_interface())],
             depth: 0,
@@ -162,7 +173,8 @@ impl<'a> State<'a> {
         };
         let line = 1 + text.bytes().filter(|&b| b == b'\n').count();
         Flow::Err(format!(
-            "template: :{line}:{byte_num}: executing {name} at <{}>: {msg}",
+            "template: {}:{line}:{byte_num}: executing {name} at <{}>: {msg}",
+            self.origin,
             self.node.context()
         ))
     }
@@ -486,7 +498,7 @@ impl<'a> State<'a> {
         final_: Val<'a>,
     ) -> R<Val<'a>> {
         self.node = At::Arg(field);
-        self.eval_field_chain(dot.clone(), At::Arg(field), ident, args, &final_)
+        self.eval_field_chain(dot.clone(), dot, ident, args, &final_)
     }
 
     #[allow(clippy::needless_pass_by_value)] // `final` is a `reflect.Value` in Go
@@ -505,13 +517,13 @@ impl<'a> State<'a> {
             return Err(self.errorf(format!("indirection through explicit nil in {chain}")));
         }
         let pipe = self.eval_arg(dot, None, node)?;
-        self.eval_field_chain(pipe, At::Arg(chain), field, args, &final_)
+        self.eval_field_chain(pipe, dot, field, args, &final_)
     }
 
     #[allow(clippy::needless_pass_by_value)] // `final` is a `reflect.Value` in Go
     fn eval_variable_node(
         &mut self,
-        _dot: &Val<'a>,
+        dot: &Val<'a>,
         v: &'a Var,
         args: Option<&'a [Arg]>,
         final_: Val<'a>,
@@ -526,22 +538,22 @@ impl<'a> State<'a> {
             }
             return Ok(value);
         }
-        self.eval_field_chain(value, At::Var(v), &v.ident[1..], args, &final_)
+        self.eval_field_chain(value, dot, &v.ident[1..], args, &final_)
     }
 
     fn eval_field_chain(
         &mut self,
         mut receiver: Val<'a>,
-        node: At<'a>,
+        dot: &Val<'a>,
         ident: &'a [String],
         args: Option<&'a [Arg]>,
         final_: &Val<'a>,
     ) -> R<Val<'a>> {
         let n = ident.len();
         for id in &ident[..n - 1] {
-            receiver = self.eval_field(id, node, None, &Val::Missing, receiver)?;
+            receiver = self.eval_field(id, dot, None, &Val::Missing, receiver)?;
         }
-        self.eval_field(&ident[n - 1], node, args, final_, receiver)
+        self.eval_field(&ident[n - 1], dot, args, final_, receiver)
     }
 
     fn eval_function(
@@ -560,7 +572,7 @@ impl<'a> State<'a> {
     fn eval_field(
         &mut self,
         field_name: &str,
-        _node: At<'a>,
+        dot: &Val<'a>,
         args: Option<&'a [Arg]>,
         final_: &Val<'a>,
         receiver: Val<'a>,
@@ -575,6 +587,29 @@ impl<'a> State<'a> {
         }
         let has_args = args.is_some_and(|a| a.len() > 1) || !matches!(final_, Val::Missing);
         match ind {
+            Ind::Go(Go::Object(o)) => {
+                if let Some((_, method)) = o.methods.iter().find(|(k, _)| *k == field_name) {
+                    return self.invoke(
+                        dot,
+                        field_name,
+                        o,
+                        method,
+                        args.and_then(|a| a.get(1..)).unwrap_or_default(),
+                        final_,
+                    );
+                }
+                if o.nil {
+                    return Err(self.errorf(format!("nil pointer evaluating {typ}.{field_name}")));
+                }
+                if let Some(d) = o.field(field_name) {
+                    if has_args {
+                        return Err(self.errorf(format!(
+                            "{field_name} has arguments but cannot be invoked as function"
+                        )));
+                    }
+                    return Ok(Val::elem(d).indirect_interface());
+                }
+            }
             Ind::Go(Go::Map(m)) => {
                 if has_args {
                     return Err(
@@ -591,6 +626,63 @@ impl<'a> State<'a> {
             _ => {}
         }
         Err(self.errorf(format!("can't evaluate field {field_name} in type {typ}")))
+    }
+
+    fn invoke(
+        &mut self,
+        dot: &Val<'a>,
+        name: &str,
+        receiver: &'a Object,
+        method: &'a Method,
+        args: &'a [Arg],
+        pipeline: &Val<'a>,
+    ) -> R<Val<'a>> {
+        let count = args.len() + usize::from(!matches!(pipeline, Val::Missing));
+        let want = usize::from(!matches!(method, Method::Getter(_) | Method::Reference(_)));
+        if count != want {
+            return Err(self.errorf(format!(
+                "wrong number of args for {name}: want {want} got {count}"
+            )));
+        }
+        let param = if matches!(method, Method::String(_)) {
+            Some(ParamType::String)
+        } else {
+            None
+        };
+        let arg = match args.first() {
+            Some(arg) => self.eval_arg(dot, param, arg)?,
+            None => pipeline.clone(),
+        }
+        .indirect_interface();
+        match method {
+            Method::Reference(index) => self
+                .references
+                .get(*index)
+                .map(|d| Val::elem(d).indirect_interface())
+                .ok_or_else(|| self.errorf("invalid object reference")),
+            Method::Getter(d) => Ok(Val::elem(d).indirect_interface()),
+            Method::String(f) => {
+                let Val::V(Go::Str(s), _) = self.validate_type(arg, param)? else {
+                    return Err(self.errorf("expected string"));
+                };
+                Ok(match f(receiver, &String::from_utf8_lossy(&s)) {
+                    Output::Ref(v) => Val::elem(v).indirect_interface(),
+                    Output::Text(s) => Val::str(s.into_bytes()),
+                    Output::Nil(o) => Val::go(Go::Object(o)),
+                })
+            }
+            Method::Object(typ, f) => {
+                if let Val::V(Go::Object(o), _) = arg
+                    && o.name == *typ
+                {
+                    return Ok(Val::str(f(receiver, o).into_bytes()));
+                }
+                Err(self.errorf(format!(
+                    "wrong type for value; expected {typ}; got {}",
+                    arg.type_name().unwrap_or("<nil>")
+                )))
+            }
+        }
     }
 
     #[allow(clippy::too_many_lines, clippy::similar_names)]

@@ -30,24 +30,13 @@ pub struct DebugConfig<'a> {
 
 /// Go's `AppendDebug`: the debug rendering of `root`, ending in a newline.
 pub fn append_debug(t: &Tree<'_>, refs: &Refs, root: NodeId, cfg: &DebugConfig<'_>) -> String {
-    let src = t.source();
-    let mut line_starts = vec![0];
-    #[allow(clippy::cast_possible_truncation)]
-    line_starts.extend(
-        src.bytes()
-            .enumerate()
-            .filter(|&(i, b)| b == b'\n' && i + 1 < src.len())
-            .map(|(i, _)| (i + 1) as u32),
-    );
     let mut d = Printer {
-        t,
-        refs,
+        nodes: Nodes::new(t, refs, cfg.filename),
         cfg,
         buf: String::new(),
         level: 0,
         node_refs: HashMap::new(),
         ref_id: 0,
-        line_starts,
     };
     if cfg.include_node_refs {
         d.add_node_refs(root);
@@ -59,7 +48,8 @@ pub fn append_debug(t: &Tree<'_>, refs: &Refs, root: NodeId, cfg: &DebugConfig<'
 }
 
 /// A field value of a Go node.
-enum Val {
+#[derive(Debug)]
+pub enum Val {
     Pos(Pos),
     /// `None` is `token.ILLEGAL`, Go's "no token".
     Tok(Option<&'static str>),
@@ -77,15 +67,22 @@ enum Val {
     Ref(Option<NodeId>),
 }
 
-struct Printer<'p, 't> {
+/// The fields and source positions of Go AST nodes shared by templates and the debug printer.
+#[derive(Debug)]
+pub struct Nodes<'p, 't> {
     t: &'p Tree<'t>,
     refs: &'p Refs,
+    filename: &'p str,
+    line_starts: Vec<u32>,
+}
+
+struct Printer<'p, 't> {
+    nodes: Nodes<'p, 't>,
     cfg: &'p DebugConfig<'p>,
     buf: String,
     level: usize,
     node_refs: HashMap<NodeId, u32>,
     ref_id: u32,
-    line_starts: Vec<u32>,
 }
 
 impl Printer<'_, '_> {
@@ -102,7 +99,7 @@ impl Printer<'_, '_> {
                 if omit && !p.is_valid() {
                     return;
                 }
-                let s = self.position(*p);
+                let s = self.nodes.position(*p);
                 self.buf.push_str("token.Pos(");
                 self.buf.push_str(&go_quote(&s));
                 if let Some(r) = rel_name(p.rel()) {
@@ -192,28 +189,28 @@ impl Printer<'_, '_> {
     fn node(&mut self, id: NodeId, implied: bool) {
         let start = self.buf.len();
         if !implied {
-            self.buf.push_str(go_type(self.t.node(id)));
+            self.buf.push_str(go_type(self.nodes.t.node(id)));
         }
         if let Some(&r) = self.node_refs.get(&id) {
             let _ = write!(self.buf, "@{}", ref_name(r));
         }
         if self.cfg.all_positions {
-            let p0 = match self.t.node(id) {
+            let p0 = match self.nodes.t.node(id) {
                 // A file without declarations starts at the start of its named file.
                 Node::File { decls } if decls.is_empty() && !self.cfg.filename.is_empty() => {
                     Pos::scanned(0, RelPos::None, false)
                 }
-                _ => start_pos(self.t, id),
+                _ => start_pos(self.nodes.t, id),
             };
             if p0.is_valid() {
-                let r = self.position_range(p0, end_pos(self.t, id));
+                let r = self.position_range(p0, end_pos(self.nodes.t, id));
                 let _ = write!(self.buf, "[{r}]");
             }
         }
         self.buf.push('{');
         self.level += 1;
         let mut any = false;
-        for (name, v) in self.fields(id) {
+        for (name, v) in self.nodes.fields(id) {
             if name == "Node" {
                 let Val::Ref(Some(n)) = v else { continue };
                 if !self.cfg.include_node_refs {
@@ -221,7 +218,7 @@ impl Printer<'_, '_> {
                 }
                 self.newline();
                 let r = ref_name(self.node_refs.get(&n).copied().unwrap_or(0));
-                let _ = write!(self.buf, "Node: @{r} ({})", go_type(self.t.node(n)));
+                let _ = write!(self.buf, "Node: @{r} ({})", go_type(self.nodes.t.node(n)));
                 continue;
             }
             let el = self.buf.len();
@@ -234,7 +231,7 @@ impl Printer<'_, '_> {
                 self.buf.truncate(el);
             }
         }
-        let cgs = self.t.comments(id);
+        let cgs = self.nodes.t.comments(id);
         if !cgs.is_empty() {
             any = true;
             self.newline();
@@ -253,7 +250,7 @@ impl Printer<'_, '_> {
     fn comment(&mut self, c: &Comment) -> bool {
         let start = self.buf.len();
         if self.cfg.all_positions && c.slash.is_valid() {
-            let end = c.slash.offset_by(len(self.t.text(c.text)));
+            let end = c.slash.offset_by(len(self.nodes.t.text(c.text)));
             let r = self.position_range(c.slash, end);
             let _ = write!(self.buf, "[{r}]");
         }
@@ -262,7 +259,7 @@ impl Printer<'_, '_> {
         let mut any = false;
         for (name, v) in [
             ("Slash", Val::Pos(c.slash)),
-            ("Text", Val::Str(self.t.text(c.text).to_owned())),
+            ("Text", Val::Str(self.nodes.t.text(c.text).to_owned())),
         ] {
             let el = self.buf.len();
             self.newline();
@@ -285,20 +282,11 @@ impl Printer<'_, '_> {
         }
     }
 
-    /// Go's `Position.String` of `p`, with the configured file name.
-    fn position(&self, p: Pos) -> String {
-        match self.line_col(p) {
-            Some((l, c)) if self.cfg.filename.is_empty() => format!("{l}:{c}"),
-            Some((l, c)) => format!("{}:{l}:{c}", self.cfg.filename),
-            None => "-".to_owned(),
-        }
-    }
-
     fn position_range(&self, p0: Pos, p1: Pos) -> String {
         if !p1.is_valid() {
-            return self.position(p0);
+            return self.nodes.position(p0);
         }
-        match (self.line_col(p0), self.line_col(p1)) {
+        match (self.nodes.line_col(p0), self.nodes.line_col(p1)) {
             (Some((l0, c0)), Some((l1, c1))) => {
                 let mut s = String::new();
                 if !self.cfg.filename.is_empty() {
@@ -308,13 +296,41 @@ impl Printer<'_, '_> {
                 let _ = write!(s, "{l0}:{c0},{l1}:{c1}");
                 s
             }
-            _ => format!("{},{}", self.position(p0), self.position(p1)),
+            _ => format!("{},{}", self.nodes.position(p0), self.nodes.position(p1)),
+        }
+    }
+}
+
+impl<'p, 't> Nodes<'p, 't> {
+    pub fn new(t: &'p Tree<'t>, refs: &'p Refs, filename: &'p str) -> Self {
+        let src = t.source();
+        let mut line_starts = vec![0];
+        #[allow(clippy::cast_possible_truncation)]
+        line_starts.extend(
+            src.bytes()
+                .enumerate()
+                .filter(|&(i, b)| b == b'\n' && i + 1 < src.len())
+                .map(|(i, _)| (i + 1) as u32),
+        );
+        Self {
+            t,
+            refs,
+            filename,
+            line_starts,
+        }
+    }
+    /// Go's `Position.String` of `p`, with the configured file name.
+    pub fn position(&self, p: Pos) -> String {
+        match self.line_col(p) {
+            Some((l, c)) if self.filename.is_empty() => format!("{l}:{c}"),
+            Some((l, c)) => format!("{}:{l}:{c}", self.filename),
+            None => "-".to_owned(),
         }
     }
 
     /// 1-based line and column of `p`, as Go's `token.File` reports them: a newline that
     /// ends the source starts no line.
-    fn line_col(&self, p: Pos) -> Option<(u32, u32)> {
+    pub fn line_col(&self, p: Pos) -> Option<(u32, u32)> {
         let off = p.offset()?;
         let line = self.line_starts.partition_point(|&s| s <= off) - 1;
         #[allow(clippy::cast_possible_truncation)]
@@ -331,7 +347,7 @@ impl Printer<'_, '_> {
 
     /// The exported fields of the Go node of `id`, in struct order.
     #[allow(clippy::too_many_lines)]
-    fn fields(&self, id: NodeId) -> Vec<(&'static str, Val)> {
+    pub fn fields(&self, id: NodeId) -> Vec<(&'static str, Val)> {
         let t = self.t;
         let s = |x: cuecue_format::Str| Val::Str(t.text(x).to_owned());
         let n = |x: NodeId| Val::Node(Some(x));
@@ -636,7 +652,7 @@ impl Printer<'_, '_> {
                 vec![("PackagePos", Val::Pos(*pos)), ("Name", n(*name))]
             }
             Node::File { decls } => vec![
-                ("Filename", Val::Str(self.cfg.filename.to_owned())),
+                ("Filename", Val::Str(self.filename.to_owned())),
                 (
                     "Decls",
                     Val::Nodes(
@@ -648,11 +664,14 @@ impl Printer<'_, '_> {
             ],
         }
     }
+}
 
+impl Printer<'_, '_> {
     /// Go's `addNodeRefs`: numbers the nodes identifiers refer to, in field order.
     fn add_node_refs(&mut self, id: NodeId) {
-        if let Node::Ident { .. } = self.t.node(id) {
+        if let Node::Ident { .. } = self.nodes.t.node(id) {
             if let Some(n) = self
+                .nodes
                 .refs
                 .node(id)
                 .filter(|&r| r != crate::astutil::PREDECLARED)
@@ -663,7 +682,7 @@ impl Printer<'_, '_> {
             }
             return;
         }
-        for (_, v) in self.fields(id) {
+        for (_, v) in self.nodes.fields(id) {
             match v {
                 Val::Node(Some(n)) => self.add_node_refs(n),
                 Val::Nodes(_, _, xs) => {
@@ -703,7 +722,7 @@ fn rel_name(r: RelPos) -> Option<&'static str> {
 }
 
 /// The Go type of a node.
-fn go_type(n: &Node) -> &'static str {
+pub fn go_type(n: &Node) -> &'static str {
     match n {
         Node::BadExpr { .. } => "*ast.BadExpr",
         Node::Bottom { .. } => "*ast.BottomLit",
@@ -744,7 +763,7 @@ fn go_type(n: &Node) -> &'static str {
 }
 
 /// Go's `n.Pos()`.
-pub(crate) fn start_pos(t: &Tree<'_>, id: NodeId) -> Pos {
+pub fn start_pos(t: &Tree<'_>, id: NodeId) -> Pos {
     match t.node(id) {
         Node::BadExpr { from: p, .. }
         | Node::BadDecl { from: p, .. }

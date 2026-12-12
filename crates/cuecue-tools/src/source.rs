@@ -49,7 +49,7 @@ impl<'a> SourceFile<'a> {
     }
 
     /// The file `ast`, parsed from `src` with node comments.
-    fn from_ast(ast: &cuecue_syntax::Ast, src: &'a str) -> Self {
+    pub fn from_ast(ast: &cuecue_syntax::Ast, src: &'a str) -> Self {
         let (mut tree, root) = cuecue_format::lower(ast, src);
         let mut refs = Refs::default();
         astutil::resolve(&mut tree, root, &mut refs);

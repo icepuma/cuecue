@@ -269,6 +269,7 @@ impl Printer {
             Go::List(v) => v.as_ptr().addr(),
             Go::Bytes(v) => v.as_ptr().addr(),
             Go::Map(v) => std::ptr::from_ref(*v).addr(),
+            Go::Object(v) => std::ptr::from_ref(*v).addr(),
             Go::Big(v) => std::ptr::from_ref(*v).addr(),
             _ => {
                 self.bad_verb(Some(g), verb);
@@ -290,7 +291,10 @@ impl Printer {
     }
 
     fn print_arg(&mut self, arg: Option<&Go<'_>>, verb: char) {
-        let Some(g) = arg else {
+        // A nil interface has no dynamic type. A typed nil pointer still does.
+        let Some(g) =
+            arg.filter(|g| !matches!(g, Go::Object(o) if o.nil && !o.name.starts_with('*')))
+        else {
             match verb {
                 'T' | 'v' => self.pad(b"<nil>"),
                 _ => self.bad_verb(None, verb),
@@ -369,6 +373,36 @@ impl Printer {
                     self.print_elem(v, verb, depth + 1);
                 }
                 self.buf.push(if self.f.sharp_v { b'}' } else { b']' });
+            }
+            Go::Object(o) => {
+                if o.nil {
+                    self.buf.extend_from_slice(b"<nil>");
+                } else if let Some(text) = &o.display {
+                    self.fmt_string(g, text.as_bytes(), verb);
+                } else if depth > 0 && o.name.starts_with('*') {
+                    self.fmt_pointer(g, verb);
+                } else {
+                    if o.name.starts_with('*') {
+                        self.buf.push(b'&');
+                    }
+                    if self.f.sharp_v {
+                        self.buf
+                            .extend_from_slice(o.name.trim_start_matches('*').as_bytes());
+                    }
+                    self.buf.push(b'{');
+                    for (i, (name, field)) in o.fields.iter().enumerate() {
+                        if i > 0 {
+                            self.buf
+                                .extend_from_slice(if self.f.sharp_v { b", " } else { b" " });
+                        }
+                        if self.f.plus_v || self.f.sharp_v {
+                            self.buf.extend_from_slice(name.as_bytes());
+                            self.buf.push(b':');
+                        }
+                        self.print_elem(field, verb, depth + 1);
+                    }
+                    self.buf.push(b'}');
+                }
             }
             Go::Big(b) if depth == 0 => {
                 self.buf.push(b'&');

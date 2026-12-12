@@ -1,5 +1,8 @@
 //! `cue add` (Go's `cmd/cue/cmd/add.go`): appends standard input to many files at once.
 
+mod instance;
+mod syntax;
+
 use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
 
@@ -29,7 +32,11 @@ pub(crate) struct AddArgs {
 }
 
 /// A loaded instance (Go's `*build.Instance`): what loaded, with its error.
+#[derive(Clone)]
 struct Build {
+    /// An unresolved import still has a path. Empty directories retain the local module.
+    unresolved: String,
+    module: Option<std::sync::Arc<cuecue_load::Module>>,
     inst: Option<Instance>,
     err: Option<LoadError>,
     /// Go's `PkgName`: an import path that fails to load still names its package by its
@@ -70,6 +77,8 @@ impl Builds<'_> {
             Ok(mut v) if !v.is_empty() => {
                 let (inst, err) = v.swap_remove(0);
                 Build {
+                    unresolved: String::new(),
+                    module: inst.module.clone(),
                     target: inst.language_version.clone().or(target),
                     pkg_name: inst.package.clone(),
                     inst: Some(inst),
@@ -82,6 +91,16 @@ impl Builds<'_> {
                     || path.starts_with("./")
                     || path.starts_with("../");
                 Build {
+                    unresolved: if local {
+                        String::new()
+                    } else {
+                        path.to_owned()
+                    },
+                    module: if local {
+                        loader.module().cloned()
+                    } else {
+                        None
+                    },
                     inst: None,
                     err: r.err(),
                     pkg_name: if local {
@@ -89,7 +108,7 @@ impl Builds<'_> {
                     } else {
                         cuecue_registry::ImportPath::parse(path).qualifier
                     },
-                    target,
+                    target: if local { target } else { None },
                 }
             }
         };
@@ -194,15 +213,21 @@ fn run(a: &AddArgs, originals: &mut Vec<Original>) -> Result<()> {
     std::io::stdin()
         .read_to_string(&mut text)
         .map_err(|e| Fail::new(format!("read /dev/stdin: {e}")))?;
-    if list {
-        // Go executes the text as a template over the `*build.Instance`, whose fields and
-        // methods cuecue's instances do not mirror.
-        return Err(Fail::new(
-            "cue add --list: templates over Go's build.Instance are not supported",
-        ));
-    }
+    let template = list
+        .then(|| cuecue_stdlib::template::Template::parse("append", &text))
+        .transpose()
+        .map_err(|e| Fail::new(e.to_string()))?;
     for fi in &mut todo {
-        fi.contents.push_str(&text);
+        if let Some(t) = &template {
+            let mut references = Vec::new();
+            let data = instance::view(&env, &fi.build, &mut references);
+            let result = t
+                .execute(&data, &references)
+                .map_err(|e| Fail::new(e.to_string()))?;
+            fi.contents.push_str(&result);
+        } else {
+            fi.contents.push_str(&text);
+        }
     }
 
     if a.dry_run.unwrap_or(false) {
@@ -252,16 +277,12 @@ fn init_file(a: &AddArgs, file: &str, builds: &mut Builds<'_>) -> Result<FileInf
                 build.pkg_name.clone()
             } else {
                 // Go sets the package of the build and drops its error.
-                let mut inst = build.inst.clone();
-                if let Some(i) = &mut inst {
+                let b = std::rc::Rc::make_mut(&mut build);
+                if let Some(i) = &mut b.inst {
                     pkg.clone_into(&mut i.package);
                 }
-                build = std::rc::Rc::new(Build {
-                    inst,
-                    err: None,
-                    pkg_name: pkg.to_owned(),
-                    target: build.target.clone(),
-                });
+                b.err = None;
+                pkg.clone_into(&mut b.pkg_name);
                 builds.cache.insert(dir.clone(), build.clone());
                 pkg.to_owned()
             };
@@ -384,29 +405,8 @@ fn parent(p: &str) -> String {
     }
 }
 
-/// Go's `filepath.Clean` for `/`-separated paths.
 fn clean(p: &str) -> String {
-    let rooted = p.starts_with('/');
-    let mut out: Vec<&str> = Vec::new();
-    for part in p.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => match out.last() {
-                Some(&l) if l != ".." => {
-                    out.pop();
-                }
-                _ if rooted => {}
-                _ => out.push(".."),
-            },
-            _ => out.push(part),
-        }
-    }
-    let s = out.join("/");
-    match (rooted, s.is_empty()) {
-        (true, _) => format!("/{s}"),
-        (false, true) => ".".to_owned(),
-        (false, false) => s,
-    }
+    cuecue_stdlib::text::path::clean(p, cuecue_stdlib::text::path::Os::Unix)
 }
 
 #[cfg(test)]

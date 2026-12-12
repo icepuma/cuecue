@@ -22,7 +22,7 @@ use crate::StdError;
 
 pub(crate) use strconv::quote;
 pub(crate) use unicode::decode_rune;
-pub use value::Data;
+pub use value::{Data, Method, Object, Output};
 
 /// A parsed template: its source and every tree it defines.
 #[derive(Debug)]
@@ -44,7 +44,7 @@ fn parse_cached(text: &str) -> CacheEntry {
     {
         return e.clone();
     }
-    let entry = parse::parse(text).map(|trees| {
+    let entry = parse::parse("", text).map(|trees| {
         Arc::new(Parsed {
             text: text.into(),
             trees,
@@ -65,12 +65,45 @@ fn parse_cached(text: &str) -> CacheEntry {
 /// by U+FFFD.
 pub fn execute(templ: &str, data: &Data) -> Result<String, StdError> {
     let parsed = parse_cached(templ).map_err(StdError::new)?;
-    let Some(root) = parsed.trees.get("") else {
-        return Err(StdError::new(
-            r#"template: : "" is an incomplete or empty template"#,
-        ));
+    render("", &parsed, data, &[])
+}
+
+/// A named template parsed once for execution with multiple receivers.
+#[derive(Debug)]
+pub struct Template {
+    name: String,
+    parsed: Parsed,
+}
+
+impl Template {
+    pub fn parse(name: &str, text: &str) -> Result<Self, StdError> {
+        let trees = parse::parse(name, text).map_err(StdError::new)?;
+        Ok(Self {
+            name: name.into(),
+            parsed: Parsed {
+                text: text.into(),
+                trees,
+            },
+        })
+    }
+
+    pub fn execute(&self, data: &Data, references: &[Data]) -> Result<String, StdError> {
+        render(&self.name, &self.parsed, data, references)
+    }
+}
+
+fn render(
+    name: &str,
+    parsed: &Parsed,
+    data: &Data,
+    references: &[Data],
+) -> Result<String, StdError> {
+    let Some(root) = parsed.trees.get(name) else {
+        return Err(StdError::new(format!(
+            "template: {name}: {name:?} is an incomplete or empty template"
+        )));
     };
-    let mut state = exec::State::new(&parsed.trees, &parsed.text, data);
+    let mut state = exec::State::new(name, &parsed.trees, &parsed.text, data, references);
     let dot = value::Val::elem(data).indirect_interface();
     // The parser rejects break and continue outside range, so only errors escape.
     if let Err(exec::Flow::Err(e)) = state.walk_list(&dot, root) {

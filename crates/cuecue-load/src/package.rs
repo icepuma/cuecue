@@ -51,6 +51,7 @@ pub(crate) struct Built {
     pub(crate) files: Vec<Arc<File>>,
     /// Excluded files: (display path, reason, counts as an excluded file of this package).
     pub(crate) ignored: Vec<(String, String, bool)>,
+    pub(crate) other_files: Vec<String>,
     first_file: String,
 }
 
@@ -229,9 +230,9 @@ pub(crate) fn sort_files(files: &mut [Arc<File>]) {
 }
 
 impl Loader<'_> {
-    /// The `.cue` file names (not directories) in `dir`, or `None` if it does not exist.
+    /// The file names (not directories) in `dir`, or `None` if it does not exist.
     #[allow(clippy::unused_self)]
-    pub(crate) fn cue_names(
+    pub(crate) fn file_names(
         &self,
         fs: &dyn FileSystem,
         dir: &str,
@@ -239,7 +240,7 @@ impl Loader<'_> {
         match fs.read_dir(dir) {
             Ok(es) => Ok(Some(
                 es.into_iter()
-                    .filter(|e| !e.is_dir && FileKind::of_path(&e.name) == Some(FileKind::Cue))
+                    .filter(|e| !e.is_dir)
                     .map(|e| e.name)
                     .collect(),
             )),
@@ -275,10 +276,14 @@ impl Loader<'_> {
         for (stop, start) in &req.dirs {
             let mut dir = start.clone();
             let mut first = true;
-            while let Some(names) = self.cue_names(req.loc.fs, &dir)? {
+            while let Some(names) = self.file_names(req.loc.fs, &dir)? {
                 let mut added = false;
                 for n in &names {
-                    added |= p.add(&dir, n, dir == primary)?;
+                    if FileKind::of_path(n) == Some(FileKind::Cue) {
+                        added |= p.add(&dir, n, dir == primary)?;
+                    } else if dir == primary {
+                        p.main.other_files.push(n.clone());
+                    }
                 }
                 let is_root = {
                     let m = join(&dir, "cue.mod");

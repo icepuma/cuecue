@@ -21,6 +21,62 @@ pub enum Data {
     Bytes(Vec<u8>),
     List(Vec<Data>),
     Map(BTreeMap<String, Data>),
+    Object(std::sync::Arc<Object>),
+}
+
+/// A typed receiver. Fields are stored in declaration order, as in Go's fmt.
+#[derive(Debug)]
+pub struct Object {
+    pub name: &'static str,
+    pub fields: Vec<(&'static str, Data)>,
+    pub methods: Vec<(&'static str, Method)>,
+    pub display: Option<String>,
+    pub nil: bool,
+}
+
+impl PartialEq for Object {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Object {
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            display: None,
+            nil: false,
+        }
+    }
+
+    pub fn field(&self, name: &str) -> Option<&Data> {
+        self.fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v)
+    }
+}
+
+impl From<Object> for Data {
+    fn from(value: Object) -> Self {
+        Self::Object(value.into())
+    }
+}
+
+/// A parameterless getter or a method with one typed argument.
+#[derive(Debug)]
+pub enum Method {
+    Getter(Data),
+    /// Index in the execution's reference table, for cyclic object graphs.
+    Reference(usize),
+    String(for<'a> fn(&'a Object, &str) -> Output<'a>),
+    Object(&'static str, fn(&Object, &Object) -> String),
+}
+
+#[derive(Debug)]
+pub enum Output<'a> {
+    Ref(&'a Data),
+    Text(String),
+    Nil(&'static Object),
 }
 
 /// A non-nil Go value of one of the types a template can see.
@@ -40,6 +96,7 @@ pub(crate) enum Go<'a> {
     List(List<'a>),
     Map(&'a BTreeMap<String, Data>),
     Big(&'a IBig),
+    Object(&'a Object),
 }
 
 /// A `[]uint8` from `bytes.Clone` of the data: `len` bytes from `start` of a backing array of
@@ -248,6 +305,7 @@ impl<'a> Go<'a> {
     pub(crate) fn of(d: &'a Data) -> Option<Go<'a>> {
         Some(match d {
             Data::Null => return None,
+            Data::Object(o) => Go::Object(o),
             Data::Bool(b) => Go::Bool(*b),
             Data::Int(i) => Go::Int64(*i),
             Data::BigInt(b) => Go::Big(b),
@@ -269,7 +327,7 @@ impl<'a> Go<'a> {
             Go::Str(_) => Kind::String,
             Go::Bytes(_) | Go::List(_) => Kind::Slice,
             Go::Map(_) => Kind::Map,
-            Go::Big(_) => Kind::Pointer,
+            Go::Big(_) | Go::Object(_) => Kind::Pointer,
         }
     }
 
@@ -286,6 +344,7 @@ impl<'a> Go<'a> {
             Go::List(_) => "[]interface {}",
             Go::Map(_) => "map[string]interface {}",
             Go::Big(_) => "*big.Int",
+            Go::Object(o) => o.name,
         }
     }
 

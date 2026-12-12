@@ -233,12 +233,12 @@ impl Loader<'_> {
     /// The package of a directory argument without qualifier: the one named like the
     /// directory, else the only one (Go's `appendExpandedUnqualifiedPackagePath`).
     fn dir_package(&self, loc: &Loc<'_>, dir: &str, ip: &ImportPath) -> Result<Mode, LoadError> {
-        let Some(names) = self.cue_names(loc.fs, dir)? else {
+        let Some(names) = self.file_names(loc.fs, dir)? else {
             return Ok(Mode::First);
         };
         let mut pkgs: Vec<(String, String)> = Vec::new();
         for n in names {
-            if n.starts_with(['.', '_']) {
+            if n.starts_with(['.', '_']) || FileKind::of_path(&n) != Some(FileKind::Cue) {
                 continue;
             }
             let f = self.parse_file(loc, &join(dir, &n))?;

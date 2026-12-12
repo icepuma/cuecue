@@ -1,4 +1,4 @@
-//! The template parser (Go 1.27 `text/template/parse/parse.go`) for a template named `""`.
+//! The template parser (Go 1.27 `text/template/parse/parse.go`).
 
 use std::collections::HashMap;
 
@@ -14,7 +14,7 @@ pub(crate) const BUILTINS: [&str; 19] = [
 
 const MAX_STACK_DEPTH: usize = 10_000;
 
-/// Parsed templates by name; the main template is `""`.
+/// Parsed templates by name.
 pub(crate) type TreeSet = HashMap<String, Vec<Node>>;
 
 type Res<T> = Result<T, String>;
@@ -27,6 +27,7 @@ enum Parsed {
 
 struct Tree<'l, 'a> {
     name: String,
+    origin: &'a str,
     lex: &'l mut Lexer<'a>,
     token: [Item<'a>; 3],
     peek_count: usize,
@@ -46,20 +47,21 @@ fn eof_item<'a>() -> Item<'a> {
     }
 }
 
-/// `template.New("").Parse(text)`.
-pub(crate) fn parse(text: &str) -> Res<TreeSet> {
+/// `template.New(name).Parse(text)`.
+pub(crate) fn parse(name: &str, text: &str) -> Res<TreeSet> {
     let mut set = TreeSet::new();
     let mut lex = Lexer::new(text);
-    let mut t = Tree::new(String::new(), &mut lex, &mut set);
+    let mut t = Tree::new(name.into(), name, &mut lex, &mut set);
     let root = super::stack::grow(|| t.parse())?;
     t.add(root)?;
     Ok(set)
 }
 
 impl<'l, 'a> Tree<'l, 'a> {
-    fn new(name: String, lex: &'l mut Lexer<'a>, set: &'l mut TreeSet) -> Self {
+    fn new(name: String, origin: &'a str, lex: &'l mut Lexer<'a>, set: &'l mut TreeSet) -> Self {
         Tree {
             name,
+            origin,
             lex,
             token: [eof_item(), eof_item(), eof_item()],
             peek_count: 0,
@@ -120,7 +122,7 @@ impl<'l, 'a> Tree<'l, 'a> {
     }
 
     fn errorf(&self, msg: impl std::fmt::Display) -> String {
-        format!("template: :{}: {msg}", self.token[0].line)
+        format!("template: {}:{}: {msg}", self.origin, self.token[0].line)
     }
 
     fn expect(&mut self, expected: ItemType, context: &str) -> Res<Item<'a>> {
@@ -135,7 +137,7 @@ impl<'l, 'a> Tree<'l, 'a> {
         if token.typ == ItemType::Error {
             let mut extra = String::new();
             if self.action_line != 0 && self.action_line != token.line {
-                extra = format!(" in action started at :{}", self.action_line);
+                extra = format!(" in action started at {}:{}", self.origin, self.action_line);
                 if token.val.ends_with(" action") {
                     extra = extra[" in action".len()..].to_string();
                 }
@@ -168,7 +170,12 @@ impl<'l, 'a> Tree<'l, 'a> {
             if self.peek().typ == ItemType::LeftDelim {
                 let delim = self.next();
                 if self.next_non_space().typ == ItemType::Define {
-                    let mut new_t = Tree::new("definition".into(), &mut *self.lex, &mut *self.set);
+                    let mut new_t = Tree::new(
+                        "definition".into(),
+                        self.origin,
+                        &mut *self.lex,
+                        &mut *self.set,
+                    );
                     new_t.parse_definition()?;
                     continue;
                 }
@@ -424,7 +431,7 @@ impl<'l, 'a> Tree<'l, 'a> {
         let token = self.next_non_space();
         let name = self.parse_template_name(&token, CONTEXT)?;
         let pipe = self.pipeline(CONTEXT, ItemType::RightDelim)?;
-        let mut block = Tree::new(name.clone(), &mut *self.lex, &mut *self.set);
+        let mut block = Tree::new(name.clone(), self.origin, &mut *self.lex, &mut *self.set);
         let (root, end) = block.item_list()?;
         if let Parsed::Else = end {
             return Err(self.errorf(format!("unexpected {{{{else}}}} in {CONTEXT}")));

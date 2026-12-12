@@ -272,14 +272,18 @@ impl<'a> Loader<'a> {
         let mut out = Vec::new();
         for mut inst in self.unfinished(args)? {
             let mut errs = Vec::new();
-            inst.files.retain(|f| match f.parsed.diagnostics.first() {
-                Some(d) => {
-                    errs.push(self.syntax_error(&loc, f, d));
-                    false
-                }
-                None => true,
-            });
+            inst.invalid_files = inst
+                .files
+                .extract_if(.., |f| match f.parsed.diagnostics.first() {
+                    Some(d) => {
+                        errs.push(self.syntax_error(&loc, f, d));
+                        true
+                    }
+                    None => false,
+                })
+                .collect();
             if let Err(e) = self.finish(&mut inst) {
+                inst.incomplete = true;
                 errs.push(e);
             }
             out.push((inst, LoadError::join(errs)));
@@ -524,6 +528,22 @@ impl<'a> Loader<'a> {
                 None => dir.to_owned(),
             },
             files: b.files.iter().map(|f| (**f).clone()).collect(),
+            invalid_files: Vec::new(),
+            incomplete: false,
+            other_files: b.other_files,
+            ignored_files: b
+                .ignored
+                .into_iter()
+                .map(|(display, reason, _)| {
+                    let path = if loc.display_root.is_some() {
+                        display
+                    } else {
+                        resolve(&self.dir, &display).unwrap_or(display)
+                    };
+                    let source = self.files.borrow().get(&path).cloned();
+                    (path, reason, source)
+                })
+                .collect(),
             module: loc.module.clone(),
             language_version: loc.version.clone(),
             imports: Vec::new(),

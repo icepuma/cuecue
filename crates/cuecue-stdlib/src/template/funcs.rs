@@ -283,7 +283,7 @@ fn kind(v: &Val<'_>) -> Option<Kind> {
 }
 
 fn is_nil(v: &Val<'_>) -> bool {
-    matches!(v, Val::Invalid | Val::Nil)
+    matches!(v, Val::Invalid | Val::Nil) || matches!(v, Val::V(Go::Object(o),_) if o.nil)
 }
 
 fn eq(arg1: &Val<'_>, arg2: &[Val<'_>]) -> Result<bool, String> {
@@ -318,6 +318,8 @@ fn eq(arg1: &Val<'_>, arg2: &[Val<'_>]) -> Result<bool, String> {
                     }
                     if is_nil(&a1) || is_nil(&a) {
                         is_nil(&a) == is_nil(&a1)
+                    } else if let (Val::V(Go::Object(x), _), Val::V(Go::Object(y), _)) = (&a1, &a) {
+                        std::ptr::eq(*x, *y)
                     } else if let (Val::V(Go::Big(x), _), Val::V(Go::Big(y), _)) = (&a1, &a) {
                         std::ptr::eq(*x, *y)
                     } else {

@@ -283,6 +283,14 @@ pub struct Instance {
     pub dir: String,
     /// The CUE files: those of ancestor directories first, then by path.
     pub files: Vec<File>,
+    /// Excluded CUE files, with their path, reason and source if read.
+    pub ignored_files: Vec<(String, String, Option<Arc<File>>)>,
+    /// Files with syntax errors retained by `Loader::load_each`.
+    pub invalid_files: Vec<File>,
+    /// Whether completion of the import graph failed.
+    pub incomplete: bool,
+    /// Non-CUE file names in the package directory.
+    pub other_files: Vec<String>,
     /// The module the instance belongs to.
     pub module: Option<Arc<Module>>,
     /// The module's `language.version` (or [`LoadConfig::language_version`](crate::LoadConfig)
