@@ -713,6 +713,9 @@ impl Compiler<'_> {
                     clauses.push(Clause::For {
                         key,
                         value: vl,
+                        source: Arc::from(self.range_source(src, " & ").unwrap_or_else(|| {
+                            cuecue_format::format_expr(ast, self.src, self.source_expr(source))
+                        })),
                         src,
                         pos: self.pos(span),
                     });

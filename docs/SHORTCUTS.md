@@ -32,7 +32,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | `cuecue-eval/src/store.rs` `reset` / `Store::recycled` | a vertex is reset and its arcs recycled by label; an arc still evaluating when its parent re-adds the label gets a fresh vertex. Go never resets a vertex, so arc identity never changes | add conjuncts to a live evaluation in place of `reset()`, as Go does | evaluator |
 | `cuecue-eval` inline values | an inline struct's arcs are evaluated eagerly; Go only completes them shallowly (`CompleteArcsShallow`) and evaluates an arc when it is looked up. No known case differs since the errs-vs-BaseValue split and unevaluated-arc printing | lazy arcs for inline values, as Go's scheduler does | evaluator |
 | `cuecue-eval` `current_disjunct` (resolve.rs, unify.rs) | a reference to a value whose disjunction is being expanded resolves to the disjunct in progress; Go resolves it to the value itself (`DerefNonDisjunct`) and leaves the inner disjunction pending under the outer one's attemptOnly mode (e.g. `cue/cycle/issue4373`) | port Go's semantics for references into a disjunct in progress (blocks issue4430) | evaluator |
-| `cuecue-eval/src/compile/func.rs`, `engine/comprehension.rs` | Error messages use original source and retain extra parentheses | Use the same expression formatter as Go | evaluator |
 
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
 allocations) are not correctness shortcuts and stay until a benchmark says otherwise.

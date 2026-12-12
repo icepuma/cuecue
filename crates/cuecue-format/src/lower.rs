@@ -16,6 +16,18 @@ use cuecue_syntax::{
 
 /// Builds the tree for `ast` (parsed from `src`) and returns it with its [`Node::File`].
 pub(crate) fn lower<'a>(ast: &Ast, src: &'a str) -> (Tree<'a>, NodeId) {
+    lower_root(ast, src, Lower::file)
+}
+
+pub(crate) fn expression<'a>(ast: &Ast, src: &'a str, id: ExprId) -> (Tree<'a>, NodeId) {
+    lower_root(ast, src, |lower| lower.expr(id))
+}
+
+fn lower_root<'s, 'a>(
+    ast: &'s Ast,
+    src: &'a str,
+    build: impl FnOnce(&mut Lower<'s, 'a>) -> NodeId,
+) -> (Tree<'a>, NodeId) {
     let mut comments: Vec<Span> = ast
         .comments()
         .iter()
@@ -28,7 +40,7 @@ pub(crate) fn lower<'a>(ast: &Ast, src: &'a str) -> (Tree<'a>, NodeId) {
         tree: Tree::new(src),
         comments,
     };
-    let root = l.file();
+    let root = build(&mut l);
     (l.tree, root)
 }
 

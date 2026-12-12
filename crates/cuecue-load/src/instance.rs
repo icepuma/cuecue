@@ -48,7 +48,7 @@ impl File {
         language_version: Option<String>,
         trace: bool,
     ) -> File {
-        let mut opts = ParseOptions::default();
+        let mut opts = ParseOptions::default().with_node_comments();
         opts.trace = trace;
         if let Some(v) = &language_version {
             opts = opts.with_version(v.clone());

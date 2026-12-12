@@ -454,6 +454,7 @@ impl Engine {
                         key,
                         value,
                         src,
+                        source,
                         pos: at,
                     } => {
                         let pos = self.prog.pos(*src);
@@ -479,12 +480,16 @@ impl Engine {
                             Value::Vertex(w) => self.store.deref(w),
                             Value::Bottom(b) => return Err(b),
                             other => {
-                                return Err(self.range_error(*src, &other).at(pos).primary().arc());
+                                return Err(self
+                                    .range_error(*src, source, &other)
+                                    .at(pos)
+                                    .primary()
+                                    .arc());
                             }
                         };
                         let wx = self.store.v(w);
                         if !(wx.is_struct || wx.is_list) {
-                            let b = self.range_error(*src, &Value::Vertex(w));
+                            let b = self.range_error(*src, source, &Value::Vertex(w));
                             return Err(b.at(pos).primary().arc());
                         }
                         if let Some(pr) = &mut self.probe {
@@ -593,26 +598,17 @@ impl Engine {
 impl Engine {
     /// A `for` source that is not a struct or list (Go's `ForClause.yield`): incomplete while
     /// it may still become one, an error otherwise. Go names the source expression.
-    fn range_error(&mut self, src: ExprId, v: &Value) -> Bottom {
-        let s = self.fmt_expr(src);
+    fn range_error(&mut self, src: ExprId, source: &str, v: &Value) -> Bottom {
         let k = self.kind_of(v);
         if k.overlaps(crate::kind::Kind::COMPOSITE) {
+            let s = self.fmt_expr(src);
             Bottom::incomplete(format!(
                 "cannot range over {s} (incomplete type {})",
                 k.name()
             ))
         } else {
-            // Here Go prints the source (`x.Source()`), whose operators are not parenthesized.
-            // ponytail: only the outer parentheses are dropped; nested operators keep theirs.
-            let s = match self.prog.ir(src) {
-                Ir::Binary { .. } | Ir::Unify(..) => s
-                    .strip_prefix('(')
-                    .and_then(|t| t.strip_suffix(')'))
-                    .map_or(s.clone(), str::to_owned),
-                _ => s,
-            };
             Bottom::eval(format!(
-                "cannot range over {s} (found {}, want list or struct)",
+                "cannot range over {source} (found {}, want list or struct)",
                 k.name()
             ))
         }

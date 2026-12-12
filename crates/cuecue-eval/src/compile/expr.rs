@@ -12,6 +12,14 @@ use crate::num::{Num, parse_literal, scan_literal};
 use crate::value::Value;
 
 impl Compiler<'_> {
+    /// The compiled node points at the expression inside any grouping parentheses.
+    pub(super) fn source_expr(&self, mut e: AstExpr) -> AstExpr {
+        while let ExprKind::Paren(inner) = self.ast[e].kind {
+            e = inner;
+        }
+        e
+    }
+
     /// Nesting recurses here; it runs on a grown stack, as Go's goroutine stacks grow.
     pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
         crate::engine::grow_stack(|| self.expr_inner(e))
@@ -259,9 +267,9 @@ impl Compiler<'_> {
     fn binary(&mut self, op: BinaryOp, x: AstExpr, y: AstExpr, pos: Pos) -> ExprId {
         match op {
             BinaryOp::Or => {
-                let mut elems = Vec::new();
-                self.flatten_or(x, &mut elems);
-                self.flatten_or(y, &mut elems);
+                let elems: Vec<_> = or_terms(self.ast, x, y)
+                    .map(|(term, marked)| (self.expr(term), marked))
+                    .collect();
                 let has_defaults = elems.iter().any(|(_, d)| *d);
                 self.add(
                     Ir::Disjunction {
@@ -307,20 +315,8 @@ impl Compiler<'_> {
         if !matches!(self.prog.ir(e), Ir::Basic(_) | Ir::Bound { .. } | Ir::Top) {
             return;
         }
-        // Go's astinternal.DebugStr: a bound prints without the space after its operator.
-        let span = self.ast[src].span;
-        let text = match self.ast[src].kind {
-            ExprKind::Unary { x, .. } => {
-                let inner = self.ast[x].span;
-                let op = self.src[span.start as usize..inner.start as usize].trim();
-                format!(
-                    "{op}{}",
-                    &self.src[inner.start as usize..inner.end as usize]
-                )
-            }
-            _ => self.src[span.start as usize..span.end as usize].to_owned(),
-        };
-        let pos = self.pos(span);
+        let text = cuecue_format::debug_expr(self.ast, self.src, src);
+        let pos = self.pos_of(src);
         self.errors.push(CompileError {
             path: self.path.join("."),
             prev: None,
@@ -332,27 +328,32 @@ impl Compiler<'_> {
         });
     }
 
-    /// Collects the terms of a syntactically consecutive disjunction with their default marks.
-    fn flatten_or(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
-        crate::engine::grow_stack(|| self.flatten_or_inner(e, out));
+    /// A synthetic predeclared range has its own source (Go's `BuiltinRange.expr`).
+    pub(super) fn range_source(&self, id: ExprId, separator: &str) -> Option<String> {
+        let (_, (lo, hi, kind)) = range(self.prog.ranges.get(&id)?)?;
+        let mut s = String::new();
+        if kind == Kind::INT {
+            s.push_str("__int");
+            s.push_str(separator);
+        }
+        s.push_str(">=");
+        s.push_str(lo?);
+        if let Some(hi) = hi {
+            s.push_str(separator);
+            s.push_str("<=");
+            s.push_str(hi);
+        }
+        Some(s)
     }
 
-    fn flatten_or_inner(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
-        match self.ast[e].kind {
-            ExprKind::Binary {
-                op: BinaryOp::Or,
-                x,
-                y,
-            } => {
-                self.flatten_or(x, out);
-                self.flatten_or(y, out);
-            }
-            ExprKind::Unary {
-                op: UnaryOp::Default,
-                x,
-            } => out.push((self.expr(x), true)),
-            _ => out.push((self.expr(e), false)),
+    pub(super) fn term_text(&self, src: AstExpr, id: ExprId) -> String {
+        if let Some(text) = self.range_source(id, "&") {
+            return text;
         }
+        if matches!(self.prog.ir(id), Ir::Bottom(Some(_))) {
+            return "_".into();
+        }
+        cuecue_format::debug_expr(self.ast, self.src, self.source_expr(src))
     }
 
     /// Predeclared identifiers: basic types, builtins and integer/float ranges.
@@ -512,5 +513,34 @@ pub(crate) fn builtin_range_name(cs: &[&Value], has_int: bool) -> Option<&'stati
             _ => false,
         };
         (int == has_int && same_hi && eq(lo, rlo)).then_some(name)
+    })
+}
+
+/// Go's `addDisjunctionElem`. Parentheses end a consecutive chain of terms.
+pub(super) fn or_terms(
+    ast: &cuecue_syntax::Ast,
+    x: AstExpr,
+    y: AstExpr,
+) -> impl Iterator<Item = (AstExpr, bool)> {
+    let mut pending = vec![(y, false), (x, false)];
+    std::iter::from_fn(move || {
+        loop {
+            let (term, marked) = pending.pop()?;
+            match ast[term].kind {
+                ExprKind::Binary {
+                    op: BinaryOp::Or,
+                    x,
+                    y,
+                } => {
+                    pending.push((y, marked));
+                    pending.push((x, marked));
+                }
+                ExprKind::Unary {
+                    op: UnaryOp::Default,
+                    x,
+                } => pending.push((x, true)),
+                _ => return Some((term, marked)),
+            }
+        }
     })
 }

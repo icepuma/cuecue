@@ -34,6 +34,7 @@
 )]
 
 mod convert;
+mod debug;
 mod doc;
 mod lower;
 mod render;
@@ -42,6 +43,7 @@ mod style;
 pub mod tree;
 mod v1;
 
+pub use debug::debug_expr;
 pub use simplify::doc_comments;
 pub use tree::{Comment, Constraint, FieldData, Node, NodeId, Pos, RelPos, Str, Tree};
 
@@ -158,6 +160,12 @@ pub fn format_source(src: &str, opts: &FormatOptions) -> Result<String, FormatEr
     Ok(print(&mut tree, root, opts))
 }
 
+/// Print one expression with the layout rules of Go's `format.Node`.
+pub fn format_expr(ast: &Ast, src: &str, id: cuecue_syntax::ExprId) -> String {
+    let (mut tree, root) = lower::expression(ast, src, id);
+    print(&mut tree, root, &FormatOptions::default())
+}
+
 /// Prints a hand-built tree rooted at `root` (a [`Node::File`], a declaration or an
 /// expression) as CUE. Nodes without positions get the default layout; set [`RelPos`]
 /// hints (e.g. [`RelPos::Newline`] on a field) to force breaks.
@@ -207,7 +215,11 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
         },
         prefix: "",
     };
-    let mut out = String::with_capacity(tree.source().len() + 64);
+    let mut out = if matches!(tree.node(root), Node::File { .. }) {
+        String::with_capacity(tree.source().len() + 64)
+    } else {
+        String::new()
+    };
     render::render(&c.d, &cfg, d, &mut out);
     out
 }

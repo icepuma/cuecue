@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use cuecue_syntax::{BinaryOp, Constraint, ExprId as AstExpr, ExprKind, Param, UnaryOp};
+use cuecue_syntax::{BinaryOp, Constraint, ExprKind, Param};
 
 use super::{Binding, CompileError, Compiler, Frame};
 use crate::ir::{ArcType, ExprId, FuncLit, FuncParam, Ir, Pos};
@@ -180,77 +180,45 @@ impl Compiler<'_> {
     /// parameter's constraint or default.
     fn check_param_marks(&mut self, i: usize, p: &Param, param: &FuncParam) -> Option<ExprId> {
         let name = self.param_display(i, param);
-        let mut terms = Vec::new();
-        self.or_terms(p.value, &mut terms);
-        if terms.iter().any(|(_, d)| *d) {
+        if let Ir::Disjunction {
+            elems,
+            has_defaults: true,
+        } = self.prog.ir(param.value?)
+            && let ExprKind::Binary {
+                op: BinaryOp::Or,
+                x,
+                y,
+            } = self.ast[self.source_expr(p.value)].kind
+        {
             let mut others = Vec::new();
             let mut def = None;
-            for &(t, marked) in &terms {
-                let s = self.debug_str(t);
-                match (marked, &def) {
-                    (false, _) => others.push(s),
-                    (true, None) => def = Some((s, t)),
-                    (true, Some(_)) => {}
+            for ((src, _), &(term, marked)) in super::expr::or_terms(self.ast, x, y).zip(elems) {
+                if !marked {
+                    others.push(self.term_text(src, term));
+                } else if def.is_none() {
+                    def = Some((self.term_text(src, term), self.prog.pos(term)));
                 }
             }
-            let (def, at) = def.map_or((String::new(), None), |(s, t)| (s, Some(t)));
+            let (def, pos) = def?;
             let mut suggestion = format!("{} = {def}", others.join(" | "));
             if p.label.is_some() {
                 suggestion = format!("{name}: {suggestion}");
             }
-            let pos = at.map_or(param.pos, |t| self.pos_of(t));
             let msg = format!(
                 "parameter {name}: default mark not allowed in a constraint; write {suggestion} instead"
             );
             return Some(self.err(pos, msg));
         }
-        let d = p.default?;
-        terms.clear();
-        self.or_terms(d, &mut terms);
-        let marked = terms.iter().find(|(_, m)| *m)?;
-        let pos = self.pos_of(marked.0);
+        let Ir::Disjunction {
+            elems,
+            has_defaults: true,
+        } = self.prog.ir(param.default?)
+        else {
+            return None;
+        };
+        let pos = self.prog.pos(elems.iter().find(|(_, marked)| *marked)?.0);
         let msg = format!("parameter {name}: a default cannot itself carry a default mark");
         Some(self.err(pos, msg))
-    }
-
-    /// The terms of `e` if it is a disjunction (Go's `DisjunctionExpr`, which a parenthesis
-    /// does not hide), with their default marks.
-    fn or_terms(&self, mut e: AstExpr, out: &mut Vec<(AstExpr, bool)>) {
-        while let ExprKind::Paren(x) = self.ast[e].kind {
-            e = x;
-        }
-        if let ExprKind::Binary {
-            op: BinaryOp::Or, ..
-        } = self.ast[e].kind
-        {
-            self.flatten_or_terms(e, out);
-        }
-    }
-
-    fn flatten_or_terms(&self, e: AstExpr, out: &mut Vec<(AstExpr, bool)>) {
-        match self.ast[e].kind {
-            ExprKind::Binary {
-                op: BinaryOp::Or,
-                x,
-                y,
-            } => {
-                self.flatten_or_terms(x, out);
-                self.flatten_or_terms(y, out);
-            }
-            ExprKind::Unary {
-                op: UnaryOp::Default,
-                x,
-            } => out.push((x, true)),
-            _ => out.push((e, false)),
-        }
-    }
-
-    /// Go's `astinternal.DebugStr` of a parameter term: its source text.
-    // ponytail: source text, not DebugStr's normalised printing; differs only for terms
-    // written with unusual spacing or comments.
-    fn debug_str(&self, e: AstExpr) -> String {
-        let span = self.ast[e].span;
-        self.src[span.start as usize..span.end as usize].to_owned()
     }
 
     /// The labels of a call's arguments (Go's `CallExpr.ArgLabels`); empty when the call

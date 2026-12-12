@@ -41,7 +41,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `cue trim` | 89 / 92 | Previous trim suite result. |
-| Open entries in `docs/SHORTCUTS.md` | 6 | plus the Go-limit table |
+| Open entries in `docs/SHORTCUTS.md` | 5 | plus the Go-limit table |
 
 ## Checklist
 

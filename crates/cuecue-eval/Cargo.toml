@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cuecue-format = { path = "../cuecue-format" }
 cuecue-num = { path = "../cuecue-num" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 regex = { workspace = true }

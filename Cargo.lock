@@ -328,6 +328,7 @@ dependencies = [
 name = "cuecue-eval"
 version = "0.1.0"
 dependencies = [
+ "cuecue-format",
  "cuecue-num",
  "cuecue-syntax",
  "regex",

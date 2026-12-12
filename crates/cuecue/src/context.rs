@@ -776,7 +776,11 @@ impl Context {
     /// Parses and compiles `text`, registered as file `fi`, as an anonymous package.
     fn compile_file(&mut self, fi: usize, text: &str, scope: Option<&str>) -> Result<Value, Error> {
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
-        let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(file));
+        let parsed = cuecue_syntax::parse_file_with(
+            text,
+            cuecue_syntax::FileId(file),
+            &cuecue_syntax::ParseOptions::default().with_node_comments(),
+        );
         if let Some(d) = parsed.diagnostics.first() {
             return Err(Error {
                 diagnostics: vec![Diagnostic {
@@ -840,7 +844,7 @@ impl Context {
         // It must be one expression: a file of a single embedded declaration, at the language
         // version of the instance loaded last (`--language-version`), as Go parses flag
         // expressions.
-        let mut popts = cuecue_syntax::ParseOptions::default();
+        let mut popts = cuecue_syntax::ParseOptions::default().with_node_comments();
         if !self.rt.language_version().is_empty() {
             popts = popts.with_version(self.rt.language_version());
         }
@@ -1604,6 +1608,23 @@ mod tests {
             super::split_path(r#"a: "x\(b: 1)y": c:"#),
             ["a", r#" "x\(b: 1)y""#, " c"]
         );
+    }
+
+    #[test]
+    fn diagnostic_comments_on_parameter_fields() {
+        let src =
+            "@experiment(functions)\na: func(x: int & > 0 | *{a: 1, // hi\n b: 2}) -> int: x\n";
+        let mut ctx = super::Context::new();
+        for err in [
+            ctx.compile_source("x.cue", src).unwrap_err(),
+            ctx.compile_str("x.cue", src).unwrap_err(),
+        ] {
+            assert!(
+                err.to_string()
+                    .contains("write x: int&>0 = {<[l5// hi] a: 1>, b: 2} instead"),
+                "{err}"
+            );
+        }
     }
 
     fn export_err(src: &str) -> Vec<(String, Vec<String>)> {

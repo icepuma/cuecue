@@ -351,6 +351,8 @@ pub(crate) enum Clause {
         key: Option<Label>,
         value: Label,
         src: ExprId,
+        /// Canonical CUE for the source expression, before IR rewrites.
+        source: Arc<str>,
         /// Where the clause is written.
         pos: Pos,
     },

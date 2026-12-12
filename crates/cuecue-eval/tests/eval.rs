@@ -956,3 +956,35 @@ fn infer_builtins_only_for_unresolved_identifiers() {
         r#"reference "ambiguous" not found"#
     );
 }
+
+#[test]
+fn diagnostic_source_expressions() {
+    fails(
+        "x: [for v in int8 {v}]",
+        "cannot range over __int & >=-128 & <=127 (found int, want list or struct)",
+    );
+    fails(
+        "x: (>= (1 + 2)) + 1",
+        "invalid operand (>=(1+2)) ('+' requires concrete value)",
+    );
+    fails(
+        "@experiment(functions)\na: func(x: int8 | *2) -> int: x",
+        "write x: __int&>=-128&<=127 = 2 instead",
+    );
+    fails(
+        "a: [for x in (1+2*3) {x}]",
+        "cannot range over 1 + 2*3 (found int, want list or struct)",
+    );
+    fails(
+        "b: [for x in (4+5)*6 {x}]",
+        "cannot range over (4 + 5) * 6 (found int, want list or struct)",
+    );
+    fails(
+        "@experiment(functions)\na: func(x: int & > 0 | *( 1 +  2 )) -> int: x",
+        "write x: int&>0 = 1+2 instead",
+    );
+    fails(
+        "@experiment(functions)\nb: func(x: { a  :int,b?:string } | *{a: 1}) -> int: 1",
+        "write x: {a: int, b?: string} = {a: 1} instead",
+    );
+}
