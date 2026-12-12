@@ -1326,10 +1326,12 @@ impl Context {
             .collect();
         let parsed = self.parse_injections(inst, base)?;
         let injections = injections(&parsed);
-        let scope = if inst.import_path.is_empty() {
-            key.as_str()
-        } else {
+        // Go qualifies hidden fields with build.Instance.ID(). The cache key is
+        // private to this context and can contain a filesystem path.
+        let scope = if inst.id.is_empty() {
             inst.import_path.as_str()
+        } else {
+            inst.id.as_str()
         };
         self.rt
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
@@ -1603,6 +1605,43 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_imports_and_hidden_labels_use_package_paths() {
+        let files = [
+            (
+                "cue.mod/module.cue",
+                "module: \"example.org/app\"\nlanguage: version: \"v0.18.0\"\n",
+            ),
+            (
+                "schema/base.cue",
+                "package schema\n#Base: [{_x: 1}]\n#Id: 2\n",
+            ),
+            (
+                "root.cue",
+                "package app\nimport s \"example.org/app/schema\"\nx: {v: s.#Id} & s.#Base\ny: {_x: 1} & []\n",
+            ),
+        ];
+        let fs: cuecue_load::MemFs = files
+            .into_iter()
+            .map(|(p, s)| (p.to_owned(), s.to_owned()))
+            .collect();
+        let mut ctx = super::Context::new();
+        let v = ctx.load(&fs, "", &[".".into()]).unwrap()[0];
+        let err = ctx.export_json(v).unwrap_err();
+        let msgs: Vec<_> = err.diagnostics.iter().map(|d| d.msg.as_str()).collect();
+        assert_eq!(
+            msgs,
+            [
+                r#"conflicting values {v:"example.org/app/schema".#Id} and [{_x(example.org/app/schema):1}] (mismatched types struct and list)"#,
+                "conflicting values {_x(example.org/app@v0):1} and [] (mismatched types struct and list)",
+            ]
+        );
+        assert_eq!(
+            export_err("y: {_x: 1} & []")[0].0,
+            "conflicting values {_x:1} and [] (mismatched types struct and list)"
+        );
+    }
+
+    #[test]
     fn label_paths() {
         assert_eq!(
             super::split_path(r#"a: "x\(b: 1)y": c:"#),
@@ -1635,6 +1674,44 @@ mod tests {
             .into_iter()
             .map(|d| (d.msg, d.positions))
             .collect()
+    }
+
+    #[test]
+    fn interpolation_preserves_the_source_of_each_disjunction_error() {
+        for (src, path, positions) in [
+            (
+                r#"y: "\((1|2) & 3)""#,
+                "y",
+                &["./x.cue:1:4", "./x.cue:1:7"][..],
+            ),
+            (
+                r#"x: (1|2) & 3
+y: "\(x)""#,
+                "x",
+                &["./x.cue:2:4"][..],
+            ),
+            (r#"y: ({x: (1|2) & 3, z: "\(x)"} & {}).z"#, "x", &[][..]),
+        ] {
+            let mut ctx = super::Context::new();
+            let root = ctx.compile_str("x.cue", src).unwrap();
+            let y = ctx.compile_expr(root, "y").unwrap();
+            let errors = ctx.export_json(y).unwrap_err().diagnostics;
+            assert_eq!(errors.len(), 3, "{errors:?}");
+            assert_eq!(errors[0].positions, positions);
+            for (d, msg) in errors.iter().zip([
+                "2 errors in empty disjunction:",
+                "conflicting values 1 and 3",
+                "conflicting values 2 and 3",
+            ]) {
+                assert_eq!(d.path, path);
+                let prefix = if positions.is_empty() {
+                    ""
+                } else {
+                    "invalid interpolation: "
+                };
+                assert_eq!(d.msg, format!("{prefix}{msg}"));
+            }
+        }
     }
 
     #[test]

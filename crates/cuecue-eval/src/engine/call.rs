@@ -602,12 +602,14 @@ impl Engine {
         args.extend(vd.args.iter().cloned());
         let mut arg_pos = vec![Pos::NONE];
         arg_pos.extend(&vd.arg_pos);
-        // Validators over arbitrary values (`matchN`, `list.MatchN`) and those without
-        // arguments (`time.Time`) print by name only.
-        let shown = match self.registry.func(vd.func) {
-            Some(f) if f.raw || vd.args.is_empty() => f.name.clone(),
-            _ => self.fmt_value(&Value::Validator(Arc::new(vd.clone()))),
-        };
+        // Go's validateWithBuiltin uses the raw qualified name and omits raw arguments.
+        let mut shown = String::new();
+        if let Some(f) = self.registry.func(vd.func) {
+            shown.push_str(&f.name);
+            if !f.raw && !vd.args.is_empty() {
+                self.write_validator_args(&mut shown, &vd.args, 0);
+            }
+        }
         match self.call_func_as(
             (vd.func, &[]),
             args,

@@ -90,6 +90,18 @@ impl Bottom {
         w
     }
 
+    /// Go errors.Wrapf applies the wrapper to every member of an error list.
+    pub(crate) fn wrapped_at(&self, own: &str, pos: Pos) -> Bottom {
+        let mut w = self.wrapped(own).first_at(pos);
+        w.primary |= !pos.is_none();
+        w.children = self
+            .children
+            .iter()
+            .map(|b| b.wrapped_at(own, pos).arc())
+            .collect();
+        w
+    }
+
     /// Go's one-element `errors.list` of this error: its message is the error's own
     /// (`list.Msg`), without what it wraps (a list does not unwrap).
     #[must_use]

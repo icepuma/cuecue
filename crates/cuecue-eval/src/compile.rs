@@ -22,7 +22,7 @@ use cuecue_syntax::{Ast, ExprId as AstExpr, Span};
 use crate::builtin::Registry;
 use crate::hash::{FxMap, FxSet};
 use crate::ir::{ExprId, Ir, LetId, PkgId, Pos, Program};
-use crate::label::{Interner, Label};
+use crate::label::{Interner, Label, Sym};
 
 /// One parsed file of a package.
 #[derive(Clone, Copy, Debug)]
@@ -79,8 +79,8 @@ enum Binding {
     FieldValue(Label),
     /// The label of a regular field, as a string (`a~(K,V)`'s `K`).
     LabelString(Label),
-    /// An import; whether its name was written in the spec and differs from the default one.
-    Import(PkgId, bool),
+    /// Resolved package, import path, and whether the name differs from the default.
+    Import(PkgId, Sym, bool),
     /// An import of a builtin package that does not exist (reported where it is imported):
     /// the bottom its references evaluate to.
     UndefinedBuiltin(ExprId),
@@ -407,7 +407,10 @@ impl<'a> Compiler<'a> {
         match (self.imports)(&path) {
             Some(pkg) => {
                 frame.imports.push((name.as_str().into(), what, pos));
-                frame.names.insert(name.into(), Binding::Import(pkg, alias));
+                let path = self.int.intern(&path);
+                frame
+                    .names
+                    .insert(name.into(), Binding::Import(pkg, path, alias));
             }
             // Go's `Runtime.buildSpec`: a path without a dot names a builtin package. Its name
             // still resolves to the import (Go's `ImportReference` without an instance), which
@@ -651,12 +654,12 @@ impl<'a> Compiler<'a> {
                 self.prog.ref_names.insert(x, Arc::from(name));
                 Ir::Index { x, index }
             }
-            Some(Binding::Import(p, alias)) => {
+            Some(Binding::Import(p, path, alias)) => {
                 self.used_imports.insert(name.into());
                 let id = self.add(Ir::Import(p), pos);
-                if alias {
-                    self.prog.import_aliases.insert(id, Arc::from(name));
-                }
+                self.prog
+                    .import_specs
+                    .insert(id, (path, alias.then(|| Arc::from(name))));
                 return id;
             }
             Some(Binding::UndefinedBuiltin(bottom)) => {
@@ -805,10 +808,13 @@ mod tests {
             src,
         }]);
         assert!(c.errors.is_empty(), "{:?}", c.errors);
-        let aliases: Vec<_> = prog.import_aliases.values().map(|a| &**a).collect();
-        assert_eq!(aliases, ["_s"]);
-        let id = *prog.import_aliases.keys().next().unwrap();
-        assert_eq!(prog.import_alias(id), Some("_s"));
+        let mut imports: Vec<_> = prog
+            .import_specs
+            .iter()
+            .map(|(e, (path, _))| (int.str(*path), prog.import_alias(*e)))
+            .collect();
+        imports.sort_unstable();
+        assert_eq!(imports, [("list", None), ("strings", Some("_s"))]);
     }
 
     #[test]

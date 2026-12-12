@@ -109,7 +109,7 @@ impl Engine {
             Ir::Import(p) => {
                 s.push(OPEN);
                 s.push_str("import;");
-                s.push_str(self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str()));
+                self.write_import_ref(s, e, *p);
                 s.push(CLOSE);
             }
             Ir::Selector { x, label } => {
@@ -318,8 +318,14 @@ impl Engine {
         }
     }
 
-    /// Go's `printer.label`: a string label quoted, others as selectors.
-    fn debug_label(&self, l: crate::label::Label) -> String {
+    /// Go's `printer.label` qualifies hidden fields with the declaring package ID.
+    pub(super) fn debug_label(&self, l: crate::label::Label) -> String {
+        if l.is_hidden()
+            && let Some((name, pkg)) = self.int.str(l.sym()).split_once('\0')
+            && pkg != "_"
+        {
+            return format!("{name}({pkg})");
+        }
         let sel = l.selector(&self.int);
         if sel.is_empty() {
             return quote("");

@@ -1,5 +1,6 @@
 //! Printing values as CUE syntax, for messages.
 
+use crate::builtin::FuncId;
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, ListElem, UnOp};
@@ -15,7 +16,50 @@ fn bytes_lit(b: &[u8]) -> String {
     format!("'{body}'")
 }
 
+fn write_import(s: &mut String, path: &str) {
+    if crate::label::is_identifier(path) {
+        s.push_str(path);
+    } else {
+        s.push_str(&quote(path));
+    }
+}
+
 impl Engine {
+    // Go's compact printer writes the package as a label and the member as an identifier.
+    fn write_builtin(&self, s: &mut String, id: FuncId) {
+        let Some(f) = self.registry.func(id) else {
+            return;
+        };
+        if let Some((path, member)) = f.name.rsplit_once('.') {
+            write_import(s, path);
+            s.push('.');
+            s.push_str(member);
+        } else {
+            s.push_str(&f.name);
+        }
+    }
+
+    pub(super) fn write_validator_args(&mut self, s: &mut String, args: &[Value], depth: u32) {
+        s.push('(');
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                s.push_str(", ");
+            }
+            self.write_value(s, a, depth + 1);
+        }
+        s.push(')');
+    }
+
+    /// Go's ImportReference keeps the import spec's path. Only an inferred import
+    /// has no spec and takes its path from the registered package.
+    pub(super) fn write_import_ref(&self, s: &mut String, e: ExprId, p: crate::ir::PkgId) {
+        let path = match self.prog.import_specs.get(&e) {
+            Some((path, _)) => self.int.str(*path),
+            None => self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str()),
+        };
+        write_import(s, path);
+    }
+
     /// Formats a value as CUE syntax (compact, for error messages).
     pub(crate) fn fmt_value(&mut self, v: &Value) -> String {
         let mut s = String::new();
@@ -37,28 +81,10 @@ impl Engine {
                 self.write_value(s, x, depth + 1);
             }
             Value::Validator(vd) => {
-                let name = self
-                    .registry
-                    .func(vd.func)
-                    .map_or_else(String::new, |f| f.name.clone());
-                // Go prints a BuiltinValidator as a call, `time.Time()` included.
-                s.push_str(&name);
-                s.push('(');
-                for (i, a) in vd.args.iter().enumerate() {
-                    if i > 0 {
-                        s.push_str(", ");
-                    }
-                    self.write_value(s, a, depth + 1);
-                }
-                s.push(')');
+                self.write_builtin(s, vd.func);
+                self.write_validator_args(s, &vd.args, depth);
             }
-            Value::Func(f, _) => {
-                let name = self
-                    .registry
-                    .func(*f)
-                    .map_or_else(String::new, |f| f.name.clone());
-                s.push_str(&name);
-            }
+            Value::Func(f, _) => self.write_builtin(s, *f),
             Value::Fn(f) => self.write_func_value(s, f, true),
             Value::Bottom(b) => self.write_bottom(s, b, None),
             Value::Vertex(w) => self.write_vertex(s, *w, depth),
@@ -284,7 +310,7 @@ impl Engine {
                     s.push(',');
                 }
                 first = false;
-                s.push_str(&ax.label.selector(&self.int));
+                s.push_str(&self.debug_label(ax.label));
                 match ax.arc_type {
                     ArcType::Optional => s.push('?'),
                     ArcType::Required => s.push('!'),
@@ -414,25 +440,19 @@ impl Engine {
                 }
                 s.push(']');
             }
-            Ir::FieldRef { label, .. } => s.push_str(&label.selector(&self.int)),
+            Ir::FieldRef { label, .. } => s.push_str(&self.debug_label(*label)),
             Ir::LabelRef { .. } | Ir::ValueRef { .. } => {
                 s.push_str(self.prog.ref_names.get(&e).map_or("_", |n| &**n));
             }
-            Ir::LetRef { id, .. } => self.write_expr(s, self.prog.let_expr(*id), d),
+            Ir::LetRef { id, .. } => s.push_str(self.prog.let_name(*id)),
             Ir::SelfRef => s.push_str("self"),
             Ir::Outer { x, .. } => self.write_expr(s, *x, d),
-            Ir::Import(p) => {
-                let path = self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str());
-                s.push_str(path);
-            }
-            Ir::Builtin(f) => {
-                let name = self.registry.func(*f).map_or("", |f| f.name.as_str());
-                s.push_str(name);
-            }
+            Ir::Import(p) => self.write_import_ref(s, e, *p),
+            Ir::Builtin(f) => self.write_builtin(s, *f),
             Ir::Selector { x, label } => {
                 self.write_expr(s, *x, d);
                 s.push('.');
-                s.push_str(&label.selector(&self.int));
+                s.push_str(&self.debug_label(*label));
             }
             Ir::Index { x, index } => {
                 self.write_expr(s, *x, d);
@@ -525,7 +545,7 @@ impl Engine {
         };
         match decl {
             Decl::Field { label, arc, value } => {
-                s.push_str(&label.selector(&self.int));
+                s.push_str(&self.debug_label(*label));
                 s.push_str(suffix(arc));
                 s.push(':');
                 self.write_expr(s, *value, depth);
@@ -653,7 +673,32 @@ mod tests {
     }
 
     #[test]
+    fn builtin_package_is_a_label() {
+        use crate::builtin::{Package, Val};
+        use crate::kind::Kind;
+        use crate::value::{Validator, Value};
+
+        let mut registry = Registry::with_core();
+        let path = "example.org/check";
+        registry.register(
+            Package::new(path).validator("Valid", &[Kind::STRING], |_| Ok(Val::bool(true))),
+        );
+        let id = registry.lookup(path, "Valid").unwrap();
+        let mut rt = Runtime::new(registry);
+        let validator = Value::Validator(Validator::bare(id, vec![]).into());
+        assert_eq!(
+            rt.eng.fmt_value(&validator),
+            r#""example.org/check".Valid()"#
+        );
+        assert_eq!(
+            rt.eng.fmt_value(&Value::Func(id, None)),
+            r#""example.org/check".Valid"#
+        );
+    }
+
+    #[test]
     fn compact_source_form() {
+        assert_eq!(exprs("let _source = 1\na: {v: _source}"), ["{v:_source}"]);
         let got = exprs(
             "a: {x: 1, y?: string, [=~\"^z\"]: int, ...}\nb: [1, \"s\", ...int]\n\
              c: *1 | >2 & <5\nd: a.x + len(b)\n",

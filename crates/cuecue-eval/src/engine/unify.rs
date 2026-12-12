@@ -47,6 +47,8 @@ pub(crate) struct NodeCtx {
     pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
     pub(crate) comps: Vec<Pending>,
     pub(crate) disjunctions: Vec<Disj>,
+    /// Internal scalar reads whose remaining tasks belong to this rooted task.
+    deferred_reads: Vec<NodeCtx>,
     /// Pre-v0.18 struct literals embedding a definition: (literal, first group index, env).
     pub(crate) legacy: Vec<(crate::ir::StructId, usize, EnvId)>,
     /// Vertices already unified in, with the closedness context of the first time. A vertex
@@ -109,6 +111,7 @@ impl NodeCtx {
             pending: Vec::new(),
             comps: Vec::new(),
             disjunctions: Vec::new(),
+            deferred_reads: Vec::new(),
             seen: Vec::new(),
             aliases: Vec::new(),
             legacy: Vec::new(),
@@ -178,6 +181,10 @@ impl NodeCtx {
 impl Engine {
     /// Processes all conjuncts of `v` (see module docs of `engine`).
     pub(crate) fn expand(&mut self, v: VertexId) {
+        self.expand_to(v, false);
+    }
+
+    pub(super) fn expand_to(&mut self, v: VertexId, scalar_known: bool) {
         // Each evaluation runs its tasks in its own mode: what a lookup ran ahead
         // (`attemptOnly`) ends at the vertices it looked in.
         let attempt = std::mem::replace(&mut self.attempt_only, false);
@@ -193,7 +200,7 @@ impl Engine {
             Vec::new()
         };
         let start = self.blocked_reads.len();
-        crate::engine::grow_stack(|| self.expand_inner(v));
+        crate::engine::grow_stack(|| self.expand_inner(v, scalar_known));
         let target = self.store.deref(v);
         let x = self.store.v(target);
         if self.depth == 0 || x.err.as_ref().is_none_or(|e| e.code != ErrCode::Cycle) {
@@ -227,7 +234,7 @@ impl Engine {
         }
     }
 
-    fn expand_inner(&mut self, v: VertexId) {
+    fn expand_inner(&mut self, v: VertexId, scalar_known: bool) {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         // A vertex that failed only because a vertex it refers to was still being evaluated
@@ -270,8 +277,7 @@ impl Engine {
         self.settle(&mut ctx);
         self.reembed(&mut ctx);
         if self.finish_sharing(&mut ctx) {
-            self.drop_comps(&mut ctx);
-            self.stat_keep_infos(&mut ctx);
+            self.complete_tasks(ctx);
             self.leave();
             return;
         }
@@ -301,16 +307,27 @@ impl Engine {
         if ctx.disjunctions.is_empty() && self.in_disjunct(v) {
             self.check_closedness(v);
         }
-        // Go's Disjunctions task runs whatever errors the node has: the disjuncts inherit them.
-        if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
-            self.process_disjunctions(&mut ctx);
+        // A scalar read can finish before the disjunction task. An internal
+        // field has no independent finalizer. Go's rootedTaskNode schedules
+        // its remaining work on the innermost rooted reader.
+        let x = self.store.v(v);
+        if scalar_known
+            && x.in_temp
+            && x.scalar.is_some()
+            && x.err.is_none()
+            && !ctx.disjunctions.is_empty()
+            && !self.parked.is_empty()
+        {
+            let owner = self
+                .parked
+                .iter()
+                .rposition(|c| !self.store.v(c.v).in_temp)
+                .unwrap_or(self.parked.len() - 1);
+            self.parked[owner].deferred_reads.push(ctx);
+            self.leave();
+            return;
         }
-        self.drop_comps(&mut ctx);
-        self.stat_keep_infos(&mut ctx);
-        let vx = self.store.vm(v);
-        if vx.status == Status::Expanding {
-            vx.status = Status::Expanded;
-        }
+        self.complete_tasks(ctx);
         if self
             .store
             .v(v)
@@ -324,6 +341,30 @@ impl Engine {
             }
         }
         self.leave();
+    }
+
+    fn complete_tasks(&mut self, mut ctx: NodeCtx) {
+        let v = ctx.v;
+        if !ctx.disjunctions.is_empty() && self.init_arcs(v) {
+            self.process_disjunctions(&mut ctx);
+        }
+        // Go processDeferred takes over a failed read only when the reader
+        // has no error of its own.
+        for read in std::mem::take(&mut ctx.deferred_reads) {
+            let w = read.v;
+            crate::engine::grow_stack(|| self.complete_tasks(read));
+            if self.store.v(v).err.is_none()
+                && let Some(b) = self.store.v(self.store.deref(w)).err.clone()
+            {
+                self.add_err(v, b);
+            }
+        }
+        self.drop_comps(&mut ctx);
+        self.stat_keep_infos(&mut ctx);
+        let vx = self.store.vm(v);
+        if vx.status == Status::Expanding {
+            vx.status = Status::Expanded;
+        }
     }
 
     /// The comprehension tasks of `ctx` that never ran, dropped with it.

@@ -76,7 +76,7 @@ impl Engine {
             | Ir::Import(_) => match self.resolve(e, env) {
                 // Go's `unifyNode`: a finalized value whose field failed is that error.
                 Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
-                Ok(Some(w)) => match self.value_of(w) {
+                Ok(Some(w)) => match self.read_operand(w) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to. So is one whose evaluation only
                     // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
@@ -132,7 +132,9 @@ impl Engine {
             }
         };
         match v {
-            Value::Bottom(b) if b.pos.is_empty() => Value::Bottom(Arc::new((*b).clone().at(pos))),
+            Value::Bottom(b) if b.pos.is_empty() && b.children.is_empty() => {
+                Value::Bottom(Arc::new((*b).clone().at(pos)))
+            }
             v => v,
         }
     }
@@ -161,7 +163,8 @@ impl Engine {
         while let Some(c) = cur {
             let x = self.store.v(c);
             let next = x.parent;
-            let repeats = if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e)) {
+            let inline = x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e));
+            let repeats = if inline {
                 self.same_inline_site(parent, c)
             } else {
                 // A field whose value selects from this expression, copied below itself
@@ -169,8 +172,16 @@ impl Engine {
                 c != parent && self.selects_from(c, e)
             };
             if repeats {
-                let b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
-                return Err(Value::bottom(b.at(pos)));
+                // Go's reportCycleError names the vertex that re-entered the
+                // expression. A fresh inline vertex has no parent, but a copied
+                // field already has a path in the enclosing value.
+                let mut b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
+                b.path = Some(if inline {
+                    Vec::new()
+                } else {
+                    self.err_path(parent)
+                });
+                return Err(Value::bottom(b.at(pos).primary_if_placed()));
             }
             cur = next;
         }
@@ -230,8 +241,17 @@ impl Engine {
                 .is_some_and(|e| e.code == crate::error::ErrCode::Cycle)
     }
 
+    fn read_operand(&mut self, w: VertexId) -> Value {
+        self.expand_to(w, true);
+        self.expanded_value(w)
+    }
+
     pub(crate) fn value_of(&mut self, w: VertexId) -> Value {
         self.expand(w);
+        self.expanded_value(w)
+    }
+
+    fn expanded_value(&mut self, w: VertexId) -> Value {
         let w = self.store.deref(w);
         let x = self.store.v(w);
         if x.status == Status::Expanding {
@@ -755,6 +775,9 @@ impl Engine {
                     out.extend_from_slice(b"null");
                     continue;
                 }
+                Value::Bottom(b) if inline.is_some() && b.pos.is_empty() => {
+                    (*b).clone().at(self.prog.pos(x)).arc()
+                }
                 Value::Bottom(b) => b,
                 other => {
                     let s = self.fmt_value(&other);
@@ -795,9 +818,7 @@ impl Engine {
         }
         // Go wraps the error: `errors.Wrapf(err, Pos(x), "invalid interpolation")`.
         if let Some(b) = err {
-            let mut w = b.wrapped("invalid interpolation");
-            w.pos = vec![self.prog.pos(e)];
-            return Value::bottom(w.at_all(&b.pos).primary());
+            return Value::bottom(b.wrapped_at("invalid interpolation", self.prog.pos(e)));
         }
         if bytes {
             Value::Bytes(Arc::from(out))

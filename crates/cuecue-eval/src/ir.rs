@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::builtin::FuncId;
 use crate::kind::Kind;
-use crate::label::Label;
+use crate::label::{Label, Sym};
 use crate::num::Num;
 
 /// Index of an IR expression in the [`Program`].
@@ -445,9 +445,9 @@ pub(crate) struct Program {
     /// The struct literals whose first declaration is written after a blank line (such as
     /// the first of a file after its package clause): Go's `token.NewSection` position.
     pub(crate) first_sections: crate::hash::FxSet<StructId>,
-    /// Import names written in the import spec that differ from the package's default name
-    /// (`import _s "strings"`), by the [`Ir::Import`] expressions referring to them.
-    pub(crate) import_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
+    /// The path as imported and any non-default alias, by [`Ir::Import`]. Different
+    /// import specs can resolve to the same package.
+    pub(crate) import_specs: crate::hash::FxMap<ExprId, (Sym, Option<Arc<str>>)>,
     /// The source text of each [`Ir::Func`].
     pub(crate) func_srcs: crate::hash::FxMap<ExprId, Arc<str>>,
 }
@@ -528,7 +528,7 @@ impl Program {
     /// The import name written for an [`Ir::Import`], if it differs from the default name.
     #[allow(dead_code)]
     pub(crate) fn import_alias(&self, id: ExprId) -> Option<&str> {
-        self.import_aliases.get(&id).map(|n| &**n)
+        self.import_specs.get(&id)?.1.as_deref()
     }
 
     /// The source text of a function literal.

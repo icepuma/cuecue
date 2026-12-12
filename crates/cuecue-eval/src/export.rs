@@ -148,7 +148,25 @@ impl Engine {
         if x.errs.is_empty() {
             Ok(out)
         } else {
+            // Go Value.toErr wraps each error with the exported value. A
+            // pathless error uses that value's path, even in a nested field.
+            if !x.path.is_empty() {
+                for e in &mut x.errs {
+                    apply_value_path(&mut e.err, &x.path);
+                }
+            }
             Err(x.errs)
+        }
+    }
+}
+
+fn apply_value_path(err: &mut Arc<Bottom>, path: &[Label]) {
+    if err.path.as_ref().is_some_and(Vec::is_empty) {
+        Arc::make_mut(err).path = Some(path.to_vec());
+    }
+    if !err.children.is_empty() {
+        for child in &mut Arc::make_mut(err).children {
+            apply_value_path(child, path);
         }
     }
 }
