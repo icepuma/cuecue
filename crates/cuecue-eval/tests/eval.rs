@@ -5,7 +5,7 @@ use cuecue_eval::builtin::Registry;
 use cuecue_eval::{Runtime, SourceFile};
 use cuecue_syntax::{FileId, parse_file};
 
-fn export(src: &str) -> Result<String, String> {
+fn compile(src: &str) -> Result<(Runtime, cuecue_eval::VertexId), String> {
     let p = parse_file(src, FileId(0));
     if !p.diagnostics.is_empty() {
         return Err(format!("parse: {:?}", p.diagnostics));
@@ -22,6 +22,11 @@ fn export(src: &str) -> Result<String, String> {
         return Err(format!("{}: {}", e.path, e.msg));
     }
     let root = rt.root(id);
+    Ok((rt, root))
+}
+
+fn export(src: &str) -> Result<String, String> {
+    let (mut rt, root) = compile(src)?;
     rt.export_json(root).map_err(|es| {
         es.iter()
             .map(|e| {
@@ -1167,4 +1172,22 @@ fn cyclic_definitions_share_declarations_and_reject_extra_fields() {
         &format!("{source}\nx: extra:true"),
         "x.extra: field not allowed",
     );
+}
+
+#[test]
+fn later_selections_keep_all_nested_field_errors() {
+    let source = "#D: {port?: int}\nx: #D & {z: {a:1, b: E:2}, port: z.b.E}";
+    let (mut rt, root) = compile(source).unwrap();
+    let errors = rt.export_json(root).unwrap_err();
+    let paths = errors
+        .iter()
+        .flat_map(|e| std::iter::once(&e.err).chain(&e.err.children))
+        .map(|b| {
+            assert_eq!(b.msg, "field not allowed");
+            rt.path_string(b.path.as_ref().unwrap())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(paths, ["x.z", "x.z.a", "x.z.b"]);
+    let earlier = "#D: {port?: int}\nx: #D & {port: z.b.E, z: {a:1, b: E:2}}";
+    assert_eq!(export(earlier).unwrap_err(), "x.z: field not allowed");
 }

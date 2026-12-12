@@ -610,8 +610,11 @@ impl Engine {
         if !k.overlaps(Kind::STRUCT) && !k.is_bottom() {
             return false;
         }
-        // An open struct allows any field (`allows` with no closing group).
-        self.store.arc(p, label).is_some() || self.allows(p, label)
+        // Go's Vertex.Accept tests whether a lookup might succeed. Any
+        // matching pattern suffices here. checkTypos verifies all groups.
+        self.is_open_struct(p)
+            || self.store.arc(p, label).is_some()
+            || (0..self.store.v(p).patterns().len()).any(|i| self.pattern_matches(p, i, label))
     }
 
     /// A field of a vertex still being evaluated: a reference cycle, which a concrete value

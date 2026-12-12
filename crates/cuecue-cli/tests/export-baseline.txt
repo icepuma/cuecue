@@ -1045,6 +1045,7 @@ cue/definitions/026_combined_definitions msg
 cue/definitions/028_recursive_closing_starting_at_non-definition
 cue/definitions/028_recursive_closing_starting_at_non-definition yaml
 cue/definitions/032_definitions_with_embedding
+cue/definitions/032_definitions_with_embedding msg
 cue/definitions/033_Issue_#153
 cue/definitions/033_Issue_#153 msg
 cue/definitions/036_closing_with_failed_optional
@@ -1224,6 +1225,7 @@ cue/eval/disjunctions
 cue/eval/dynamic_field
 cue/eval/dynamic_field msg
 cue/eval/embed
+cue/eval/embed msg
 cue/eval/errunifiy
 cue/eval/errunifiy msg
 cue/eval/expressions

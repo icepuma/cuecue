@@ -90,17 +90,8 @@ impl Groups {
     }
 
     /// Whether `g` or one of its ancestors belongs to closing instance `base`.
-    fn reaches_base(&self, mut g: GroupId, base: GroupId) -> bool {
-        // A group's parent is created before it: the walk ends at a root group.
-        loop {
-            if g.is_none() {
-                return false;
-            }
-            if self.base(g) == base {
-                return true;
-            }
-            g = self.parent(g);
-        }
+    fn reaches_base(&self, g: GroupId, base: GroupId) -> bool {
+        self.ancestors(g).any(|id| self.base(id) == base)
     }
 
     /// A fresh group (for `close()`: not recursive).
@@ -140,6 +131,11 @@ impl Groups {
         self.nodes
             .get(g.0 as usize)
             .map_or(GroupId::NONE, |n| n.parent)
+    }
+
+    /// The child's group also enforces every enclosing requirement.
+    pub(super) fn includes(&self, child: GroupId, outer: GroupId) -> bool {
+        outer.is_none() || self.ancestors(child).any(|id| id == outer)
     }
 
     /// The group of field `label` of a value in group `g`.
@@ -211,19 +207,17 @@ impl Groups {
     }
 
     pub(crate) fn is_embedding(&self, g: GroupId) -> bool {
-        self.chain(g)
-            .iter()
-            .any(|id| self.opposite.contains_key(id))
+        self.ancestors(g).any(|id| self.opposite.contains_key(&id))
     }
 
-    /// The group and its ancestors.
-    fn chain(&self, mut g: GroupId) -> Vec<GroupId> {
-        let mut out = Vec::new();
-        while !g.is_none() {
-            out.push(g);
-            g = self.parent(g);
-        }
-        out
+    /// The group and its ancestors. Parents are created before their children.
+    fn ancestors(&self, g: GroupId) -> impl Iterator<Item = GroupId> + '_ {
+        std::iter::successors(Some(g), |&id| Some(self.parent(id))).take_while(|id| !id.is_none())
+    }
+
+    /// Collect the chain before updating the evaluator.
+    fn chain(&self, g: GroupId) -> Vec<GroupId> {
+        self.ancestors(g).collect()
     }
 }
 
@@ -465,6 +459,33 @@ impl Engine {
         self.embed_closing.get(&v).copied().unwrap_or(Closing::No)
     }
 
+    /// Go's getReqSets inherits recursive requirements before the child's
+    /// fields are checked. A later selection may observe those errors before
+    /// the parent reports the rejected field.
+    pub(super) fn inherit_requirements(&mut self, v: VertexId) {
+        let x = self.store.v(v);
+        let Some(p) = x.parent else { return };
+        let label = x.label;
+        // Temporary values and disjuncts have a parent for paths and cycle
+        // detection only. They are not additional fields of that parent.
+        if x.arcs.is_empty()
+            || !label.is_data()
+            || self.store.v(p).allowed().is_empty()
+            || self.store.arc(p, label) != Some(v)
+        {
+            return;
+        }
+        let groups = self.disallowing(p, label);
+        self.inherit_groups(v, label, groups);
+    }
+
+    fn inherit_groups(&mut self, v: VertexId, label: Label, groups: Vec<GroupId>) {
+        for g in groups {
+            let child = self.groups.child(g, label);
+            self.ensure_groups(v, child);
+        }
+    }
+
     /// Marks arcs that some group of `v` does not allow.
     pub(crate) fn check_closedness(&mut self, v: VertexId) {
         if self.store.v(v).allowed().is_empty()
@@ -484,7 +505,7 @@ impl Engine {
             let label = self.store.v(a).label;
             // Integer labels are checked too (Go's `allowedInClosed`): only lists closed like
             // structs (`@experiment(openlists)`) declare them.
-            if !label.is_regular() && label.as_index().is_none() {
+            if !label.is_data() {
                 continue;
             }
             if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent {
@@ -492,14 +513,8 @@ impl Engine {
             }
             let disallowing = self.disallowing(v, label);
             if !disallowing.is_empty() {
-                // The field keeps the requirements of the groups that do not allow it, so
-                // its own fields are not allowed either (Go's `getReqSets` starts from the
-                // parent's recursive sets); a group closing once has no child group.
-                for g in disallowing {
-                    let c = self.groups.child(g, label);
-                    if !c.is_none() {
-                        self.ensure_groups(a, c);
-                    }
+                if self.store.v(a).status < crate::store::Status::Finalizing {
+                    self.inherit_groups(a, label, disallowing);
                 }
                 // Go reports the field's label.
                 // Go's `NewErrf` is at the source being evaluated (`OpContext.src`): the

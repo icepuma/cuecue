@@ -395,7 +395,7 @@ impl Engine {
                         for c in &mut self.store.vm(a).conjuncts {
                             if matches!(c.expr, ConjExpr::Expr(e) if e == *value)
                                 && c.env == env
-                                && c.close.group.is_none()
+                                && self.groups.includes(child, c.close.group)
                             {
                                 c.close.group = child;
                             }

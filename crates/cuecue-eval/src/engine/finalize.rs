@@ -129,6 +129,7 @@ impl Engine {
             return;
         }
         self.store.vm(v).status = Status::Finalizing;
+        self.inherit_requirements(v);
         // Below a structural cycle the fields only repeat it (`[string]: #T` in `#T`).
         let cycle = (self.store.v(v).err.as_ref())
             .is_some_and(|e| e.code == crate::error::ErrCode::StructuralCycle);
@@ -200,17 +201,19 @@ impl Engine {
         if !disjunction {
             self.check_closedness(v);
         }
-        if self.store.v(v).err.is_none()
-            && let Some(f) =
-                (self.store.v(v).extra.as_ref()).and_then(|e| e.close_errs.first().cloned())
-            && self
-                .store
-                .v(v)
-                .extra
-                .as_ref()
-                .is_none_or(|e| e.child_err.is_none())
+        let node = self.store.v(v);
+        if node.err.is_none()
+            && let Some(ex) = &node.extra
+            && ex.child_err.as_ref().is_none_or(|(_, b)| b.close_check)
+            && let Some((a, b)) = ex.close_errs.first()
         {
-            self.store.vm(v).extra().child_err = Some(f);
+            let mut err = b.clone();
+            if ex.close_errs.len() > 1 {
+                std::sync::Arc::make_mut(&mut err)
+                    .children
+                    .extend(ex.close_errs.iter().skip(1).map(|(_, b)| b.clone()));
+            }
+            self.store.vm(v).extra().child_err = Some((*a, err));
         }
         self.run_default_checks(v);
         self.store.vm(v).status = Status::Final;
