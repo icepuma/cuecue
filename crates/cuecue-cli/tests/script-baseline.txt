@@ -96,6 +96,7 @@ embed_nomatch
 embed_nonfield
 embed_windows
 empty_yaml
+encoding_comments
 encoding_empty
 encoding_ini
 encoding_jsonl
