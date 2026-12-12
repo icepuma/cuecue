@@ -470,10 +470,19 @@ impl Runtime {
     /// The name of the builtin function `v` is, if any (`strings.MinRunes`, `close`).
     pub fn func_name(&mut self, v: VertexId) -> Option<String> {
         let w = self.resolved(v);
-        match self.eng.value_of(w) {
-            Value::Func(f, _) => self.eng.registry.func(f).map(|f| f.name.clone()),
-            _ => None,
-        }
+        let value = self.eng.value_of(w);
+        let x = self.eng.store.v(w);
+        let id = match (value, x.conjuncts.len(), x.constraints()) {
+            (Value::Func(f, _), _, _) => f,
+            // A unary builtin becomes a bare validator when inserted as a conjunct.
+            (Value::Vertex(_), 1, [(Value::Validator(vd), _)])
+                if vd.args.is_empty() && vd.src.is_none() =>
+            {
+                vd.func
+            }
+            _ => return None,
+        };
+        self.eng.registry.func(id).map(|f| f.name.clone())
     }
 }
 
