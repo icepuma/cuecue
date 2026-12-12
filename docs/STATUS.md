@@ -36,11 +36,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 441 of 533 cases. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 445 of 533 cases. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
-| `cue trim` | 89 / 92 | Previous trim suite result. |
+| `tools/trim` | 92 / 92 | All upstream v3 archives match. A second trim leaves each valid result unchanged. |
 | Open entries in `docs/SHORTCUTS.md` | 5 | plus the Go-limit table |
 
 ## Checklist
@@ -92,7 +92,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       closedness properly.
 - [ ] Closedness queue on paused branch `14c7c62` (E3): untested runaway fixes.
       Its own copy of unevaluated-arc printing duplicates `e83d587`; keep one.
-- [ ] 92 export-corpus error messages: mostly which conflicting values Go
+- [ ] 88 export-corpus error messages: mostly which conflicting values Go
       names, their order, and positions (CLI agent's list; `docs/PARITY.md`).
 
 ### CLI
@@ -121,7 +121,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [ ] Match the remaining cycle diagnostics in `comprehensions/try`.
 - [ ] `cue add --list` (currently refused): run stdin as a `text/template`, as Go.
 - [ ] Paused `cue fix`/trim branch `b11d680`: `eval -c` concrete printing and a
-      `resolve.rs` field-reference change, unverified; trim's last 3 cases.
+      `resolve.rs` field-reference change, unverified.
+- [x] Run all 92 upstream trim cases in `cargo test -p cuecue-cli --test trim`.
 - [x] Run all 25 upstream `cue get go` scripts. All pass.
 - [ ] Complete Go type checking, constant evaluation and target-specific layout in `get go`.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
