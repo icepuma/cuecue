@@ -209,6 +209,14 @@ pub(crate) struct Disjunct {
     pub mode: DefaultMode,
 }
 
+impl Disjunct {
+    pub(crate) fn unique_default(ds: &[Self]) -> Option<&Value> {
+        let mut defaults = ds.iter().filter(|d| d.mode == DefaultMode::Is);
+        let first = defaults.next()?;
+        defaults.next().is_none().then_some(&first.value)
+    }
+}
+
 /// A recorded pattern constraint `[filter]: value`.
 #[derive(Clone, Debug)]
 pub(crate) struct Pattern {
@@ -282,6 +290,10 @@ pub(crate) struct PostCheck {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
     pub post_checks: Vec<PostCheck>,
+    /// The product whose scalar read depends on this disjunction's default.
+    pub default_attempt: Option<VertexId>,
+    /// External wait inherited from a partial product.
+    pub scalar_waits: Vec<VertexId>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
     /// The inline expression reached an ancestor during expansion. A later

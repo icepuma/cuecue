@@ -55,10 +55,10 @@ pub(crate) struct NodeCtx {
     /// Readers that already supplied a scalar but still have constraints
     /// blocked on this vertex (Go's scalarKnown before allTasksCompleted).
     waiting_scalars: Vec<NodeCtx>,
-    /// A concrete operand that yielded on a field still under evaluation.
-    pub(super) operand_waits: Vec<(VertexId, Pos)>,
+    /// An operand that yielded on a field still under evaluation.
+    pub(super) operand_waits: Vec<(VertexId, Pos, ReadMode)>,
     /// Disjunction tasks waiting for this node's disjunction to start.
-    pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos)>,
+    pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos, ReadMode)>,
     /// The selector and reference history of a resolver evaluating its operand.
     pub(super) resolver: Option<(ExprId, crate::store::RefId)>,
     /// Struct scopes that admit declarations beside legacy embeddings.
@@ -317,6 +317,11 @@ impl Engine {
             return;
         }
         self.drain(&mut ctx);
+        if let Some(readers) = self.scalar_readers.remove(&v) {
+            for waiting in readers {
+                crate::engine::grow_stack(|| self.complete_tasks(waiting));
+            }
+        }
         // Return a known scalar to the requesting expression before forcing
         // a constraint that needs its result. Resume it on the blocked field.
         let x = self.store.v(v);
@@ -381,18 +386,23 @@ impl Engine {
             && x.scalar.is_none()
             && x.err.is_none()
             && !ctx.disjunctions.is_empty()
-            && let Some((reader, pos)) = ctx.operand_waits.iter().find_map(|&(target, pos)| {
-                self.parked
+            && let Some((reader, pos, read_mode)) =
+                ctx.operand_waits
                     .iter()
-                    .rposition(|c| {
-                        target == c.v
-                            && !c.disjunctions.is_empty()
-                            && self.store.v(c.v).scalar.is_none()
+                    .find_map(|&(target, pos, read_mode)| {
+                        self.parked
+                            .iter()
+                            .rposition(|c| {
+                                target == c.v
+                                    && !c.disjunctions.is_empty()
+                                    && self.store.v(c.v).scalar.is_none()
+                            })
+                            .map(|i| (i, pos, read_mode))
                     })
-                    .map(|i| (i, pos))
-            })
         {
-            self.parked[reader].waiting_disjunctions.push((ctx, pos));
+            self.parked[reader]
+                .waiting_disjunctions
+                .push((ctx, pos, read_mode));
             return;
         }
         // A scalar read can finish before the disjunction task. An internal
@@ -421,8 +431,17 @@ impl Engine {
             .as_ref()
             .is_some_and(|e| e.code == ErrCode::Cycle)
         {
+            // A failed default choice is final. Retrying it as a pending
+            // lookup can discard the cycle once the other field resolves.
             let reads = &self.blocked_reads[first_read..];
-            if !reads.is_empty() {
+            if !reads.is_empty()
+                && self
+                    .store
+                    .v(v)
+                    .extra
+                    .as_ref()
+                    .is_none_or(|e| e.default_attempt.is_none())
+            {
                 self.cycle_waits.insert(v, reads.to_vec());
             }
         }
@@ -437,7 +456,7 @@ impl Engine {
                 self.process_disjunctions(&mut ctx);
             }
         }
-        for (waiting, _) in std::mem::take(&mut ctx.waiting_disjunctions) {
+        for (waiting, ..) in std::mem::take(&mut ctx.waiting_disjunctions) {
             crate::engine::grow_stack(|| self.complete_tasks(waiting));
         }
         for waiting in std::mem::take(&mut ctx.waiting_scalars) {

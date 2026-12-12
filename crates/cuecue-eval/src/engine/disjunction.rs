@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use crate::engine::Engine;
+use crate::engine::expr::ReadMode;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, BoundOp, ExprId, Ir, Pos};
@@ -143,14 +144,28 @@ impl Engine {
                     if let Value::Vertex(previous) = p.value
                         && previous != v
                     {
-                        self.store.vm(dv).extra().previous = Some(previous);
+                        // Go's overlay copies external waits without requeueing
+                        // the task on a sibling's scheduler.
+                        let wait = self
+                            .store
+                            .v(previous)
+                            .extra
+                            .as_ref()
+                            .map_or_default(|e| e.scalar_waits.clone());
+                        let ex = self.store.vm(dv).extra();
+                        ex.previous = Some(previous);
+                        ex.scalar_waits = wait;
                     }
                     // Until the last step a disjunct misses the deferred disjunctions: like
                     // Go's `attemptOnly`, it is only expanded, and only its own errors that no
                     // further conjunct can resolve eliminate it.
                     self.enter_disjunct(v, dv);
-                    for (waiting, _) in std::mem::take(&mut ctx.waiting_disjunctions) {
-                        crate::engine::grow_stack(|| self.complete_tasks(waiting));
+                    for (waiting, _, mode) in std::mem::take(&mut ctx.waiting_disjunctions) {
+                        if mode == ReadMode::Scalar {
+                            self.scalar_readers.entry(dv).or_default().push(waiting);
+                        } else {
+                            crate::engine::grow_stack(|| self.complete_tasks(waiting));
+                        }
                     }
                     if last {
                         self.finalize(dv);
@@ -273,6 +288,42 @@ impl Engine {
                 mode: p.mode,
             })
             .collect();
+        if let Some(reader) = self
+            .store
+            .v(v)
+            .extra
+            .as_ref()
+            .and_then(|e| e.default_attempt)
+            && Disjunct::unique_default(&results).is_none()
+        {
+            let path = self.path_string(&self.path_of(reader));
+            let (msg, pos) = if results.len() == 1 {
+                (
+                    format!("ambiguous default elimination by referencing {path}"),
+                    source,
+                )
+            } else {
+                (
+                    format!("cycle across unresolved disjunction referenced by {path}"),
+                    Pos::NONE,
+                )
+            };
+            let mut b = Bottom::new(ErrCode::Cycle, msg)
+                .at(pos)
+                .primary_if_placed()
+                .at_all(&self.node_positions(reader));
+            // Go validates the sole surviving node even after its value
+            // becomes bottom. The first ordered bound adds its position.
+            if let [only] = results.as_slice()
+                && let Value::Vertex(w) = only.value
+                && let Some((_, _, _, p)) = self.ordered_bounds(w).into_iter().flatten().next()
+            {
+                b = b.at(p);
+            }
+            self.store.vm(v).extra().failed_cycle = true;
+            self.add_err(v, b.arc());
+            return;
+        }
         match results.len() {
             1 => {
                 // Go: `if n.defaultMode == maybeDefault { n.defaultMode = cross[0].defaultMode }`,

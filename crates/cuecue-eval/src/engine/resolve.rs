@@ -3,9 +3,9 @@
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, EvalResult};
 use crate::ir::{ArcType, ExprId, Ir, LetId, Pos};
-use crate::kind::{DefaultMode, Kind};
+use crate::kind::Kind;
 use crate::label::Label;
-use crate::store::{EnvId, Status, VertexId};
+use crate::store::{Disjunct, EnvId, Status, VertexId};
 use crate::value::Value;
 
 impl Engine {
@@ -714,13 +714,7 @@ impl Engine {
 
     /// The single default (or only) disjunct of an evaluated disjunction.
     pub(crate) fn default_vertex(&mut self, d: VertexId) -> Option<VertexId> {
-        let ds = self.store.v(d).disjuncts().to_vec();
-        let defaults: Vec<_> = ds.iter().filter(|x| x.mode == DefaultMode::Is).collect();
-        let pick = if defaults.len() == 1 {
-            Some(defaults[0].value.clone())
-        } else {
-            None
-        }?;
+        let pick = Disjunct::unique_default(self.store.v(d).disjuncts())?.clone();
         Some(self.value_vertex(pick))
     }
 }

@@ -2147,6 +2147,114 @@ o: required field missing: c:
     }
 
     #[test]
+    fn scalar_disjunction_cycles_different_alternatives() {
+        let ambiguous = "ambiguous default elimination by referencing b";
+        let cycle = "cycle across unresolved disjunction referenced by b";
+        for (src, message, positions) in [
+            (
+                "a: 1|2\na: <b\nb: 1|2\nb: >a",
+                ambiguous,
+                &["4:5", "2:4", "3:4", "4:4"][..],
+            ),
+            (
+                "a: 1|2\na: <b\nb: 1|2\nb: >a\na: >0",
+                ambiguous,
+                &["4:5", "3:4", "4:4", "5:4"],
+            ),
+            (
+                "a: 0|1\na: !=b\nb: 0|1\nb: !=a\na: 0|1",
+                ambiguous,
+                &["4:6", "3:4", "4:4"],
+            ),
+            ("a: 0|1|2\na: !=b\nb: 0|1\nb: !=a", cycle, &["3:4", "4:4"]),
+            (
+                "#B: 0|1\na: 0|1\na: 0|1\na: !=#B",
+                "unresolved disjunction 0 | 1 (type int)",
+                &["4:4"],
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}");
+            assert_eq!(errors[0].msg, message, "{src}");
+            assert_eq!(
+                errors[0].positions,
+                positions
+                    .iter()
+                    .map(|p| format!("./x.cue:{p}"))
+                    .collect::<Vec<_>>(),
+                "{src}"
+            );
+        }
+        let errors = export_diagnostics("a: 1|2\na: >b\nb: 1|2\nb: <a");
+        assert_eq!(
+            errors.iter().map(|d| d.msg.as_str()).collect::<Vec<_>>(),
+            [
+                "2 errors in empty disjunction:",
+                "invalid value 1 (out of bound <1)",
+                "invalid value 2 (out of bound <1)",
+                "3 errors in empty disjunction:",
+            ]
+        );
+        for (src, alternatives) in [
+            ("a: 0|1\na: !=b\nb: 0|1|2\nb: !=a", "1 | 2"),
+            ("a: 0|1\na: !=b\nb: 0|1\nb: 0|1\nb: !=a", "0 | 1"),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 2);
+            assert_eq!(
+                errors[0].msg,
+                format!("unresolved disjunction {alternatives} (type int)")
+            );
+            assert_eq!(errors[1].msg, format!("incomplete value {alternatives}"));
+        }
+        let errors = export_diagnostics("a: 0|1\na: !=b\nb: 1 |     0\nb: !=a\na:0|1\nb:0|1");
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].msg, cycle);
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:3:4", "./x.cue:3:12", "./x.cue:4:4", "./x.cue:6:3"]
+        );
+        assert_eq!(errors[1].msg, "incomplete value 1 | 0");
+    }
+
+    #[test]
+    fn scalar_disjunction_cycles() {
+        let errors = export_diagnostics("a: 0|1\na: !=b\nb: 0|1\nb: !=a");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "a");
+        assert_eq!(
+            errors[0].msg,
+            "ambiguous default elimination by referencing b"
+        );
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:4:6", "./x.cue:3:4", "./x.cue:4:4"]
+        );
+
+        let errors = export_diagnostics("#V: 0 | 1\na: #V\na: !=b\nb: #V\nb: !=a\n#V: 0 | 1");
+        assert_eq!(errors.len(), 2);
+        assert_eq!(
+            errors[0].msg,
+            "cycle across unresolved disjunction referenced by b"
+        );
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:1:9", "./x.cue:4:4", "./x.cue:5:4"]
+        );
+        assert_eq!(errors[1].msg, "incomplete value 0 | 1");
+
+        for (src, expected) in [
+            ("a: *1|0\na: !=b\nb: *1|0\nb: !=a", r#"{"a":1,"b":0}"#),
+            ("a: *0|1\na: !=b\nb: *0|1\nb: !=a", r#"{"a":0,"b":1}"#),
+            ("a: 0|1\na: !=b\nb: 0|1\nb: !=a\nb:0", r#"{"a":1,"b":0}"#),
+        ] {
+            let mut ctx = super::Context::new();
+            let value = ctx.compile_str("x.cue", src).unwrap();
+            assert_eq!(ctx.export_json(value).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn pending_fields_of_an_expanded_struct_can_still_form_a_cycle() {
         for op in ["==", "!="] {
             let errors = export_diagnostics(&format!(

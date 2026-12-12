@@ -14,7 +14,7 @@ use crate::value::Value;
 /// reports it as a cycle with the field it names.
 const IN_PROGRESS: &str = "cycle in evaluation";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadMode {
     Scalar,
     Value,
@@ -140,11 +140,13 @@ impl Engine {
                     Value::Bottom(b)
                         if b.code == crate::error::ErrCode::Cycle && self.cycle_pending(w) =>
                     {
-                        if matches!(mode, ReadMode::Concrete | ReadMode::ClosedArgument)
-                            && self.store.v(self.store.deref(w)).status == Status::Expanding
+                        if matches!(
+                            mode,
+                            ReadMode::Concrete | ReadMode::ClosedArgument | ReadMode::Scalar
+                        ) && self.store.v(self.store.deref(w)).status == Status::Expanding
                             && let Some(reader) = self.parked.last_mut()
                         {
-                            reader.operand_waits.push((w, pos));
+                            reader.operand_waits.push((w, pos, mode));
                         }
                         let mut cycle = Bottom::new(
                             crate::error::ErrCode::Cycle,
@@ -556,6 +558,44 @@ impl Engine {
     }
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode) -> Value {
+        if mode == ReadMode::Scalar
+            && let Some(reader) = self.parked.last().map(|c| c.v)
+            && self.store.v(reader).is_disjunct
+        {
+            let state = self.store.v(reader).extra.as_deref();
+            let partial = state.is_some_and(|e| e.attempt_only);
+            // Partial products cannot force a scalar from an unresolved
+            // disjunction. Its owner still reports the failed bound.
+            let held = state.is_some_and(|e| e.scalar_waits.contains(&w));
+            let x = self.store.v(w);
+            if held
+                || (partial
+                    && x.is_disjunction
+                    && Disjunct::unique_default(x.disjuncts()).is_none())
+            {
+                if !held {
+                    self.store.vm(reader).extra().scalar_waits.push(w);
+                }
+                self.waits.set(self.waits.get() + 1);
+                return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
+            }
+            if let Some(&dv) = self.disjunct_of.get(&w).and_then(|ds| ds.last())
+                && self.store.v(dv).err.is_none()
+                && let Some(scalar) = self.store.v(dv).scalar.clone()
+                && self.store.v(w).scalar.is_none()
+            {
+                // Final reads freeze the first choice. An attempt-only
+                // task can still yield to another product.
+                let owner = self.store.vm(w).extra();
+                if owner.default_attempt.is_none() || partial {
+                    owner.default_attempt = Some(reader);
+                }
+                if !partial {
+                    return scalar;
+                }
+                self.store.vm(reader).extra().scalar_waits.push(w);
+            }
+        }
         self.expand_to(w, Some(mode));
         if mode == ReadMode::ClosedArgument {
             let w = self.store.deref(w);
@@ -622,11 +662,7 @@ impl Engine {
             return Value::Bottom(e.clone());
         }
         if x.is_disjunction {
-            let ds = x.disjuncts().to_vec();
-            let defaults: Vec<&Disjunct> =
-                ds.iter().filter(|d| d.mode == DefaultMode::Is).collect();
-            if defaults.len() == 1 {
-                let d = defaults[0].value.clone();
+            if let Some(d) = Disjunct::unique_default(x.disjuncts()).cloned() {
                 return self.concrete(&d);
             }
             return Value::Vertex(w);
@@ -966,6 +1002,16 @@ impl Engine {
         let c = self.concrete(&xv);
         if let Value::Bottom(_) = c {
             return c;
+        }
+        if let Value::Vertex(w) = c
+            && self.store.v(w).is_disjunction
+        {
+            let k = self.kind_of(&c);
+            let d = self.fmt_value(&c);
+            return Value::bottom(Bottom::incomplete(format!(
+                "unresolved disjunction {d} (type {})",
+                k.name()
+            )));
         }
         let at = self.prog.pos(x);
         let k = self.kind_of(&c);

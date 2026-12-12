@@ -10,7 +10,26 @@ use crate::kind::Kind;
 use crate::store::{KindExpr, VertexId};
 use crate::value::{Value, scalar_eq};
 
+type OrderedBound<'a> = (usize, &'a Value, BoundOp, Pos);
+
 impl Engine {
+    /// Lower and upper bounds in Go's validateValue order.
+    pub(super) fn ordered_bounds(&self, v: VertexId) -> [Option<OrderedBound<'_>>; 2] {
+        let cs = self.store.v(v).constraints();
+        let mut lo = None;
+        let mut hi = None;
+        for (i, (c, p)) in cs.iter().enumerate() {
+            if let Value::Bound(op, x) = c {
+                match op {
+                    BoundOp::Gt | BoundOp::Ge => lo = Some((i, x.as_ref(), *op, *p)),
+                    BoundOp::Lt | BoundOp::Le => hi = Some((i, x.as_ref(), *op, *p)),
+                    _ => {}
+                }
+            }
+        }
+        [lo, hi]
+    }
+
     /// Unifies a non-vertex value into `v`'s scalar state.
     /// `def` is where the value came from (see `DefId`).
     pub(crate) fn meet(&mut self, v: VertexId, val: Value, pos: Pos, def: u32) {
@@ -65,6 +84,12 @@ impl Engine {
                         let ps = self.scalar_positions(v);
                         let b = self.constraint_error(v, b, &val, pos, &ps);
                         self.add_err(v, b.arc());
+                    } else if matches!(
+                        val,
+                        Value::Bound(BoundOp::Gt | BoundOp::Ge | BoundOp::Lt | BoundOp::Le, _)
+                    ) {
+                        // Go retains lower and upper bounds through validateValue.
+                        self.add_constraint(v, val, pos);
                     }
                     return;
                 }
@@ -506,19 +531,7 @@ impl Engine {
     /// Checks that the lower and upper bound of `v` admit a value of its kind, once its kind
     /// is known (Go checks them with the node's kind, whatever the order of the conjuncts).
     pub(crate) fn check_bounds(&mut self, v: VertexId) {
-        let cs = self.store.v(v).constraints().to_vec();
-        let mut lo: Option<(usize, &Value, BoundOp, Pos)> = None;
-        let mut hi: Option<(usize, &Value, BoundOp, Pos)> = None;
-        for (i, (c, p)) in cs.iter().enumerate() {
-            if let Value::Bound(op, x) = c {
-                match op {
-                    BoundOp::Gt | BoundOp::Ge => lo = Some((i, x, *op, *p)),
-                    BoundOp::Lt | BoundOp::Le => hi = Some((i, x, *op, *p)),
-                    _ => {}
-                }
-            }
-        }
-        let (Some((li, l, lop, lp)), Some((hi_, h, hop, hp))) = (lo, hi) else {
+        let [Some((li, l, lop, lp)), Some((hi_, h, hop, hp))] = self.ordered_bounds(v) else {
             return;
         };
         // The error is at the bound added last, then the other one.
@@ -545,8 +558,9 @@ impl Engine {
         } else {
             return;
         };
+        let upper = Value::Bound(hop, Arc::new(h.clone()));
         let fl = self.fmt_value(&Value::Bound(lop, Arc::new(l.clone())));
-        let fh = self.fmt_value(&Value::Bound(hop, Arc::new(h.clone())));
+        let fh = self.fmt_value(&upper);
         let msg = msg.replace("{lo}", &fl).replace("{hi}", &fh);
         let b = Bottom::eval(msg).at(newest).primary().at(other);
         self.add_err(v, b.arc());
