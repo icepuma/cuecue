@@ -500,6 +500,10 @@ impl Engine {
         env: EnvId,
         close: CloseCtx,
     ) {
+        if ctx.guards_replayed {
+            self.comp_done(ctx.v, comp.body);
+            return;
+        }
         self.wait_target.set(None);
         let waits = self.waits.get();
         // Go unblockTasks records the task that forced the field set.
@@ -509,8 +513,24 @@ impl Engine {
             .filter(|u| u.freeze && u.v == ctx.v)
             .map_or(Pos::NONE, |_| comp.pos);
         let outer = self.running_comp.replace((ctx.v, at));
-        let r = self.yield_envs(comp, env);
+        // A guard reading its own value can start a pending disjunction.
+        let r = if ctx.disjunctions.is_empty() {
+            self.yield_envs(comp, env)
+        } else {
+            self.parked(ctx, |s| s.yield_envs(comp, env))
+        };
         self.running_comp = outer;
+        if ctx.guards_replayed {
+            // The overlays ran all guards. Only the read that started the
+            // disjunction can still report an error on the original node.
+            self.comp_done(ctx.v, comp.body);
+            if let Err(b) = r
+                && self.store.v(ctx.v).err.is_some()
+            {
+                self.add_err(ctx.v, b);
+            }
+            return;
+        }
         // Go's blocked parent task: a wait on another vertex still being evaluated.
         let on = self
             .wait_target

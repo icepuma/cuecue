@@ -168,6 +168,9 @@ impl Engine {
                 let err = Bottom::new(ErrCode::Cycle, msg)
                     .at(self.prog.pos(expr))
                     .primary_if_placed();
+                // A failed post-check is a real cycle error, not the
+                // temporary cycle marker used while resolving a reference.
+                self.store.vm(v).extra().failed_cycle = true;
                 self.add_err(v, err.arc());
             }
         }

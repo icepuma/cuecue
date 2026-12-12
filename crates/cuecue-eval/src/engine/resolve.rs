@@ -353,6 +353,12 @@ impl Engine {
                 .operand_source
                 .replace((self.store.deref(w), self.prog.pos(x)));
             self.process_ref(w, None);
+            // If an outer operand is already evaluating this node, its
+            // lookup owns the disjunction and any missing-field error.
+            let owner = self.store.deref(w);
+            if outer.is_none_or(|(target, _)| target != owner) {
+                self.run_guard_disjunction(owner);
+            }
             self.operand_source = outer;
             return Ok(w);
         }

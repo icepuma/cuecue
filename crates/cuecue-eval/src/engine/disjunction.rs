@@ -673,7 +673,18 @@ impl Engine {
         user: &[Arc<Bottom>],
         source: Pos,
     ) {
-        let b = self.disjunct_error(v, others, user, source);
+        let mut b = self.disjunct_error(v, others, user, source);
+        // Go's appendToList drops errors shared with the enclosing node.
+        // Our overlays replay the conjuncts, so compare the complete errors
+        // (including paths and positions) after computing the branch count.
+        if !b.children.is_empty()
+            && let Some(parent) = &self.store.v(v).err
+        {
+            let inherited = flatten(parent);
+            Arc::make_mut(&mut b)
+                .children
+                .retain(|e| !inherited.contains(e));
+        }
         // The alternatives have already collected their field errors.
         // Revisiting the original arcs must not add another alternative.
         self.store.vm(v).extra().task_error_committed = true;

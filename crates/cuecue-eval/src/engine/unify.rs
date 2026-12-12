@@ -51,6 +51,7 @@ pub(crate) struct NodeCtx {
     pub(super) comp_contributes: bool,
     pub(crate) disjunctions: Vec<Disj>,
     pub(super) disjunction_source: Pos,
+    pub(super) guards_replayed: bool,
     /// Internal scalar reads whose remaining tasks belong to this rooted task.
     deferred_reads: Vec<NodeCtx>,
     /// Readers that already supplied a scalar but still have constraints
@@ -139,6 +140,7 @@ impl NodeCtx {
             comp_contributes: false,
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
+            guards_replayed: false,
             deferred_reads: Vec::new(),
             waiting_scalars: Vec::new(),
             waiting_disjunctions: Vec::new(),
@@ -519,6 +521,22 @@ impl Engine {
             {
                 self.cycle_waits.insert(v, reads.to_vec());
             }
+        }
+    }
+
+    pub(super) fn run_guard_disjunction(&mut self, owner: VertexId) {
+        if self.running_comp.is_some_and(|(v, _)| v == owner)
+            && self.store.v(owner).status == Status::Expanding
+            && let Some(i) = self.parked.iter().rposition(|c| c.v == owner)
+            && !self.parked[i].disjunctions.is_empty()
+            && !self.parked[i].ancestor_cycle
+            && self.init_arcs(owner)
+        {
+            let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(owner));
+            self.process_disjunctions(&mut ctx);
+            ctx.disjunctions.clear();
+            ctx.guards_replayed = true;
+            self.parked[i] = ctx;
         }
     }
 

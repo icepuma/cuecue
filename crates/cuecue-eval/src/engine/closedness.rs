@@ -531,15 +531,23 @@ impl Engine {
     /// the parent reports the rejected field.
     pub(super) fn inherit_requirements(&mut self, v: VertexId) {
         let x = self.store.v(v);
-        let Some(p) = x.parent else { return };
         let label = x.label;
-        // Temporary values and disjuncts have a parent for paths and cycle
-        // detection only. They are not additional fields of that parent.
-        if x.arcs.is_empty()
-            || !label.is_data()
-            || self.store.v(p).allowed().is_empty()
-            || self.store.arc(p, label) != Some(v)
-        {
+        if x.arcs.is_empty() || !label.is_data() {
+            return;
+        }
+        // A disjunct overlays the original field. Inherit requirements from
+        // that field's parent, without treating temporary values as fields.
+        let mut field = v;
+        while self.store.v(field).has_choices() {
+            let Some(parent) = self.store.v(field).parent else {
+                return;
+            };
+            field = parent;
+        }
+        let Some(p) = self.store.v(field).parent else {
+            return;
+        };
+        if self.store.v(p).allowed().is_empty() || self.store.arc(p, label) != Some(field) {
             return;
         }
         let groups = self.disallowing(p, label);

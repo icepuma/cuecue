@@ -1734,6 +1734,64 @@ mod tests {
     }
 
     #[test]
+    fn nested_disjuncts_inherit_a_closed_parent() {
+        let errors = export_diagnostics(
+            "#A:{a:int}\n#B:{b:int}\n#C:{x:#A|#B}\ny: (#C & {x:a:1}) & #D\n#D:{}",
+        );
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert_eq!(errors[0].msg, "2 errors in empty disjunction:");
+        assert_eq!(errors[1].path, "y.x.a");
+        assert_eq!(errors[2].path, "y.x.b");
+    }
+
+    #[test]
+    fn a_replayed_conflict_keeps_its_original_source() {
+        let errors = export_diagnostics(
+            r#"#T: "s"|"n"|"b"|"l"|"o"
+#First: {kind: #T}
+#Second: {kind: "s"|"n"|"b"}
+#A: {kind:"s"}
+#B: {kind:"s"}
+#C: {kind:"s"}
+#D: {kind:"s"}
+#Expr: (#First & {kind:"s"}) | (#Second & {kind:"s"}) | #A | #B | #C | #D
+#In: kind: #T
+a: #In & {kind:"n"}
+out: (string | #Expr) & a"#,
+        );
+        let source =
+            |message: &str| errors.iter().find(|e| e.msg == message).unwrap().positions[0].as_str();
+        assert_eq!(source(r#"conflicting values "b" and "n""#), "./x.cue:3:25");
+        assert_eq!(source(r#"conflicting values "s" and "n""#), "./x.cue:6:11");
+    }
+
+    #[test]
+    fn a_guard_can_start_its_own_disjunction() {
+        let errors = export_diagnostics(
+            r#"#One: {kind:"one", one:{}}
+#Two: {kind:"two", two: optional?: string}
+#Choice: #One | #Two
+#App: {
+    choice: {let X = self, #Choice & {
+        if X.kind == "two" {
+            two: {
+                if X.two.optional == _|_ {optional:"set"}
+            }
+        }
+        if X.kind == "never" {}
+    }}
+}
+out: #App & {choice:two:{}}"#,
+        );
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert_eq!(errors[0].positions, ["./x.cue:6:12"]);
+        assert_eq!(errors[1].positions, ["./x.cue:6:12", "./x.cue:14:21"]);
+        assert_eq!(errors[2].msg, "undefined field: kind");
+        assert_eq!(errors[2].positions[0], "./x.cue:6:14");
+        assert_eq!(errors[3].positions, ["./x.cue:8:20"]);
+    }
+
+    #[test]
     fn disjunct_combines_pending_errors_with_the_first_failed_field() {
         let errors = export_diagnostics("x: {a:1&2, _|_} | {d:3 & 4}");
         assert_eq!(errors.len(), 4, "{errors:?}");

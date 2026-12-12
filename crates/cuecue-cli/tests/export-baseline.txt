@@ -1250,6 +1250,7 @@ cue/eval/discontinuous yaml
 cue/eval/disjselfcycle
 cue/eval/disjselfcycle msg
 cue/eval/disjunctioncross
+cue/eval/disjunctioncross msg
 cue/eval/disjunctions
 cue/eval/dynamic_field
 cue/eval/dynamic_field msg
@@ -1807,6 +1808,7 @@ cuenv/reject/env-typo msg
 cuenv/reject/file-reference-git-path
 cuenv/reject/file-reference-git-path msg
 cuenv/reject/file-reference-module-project
+cuenv/reject/file-reference-module-project msg
 cuenv/reject/file-reference-parent-path
 cuenv/reject/file-reference-parent-path msg
 cuenv/reject/file-reference-typo
@@ -1828,6 +1830,7 @@ cuenv/reject/infrastructure-locator-typo msg
 cuenv/reject/infrastructure-output-bare-type
 cuenv/reject/infrastructure-output-bare-type msg
 cuenv/reject/infrastructure-output-function-type
+cuenv/reject/infrastructure-output-function-type msg
 cuenv/reject/infrastructure-output-interpolation
 cuenv/reject/infrastructure-output-interpolation msg
 cuenv/reject/infrastructure-typo
