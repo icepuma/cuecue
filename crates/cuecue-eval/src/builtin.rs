@@ -898,13 +898,34 @@ impl Call<'_> {
         }
     }
 
-    /// Every error of `v` final and concrete (Go's `Validate(c, v, finalCfg)`), each with its
-    /// path within `v`.
+    /// Every error of `v` final and concrete (Go's `Value.Validate(cue.Concrete(true))`),
+    /// each with its path within `v`.
     pub fn final_errors(&mut self, v: &Val) -> Vec<CallError> {
-        let w = self.eng.value_vertex(v.0.clone());
-        let Err(errs) = self.eng.export(w) else {
-            return Vec::new();
+        let cfg = crate::validate::Config {
+            concrete: true,
+            final_: true,
+            ..Default::default()
         };
+        self.validate_with(v, cfg)
+    }
+
+    /// Go's `Validate(c, v, finalCfg)` with `finalCfg = {ReportIncomplete, Final}`: the
+    /// errors of `v`, incomplete ones included, and its required fields not present, without
+    /// requiring concreteness; it stops after the first error. Each error has its path
+    /// within `v`.
+    pub fn validate_final(&mut self, v: &Val) -> Vec<CallError> {
+        let cfg = crate::validate::Config {
+            final_: true,
+            report_incomplete: true,
+            first_only: true,
+            ..Default::default()
+        };
+        self.validate_with(v, cfg)
+    }
+
+    fn validate_with(&mut self, v: &Val, cfg: crate::validate::Config) -> Vec<CallError> {
+        let w = self.eng.value_vertex(v.0.clone());
+        let errs = self.eng.validate_all(w, cfg);
         let root = self.eng.path_of(w).len();
         errs.iter()
             .map(|e| CallError {
@@ -914,68 +935,6 @@ impl Call<'_> {
                 ..CallError::from_bottom(&e.err)
             })
             .collect()
-    }
-
-    /// Go's `Validate(c, v, finalCfg)` with `finalCfg = {ReportIncomplete, Final}`: the
-    /// errors of `v`, incomplete ones included, and its required fields not present, without
-    /// requiring concreteness; it stops at the first error found below a vertex. Each error
-    /// has its path within `v`.
-    pub fn validate_final(&mut self, v: &Val) -> Vec<CallError> {
-        let w = self.eng.value_vertex(v.0.clone());
-        let mut out = Vec::new();
-        let mut visited = std::collections::HashSet::new();
-        self.validate_final_at(w, &mut Vec::new(), 0, &mut visited, &mut out);
-        out
-    }
-
-    fn validate_final_at(
-        &mut self,
-        v: VertexId,
-        path: &mut Vec<Label>,
-        in_def: u32,
-        visited: &mut std::collections::HashSet<VertexId>,
-        out: &mut Vec<CallError>,
-    ) {
-        self.eng.finalize(v);
-        let x = self.eng.store.deref(v);
-        // Each dereferenced node once.
-        if x != v && !visited.insert(x) {
-            return;
-        }
-        let xv = self.eng.store.v(x);
-        if let Some(b) = xv.err.clone() {
-            // Go reports cycle errors only for a final check, which this is.
-            out.push(CallError {
-                path: Some(path.clone()),
-                ..CallError::from_bottom(&b)
-            });
-            return;
-        }
-        for a in xv.arcs.clone() {
-            let ax = self.eng.store.v(a);
-            let (label, at) = (ax.label, ax.arc_type);
-            if at == ArcType::Required && in_def == 0 {
-                let b = self.eng.required_not_present(a);
-                path.push(label);
-                out.push(CallError {
-                    path: Some(path.clone()),
-                    at_call: true,
-                    ..CallError::from_bottom(&b)
-                });
-                path.pop();
-                continue;
-            }
-            if at != ArcType::Member {
-                continue;
-            }
-            if !out.is_empty() {
-                break;
-            }
-            path.push(label);
-            let d = u32::from(!label.is_regular() && label.as_index().is_none());
-            self.validate_final_at(a, path, in_def + d, visited, out);
-            path.pop();
-        }
     }
 
     /// Like [`Call::check_final`] without requiring concreteness (Go `Validate(Final)` without

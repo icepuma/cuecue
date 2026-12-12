@@ -23,6 +23,8 @@ pub(crate) struct Config {
     pub disallow_cycles: bool,
     /// Incomplete errors are reported even when `concrete` is not.
     pub report_incomplete: bool,
+    /// Stop after the first error (Go's `Validate` rather than `ValidateAll`).
+    pub first_only: bool,
 }
 
 /// How a structure-shared vertex was validated (Go's `sharedVisit`): a full visit also
@@ -155,6 +157,12 @@ impl Validator<'_> {
         for a in self.eng.store.v(x).arcs.clone() {
             let ax = self.eng.store.v(a);
             let (label, arc_type) = (ax.label, ax.arc_type);
+            if self.cfg.first_only
+                && !self.errs.is_empty()
+                && !(arc_type == ArcType::Required && self.cfg.final_ && self.in_definition == 0)
+            {
+                break;
+            }
             self.path.push(label);
             if arc_type == ArcType::Required && self.cfg.final_ && self.in_definition == 0 {
                 let b = self.eng.required_not_present(a).at_all(&self.shared);
