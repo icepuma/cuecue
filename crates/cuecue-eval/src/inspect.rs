@@ -246,9 +246,12 @@ impl Runtime {
 
     /// The alternatives of `v` if it is an unresolved disjunction. A value declared by one
     /// disjunction expression is split like Go's `Expr()`: one alternative per term, references
-    /// kept and not evaluated (so `n?: null | #T` inside `#T` keeps `#T`).
+    /// kept and not evaluated (so `n?: null | #T` inside `#T` keeps `#T`). A disjunct (such as
+    /// the vertex [`Runtime::default`] returns) is not split, as it is one of the alternatives.
     pub fn disjunction(&mut self, v: VertexId) -> Option<Disjunction> {
-        if let Some(d) = self.expr_disjunction(v) {
+        if !self.eng.store.v(v).is_disjunct
+            && let Some(d) = self.expr_disjunction(v)
+        {
             return Some(d);
         }
         let w = self.resolved(v);

@@ -328,26 +328,7 @@ impl Runtime {
             return true;
         }
         let w = self.resolved(v);
-        self.closed_recursive(w) && !self.is_explicitly_open(w)
-    }
-
-    /// Go's `Vertex.ClosedRecursive`: `v` is a definition, is closed by one (a closedness
-    /// group closing recursively), or its parent is closed recursively.
-    fn closed_recursive(&self, v: VertexId) -> bool {
-        let mut cur = Some(v);
-        while let Some(x) = cur {
-            let vx = self.eng.store.v(x);
-            if vx.label.is_def()
-                || vx.allowed().iter().any(|a| {
-                    self.eng.groups.closing(a.group)
-                        == crate::engine::closedness::Closing::Recursively
-                })
-            {
-                return true;
-            }
-            cur = vx.parent;
-        }
-        false
+        self.eng.closed_recursive(w) && !self.is_explicitly_open(w)
     }
 
     /// Whether struct `v` and everything below it is closed, as for a value reached through
