@@ -20,6 +20,7 @@ mod cmd_fmt;
 mod cmd_get;
 mod cmd_import;
 mod cmd_login;
+mod cmd_lsp;
 mod cmd_mod;
 mod cmd_refactor;
 mod cmd_trim;
@@ -106,6 +107,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
+    Lsp(cmd_lsp::LspArgs),
     /// run a user-defined workflow command
     #[command(name = "cmd")]
     Custom(cmd_cmd::CmdArgs),
@@ -154,7 +156,9 @@ enum Cmd {
     /// print the CUE version and build information
     Version,
     /// show help text for a command or topic
-    Help { topic: Vec<String> },
+    Help {
+        topic: Vec<String>,
+    },
 }
 
 /// The flags shared by `eval`, `export`, `vet`, `def` and `import` (unused ones are rejected
@@ -288,7 +292,10 @@ fn dispatch(files: &StatsFiles) -> ExitCode {
         || first == "--chdir"
         || first.starts_with("-C=")
         || first.starts_with("--chdir=");
-    let argv = cobra_order(orig.clone());
+    let mut argv = cobra_order(orig.clone());
+    if argv.get(1).is_some_and(|s| s == "lsp") {
+        cmd_lsp::legacy_args(&mut argv[2..]);
+    }
     if let Some(path) = help::requested(&argv[1..]) {
         return finish(help::print_flag(&path));
     }
@@ -353,6 +360,7 @@ fn run_cmd(cli: Cli) -> Result<()> {
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
         Some(Cmd::Login(a)) => cmd_login::login(&a),
+        Some(Cmd::Lsp(a)) => cmd_lsp::run(&a),
         Some(Cmd::Version) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
     }

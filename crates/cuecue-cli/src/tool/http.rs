@@ -57,8 +57,8 @@ impl Runner for Do {
             let s = ctx
                 .value_string(v)
                 .map_err(|e| e.wrapf(pos, "invalid string value"))?;
-            let d =
-                parse_duration(&s).map_err(|e| TaskError::new(e).wrapf(pos, "invalid timeout"))?;
+            let d = cuecue_stdlib::time::parse_duration(&s)
+                .map_err(|e| TaskError::new(e.to_string()).wrapf(pos, "invalid timeout"))?;
             if d <= 0 {
                 return Err(TaskError::at(
                     pos,
@@ -224,72 +224,18 @@ fn canonical_key(k: &str) -> String {
     out
 }
 
-/// Go's `time.ParseDuration`: nanoseconds.
-fn parse_duration(s: &str) -> Result<i64, String> {
-    let invalid = || format!("time: invalid duration {}", go_quote(s));
-    let (neg, mut rest) = match s.as_bytes().first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    if rest == "0" {
-        return Ok(0);
-    }
-    if rest.is_empty() {
-        return Err(invalid());
-    }
-    let mut total: f64 = 0.0;
-    while !rest.is_empty() {
-        let n = rest
-            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-            .unwrap_or(rest.len());
-        let num = &rest[..n];
-        if num.is_empty() || num == "." {
-            return Err(invalid());
-        }
-        let x: f64 = num.parse().map_err(|_| invalid())?;
-        rest = &rest[n..];
-        let u = rest
-            .find(|c: char| c.is_ascii_digit() || c == '.')
-            .unwrap_or(rest.len());
-        let unit = &rest[..u];
-        if unit.is_empty() {
-            return Err(format!("time: missing unit in duration {}", go_quote(s)));
-        }
-        let scale = match unit {
-            "ns" => 1.0,
-            "us" | "\u{b5}s" | "\u{3bc}s" => 1e3,
-            "ms" => 1e6,
-            "s" => 1e9,
-            "m" => 60e9,
-            "h" => 3600e9,
-            _ => {
-                return Err(format!(
-                    "time: unknown unit {} in duration {}",
-                    go_quote(unit),
-                    go_quote(s)
-                ));
-            }
-        };
-        total += x * scale;
-        rest = &rest[u..];
-    }
-    if total > 9.223_372_036_854_775e18 {
-        return Err(invalid());
-    }
-    #[allow(clippy::cast_possible_truncation)]
-    let t = total as i64;
-    Ok(if neg { -t } else { t })
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
     fn duration() {
-        assert_eq!(super::parse_duration("1.5s"), Ok(1_500_000_000));
-        assert_eq!(super::parse_duration("1h2m"), Ok(3_720_000_000_000));
-        assert!(super::parse_duration("1").is_err());
-        assert!(super::parse_duration("1x").is_err());
+        use cuecue_stdlib::time::parse_duration;
+        assert_eq!(parse_duration("1.5s"), Ok(1_500_000_000));
+        assert_eq!(parse_duration("1h2m"), Ok(3_720_000_000_000));
+        assert!(parse_duration("1").is_err());
+        assert!(parse_duration("1x").is_err());
+    }
+    #[test]
+    fn header_name() {
         assert_eq!(super::canonical_key("content-type"), "Content-Type");
     }
 }

@@ -15,6 +15,8 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
+cuecue-stdlib = { path = "../cuecue-stdlib" }
+serde_json = { workspace = true }
 clap = { workspace = true }
 cuecue = { path = "../cuecue" }
 cuecue-encoding = { path = "../cuecue-encoding" }
@@ -32,14 +34,12 @@ stats_alloc = { workspace = true }
 ureq = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-nix = { workspace = true }
+nix = { workspace = true, features = ["user"] }
 
 [dev-dependencies]
-cuecue-stdlib = { path = "../cuecue-stdlib" }
 base64 = { workspace = true }
 cuecue-conformance = { path = "../cuecue-conformance" }
 flate2 = { workspace = true }
-serde_json = { workspace = true }
 sha2 = { workspace = true }
 zip = { workspace = true }
 
