@@ -48,7 +48,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Push `1585424`: Go's `dep.go` ported in full, plus `cue def -l`
       file comments. Fixes `eval_issue4449`, `eval_issue2944`, `def_issue3476`.
       Needs one green full check (earlier runs were frozen by the Mac sleeping).
-- [ ] `def_comments`: fix is uncommitted in the runner's worktree
+- [x] `def_comments`: fix is uncommitted in the runner's worktree
       (`worktree-agent-a617944054fd42b44`); verify, commit, merge.
 - [ ] `alias_target_version` script (runner, next).
 - [ ] Go's `astutil.Resolve` checks after parsing ("cannot have both alias and
@@ -79,8 +79,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [ ] Remaining failing scripts: `eval_try_err`, `export_incomplete`,
       `export_issue3986`, `vet_issue1319`, `encoding_comments` (plus the
       language ones above).
-- [ ] `openapi generate` in the CLI still returns plain-text errors; use Go's
-      error path.
+- [x] `openapi generate` in the CLI reports Go's `openapiError`.
+- [ ] `can_share` (`engine/share.rs`) differs from Go's `shareIfPossible`: refuses
+      fields closed by an enclosing definition that Go shares, and has no let/dynamic
+      arc refusal. Port the exact conditions, then real sharing in temporaries.
 - [ ] `try` experiment (paused branch `49aec05`, hook in `sched.rs`
       `run_unstarted`).
 - [ ] `cue add --list` (currently refused): run stdin as a `text/template`, as Go.
