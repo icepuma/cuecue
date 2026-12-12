@@ -405,6 +405,9 @@ pub(crate) struct Program {
     pub(crate) pattern_aliases: crate::hash::FxMap<ExprId, Arc<str>>,
     /// The struct literals of whole files (Go's `StructLit` whose `Src` is an `ast.File`).
     pub(crate) file_lits: crate::hash::FxSet<ExprId>,
+    /// The experiments each of [`Program::file_lits`] names (Go's `File.Experiment`), and
+    /// whether the file has a package clause (Go's `File.PackageName` is not empty).
+    pub(crate) file_heads: crate::hash::FxMap<ExprId, (Vec<String>, bool)>,
     /// Field aliases (`X=a: ...`, `a~X: ...`) of fields with a fixed label, by the field's
     /// value expression.
     pub(crate) field_aliases: crate::hash::FxMap<ExprId, Arc<str>>,

@@ -1001,6 +1001,22 @@ impl Runtime {
         self.file_links(root, inline_imports, postfix_aliases, false)
     }
 
+    /// The experiments the files among `v`'s conjuncts name, and whether one of them has a
+    /// package clause (Go's export `carriedExperiments` and `packageName`).
+    pub fn file_experiments(&self, v: VertexId) -> (Vec<String>, bool) {
+        let mut names = Vec::new();
+        let mut package = false;
+        for c in &self.eng.store.v(v).conjuncts {
+            if let ConjExpr::Expr(e) = c.expr
+                && let Some((n, p)) = self.eng.prog.file_heads.get(&e)
+            {
+                names.extend(n.iter().cloned());
+                package |= p;
+            }
+        }
+        (names, package)
+    }
+
     /// An incomplete value as `cue eval` prints it (Go's `Profile.Vertex` falling back to
     /// expressions): its leaf conjuncts joined by `&` (see [`Runtime::leaf_syntax_for`]),
     /// with the `let`s hoisted for references that leave it.

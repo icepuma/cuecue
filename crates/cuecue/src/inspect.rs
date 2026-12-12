@@ -291,6 +291,12 @@ impl Context {
             .eval_file_links(v.0, inline_imports, postfix_aliases)
     }
 
+    /// The experiments the files of `v` name, and whether one has a package clause (see
+    /// [`cuecue_eval::Runtime::file_experiments`]).
+    pub(crate) fn file_experiments(&self, v: Value) -> (Vec<String>, bool) {
+        self.rt.file_experiments(v.0)
+    }
+
     /// [`Context::def_syntax`] for a target language version (see
     /// [`Context::def_file_for`]).
     pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {

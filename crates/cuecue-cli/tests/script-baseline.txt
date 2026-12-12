@@ -1,5 +1,6 @@
 # Passing CLI scripts. Rewrite with CUECUE_BLESS=1.
 add_langversion
+alias_target_version
 chdir
 cl-1204137
 cmd_after
