@@ -59,9 +59,50 @@ impl<'a> Schema<'a> {
     }
 }
 
-/// Converted CUE source, with `(CUE offset, source offset)` pairs mapping it back to the
-/// schema's source, ordered by CUE offset.
-pub type Converted = (String, Vec<(u32, u32)>);
+/// A schema converted to CUE.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Converted {
+    /// The CUE source.
+    pub text: String,
+    /// `(CUE offset, source offset)` pairs mapping `text` back to the schema's source,
+    /// ordered by CUE offset.
+    pub map: Vec<(u32, u32)>,
+    /// The number of `//` lines `text` starts with that are the generator's comment of the
+    /// file (the schema's title and description). Go's generator makes it a comment group
+    /// of its own, which a parser of the text would join to a first field's doc comment, so
+    /// the schema is compiled without it.
+    pub head: usize,
+}
+
+impl Converted {
+    pub fn new(text: String, map: Vec<(u32, u32)>, head: usize) -> Self {
+        Converted { text, map, head }
+    }
+
+    /// The text without the [`Converted::head`] lines (and the blank lines after them),
+    /// with its map, and the head lines.
+    fn split_head(self) -> (String, Vec<(u32, u32)>, Vec<String>) {
+        let mut lines = Vec::new();
+        let mut at = 0;
+        for line in self.text.split_inclusive('\n') {
+            let l = line.trim();
+            if lines.len() == self.head && !l.is_empty() {
+                break;
+            }
+            if !l.is_empty() {
+                lines.push(l.to_owned());
+            }
+            at += line.len();
+        }
+        let cut = u32::try_from(at).unwrap_or(u32::MAX);
+        let map = (self.map.into_iter())
+            .filter(|&(c, _)| c >= cut)
+            .map(|(c, s)| (c - cut, s))
+            .collect();
+        (self.text[at..].to_owned(), map, lines)
+    }
+}
 
 /// Converts schemas to CUE (Go's `jsonschema.Extract` and `openapi.Extract`). Set with
 /// [`Context::set_interpreter`]; `cuecue-schema` provides one.
@@ -222,7 +263,7 @@ impl Context {
         };
         let mut files = Vec::new();
         for (doc, interpretation) in docs {
-            let (text, map) = if let Some(interpretation) = interpretation {
+            let (text, map, head) = if let Some(interpretation) = interpretation {
                 let schema = Schema {
                     interpretation,
                     tags: df.tags.resolved(),
@@ -234,15 +275,16 @@ impl Context {
                     package: package.unwrap_or_default(),
                     language_version: inst.language_version.as_deref().unwrap_or_default(),
                 };
-                (interpreter.0)(&schema).map_err(Error::msg)?
+                (interpreter.0)(&schema).map_err(Error::msg)?.split_head()
             } else {
                 let mut t = crate::data::Text::default();
                 t.node(doc, &src, kind == FileKind::Json);
-                (t.text, t.map)
+                (t.text, t.map, Vec::new())
             };
             self.remap_file(&df.path, &text, &src, map);
             if let Some(i) = interpretation {
-                self.interpreted.insert((df.path.clone(), text.clone()), i);
+                self.interpreted
+                    .insert((df.path.clone(), text.clone()), (i, head));
             }
             files.push(File::parse(
                 df.path.clone(),
@@ -294,10 +336,10 @@ impl Context {
             package: "",
             language_version: language_version.unwrap_or_default(),
         };
-        let (text, map) = (interpreter.0)(&schema).map_err(Error::msg)?;
+        let (text, map, head) = (interpreter.0)(&schema).map_err(Error::msg)?.split_head();
         if data.documents().next().map(NodeRef::id) == Some(doc.id()) {
             self.orphan_heads
-                .insert(df.path.clone(), (interpretation, text.clone()));
+                .insert(df.path.clone(), (interpretation, head));
         }
         let t = crate::data::Text {
             text,
@@ -342,12 +384,15 @@ fn to_expr(t: &crate::data::Text, language_version: Option<&str>) -> crate::data
     };
     let start32 = u32::try_from(start).unwrap_or(u32::MAX);
     let mut out = crate::data::Text::default();
-    out.text.push('{');
+    // The declarations start on a line of their own, so that a doc comment of the first one
+    // stays one.
+    out.text.push_str("{\n");
+    let base = u32::try_from(out.text.len()).unwrap_or(u32::MAX);
     if let Some(&(_, s)) = t.map.iter().rev().find(|(g, _)| *g <= start32) {
-        out.map.push((1, s));
+        out.map.push((base, s));
     }
     for &(g, s) in t.map.iter().filter(|(g, _)| *g > start32) {
-        out.map.push((g - start32 + 1, s));
+        out.map.push((g - start32 + base, s));
     }
     out.text.push_str(&t.text[start..]);
     out.text.push_str("\n}");

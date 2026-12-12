@@ -62,6 +62,7 @@ cmd_undefined
 cross_module_builtin_versions
 cyclecomp
 def_basic
+def_comments
 def_force
 def_functions
 def_inline

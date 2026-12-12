@@ -245,7 +245,7 @@ fn schema(
     sch.package = &pkg;
     sch.language_version = lang;
     let extracted = cuecue_schema::convert(&sch);
-    let (text, map) = extracted.map_err(Fail::new)?;
+    let cuecue::Converted { text, map, .. } = extracted.map_err(Fail::new)?;
     if a.path.is_empty() {
         return Ok((text, map));
     }

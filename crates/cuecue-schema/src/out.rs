@@ -579,6 +579,31 @@ impl Out {
         self.marks.push((n, input));
     }
 
+    /// The number of `//` lines the printed `file` starts with that are its own comment: Go's
+    /// generators give a schema's title and description to the file, to its package clause,
+    /// or as a comment declaration before the others.
+    pub(crate) fn head_lines(&self, file: NodeId) -> usize {
+        let lines = |cgs: &[NodeId]| -> usize {
+            cgs.iter()
+                .map(|&cg| match self.t.node(cg) {
+                    Node::CommentGroup { list, .. } => list.len(),
+                    _ => 0,
+                })
+                .sum()
+        };
+        let mut n = lines(self.t.comments(file));
+        if let Node::File { decls } = self.t.node(file)
+            && let Some(&d) = decls.first()
+        {
+            n += match self.t.node(d) {
+                Node::CommentGroup { .. } => lines(&[d]),
+                Node::Package { .. } => lines(self.t.comments(d)),
+                _ => 0,
+            };
+        }
+        n
+    }
+
     /// Like [`Out::print`], plus where the marked nodes are: pairs of an offset in the output
     /// (the node's first token) and the offset in the input it was decoded from, ordered by
     /// output offset; other text maps to [`NOPOS`]. Empty if the tokens of the output cannot
