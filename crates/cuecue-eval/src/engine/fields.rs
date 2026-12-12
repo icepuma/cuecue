@@ -134,9 +134,10 @@ impl Engine {
             .decls
             .iter()
             .any(|d| matches!(d, Decl::Embed(_) | Decl::Comprehension(_)));
+        // Go's `markStructLit`: a regular field, not an optional or required one.
         let has_field = lit.decls.iter().any(|d| match d {
-            Decl::Field { label, .. } => label.is_regular(),
-            Decl::Dynamic { .. } => true,
+            Decl::Field { label, arc, .. } => label.is_regular() && *arc == ArcType::Member,
+            Decl::Dynamic { arc, .. } => *arc == ArcType::Member,
             // A pattern constrains whatever the embeddings are: `{[...], [int]: int}` is a list.
             _ => false,
         });

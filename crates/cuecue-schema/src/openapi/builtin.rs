@@ -7,7 +7,7 @@ use std::sync::Arc;
 use cuecue::builtin::{Call, CallError, Mode, Package, Val};
 use cuecue::{Context, Kind, Literal, Registry, Value};
 
-use super::build::{GenConfig, generate_compact};
+use super::build::{GenConfig, GenError, generate_compact};
 use crate::cue::CueValue;
 use crate::generate::SchemaValue;
 
@@ -152,6 +152,44 @@ fn marshal(ctx: &mut Context, config: Value, schema: Value) -> Result<String, Fa
     r
 }
 
+impl GenError<CueValue<'_>> {
+    /// The error as Go's `cue` prints an `openapiError`: at the generator's path, its
+    /// message with the error retrieving the value, at the value's position. `schema` is
+    /// the value generated from, which the value's path is relative to.
+    pub fn into_error(self, ctx: &RefCell<Context>, schema: Value) -> cuecue::Error {
+        let Some(v) = self.at.as_ref().and_then(CueValue::value) else {
+            return cuecue::Error {
+                diagnostics: vec![cuecue::Diagnostic {
+                    path: String::new(),
+                    msg: self.to_string(),
+                    positions: Vec::new(),
+                    primary: false,
+                    incomplete: false,
+                }],
+            };
+        };
+        let rel = self.at.as_ref().map(SchemaValue::path);
+        // Go's path of the value is absolute, ours from the schema.
+        let abs = absolute(&ctx.borrow(), schema, rel.clone());
+        let (msg, positions) = match ctx.borrow_mut().int64(v) {
+            Err(mut e) if !e.diagnostics.is_empty() => {
+                let d = e.diagnostics.swap_remove(0);
+                (format!("{}: {abs}: {}", self.msg, d.msg), d.positions)
+            }
+            _ => (self.msg, Vec::new()),
+        };
+        cuecue::Error {
+            diagnostics: vec![cuecue::Diagnostic {
+                path: rel.unwrap_or_default(),
+                msg,
+                primary: !positions.is_empty(),
+                positions,
+                incomplete: false,
+            }],
+        }
+    }
+}
+
 /// `rel`, a path from the schema `root`, from the top of the configuration.
 fn absolute(ctx: &Context, root: Value, rel: Option<String>) -> String {
     let mut p = cuecue::flow::field_path(ctx, root);
@@ -202,5 +240,23 @@ mod tests {
         let r = ctx.lookup(v, "r").unwrap();
         let want = r#""{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"T\",\"version\":\"1\"},\"paths\":{},\"components\":{\"schemas\":{\"M\":{\"type\":\"object\",\"required\":[\"os\"],\"properties\":{\"os\":{\"type\":\"string\",\"enum\":[\"L\",\"W\"]}}}}}}""#;
         assert_eq!(ctx.export_json(r).unwrap().trim_end(), want);
+    }
+
+    /// `cue def --out openapi` (v0.18) of a schema whose `MinRunes` argument is not an int.
+    #[test]
+    fn generate_error() {
+        let src = "import \"strings\"\n#S: s: strings.MinRunes(\"x\")\n";
+        let ctx = std::cell::RefCell::new(Context::with_registry(crate::registry()));
+        let v = ctx.borrow_mut().compile_str("t.cue", src).unwrap();
+        let e = super::super::generate(
+            &crate::cue::CueValue::new(&ctx, v, v),
+            &super::GenConfig::default(),
+        )
+        .unwrap_err()
+        .into_error(&ctx, v);
+        assert_eq!(
+            e.to_string(),
+            "#S.s: could not retrieve int: #S.s: cannot use value \"x\" (type string) as int:\n    ./t.cue:2:25"
+        );
     }
 }

@@ -291,6 +291,12 @@ impl Context {
             .eval_file_links(v.0, inline_imports, postfix_aliases)
     }
 
+    /// The experiments the files of `v` name, and whether one has a package clause (see
+    /// [`cuecue_eval::Runtime::file_experiments`]).
+    pub(crate) fn file_experiments(&self, v: Value) -> (Vec<String>, bool) {
+        self.rt.file_experiments(v.0)
+    }
+
     /// [`Context::def_syntax`] for a target language version (see
     /// [`Context::def_file_for`]).
     pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
@@ -348,6 +354,36 @@ impl Context {
         } else {
             Err(self.error(errs))
         }
+    }
+
+    /// Go's `Value.Int64`: the integer `v` is, or why it is not one, at its path and
+    /// position.
+    pub fn int64(&mut self, v: Value) -> Result<i64, Error> {
+        if let Some(i) = crate::jsonpb::int64(self, v) {
+            return Ok(i);
+        }
+        self.validate(v, false)?;
+        let s = self.final_syntax(v);
+        let k = self.kind(v);
+        let msg = if k == Kind::BOTTOM {
+            format!("non-concrete value {s}")
+        } else {
+            format!("cannot use value {s} (type {}) as int", k.name())
+        };
+        let ps = match self.rt.position(v.0) {
+            Some(p) => vec![p],
+            None => self.rt.node_positions(v.0),
+        };
+        let positions = self.positions(&ps);
+        Err(Error {
+            diagnostics: vec![crate::error::Diagnostic {
+                path: crate::flow::field_path(self, v).join("."),
+                msg,
+                primary: !positions.is_empty(),
+                positions,
+                incomplete: k == Kind::BOTTOM,
+            }],
+        })
     }
 }
 

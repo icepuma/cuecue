@@ -43,24 +43,33 @@ pub(super) fn package() -> Package {
         )
 }
 
-/// The validated value as data. A value that is not data yet is checked as is (scalars
-/// cannot refer back to the validator).
-fn data_or_self(c: &mut Call<'_>, v: Val) -> Result<Val, CallError> {
+/// Go's `finalizeSelf` and `bottom`: the validated value as data (`ToDataAll`, which drops
+/// all but the regular fields present, without checking them), or `None` if the value is
+/// an error itself. A value that is not a struct or list is checked as is.
+fn data_or_self(c: &mut Call<'_>, v: Val) -> Option<Val> {
     let k = c.kind_of(&v);
+    match &v.0 {
+        crate::value::Value::Bottom(_) => return None,
+        crate::value::Value::Vertex(w) => {
+            let w = c.eng.store.deref(*w);
+            if c.eng.store.v(w).err.is_some() {
+                return None;
+            }
+        }
+        _ => {}
+    }
     if !k.overlaps(Kind::STRUCT | Kind::LIST) {
-        return Ok(v);
+        return Some(v);
     }
-    match c.data(&v) {
-        Ok(d) => Ok(d),
-        Err(e) if e.incomplete => Err(e),
-        Err(_) => Ok(v),
-    }
+    Some(c.data_all(&v))
 }
 
 /// `matchN(n, [schemas])`: the value satisfies `n` of the schemas.
 fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
     let v = c.arg(0);
-    let v = data_or_self(c, v)?;
+    let Some(v) = data_or_self(c, v) else {
+        return Ok(Val::bool(false));
+    };
     let n = c.arg(1);
     let schemas = c.list(2)?;
     let (mut count, mut possible) = (0i64, 0i64);
@@ -105,7 +114,9 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
 /// `matchIf(if, then, else)`: the value satisfies `then` if it satisfies `if`, else `else`.
 fn match_if(c: &mut Call<'_>) -> Result<Val, CallError> {
     let v = c.arg(0);
-    let v = data_or_self(c, v)?;
+    let Some(v) = data_or_self(c, v) else {
+        return Ok(Val::bool(false));
+    };
     let cond = c.unify(vec![v.clone(), c.arg(1)]);
     let branch = if c.check_final(&cond).is_ok() {
         c.arg(2)

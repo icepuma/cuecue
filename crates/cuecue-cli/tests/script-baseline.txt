@@ -1,5 +1,6 @@
 # Passing CLI scripts. Rewrite with CUECUE_BLESS=1.
 add_langversion
+alias_target_version
 chdir
 cl-1204137
 cmd_after
@@ -62,6 +63,7 @@ cmd_undefined
 cross_module_builtin_versions
 cyclecomp
 def_basic
+def_comments
 def_force
 def_functions
 def_inline

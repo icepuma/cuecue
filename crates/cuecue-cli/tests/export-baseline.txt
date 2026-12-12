@@ -184,6 +184,7 @@ cmd/eval_import_unused.3 msg
 cmd/eval_import_unused.4
 cmd/eval_import_unused.4 msg
 cmd/eval_incomplete.1
+cmd/eval_incomplete.1 msg
 cmd/eval_incomplete.2
 cmd/eval_incomplete.2 msg
 cmd/eval_incomplete.3
@@ -1638,6 +1639,7 @@ cue/scalars/embed msg
 cue/scalars/embed_bound
 cue/scalars/embed_bound msg
 cue/scalars/emptystruct
+cue/scalars/emptystruct msg
 cue/scalars/yield
 cue/scalars/yield msg
 pkg/crypto/ed25519/gen

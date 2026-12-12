@@ -83,6 +83,7 @@ fn go_testdata_openapi_generate() {
                 &CueValue::new(&ctx, root, root).with_resolver(&resolve),
                 &cfg,
             )
+            .map_err(|e| e.to_string())
         });
         let ok = match (expect_err, want, &got) {
             (Some(e), _, Err(g)) => g.contains(e),
