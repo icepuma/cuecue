@@ -541,3 +541,17 @@ fn imports_only() {
     // An error in the header still is one.
     assert!(!parse_file_with("package 1\n", FileId(0), &opts).is_ok());
 }
+
+#[test]
+fn scope_errors() {
+    // Go's `ParseFile` runs `astutil.Resolve`, whose errors are parse errors.
+    assert_eq!(
+        errors("let f = 1\nf: 2"),
+        ["cannot have both alias and field with name \"f\" in same scope"]
+    );
+    assert_eq!(
+        errors("a: {\n\tlet X = 1\n\tlet X = 2\n\tv: X\n}"),
+        ["alias \"X\" redeclared in same scope"]
+    );
+    assert!(errors("let f = 1\ng: f").is_empty());
+}

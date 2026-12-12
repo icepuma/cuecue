@@ -850,6 +850,6 @@ fn binary_op(t: T) -> BinaryOp {
 
 /// Runs `f` on a fresh stack segment when the current one runs low. Go's goroutine stacks grow
 /// on demand; this gives deep (but in-limit) input the same treatment.
-fn grow<R>(f: impl FnOnce() -> R) -> R {
+pub(crate) fn grow<R>(f: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
 }

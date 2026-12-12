@@ -477,6 +477,10 @@ impl<'t, T: ScopeTree> Walker<'t, T> {
 
     /// Go's `ast.Walk(n, s.Before, nil)`.
     pub fn walk<H: Hooks<T>>(&mut self, h: &mut H, n: T::Id, s: ScopeId) {
+        crate::parser::grow(|| self.walk_inner(h, n, s));
+    }
+
+    fn walk_inner<H: Hooks<T>>(&mut self, h: &mut H, n: T::Id, s: ScopeId) {
         if self.before(h, n, s) {
             let mut kids = Vec::new();
             self.t.children(n, &mut kids);

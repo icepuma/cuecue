@@ -267,6 +267,7 @@ macro_rules! commit {
 mod comments;
 mod decl;
 mod expr;
+pub(crate) use expr::grow;
 mod file;
 mod func;
 #[cfg(test)]
