@@ -949,6 +949,7 @@ cue/cycle/issue241
 cue/cycle/issue242
 cue/cycle/issue242 yaml
 cue/cycle/issue2526
+cue/cycle/issue2526 msg
 cue/cycle/issue2627
 cue/cycle/issue2766
 cue/cycle/issue2766 msg

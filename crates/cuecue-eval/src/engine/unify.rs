@@ -971,7 +971,7 @@ impl Engine {
             return;
         }
         ctx.progress += 1;
-        if !close.is_cyclic() && self.can_share(ctx, w, close) {
+        if self.can_share(ctx, w, close) {
             ctx.share = Some(w);
             ctx.shared.push((w, close, pos));
             return;
