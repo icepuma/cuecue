@@ -557,6 +557,7 @@ cue/builtins/closed
 cue/builtins/default
 cue/builtins/default msg
 cue/builtins/error
+cue/builtins/error msg
 cue/builtins/explicitopen_gate
 cue/builtins/explicitopen_gate msg
 cue/builtins/export
@@ -1202,6 +1203,7 @@ cue/references/optional
 cue/references/optional msg
 cue/references/package
 cue/references/self
+cue/references/self msg
 cue/references/value
 cue/references/value msg
 cue/resolve/000_convert___to_top

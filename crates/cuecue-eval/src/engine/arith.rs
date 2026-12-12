@@ -112,11 +112,10 @@ impl Engine {
             {
                 let k = self.kind_of(v).name();
                 let mut b = (*err).clone();
-                b.msg = format!(
-                    "invalid {side}-hand value to '{}' (type {k}): {}",
-                    op.token(),
-                    b.msg
-                );
+                b.prepend(&format!(
+                    "invalid {side}-hand value to '{}' (type {k})",
+                    op.token()
+                ));
                 b.pos = Vec::new();
                 b.path = None;
                 b.children = Vec::new();
@@ -268,7 +267,7 @@ impl Engine {
         let rel = path.strip_prefix(base.as_slice()).unwrap_or(&path);
         let mut b = (*e.err).clone();
         if !rel.is_empty() {
-            b.msg = format!("{}: {}", self.path_string(rel), b.msg);
+            b.prepend(&self.path_string(rel));
         }
         Some(b.arc())
     }

@@ -406,6 +406,8 @@ pub struct CallError {
     pub msg: String,
     /// The error may go away when arguments become more concrete.
     pub incomplete: bool,
+    /// The error code of a failed argument, preserved through the call wrapper.
+    pub code: ErrCode,
     /// Report the message as is, without the `error in call to F:` prefix.
     pub raw: bool,
     /// Further errors reported with this one (each failed disjunct, every error found by
@@ -428,6 +430,7 @@ impl CallError {
         CallError {
             msg: msg.into(),
             incomplete: false,
+            code: ErrCode::Eval,
             raw: false,
             children: Vec::new(),
             pos: Vec::new(),
@@ -481,6 +484,7 @@ impl CallError {
         CallError {
             msg: b.msg.clone(),
             incomplete: b.is_incomplete(),
+            code: b.code,
             raw: false,
             pos: b.pos.clone(),
             path: root.and_then(|r| b.path.as_deref()?.strip_prefix(r).map(<[_]>::to_vec)),
@@ -747,9 +751,28 @@ impl Call<'_> {
     /// The elements of a list.
     pub fn as_list(&mut self, v: &Val) -> Result<Vec<Val>, CallError> {
         let c = self.eng.concrete(&v.0);
-        match self.eng.list_elems(&c) {
+        // Go's cue.Value.List finalizes the selected value before iteration.
+        if let Value::Vertex(w) = c
+            && self.eng.store.v(w).is_list
+        {
+            self.eng.finalize(w);
+            if let Some((_, b)) = self.eng.fault(w) {
+                return Err(CallError::from_bottom(&b));
+            }
+        }
+        self.list_values(&c)
+    }
+
+    /// Core operations read the list shape without evaluating its elements.
+    fn list_shape(&mut self, i: usize) -> Result<Vec<Val>, CallError> {
+        let value = self.eng.concrete(&self.arg(i).0);
+        self.list_values(&value)
+    }
+
+    fn list_values(&mut self, c: &Value) -> Result<Vec<Val>, CallError> {
+        match self.eng.list_elems(c) {
             Some(elems) => Ok(elems.into_iter().map(|e| Val(Value::Vertex(e))).collect()),
-            None => Err(self.mismatch(&c, Kind::LIST)),
+            None => Err(self.mismatch(c, Kind::LIST)),
         }
     }
 
@@ -1226,10 +1249,11 @@ impl Engine {
         validating: bool,
         validator_src: Pos,
     ) -> Bottom {
-        let code = if e.incomplete {
-            ErrCode::Incomplete
-        } else {
-            ErrCode::Eval
+        let code = match (e.incomplete, e.code) {
+            (true, ErrCode::Cycle) => ErrCode::Cycle,
+            (true, _) => ErrCode::Incomplete,
+            (false, ErrCode::Cycle | ErrCode::Incomplete) => ErrCode::Eval,
+            (false, code) => code,
         };
         let wrap = !e.raw && !validating;
         let msg = if wrap {
@@ -1243,8 +1267,8 @@ impl Engine {
         }
         b = b.at_all(&e.pos);
         b.primary |= e.primary;
-        if !wrap {
-            b.call_rel = e.path.map(Into::into);
+        if !wrap && e.path.is_some() {
+            b.deferred().relative = e.path;
         }
         if e.at_call && !validator_src.is_none() {
             b = b.first_at(validator_src).primary();

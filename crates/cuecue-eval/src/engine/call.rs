@@ -148,6 +148,14 @@ impl Engine {
         } else {
             args
         };
+        // Go's error builtin reads its interpolation before normal argument
+        // evaluation, so a failed part cannot replace the custom message.
+        if let [arg] = args
+            && matches!(self.prog.ir(*arg), Ir::Interpolation { .. })
+            && self.registry.lookup("", "error") == Some(f)
+        {
+            return self.interpolate(*arg, env, Some(src));
+        }
         let vals: Vec<Value> = args.iter().map(|&a| self.eval_expr(a, env)).collect();
         let arg_pos: Vec<Pos> = (vals.iter().zip(args))
             .map(|(v, &a)| {
@@ -385,6 +393,7 @@ impl Engine {
                     _ => None,
                 };
                 if let Some(b) = fault
+                    && func.name != "error"
                     && !b.is_incomplete()
                 {
                     return Value::Bottom(b);
@@ -424,13 +433,13 @@ impl Engine {
         };
         match func.imp.call(&mut call) {
             Ok(v) => self.apply_result_types(&func, types, v.0),
-            Err(e) => {
-                let mut b = Engine::call_error(&func.name, e, pos, validating, self.validator_src);
-                if func.name == "error" {
-                    b.code = ErrCode::User;
-                }
-                Value::bottom(b)
-            }
+            Err(e) => Value::bottom(Engine::call_error(
+                &func.name,
+                e,
+                pos,
+                validating,
+                self.validator_src,
+            )),
         }
     }
 
@@ -552,7 +561,7 @@ impl Engine {
     /// Go's `Pos(a)` of an argument value, the position of its errors in `Builtin.call`:
     /// that of the value of the vertex it is or refers to, otherwise the argument
     /// expression's.
-    fn arg_pos(&mut self, v: &Value, arg: Option<(ExprId, EnvId)>) -> Vec<Pos> {
+    pub(super) fn arg_pos(&mut self, v: &Value, arg: Option<(ExprId, EnvId)>) -> Vec<Pos> {
         let w = match (v, arg) {
             (Value::Vertex(w), _) => Some(*w),
             (_, Some((e, env))) => self.resolve(e, env).ok().flatten(),
@@ -639,12 +648,11 @@ impl Engine {
                 // validateWithBuiltin reports the wrapped error at the validated
                 // node, even when a value in the validator arguments failed.
                 b.path = None;
-                b.call_rel = None;
-                b.msg = format!(
-                    "invalid value {} (does not satisfy {shown}): {}",
-                    self.fmt_value(val),
-                    b.msg
-                );
+                b.take_relative();
+                b.prepend(&format!(
+                    "invalid value {} (does not satisfy {shown})",
+                    self.fmt_value(val)
+                ));
                 Err(b)
             }
             _ => Ok(()),
@@ -682,23 +690,11 @@ impl Engine {
         // Like Go's package vertex, a builtin package is a struct of its members.
         self.store.vm(root).kind = crate::kind::Kind::STRUCT;
         let members = self.registry.package_members(idx).to_vec();
-        for (name, v) in members {
+        for (name, val) in members {
             let label = crate::label::Label::ident(&mut self.int, &name, "");
             let a = self.store.push_arc(root, label);
             let ax = self.store.vm(a);
             ax.arc_type = crate::ir::ArcType::Member;
-            // A single-parameter validator is usable as a value: make it a validator.
-            let val = match v {
-                Value::Func(f, None)
-                    if self
-                        .registry
-                        .func(f)
-                        .is_some_and(|x| x.validator && x.params.len() == 1) =>
-                {
-                    Value::Validator(Arc::new(Validator::bare(f, Vec::new())))
-                }
-                other => other,
-            };
             // Go parses package constants as expressions in <builtin:name>.
             // A validator using one reports that source as an input position.
             let expr = if let Some(ir) = val.literal_ir() {

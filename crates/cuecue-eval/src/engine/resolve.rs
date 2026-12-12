@@ -461,7 +461,6 @@ impl Engine {
         }
         // Go's `unblockTasks`: an arc no waiting task declares is absent.
         let expanding = px.status == Status::Expanding && !self.absent_now(p, label);
-        let is_list = px.is_list;
         let scalar = px.scalar.clone();
         match self.store.arc(p, label) {
             Some(a) => {
@@ -556,16 +555,7 @@ impl Engine {
                 } else {
                     ErrCode::Eval
                 };
-                let msg = match (is_list, label.as_index()) {
-                    // Go counts the elements (`Vertex.Elems`), not definitions beside them.
-                    (true, Some(i)) => {
-                        let n = (self.store.v(p).arcs.iter())
-                            .filter(|&&a| self.store.v(a).label.as_index().is_some())
-                            .count();
-                        format!("index out of range [{i}] with length {n}")
-                    }
-                    _ => format!("undefined field: {}", label.selector(&self.int)),
-                };
+                let msg = self.missing_field(p, label);
                 Err(Bottom::new(code, msg)
                     .at(pos)
                     .at_all(&decls)
@@ -622,6 +612,21 @@ impl Engine {
             || (0..self.store.v(p).patterns().len()).any(|i| self.pattern_matches(p, i, label))
     }
 
+    /// Go's reportFieldIndexError selects the message from the label,
+    /// even while the target vertex has no known kind.
+    fn missing_field(&self, p: VertexId, label: Label) -> String {
+        match label.as_index() {
+            // Go counts the elements (`Vertex.Elems`), not definitions beside them.
+            Some(i) => {
+                let n = (self.store.v(p).arcs.iter())
+                    .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                    .count();
+                format!("index out of range [{i}] with length {n}")
+            }
+            None => format!("undefined field: {}", label.selector(&self.int)),
+        }
+    }
+
     /// A field of a vertex still being evaluated: a reference cycle, which a concrete value
     /// from another conjunct or a later retry may resolve.
     /// (Go's `ArcPending` arc, reported by `reportFieldIndexError` with the cycle's code.)
@@ -629,8 +634,7 @@ impl Engine {
         self.blocked_reads.push((p, Some(label)));
         self.waits.set(self.waits.get() + 1);
         self.wait_target.set(Some(p));
-        let n = label.selector(&self.int);
-        Bottom::new(ErrCode::Cycle, format!("undefined field: {n}"))
+        Bottom::new(ErrCode::Cycle, self.missing_field(p, label))
             .at(pos)
             .at_all(&self.decl_positions(p))
             .primary()

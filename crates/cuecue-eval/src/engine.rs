@@ -747,6 +747,8 @@ impl Engine {
             .conjuncts
             .iter()
             .filter_map(|c| match c.expr {
+                // Go's Builtin.Source is nil. A reference to it has its own source.
+                ConjExpr::Expr(e) if matches!(self.prog.ir(e), crate::ir::Ir::Builtin(_)) => None,
                 ConjExpr::Expr(e) => Some(self.prog.pos(e)),
                 ConjExpr::Value(_, pos) => (!pos.is_none()).then_some(pos),
             })

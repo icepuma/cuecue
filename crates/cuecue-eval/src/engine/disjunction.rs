@@ -1057,5 +1057,5 @@ fn position(b: &Bottom) -> Option<Pos> {
 
 /// Go's `InputPositions()`: the positions other than the primary one.
 fn input_positions(b: &Bottom) -> Vec<Pos> {
-    b.pos[usize::from(b.primary && !b.pos.is_empty())..].to_vec()
+    b.pos[usize::from(b.primary && !b.primary_is_input && !b.pos.is_empty())..].to_vec()
 }

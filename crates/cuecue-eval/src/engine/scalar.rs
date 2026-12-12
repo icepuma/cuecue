@@ -705,7 +705,8 @@ fn bound_first(b: Bottom, c: &Value, cp: crate::ir::Pos, rest: &[crate::ir::Pos]
         // A predeclared range (int8, uint) has no source. Go's AddPosition
         // lists the value as an input without making it the primary position.
         Value::Bound(..) if cp.is_none() => b.at_all(rest),
-        Value::Bound(..) => b.first_at(cp).at_all(rest).primary(),
+        // The bound is both the source of the check and an argument to it.
+        Value::Bound(..) => b.first_at(cp).primary().at(cp).at_all(rest),
         // A bare validator (`uuid.Valid`) has no call, so no position of its own.
         Value::Validator(vd) if !vd.src.is_none() => b.first_at(cp).at_all(rest).primary(),
         _ => b.at(cp).at_all(rest),

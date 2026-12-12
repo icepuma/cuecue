@@ -134,7 +134,7 @@ impl Engine {
                 Ok(None) => Value::Top,
                 Err(b) => Value::Bottom(b),
             },
-            Ir::Interpolation { .. } => self.interpolate(e, env),
+            Ir::Interpolation { .. } => self.interpolate(e, env, None),
             Ir::Unary { op, x } => {
                 let (op, x) = (*op, *x);
                 let tok = match op {
@@ -960,7 +960,57 @@ impl Engine {
         Value::Bound(op, Arc::new(c))
     }
 
-    fn interpolate(&mut self, e: ExprId, env: EnvId) -> Value {
+    /// The non-interpolated form of Go's `errorBuiltin` uses `ToString` on its
+    /// argument. Failed conversions add their error to the empty user message.
+    pub(crate) fn error_value(
+        &mut self,
+        value: &Value,
+        site: crate::ir::Pos,
+        arg: crate::ir::Pos,
+    ) -> Value {
+        use crate::error::{ErrCode, combine};
+        let user = |msg| {
+            Bottom::new(ErrCode::User, msg)
+                .at(site)
+                .primary_if_placed()
+                .arc()
+        };
+        let value = self.concrete(value);
+        let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+        let mut out = Vec::new();
+        if site.is_none() {
+            return Value::Bottom(user(String::new()));
+        }
+        if let Value::Bottom(b) = value {
+            return Value::Bottom(combine(b, user(String::new())));
+        }
+        if !append_scalar(&mut out, &value, false) {
+            let kind = self.kind_of(&value);
+            if !kind.overlaps(want) {
+                let err = Bottom::eval(format!(
+                    "cannot use {} (type {}) as type {}",
+                    self.fmt_value(&value),
+                    kind.name(),
+                    want.name()
+                ))
+                .at(site)
+                .primary_if_placed();
+                let err = match value {
+                    Value::Vertex(w) => err.at_all(&self.node_positions(w)),
+                    _ => err.at(arg),
+                };
+                return Value::Bottom(combine(err.arc(), user(String::new())));
+            }
+        }
+        Value::Bottom(user(String::from_utf8_lossy(&out).into_owned()))
+    }
+
+    pub(super) fn interpolate(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        error_site: Option<crate::ir::Pos>,
+    ) -> Value {
         let Ir::Interpolation {
             parts,
             exprs,
@@ -970,6 +1020,8 @@ impl Engine {
             return Value::Top;
         };
         let mut out: Vec<u8> = Vec::new();
+        let mut inputs = Vec::new();
+        let mut values = Vec::new();
         // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine.
         // Once an error is recorded, Go's evalState yields it for later parts, so those are
         // not converted: only their own evaluation errors are added.
@@ -992,26 +1044,25 @@ impl Engine {
             if err.is_some() && !matches!(c, Value::Bottom(_)) {
                 continue;
             }
+            if append_scalar(&mut out, &c, bytes && error_site.is_none()) {
+                continue;
+            }
             let b = match c {
-                Value::Str(s) => {
-                    out.extend_from_slice(s.as_bytes());
+                // Go's `errorBuiltin` prints failed parts as expressions.
+                Value::Bottom(_) if error_site.is_some() => {
+                    out.extend_from_slice(self.fmt_expr(x).as_bytes());
+                    inputs.push(self.prog.pos(x));
                     continue;
                 }
-                Value::Bytes(b) if bytes => {
-                    out.extend_from_slice(&b);
-                    continue;
-                }
-                Value::Bytes(b) => {
-                    push_valid_utf8(&mut out, &b);
-                    continue;
-                }
-                // apd's String(): `2.00`, `1E+2`.
-                Value::Num(n) => {
-                    out.extend_from_slice(n.to_json().as_bytes());
-                    continue;
-                }
-                Value::Bool(b) => {
-                    out.extend_from_slice(if b { b"true" } else { b"false" });
+                _ if error_site.is_some() => {
+                    let start = out.len();
+                    out.extend_from_slice(self.fmt_value(&c).as_bytes());
+                    if let Value::Vertex(w) = c {
+                        inputs.extend(self.node_positions(w));
+                        values.push((start..out.len(), w));
+                    } else {
+                        inputs.extend(self.arg_pos(&v, Some((x, env))));
+                    }
                     continue;
                 }
                 Value::Null => {
@@ -1064,6 +1115,16 @@ impl Engine {
                 None => b,
             });
         }
+        if let Some(pos) = error_site {
+            let mut b = Bottom::new(crate::error::ErrCode::User, String::from_utf8_lossy(&out))
+                .at(pos)
+                .primary_if_placed()
+                .at_all(&inputs);
+            if !values.is_empty() {
+                b.deferred().values = values;
+            }
+            return Value::bottom(b);
+        }
         // Go wraps the error: `errors.Wrapf(err, Pos(x), "invalid interpolation")`.
         if let Some(b) = err {
             return Value::bottom(b.wrapped_at("invalid interpolation", self.prog.pos(e)));
@@ -1077,6 +1138,20 @@ impl Engine {
             Value::Str(Arc::from(s))
         }
     }
+}
+
+/// Go's `ToString` accepts four scalar kinds. Byte interpolation also
+/// preserves byte sequences that are invalid in strings.
+fn append_scalar(out: &mut Vec<u8>, value: &Value, bytes: bool) -> bool {
+    match value {
+        Value::Str(s) => out.extend_from_slice(s.as_bytes()),
+        Value::Bytes(b) if bytes => out.extend_from_slice(b),
+        Value::Bytes(b) => push_valid_utf8(out, b),
+        Value::Num(n) => out.extend_from_slice(n.to_json().as_bytes()),
+        Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+        _ => return false,
+    }
+    true
 }
 
 /// Appends `b` with every run of invalid UTF-8 replaced by one U+FFFD (Go's

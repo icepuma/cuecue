@@ -579,7 +579,8 @@ impl Runtime {
     pub fn own_error(&mut self, v: VertexId) -> Option<(String, bool)> {
         self.eng.expand(v);
         let w = self.eng.store.deref(v);
-        let e = self.eng.store.v(w).err.clone()?;
+        let mut e = self.eng.store.v(w).err.clone()?;
+        self.eng.render_error(&mut e);
         Some((e.msg.clone(), e.is_incomplete()))
     }
 
@@ -820,7 +821,9 @@ impl Runtime {
         v: VertexId,
     ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
         self.eng.finalize(v);
-        self.eng.fault(v)
+        let (origin, mut err) = self.eng.fault(v)?;
+        self.eng.render_error(&mut err);
+        Some((origin, err))
     }
 
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).

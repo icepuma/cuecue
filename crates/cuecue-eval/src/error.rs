@@ -38,25 +38,44 @@ pub struct Bottom {
     /// The first position is where the error is (Go's `Position()`), reported before the
     /// others; otherwise all positions are reported sorted.
     pub primary: bool,
+    /// A source may be both the primary position and an input to a check.
+    pub primary_is_input: bool,
     /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
     pub close_check: bool,
-    /// For an error that arose in the result of a function call, without a path yet: its
-    /// path within the result, which follows the path of the field holding the call (Go's
-    /// `atCallSite`).
-    pub call_rel: Option<Box<[Label]>>,
+    /// Information that needs an enclosing call or a completed value.
+    pub(crate) deferred: Option<Box<Deferred>>,
     /// For an error wrapping another (Go's `errors.Wrapf`): the length of its own text,
     /// which `msg` continues with `: ` and the wrapped message; 0 if it wraps nothing.
     pub wrap: u32,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Deferred {
+    /// The path in a function result, relative to the call site.
+    pub relative: Option<Vec<Label>>,
+    /// Parts of an interpolated message that depend on pending fields.
+    pub values: Vec<(std::ops::Range<usize>, crate::store::VertexId)>,
+}
+
 impl Bottom {
+    pub(crate) fn deferred(&mut self) -> &mut Deferred {
+        self.deferred.get_or_insert_default()
+    }
+
+    pub(crate) fn take_relative(&mut self) -> Option<Vec<Label>> {
+        self.deferred.as_mut()?.relative.take()
+    }
+
     pub(crate) fn resolve_child_paths(&mut self, base: &[Label]) {
         for child in &mut self.children {
-            if child.path.is_some() || child.call_rel.is_none() && child.children.is_empty() {
+            if child.path.is_some()
+                || child.deferred.as_ref().is_none_or(|d| d.relative.is_none())
+                    && child.children.is_empty()
+            {
                 continue;
             }
             let child = Arc::make_mut(child);
-            if let Some(rel) = child.call_rel.take() {
+            if let Some(rel) = child.take_relative() {
                 let mut path = base.to_vec();
                 path.extend_from_slice(&rel);
                 child.path = Some(path);
@@ -73,8 +92,9 @@ impl Bottom {
             path: None,
             children: Vec::new(),
             primary: false,
+            primary_is_input: false,
             close_check: false,
-            call_rel: None,
+            deferred: None,
             wrap: 0,
         }
     }
@@ -83,9 +103,17 @@ impl Bottom {
     #[must_use]
     pub fn wrapped(&self, own: &str) -> Bottom {
         let mut w = self.clone();
-        w.msg = format!("{own}: {}", self.msg);
+        w.prepend(own);
         w.wrap = u32::try_from(own.len()).unwrap_or(0);
         w
+    }
+
+    pub(crate) fn prepend(&mut self, own: &str) {
+        self.msg = format!("{own}: {}", self.msg);
+        for (span, _) in self.deferred.iter_mut().flat_map(|d| &mut d.values) {
+            span.start += own.len() + 2;
+            span.end += own.len() + 2;
+        }
     }
 
     /// Go errors.Wrapf applies the wrapper to every member of an error list.
@@ -108,6 +136,9 @@ impl Bottom {
         let n = std::mem::take(&mut b.wrap) as usize;
         if n > 0 {
             b.msg.truncate(n);
+            if let Some(d) = &mut b.deferred {
+                d.values.clear();
+            }
         }
         b
     }
@@ -122,6 +153,9 @@ impl Bottom {
 
     #[must_use]
     pub fn at(mut self, p: Pos) -> Bottom {
+        if self.primary && self.pos.first() == Some(&p) {
+            self.primary_is_input = true;
+        }
         if !p.is_none() && !self.pos.contains(&p) {
             self.pos.push(p);
         }
@@ -132,6 +166,9 @@ impl Bottom {
     #[must_use]
     pub fn first_at(mut self, p: Pos) -> Bottom {
         if !p.is_none() {
+            if self.pos.first() != Some(&p) {
+                self.primary_is_input = self.pos.contains(&p);
+            }
             self.pos.retain(|&q| q != p);
             self.pos.insert(0, p);
         }

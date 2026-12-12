@@ -1710,6 +1710,63 @@ mod tests {
     }
 
     #[test]
+    fn custom_error_interpolates_each_part_independently() {
+        let errors = export_diagnostics(r#"x: error("value \({x:1}) \(1 & 2) \(1+2)")"#);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].msg, "value {x:1} (1 & 2) 3");
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:1:4", "./x.cue:1:19", "./x.cue:1:28"]
+        );
+
+        let errors = export_diagnostics(r#"x: {v: "a" | error("bad: \(w)"), v: "z", w: x: v}"#);
+        assert_eq!(errors[0].msg, "bad: {x:_|_}");
+    }
+
+    #[test]
+    fn custom_error_preserves_input_positions() {
+        let errors = export_diagnostics("x: >10 | error(\"bad\")\nx: 3");
+        assert_eq!(errors[0].msg, "bad");
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:1:10", "./x.cue:1:4", "./x.cue:2:4"]
+        );
+        let errors = export_diagnostics("x: error\ny: x(\"msg\")");
+        assert_eq!(errors[0].msg, "incomplete value error()");
+        assert_eq!(errors[0].positions, Vec::<String>::new());
+        assert_eq!(errors[1].msg, "msg");
+        assert_eq!(errors[1].positions, ["./x.cue:2:4"]);
+    }
+
+    #[test]
+    fn custom_error_uses_string_conversion_for_plain_arguments() {
+        assert_eq!(export_diagnostics("x: error(2.00)")[0].msg, "2.00");
+        assert_eq!(export_diagnostics("x: error(int)")[0].msg, "");
+        let errors = export_diagnostics("x: error({a:1})");
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].msg, "");
+        assert_eq!(
+            errors[1].msg,
+            "cannot use {a:1} (type struct) as type (bool|string|bytes|number)"
+        );
+    }
+
+    #[test]
+    fn custom_error_in_list_survives_package_calls() {
+        let errors = export_diagnostics("import \"list\"\nx: list.Take([error(\"boom\")], 0)");
+        assert_eq!(errors[0].msg, "error in call to list.Take: boom");
+        assert_eq!(errors[0].positions, ["./x.cue:2:4", "./x.cue:2:15"]);
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str(
+                "x.cue",
+                r#"x: len([error("boom")]), y: or([1, error("bad")])"#,
+            )
+            .unwrap();
+        assert_eq!(ctx.export_json(value).unwrap(), r#"{"x":1,"y":1}"#);
+    }
+
+    #[test]
     fn inline_cycles_follow_unevaluated_let_bindings() {
         for (src, path, pos, total) in [
             (

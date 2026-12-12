@@ -165,9 +165,33 @@ impl Engine {
         }
     }
 
+    pub(crate) fn render_error(&mut self, err: &mut std::sync::Arc<Bottom>) {
+        if err.deferred.as_ref().is_none_or(|d| d.values.is_empty()) && err.children.is_empty() {
+            return;
+        }
+        let b = std::sync::Arc::make_mut(err);
+        // Go retains value arguments until the message is printed. Siblings
+        // and shared references can now have values that were pending before.
+        for (span, w) in b.deferred.iter_mut().flat_map(|d| d.values.drain(..).rev()) {
+            b.msg
+                .replace_range(span, &self.fmt_value(&Value::Vertex(w)));
+        }
+        for child in &mut b.children {
+            crate::engine::grow_stack(|| self.render_error(child));
+        }
+    }
+
     /// An error value as Go prints it in messages: `_|_(path: msg (and N more errors))`. The
     /// path is that of the value in error, if known; explicit errors and cycles have none.
     fn write_bottom(&self, s: &mut String, b: &Bottom, at: Option<VertexId>) {
+        if b.deferred
+            .iter()
+            .flat_map(|d| &d.values)
+            .any(|(_, w)| self.printing.contains(&self.store.deref(*w)))
+        {
+            s.push_str("_|_");
+            return;
+        }
         s.push_str("_|_(");
         if !matches!(b.code, ErrCode::User | ErrCode::LegacyUser | ErrCode::Cycle) {
             let path = b.path.clone().or_else(|| at.map(|w| self.path_of(w)));
@@ -217,7 +241,11 @@ impl Engine {
     fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32) {
         // The error being built includes its own enclosing value. Go's
         // compactNode prints only bottom when an error would repeat itself.
-        if self.parked.last().is_some_and(|c| c.v == a) {
+        if self
+            .parked
+            .last()
+            .is_some_and(|c| self.current_disjunct(a, c.v) == c.v)
+        {
             s.push_str("_|_");
             return;
         }

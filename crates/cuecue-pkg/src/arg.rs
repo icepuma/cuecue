@@ -80,7 +80,7 @@ fn list_arg(c: &mut Call<'_>, i: usize) -> Result<Vec<Val>, CallError> {
         Ok(l) => Ok(l),
         Err(e) => {
             let k = c.kind_of(&v);
-            if !k.is_bottom() && k.overlaps(Kind::LIST) {
+            if e.incomplete && !k.is_bottom() && k.overlaps(Kind::LIST) {
                 Err(CallError::incomplete(format!(
                     "non-concrete list for argument {i}"
                 )))

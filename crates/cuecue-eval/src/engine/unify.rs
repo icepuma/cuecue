@@ -12,7 +12,7 @@ use crate::label::Label;
 use crate::store::{
     CloseCtx, ConjExpr, Conjunct, CycleType, DisjKey, EnvId, GroupId, RefScope, Status, VertexId,
 };
-use crate::value::Value;
+use crate::value::{Validator, Value};
 
 /// A disjunction found while expanding.
 #[derive(Clone, Debug)]
@@ -644,11 +644,11 @@ impl Engine {
         if b.path.is_none() && b.code != ErrCode::Cycle {
             let mut e = (*b).clone();
             match self.call_rel_path(v) {
-                Some(rel) => e.call_rel = Some(rel.into()),
+                Some(rel) => e.deferred().relative = Some(rel),
                 None => {
                     let base = self.err_path(v);
                     let mut p = base.clone();
-                    p.extend(e.call_rel.take().unwrap_or_default().iter().copied());
+                    p.extend(e.take_relative().unwrap_or_default());
                     e.path = Some(p);
                     // Errors a validator listed on their own (matchN's failed schemas) are
                     // at their paths within the value it checked.
@@ -1460,6 +1460,19 @@ impl Engine {
         if !matches!(val, Value::Vertex(_)) || !reference {
             self.stat_info(ctx, close);
         }
+        // Go's Builtin.BareValidator applies when inserting a conjunct.
+        // A unary builtin returning bottom can validate a value even
+        // though calling it with no arguments is an error.
+        let val = match val {
+            Value::Func(f, None)
+                if self.registry.func(f).is_some_and(|fun| {
+                    fun.params.len() == 1 && (fun.validator || fun.result == Kind::BOTTOM)
+                }) =>
+            {
+                Value::Validator(Arc::new(Validator::bare(f, Vec::new())))
+            }
+            other => other,
+        };
         match val {
             Value::Top => {
                 ctx.has_top = true;
@@ -1538,6 +1551,9 @@ impl Engine {
                 if let Value::Validator(vd) = &other
                     && !close.group.is_none()
                     && self.registry.func(vd.func).is_some_and(|f| f.raw)
+                    && self
+                        .constraint_kind(&other)
+                        .overlaps(Kind::LIST | Kind::STRUCT)
                 {
                     self.declare_open(ctx.v, close.group);
                 }

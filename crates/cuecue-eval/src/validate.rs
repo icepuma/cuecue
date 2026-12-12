@@ -65,6 +65,9 @@ impl Engine {
             path,
         };
         x.validate(v);
+        for e in &mut x.errs {
+            x.eng.render_error(&mut e.err);
+        }
         x.errs
     }
 }

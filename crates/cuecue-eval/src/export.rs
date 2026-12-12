@@ -148,6 +148,9 @@ impl Engine {
         if x.errs.is_empty() {
             Ok(out)
         } else {
+            for e in &mut x.errs {
+                x.eng.render_error(&mut e.err);
+            }
             // Go Value.toErr wraps each error with the exported value. A
             // pathless error uses that value's path, even in a nested field.
             if !x.path.is_empty() {

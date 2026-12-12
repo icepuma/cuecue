@@ -33,7 +33,9 @@ pub(super) fn package() -> Package {
         .func("mod", &int2, Kind::INT, modulo)
         .func("quo", &int2, Kind::INT, quo)
         .func("rem", &int2, Kind::INT, rem)
-        .raw_func("error", &[Kind::STRING], Kind::BOTTOM, error)
+        .raw_func("error", &[Kind::STRING], Kind::BOTTOM, |c| {
+            Ok(Val(c.eng.error_value(&c.arg(0).0, c.pos, c.arg_pos(0))))
+        })
         .added("v0.14.0")
         .raw_validator("matchN", &[Kind::TOP, Kind::TOP, Kind::LIST], match_n)
         .raw_validator(
@@ -73,7 +75,7 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
         return Ok(Val::bool(false));
     };
     let n = c.arg(1);
-    let schemas = c.list(2)?;
+    let schemas = c.list_shape(2)?;
     let (mut count, mut possible) = (0i64, 0i64);
     let mut errs = Vec::new();
     for s in schemas {
@@ -149,7 +151,7 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
     // Go's lenBuiltin: a list or struct counts its elements or fields, a string or bytes
     // value its bytes; anything else, such as `string`, is incomplete.
     let n = if k == Kind::LIST {
-        c.as_list(&v)?.len()
+        c.list_shape(0)?.len()
     } else if k == Kind::STRUCT {
         c.as_fields(&v)?.len()
     } else if let crate::value::Value::Str(s) = &v.0 {
@@ -273,12 +275,12 @@ fn reclose(c: &mut Call<'_>) -> Result<Val, CallError> {
 }
 
 fn and(c: &mut Call<'_>) -> Result<Val, CallError> {
-    let l = c.list(0)?;
+    let l = c.list_shape(0)?;
     Ok(c.unify(l))
 }
 
 fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
-    let l = c.list(0)?;
+    let l = c.list_shape(0)?;
     if l.is_empty() {
         // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
         return Err(CallError::incomplete("empty list in call to or"));
@@ -312,13 +314,4 @@ fn quo(c: &mut Call<'_>) -> Result<Val, CallError> {
 
 fn rem(c: &mut Call<'_>) -> Result<Val, CallError> {
     int_op(c, Num::int_rem)
-}
-
-fn error(c: &mut Call<'_>) -> Result<Val, CallError> {
-    let v = c.arg(0);
-    let msg = match c.as_string(&v) {
-        Ok(s) => s,
-        Err(_) => c.eng.fmt_value(&v.0),
-    };
-    Err(CallError::raw(msg))
 }
