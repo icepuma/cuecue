@@ -1023,6 +1023,9 @@ fn scripts() -> Result<(), String> {
     }
     for n in &regressed {
         println!("REGRESSED {n}");
+        if let Some((_, Outcome::Fail(e))) = results.iter().find(|(m, _)| m == *n) {
+            println!("{e}\n");
+        }
     }
     for n in passing.difference(&baseline) {
         println!("newly passing: {n}");
