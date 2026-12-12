@@ -59,7 +59,11 @@ pub enum Outcome {
 
 /// `tests/conformance` of this workspace.
 pub fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance")
+    // A shared Cargo target can reuse this library across worktrees. Use the
+    // running test's package directory, including for baseline writes.
+    let package = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+    package.join("../../tests/conformance")
 }
 
 /// Splits txtar text into (comment, sections).
