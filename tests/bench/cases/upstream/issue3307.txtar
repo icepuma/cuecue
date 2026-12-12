@@ -1,0 +1,28 @@
+# source: cue-src/testdata/benchmarks/issue3307.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@test(err, code=incomplete, contains="incomplete bool")
+if _request.enabled {
+    r1: {
+        k1: 0
+        k2: 0
+        k3: 0
+        k4: 0
+        k5: 0
+        k6: 0
+        k7: 0
+        k8: 0
+        k9: 0
+        k10: 0
+        k11: 0
+        k12: 0
+        k13: 0
+        k14: 0
+        k15: 0
+        k16: 0
+        k17: 0
+    }
+}
+
+_request: enabled: _

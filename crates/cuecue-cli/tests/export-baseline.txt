@@ -1,0 +1,1762 @@
+# `cuecue export` exact matches. Rewrite with CUECUE_BLESS=1.
+cmd/cmd_embed.1
+cmd/cmd_embed.1 yaml
+cmd/cmd_filetypes.1
+cmd/cmd_filetypes.1 msg
+cmd/cmd_filetypes.2
+cmd/cmd_filetypes.2 msg
+cmd/cmd_filetypes.3
+cmd/cmd_filetypes.3 msg
+cmd/cmd_filetypes.4
+cmd/cmd_filetypes.4 yaml
+cmd/cmd_filetypes.5
+cmd/cmd_filetypes.5 yaml
+cmd/cmd_filetypes.6
+cmd/cmd_filetypes.6 yaml
+cmd/cmd_filetypes.7
+cmd/cmd_filetypes.7 yaml
+cmd/cmd_filetypes.8
+cmd/cmd_filetypes.8 yaml
+cmd/cmd_jsonpb.1
+cmd/cmd_jsonpb.1 yaml
+cmd/cmd_jsonpb.2
+cmd/cmd_jsonpb.2 yaml
+cmd/cmd_jsonpb.3
+cmd/cmd_jsonpb.3 msg
+cmd/cmd_jsonpb.4
+cmd/cmd_jsonpb.4 yaml
+cmd/cmd_many.1
+cmd/cmd_many.1 yaml
+cmd/cmd_textproto.1
+cmd/cmd_textproto.1 yaml
+cmd/cmd_textproto.2
+cmd/cmd_textproto.2 yaml
+cmd/cmd_textproto.3
+cmd/cmd_textproto.3 msg
+cmd/cmd_textproto_required_optional.1
+cmd/cmd_textproto_required_optional.1 yaml
+cmd/cmd_textproto_required_optional.2
+cmd/cmd_textproto_required_optional.2 msg
+cmd/cyclecomp.1
+cmd/cyclecomp.1 yaml
+cmd/dotfile.1
+cmd/dotfile.1 yaml
+cmd/embed_allowEmptyGlob.1
+cmd/embed_allowEmptyGlob.1 yaml
+cmd/embed_allowEmptyGlob_err.1
+cmd/embed_allowEmptyGlob_err.1 msg
+cmd/embed_err.1
+cmd/embed_err.1 msg
+cmd/embed_err.2
+cmd/embed_err.2 msg
+cmd/embed_file_err.1
+cmd/embed_file_err.1 msg
+cmd/embed_missing_extern.1
+cmd/embed_missing_extern.1 msg
+cmd/embed_missing_extern.2
+cmd/embed_missing_extern.2 yaml
+cmd/embed_nomatch.1
+cmd/embed_nomatch.1 msg
+cmd/empty_yaml.1
+cmd/empty_yaml.1 yaml
+cmd/empty_yaml.2
+cmd/empty_yaml.2 yaml
+cmd/encoding_empty.1
+cmd/encoding_empty.1 yaml
+cmd/encoding_empty.10
+cmd/encoding_empty.10 yaml
+cmd/encoding_empty.11
+cmd/encoding_empty.11 yaml
+cmd/encoding_empty.12
+cmd/encoding_empty.12 msg
+cmd/encoding_empty.13
+cmd/encoding_empty.13 msg
+cmd/encoding_empty.14
+cmd/encoding_empty.14 yaml
+cmd/encoding_empty.15
+cmd/encoding_empty.15 yaml
+cmd/encoding_empty.2
+cmd/encoding_empty.2 msg
+cmd/encoding_empty.3
+cmd/encoding_empty.4
+cmd/encoding_empty.4 yaml
+cmd/encoding_empty.5
+cmd/encoding_empty.5 yaml
+cmd/encoding_empty.6
+cmd/encoding_empty.6 yaml
+cmd/encoding_empty.7
+cmd/encoding_empty.7 msg
+cmd/encoding_empty.8
+cmd/encoding_empty.9
+cmd/encoding_empty.9 yaml
+cmd/encoding_ini.1
+cmd/encoding_ini.1 yaml
+cmd/encoding_ini.2
+cmd/encoding_ini.2 yaml
+cmd/encoding_ini.3
+cmd/encoding_ini.3 yaml
+cmd/encoding_ini.4
+cmd/encoding_ini.4 yaml
+cmd/encoding_ini.5
+cmd/encoding_ini.5 yaml
+cmd/encoding_ini.6
+cmd/encoding_ini.6 yaml
+cmd/encoding_ini.7
+cmd/encoding_ini.7 yaml
+cmd/encoding_ini.8
+cmd/encoding_ini.8 yaml
+cmd/encoding_jsonl.1
+cmd/encoding_jsonl.1 yaml
+cmd/encoding_jsonl.2
+cmd/encoding_jsonl.2 yaml
+cmd/encoding_jsonl.3
+cmd/encoding_jsonl.3 yaml
+cmd/encoding_jsonl.4
+cmd/encoding_jsonl.4 msg
+cmd/encoding_jsonl.5
+cmd/encoding_jsonl.5 yaml
+cmd/encoding_jsonl.6
+cmd/encoding_jsonl.6 msg
+cmd/encoding_jsonl.7
+cmd/encoding_jsonl.7 msg
+cmd/encoding_jsonl.8
+cmd/encoding_jsonl.8 msg
+cmd/encoding_jsonl.9
+cmd/encoding_jsonl.9 yaml
+cmd/encoding_toml.1
+cmd/encoding_toml.1 yaml
+cmd/encoding_xml_koala.1
+cmd/encoding_xml_koala.1 msg
+cmd/encoding_xml_koala.2
+cmd/encoding_xml_koala.2 yaml
+cmd/encoding_xml_koala.3
+cmd/encoding_xml_koala.3 yaml
+cmd/eval_concrete.1
+cmd/eval_concrete.1 yaml
+cmd/eval_datapkg.1
+cmd/eval_datapkg.1 yaml
+cmd/eval_e.1
+cmd/eval_e.1 msg
+cmd/eval_e.2
+cmd/eval_e.2 yaml
+cmd/eval_e.3
+cmd/eval_e.3 msg
+cmd/eval_e.4
+cmd/eval_e.4 msg
+cmd/eval_e.5
+cmd/eval_e.5 msg
+cmd/eval_e_hidden.1
+cmd/eval_e_hidden.1 yaml
+cmd/eval_e_hidden.2
+cmd/eval_e_hidden.2 yaml
+cmd/eval_e_hidden.3
+cmd/eval_e_hidden.3 yaml
+cmd/eval_errs.1
+cmd/eval_errs.1 msg
+cmd/eval_expr.1
+cmd/eval_expr.1 msg
+cmd/eval_flags.1
+cmd/eval_flags.1 msg
+cmd/eval_flags.2
+cmd/eval_flags.2 msg
+cmd/eval_flags.3
+cmd/eval_flags.3 msg
+cmd/eval_hidden.1
+cmd/eval_hidden.1 yaml
+cmd/eval_hidden.2
+cmd/eval_hidden.2 yaml
+cmd/eval_hidden.3
+cmd/eval_hidden.3 yaml
+cmd/eval_hiddenfail.1
+cmd/eval_hiddenfail.1 msg
+cmd/eval_import.1
+cmd/eval_import.1 yaml
+cmd/eval_import_bad.1
+cmd/eval_import_bad.1 msg
+cmd/eval_import_bad.2
+cmd/eval_import_bad.2 msg
+cmd/eval_import_unused.1
+cmd/eval_import_unused.1 msg
+cmd/eval_import_unused.2
+cmd/eval_import_unused.2 msg
+cmd/eval_import_unused.3
+cmd/eval_import_unused.3 msg
+cmd/eval_import_unused.4
+cmd/eval_import_unused.4 msg
+cmd/eval_incomplete.1
+cmd/eval_incomplete.1 msg
+cmd/eval_incomplete.2
+cmd/eval_incomplete.2 msg
+cmd/eval_incomplete.3
+cmd/eval_incomplete.4
+cmd/eval_incomplete.4 msg
+cmd/eval_issue2944.1
+cmd/eval_issue2944.1 msg
+cmd/eval_issue4176.1
+cmd/eval_issue4176.1 yaml
+cmd/eval_issue4176.2
+cmd/eval_issue4176.2 yaml
+cmd/eval_issue4449.1
+cmd/eval_issue4449.1 msg
+cmd/eval_loaderr.1
+cmd/eval_loaderr.1 msg
+cmd/eval_mixedfiletypes.1
+cmd/eval_mixedfiletypes.1 yaml
+cmd/eval_mixedfiletypes.2
+cmd/eval_mixedfiletypes.2 yaml
+cmd/eval_newline.1
+cmd/eval_newline.1 yaml
+cmd/eval_notexistfatal.1
+cmd/eval_notexistfatal.1 msg
+cmd/eval_notexistincomplete.1
+cmd/eval_notexistincomplete.1 msg
+cmd/eval_resolve.1
+cmd/eval_resolve.1 msg
+cmd/eval_resolve.2
+cmd/eval_resolve.2 msg
+cmd/eval_resolve.3
+cmd/eval_resolve.3 msg
+cmd/eval_resolve.4
+cmd/eval_resolve.4 yaml
+cmd/eval_tags.1
+cmd/eval_tags.1 yaml
+cmd/eval_tool.1
+cmd/eval_tool.1 yaml
+cmd/eval_toplevel_layout.1
+cmd/eval_toplevel_layout.1 yaml
+cmd/eval_toplevel_layout.2
+cmd/eval_toplevel_layout.2 msg
+cmd/export.1
+cmd/export.1 yaml
+cmd/export_compact.1
+cmd/export_compact.1 yaml
+cmd/export_defaulterr.1
+cmd/export_defaulterr.1 msg
+cmd/export_err.1
+cmd/export_err.1 msg
+cmd/export_escape.1
+cmd/export_escape.1 yaml
+cmd/export_incomplete.1
+cmd/export_incomplete.1 msg
+cmd/export_issue2354.1
+cmd/export_issue2354.1 yaml
+cmd/export_issue2354.2
+cmd/export_issue2354.2 yaml
+cmd/export_issue2391.1
+cmd/export_issue2391.1 msg
+cmd/export_issue2391.2
+cmd/export_issue2391.2 msg
+cmd/export_issue2391.3
+cmd/export_issue2391.3 msg
+cmd/export_issue3341.1
+cmd/export_issue3341.1 yaml
+cmd/export_issue3341.2
+cmd/export_issue3341.2 yaml
+cmd/export_issue3341.3
+cmd/export_issue3341.3 yaml
+cmd/export_issue3341.4
+cmd/export_issue3341.4 msg
+cmd/export_issue3341.5
+cmd/export_issue3341.5 yaml
+cmd/export_issue3341.6
+cmd/export_issue3341.6 msg
+cmd/export_issue3368.1
+cmd/export_issue3368.1 msg
+cmd/export_issue3368.2
+cmd/export_issue3368.2 msg
+cmd/export_issue3368.3
+cmd/export_issue3368.3 yaml
+cmd/export_issue3371.1
+cmd/export_issue3371.1 yaml
+cmd/export_issue3371.2
+cmd/export_issue3371.2 yaml
+cmd/export_issue3371.3
+cmd/export_issue3371.3 yaml
+cmd/export_issue3371.4
+cmd/export_issue3371.4 msg
+cmd/export_issue3511.1
+cmd/export_issue3511.1 yaml
+cmd/export_issue3616.1
+cmd/export_issue3616.1 msg
+cmd/export_issue3986.1
+cmd/export_issue3999.1
+cmd/export_issue3999.1 msg
+cmd/export_issue3999.2
+cmd/export_issue3999.3
+cmd/export_issue3999.3 msg
+cmd/export_list.1
+cmd/export_list.1 yaml
+cmd/export_required.1
+cmd/export_required.1 yaml
+cmd/export_required.2
+cmd/export_required.2 msg
+cmd/export_select.1
+cmd/export_select.1 yaml
+cmd/file_forms.1
+cmd/file_forms.1 yaml
+cmd/file_forms.2
+cmd/file_forms.2 msg
+cmd/file_forms.3
+cmd/file_forms.3 yaml
+cmd/filetypes_matrix.1
+cmd/filetypes_matrix.1 yaml
+cmd/filetypes_matrix.2
+cmd/filetypes_matrix.2 yaml
+cmd/filetypes_matrix.3
+cmd/filetypes_matrix.3 yaml
+cmd/filetypes_matrix.4
+cmd/filetypes_matrix.4 yaml
+cmd/filetypes_matrix.5
+cmd/filetypes_matrix.5 yaml
+cmd/filetypes_matrix.6
+cmd/filetypes_matrix.6 yaml
+cmd/filetypes_matrix.7
+cmd/filetypes_matrix.7 yaml
+cmd/filetypes_matrix.8
+cmd/filetypes_matrix.8 yaml
+cmd/filetypes_pb.1
+cmd/filetypes_pb.1 yaml
+cmd/filetypes_pb.2
+cmd/filetypes_pb.2 yaml
+cmd/filetypes_pb.3
+cmd/filetypes_pb.3 msg
+cmd/import_yaml_numbers.1
+cmd/import_yaml_numbers.1 yaml
+cmd/inject.1
+cmd/inject.1 yaml
+cmd/inject.2
+cmd/inject.2 msg
+cmd/injecterr.1
+cmd/injecterr.1 msg
+cmd/inside_cuemod.1
+cmd/inside_cuemod.1 msg
+cmd/inside_cuemod.2
+cmd/inside_cuemod.2 yaml
+cmd/issue-2945-with-modules.1
+cmd/issue-2945-with-modules.1 msg
+cmd/issue-2945-with-modules.2
+cmd/issue-2945-with-modules.2 yaml
+cmd/issue-2945-with-modules.3
+cmd/issue-2945-with-modules.3 yaml
+cmd/issue-2945-with-modules.4
+cmd/issue-2945-with-modules.4 yaml
+cmd/issue-2945-with-modules.5
+cmd/issue-2945-with-modules.5 yaml
+cmd/issue-2945-with-modules.6
+cmd/issue-2945-with-modules.6 yaml
+cmd/issue-2945.1
+cmd/issue-2945.1 msg
+cmd/issue-2945.2
+cmd/issue-2945.2 yaml
+cmd/issue-2945.3
+cmd/issue-2945.3 yaml
+cmd/issue-2945.4
+cmd/issue-2945.4 yaml
+cmd/issue-2945.5
+cmd/issue-2945.5 yaml
+cmd/issue174.1
+cmd/issue174.1 msg
+cmd/issue217.1
+cmd/issue217.1 msg
+cmd/issue2207.1
+cmd/issue2207.1 yaml
+cmd/issue2207.2
+cmd/issue2207.2 yaml
+cmd/issue2207.3
+cmd/issue2207.3 yaml
+cmd/issue2575.1
+cmd/issue2575.1 yaml
+cmd/issue2648.1
+cmd/issue2648.1 yaml
+cmd/issue269.1
+cmd/issue269.1 yaml
+cmd/issue2707.1
+cmd/issue2707.1 yaml
+cmd/issue2707.2
+cmd/issue2707.2 yaml
+cmd/issue2707.3
+cmd/issue2707.3 msg
+cmd/issue2707.4
+cmd/issue2707.4 msg
+cmd/issue2966.1
+cmd/issue2966.1 yaml
+cmd/issue2966.2
+cmd/issue2966.2 yaml
+cmd/issue2966.3
+cmd/issue2966.3 yaml
+cmd/issue3144.1
+cmd/issue3144.1 yaml
+cmd/issue3147.1
+cmd/issue3147.1 yaml
+cmd/issue315.1
+cmd/issue315.1 msg
+cmd/issue322.1
+cmd/issue322.1 msg
+cmd/issue3228.1
+cmd/issue3228.1 msg
+cmd/issue3228.2
+cmd/issue3228.2 yaml
+cmd/issue3228.3
+cmd/issue3228.3 yaml
+cmd/issue3228.4
+cmd/issue3228.4 yaml
+cmd/issue3228.5
+cmd/issue3228.5 yaml
+cmd/issue3228.6
+cmd/issue3228.6 yaml
+cmd/issue324.1
+cmd/issue324.1 msg
+cmd/issue3250.1
+cmd/issue3250.1 yaml
+cmd/issue3250.2
+cmd/issue3250.2 yaml
+cmd/issue3281.1
+cmd/issue3281.1 msg
+cmd/issue3282.1
+cmd/issue3282.1 msg
+cmd/issue3640.1
+cmd/issue3640.1 yaml
+cmd/issue3640.2
+cmd/issue3640.2 yaml
+cmd/issue3819.1
+cmd/issue3819.1 yaml
+cmd/issue398.1
+cmd/issue398.1 yaml
+cmd/issue4065.1
+cmd/issue4065.1 msg
+cmd/issue4201.1
+cmd/issue4201.1 yaml
+cmd/issue425.1
+cmd/issue425.1 yaml
+cmd/issue4477.1
+cmd/issue4477.1 msg
+cmd/issue473.1
+cmd/issue473.1 yaml
+cmd/issue749.1
+cmd/issue749.1 yaml
+cmd/json_syntax_error.1
+cmd/json_syntax_error.1 msg
+cmd/json_syntax_error.2
+cmd/json_syntax_error.2 msg
+cmd/json_syntax_error.3
+cmd/json_syntax_error.3 msg
+cmd/json_syntax_error.4
+cmd/json_syntax_error.4 msg
+cmd/json_syntax_error.5
+cmd/json_syntax_error.5 msg
+cmd/language_version_attr.1
+cmd/language_version_attr.1 yaml
+cmd/language_version_eval.1
+cmd/language_version_eval.1 msg
+cmd/load_pkg.1
+cmd/load_pkg.1 yaml
+cmd/load_pkg.2
+cmd/load_pkg.2 yaml
+cmd/load_pkg.3
+cmd/load_pkg.3 yaml
+cmd/load_pkg.4
+cmd/load_pkg.4 msg
+cmd/load_pkg.5
+cmd/load_pkg.5 msg
+cmd/load_underscore.1
+cmd/load_underscore.1 msg
+cmd/load_underscore.2
+cmd/load_underscore.2 msg
+cmd/modupgrade.1
+cmd/modupgrade.1 yaml
+cmd/modupgrade_gen.1
+cmd/modupgrade_gen.1 yaml
+cmd/modupgrade_pkg_intermediate.1
+cmd/modupgrade_pkg_intermediate.1 yaml
+cmd/modupgrade_unloadable.1
+cmd/modupgrade_unloadable.1 yaml
+cmd/modupgrade_unparseable.1
+cmd/modupgrade_unparseable.1 yaml
+cmd/no_read_stdin.1
+cmd/no_read_stdin.1 msg
+cmd/openlists_export.1
+cmd/openlists_export.1 yaml
+cmd/path_flag.1
+cmd/path_flag.1 yaml
+cmd/pkg_resolution_multiple_packages_build_attr.1
+cmd/pkg_resolution_multiple_packages_build_attr.1 yaml
+cmd/pkg_resolution_multiple_packages_build_attr.2
+cmd/pkg_resolution_multiple_packages_build_attr.2 msg
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.1
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.1 msg
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.2
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.2 msg
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.3
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.3 msg
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.4
+cmd/pkg_resolution_multiple_packages_no_matching_path_element.4 msg
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.1
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.1 yaml
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.2
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.2 yaml
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.3
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.3 yaml
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.4
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.4 yaml
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.5
+cmd/pkg_resolution_multiple_packages_one_matching_path_element.5 yaml
+cmd/pkg_resolution_path_element_invalid_ident.1
+cmd/pkg_resolution_path_element_invalid_ident.1 yaml
+cmd/pkg_resolution_path_element_invalid_ident.2
+cmd/pkg_resolution_path_element_invalid_ident.2 yaml
+cmd/pkg_resolution_path_element_invalid_ident.3
+cmd/pkg_resolution_path_element_invalid_ident.3 yaml
+cmd/pkg_resolution_path_element_invalid_ident.4
+cmd/pkg_resolution_path_element_invalid_ident.4 msg
+cmd/pkg_resolution_path_element_invalid_ident.5
+cmd/pkg_resolution_path_element_invalid_ident.5 msg
+cmd/pkg_resolution_path_element_invalid_ident.6
+cmd/pkg_resolution_path_element_invalid_ident.6 yaml
+cmd/pkg_resolution_single_package_matching_path_element.1
+cmd/pkg_resolution_single_package_matching_path_element.1 yaml
+cmd/pkg_resolution_single_package_matching_path_element.2
+cmd/pkg_resolution_single_package_matching_path_element.2 yaml
+cmd/pkg_resolution_single_package_matching_path_element.3
+cmd/pkg_resolution_single_package_matching_path_element.3 yaml
+cmd/pkg_resolution_single_package_matching_path_element.4
+cmd/pkg_resolution_single_package_matching_path_element.4 yaml
+cmd/pkg_resolution_single_package_matching_path_element.5
+cmd/pkg_resolution_single_package_matching_path_element.5 yaml
+cmd/pkg_resolution_single_package_matching_path_element.6
+cmd/pkg_resolution_single_package_matching_path_element.6 yaml
+cmd/pkg_resolution_single_package_not_matching_path_element.1
+cmd/pkg_resolution_single_package_not_matching_path_element.1 msg
+cmd/pkg_resolution_single_package_not_matching_path_element.2
+cmd/pkg_resolution_single_package_not_matching_path_element.2 msg
+cmd/pkg_resolution_single_package_not_matching_path_element.3
+cmd/pkg_resolution_single_package_not_matching_path_element.3 yaml
+cmd/sortfields.1
+cmd/sortfields.1 yaml
+cmd/stdin_read_once.1
+cmd/stdin_read_once.1 yaml
+cmd/unknown_filetype_attrval.1
+cmd/unknown_filetype_attrval.1 msg
+cmd/vet.1
+cmd/vet.1 msg
+cmd/vet_altdata.1
+cmd/vet_altdata.1 yaml
+cmd/vet_altdata.2
+cmd/vet_altdata.2 msg
+cmd/vet_concrete.1
+cmd/vet_concrete.1 msg
+cmd/vet_data.1
+cmd/vet_data.1 msg
+cmd/vet_data.2
+cmd/vet_data.2 msg
+cmd/vet_disjunction.1
+cmd/vet_disjunction.1 yaml
+cmd/vet_disjunction.2
+cmd/vet_disjunction.2 yaml
+cmd/vet_disjunction.3
+cmd/vet_disjunction.3 msg
+cmd/vet_disjunction.4
+cmd/vet_disjunction.4 msg
+cmd/vet_disjunction.5
+cmd/vet_disjunction.5 yaml
+cmd/vet_disjunction.6
+cmd/vet_disjunction.6 yaml
+cmd/vet_embed.1
+cmd/vet_embed.1 msg
+cmd/vet_embed.2
+cmd/vet_embed.2 msg
+cmd/vet_expr.1
+cmd/vet_expr.1 msg
+cmd/vet_file.1
+cmd/vet_file.1 msg
+cmd/vet_file.2
+cmd/vet_file.2 msg
+cmd/vet_func_contracts.1
+cmd/vet_func_contracts.1 msg
+cmd/vet_hidden_import.1
+cmd/vet_hidden_import.1 msg
+cmd/vet_issue1319.1
+cmd/vet_issue1319.1 msg
+cmd/vet_issue1319.2
+cmd/vet_issue1319.2 msg
+cmd/vet_issue1319.3
+cmd/vet_issue1319.3 msg
+cmd/vet_issue1319.4
+cmd/vet_issue1319.4 msg
+cmd/vet_issue1319.5
+cmd/vet_issue1319.5 msg
+cmd/vet_issue1395.1
+cmd/vet_issue1395.1 msg
+cmd/vet_issue1926.1
+cmd/vet_issue1926.1 yaml
+cmd/vet_issue1926.2
+cmd/vet_issue1926.2 yaml
+cmd/vet_issue2273.1
+cmd/vet_issue2273.1 yaml
+cmd/vet_issue2273.2
+cmd/vet_issue2273.2 yaml
+cmd/vet_issue2273.3
+cmd/vet_issue2273.3 yaml
+cmd/vet_issue2273.4
+cmd/vet_issue2273.4 yaml
+cmd/vet_issue2273.5
+cmd/vet_issue2273.5 yaml
+cmd/vet_issue2273.6
+cmd/vet_issue2273.6 yaml
+cmd/vet_issue2273.7
+cmd/vet_issue2273.7 yaml
+cmd/vet_issue2273.8
+cmd/vet_issue2273.8 msg
+cmd/vet_issue2511.1
+cmd/vet_issue2511.1 msg
+cmd/vet_issue2511.2
+cmd/vet_issue2511.2 msg
+cmd/vet_issue2704.1
+cmd/vet_issue2704.1 yaml
+cmd/vet_issue2778.1
+cmd/vet_issue2778.1 msg
+cmd/vet_issue3706.1
+cmd/vet_issue3706.1 yaml
+cmd/vet_issue3726.1
+cmd/vet_issue3726.1 msg
+cmd/vet_issue3726.2
+cmd/vet_issue3726.2 msg
+cmd/vet_issue3726.3
+cmd/vet_issue3726.3 yaml
+cmd/vet_issue3726.4
+cmd/vet_issue3726.4 yaml
+cmd/vet_issue4200.1
+cmd/vet_issue4200.1 yaml
+cmd/vet_issue4200.2
+cmd/vet_issue4200.2 yaml
+cmd/vet_issue4200.3
+cmd/vet_issue4200.3 yaml
+cmd/vet_listmax.1
+cmd/vet_listmax.1 msg
+cmd/vet_matchn.1
+cmd/vet_matchn.1 yaml
+cmd/vet_opt.1
+cmd/vet_opt.1 yaml
+cmd/vet_req.1
+cmd/vet_req.1 msg
+cmd/vet_req.2
+cmd/vet_req.2 msg
+cmd/vet_req.3
+cmd/vet_req.3 msg
+cmd/vet_req.4
+cmd/vet_req.4 yaml
+cmd/vet_req.5
+cmd/vet_req.5 msg
+cmd/vet_trailing.1
+cmd/vet_trailing.1 msg
+cmd/vet_yaml.1
+cmd/vet_yaml.1 msg
+cue/basicrewrite/000_errors
+cue/basicrewrite/000_errors msg
+cue/basicrewrite/001_regexp
+cue/basicrewrite/001_regexp msg
+cue/basicrewrite/002_arithmetic
+cue/basicrewrite/002_arithmetic msg
+cue/basicrewrite/003_integer-specific_arithmetic
+cue/basicrewrite/003_integer-specific_arithmetic msg
+cue/basicrewrite/004_booleans
+cue/basicrewrite/004_booleans msg
+cue/basicrewrite/005_boolean_arithmetic
+cue/basicrewrite/005_boolean_arithmetic msg
+cue/basicrewrite/006_basic_type
+cue/basicrewrite/006_basic_type msg
+cue/basicrewrite/007_strings_and_bytes
+cue/basicrewrite/007_strings_and_bytes msg
+cue/basicrewrite/008_escaping
+cue/basicrewrite/008_escaping yaml
+cue/basicrewrite/009_reference
+cue/basicrewrite/009_reference yaml
+cue/basicrewrite/010_lists
+cue/basicrewrite/010_lists msg
+cue/basicrewrite/012_selecting
+cue/basicrewrite/012_selecting msg
+cue/basicrewrite/013_obj_unify
+cue/basicrewrite/013_obj_unify msg
+cue/basicrewrite/014_disjunctions
+cue/basicrewrite/014_disjunctions msg
+cue/basicrewrite/015_types
+cue/basicrewrite/015_types msg
+cue/basicrewrite/016_comparison
+cue/basicrewrite/016_comparison msg
+cue/basicrewrite/017_null
+cue/basicrewrite/017_null msg
+cue/basicrewrite/018_self-reference_cycles
+cue/basicrewrite/019_resolved_self-reference_cycles
+cue/basicrewrite/019_resolved_self-reference_cycles msg
+cue/basicrewrite/020_resolved_self-reference_cycles__Issue_19
+cue/basicrewrite/020_resolved_self-reference_cycles__Issue_19 yaml
+cue/basicrewrite/aliases/aliases
+cue/basicrewrite/aliases/aliases yaml
+cue/benchmarks/builtincallslabeled
+cue/benchmarks/builtincallslabeled yaml
+cue/benchmarks/builtincallspos
+cue/benchmarks/builtincallspos yaml
+cue/benchmarks/chain
+cue/benchmarks/chain msg
+cue/benchmarks/cycle
+cue/benchmarks/cycle msg
+cue/benchmarks/cycleshare
+cue/benchmarks/decimal
+cue/benchmarks/decimal yaml
+cue/benchmarks/deduparc
+cue/benchmarks/deduparc yaml
+cue/benchmarks/dedupelem
+cue/benchmarks/dedupelem msg
+cue/benchmarks/disjunctelim
+cue/benchmarks/disjunctelim msg
+cue/benchmarks/disjunction
+cue/benchmarks/disjunction yaml
+cue/benchmarks/functions
+cue/benchmarks/functions msg
+cue/benchmarks/inlinedisjunction
+cue/benchmarks/inlinedisjunction msg
+cue/benchmarks/issue1684
+cue/benchmarks/issue2176
+cue/benchmarks/issue2176 msg
+cue/benchmarks/issue3307
+cue/benchmarks/issue3307 msg
+cue/benchmarks/issue3334
+cue/benchmarks/issue3334 yaml
+cue/benchmarks/issue3514
+cue/benchmarks/issue3514 yaml
+cue/benchmarks/issue3517
+cue/benchmarks/issue3633
+cue/benchmarks/issue3633 yaml
+cue/benchmarks/issue4513
+cue/benchmarks/issue4513 yaml
+cue/benchmarks/issue572
+cue/benchmarks/issue572 yaml
+cue/benchmarks/listdedup
+cue/benchmarks/listdedup msg
+cue/benchmarks/listdisj
+cue/benchmarks/listdisj yaml
+cue/benchmarks/mergeddisjunction
+cue/benchmarks/mergeddisjunction yaml
+cue/benchmarks/share
+cue/benchmarks/share yaml
+cue/benchmarks/sharefg
+cue/benchmarks/sharefg msg
+cue/benchmarks/sort
+cue/benchmarks/sort yaml
+cue/benchmarks/typocheck
+cue/benchmarks/typocheck yaml
+cue/builtins/056_issue314
+cue/builtins/056_issue314 yaml
+cue/builtins/all
+cue/builtins/all msg
+cue/builtins/and
+cue/builtins/and msg
+cue/builtins/args
+cue/builtins/args yaml
+cue/builtins/closeall
+cue/builtins/closeall msg
+cue/builtins/closed
+cue/builtins/default
+cue/builtins/default msg
+cue/builtins/error
+cue/builtins/explicitopen_gate
+cue/builtins/explicitopen_gate msg
+cue/builtins/export
+cue/builtins/export yaml
+cue/builtins/incomplete
+cue/builtins/incomplete msg
+cue/builtins/intdiv
+cue/builtins/intdiv msg
+cue/builtins/issue2571
+cue/builtins/issue2571 yaml
+cue/builtins/issue299
+cue/builtins/issue299 msg
+cue/builtins/issue4208
+cue/builtins/issue4208 msg
+cue/builtins/issue490
+cue/builtins/issue490 msg
+cue/builtins/issue_3567
+cue/builtins/issue_3567 msg
+cue/builtins/list/issue332
+cue/builtins/list/issue332 yaml
+cue/builtins/list/sort
+cue/builtins/list/sort yaml
+cue/builtins/matchif
+cue/builtins/matchif msg
+cue/builtins/matchn
+cue/builtins/or
+cue/builtins/or msg
+cue/builtins/reclose
+cue/builtins/validators
+cue/builtins/versionchk
+cue/builtins/versionchk msg
+cue/choosedefault/000_pick_first
+cue/choosedefault/000_pick_first yaml
+cue/choosedefault/001_simple_disambiguation_conflict
+cue/choosedefault/001_simple_disambiguation_conflict msg
+cue/choosedefault/002_associativity_of_defaults
+cue/choosedefault/002_associativity_of_defaults msg
+cue/compile/alias
+cue/compile/alias yaml
+cue/compile/err_top
+cue/compile/err_top msg
+cue/compile/erralias
+cue/compile/erralias msg
+cue/compile/experiment
+cue/compile/experiment msg
+cue/compile/fields
+cue/compile/fields msg
+cue/compile/files
+cue/compile/files yaml
+cue/compile/json
+cue/compile/json yaml
+cue/compile/labels
+cue/compile/labels msg
+cue/compile/let
+cue/compile/let msg
+cue/compile/numlit
+cue/compile/numlit msg
+cue/compile/postfixexpr
+cue/compile/postfixexpr msg
+cue/compile/postfixexpr_stable
+cue/compile/postfixexpr_stable msg
+cue/compile/scope
+cue/compile/scope msg
+cue/comprehensions/015_list_comprehension
+cue/comprehensions/015_list_comprehension yaml
+cue/comprehensions/045_comprehension_and_skipped_field
+cue/comprehensions/045_comprehension_and_skipped_field yaml
+cue/comprehensions/checkdefined
+cue/comprehensions/closed
+cue/comprehensions/closed msg
+cue/comprehensions/deferfieldsetknown
+cue/comprehensions/deferfieldsetknown yaml
+cue/comprehensions/else
+cue/comprehensions/else_compile_errors
+cue/comprehensions/else_compile_errors msg
+cue/comprehensions/else_on_error
+cue/comprehensions/else_on_error msg
+cue/comprehensions/errors
+cue/comprehensions/fields
+cue/comprehensions/fields msg
+cue/comprehensions/for
+cue/comprehensions/for msg
+cue/comprehensions/iferror
+cue/comprehensions/incomplete
+cue/comprehensions/incomplete msg
+cue/comprehensions/issue1732
+cue/comprehensions/issue1732 yaml
+cue/comprehensions/issue2171
+cue/comprehensions/issue2171 yaml
+cue/comprehensions/issue2481
+cue/comprehensions/issue2481 msg
+cue/comprehensions/issue287
+cue/comprehensions/issue287 yaml
+cue/comprehensions/issue293
+cue/comprehensions/issue293 msg
+cue/comprehensions/issue3007
+cue/comprehensions/issue3007 msg
+cue/comprehensions/issue3762
+cue/comprehensions/issue3762 yaml
+cue/comprehensions/issue3763
+cue/comprehensions/issue3763 yaml
+cue/comprehensions/issue3929
+cue/comprehensions/issue3929 yaml
+cue/comprehensions/issue3996
+cue/comprehensions/issue3996 yaml
+cue/comprehensions/issue4091
+cue/comprehensions/issue4091 yaml
+cue/comprehensions/issue4094
+cue/comprehensions/issue4094 yaml
+cue/comprehensions/issue4098
+cue/comprehensions/issue4098 yaml
+cue/comprehensions/issue4174
+cue/comprehensions/issue4174 yaml
+cue/comprehensions/issue436
+cue/comprehensions/issue436 yaml
+cue/comprehensions/issue4423
+cue/comprehensions/issue4423 yaml
+cue/comprehensions/issue4448
+cue/comprehensions/issue4448 yaml
+cue/comprehensions/issue4474
+cue/comprehensions/issue4474 yaml
+cue/comprehensions/issue4487
+cue/comprehensions/issue4487 yaml
+cue/comprehensions/issue4520
+cue/comprehensions/issue4520 yaml
+cue/comprehensions/issue4521
+cue/comprehensions/issue4521 yaml
+cue/comprehensions/issue4533
+cue/comprehensions/issue4533 yaml
+cue/comprehensions/issue507
+cue/comprehensions/issue507 yaml
+cue/comprehensions/issue837
+cue/comprehensions/issue843
+cue/comprehensions/issue843 yaml
+cue/comprehensions/lists
+cue/comprehensions/lists msg
+cue/comprehensions/multi
+cue/comprehensions/multi yaml
+cue/comprehensions/nested
+cue/comprehensions/nested msg
+cue/comprehensions/nested2
+cue/comprehensions/nestembed
+cue/comprehensions/nestembed yaml
+cue/comprehensions/open_iter_writeback
+cue/comprehensions/open_iter_writeback yaml
+cue/comprehensions/optional_ref_yield
+cue/comprehensions/optional_ref_yield msg
+cue/comprehensions/pushdown
+cue/comprehensions/pushdown_inline_cyclic
+cue/comprehensions/pushdown_inline_cyclic yaml
+cue/comprehensions/try
+cue/comprehensions/try_compile_errors
+cue/cycle/015_reference_across_tuples_and_back
+cue/cycle/015_reference_across_tuples_and_back yaml
+cue/cycle/021_delayed_constraint_failure
+cue/cycle/023_reentrance
+cue/cycle/025_cannot_resolve_references_that_would_be_ambiguous
+cue/cycle/049_self-reference_cycles_conflicts_with_strings
+cue/cycle/049_self-reference_cycles_conflicts_with_strings msg
+cue/cycle/050_resolved_self-reference_cycles_with_disjunctions
+cue/cycle/050_resolved_self-reference_cycles_with_disjunctions msg
+cue/cycle/051_resolved_self-reference_cycles_with_disjunction
+cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
+cue/cycle/builtins
+cue/cycle/chain
+cue/cycle/compbottom
+cue/cycle/compbottom yaml
+cue/cycle/compbottom2
+cue/cycle/compbottomnofinal
+cue/cycle/compbottomnofinal msg
+cue/cycle/comprehension
+cue/cycle/constraints
+cue/cycle/cycle_with_bounds
+cue/cycle/cycle_with_bounds yaml
+cue/cycle/disjunction
+cue/cycle/disjunction msg
+cue/cycle/evaluate
+cue/cycle/expression
+cue/cycle/expression yaml
+cue/cycle/freeze
+cue/cycle/inline
+cue/cycle/inline_non_recursive
+cue/cycle/inline_non_recursive msg
+cue/cycle/issue1446
+cue/cycle/issue1446 msg
+cue/cycle/issue1960
+cue/cycle/issue1960 msg
+cue/cycle/issue241
+cue/cycle/issue242
+cue/cycle/issue242 yaml
+cue/cycle/issue2526
+cue/cycle/issue2526 msg
+cue/cycle/issue2627
+cue/cycle/issue2766
+cue/cycle/issue2766 msg
+cue/cycle/issue306
+cue/cycle/issue306 msg
+cue/cycle/issue3118
+cue/cycle/issue3364
+cue/cycle/issue3364 msg
+cue/cycle/issue3393
+cue/cycle/issue3393 yaml
+cue/cycle/issue3527
+cue/cycle/issue3527 yaml
+cue/cycle/issue3570
+cue/cycle/issue3571
+cue/cycle/issue3827
+cue/cycle/issue3827 yaml
+cue/cycle/issue4149
+cue/cycle/issue4149 yaml
+cue/cycle/issue4161
+cue/cycle/issue4161 yaml
+cue/cycle/issue4203
+cue/cycle/issue4203 yaml
+cue/cycle/issue4210
+cue/cycle/issue4228
+cue/cycle/issue4230
+cue/cycle/issue4230 yaml
+cue/cycle/issue4231
+cue/cycle/issue4231 msg
+cue/cycle/issue4244
+cue/cycle/issue4244 yaml
+cue/cycle/issue4253
+cue/cycle/issue4253 yaml
+cue/cycle/issue429
+cue/cycle/issue4357
+cue/cycle/issue4365
+cue/cycle/issue4365 yaml
+cue/cycle/issue4366
+cue/cycle/issue4366 yaml
+cue/cycle/issue4367
+cue/cycle/issue4367 yaml
+cue/cycle/issue4367b
+cue/cycle/issue4367b msg
+cue/cycle/issue4367c
+cue/cycle/issue4373
+cue/cycle/issue4373 yaml
+cue/cycle/issue4374
+cue/cycle/issue4374 yaml
+cue/cycle/issue4377
+cue/cycle/issue4377 yaml
+cue/cycle/issue4397
+cue/cycle/issue4397 yaml
+cue/cycle/issue4399
+cue/cycle/issue4399 yaml
+cue/cycle/issue4430
+cue/cycle/issue4475
+cue/cycle/issue4475 yaml
+cue/cycle/issue4495
+cue/cycle/issue494
+cue/cycle/issue494 msg
+cue/cycle/issue502
+cue/cycle/issue502 yaml
+cue/cycle/issue990
+cue/cycle/issue990 yaml
+cue/cycle/patterns
+cue/cycle/patterns msg
+cue/cycle/pushdown_reclaim_inflight
+cue/cycle/pushdown_reclaim_inflight yaml
+cue/cycle/self
+cue/cycle/selfold
+cue/cycle/structural
+cue/cycle/with_defaults
+cue/cycle/with_defaults msg
+cue/definitions/026_combined_definitions
+cue/definitions/026_combined_definitions msg
+cue/definitions/028_recursive_closing_starting_at_non-definition
+cue/definitions/028_recursive_closing_starting_at_non-definition yaml
+cue/definitions/032_definitions_with_embedding
+cue/definitions/033_Issue_#153
+cue/definitions/033_Issue_#153 msg
+cue/definitions/036_closing_with_failed_optional
+cue/definitions/036_closing_with_failed_optional yaml
+cue/definitions/036_optionals_in_open_structs
+cue/definitions/036_optionals_in_open_structs yaml
+cue/definitions/037_closing_with_comprehensions
+cue/definitions/037_closing_with_comprehensions msg
+cue/definitions/037_conjunction_of_optional_sets
+cue/definitions/037_conjunction_of_optional_sets msg
+cue/definitions/038_continue_recursive_closing_for_optionals
+cue/definitions/038_continue_recursive_closing_for_optionals msg
+cue/definitions/039_augment_closed_optionals
+cue/definitions/039_augment_closed_optionals yaml
+cue/definitions/comprehensions
+cue/definitions/comprehensions msg
+cue/definitions/defembed
+cue/definitions/defembed msg
+cue/definitions/dynamic
+cue/definitions/dynamic yaml
+cue/definitions/embed
+cue/definitions/embedpackage
+cue/definitions/exclude
+cue/definitions/explicitopen
+cue/definitions/explicitopen_cycle
+cue/definitions/fields
+cue/definitions/fields msg
+cue/definitions/files
+cue/definitions/files yaml
+cue/definitions/hidden
+cue/definitions/hidden msg
+cue/definitions/issue271
+cue/definitions/issue271 msg
+cue/definitions/issue317
+cue/definitions/issue320
+cue/definitions/issue320 msg
+cue/definitions/issue342
+cue/definitions/issue342 msg
+cue/definitions/issue359
+cue/definitions/issue359 yaml
+cue/definitions/issue367
+cue/definitions/issue367 yaml
+cue/definitions/issue370
+cue/definitions/issue370 yaml
+cue/definitions/issue3834
+cue/definitions/issue3834 yaml
+cue/definitions/issue3851
+cue/definitions/issue3851 yaml
+cue/definitions/issue4000
+cue/definitions/issue4000 yaml
+cue/definitions/issue419
+cue/definitions/issue419 yaml
+cue/definitions/issue471
+cue/definitions/issue471 yaml
+cue/definitions/issue483
+cue/definitions/issue483 yaml
+cue/definitions/issue491
+cue/definitions/issue491 yaml
+cue/definitions/issue493
+cue/definitions/issue493 yaml
+cue/definitions/issue496
+cue/definitions/issue496 yaml
+cue/definitions/issue497
+cue/definitions/issue497 yaml
+cue/definitions/issue533
+cue/definitions/issue533 msg
+cue/definitions/issue539
+cue/definitions/issue539 yaml
+cue/definitions/list
+cue/definitions/list msg
+cue/definitions/root1
+cue/definitions/root1 yaml
+cue/definitions/root10
+cue/definitions/root10 yaml
+cue/definitions/root11
+cue/definitions/root11 yaml
+cue/definitions/root2
+cue/definitions/root2 yaml
+cue/definitions/root3
+cue/definitions/root3 msg
+cue/definitions/root4
+cue/definitions/root4 msg
+cue/definitions/root5
+cue/definitions/root5 yaml
+cue/definitions/root6
+cue/definitions/root6 msg
+cue/definitions/root7
+cue/definitions/root7 yaml
+cue/definitions/root8
+cue/definitions/root8 yaml
+cue/definitions/root9
+cue/definitions/root9 yaml
+cue/definitions/selectclosed
+cue/definitions/typocheck
+cue/definitions/visibility
+cue/definitions/visibility msg
+cue/disjunctions/019_ips
+cue/disjunctions/019_ips msg
+cue/disjunctions/confluence
+cue/disjunctions/confluence yaml
+cue/disjunctions/crossembed
+cue/disjunctions/crossembed yaml
+cue/disjunctions/defaults
+cue/disjunctions/defaults yaml
+cue/disjunctions/defembed
+cue/disjunctions/defembed yaml
+cue/disjunctions/discriminator
+cue/disjunctions/discriminator msg
+cue/disjunctions/edge
+cue/disjunctions/elimination
+cue/disjunctions/embed
+cue/disjunctions/errors
+cue/disjunctions/incomplete
+cue/disjunctions/incomplete msg
+cue/disjunctions/issue1445
+cue/disjunctions/issue1445 yaml
+cue/disjunctions/issue2209
+cue/disjunctions/issue2209 yaml
+cue/disjunctions/issue2912
+cue/disjunctions/issue2912 msg
+cue/disjunctions/issue3850
+cue/disjunctions/issue3850 yaml
+cue/disjunctions/issue3857
+cue/disjunctions/issue3857 yaml
+cue/disjunctions/issue4339
+cue/disjunctions/issue4339 yaml
+cue/disjunctions/issue4419
+cue/disjunctions/issue4419 yaml
+cue/disjunctions/issue4447
+cue/disjunctions/issue4447 msg
+cue/disjunctions/issue4453
+cue/disjunctions/issue4453 msg
+cue/disjunctions/nested
+cue/disjunctions/operands
+cue/disjunctions/operands msg
+cue/disjunctions/propagate_err
+cue/disjunctions/propagate_err msg
+cue/disjunctions/resolve
+cue/disjunctions/resolve msg
+cue/disjunctions/specdeviation
+cue/disjunctions/specdeviation msg
+cue/eval/basictypes
+cue/eval/basictypes msg
+cue/eval/bounds
+cue/eval/bulk
+cue/eval/bulk msg
+cue/eval/closed_disjunction
+cue/eval/closed_disjunction msg
+cue/eval/closedness
+cue/eval/closedness_old
+cue/eval/comprehensions
+cue/eval/comprehensions msg
+cue/eval/conflicts
+cue/eval/conflicts msg
+cue/eval/conjuncts
+cue/eval/conjuncts msg
+cue/eval/counters
+cue/eval/cycles_ref
+cue/eval/cycles_ref yaml
+cue/eval/deref
+cue/eval/deref yaml
+cue/eval/discontinuous
+cue/eval/discontinuous yaml
+cue/eval/disjselfcycle
+cue/eval/disjselfcycle msg
+cue/eval/disjunctioncross
+cue/eval/disjunctions
+cue/eval/dynamic_field
+cue/eval/dynamic_field msg
+cue/eval/embed
+cue/eval/errunifiy
+cue/eval/errunifiy msg
+cue/eval/expressions
+cue/eval/expressions yaml
+cue/eval/fields
+cue/eval/fields msg
+cue/eval/incomplete
+cue/eval/incompleteperm
+cue/eval/incompleteperm msg
+cue/eval/insertion
+cue/eval/insertion yaml
+cue/eval/issue1640
+cue/eval/issue1640 yaml
+cue/eval/issue1886
+cue/eval/issue1886 msg
+cue/eval/issue2146
+cue/eval/issue2146 yaml
+cue/eval/issue2235
+cue/eval/issue2235 yaml
+cue/eval/issue2337
+cue/eval/issue2337 msg
+cue/eval/issue2550
+cue/eval/issue2550 msg
+cue/eval/issue2568
+cue/eval/issue2649
+cue/eval/issue2649 yaml
+cue/eval/issue285
+cue/eval/issue285 yaml
+cue/eval/issue295
+cue/eval/issue295 yaml
+cue/eval/issue3301
+cue/eval/issue3301 yaml
+cue/eval/issue3330
+cue/eval/issue3330 msg
+cue/eval/issue349
+cue/eval/issue349 yaml
+cue/eval/issue353
+cue/eval/issue353 msg
+cue/eval/issue3672
+cue/eval/issue3672 yaml
+cue/eval/issue3688
+cue/eval/issue3688 yaml
+cue/eval/issue3709
+cue/eval/issue3709 yaml
+cue/eval/issue3787
+cue/eval/issue3787 msg
+cue/eval/issue3801
+cue/eval/issue3801 yaml
+cue/eval/issue3805
+cue/eval/issue3805 yaml
+cue/eval/issue3813
+cue/eval/issue3813 msg
+cue/eval/issue3905
+cue/eval/issue3905 yaml
+cue/eval/issue3919
+cue/eval/issue3919 yaml
+cue/eval/issue4392
+cue/eval/issue4392 yaml
+cue/eval/issue4512
+cue/eval/issue4512 yaml
+cue/eval/issue4526
+cue/eval/issue4526 yaml
+cue/eval/issue494
+cue/eval/issue494 yaml
+cue/eval/issue500
+cue/eval/issue500 yaml
+cue/eval/issue545
+cue/eval/issue545 msg
+cue/eval/issue599
+cue/eval/issue599 yaml
+cue/eval/issue962
+cue/eval/issue962 msg
+cue/eval/let
+cue/eval/let msg
+cue/eval/letjoin
+cue/eval/letjoin msg
+cue/eval/lists
+cue/eval/lists yaml
+cue/eval/merge
+cue/eval/merge yaml
+cue/eval/nonrooted
+cue/eval/notify
+cue/eval/openinline
+cue/eval/openinline msg
+cue/eval/required
+cue/eval/resolve_basic
+cue/eval/resolve_basic msg
+cue/eval/resolve_env
+cue/eval/resolve_env msg
+cue/eval/selectors
+cue/eval/selectors msg
+cue/eval/sharing
+cue/eval/shortcircuit
+cue/eval/shortcircuit msg
+cue/eval/shortcircuit_noexp
+cue/eval/shortcircuit_noexp msg
+cue/eval/structs
+cue/eval/structs yaml
+cue/eval/unify
+cue/eval/unify yaml
+cue/eval/v0.7
+cue/eval/v0.7 msg
+cue/eval/v0.7errorprop
+cue/eval/v0.7errorprop msg
+cue/export/000
+cue/export/000 yaml
+cue/export/001
+cue/export/001 yaml
+cue/export/002
+cue/export/002 yaml
+cue/export/003
+cue/export/003 yaml
+cue/export/004
+cue/export/004 msg
+cue/export/005
+cue/export/005 msg
+cue/export/006
+cue/export/006 msg
+cue/export/007
+cue/export/007 msg
+cue/export/008
+cue/export/008 msg
+cue/export/009
+cue/export/009 msg
+cue/export/010
+cue/export/010 msg
+cue/export/011
+cue/export/011 yaml
+cue/export/012
+cue/export/012 msg
+cue/export/013
+cue/export/013 msg
+cue/export/014
+cue/export/014 msg
+cue/export/015
+cue/export/015 msg
+cue/export/016
+cue/export/016 msg
+cue/export/017
+cue/export/017 yaml
+cue/export/018
+cue/export/018 yaml
+cue/export/019
+cue/export/019 msg
+cue/export/020
+cue/export/020 yaml
+cue/export/021
+cue/export/021 msg
+cue/export/022
+cue/export/022 yaml
+cue/export/023
+cue/export/023 yaml
+cue/export/024
+cue/export/024 msg
+cue/export/025
+cue/export/025 msg
+cue/export/026
+cue/export/026 yaml
+cue/export/027
+cue/export/027 yaml
+cue/export/028
+cue/export/028 yaml
+cue/export/029
+cue/export/029 yaml
+cue/export/030
+cue/export/030 yaml
+cue/export/031
+cue/export/031 msg
+cue/export/032
+cue/export/032 yaml
+cue/export/issue2119
+cue/export/issue2119 yaml
+cue/export/issue2244
+cue/export/issue2244 yaml
+cue/export/issue854
+cue/export/issue854 msg
+cue/fulleval/000_detect_conflicting_value
+cue/fulleval/000_detect_conflicting_value msg
+cue/fulleval/001_conflicts_in_optional_fields_are_okay_
+cue/fulleval/001_conflicts_in_optional_fields_are_okay_ msg
+cue/fulleval/002_resolve_all_disjunctions
+cue/fulleval/002_resolve_all_disjunctions yaml
+cue/fulleval/003_field_templates
+cue/fulleval/003_field_templates yaml
+cue/fulleval/004_field_comprehension
+cue/fulleval/004_field_comprehension yaml
+cue/fulleval/005_conditional_field
+cue/fulleval/005_conditional_field msg
+cue/fulleval/006_referencing_field_in_field_comprehension
+cue/fulleval/006_referencing_field_in_field_comprehension yaml
+cue/fulleval/007_different_labels_for_templates
+cue/fulleval/007_different_labels_for_templates yaml
+cue/fulleval/008_nested_templates_in_one_field
+cue/fulleval/008_nested_templates_in_one_field yaml
+cue/fulleval/009_template_unification_within_one_struct
+cue/fulleval/009_template_unification_within_one_struct yaml
+cue/fulleval/010_field_comprehensions_with_multiple_keys
+cue/fulleval/010_field_comprehensions_with_multiple_keys yaml
+cue/fulleval/011_field_comprehensions_with_templates
+cue/fulleval/011_field_comprehensions_with_templates yaml
+cue/fulleval/012_disjunctions_of_lists
+cue/fulleval/012_disjunctions_of_lists msg
+cue/fulleval/013_normalization
+cue/fulleval/013_normalization msg
+cue/fulleval/014_default_disambiguation_and_elimination
+cue/fulleval/014_default_disambiguation_and_elimination msg
+cue/fulleval/016_struct_comprehension_with_template
+cue/fulleval/016_struct_comprehension_with_template yaml
+cue/fulleval/017_resolutions_in_struct_comprehension_keys
+cue/fulleval/017_resolutions_in_struct_comprehension_keys yaml
+cue/fulleval/018_recursive_evaluation_within_list
+cue/fulleval/018_recursive_evaluation_within_list msg
+cue/fulleval/020_complex_interaction_of_groundness
+cue/fulleval/020_complex_interaction_of_groundness msg
+cue/fulleval/021_complex_groundness_2
+cue/fulleval/021_complex_groundness_2 msg
+cue/fulleval/022_references_from_template_to_concrete
+cue/fulleval/022_references_from_template_to_concrete yaml
+cue/fulleval/024_Issue_#23
+cue/fulleval/024_Issue_#23 msg
+cue/fulleval/026_dont_convert_incomplete_errors_to_non-incomplete
+cue/fulleval/027_len_of_incomplete_types
+cue/fulleval/027_len_of_incomplete_types msg
+cue/fulleval/028_slice_rewrite_bug
+cue/fulleval/028_slice_rewrite_bug yaml
+cue/fulleval/029_Issue_#94
+cue/fulleval/029_Issue_#94 msg
+cue/fulleval/030_retain_references_with_interleaved_embedding
+cue/fulleval/030_retain_references_with_interleaved_embedding yaml
+cue/fulleval/031_comparison_against_bottom
+cue/fulleval/031_comparison_against_bottom msg
+cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list
+cue/fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list yaml
+cue/fulleval/034_label_and_field_aliases
+cue/fulleval/034_label_and_field_aliases yaml
+cue/fulleval/035_optionals_with_label_filters
+cue/fulleval/035_optionals_with_label_filters msg
+cue/fulleval/040
+cue/fulleval/040 yaml
+cue/fulleval/041
+cue/fulleval/041 msg
+cue/fulleval/042_cross-dependent_comprehension
+cue/fulleval/042_cross-dependent_comprehension yaml
+cue/fulleval/043_optional_expanded_before_lookup
+cue/fulleval/043_optional_expanded_before_lookup yaml
+cue/fulleval/044_Issue_#178
+cue/fulleval/044_Issue_#178 msg
+cue/fulleval/046_non-structural_direct_cycles
+cue/fulleval/046_non-structural_direct_cycles msg
+cue/fulleval/047_dont_bind_to_string_labels
+cue/fulleval/047_dont_bind_to_string_labels yaml
+cue/fulleval/048_dont_pass_incomplete_values_to_builtins
+cue/fulleval/048_dont_pass_incomplete_values_to_builtins msg
+cue/fulleval/049_alias_reuse_in_nested_scope
+cue/fulleval/049_alias_reuse_in_nested_scope yaml
+cue/fulleval/050_json_Marshaling_detects_incomplete
+cue/fulleval/050_json_Marshaling_detects_incomplete msg
+cue/fulleval/051_detectIncompleteYAML
+cue/fulleval/051_detectIncompleteYAML yaml
+cue/fulleval/052_detectIncompleteJSON
+cue/fulleval/052_detectIncompleteJSON yaml
+cue/fulleval/053_issue312
+cue/fulleval/053_issue312 yaml
+cue/fulleval/054_issue312
+cue/fulleval/054_issue312 yaml
+cue/fulleval/055_issue318
+cue/fulleval/055_issue318 msg
+cue/functions/builtin_kind_only_stats
+cue/functions/builtin_kind_only_stats msg
+cue/functions/builtins
+cue/functions/builtins msg
+cue/functions/disabled
+cue/functions/disabled msg
+cue/functions/errors
+cue/functions/errors msg
+cue/functions/native
+cue/functions/recursive_types_stats
+cue/functions/recursive_types_stats msg
+cue/functions/shared_structs_stats
+cue/functions/shared_structs_stats msg
+cue/functions/tighten
+cue/inlinetest/closedness
+cue/inlinetest/closedness yaml
+cue/inlinetest/debug
+cue/inlinetest/debug yaml
+cue/inlinetest/decl_eq
+cue/inlinetest/decl_eq yaml
+cue/inlinetest/decl_eq_mixed
+cue/inlinetest/decl_eq_mixed yaml
+cue/inlinetest/decl_eq_pattern
+cue/inlinetest/decl_eq_pattern yaml
+cue/inlinetest/hidden_fields
+cue/inlinetest/hidden_fields yaml
+cue/inlinetest/permute
+cue/inlinetest/permute yaml
+cue/inlinetest/struct_eq
+cue/inlinetest/struct_eq yaml
+cue/inlinetest/structural
+cue/inlinetest/structural msg
+cue/inlinetest/validators
+cue/inlinetest/validators msg
+cue/interpolation/041_interpolation
+cue/interpolation/041_interpolation msg
+cue/interpolation/042_multiline_interpolation
+cue/interpolation/042_multiline_interpolation yaml
+cue/interpolation/incomplete
+cue/interpolation/incomplete msg
+cue/interpolation/issue2201
+cue/interpolation/issue2201 msg
+cue/interpolation/issue487
+cue/interpolation/issue487 yaml
+cue/interpolation/scalars
+cue/interpolation/scalars yaml
+cue/lists/019_list_types
+cue/lists/019_list_types msg
+cue/lists/020_list_compilefail
+cue/lists/020_list_compilefail msg
+cue/lists/021_list_equality
+cue/lists/021_list_equality msg
+cue/lists/bottomellipsis
+cue/lists/bottomellipsis msg
+cue/lists/closelist
+cue/lists/closelist msg
+cue/lists/closeslice
+cue/lists/closeslice msg
+cue/lists/openlists
+cue/lists/openlists_gate
+cue/lists/openlists_noexp
+cue/lists/openlists_noexp msg
+cue/packages/builtin
+cue/packages/builtin msg
+cue/packages/embed
+cue/packages/embed yaml
+cue/packages/issue398
+cue/packages/issue398 yaml
+cue/packages/sub
+cue/packages/sub yaml
+cue/references/alias
+cue/references/alias msg
+cue/references/alias_err
+cue/references/alias_err msg
+cue/references/alias_err_old
+cue/references/alias_err_old msg
+cue/references/embed_self
+cue/references/embed_self yaml
+cue/references/errors
+cue/references/errors msg
+cue/references/incomplete
+cue/references/incomplete msg
+cue/references/index
+cue/references/index msg
+cue/references/issue4312
+cue/references/issue4312 yaml
+cue/references/labels
+cue/references/labels msg
+cue/references/labelstop
+cue/references/labelstop yaml
+cue/references/let
+cue/references/letcycle
+cue/references/letcycle msg
+cue/references/optional
+cue/references/optional msg
+cue/references/package
+cue/references/package yaml
+cue/references/self
+cue/references/value
+cue/resolve/000_convert___to_top
+cue/resolve/000_convert___to_top yaml
+cue/resolve/001
+cue/resolve/001 yaml
+cue/resolve/004
+cue/resolve/004 yaml
+cue/resolve/005_JSON
+cue/resolve/005_JSON yaml
+cue/resolve/006_arithmetic
+cue/resolve/006_arithmetic msg
+cue/resolve/007_inequality
+cue/resolve/007_inequality yaml
+cue/resolve/008_attributes
+cue/resolve/008_attributes yaml
+cue/resolve/009_optional_field_unification
+cue/resolve/009_optional_field_unification yaml
+cue/resolve/010_optional_field_resolves_to_incomplete
+cue/resolve/010_optional_field_resolves_to_incomplete msg
+cue/resolve/011_bounds
+cue/resolve/011_bounds msg
+cue/resolve/012_bound_conversions
+cue/resolve/012_bound_conversions msg
+cue/resolve/013_custom_validators
+cue/resolve/013_custom_validators msg
+cue/resolve/014_null_coalescing
+cue/resolve/014_null_coalescing yaml
+cue/resolve/016_index
+cue/resolve/016_index msg
+cue/resolve/017_disjunctions_of_lists
+cue/resolve/017_disjunctions_of_lists msg
+cue/resolve/018_slice
+cue/resolve/018_slice msg
+cue/resolve/022_list_unification
+cue/resolve/022_list_unification msg
+cue/resolve/023_correct_error_messages
+cue/resolve/023_correct_error_messages msg
+cue/resolve/024_structs
+cue/resolve/024_structs msg
+cue/resolve/025_definitions
+cue/resolve/025_definitions msg
+cue/resolve/027_new-style_definitions
+cue/resolve/027_new-style_definitions yaml
+cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template
+cue/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template msg
+cue/resolve/030_definitions_with_disjunctions
+cue/resolve/030_definitions_with_disjunctions msg
+cue/resolve/031_definitions_with_disjunctions_recurisive
+cue/resolve/031_definitions_with_disjunctions_recurisive yaml
+cue/resolve/033_top-level_definition_with_struct_and_disjunction
+cue/resolve/033_top-level_definition_with_struct_and_disjunction yaml
+cue/resolve/034_closing_structs
+cue/resolve/034_closing_structs msg
+cue/resolve/035_excluded_embedding_from_closing
+cue/resolve/035_excluded_embedding_from_closing msg
+cue/resolve/038_incomplete_comprehensions
+cue/resolve/038_incomplete_comprehensions msg
+cue/resolve/039_reference_to_root
+cue/resolve/039_reference_to_root msg
+cue/resolve/040_references_from_template_to_concrete
+cue/resolve/040_references_from_template_to_concrete yaml
+cue/resolve/043_diamond-shaped_constraints
+cue/resolve/043_diamond-shaped_constraints yaml
+cue/resolve/044_field_templates
+cue/resolve/044_field_templates yaml
+cue/resolve/045_range_unification
+cue/resolve/045_range_unification msg
+cue/resolve/046_predefined_ranges
+cue/resolve/046_predefined_ranges msg
+cue/resolve/046_predefined_ranges_error
+cue/resolve/047_struct_comprehensions
+cue/resolve/047_struct_comprehensions yaml
+cue/resolve/048_builtins
+cue/resolve/048_builtins msg
+cue/scalars/embed
+cue/scalars/embed msg
+cue/scalars/embed_bound
+cue/scalars/embed_bound msg
+cue/scalars/emptystruct
+cue/scalars/emptystruct msg
+cue/scalars/yield
+cue/scalars/yield msg
+pkg/crypto/ed25519/gen
+pkg/crypto/ed25519/gen msg
+pkg/crypto/hmac/hmac
+pkg/crypto/hmac/hmac yaml
+pkg/crypto/md5/gen
+pkg/crypto/md5/gen yaml
+pkg/crypto/sha1/gen
+pkg/crypto/sha1/gen yaml
+pkg/crypto/sha256/gen
+pkg/crypto/sha256/gen yaml
+pkg/crypto/sha512/gen
+pkg/crypto/sha512/gen yaml
+pkg/encoding/base64/gen
+pkg/encoding/base64/gen msg
+pkg/encoding/csv/gen
+pkg/encoding/csv/gen yaml
+pkg/encoding/hex/gen
+pkg/encoding/hex/gen msg
+pkg/encoding/json/gen
+pkg/encoding/json/gen msg
+pkg/encoding/json/issue2782
+pkg/encoding/json/issue2782 msg
+pkg/encoding/json/marshalerror
+pkg/encoding/json/marshalerror msg
+pkg/encoding/openapi/gen
+pkg/encoding/openapi/marshalerror
+pkg/encoding/openapi/marshalerror msg
+pkg/encoding/toml/marshal
+pkg/encoding/toml/marshal msg
+pkg/encoding/yaml/gen
+pkg/encoding/yaml/gen msg
+pkg/encoding/yaml/issue2718
+pkg/encoding/yaml/issue2718 msg
+pkg/encoding/yaml/validate
+pkg/encoding/yaml/validate msg
+pkg/list/equal
+pkg/list/equal msg
+pkg/list/gen
+pkg/list/issue2569
+pkg/list/issue2569 msg
+pkg/list/issue4171
+pkg/list/issue4171 msg
+pkg/list/issues
+pkg/list/issues msg
+pkg/list/list
+pkg/list/list msg
+pkg/list/matchn
+pkg/list/matchn yaml
+pkg/list/matchn_err
+pkg/list/matchn_err msg
+pkg/list/openlists
+pkg/list/openlists msg
+pkg/list/range_wide
+pkg/list/range_wide msg
+pkg/list/repeat
+pkg/list/repeat msg
+pkg/list/sort
+pkg/list/unique
+pkg/list/unique msg
+pkg/math/bits/gen
+pkg/math/bits/gen yaml
+pkg/math/bits/lsh_alloc
+pkg/math/bits/lsh_alloc msg
+pkg/math/bits/shift_large
+pkg/math/consts
+pkg/math/consts yaml
+pkg/math/gen
+pkg/math/gen msg
+pkg/math/issue418
+pkg/math/issue418 msg
+pkg/math/mult
+pkg/math/mult yaml
+pkg/math/round
+pkg/math/round msg
+pkg/net/compareip
+pkg/net/compareip msg
+pkg/net/gen
+pkg/net/gen msg
+pkg/net/incidr
+pkg/net/incidr msg
+pkg/net/parsecidr
+pkg/net/parsecidr msg
+pkg/net/toip4
+pkg/net/toip4 msg
+pkg/path/error
+pkg/path/error msg
+pkg/path/issues
+pkg/path/issues yaml
+pkg/path/join
+pkg/path/join yaml
+pkg/path/os
+pkg/path/os yaml
+pkg/regexp/gen
+pkg/regexp/gen msg
+pkg/strconv/gen
+pkg/strconv/gen msg
+pkg/strings/gen
+pkg/strings/gen msg
+pkg/strings/join
+pkg/strings/join yaml
+pkg/strings/repeat
+pkg/strings/repeat msg
+pkg/struct/gen
+pkg/struct/gen msg
+pkg/struct/struct
+pkg/struct/struct msg
+pkg/text/tabwriter/gen
+pkg/text/tabwriter/gen yaml
+pkg/text/template/gen
+pkg/text/template/gen yaml
+pkg/time/duration
+pkg/time/duration yaml
+pkg/time/gen
+pkg/time/gen msg
+pkg/uuid/uuid
+pkg/uuid/uuid msg

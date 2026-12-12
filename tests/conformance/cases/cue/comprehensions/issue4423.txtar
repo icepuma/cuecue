@@ -1,0 +1,40 @@
+# source: cue-src/testdata/comprehensions/issue4423.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+closedDef: {
+	#D: {
+		type?:  string
+		fired?: bool
+	}
+	d: {
+		type: *"x" | "y"
+		if type == "x" {
+			fired: true
+		}
+	}
+	d: #D @test(eq, {type: *"x" | "y", fired: true})
+}
+
+selfInsert: {
+	local: {zone: "zrh1"} @test(eq, {zone: "zrh1", sos_region: "ch-dk-2"})
+	if local.zone == "zrh1" {
+		local: _zones[local.zone]
+	}
+	_zones: zrh1: sos_region: "ch-dk-2"
+}
+-- expect/export.json --
+{
+    "closedDef": {
+        "d": {
+            "type": "x",
+            "fired": true
+        }
+    },
+    "selfInsert": {
+        "local": {
+            "zone": "zrh1",
+            "sos_region": "ch-dk-2"
+        }
+    }
+}

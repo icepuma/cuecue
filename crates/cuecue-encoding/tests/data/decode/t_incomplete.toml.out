@@ -1,0 +1,3 @@
+exit 1
+unexpected character U+000A at start of value:
+    ./t_incomplete.toml:1:5

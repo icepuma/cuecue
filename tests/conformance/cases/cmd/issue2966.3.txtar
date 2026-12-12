@@ -1,0 +1,28 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue2966.txtar
+cmd: export
+arg: ./...
+-- in/cue.mod/module.cue --
+module: "my-module.example/foo"
+language: version: "v0.9.0"
+-- in/foo.cue --
+package foo
+
+fooValue: "yes"
+rootOnly: true
+-- in/_examples/example1/example1.cue --
+package example1
+
+import "my-module.example/foo"
+
+fooValue2: foo.fooValue
+-- in/.examples/example2/example2.cue --
+package example2
+
+import "my-module.example/foo"
+
+fooValue2: foo.fooValue
+-- expect/export.json --
+{
+    "fooValue": "yes",
+    "rootOnly": true
+}

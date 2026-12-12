@@ -1,0 +1,16 @@
+# source: cue-src/testdata/export/018.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{a: [1, 2], b: [for k, v in a {v}]}
+-- expect/export.json --
+{
+    "a": [
+        1,
+        2
+    ],
+    "b": [
+        1,
+        2
+    ]
+}

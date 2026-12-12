@@ -1,0 +1,4 @@
+exit 1
+a: conflicting values 2 and 1:
+    ./dup_conflict.json:1:7
+    ./dup_conflict.json:1:15

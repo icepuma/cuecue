@@ -1,0 +1,115 @@
+# source: cue-src/testdata/comprehensions/issue4521.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+#Wrap: {
+	in: global: _
+	out: in.global
+}
+
+items: global: [string]: [string]: {}
+items: global: g1: a: body: {}
+items: global: g1: b: body: {}
+items: global: g2: c: body: z: "x"
+
+concat: list.Concat([[
+	for group in (#Wrap & {in: items}).out
+	for item in group {body: item.body},
+]]) @test(eq, [{body: {}}, {body: {}}, {body: {z: "x"}}])
+
+reference: {
+	l: [
+		for group in (#Wrap & {in: items}).out
+		for item in group {body: item.body},
+	]
+	copy: [for x in l {x}] @test(eq, [{body: {}}, {body: {}}, {body: {z: "x"}}])
+}
+
+embed: {
+	l: [
+		for group in (#Wrap & {in: items}).out
+		for item in group {item.body},
+	]
+	copy: [for x in l {x}] @test(eq, [{}, {}, {z: "x"}])
+}
+-- expect/export.json --
+{
+    "items": {
+        "global": {
+            "g1": {
+                "a": {
+                    "body": {}
+                },
+                "b": {
+                    "body": {}
+                }
+            },
+            "g2": {
+                "c": {
+                    "body": {
+                        "z": "x"
+                    }
+                }
+            }
+        }
+    },
+    "concat": [
+        {
+            "body": {}
+        },
+        {
+            "body": {}
+        },
+        {
+            "body": {
+                "z": "x"
+            }
+        }
+    ],
+    "reference": {
+        "l": [
+            {
+                "body": {}
+            },
+            {
+                "body": {}
+            },
+            {
+                "body": {
+                    "z": "x"
+                }
+            }
+        ],
+        "copy": [
+            {
+                "body": {}
+            },
+            {
+                "body": {}
+            },
+            {
+                "body": {
+                    "z": "x"
+                }
+            }
+        ]
+    },
+    "embed": {
+        "l": [
+            {},
+            {},
+            {
+                "z": "x"
+            }
+        ],
+        "copy": [
+            {},
+            {},
+            {
+                "z": "x"
+            }
+        ]
+    }
+}

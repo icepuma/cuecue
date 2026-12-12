@@ -1,0 +1,19 @@
+# source: cue-src/testdata/choosedefault/000_pick_first.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: *5 | "a" | true @test(eq, *5 | "a" | true)
+b: c: *{
+	a: 2
+} | {
+	a: 3
+} @test(eq, *{a: 2} | {a: 3})
+-- expect/export.json --
+{
+    "a": 5,
+    "b": {
+        "c": {
+            "a": 2
+        }
+    }
+}

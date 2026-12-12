@@ -1,0 +1,11 @@
+# source: cue-src/pkg/crypto/md5/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "crypto/md5"
+
+t1: len(md5.Sum("hash me"))
+-- expect/export.json --
+{
+    "t1": 16
+}

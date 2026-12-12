@@ -1,0 +1,33 @@
+# source: cue-src/testdata/resolve/035_excluded_embedding_from_closing.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#S: {
+	a: {c: int}
+	{
+		c: {d: int}
+	}
+	let B = {open: int}
+	b: B
+} @test(eq, {
+	a: {c: int}
+	c: {d: int}
+	b: {open: int}
+})
+V: #S & {
+	c: e:     int
+	b: extra: int
+}
+@test(err, code=eval, at=V.b.extra, contains="field not allowed", pos=[-2:5])
+@test(err, code=eval, at=V.c.e, contains="field not allowed", pos=[-4:5])
+-- expect/error --
+V.a.c: incomplete value int:
+    ./in.cue:2:9
+V.b.extra: field not allowed:
+    ./in.cue:15:5
+V.b.open: incomplete value int:
+    ./in.cue:6:17
+V.c.d: incomplete value int:
+    ./in.cue:4:10
+V.c.e: field not allowed:
+    ./in.cue:14:5

@@ -1,0 +1,82 @@
+# source: cue-src/testdata/cycle/issue4377.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+out: {
+	for name, info in fields {
+		(name): (#fieldTransform & {#type: info.type}).out
+	}
+}
+
+#fieldTransform: {
+	let F = self
+	{
+		#type!: "string" | "bool"
+		out:    {}
+	} | {
+		#type!: ["list", _]
+		out: items: (#fieldTransform & {#type: F.#type[1]}).out
+	} | {
+		#type!: ["a", _]
+		out: items: (#fieldTransform & {#type: F.#type[1]}).out
+	} | {
+		#type!: ["b", _]
+		out: items: (#fieldTransform & {#type: F.#type[1]}).out
+	} | {
+		#type!: ["c", _]
+		out: items: (#fieldTransform & {#type: F.#type[1]}).out
+	} | {
+		#type!: ["d", _]
+		out: items: (#fieldTransform & {#type: F.#type[1]}).out
+	}
+}
+
+fields: {
+	s1: type: "string"
+	s2: type: "string"
+	b1: type: "bool"
+	b2: type: "bool"
+	l1: type: ["list", "string"]
+	l2: type: ["list", "string"]
+}
+-- expect/export.json --
+{
+    "out": {
+        "s1": {},
+        "s2": {},
+        "b1": {},
+        "b2": {},
+        "l1": {
+            "items": {}
+        },
+        "l2": {
+            "items": {}
+        }
+    },
+    "fields": {
+        "s1": {
+            "type": "string"
+        },
+        "s2": {
+            "type": "string"
+        },
+        "b1": {
+            "type": "bool"
+        },
+        "b2": {
+            "type": "bool"
+        },
+        "l1": {
+            "type": [
+                "list",
+                "string"
+            ]
+        },
+        "l2": {
+            "type": [
+                "list",
+                "string"
+            ]
+        }
+    }
+}

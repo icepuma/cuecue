@@ -1,0 +1,7 @@
+# source: https://github.com/cue-lang/cue/issues/2854
+# billion laughs exported in full, levels; parameter = 3
+arg: in.cue
+-- in/in.cue --
+a: ["lol", "lol", "lol", "lol", "lol", "lol", "lol", "lol", "lol"]
+b: [a, a, a, a, a, a, a, a, a]
+c: [b, b, b, b, b, b, b, b, b]

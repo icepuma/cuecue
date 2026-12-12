@@ -1,0 +1,31 @@
+# source: cue-src/testdata/definitions/list.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+c: #R & {
+	w: [{}, {b: int}]
+} @test(eq, {w: [{}, {b: int}]})
+#R: {
+	w: [{}, ...]
+}
+
+// issue3487: a list of a definition closes its elements when it is embedded,
+// just as it does when it is unified in. https://cuelang.org/issue/3487
+issue3487: {
+	#Schema: known: string
+
+	unify: [...#Schema] & [{known: "foo", unknown: "bar"}] @test(err, code=eval, contains="field not allowed", pos=[0:40])
+
+	embed: {
+		@test(err, code=eval, contains="field not allowed", pos=[3:19])
+		[...#Schema]
+		[{known: "foo", unknown: "bar"}]
+	}
+}
+-- expect/error --
+c.w.1.b: incomplete value int:
+    ./in.cue:2:14
+issue3487.embed.0.unknown: field not allowed:
+    ./in.cue:18:19
+issue3487.unify.0.unknown: field not allowed:
+    ./in.cue:13:40

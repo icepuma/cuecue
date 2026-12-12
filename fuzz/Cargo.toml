@@ -1,0 +1,54 @@
+# cargo-fuzz targets (nightly): `cargo +nightly fuzz run parse`. A separate
+# workspace, excluded from the main one. Seed corpora: `python3 fuzz/seed.py`.
+# Without nightly, `RUSTC_BOOTSTRAP=1 cargo fuzz run parse` works on the pinned stable.
+[package]
+name = "cuecue-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+# Placeholder targets are no-ops until their crate lands. To wire one up, add
+# its path dependency below and point the feature at it, e.g.
+# `eval = ["dep:cuecue-eval"]`, then fill in the `cfg(feature)` block.
+[features]
+eval = []
+export = []
+format = []
+
+[dependencies]
+libfuzzer-sys = "0.4"
+cuecue-syntax = { path = "../crates/cuecue-syntax" }
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eval"
+path = "fuzz_targets/eval.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "export_roundtrip"
+path = "fuzz_targets/export_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "format_idempotent"
+path = "fuzz_targets/format_idempotent.rs"
+test = false
+doc = false
+bench = false

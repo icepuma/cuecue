@@ -1,0 +1,27 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_issue3341.txtar
+cmd: export
+arg: package.cue
+arg: schema.json
+arg: data-bad.yml
+-- in/cue.mod/module.cue --
+module: "mod.example"
+language: version: "v0.9.0"
+-- in/package.cue --
+package a
+
+x: "foo"
+-- in/schema.json --
+{ "$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+  "properties": { "x": { "type": "string", "minLength": 1 } } }
+-- in/data.yml --
+x: "foo"
+-- in/data-bad.yml --
+x: "bar"
+-- in/gold --
+{
+    "x": "foo"
+}
+-- expect/error --
+x: conflicting values "foo" and "bar":
+    ./data-bad.yml:1:4
+    ./package.cue:3:4

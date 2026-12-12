@@ -1,0 +1,40 @@
+# source: cue-src/testdata/builtins/issue2571.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "regexp"
+
+#Example: {
+	#parse: string
+	#match: regexp.FindNamedSubmatch("^(?P<value>.*)$", #parse)
+
+	"\(*#match.value | "bug")"
+}
+
+a: #Example & {#parse: "hello", _} @test(eq, {
+	"hello"
+	#parse: "hello"
+	#match: value: "hello"
+})
+b: #Example & {#parse: "\(a)", _} @test(eq, {
+	"hello"
+	#parse: "hello"
+	#match: value: "hello"
+})
+
+// c passes the struct a itself, rather than a stringification of it.
+c: #Example & {#parse: a, _} @test(eq, {
+	"hello"
+	#parse: {
+		"hello"
+		#parse: "hello"
+		#match: value: "hello"
+	}
+	#match: value: "hello"
+})
+-- expect/export.json --
+{
+    "a": "hello",
+    "b": "hello",
+    "c": "hello"
+}

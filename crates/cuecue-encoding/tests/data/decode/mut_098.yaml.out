@@ -1,0 +1,2 @@
+exit 1
+mut_098.yaml:2: invalid map key: !!map

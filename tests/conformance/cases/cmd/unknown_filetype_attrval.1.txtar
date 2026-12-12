@@ -1,0 +1,8 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/unknown_filetype_attrval.txtar
+cmd: export
+arg: cue+foo=bar:
+arg: x.cue
+-- in/x.cue --
+true
+-- expect/error --
+unknown filetype foo

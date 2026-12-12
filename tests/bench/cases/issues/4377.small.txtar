@@ -1,0 +1,47 @@
+# source: https://github.com/cue-lang/cue/issues/4377
+# recursive disjunction per field, field groups; parameter = 4
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "example.com/repro"
+language: version: "v0.16.0"
+-- in/in.cue --
+out: {
+	for name, info in fields {
+		(name): (#fieldTransform & {#type: info.type}).out
+	}
+}
+
+#fieldTransform: F={
+	#type!: "string" | "bool"
+	out: {}
+} | {
+	#type!: ["list", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["a", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["b", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["c", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["d", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+}
+
+fields: {
+	s0: type: "string"
+	b0: type: "bool"
+	l0: type: ["list", "string"]
+	s1: type: "string"
+	b1: type: "bool"
+	l1: type: ["list", "string"]
+	s2: type: "string"
+	b2: type: "bool"
+	l2: type: ["list", "string"]
+	s3: type: "string"
+	b3: type: "bool"
+	l3: type: ["list", "string"]
+}

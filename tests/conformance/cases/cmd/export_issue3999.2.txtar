@@ -1,0 +1,72 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_issue3999.txtar
+cmd: export
+arg: -e
+arg: output
+arg: username.cue
+-- in/resource.cue --
+vm: "barbaz": {
+	cpus: 0
+}
+
+#vm: [string]: {
+	cpus: >=2 & <=32
+}
+
+Resource: {
+	vm: #vm
+	resource: {
+		for vm_name, vm in vm {
+			virtual_machine: (vm_name): {
+				num_cpus: 1 * vm.cpus
+			}
+		}
+	}
+}
+
+output: resource: ({"vm": vm} & Resource).resource
+-- in/username.cue --
+vm: "barbaz": {
+	username: "baz"
+}
+
+#vm: [string]: {
+	username: "foo" | "bar"
+}
+
+Resource: {
+	vm: #vm
+	resource: {
+		for vm_name, vm in vm {
+			virtual_machine: (vm_name): {
+				username: "\(vm.username)"
+			}
+		}
+	}
+}
+
+output: resource: ({"vm": vm} & Resource).resource
+-- in/template.cue --
+_template: {
+	_input: vals: >=100
+	result: {
+		for v in _input {
+			double: 2 * v
+		}
+	}
+}
+
+out: ({_input: vals: 3} & _template).result
+-- expect/error --
+vm.barbaz.username: 2 errors in empty disjunction:
+vm.barbaz.username: conflicting values "bar" and "baz":
+    ./username.cue:2:12
+    ./username.cue:6:20
+    ./username.cue:10:6
+    ./username.cue:20:27
+    ./username.cue:20:33
+vm.barbaz.username: conflicting values "foo" and "baz":
+    ./username.cue:2:12
+    ./username.cue:6:12
+    ./username.cue:10:6
+    ./username.cue:20:27
+    ./username.cue:20:33

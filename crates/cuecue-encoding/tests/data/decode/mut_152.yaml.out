@@ -1,0 +1,7 @@
+exit 0
+{
+    "a": "line1\nline\t}2\n",
+    "b": "x",
+    "c": "y\n\n",
+    "d": "+ folded\n text\n\n para\n"
+}

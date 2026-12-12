@@ -1,0 +1,20 @@
+# source: cue-src/testdata/cycle/050_resolved_self-reference_cycles_with_disjunctions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: b & {x: 1} | {y:     1} // {x:1,y:3,z:2} | {y:1}
+b: {x:     2} | c & {z: 2} // {x:2} | {x:1,y:3,z:2}
+c: a & {y: 3} | {z:     3} // {x:1,y:3,z:2} | {z:3}
+
+@test(eq, {
+	a: {x: 1, z: 2, y: 3} | {y: 1}
+	b: {x: 2} | {z: 2, y: 3, x: 1}
+	c: {y: 3, x: 1, z: 2} | {z: 3}
+})
+-- expect/error --
+a: incomplete value {x:1,z:2,y:3} | {y:1}:
+    ./in.cue:1:4
+b: incomplete value {x:2} | {z:2,y:3,x:1}:
+    ./in.cue:2:4
+c: incomplete value {y:3,x:1,z:2} | {z:3}:
+    ./in.cue:3:4

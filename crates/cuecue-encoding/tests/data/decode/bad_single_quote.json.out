@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '\'' looking for beginning of value:
+    ./bad_single_quote.json:1:1

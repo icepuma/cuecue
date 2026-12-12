@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '\ufeff' looking for beginning of value:
+    ./double_bom.json:1:3

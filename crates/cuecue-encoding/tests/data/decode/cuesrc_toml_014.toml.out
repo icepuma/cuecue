@@ -1,0 +1,9 @@
+exit 0
+{
+    "foo": {
+        "bar.baz": "different key"
+    },
+    "foo.bar": {
+        "baz": "different key"
+    }
+}

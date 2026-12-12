@@ -1,0 +1,100 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/filetypes_matrix.txtar
+cmd: export
+arg: data.jsonl
+-- in/data.json --
+{"a": 1}
+-- in/data.yaml --
+b: 2
+-- in/data.yml --
+c: 3
+-- in/data.toml --
+d = 4
+-- in/data.jsonl --
+{"e": 5}
+{"f": 6}
+-- in/data.ndjson --
+{"g": 7}
+-- in/data.ldjson --
+{"h": 8}
+-- in/data.txt --
+hello
+-- in/jdata.txt --
+{"txt": "json inside"}
+-- in/x.nosuch --
+x: 1
+-- in/str.cue --
+"str"
+-- in/num.cue --
+n: 42
+-- in/val.cue --
+v: {
+	msg: "hi"
+	n:   3
+}
+list: [1, 2]
+-- in/out/json --
+{
+    "a": 1
+}
+-- in/out/yaml --
+{
+    "b": 2
+}
+-- in/out/yml --
+{
+    "c": 3
+}
+-- in/out/toml --
+{
+    "d": 4
+}
+-- in/out/jsonl --
+{
+    "e": 5,
+    "f": 6
+}
+-- in/out/ndjson --
+{
+    "g": 7
+}
+-- in/out/ldjson --
+{
+    "h": 8
+}
+-- in/out/text --
+"hello\n"
+-- in/out/str.txt --
+str
+-- in/out/jdata --
+{
+    "txt": "json inside"
+}
+-- in/out/val-json --
+{
+    "v": {
+        "msg": "hi",
+        "n": 3
+    },
+    "list": [
+        1,
+        2
+    ]
+}
+-- in/out/val-yaml --
+v:
+  msg: hi
+  "n": 3
+list:
+  - 1
+  - 2
+-- in/out/val-toml --
+list = [1, 2]
+
+[v]
+msg = 'hi'
+n = 3
+-- expect/export.json --
+{
+    "e": 5,
+    "f": 6
+}

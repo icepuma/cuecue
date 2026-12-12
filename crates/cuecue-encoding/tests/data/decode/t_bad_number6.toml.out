@@ -1,0 +1,3 @@
+exit 1
+exponent must contain at least one digit:
+    ./t_bad_number6.toml:1:7

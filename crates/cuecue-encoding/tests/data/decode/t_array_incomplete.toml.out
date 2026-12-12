@@ -1,0 +1,3 @@
+exit 1
+array is incomplete:
+    ./t_array_incomplete.toml:1:10

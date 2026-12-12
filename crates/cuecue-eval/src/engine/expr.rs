@@ -1,0 +1,821 @@
+//! Evaluating expressions to values (operands of operators, calls, conditions).
+
+use std::sync::Arc;
+
+use crate::engine::Engine;
+use crate::error::Bottom;
+use crate::ir::{ArcType, ExprId, Ir, UnOp};
+use crate::kind::{DefaultMode, Kind};
+use crate::label::Label;
+use crate::store::{CloseCtx, ConjExpr, Conjunct, Disjunct, EnvId, Status, VertexId};
+use crate::value::Value;
+
+/// The error of a vertex read while it is evaluated and has no value yet; a reference
+/// reports it as a cycle with the field it names.
+const IN_PROGRESS: &str = "cycle in evaluation";
+
+impl Engine {
+    /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
+    /// vertices; errors as [`Value::Bottom`].
+    pub(crate) fn eval_expr(&mut self, e: ExprId, env: EnvId) -> Value {
+        crate::engine::grow_stack(|| self.eval_expr_inner(e, env))
+    }
+
+    fn eval_expr_inner(&mut self, e: ExprId, env: EnvId) -> Value {
+        if let Err(b) = self.step() {
+            return Value::Bottom(b);
+        }
+        let pos = self.prog.pos(e);
+        let v = match self.prog.ir(e) {
+            Ir::Top => Value::Top,
+            Ir::Bottom(msg) => {
+                let mut b = Bottom::new(
+                    crate::error::ErrCode::User,
+                    msg.as_deref()
+                        .unwrap_or("explicit error (_|_ literal) in source"),
+                );
+                // Go reports a `_|_` literal without a path, at the literal (compile's
+                // `errors.Newf(n.Pos(), …)`).
+                if msg.is_none() {
+                    b.path = Some(Vec::new());
+                    b.primary = true;
+                }
+                Value::bottom(b)
+            }
+            Ir::Null => Value::Null,
+            Ir::Bool(b) => Value::Bool(*b),
+            Ir::Num(n) => Value::Num(n.clone()),
+            Ir::Str(s) => Value::Str(s.clone()),
+            Ir::Bytes(b) => Value::Bytes(b.clone()),
+            Ir::Basic(k) => Value::Basic(*k),
+            Ir::Builtin(f) => Value::Func(*f, None),
+            Ir::Outer { up, x } => {
+                let (up, x) = (*up, *x);
+                let env = self.env_up(env, up);
+                self.eval_expr(x, env)
+            }
+            Ir::LabelRef { up } => {
+                let env = self.env_up(env, *up);
+                match self.store.env(env).label {
+                    Some(l) => Value::str(&l.name(&self.int)),
+                    // Go: no label here (the reference is outside its field) reads as `string`.
+                    None => Value::Basic(Kind::STRING),
+                }
+            }
+            Ir::Struct(_)
+            | Ir::List { .. }
+            | Ir::Unify(..)
+            | Ir::Disjunction { .. }
+            | Ir::Open(_) => self.eval_inline(e, env, pos),
+            Ir::FieldRef { .. }
+            | Ir::Selector { .. }
+            | Ir::Index { .. }
+            | Ir::LetRef { .. }
+            | Ir::ValueRef { .. }
+            | Ir::SelfRef
+            | Ir::Import(_) => match self.resolve(e, env) {
+                // Go's `unifyNode`: a finalized value whose field failed is that error.
+                Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
+                Ok(Some(w)) => match self.value_of(w) {
+                    // Go's `evalStateCI`: a field still being evaluated, without a value yet,
+                    // is a cycle with the field referred to. So is one whose evaluation only
+                    // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
+                    // Go's task for it yields rather than settling on that error.
+                    Value::Bottom(b)
+                        if b.code == crate::error::ErrCode::Cycle
+                            && (b.msg == IN_PROGRESS || self.cycle_pending(w)) =>
+                    {
+                        Value::bottom(Bottom::new(
+                            crate::error::ErrCode::Cycle,
+                            format!("cycle with field: {}", self.fmt_expr(e)),
+                        ))
+                    }
+                    v => v,
+                },
+                Ok(None) => Value::Top,
+                Err(b) => Value::Bottom(b),
+            },
+            Ir::Interpolation { .. } => self.interpolate(e, env),
+            Ir::Unary { op, x } => {
+                let (op, x) = (*op, *x);
+                let tok = match op {
+                    UnOp::Neg => "-",
+                    UnOp::Pos => "+",
+                    UnOp::Not => "!",
+                };
+                if let Some(b) = self.concrete_impossible(tok, x) {
+                    return b;
+                }
+                let xv = self.eval_expr(x, env);
+                self.unary(op, &xv, x, e)
+            }
+            Ir::Bound { op, x } => {
+                let (op, x) = (*op, *x);
+                self.bound_expr(op, x, env)
+            }
+            Ir::Binary { op, x, y } => {
+                let (op, x, y) = (*op, *x, *y);
+                self.binary(op, x, y, env, pos)
+            }
+            Ir::Call { func, args, .. } => {
+                let (func, args) = (*func, args.clone());
+                self.call(e, func, &args, env, pos)
+            }
+            Ir::Func(_) => self.func_value(e, env),
+            Ir::Slice { x, lo, hi } => {
+                let (x, lo, hi) = (*x, *lo, *hi);
+                self.slice(x, lo, hi, env, pos)
+            }
+        };
+        match v {
+            Value::Bottom(b) if b.pos.is_empty() => Value::Bottom(Arc::new((*b).clone().at(pos))),
+            v => v,
+        }
+    }
+
+    /// The value of a vertex after expansion.
+    /// Evaluates a composite expression in a fresh vertex below the scope's vertex. The same
+    /// expression recurring among its ancestors is an inline structural cycle (`f: out: (f &
+    /// {}).out`), which would otherwise recurse forever.
+    fn eval_inline(&mut self, e: ExprId, env: EnvId, pos: crate::ir::Pos) -> Value {
+        match self.temp_inline(e, env, pos) {
+            Ok(t) => self.value_of(t),
+            Err(b) => b,
+        }
+    }
+
+    /// The vertex evaluating the inline expression `e` (Go's `newInlineVertex`), or the
+    /// structural cycle evaluating it again would be.
+    fn temp_inline(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        pos: crate::ir::Pos,
+    ) -> Result<VertexId, Value> {
+        let parent = self.store.env(env).vertex;
+        let mut cur = Some(parent);
+        while let Some(c) = cur {
+            let x = self.store.v(c);
+            let next = x.parent;
+            let repeats = if x.extra.as_ref().is_some_and(|x| x.temp_of == Some(e)) {
+                self.same_inline_site(parent, c)
+            } else {
+                // A field whose value selects from this expression, copied below itself
+                // (`out: (X & {x: X}).out` applied to itself): every copy evaluates it again.
+                c != parent && self.selects_from(c, e)
+            };
+            if repeats {
+                let b = Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle");
+                return Err(Value::bottom(b.at(pos)));
+            }
+            cur = next;
+        }
+        let t = self.temp_vertex(ConjExpr::Expr(e), env);
+        self.store.set_parent(t, Some(parent));
+        self.store.vm(t).is_disjunct = true; // not part of paths
+        self.store.mark_temp(t, e);
+        Ok(t)
+    }
+
+    /// Whether a conjunct of `v` is `e.sel` (or `e[i]`).
+    fn selects_from(&self, v: VertexId, e: ExprId) -> bool {
+        self.store.v(v).conjuncts.iter().any(|c| {
+            matches!(c.expr, ConjExpr::Expr(x) if matches!(
+                self.prog.ir(x),
+                Ir::Selector { x, .. } | Ir::Index { x, .. } if *x == e
+            ))
+        })
+    }
+
+    /// Whether evaluating an inline expression in scope `p`, below an earlier evaluation `t`
+    /// of the same expression, repeats it: `p` sits in `t` where `t`'s own scope sits in the
+    /// configuration (`f: a: out: (f & {}).a.out`). A scope elsewhere in `t` binds other
+    /// values and only recurses as far as they do.
+    fn same_inline_site(&self, p: VertexId, t: VertexId) -> bool {
+        let mut rel = Vec::new();
+        let mut cur = Some(p);
+        while let Some(c) = cur
+            && c != t
+        {
+            let x = self.store.v(c);
+            // Inside a disjunct the bindings are still unsettled: assume the worst.
+            if x.is_disjunct && x.extra.as_ref().is_none_or(|e| e.temp_of.is_none()) {
+                return true;
+            }
+            rel.push(x.label);
+            cur = x.parent;
+        }
+        let mut abs = self.store.v(t).parent;
+        for l in rel {
+            match abs {
+                Some(a) if self.store.v(a).label == l => abs = self.store.v(a).parent,
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether `w` is not finalized and failed only with a cycle (Go: still `evaluating`, its
+    /// task waiting, with no value that breaks the cycle).
+    fn cycle_pending(&self, w: VertexId) -> bool {
+        let x = self.store.v(self.store.deref(w));
+        x.status < Status::Final
+            && x.scalar.is_none()
+            && x.err
+                .as_ref()
+                .is_some_and(|e| e.code == crate::error::ErrCode::Cycle)
+    }
+
+    pub(crate) fn value_of(&mut self, w: VertexId) -> Value {
+        self.expand(w);
+        let w = self.store.deref(w);
+        let x = self.store.v(w);
+        if x.status == Status::Expanding {
+            if x.scalar.is_some() && x.err.is_none() {
+                return x.scalar.clone().unwrap_or(Value::Top);
+            }
+            // A closed list's elements are known before they are evaluated
+            // (`a: [string]~(k,_): _Q[0:len(a[k])]`).
+            if x.is_list
+                && x.err.is_none()
+                && x.extra.as_ref().is_some_and(|e| e.list_len.is_some())
+            {
+                return Value::Vertex(w);
+            }
+            self.waits.set(self.waits.get() + 1);
+            return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
+        }
+        if let Some(e) = &x.err {
+            return Value::Bottom(e.clone());
+        }
+        if x.is_disjunction || x.is_struct || x.is_list {
+            return Value::Vertex(w);
+        }
+        if let Some(s) = &x.scalar {
+            return s.clone();
+        }
+        if !x.constraints().is_empty() {
+            return Value::Vertex(w);
+        }
+        if x.kind == Kind::TOP {
+            return Value::Top;
+        }
+        Value::Basic(x.kind)
+    }
+
+    /// Resolves a value for use as an operand: vertices become their scalar, disjunctions their
+    /// default. Structs and lists stay vertices.
+    pub(crate) fn concrete(&mut self, v: &Value) -> Value {
+        let Value::Vertex(w) = v else {
+            return v.clone();
+        };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        let x = self.store.v(w);
+        if let Some(e) = &x.err {
+            return Value::Bottom(e.clone());
+        }
+        if x.is_disjunction {
+            let ds = x.disjuncts().to_vec();
+            let defaults: Vec<&Disjunct> =
+                ds.iter().filter(|d| d.mode == DefaultMode::Is).collect();
+            if defaults.len() == 1 {
+                let d = defaults[0].value.clone();
+                return self.concrete(&d);
+            }
+            return Value::Vertex(w);
+        }
+        if let Some(s) = &x.scalar
+            && !x.is_struct
+            && !x.is_list
+        {
+            return s.clone();
+        }
+        Value::Vertex(w)
+    }
+
+    /// The kind of a value.
+    pub(crate) fn kind_of(&mut self, v: &Value) -> Kind {
+        let Value::Vertex(w) = v else {
+            return v.scalar_kind();
+        };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        let x = self.store.v(w);
+        if x.err.is_some() {
+            return Kind::BOTTOM;
+        }
+        if x.is_disjunction {
+            let ds: Vec<Value> = x.disjuncts().iter().map(|d| d.value.clone()).collect();
+            return ds.iter().fold(Kind::BOTTOM, |k, d| k | self.kind_of(d));
+        }
+        if let Some(s) = &x.scalar {
+            return s.scalar_kind();
+        }
+        x.kind
+    }
+
+    /// Whether a value is concrete, recursively.
+    pub(crate) fn is_concrete_deep(&mut self, v: &Value) -> bool {
+        match self.concrete(v) {
+            Value::Vertex(w) => {
+                let w = self.store.deref(w);
+                let x = self.store.v(w);
+                if x.err.is_some() || x.is_disjunction {
+                    return false;
+                }
+                if !(x.is_struct || x.is_list) {
+                    return false;
+                }
+                let arcs = x.arcs.clone();
+                arcs.into_iter().all(|a| {
+                    let ax = self.store.v(a);
+                    if ax.arc_type != ArcType::Member || !ax.label.is_data() {
+                        return true;
+                    }
+                    self.is_concrete_deep(&Value::Vertex(a))
+                })
+            }
+            c => c.is_concrete_scalar(),
+        }
+    }
+
+    /// Regular fields of a struct value, in order.
+    pub(crate) fn struct_fields(&mut self, v: &Value) -> Option<Vec<(Label, Value)>> {
+        let Value::Vertex(w) = v else { return None };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        if !self.store.v(w).is_struct {
+            return None;
+        }
+        // In Go's field order, as `Value.Fields` iterates them; a required field is
+        // there as the error that it is not present.
+        let arcs = self.field_order(w);
+        let mut out = Vec::with_capacity(arcs.len());
+        for a in arcs {
+            let (label, at) = {
+                let ax = self.store.v(a);
+                (ax.label, ax.arc_type)
+            };
+            if !label.is_regular() {
+                continue;
+            }
+            match at {
+                ArcType::Member => out.push((label, Value::Vertex(a))),
+                ArcType::Required => {
+                    let pos = self.conjunct_positions(a);
+                    let b = crate::error::Bottom::incomplete("field is required but not present")
+                        .at_all(&pos);
+                    out.push((label, Value::Bottom(std::sync::Arc::new(b))));
+                }
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+
+    /// Go's `pkg.Struct.Len`: the number of regular fields of struct `v` that are not
+    /// constraints (optional or required).
+    pub(crate) fn struct_len(&mut self, v: &Value) -> Option<usize> {
+        let Value::Vertex(w) = v else { return None };
+        self.expand(*w);
+        let w = self.store.deref(*w);
+        if !self.store.v(w).is_struct {
+            return None;
+        }
+        let arcs = self.field_order(w);
+        Some(
+            arcs.into_iter()
+                .filter(|&a| {
+                    let ax = self.store.v(a);
+                    ax.label.is_regular() && ax.arc_type == ArcType::Member
+                })
+                .count(),
+        )
+    }
+
+    /// Go's `Vertex.ToDataAll`: `v` with only its regular fields and list elements,
+    /// recursively, and no closedness; other values are kept as they are.
+    pub(crate) fn data_all(&mut self, v: VertexId) -> Value {
+        self.expand(v);
+        let w = self.store.deref(v);
+        let (is_struct, is_list, err) = {
+            let x = self.store.v(w);
+            (x.is_struct, x.is_list, x.err.is_some())
+        };
+        if err || !(is_struct || is_list) {
+            return Value::Vertex(v);
+        }
+        let arcs = self.data_arcs(w);
+        let elems: Vec<(Label, Value)> = arcs
+            .into_iter()
+            .map(|(l, a)| (l, self.data_all(a)))
+            .collect();
+        let x = self.store.new_vertex(Label::index(0), None);
+        {
+            let xm = self.store.vm(x);
+            xm.is_struct = is_struct;
+            xm.is_list = is_list;
+            xm.kind = if is_list { Kind::LIST } else { Kind::STRUCT };
+            xm.arc_type = ArcType::Member;
+        }
+        for (l, e) in elems {
+            let a = self.store.push_arc(x, l);
+            self.fill_value(a, e);
+        }
+        self.store.vm(x).status = Status::Expanded;
+        Value::Vertex(x)
+    }
+
+    /// Builds a finished list value.
+    pub(crate) fn make_list(&mut self, elems: Vec<Value>) -> Value {
+        let v = self.store.new_vertex(Label::index(0), None);
+        {
+            let x = self.store.vm(v);
+            x.is_list = true;
+            x.kind = Kind::LIST;
+            x.arc_type = ArcType::Member;
+        }
+        for (i, e) in elems.into_iter().enumerate() {
+            let a = self
+                .store
+                .push_arc(v, Label::index(u32::try_from(i).unwrap_or(u32::MAX)));
+            self.fill_value(a, e);
+        }
+        self.store.vm(v).status = Status::Expanded;
+        Value::Vertex(v)
+    }
+
+    /// Builds a finished struct value with regular fields.
+    pub(crate) fn make_struct(&mut self, fields: Vec<(String, Value)>) -> Value {
+        let v = self.store.new_vertex(Label::index(0), None);
+        {
+            let x = self.store.vm(v);
+            x.is_struct = true;
+            x.kind = Kind::STRUCT;
+            x.arc_type = ArcType::Member;
+        }
+        for (k, e) in fields {
+            let l = Label::string(&mut self.int, &k);
+            let a = match self.store.arc(v, l) {
+                Some(a) => a,
+                None => self.store.push_arc(v, l),
+            };
+            self.fill_value(a, e);
+        }
+        self.store.vm(v).status = Status::Expanded;
+        Value::Vertex(v)
+    }
+
+    fn fill_value(&mut self, a: VertexId, e: Value) {
+        let env = self.root_env();
+        let x = self.store.vm(a);
+        x.arc_type = ArcType::Member;
+        x.conjuncts.push(Conjunct {
+            expr: ConjExpr::Value(e),
+            env,
+            close: CloseCtx::default(),
+        });
+    }
+
+    /// A disjunction value without defaults.
+    pub(crate) fn make_disjunction(&mut self, vals: Vec<Value>) -> Value {
+        self.make_marked_disjunction(vals.into_iter().map(|v| (v, false)).collect())
+    }
+
+    /// A disjunction whose terms may be marked as defaults (`*null | _`).
+    pub(crate) fn make_marked_disjunction(&mut self, vals: Vec<(Value, bool)>) -> Value {
+        let has_defaults = vals.iter().any(|(_, m)| *m);
+        let v = self.store.new_vertex(Label::index(0), None);
+        {
+            let x = self.store.vm(v);
+            x.arc_type = ArcType::Member;
+            x.is_disjunction = true;
+            x.extra().disjuncts = vals
+                .into_iter()
+                .map(|(value, marked)| Disjunct {
+                    value,
+                    mode: DefaultMode::of_term(has_defaults, marked),
+                })
+                .collect();
+        }
+        self.store.vm(v).status = Status::Expanded;
+        Value::Vertex(v)
+    }
+
+    /// The literal `e` in `env`, closed (`close({...})`, `__closeAll({...})`).
+    pub(crate) fn close_expr(&mut self, e: ExprId, env: EnvId, recursive: bool) -> Value {
+        let g = self.groups.fresh(recursive);
+        let t = self.store.new_vertex(Label::index(0), None);
+        let tx = self.store.vm(t);
+        tx.arc_type = ArcType::Member;
+        tx.conjuncts.push(Conjunct {
+            expr: ConjExpr::Expr(e),
+            env,
+            close: CloseCtx {
+                group: g,
+                open: false,
+                via: None,
+                cycle: crate::store::CycleType::No,
+                refs: crate::store::RefId(0),
+                def: crate::store::DefId::default(),
+            },
+        });
+        self.ensure_groups(t, g);
+        Value::Vertex(t)
+    }
+
+    /// `close(v)`: the value with a non-recursive closedness group.
+    pub(crate) fn close_value(&mut self, v: &Value, recursive: bool) -> Value {
+        let Value::Vertex(w) = v else {
+            return v.clone();
+        };
+        let g = self.groups.fresh(recursive);
+        let t = self.store.new_vertex(Label::index(0), None);
+        let env = self.root_env();
+        let conjuncts = self.store.v(*w).conjuncts.clone();
+        let tx = self.store.vm(t);
+        tx.arc_type = ArcType::Member;
+        if conjuncts.is_empty() {
+            tx.conjuncts.push(Conjunct {
+                expr: ConjExpr::Value(Value::Vertex(*w)),
+                env,
+                close: CloseCtx {
+                    group: g,
+                    open: false,
+                    via: None,
+                    cycle: crate::store::CycleType::No,
+                    refs: crate::store::RefId(0),
+                    def: crate::store::DefId::default(),
+                },
+            });
+        } else {
+            let cs: Vec<Conjunct> = conjuncts
+                .into_iter()
+                .map(|c| Conjunct {
+                    close: CloseCtx {
+                        group: self.groups.nest(c.close.group, g),
+                        open: c.close.open,
+                        via: c.close.via,
+                        cycle: c.close.cycle,
+                        refs: c.close.refs,
+                        def: c.close.def,
+                    },
+                    ..c
+                })
+                .collect();
+            self.store.vm(t).conjuncts = cs;
+        }
+        // An empty struct still closes: make sure the group is registered.
+        self.ensure_groups(t, g);
+        Value::Vertex(t)
+    }
+
+    /// `xe` is the operand expression and `e` the unary expression (Go's `x.X` and `x`).
+    fn unary(&mut self, op: UnOp, x: &Value, xe: ExprId, e: ExprId) -> Value {
+        let c = self.concrete(x);
+        match (op, &c) {
+            (_, Value::Bottom(_)) => c,
+            (UnOp::Neg, Value::Num(n)) => Value::Num(n.neg()),
+            (UnOp::Pos, Value::Num(..)) => c,
+            (UnOp::Not, Value::Bool(b)) => Value::Bool(!b),
+            _ => {
+                let tok = match op {
+                    UnOp::Neg => "-",
+                    UnOp::Pos => "+",
+                    UnOp::Not => "!",
+                };
+                let k = self.kind_of(&c);
+                let want = if op == UnOp::Not {
+                    Kind::BOOL
+                } else {
+                    Kind::NUMBER
+                };
+                // Go's UnaryExpr.evaluate.
+                if k.overlaps(want) {
+                    let s = self.fmt_expr(xe);
+                    Value::bottom(
+                        Bottom::incomplete(format!(
+                            "operand {s} of '{tok}' not concrete (was {})",
+                            k.name()
+                        ))
+                        .at(self.prog.pos(xe)),
+                    )
+                } else {
+                    let s = self.fmt_expr(e);
+                    // Go's `NewErrf` at the expression (`c.pos()`).
+                    Value::bottom(
+                        Bottom::eval(format!("invalid operation {s} ({tok} {})", k.name()))
+                            .primary(),
+                    )
+                }
+            }
+        }
+    }
+
+    /// A bound `op x` (Go's `BoundExpr.evaluate`): ordered bounds take numbers, strings and
+    /// bytes; `==` and `!=` also null, bools, lists and structs.
+    fn bound_expr(&mut self, op: crate::ir::BoundOp, x: ExprId, env: EnvId) -> Value {
+        use crate::ir::BoundOp;
+        let xv = self.eval_expr(x, env);
+        let c = self.concrete(&xv);
+        if let Value::Bottom(_) = c {
+            return c;
+        }
+        let at = self.prog.pos(x);
+        let k = self.kind_of(&c);
+        let eq = matches!(op, BoundOp::Eq | BoundOp::Ne);
+        let ordered = [
+            Kind::INT,
+            Kind::FLOAT,
+            Kind::NUMBER,
+            Kind::STRING,
+            Kind::BYTES,
+        ];
+        let unordered = [Kind::NULL, Kind::STRUCT, Kind::LIST, Kind::BOOL];
+        let non_concrete = |this: &Self| {
+            let s = this.fmt_expr(x);
+            Value::bottom(
+                Bottom::incomplete(format!("non-concrete value {s} for bound {}", op.token()))
+                    .at(at),
+            )
+        };
+        if unordered.contains(&k) {
+            if !eq {
+                let msg = format!("cannot use {} for bound {}", k.name(), op.token());
+                return Value::bottom(Bottom::eval(msg).at(at));
+            }
+        } else if !ordered.contains(&k) {
+            let mut mask = Kind::NUMBER | Kind::STRING | Kind::BYTES;
+            if eq {
+                mask = mask | Kind::NULL | Kind::STRUCT | Kind::LIST | Kind::BOOL;
+            }
+            if k.overlaps(mask) {
+                return non_concrete(self);
+            }
+            let msg = format!(
+                "invalid value {} (type {}) for bound {}",
+                self.fmt_value(&c),
+                k.name(),
+                op.token()
+            );
+            return Value::bottom(Bottom::eval(msg).at(at));
+        }
+        // A struct or list is concrete as a bound value; a scalar must be.
+        let concrete = k.leq(Kind::STRUCT | Kind::LIST) || c.is_concrete_scalar();
+        if !concrete {
+            if matches!(
+                self.prog.ir(x),
+                Ir::Top
+                    | Ir::Basic(_)
+                    | Ir::Null
+                    | Ir::Bool(_)
+                    | Ir::Num(_)
+                    | Ir::Str(_)
+                    | Ir::Bytes(_)
+            ) {
+                return Value::bottom(Bottom::eval("bound has fixed non-concrete value"));
+            }
+            return non_concrete(self);
+        }
+        Value::Bound(op, Arc::new(c))
+    }
+
+    fn interpolate(&mut self, e: ExprId, env: EnvId) -> Value {
+        let Ir::Interpolation {
+            parts,
+            exprs,
+            bytes,
+        } = self.prog.ir(e).clone()
+        else {
+            return Value::Top;
+        };
+        let mut out: Vec<u8> = Vec::new();
+        // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine.
+        // Once an error is recorded, Go's evalState yields it for later parts, so those are
+        // not converted: only their own evaluation errors are added.
+        let mut err: Option<Arc<Bottom>> = None;
+        for (i, p) in parts.iter().enumerate() {
+            out.extend_from_slice(p.as_bytes());
+            let Some(&x) = exprs.get(i) else { break };
+            // An inline unification is kept as its vertex, whose value is reported where it
+            // is written (Go's `Pos(v)` of the `BasicType` its `kindExpr` gave).
+            let (v, inline) = match self.prog.ir(x) {
+                Ir::Unify(..) | Ir::Disjunction { .. } | Ir::Open(_) => {
+                    match self.temp_inline(x, env, self.prog.pos(x)) {
+                        Ok(t) => (self.value_of(t), Some(t)),
+                        Err(b) => (b, None),
+                    }
+                }
+                _ => (self.eval_expr(x, env), None),
+            };
+            let c = self.concrete(&v);
+            if err.is_some() && !matches!(c, Value::Bottom(_)) {
+                continue;
+            }
+            let b = match c {
+                Value::Str(s) => {
+                    out.extend_from_slice(s.as_bytes());
+                    continue;
+                }
+                Value::Bytes(b) if bytes => {
+                    out.extend_from_slice(&b);
+                    continue;
+                }
+                Value::Bytes(b) => {
+                    push_valid_utf8(&mut out, &b);
+                    continue;
+                }
+                // apd's String(): `2.00`, `1E+2`.
+                Value::Num(n) => {
+                    out.extend_from_slice(n.to_json().as_bytes());
+                    continue;
+                }
+                Value::Bool(b) => {
+                    out.extend_from_slice(if b { b"true" } else { b"false" });
+                    continue;
+                }
+                Value::Null => {
+                    out.extend_from_slice(b"null");
+                    continue;
+                }
+                Value::Bottom(b) => b,
+                other => {
+                    let s = self.fmt_value(&other);
+                    let pos = self.prog.pos(x);
+                    let k = self.kind_of(&other);
+                    let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
+                    // Go's toStringValue: a value of another kind is a type error
+                    // (`cannot use %s (type %s) as type %s`), concrete or not.
+                    if k.meet(want).is_bottom() {
+                        Bottom::eval(format!(
+                            "cannot use {s} (type {}) as type {}",
+                            k.name(),
+                            want.name()
+                        ))
+                        .at(pos)
+                        .arc()
+                    } else {
+                        // Go: `NewPosf(c.pos(), ..., v)` with `v` the part's value
+                        // (`Unwrap`ped), at its own source.
+                        let w = match v {
+                            Value::Vertex(w) => Some(w),
+                            _ => inline.or_else(|| self.resolve(x, env).ok().flatten()),
+                        };
+                        let decl = match w {
+                            Some(w) => self.value_pos(self.store.deref(w)),
+                            None => vec![pos],
+                        };
+                        Bottom::incomplete(format!("non-concrete value {s} (type {})", k.name()))
+                            .at_all(&decl)
+                            .arc()
+                    }
+                }
+            };
+            err = Some(match err {
+                Some(a) => crate::error::combine(a, b),
+                None => b,
+            });
+        }
+        // Go wraps the error: `errors.Wrapf(err, Pos(x), "invalid interpolation")`.
+        if let Some(b) = err {
+            let mut w = b.wrapped("invalid interpolation");
+            w.pos = vec![self.prog.pos(e)];
+            return Value::bottom(w.at_all(&b.pos).primary());
+        }
+        if bytes {
+            Value::Bytes(Arc::from(out))
+        } else {
+            // Every piece is valid UTF-8 by now.
+            let s = String::from_utf8(out)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            Value::Str(Arc::from(s))
+        }
+    }
+}
+
+/// Appends `b` with every run of invalid UTF-8 replaced by one U+FFFD (Go's
+/// `strings.ToValidUTF8`).
+fn push_valid_utf8(out: &mut Vec<u8>, b: &[u8]) {
+    let mut in_run = false;
+    for c in b.utf8_chunks() {
+        if !c.valid().is_empty() {
+            out.extend_from_slice(c.valid().as_bytes());
+            in_run = false;
+        }
+        if !c.invalid().is_empty() && !in_run {
+            out.extend_from_slice("\u{FFFD}".as_bytes());
+            in_run = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invalid_runs_become_one_replacement() {
+        let mut out = Vec::new();
+        super::push_valid_utf8(&mut out, b"a\x80\x95a\xed\x95b");
+        assert_eq!(String::from_utf8(out).unwrap(), "a\u{FFFD}a\u{FFFD}b");
+    }
+}

@@ -1,0 +1,4 @@
+exit 0
+{
+    "a": "this is a long\nsstring"
+}

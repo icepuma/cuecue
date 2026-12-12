@@ -1,0 +1,51 @@
+# source: cue-src/testdata/comprehensions/optional_ref_yield.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+
+language: version: "v0.15.0"
+
+-- in/in.cue --
+// Test A: a self-reference picks up an optional field that gets upgraded to
+// a member by a sibling comprehension. The reference (bar) fires before the
+// comp body has run, so bar's lookup of x.foo initially returns ArcOptional
+// (IncompleteError). The yield-on-running heuristic must fire so that bar
+// re-resolves once foo is materialized as a member.
+optionalUpgradesViaSiblingComp: {
+	x: {
+		bar:  x.foo
+		foo?: int
+		if true {
+			foo: 5
+		}
+	}
+	x: bar: int @test(eq, 5)
+}
+
+// Test B: a self-reference to an optional field that stays optional
+// permanently. The yield is harmless: after waiting for x's valueKnown the
+// field is still optional and the result is the same incomplete error.
+optionalStaysOptional: {
+	x: {
+		bar:  x.foo
+		foo?: int
+	}
+	x: bar: _ @test(err, code=incomplete, contains="cannot reference optional field")
+}
+
+// Test C: regression for the original ArcPending case — a self-reference
+// to a member produced by a pushed-down comprehension. This is what the
+// yield-on-running heuristic was originally introduced for.
+pendingBecomesMember: {
+	x: {
+		bar: x.foo
+		if true {
+			foo: 5
+		}
+	}
+	x: bar: int @test(eq, 5)
+}
+-- expect/error --
+optionalStaysOptional.x.bar: cannot reference optional field: foo:
+    ./in.cue:22:11

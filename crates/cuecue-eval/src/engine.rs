@@ -1,0 +1,780 @@
+//! The evaluation engine: owns the program, interner, builtin registry and value store, and
+//! drives evaluation of vertices.
+//!
+//! Evaluation of a vertex has two phases (see `README.md` for the full design):
+//!
+//! 1. **Expand** (`unify.rs`): process the vertex's conjuncts. Struct literals insert arcs (each
+//!    arc gets the field's value as a conjunct, unevaluated); references copy the target's
+//!    conjuncts; scalars meet into the vertex's scalar state; disjunctions and comprehensions are
+//!    collected and processed once the rest is known. Conjuncts that need information that is not
+//!    available yet (a field of a vertex that is itself being expanded) are retried until no more
+//!    progress is made.
+//! 2. **Finalize** (`finalize.rs`): expand, then finalize every regular arc, recursively.
+//!
+//! Lookups only expand, so evaluation is lazy: a reference evaluates exactly the vertices on its
+//! path.
+
+mod admission;
+mod arith;
+mod builtinsig;
+mod call;
+pub(crate) mod closedness;
+mod comprehension;
+mod debug;
+mod disjunction;
+mod entitlement;
+mod expr;
+mod fields;
+mod finalize;
+mod func;
+mod funcsig;
+mod list;
+mod order;
+mod print;
+mod resolve;
+mod scalar;
+mod sched;
+mod share;
+mod stats;
+mod unify;
+mod witness;
+
+use std::sync::Arc;
+
+use crate::builtin::Registry;
+use crate::error::Bottom;
+use crate::hash::FxMap;
+use crate::ir::{ExprId, LetId, PkgId, Pos, Program};
+use crate::label::{Interner, Label};
+use crate::store::{ConjExpr, Conjunct, Env, EnvId, Store, VertexId};
+use crate::value::Value;
+
+pub(crate) use closedness::{Closing, Groups};
+
+/// A package known to the engine.
+#[derive(Debug, Clone)]
+pub(crate) struct PkgEntry {
+    pub(crate) path: String,
+    /// Compiled files (struct literal expressions); empty for builtin-only packages.
+    pub(crate) files: Vec<ExprId>,
+    /// Index of the builtin package in the registry, if any.
+    pub(crate) builtin: Option<usize>,
+    /// The scope hidden labels of the package are qualified with.
+    pub(crate) scope: String,
+    /// The package value, created on first use.
+    pub(crate) root: Option<VertexId>,
+    /// The vertex the package's files are compiled in the scope of (Go's
+    /// `Instance.Build`): its environment encloses the package's.
+    pub(crate) outer: Option<VertexId>,
+    /// Values unified into the package value besides its files.
+    pub(crate) values: Vec<VertexId>,
+}
+
+/// Limits for one evaluation.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Maximum number of evaluation steps (conjuncts processed).
+    pub max_steps: u64,
+    /// Maximum nesting of vertex evaluation.
+    pub max_depth: u32,
+    /// Maximum number of vertices (bounds memory).
+    pub max_vertices: usize,
+}
+
+impl Default for Limits {
+    /// No limits, as Go has none: evaluation runs as long as it needs, and the stack grows
+    /// (see [`grow_stack`]). Hosts evaluating untrusted input opt in to budgets.
+    fn default() -> Self {
+        Limits {
+            max_steps: u64::MAX,
+            max_depth: u32::MAX,
+            max_vertices: usize::MAX,
+        }
+    }
+}
+
+/// Runs `f`, first moving to a fresh stack segment if little stack is left. Go evaluates on
+/// a growable goroutine stack; the recursive parts of evaluation, export and printing run
+/// through this so input Go evaluates does not overflow ours.
+pub fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
+}
+
+/// The evaluation engine.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    pub(crate) prog: Program,
+    pub(crate) int: Interner,
+    pub(crate) registry: Arc<Registry>,
+    pub(crate) pkgs: Vec<PkgEntry>,
+    pub(crate) store: Store,
+    pub(crate) groups: Groups,
+    /// Go's `containments`: for each `DefId`, its parent and position (index 0 is none).
+    pub(crate) defs: Vec<(u32, crate::ir::Pos)>,
+    let_memo: FxMap<(EnvId, LetId), VertexId>,
+    /// The vertices of `let` declarations (Go's let labels, `Feature.IsLet`).
+    pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
+    regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
+    pub(crate) limits: Limits,
+    /// Go's `cuedebug.Config.SortFields`: struct fields in name order, not source order.
+    pub(crate) sort_fields: bool,
+    steps: u64,
+    depth: u32,
+    /// How often a vertex that failed with a reference cycle was evaluated again.
+    pub(crate) cycle_retries: FxMap<VertexId, u8>,
+    /// The disjuncts being expanded, per vertex whose disjunction they belong to (innermost
+    /// last): references to the vertex from inside resolve to its current disjunct.
+    pub(crate) disjunct_of: FxMap<VertexId, Vec<VertexId>>,
+    /// Last comprehension firing id handed out.
+    pub(crate) next_comp: u32,
+    /// Reads of a comprehension evaluated on trial (see `run_comps`).
+    pub(crate) probe: Option<crate::engine::comprehension::Probe>,
+    /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
+    /// waiting may yield into it.
+    /// Counts reads that Go's scheduler would wait on (a field not there yet in a value
+    /// still being evaluated, a value still in progress): a task that read none fails
+    /// rather than waits (`runTask`).
+    pub(crate) waits: std::cell::Cell<u64>,
+    /// The vertex of the last such read.
+    pub(crate) wait_target: std::cell::Cell<Option<crate::store::VertexId>>,
+    /// While a vertex's waiting comprehensions are forced (Go's `unblockTasks`).
+    pub(crate) unblocking: Option<crate::engine::comprehension::Unblock>,
+    /// Counts lookups that met such a pending arc (`cyclic reference to field`).
+    pub(crate) pending_hits: std::cell::Cell<u64>,
+    pub(crate) comp_cycle: Option<(
+        crate::store::VertexId,
+        Vec<crate::engine::comprehension::Yields>,
+    )>,
+    /// Vertices whose conjuncts are being unified into another (`add_vertex`), innermost
+    /// last: unifying one again while that runs is a cycle through values
+    /// (`total: list.Sum([for v in s {v}])` inside `s`).
+    pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The reference being unified in selects from an inline struct into a definition that
+    /// does not enclose it (see `Engine::opens_inline`): what it brings in is not closed by
+    /// the definition, and is copied rather than shared.
+    pub(crate) open_inline: bool,
+    /// The nodes of reference chains (Go's `RefNode`s), indexed by [`crate::store::RefId`];
+    /// index 0 is the empty chain.
+    pub(crate) refs: Vec<crate::store::RefNode>,
+    /// The conjunct being evaluated was reached through a cycle (Go's `OpContext.ci`).
+    pub(crate) ci_cyclic: bool,
+    /// The state of vertices one of whose tasks is evaluating, innermost last (see
+    /// `sched.rs`): Go's `nodeContext` is shared, so a lookup can run the tasks not started.
+    pub(crate) parked: Vec<crate::engine::unify::NodeCtx>,
+    /// Tasks run in Go's `attemptOnly` mode: by a lookup, ahead of their turn.
+    pub(crate) attempt_only: bool,
+    /// The last lookup that found nothing yet without an error (Go's `nil` arc in
+    /// `attemptOnly` mode, see `lookup_arc`).
+    pub(crate) nil_lookup: Option<Arc<crate::error::Bottom>>,
+    /// The predeclared range whose parts are being added (see [`Program::ranges`]).
+    pub(crate) cur_range: Option<crate::ir::ExprId>,
+    /// Validators running on a composite value, by function and position (see
+    /// `check_composite_validators`).
+    pub(crate) validating: Vec<(crate::builtin::FuncId, crate::ir::Pos)>,
+    /// The strongest closing of the values spread into a vertex (Go's `embedClosedness`).
+    pub(crate) embed_closing: crate::hash::FxMap<VertexId, closedness::Closing>,
+    /// Vertices being printed for a message (Go's `debug.printer.stack`).
+    pub(crate) printing: Vec<VertexId>,
+    /// Set when the budget is exhausted; evaluation then fails fast.
+    exhausted: bool,
+    /// The id of the last call started.
+    pub(crate) next_call: u32,
+    /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
+    /// the errors its `Validate` makes are.
+    pub(crate) validator_src: crate::ir::Pos,
+    /// Whether a vertex was made part of a call ([`crate::store::CallPart`]).
+    pub(crate) call_parts: bool,
+    /// The calls each environment created for a call belongs to, innermost last (see
+    /// `func.rs`). It grows for the whole evaluation, a few entries per call.
+    pub(crate) env_chains: FxMap<EnvId, std::sync::Arc<[func::CallFrame]>>,
+    /// Function literals whose defaults are checked once the vertex has completed its
+    /// arcs, with the vertex holding the function (Go's `funcDefaultChecks`).
+    pub(crate) default_checks: FxMap<VertexId, Vec<(crate::value::FuncType, VertexId)>>,
+    /// The state of the outermost coverage comparison of function signatures (see
+    /// `admission.rs`).
+    pub(crate) admission: Option<Box<admission::Admission>>,
+    /// Literals and closures whose defaults were checked (Go's `funcDefaultsChecked`).
+    pub(crate) defaults_checked: crate::hash::FxSet<crate::value::FuncType>,
+    /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
+    pub(crate) decoded: Vec<(String, Arc<str>)>,
+    decoded_ids: FxMap<(String, Arc<str>), u32>,
+    /// Go's evaluation statistics (see `stats.rs`).
+    pub(crate) stats: stats::Counter,
+}
+
+/// The first file id of decoded sources (see [`Engine::decoded_file`]).
+pub(crate) const DECODED_FILES: u32 = 1 << 31;
+
+impl Engine {
+    pub fn new(registry: Arc<Registry>) -> Engine {
+        Engine {
+            prog: Program::default(),
+            int: Interner::default(),
+            registry,
+            pkgs: Vec::new(),
+            store: Store::default(),
+            groups: Groups::default(),
+            defs: vec![(0, crate::ir::Pos::NONE)],
+            next_comp: 0,
+            waits: std::cell::Cell::new(0),
+            comp_cycle: None,
+            wait_target: std::cell::Cell::new(None),
+            pending_hits: std::cell::Cell::new(0),
+            unblocking: None,
+            probe: None,
+            copying: Vec::new(),
+            open_inline: false,
+            refs: vec![crate::store::RefNode {
+                x: crate::ir::ExprId(0),
+                arc: crate::store::VertexId(0),
+                node: crate::store::VertexId(0),
+                next: crate::store::RefId(0),
+                depth: 0,
+            }],
+            ci_cyclic: false,
+            parked: Vec::new(),
+            attempt_only: false,
+            nil_lookup: None,
+            cur_range: None,
+            validating: Vec::new(),
+            embed_closing: crate::hash::FxMap::default(),
+            printing: Vec::new(),
+            cycle_retries: FxMap::default(),
+            disjunct_of: FxMap::default(),
+            let_memo: FxMap::default(),
+            let_vertices: crate::hash::FxSet::default(),
+            regexes: FxMap::default(),
+            limits: Limits::default(),
+            sort_fields: false,
+            steps: 0,
+            depth: 0,
+            exhausted: false,
+            next_call: 0,
+            validator_src: crate::ir::Pos::NONE,
+            call_parts: false,
+            env_chains: FxMap::default(),
+            default_checks: FxMap::default(),
+            defaults_checked: crate::hash::FxSet::default(),
+            admission: None,
+            decoded: Vec::new(),
+            decoded_ids: FxMap::default(),
+            stats: stats::Counter::default(),
+        }
+    }
+
+    /// The file id of source `src` named `name`, which a builtin decoded values from (Go's
+    /// builtins that return an AST parsed from data, such as `json.Unmarshal`'s, whose
+    /// positions are in a file named "json").
+    pub(crate) fn decoded_file(&mut self, name: &str, src: &str) -> u32 {
+        let key = (name.to_owned(), Arc::<str>::from(src));
+        if let Some(&id) = self.decoded_ids.get(&key) {
+            return id;
+        }
+        let id = DECODED_FILES + u32::try_from(self.decoded.len()).unwrap_or(0);
+        self.decoded.push(key.clone());
+        self.decoded_ids.insert(key, id);
+        id
+    }
+
+    /// The root vertex of a package, created on first use.
+    pub(crate) fn pkg_root(&mut self, p: PkgId) -> VertexId {
+        let idx = p.0 as usize;
+        if let Some(r) = self.pkgs.get(idx).and_then(|e| e.root) {
+            return r;
+        }
+        let root = self.store.new_vertex(Label::index(0), None);
+        self.store.vm(root).arc_type = crate::ir::ArcType::Member;
+        if let Some(entry) = self.pkgs.get(idx).cloned() {
+            let up = entry.outer.map(|o| {
+                self.store.new_env(Env {
+                    up: None,
+                    vertex: o,
+                    label: None,
+                })
+            });
+            let env = self.store.new_env(Env {
+                up,
+                vertex: root,
+                label: None,
+            });
+            if let Some(b) = entry.builtin {
+                // Go evaluates a builtin package in an `OpContext` of its own.
+                self.stat_detached(root);
+                self.install_builtin_pkg(root, b, env);
+            }
+            for f in entry.files {
+                self.store.vm(root).conjuncts.push(Conjunct {
+                    expr: ConjExpr::Expr(f),
+                    env,
+                    close: crate::store::CloseCtx::default(),
+                });
+            }
+            for v in entry.values {
+                self.store.vm(root).conjuncts.push(Conjunct {
+                    expr: ConjExpr::Value(crate::value::Value::Vertex(v)),
+                    env,
+                    close: crate::store::CloseCtx::default(),
+                });
+            }
+            self.pkgs[idx].root = Some(root);
+            if entry.builtin.is_some() {
+                self.seal_builtin_pkg(root);
+            }
+        }
+        root
+    }
+
+    /// Counts a step; returns an error once the budget is exhausted.
+    pub(crate) fn step(&mut self) -> Result<(), Arc<Bottom>> {
+        self.steps += 1;
+        if self.steps > self.limits.max_steps
+            || self.store.vertices.len() > self.limits.max_vertices
+        {
+            self.exhausted = true;
+        }
+        if self.exhausted {
+            return Err(Bottom::eval("evaluation step budget exhausted").arc());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn enter(&mut self) -> Result<(), Arc<Bottom>> {
+        self.depth += 1;
+        if self.depth > self.limits.max_depth {
+            self.depth -= 1;
+            return Err(Bottom::eval("evaluation depth budget exhausted").arc());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Starts expanding disjunct `d` of vertex `v`: until [`Engine::leave_disjunct`],
+    /// references to `v` denote `d` (`A: b: A.c, A: null | {c: 1}`).
+    pub(crate) fn enter_disjunct(&mut self, v: VertexId, d: VertexId) {
+        self.disjunct_of.entry(v).or_default().push(d);
+    }
+
+    /// Ends the innermost [`Engine::enter_disjunct`] of `v`.
+    pub(crate) fn leave_disjunct(&mut self, v: VertexId) {
+        if let Some(s) = self.disjunct_of.get_mut(&v) {
+            s.pop();
+            if s.is_empty() {
+                self.disjunct_of.remove(&v);
+            }
+        }
+    }
+
+    /// What a reference to `v` from inside `site` denotes: the innermost disjunct of `v`
+    /// being expanded that `site` belongs to, or `v`. Disjuncts not enclosing `site` are
+    /// still in progress and must not be read from outside.
+    pub(crate) fn current_disjunct(&self, v: VertexId, site: VertexId) -> VertexId {
+        let mut cur = v;
+        while let Some(&d) = self.disjunct_of.get(&cur).and_then(|s| s.last()) {
+            if d == cur || !self.encloses(d, site) {
+                break;
+            }
+            cur = d;
+        }
+        cur
+    }
+
+    /// Whether `w` is `d` or below it.
+    fn encloses(&self, d: VertexId, mut w: VertexId) -> bool {
+        // Parent links point to vertices created earlier: the walk ends at the root.
+        loop {
+            if w == d {
+                return true;
+            }
+            match self.store.v(w).parent {
+                Some(p) => w = p,
+                None => return false,
+            }
+        }
+    }
+
+    /// Walks `up` environments up from `env`.
+    pub(crate) fn env_up(&self, mut env: EnvId, up: u32) -> EnvId {
+        for _ in 0..up {
+            match self.store.env(env).up {
+                Some(e) => env = e,
+                None => break,
+            }
+        }
+        env
+    }
+
+    pub(crate) fn new_env(&mut self, up: Option<EnvId>, vertex: VertexId) -> EnvId {
+        self.store.new_env(Env {
+            up,
+            vertex,
+            label: None,
+        })
+    }
+
+    /// The vertex holding the value of a `let`, created once per environment.
+    pub(crate) fn let_vertex(&mut self, env: EnvId, id: LetId) -> VertexId {
+        if let Some(&v) = self.let_memo.get(&(env, id)) {
+            return v;
+        }
+        let parent = self.store.env(env).vertex;
+        let v = self.store.new_vertex(Label::index(0), Some(parent));
+        let label = Label::ident(&mut self.int, self.prog.let_name(id), "");
+        self.store.vm(v).extra().let_label = Some(label);
+        let vx = self.store.vm(v);
+        vx.arc_type = crate::ir::ArcType::Member;
+        vx.is_disjunct = true;
+        vx.conjuncts.push(Conjunct {
+            expr: ConjExpr::Expr(self.prog.let_expr(id)),
+            env,
+            close: crate::store::CloseCtx::default(),
+        });
+        self.let_memo.insert((env, id), v);
+        self.let_vertices.insert(v);
+        v
+    }
+
+    /// A temporary vertex holding one conjunct.
+    pub(crate) fn temp_vertex(&mut self, expr: ConjExpr, env: EnvId) -> VertexId {
+        let v = self.store.new_vertex(Label::index(0), None);
+        let vx = self.store.vm(v);
+        vx.arc_type = crate::ir::ArcType::Member;
+        vx.conjuncts.push(Conjunct {
+            expr,
+            env,
+            close: crate::store::CloseCtx::default(),
+        });
+        v
+    }
+
+    /// A finished vertex holding a value (used for builtin results and bindings).
+    pub(crate) fn value_vertex(&mut self, value: Value) -> VertexId {
+        if let Value::Vertex(v) = value {
+            return v;
+        }
+        let env = self.root_env();
+        self.temp_vertex(ConjExpr::Value(value), env)
+    }
+
+    /// An environment with no scope, for values that do not refer to anything.
+    pub(crate) fn root_env(&mut self) -> EnvId {
+        if self.store.envs.is_empty() {
+            let v = self.store.new_vertex(Label::index(0), None);
+            return self.new_env(None, v);
+        }
+        EnvId(0)
+    }
+
+    /// Returns a compiled regular expression (cached).
+    pub(crate) fn regex(&mut self, pattern: &Arc<str>) -> Result<&regex::Regex, String> {
+        if !self.regexes.contains_key(pattern) {
+            let r = regex::Regex::new(pattern).map_err(|e| regex_error(pattern, &e.to_string()));
+            self.regexes.insert(pattern.clone(), r);
+        }
+        match self.regexes.get(pattern) {
+            Some(Ok(r)) => Ok(r),
+            Some(Err(e)) => Err(e.clone()),
+            None => Err("regex cache".into()),
+        }
+    }
+
+    /// The path of labels from the package root to `v`, skipping disjunct and let vertices.
+    pub fn path_of(&self, v: VertexId) -> Vec<Label> {
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+        }
+        out.reverse();
+        out
+    }
+
+    /// The path Go gives an error that arises in `v` (`errNode`): an inline value such as
+    /// `(x & {a: 1}).a` is not rooted, so the path is relative to it.
+    pub(crate) fn err_path(&self, v: VertexId) -> Vec<Label> {
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                break;
+            }
+            if let Some(l) = vx.extra.as_ref().and_then(|e| e.let_label) {
+                out.push(l);
+            } else if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+        }
+        out.reverse();
+        out
+    }
+
+    /// For `v` at or under a part of a function call: the path of an error there relative
+    /// to the call site (see [`crate::store::CallPart`]).
+    pub(crate) fn call_rel_path(&self, v: VertexId) -> Option<Vec<Label>> {
+        if !self.call_parts {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut cur = Some(v);
+        while let Some(c) = cur {
+            let vx = self.store.v(c);
+            match vx.extra.as_ref().and_then(|e| e.call_part) {
+                Some(crate::store::CallPart::Result) => {
+                    out.reverse();
+                    return Some(out);
+                }
+                Some(crate::store::CallPart::Args) => return Some(Vec::new()),
+                None => {}
+            }
+            if vx.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                return None;
+            }
+            if vx.parent.is_some() && !vx.is_disjunct {
+                out.push(vx.label);
+            }
+            cur = vx.parent;
+        }
+        None
+    }
+
+    /// Go's `NewRequiredNotPresentError` for the required field `a`: at its declarations, and
+    /// at the structs of its parent that do not declare it, unless they belong to a schema.
+    pub(crate) fn required_not_present(&self, a: VertexId) -> Bottom {
+        let mut b = Bottom::incomplete("field is required but not present");
+        let ax = self.store.v(a);
+        let label = ax.label;
+        if let Some(p) = ax.parent {
+            let mut in_def = false;
+            let mut cur = Some(p);
+            while let Some(c) = cur {
+                let cx = self.store.v(c);
+                in_def |= cx.label.is_def();
+                cur = cx.parent;
+            }
+            if !in_def {
+                let structs = (self.store.v(p).extra.as_ref()).map_or(&[][..], |e| &e.structs);
+                for s in structs {
+                    if !s.from_def && !self.declares_field(s.sid, label) {
+                        b = b.at(self.prog.pos(s.lit));
+                    }
+                }
+            }
+        }
+        // Go adds the declarations that are required fields (`x?: int` next to `x!: 5` is
+        // not one).
+        let structs = (ax.parent.and_then(|p| self.store.v(p).extra.as_ref()))
+            .map_or(&[][..], |e| &e.structs);
+        for c in &ax.conjuncts {
+            if let ConjExpr::Expr(e) = c.expr
+                && structs
+                    .iter()
+                    .any(|s| self.declares_required(s.sid, label, e))
+            {
+                b = b.at(self.prog.label_pos(e));
+            }
+        }
+        b
+    }
+
+    /// Whether the struct literal `sid` declares `label` as a required field of value `e`.
+    fn declares_required(&self, sid: crate::ir::StructId, label: Label, e: ExprId) -> bool {
+        use crate::ir::{Decl, Ir};
+        let nested = |x: ExprId| match self.prog.ir(x) {
+            Ir::Struct(s) => self.declares_required(*s, label, e),
+            _ => false,
+        };
+        self.prog.strukt(sid).decls.iter().any(|d| match d {
+            Decl::Field {
+                label: l,
+                arc,
+                value,
+            } => *l == label && *value == e && *arc == crate::ir::ArcType::Required,
+            Decl::Embed(x) => nested(*x),
+            Decl::Comprehension(c) => nested(c.body),
+            _ => false,
+        })
+    }
+
+    /// Whether the struct literal `sid` declares `label`, also in embedded struct literals
+    /// and comprehension bodies (Go's `declaresField`).
+    fn declares_field(&self, sid: crate::ir::StructId, label: Label) -> bool {
+        use crate::ir::{Decl, Ir};
+        let nested = |e: ExprId| match self.prog.ir(e) {
+            Ir::Struct(s) => self.declares_field(*s, label),
+            _ => false,
+        };
+        self.prog.strukt(sid).decls.iter().any(|d| match d {
+            Decl::Field { label: l, .. } => *l == label,
+            Decl::Embed(e) => nested(*e),
+            Decl::Comprehension(c) => nested(c.body),
+            _ => false,
+        })
+    }
+
+    /// Formats a path like `a.b.0."c-d"`.
+    pub fn path_string(&self, path: &[Label]) -> String {
+        path.iter()
+            .map(|l| l.selector(&self.int))
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    /// The position of the value of `v` as Go's `Pos(v.Value())`: that of its single basic
+    /// type (Go's `getValidators`: `BasicType{Src: n.kindExpr.Source()}`) or constraint, none
+    /// for a conjunction of several or a disjunction (Go's evaluated `Disjunction` has no
+    /// `Src`).
+    pub(crate) fn value_pos(&self, v: VertexId) -> Vec<Pos> {
+        let x = self.store.v(v);
+        if x.is_disjunction {
+            return Vec::new();
+        }
+        let cs = x.constraints();
+        let implied = (cs.iter()).fold(crate::kind::Kind::TOP, |k, (c, _)| {
+            k & self.constraint_kind(c)
+        });
+        let basic = cs.is_empty() || x.kind != implied;
+        match (cs, basic) {
+            ([(_, p)], false) => vec![*p],
+            ([], true) if !x.kind_pos.is_none() => vec![x.kind_pos],
+            ([], true) => x.pos.first().copied().into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The positions Go reports for a vertex named in a message (`appendNodePositions`): its
+    /// scalar's, then those of its conjuncts, through conjuncts that are vertices themselves.
+    pub(crate) fn node_positions(&self, v: VertexId) -> Vec<Pos> {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        self.add_node_positions(v, &mut out, &mut seen);
+        out
+    }
+
+    fn add_node_positions(&self, v: VertexId, out: &mut Vec<Pos>, seen: &mut Vec<VertexId>) {
+        if seen.contains(&v) {
+            return;
+        }
+        seen.push(v);
+        let x = self.store.v(v);
+        if !x.scalar_pos.is_none() {
+            out.push(x.scalar_pos);
+        }
+        for c in &x.conjuncts {
+            match &c.expr {
+                ConjExpr::Expr(e) => out.push(self.prog.pos(*e)),
+                ConjExpr::Value(crate::value::Value::Vertex(w)) => {
+                    self.add_node_positions(*w, out, seen);
+                }
+                ConjExpr::Value(_) => {}
+            }
+        }
+    }
+
+    /// Positions of the conjuncts of the default of `v` (Go's `Vertex.Default`, which keeps
+    /// each conjunct with its non-default terms stripped: `stripNonDefaults`).
+    pub(crate) fn default_conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
+        let strip = |e: crate::ir::ExprId| match self.prog.ir(e) {
+            crate::ir::Ir::Disjunction {
+                elems,
+                has_defaults: true,
+            } => match elems.iter().filter(|(_, d)| *d).collect::<Vec<_>>()[..] {
+                [(t, _)] => *t,
+                _ => e,
+            },
+            _ => e,
+        };
+        self.store
+            .v(v)
+            .conjuncts
+            .iter()
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) => Some(self.prog.pos(strip(e))),
+                ConjExpr::Value(_) => None,
+            })
+            .collect()
+    }
+
+    /// Positions of the conjuncts of `v`.
+    pub(crate) fn conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
+        self.store
+            .v(v)
+            .conjuncts
+            .iter()
+            .filter_map(|c| match c.expr {
+                ConjExpr::Expr(e) => Some(self.prog.pos(e)),
+                ConjExpr::Value(_) => None,
+            })
+            .collect()
+    }
+}
+
+/// Go's text for an invalid regular expression (`invalid regexp: error parsing regexp: ...`),
+/// from the regex crate's message (pattern, caret line, `error: ...`).
+fn regex_error(pattern: &str, rust: &str) -> String {
+    let lines: Vec<&str> = rust.lines().collect();
+    let what = lines.last().map_or(rust, |l| l.trim());
+    let what = what.strip_prefix("error: ").unwrap_or(what);
+    // The caret line marks the offending part of the pattern (indented like the pattern).
+    let at = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with('^'))
+        .and_then(|i| {
+            let indent = lines.get(i - 1)?.len() - lines.get(i - 1)?.trim_start().len();
+            let start = lines[i].find('^')?.checked_sub(indent)?;
+            let len = lines[i].matches('^').count();
+            pattern.get(start..start + len)
+        });
+    let go = match what {
+        "unopened group" => format!("unexpected ): `{pattern}`"),
+        "unclosed group" => format!("missing closing ): `{pattern}`"),
+        "unclosed character class" => {
+            let from = pattern.rfind('[').unwrap_or(0);
+            format!("missing closing ]: `{}`", &pattern[from..])
+        }
+        "repetition operator missing expression" => {
+            format!(
+                "missing argument to repetition operator: `{}`",
+                at.unwrap_or(pattern)
+            )
+        }
+        "invalid character class range" => {
+            format!("invalid character class range: `{}`", at.unwrap_or(pattern))
+        }
+        _ if what.contains("escape") => {
+            format!("invalid escape sequence: `{}`", at.unwrap_or(pattern))
+        }
+        _ => return format!("invalid regexp: {what}"),
+    };
+    format!("invalid regexp: error parsing regexp: {go}")
+}
+
+#[cfg(test)]
+mod regex_error_tests {
+    fn go_text(pattern: &str) -> String {
+        let pattern = pattern.to_owned();
+        let e = regex::Regex::new(&pattern)
+            .err()
+            .map_or_else(String::new, |e| e.to_string());
+        super::regex_error(&pattern, &e)
+    }
+
+    #[test]
+    fn go_messages() {
+        assert_eq!(
+            go_text("BAD)"),
+            "invalid regexp: error parsing regexp: unexpected ): `BAD)`"
+        );
+        assert_eq!(
+            go_text("a(b"),
+            "invalid regexp: error parsing regexp: missing closing ): `a(b`"
+        );
+    }
+}

@@ -1,0 +1,13 @@
+args: ./x
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- x/y.cue --
+package y
+y: 1
+-- x/z.cue --
+package z
+z: 1
+-- expect --
+error:
+found packages "y" (y.cue) and "z" (z.cue) in "x"

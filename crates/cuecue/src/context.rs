@@ -1,0 +1,1689 @@
+//! The evaluation context: loaded files, compiled packages and their values.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use cuecue_eval::builtin::Registry;
+use cuecue_eval::{
+    Bottom, ExportError, Exported, Injection, PkgId, Pos, Runtime, SourceFile, VertexId,
+};
+use cuecue_load::{FileSystem, Instance, Loader};
+use cuecue_syntax::SourceMap;
+
+use crate::error::{Diagnostic, Error};
+
+/// A value in a [`Context`] (a cheap handle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Value(pub(crate) VertexId);
+
+impl Value {
+    /// The value as a builtin result (see [`Context::in_call`]).
+    pub fn to_builtin(self) -> crate::builtin::Val {
+        crate::builtin::Val::vertex(self.0)
+    }
+}
+
+struct SrcFile {
+    display: String,
+    /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
+    /// loaded file, else `display`.
+    key: String,
+    /// A file the loader read, whose `key` is a path.
+    loaded: bool,
+    map: SourceMap,
+    /// For generated text: `(text offset, source offset)` pairs mapping it back to `map`'s
+    /// source.
+    remap: Vec<(u32, u32)>,
+}
+
+/// How the data files of an instance become values (`cue`'s `-l`, `--with-context` and
+/// `--list` flags).
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct DataOptions {
+    /// Label expressions placing each document (`-l`), evaluated in the document (or, with
+    /// `with_context`, in `{data, filename, index, recordCount}`).
+    pub path: Vec<String>,
+    pub with_context: bool,
+    /// All documents form one list (per placement path).
+    pub list: bool,
+    /// The schema data files read with the protobuf JSON interpretation (`pb:`) are
+    /// rewritten against (`cue`'s `-d` schema, else the instance); [`Context::build_with`]
+    /// defaults it to the instance's CUE value.
+    pub schema: Option<Value>,
+    /// The instance whose value at their placement (`-l`, `--list`, `--with-context`) such
+    /// documents are rewritten against once more, as `cue` does; [`Context::build_with`]
+    /// defaults it to the instance's CUE value.
+    pub instance: Option<Value>,
+    /// The data files follow the CUE files: `cue cmd` adds them to the package after its
+    /// files (Go's `mergeToolData`), as other commands add them to CUE files named next to
+    /// a package (`buildInstances`). Otherwise the data is unified with the CUE files, in
+    /// that order (`instanceIterator.value`).
+    pub after_files: bool,
+}
+
+/// A generated file's source, and the map of its offsets into it.
+type Remap = (String, Vec<(u32, u32)>);
+
+/// Holds everything one evaluation needs. Values are handles into it.
+pub struct Context {
+    pub(crate) rt: Runtime,
+    files: Vec<SrcFile>,
+    pkgs: HashMap<String, PkgId>,
+    /// The import path each imported package was first written as, by package key.
+    import_paths: HashMap<String, String>,
+    anon: u32,
+    /// Positions are shown relative to this directory of the loader's filesystem.
+    dir: String,
+    /// The filesystem root on disk, for decode errors that name a file without a position.
+    os_root: Option<String>,
+    /// Converts data files read as schemas ([`Context::set_interpreter`]).
+    pub(crate) interpreter: Option<crate::interpret::Interpreter>,
+    /// Generated CUE files by (path, text): the source they were converted from and the
+    /// map of their offsets into it.
+    remaps: HashMap<(String, String), Remap>,
+    /// The interpretation of converted files, by path and CUE source, with the generator's
+    /// comment of the file (for their comments).
+    pub(crate) interpreted: HashMap<(String, String), (cuecue_load::Interpretation, Vec<String>)>,
+    /// Schema files read as values (no other data): the interpretation and the generator's
+    /// comment of the file of their first document, by path, for the comments `cue def`
+    /// prints.
+    pub(crate) orphan_heads: HashMap<String, (cuecue_load::Interpretation, Vec<String>)>,
+}
+
+impl std::fmt::Debug for Context {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Context")
+            .field("files", &self.files.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Go's `adt.counts`: the evaluation statistics of every context dropped so far.
+static TOTAL_STATS: std::sync::Mutex<Option<cuecue_eval::Stats>> = std::sync::Mutex::new(None);
+
+/// The evaluation statistics of every [`Context`] dropped so far (Go's `adt.TotalStats`).
+pub fn total_stats() -> cuecue_eval::Stats {
+    TOTAL_STATS.lock().ok().and_then(|s| *s).unwrap_or_default()
+}
+
+/// A context adds its statistics to [`total_stats`] when it is done (Go's `adt.AddStats`).
+impl Drop for Context {
+    fn drop(&mut self) {
+        let s = self.stats();
+        if let Ok(mut t) = TOTAL_STATS.lock() {
+            t.get_or_insert_default().add(&s);
+        }
+    }
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Context::new()
+    }
+}
+
+/// The predeclared builtins and the standard library: what [`Context::new`] registers, to
+/// which hosts add their own packages for [`Context::with_registry`].
+pub fn registry() -> Registry {
+    let mut reg = Registry::with_core();
+    cuecue_pkg::register_all(&mut reg);
+    reg
+}
+
+impl Context {
+    /// A context with the predeclared builtins and the standard library.
+    pub fn new() -> Context {
+        Context::with_registry(registry())
+    }
+
+    /// Runs `f` on the arguments of builtin call `call` with a context over the evaluator
+    /// running it: how a host builtin package (registered with [`Context::with_registry`])
+    /// inspects its arguments with this API, as Go's builtins work on `cue.Value`s. The values
+    /// are only valid during `f`; positions are not shown relative to any directory.
+    pub fn in_call<R>(
+        call: &mut cuecue_eval::builtin::Call<'_>,
+        f: impl FnOnce(&mut Context, &[Value]) -> R,
+    ) -> R {
+        call.with_runtime(|rt, args| {
+            let mut ctx = Context::with_registry(Registry::default());
+            std::mem::swap(&mut ctx.rt, rt);
+            let args: Vec<Value> = args.iter().map(|&v| Value(v)).collect();
+            let r = f(&mut ctx, &args);
+            std::mem::swap(&mut ctx.rt, rt);
+            r
+        })
+    }
+
+    /// The evaluation statistics of this context so far.
+    pub fn stats(&self) -> cuecue_eval::Stats {
+        self.rt.stats()
+    }
+
+    /// The package or file value `v` is part of, which references within it are relative to.
+    pub fn root_of(&self, v: Value) -> Value {
+        Value(self.rt.root_of(v.0))
+    }
+
+    /// A context with the given builtin packages (stdlib, host packages).
+    pub fn with_registry(registry: Registry) -> Context {
+        // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).
+        let mut rt = Runtime::new(registry);
+        rt.set_sort_fields(crate::DebugFlags::from_env().sort_fields);
+        Context {
+            rt,
+            files: Vec::new(),
+            pkgs: HashMap::new(),
+            import_paths: HashMap::new(),
+            anon: 0,
+            dir: String::new(),
+            os_root: None,
+            interpreter: None,
+            remaps: HashMap::new(),
+            interpreted: HashMap::new(),
+            orphan_heads: HashMap::new(),
+        }
+    }
+
+    /// Loads the instances named by `cue`-style positional arguments, relative to `cwd`.
+    pub fn load(
+        &mut self,
+        fs: &dyn FileSystem,
+        cwd: &str,
+        args: &[String],
+    ) -> Result<Vec<Value>, Error> {
+        self.set_dir(cwd, None);
+        self.load_with(&Loader::new(fs, cwd), args)
+    }
+
+    /// Shows files in positions relative to `dir` (a directory of the loader's filesystem,
+    /// usually its working directory). `os_root` is where the filesystem's root is on disk:
+    /// data decode errors without a position name the file by its full path.
+    pub fn set_dir(&mut self, dir: &str, os_root: Option<&str>) {
+        dir.trim_start_matches("./")
+            .trim_matches('/')
+            .clone_into(&mut self.dir);
+        self.os_root = os_root.map(|r| r.trim_end_matches('/').to_owned());
+    }
+
+    /// How `cue` shows a file: relative to the working directory, `-` for stdin.
+    pub fn display(&self, path: &str) -> String {
+        let path = path.trim_start_matches("./");
+        if path == "-" || path.ends_with("/-") {
+            return "-".into();
+        }
+        let mut d = self.dir.as_str();
+        let mut up = String::new();
+        // Go's `errors` `relPath`: `./` only before a path that does not start with a dot.
+        loop {
+            if d.is_empty() {
+                return if up.is_empty() && !path.starts_with('.') {
+                    format!("./{path}")
+                } else {
+                    format!("{up}{path}")
+                };
+            }
+            if let Some(r) = path.strip_prefix(d).and_then(|r| r.strip_prefix('/')) {
+                return if up.is_empty() && !r.starts_with('.') {
+                    format!("./{r}")
+                } else {
+                    format!("{up}{r}")
+                };
+            }
+            up.push_str("../");
+            d = d.rsplit_once('/').map_or("", |(p, _)| p);
+        }
+    }
+
+    /// Loads instances with a configured loader (tags, package, overlay, resolver, cache:
+    /// see [`LoadConfig`](cuecue_load::LoadConfig)).
+    pub fn load_with(&mut self, loader: &Loader<'_>, args: &[String]) -> Result<Vec<Value>, Error> {
+        let built = self.load_instances(loader, args, &crate::ArgOptions::default())?;
+        Ok(built.values.into_iter().map(|s| s.value).collect())
+    }
+
+    /// Builds an instance loaded by the host (who may keep it for
+    /// [`Instance::fingerprint`]/[`Instance::dependencies`]).
+    ///
+    /// Data files of the instance (`cue export x.cue data.yaml`) are unified with it.
+    pub fn build(&mut self, inst: &Instance) -> Result<Value, Error> {
+        self.build_with(inst, &DataOptions::default())
+    }
+
+    /// Like [`Context::build`], placing data documents as `opts` says.
+    pub fn build_with(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Value, Error> {
+        let id = self.compile_instance(inst, None, None)?;
+        let root = Value(self.rt.root(id));
+        if inst.data.is_empty() {
+            return Ok(root);
+        }
+        // The data files are files of the instance (Go's `placeOrphans` adds them to it):
+        // hidden labels placed by `-l` are the package's.
+        let scope = self.rt.package_scope(root.0);
+        let mut vs = if inst
+            .data
+            .iter()
+            .any(|d| d.protobuf || d.kind == cuecue_load::FileKind::Textproto)
+        {
+            // `cue`'s schema for the protobuf interpretations is the instance.
+            let mut o = opts.clone();
+            o.schema = o.schema.or(Some(root));
+            o.instance = o.instance.or(Some(root));
+            self.data_in(inst, &o, Some(&scope))?
+        } else {
+            self.data_in(inst, opts, Some(&scope))?
+        };
+        let at = if opts.after_files { 0 } else { vs.len() };
+        vs.insert(at, root);
+        Ok(self.unify(&vs))
+    }
+
+    /// The documents of the instance's data files, each its own value (placed by
+    /// [`DataOptions::path`]); with [`DataOptions::list`], one list of all of them.
+    pub fn data(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Vec<Value>, Error> {
+        self.data_in(inst, opts, None)
+    }
+
+    /// [`Context::data`] with hidden labels in package scope `scope` (else their own).
+    fn data_in(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+        scope: Option<&str>,
+    ) -> Result<Vec<Value>, Error> {
+        // Documents left out by their labels are not data.
+        let docs: Vec<_> = self
+            .documents(inst, opts)?
+            .into_iter()
+            .filter_map(|(ls, fi, t)| Some((ls?, fi, t)))
+            .collect();
+        if opts.list {
+            // One list per placement path, in order of first appearance.
+            let mut groups: Vec<(Vec<crate::data::Label>, crate::data::Text)> = Vec::new();
+            let mut file = 0;
+            for (ls, fi, t) in docs {
+                file = fi;
+                let i = if let Some(i) = groups.iter().position(|(l, _)| *l == ls) {
+                    i
+                } else {
+                    groups.push((ls, crate::data::Text::default()));
+                    groups.len() - 1
+                };
+                let g = &mut groups[i].1;
+                if g.text.is_empty() {
+                    // The list `cue` builds has no position.
+                    g.map.push((0, crate::data::NOPOS));
+                }
+                g.text.push_str(if g.text.is_empty() { "[" } else { ", " });
+                g.append(&t);
+            }
+            let mut all = crate::data::Text::default();
+            for (ls, mut g) in groups {
+                g.text.push(']');
+                crate::data::place(&mut all, &ls, &g);
+            }
+            return Ok(vec![self.compile_text(file, &all, scope)?]);
+        }
+        let mut out = Vec::new();
+        for (ls, fi, t) in docs {
+            let mut all = crate::data::Text::default();
+            crate::data::place(&mut all, &ls, &t);
+            out.push(self.compile_text(fi, &all, scope)?);
+        }
+        Ok(out)
+    }
+
+    /// The placement labels ([`DataOptions::path`]) of every document of the instance's data
+    /// files, in order (for `cue import -l`); `None` for a null document the labels cannot be
+    /// taken from, which `cue` leaves out.
+    pub fn data_labels(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+    ) -> Result<Vec<Option<Vec<String>>>, Error> {
+        Ok(self
+            .documents(inst, opts)?
+            .into_iter()
+            .map(|(ls, ..)| ls.map(|ls| ls.into_iter().map(|l| l.name).collect()))
+            .collect())
+    }
+
+    /// The documents of the data files as CUE text, with their labels and file.
+    #[allow(clippy::type_complexity)]
+    fn documents(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+    ) -> Result<Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)>, Error> {
+        let mut docs: Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)> = Vec::new();
+        for df in &inst.data {
+            let src = df.text().unwrap_or_default();
+            let fi = self.add_loaded_file(&df.path, src);
+            let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
+            if let Some((labels, t)) = self.whole_document(df.kind, opts, fi, src)? {
+                docs.push((labels, fi, t));
+                continue;
+            }
+            let data = df
+                .decode(fid)
+                .map_err(|e| self.decode_error(&df.path, fi, &e))?;
+            let json = matches!(
+                df.kind,
+                cuecue_load::FileKind::Json | cuecue_load::FileKind::Jsonl
+            );
+            let n = data.documents().len();
+            for (index, doc) in data.documents().enumerate() {
+                // The document as decoded (what `--with-context` shows as `data`), and as
+                // interpreted.
+                let mut orig = crate::data::Text::default();
+                orig.node(doc, src, json);
+                let mut pb = if df.protobuf {
+                    // Go's `Decoder.RewriteFile` against the schema.
+                    let Some(schema) = opts.schema else {
+                        return Err(Error::msg(
+                            "no schema specified for protobuf interpretation.",
+                        ));
+                    };
+                    let mut node = crate::jsonpb::Node::new(doc);
+                    let path = self.rt.path_of(schema.0);
+                    self.pb_rewrite(schema, &path, &mut node, fi)?;
+                    Some(node)
+                } else {
+                    None
+                };
+                let mut t = crate::data::Text::default();
+                if let Some(node) = &pb {
+                    node.render(&mut t);
+                } else if let Some(s) = self.interpret_document(df, &data, doc, src, inst, opts)? {
+                    t = s;
+                } else {
+                    t.append(&orig);
+                }
+                let labels = if opts.path.is_empty() {
+                    Some(Vec::new())
+                } else {
+                    let scope = if opts.with_context {
+                        let mut c = crate::data::Text::default();
+                        c.text.push_str("data: ");
+                        c.append(&orig);
+                        c.text.push_str("\nfilename: ");
+                        let name = match &self.os_root {
+                            Some(r) if df.path != "-" && !df.path.ends_with("/-") => {
+                                format!("{r}/{}", df.path.trim_start_matches("./"))
+                            }
+                            _ => "-".to_owned(),
+                        };
+                        crate::data::quote(&mut c.text, &name, '"');
+                        let _ = write!(c.text, "\nindex: {index}\nrecordCount: {n}\n");
+                        c
+                    } else {
+                        let mut c = crate::data::Text::default();
+                        c.append(&t);
+                        c
+                    };
+                    let v = self.compile_text(fi, &scope, None)?;
+                    let mut ls = Vec::new();
+                    let mut failed = None;
+                    for l in &opts.path {
+                        match self.label(v, l) {
+                            Ok(x) => ls.extend(x),
+                            Err(e) => {
+                                failed = Some(e);
+                                break;
+                            }
+                        }
+                    }
+                    match failed {
+                        // `cue` leaves out null documents that labels cannot be taken from.
+                        Some(_)
+                            if matches!(
+                                doc.kind(),
+                                cuecue_encoding::Kind::Null | cuecue_encoding::Kind::Empty
+                            ) =>
+                        {
+                            None
+                        }
+                        Some(e) => return Err(e),
+                        None => Some(ls),
+                    }
+                };
+                // Go's `placeOrphans`: placed documents are rewritten again, against the
+                // instance at their placement.
+                if let Some(node) = &mut pb
+                    && let (Some(inst), Some(ls)) = (opts.instance, &labels)
+                    && (!opts.path.is_empty() || opts.list || opts.with_context)
+                {
+                    self.pb_placed(inst, ls, opts.list, node, fi)?;
+                    t = crate::data::Text::default();
+                    node.render(&mut t);
+                }
+                docs.push((labels, fi, t));
+            }
+        }
+        Ok(docs)
+    }
+
+    /// The one document of a text file (`.txt`, `text:`: one string) or a textproto file,
+    /// with its labels; `None` for other kinds. Textproto is decoded against the schema in
+    /// one step (Go's `cfg.Schema`), and the text carries no positions, as in Go.
+    #[allow(clippy::type_complexity)]
+    fn whole_document(
+        &mut self,
+        kind: cuecue_load::FileKind,
+        opts: &DataOptions,
+        fi: usize,
+        src: &str,
+    ) -> Result<Option<(Option<Vec<crate::data::Label>>, crate::data::Text)>, Error> {
+        if kind == cuecue_load::FileKind::Text {
+            let mut t = crate::data::Text::default();
+            t.map.push((0, 0));
+            crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
+            return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
+        }
+        if kind != cuecue_load::FileKind::Textproto {
+            return Ok(None);
+        }
+        let mut d = crate::textproto::Decoder {
+            ctx: self,
+            file: u32::try_from(fi).unwrap_or(u32::MAX),
+            errs: Vec::new(),
+        };
+        let Some(text) = d.parse(opts.schema, src) else {
+            return Err(Error {
+                diagnostics: d.errs,
+            });
+        };
+        let t = crate::data::Text {
+            text,
+            map: vec![(0, crate::data::NOPOS)],
+            imports: Vec::new(),
+        };
+        if opts.path.is_empty() {
+            return Ok(Some((Some(Vec::new()), t)));
+        }
+        let v = self.compile_text(fi, &t, None)?;
+        let mut ls = Vec::new();
+        for l in &opts.path {
+            ls.extend(self.label(v, l)?);
+        }
+        Ok(Some((Some(ls), t)))
+    }
+
+    /// The error of decoding data file `path` (file `fi`).
+    pub(crate) fn decode_error(&self, path: &str, fi: usize, e: &cuecue_encoding::Error) -> Error {
+        let name = match &self.os_root {
+            Some(r) => format!("{r}/{}", path.trim_start_matches("./")),
+            None => path.to_owned(),
+        };
+        let mut d = Diagnostic {
+            path: String::new(),
+            msg: e.cue_message(&name),
+            positions: Vec::new(),
+            incomplete: false,
+            primary: true,
+        };
+        if e.location == cuecue_encoding::Location::Span
+            && let Some(sp) = e.span
+        {
+            d.positions = self.positions(&[Pos {
+                file: u32::try_from(fi).unwrap_or(u32::MAX),
+                offset: sp.start,
+            }]);
+        }
+        Error {
+            diagnostics: vec![d],
+        }
+    }
+
+    /// Rewrites a document read with the protobuf JSON interpretation against `schema` (Go's
+    /// `jsonpb.Decoder.RewriteFile`), whose path is `path`.
+    fn pb_rewrite(
+        &mut self,
+        schema: Value,
+        path: &str,
+        node: &mut crate::jsonpb::Node<'_, '_>,
+        fi: usize,
+    ) -> Result<(), Error> {
+        let mut r = crate::jsonpb::Rewriter {
+            ctx: self,
+            file: u32::try_from(fi).unwrap_or(u32::MAX),
+            errs: Vec::new(),
+        };
+        r.rewrite_file(schema, path, node);
+        if r.errs.is_empty() {
+            Ok(())
+        } else {
+            Err(Error {
+                diagnostics: r.errs,
+            })
+        }
+    }
+
+    /// Go's `placeOrphans` rewrite: `instance.LookupPath(labels)` (its elements with
+    /// `--list`), if it exists, is the schema.
+    fn pb_placed(
+        &mut self,
+        instance: Value,
+        labels: &[crate::data::Label],
+        list: bool,
+        node: &mut crate::jsonpb::Node<'_, '_>,
+        fi: usize,
+    ) -> Result<(), Error> {
+        let mut v = instance;
+        for l in labels {
+            let Some(x) = crate::jsonpb::regular_field(self, v, &l.name) else {
+                return Ok(());
+            };
+            v = x;
+        }
+        let mut path = self.rt.path_of(v.0);
+        if list {
+            let Some(x) = self.any_element(v) else {
+                return Ok(());
+            };
+            v = x;
+            path = crate::jsonpb::join(&path, "[_]");
+        }
+        self.pb_rewrite(v, &path, node, fi)
+    }
+
+    /// Evaluates `-l` label expression `l` in `scope` to labels: one for an expression, one
+    /// per element of a full path (`a: "\(b)":`, identifiers taken literally).
+    pub(crate) fn label(
+        &mut self,
+        scope: Value,
+        l: &str,
+    ) -> Result<Vec<crate::data::Label>, Error> {
+        if l.trim_end().ends_with(':') {
+            let mut out = Vec::new();
+            for part in split_path(l) {
+                let part = part.trim();
+                if crate::data::is_ident(part) {
+                    out.push(crate::data::Label {
+                        name: part.to_owned(),
+                        ident: true,
+                    });
+                } else {
+                    out.extend(self.label(scope, part)?);
+                }
+            }
+            return Ok(out);
+        }
+        let fail = |m: String| Error::msg(format!("error evaluating label {l}: {m}"));
+        // Text that is not one expression is taken for a full path missing its colon.
+        let parsed = cuecue_syntax::parse_file(l, cuecue_syntax::FileId(0));
+        let is_expr = parsed.diagnostics.is_empty()
+            && matches!(
+                &parsed.ast[parsed.ast.file.decls],
+                [cuecue_syntax::Decl::Embed(_)]
+            );
+        let v = self.compile_expr(scope, l).map_err(|e| {
+            if is_expr {
+                fail(
+                    e.diagnostics
+                        .first()
+                        .map_or_else(String::new, |d| d.msg.clone()),
+                )
+            } else {
+                Error::msg(format!(
+                    "labels must be expressions (-l foo -l 'strings.ToLower(bar)') or full paths (-l '\"foo\": \"\\(strings.ToLower(bar))\":) : path {l:?} must end with a colon"
+                ))
+            }
+        })?;
+        match &self.export(v) {
+            Ok(cuecue_eval::Exported::String(_)) if !self.is_label(v) => Err(Error::msg(format!(
+                "expression is not a valid label: {}",
+                l.trim()
+            ))),
+            Ok(cuecue_eval::Exported::String(s)) => Ok(vec![crate::data::Label {
+                name: s.clone(),
+                ident: false,
+            }]),
+            Ok(x) => Err(fail(x.to_json())),
+            Err(e) => Err(fail(
+                e.diagnostics
+                    .first()
+                    .map_or_else(String::new, |d| d.msg.clone()),
+            )),
+        }
+    }
+
+    /// Whether string value `v` is a single string, as a `-l` label must be: `cue` rejects
+    /// one that is a disjunction even with a default (`*x | "foo"`).
+    pub fn is_label(&mut self, v: Value) -> bool {
+        self.disjunction(v).is_none()
+    }
+
+    /// Records that CUE `text` of the instance file at `path` was generated from `src`, with
+    /// `map` pairing its offsets with `src`'s, so positions in it point into `src`.
+    pub(crate) fn remap_file(&mut self, path: &str, text: &str, src: &str, map: Vec<(u32, u32)>) {
+        self.remaps
+            .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
+    }
+
+    /// A file of the runtime by index: the loader's path of a loaded file, else the name it
+    /// is shown as.
+    pub(crate) fn file_path(&self, file: u32) -> String {
+        self.files
+            .get(file as usize)
+            .map_or_else(String::new, |f| f.key.clone())
+    }
+
+    pub(crate) fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Registers a file the loader read from `path`; returns its index.
+    pub(crate) fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
+        let fi = self.add_file(self.display(path), src, Vec::new());
+        path.clone_into(&mut self.files[fi].key);
+        self.files[fi].loaded = true;
+        fi
+    }
+
+    /// Registers a source file for positions; returns its index.
+    fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
+        self.files.push(SrcFile {
+            key: display.clone(),
+            loaded: false,
+            display,
+            map: SourceMap::new(src),
+            remap,
+        });
+        self.files.len() - 1
+    }
+
+    /// Compiles generated CUE text whose positions map back to file `real`, as its own
+    /// package; hidden labels in it are scoped to package `scope`, else to it.
+    fn compile_text(
+        &mut self,
+        real: usize,
+        t: &crate::data::Text,
+        scope: Option<&str>,
+    ) -> Result<Value, Error> {
+        if !t.imports.is_empty() {
+            let mut all = crate::data::Text::default();
+            all.text.push_str("import (\n");
+            for i in &t.imports {
+                all.text.push_str(i);
+                all.text.push('\n');
+            }
+            all.text.push_str(")\n");
+            all.map.push((0, crate::data::NOPOS));
+            all.append(&crate::data::Text {
+                text: t.text.clone(),
+                map: t.map.clone(),
+                imports: Vec::new(),
+            });
+            return self.compile_text(real, &all, scope);
+        }
+        let fi = self.files.len();
+        let f = &self.files[real];
+        self.files.push(SrcFile {
+            display: f.display.clone(),
+            key: f.key.clone(),
+            loaded: f.loaded,
+            map: f.map.clone(),
+            remap: t.map.clone(),
+        });
+        self.compile_file(fi, &t.text, scope)
+    }
+
+    /// Compiles in-memory CUE source as its own anonymous package, such as CUE converted
+    /// from a JSON Schema. Positions in it show as `display` (a path relative to the
+    /// directory of [`Context::set_dir`], like `./schema.json`). Standard library imports
+    /// resolve; other imports do not.
+    pub fn compile_source(&mut self, display: &str, src: &str) -> Result<Value, Error> {
+        let fi = self.add_file(display.to_owned(), src, vec![(0, 0)]);
+        self.compile_file(fi, src, None)
+    }
+
+    /// [`Context::compile_source`] for CUE generated from `orig` (such as a JSON Schema):
+    /// `map` pairs offsets in `src` with offsets in `orig`, sorted, and positions show in
+    /// `orig`. An empty map shows positions in `src`.
+    pub fn compile_source_mapped(
+        &mut self,
+        display: &str,
+        src: &str,
+        orig: &str,
+        map: &[(u32, u32)],
+    ) -> Result<Value, Error> {
+        if map.is_empty() {
+            return self.compile_source(display, src);
+        }
+        let fi = self.add_file(display.to_owned(), orig, map.to_vec());
+        self.compile_file(fi, src, None)
+    }
+
+    /// Parses and compiles `text`, registered as file `fi`, as an anonymous package.
+    fn compile_file(&mut self, fi: usize, text: &str, scope: Option<&str>) -> Result<Value, Error> {
+        let file = u32::try_from(fi).unwrap_or(u32::MAX);
+        let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(file));
+        if let Some(d) = parsed.diagnostics.first() {
+            return Err(Error {
+                diagnostics: vec![Diagnostic {
+                    path: String::new(),
+                    msg: d.message.clone(),
+                    positions: self.positions(&[Pos {
+                        file,
+                        offset: d.span.start,
+                    }]),
+                    incomplete: false,
+                    primary: true,
+                }],
+            });
+        }
+        self.anon += 1;
+        let key = format!("data:{}", self.anon);
+        let id = self.rt.declare_package(&key);
+        let srcs = [SourceFile {
+            file,
+            ast: &parsed.ast,
+            src: text,
+        }];
+        // Standard library imports (generated files import e.g. `strings`).
+        let ast = &parsed.ast;
+        let mut map: HashMap<String, PkgId> = HashMap::new();
+        for spec in &ast[ast.file.imports] {
+            let path = spec.path.text(text);
+            let path = path.trim_matches('"');
+            if let Some(p) = self.rt.builtin_package(path) {
+                map.insert(path.to_owned(), p);
+            }
+        }
+        self.rt.set_data_mode(true);
+        let errs = self
+            .rt
+            .compile_package(id, scope.unwrap_or(&key), &srcs, &|p| map.get(p).copied());
+        self.rt.set_data_mode(false);
+        if !errs.is_empty() {
+            return Err(self.compile_errors(&errs));
+        }
+        Ok(Value(self.rt.root(id)))
+    }
+
+    /// Compiles CUE expression `expr` in the scope of `scope`: identifiers refer to its
+    /// fields, unresolved names such as `strings` to standard library packages (like
+    /// `cue eval -e`). Positions in it show as `--expression`.
+    pub fn compile_expr(&mut self, scope: Value, expr: &str) -> Result<Value, Error> {
+        self.compile_expr_as(scope, expr, "--expression")
+    }
+
+    /// [`Context::compile_expr`] with positions in `expr` shown as `display` (`cue vet -d`
+    /// shows `--schema`).
+    pub fn compile_expr_as(
+        &mut self,
+        scope: Value,
+        expr: &str,
+        display: &str,
+    ) -> Result<Value, Error> {
+        let fi = self.add_file(display.into(), expr, vec![(0, 0)]);
+        let file = u32::try_from(fi).unwrap_or(u32::MAX);
+        // It must be one expression: a file of a single embedded declaration, at the language
+        // version of the instance loaded last (`--language-version`), as Go parses flag
+        // expressions.
+        let mut popts = cuecue_syntax::ParseOptions::default();
+        if !self.rt.language_version().is_empty() {
+            popts = popts.with_version(self.rt.language_version());
+        }
+        let p = cuecue_syntax::parse_file_with(expr, cuecue_syntax::FileId(file), &popts);
+        let err = |this: &Self, msg: String, offset: u32| Error {
+            diagnostics: vec![Diagnostic {
+                path: String::new(),
+                msg,
+                positions: this.positions(&[Pos { file, offset }]),
+                incomplete: false,
+                primary: true,
+            }],
+        };
+        if let Some(d) = p.diagnostics.first() {
+            return Err(err(self, d.message.clone(), d.span.start));
+        }
+        let decls = &p.ast[p.ast.file.decls];
+        match decls {
+            [cuecue_syntax::Decl::Embed(_)] => {}
+            [] => return Err(err(self, "expected operand, found 'EOF'".into(), 0)),
+            _ => {
+                let at = expr.find(':').unwrap_or(0);
+                return Err(err(
+                    self,
+                    "expected 'EOF', found ':'".into(),
+                    u32::try_from(at).unwrap_or(0),
+                ));
+            }
+        }
+        let (prefix, r) = self.rt.resolve_expr(scope.0, file, expr);
+        self.files[fi].remap = vec![(prefix, 0)];
+        r.map(Value).map_err(|errs| self.compile_errors(&errs))
+    }
+
+    /// The unification of `values` (`a & b`).
+    pub fn unify(&mut self, values: &[Value]) -> Value {
+        if let [v] = values {
+            return *v;
+        }
+        let ids: Vec<_> = values.iter().map(|v| v.0).collect();
+        Value(self.rt.unify(&ids))
+    }
+
+    /// `v` unified with `w`, keeping the path of `v` (Go's `Value.Unify`).
+    pub fn unify_at(&mut self, v: Value, w: Value) -> Value {
+        Value(self.rt.unify_at(v.0, w.0))
+    }
+
+    fn compile_errors(&self, errs: &[cuecue_eval::CompileError]) -> Error {
+        Error {
+            diagnostics: errs
+                .iter()
+                .map(|e| Diagnostic {
+                    path: e.path.clone(),
+                    msg: match e.prev {
+                        Some(p) => format!(
+                            "{}\n\tprevious declaration at {}",
+                            e.msg,
+                            self.positions(&[p]).concat()
+                        ),
+                        None => e.msg.clone(),
+                    },
+                    positions: self.positions(&[e.pos]),
+                    incomplete: false,
+                    primary: true,
+                })
+                .collect(),
+        }
+    }
+
+    /// Compiles a single file without imports of non-builtin packages.
+    pub fn compile_str(&mut self, name: &str, src: &str) -> Result<Value, Error> {
+        let fs: cuecue_load::MemFs = [(name.to_owned(), src.to_owned())].into_iter().collect();
+        let v = self.load(&fs, "", &[name.to_owned()])?;
+        v.into_iter()
+            .next()
+            .ok_or_else(|| Error::msg("no instance"))
+    }
+
+    /// The regular field `name` of `v` (Go's `LookupPath(MakePath(Str(name)))`), if it
+    /// exists.
+    pub fn lookup_field(&mut self, v: Value, name: &str) -> Option<Value> {
+        let l = self.rt.string_label(name);
+        self.rt.lookup_label(v.0, l).map(Value)
+    }
+
+    /// Looks up a field path such as `a.b.#c`.
+    pub fn lookup(&mut self, v: Value, path: &str) -> Option<Value> {
+        let parts: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+        self.rt.lookup_path(v.0, &parts).map(Value)
+    }
+
+    /// Where the field at dotted `path` (`a.b`, `a.b[0]`) below `v` is declared, as `cue`
+    /// prints positions (`./x.cue:2:9`); for encoders that report errors by path.
+    pub fn position(&mut self, v: Value, path: &str) -> Option<String> {
+        let path = path.replace('[', ".").replace(']', "");
+        let x = self.lookup(v, &path)?;
+        let p = self.rt.label_position(x.0)?;
+        self.positions(&[p]).into_iter().next()
+    }
+
+    /// Exports a value as data (bytes stay bytes), for encoders other than JSON.
+    pub fn export(&mut self, v: Value) -> Result<Exported, Error> {
+        self.rt
+            .engine()
+            .export(v.0)
+            .map_err(|errs| self.error(errs))
+    }
+
+    /// Whether `v` itself evaluated to an error that is not incomplete (Go's `Bottom` that
+    /// `IsConcrete` accepts).
+    pub(crate) fn is_error(&mut self, v: Value) -> bool {
+        self.rt
+            .own_error(v.0)
+            .is_some_and(|(_, incomplete)| !incomplete)
+    }
+
+    /// The message of the error `v` evaluated to.
+    pub(crate) fn error_message(&mut self, v: Value) -> String {
+        self.rt.own_error(v.0).map_or_else(String::new, |(m, _)| m)
+    }
+
+    /// `v.Syntax(cue.Final())`: `v` as a CUE expression, defaults taken and definitions,
+    /// optional and hidden fields left out.
+    pub(crate) fn final_syntax(&mut self, v: Value) -> String {
+        let o = crate::PrintOptions {
+            definitions: false,
+            optional: false,
+            hidden: false,
+            docs: false,
+            attributes: false,
+            ..Default::default()
+        };
+        if let Ok(e) = self.export(v) {
+            let mut out = String::new();
+            exported_cue(&mut out, &e);
+            return out;
+        }
+        let s = self.print(v, &o);
+        let s = s.trim_end();
+        if self.list_info(v).is_none() && self.incomplete_kind(v) == cuecue_eval::Kind::STRUCT {
+            format!("{{\n{s}\n}}")
+        } else {
+            s.to_owned()
+        }
+    }
+
+    /// The YAML tags (`@yaml(,tag="!T")`) of exported value `e` of `v`: per tagged node, its
+    /// path of child indices into `e` (struct entries, list elements) and the tag. A field
+    /// attribute beats declaration attributes of its value; two different tags on one node are
+    /// an error (Go's `extractYAMLTag`).
+    pub fn yaml_tags(
+        &mut self,
+        v: Value,
+        e: &Exported,
+    ) -> Result<Vec<(Vec<usize>, String)>, Error> {
+        let mut out = Vec::new();
+        let mut path = Vec::new();
+        if let Some(t) = self.yaml_tags_at(v, e, &mut path, &mut out)? {
+            out.push((Vec::new(), t));
+        }
+        Ok(out)
+    }
+
+    /// Go's YAML encoder: the tags below `v`, encoded first, then the tag of `v`'s
+    /// declaration attributes, which the caller replaces with a field tag.
+    fn yaml_tags_at(
+        &mut self,
+        v: Value,
+        e: &Exported,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, String)>,
+    ) -> Result<Option<String>, Error> {
+        // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
+        cuecue_eval::grow_stack(|| self.yaml_tags_at_inner(v, e, path, out))
+    }
+
+    fn yaml_tags_at_inner(
+        &mut self,
+        v: Value,
+        e: &Exported,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, String)>,
+    ) -> Result<Option<String>, Error> {
+        let children: Vec<(&str, &Exported)> = match e {
+            Exported::Struct(fs) => fs.iter().map(|(k, x)| (k.as_str(), x)).collect(),
+            Exported::List(xs) => xs.iter().map(|x| ("", x)).collect(),
+            _ => Vec::new(),
+        };
+        if !children.is_empty() {
+            let fields = self.fields(v);
+            let list = matches!(e, Exported::List(_));
+            let mut regular = fields
+                .iter()
+                .filter(|f| !f.is_hidden() && !f.is_definition() && !f.optional);
+            for (i, (name, x)) in children.into_iter().enumerate() {
+                let f = if list {
+                    regular.next()
+                } else {
+                    fields.iter().find(|f| {
+                        f.name == name && !f.is_hidden() && !f.is_definition() && !f.optional
+                    })
+                };
+                let Some(f) = f else { continue };
+                path.push(i);
+                let decl = self.yaml_tags_at(f.value, x, path, out)?;
+                let attrs = if list {
+                    Vec::new()
+                } else {
+                    self.rt.field_attributes(f.value.0)
+                };
+                if let Some(t) = self.yaml_tag(&attrs)?.or(decl) {
+                    out.push((path.clone(), t));
+                }
+                path.pop();
+            }
+        }
+        let attrs = self.rt.decl_attributes(v.0);
+        self.yaml_tag(&attrs)
+    }
+
+    /// Go's `extractYAMLTag`: the tag of the `@yaml(,tag="...")` attributes among `attrs`.
+    fn yaml_tag(&self, attrs: &[(cuecue_eval::Attr, Pos)]) -> Result<Option<String>, Error> {
+        let mut tag: Option<String> = None;
+        for (a, pos) in attrs.iter().filter(|(a, _)| a.name == "yaml") {
+            let parsed = cuecue_load::parse_attr(&a.body);
+            let val = parsed.lookup(1, "tag").map_err(Error::msg)?;
+            let Some(val) = val.filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            match &tag {
+                Some(t) if t != val => {
+                    let q = cuecue_encoding::json::go_quote;
+                    return Err(Error {
+                        diagnostics: vec![Diagnostic {
+                            path: String::new(),
+                            msg: format!("yaml: conflicting tags {} and {}", q(t), q(val)),
+                            positions: self.positions(&[*pos]),
+                            incomplete: false,
+                            primary: true,
+                        }],
+                    });
+                }
+                _ => tag = Some(val.to_owned()),
+            }
+        }
+        Ok(tag)
+    }
+
+    /// `v` in protocol buffers text format (Go's `textproto.Encoder`), placed at `labels`
+    /// (`cue`'s `-l`): its regular concrete fields, with `@protobuf` names, enum names and
+    /// map entries.
+    ///
+    /// # Errors
+    ///
+    /// A value with no textproto form, such as `null`.
+    pub fn textproto(&mut self, v: Value, labels: &[String]) -> Result<String, Error> {
+        crate::textproto::encode(self, v, labels).map_err(|diagnostics| Error { diagnostics })
+    }
+
+    /// Exports a value as compact JSON (`cue export --out json`).
+    pub fn export_json(&mut self, v: Value) -> Result<String, Error> {
+        self.rt.export_json(v.0).map_err(|errs| self.error(errs))
+    }
+
+    pub(crate) fn error(&self, errs: Vec<ExportError>) -> Error {
+        let mut diagnostics = Vec::new();
+        for e in errs {
+            let path = e.err.path.as_deref().unwrap_or(&e.path);
+            let path = self.rt.path_string(path);
+            self.push_bottom(&mut diagnostics, &path, &e.err);
+        }
+        Error { diagnostics }
+    }
+
+    fn push_bottom(&self, out: &mut Vec<Diagnostic>, path: &str, b: &Bottom) {
+        out.push(Diagnostic {
+            path: path.to_owned(),
+            msg: b.msg.clone(),
+            positions: self.positions_from(&b.pos, b.primary),
+            incomplete: b.is_incomplete(),
+            primary: b.primary,
+        });
+        let mut children: Vec<&Bottom> = b.children.iter().map(|c| &**c).collect();
+        if b.sorted_children {
+            // Go's `errors.Sanitize`: by position (none first; file name, then offset), then
+            // path, then message.
+            let key = |c: &Bottom| {
+                let pos = c.pos.first().filter(|_| c.primary).and_then(|p| {
+                    let f = self.files.get(p.file as usize)?;
+                    Some((f.display.clone(), p.offset))
+                });
+                let path = c.path.as_deref().map(|p| self.rt.path_string(p));
+                (pos, path, c.msg.clone())
+            };
+            children.sort_by_cached_key(|c| key(c));
+        }
+        for c in children {
+            // A listed error keeps the path of the field it occurred in.
+            match &c.path {
+                Some(p) => self.push_bottom(out, &self.rt.path_string(p), c),
+                None => self.push_bottom(out, path, c),
+            }
+        }
+    }
+
+    pub(crate) fn positions(&self, ps: &[Pos]) -> Vec<String> {
+        self.positions_from(ps, false)
+    }
+
+    /// Go's errors.Positions: the primary position (if any) first, the others sorted by file
+    /// name and offset.
+    pub(crate) fn positions_from(&self, ps: &[Pos], primary: bool) -> Vec<String> {
+        // Go's token.Pos.Compare: absolute file names first (the configuration's files are
+        // keyed so), then by file name and offset.
+        let mut v: Vec<(bool, String, u32, String)> = ps
+            .iter()
+            .filter_map(|p| {
+                let Some(f) = self.files.get(p.file as usize) else {
+                    // Go names the file of a builtin package by its import path, and that of
+                    // data a builtin decoded as the builtin does ("json", or none).
+                    let (path, src) = self
+                        .rt
+                        .builtin_source(p.file)
+                        .or_else(|| self.rt.decoded_source(p.file))?;
+                    let lc = SourceMap::new(src).line_col(p.offset);
+                    let sep = if path.is_empty() { "" } else { ":" };
+                    return Some((
+                        true,
+                        path.to_owned(),
+                        p.offset,
+                        format!("{path}{sep}{}:{}", lc.line, lc.col),
+                    ));
+                };
+                let (g, s) = match f.remap.partition_point(|&(g, _)| g <= p.offset) {
+                    0 => f
+                        .remap
+                        .first()
+                        .map_or((p.offset, p.offset), |&(_, s)| (p.offset, s)),
+                    i => f.remap[i - 1],
+                };
+                // Text decoded without positions (textproto) has none.
+                if s == crate::data::NOPOS {
+                    return None;
+                }
+                let off = s + (p.offset - g);
+                let lc = f.map.line_col(off);
+                Some((
+                    false,
+                    if f.loaded {
+                        abs_key(&f.key)
+                    } else {
+                        f.key.clone()
+                    },
+                    off,
+                    format!("{}:{}:{}", f.display, lc.line, lc.col),
+                ))
+            })
+            .collect();
+        let from = usize::from(primary && !v.is_empty());
+        v[from..].sort();
+        let mut out: Vec<String> = Vec::with_capacity(v.len());
+        for (_, _, _, s) in v {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// The import path a package key was imported as (`mod.test/a/pkg` for `/a/pkg:pkg`);
+    /// builtin packages are their own key.
+    pub(crate) fn import_path<'a>(&'a self, key: &'a str) -> &'a str {
+        self.import_paths.get(key).map_or(key, String::as_str)
+    }
+
+    /// Builds the files of `inst` in the scope of `scope`, unified with it (Go's
+    /// `Instance.Build`, as `cue cmd` builds tool files on the package): identifiers its
+    /// files do not declare may refer to the fields of `scope`. Data files of `inst` are
+    /// not used.
+    pub fn build_in(&mut self, inst: &Instance, scope: Value) -> Result<Value, Error> {
+        let id = self.compile_instance(inst, None, Some(scope))?;
+        Ok(Value(self.rt.root(id)))
+    }
+
+    /// The unification of the regular fields of `values`, without definitions, hidden
+    /// fields or closedness (Go's `cue.Merge` of instances).
+    pub fn merge(&mut self, values: &[Value]) -> Value {
+        let ids: Vec<_> = values.iter().map(|v| v.0).collect();
+        Value(self.rt.merge(&ids))
+    }
+
+    fn compile_instance(
+        &mut self,
+        inst: &Instance,
+        key: Option<&str>,
+        outer: Option<Value>,
+    ) -> Result<PkgId, Error> {
+        let key = if let Some(k) = key {
+            k.to_owned()
+        } else {
+            self.anon += 1;
+            format!("main:{}", self.anon)
+        };
+        let id = self.rt.declare_package(&key);
+        self.pkgs.insert(key.clone(), id);
+        let mut diags = Vec::new();
+        for f in &inst.files {
+            for d in &f.parsed.diagnostics {
+                diags.push(Diagnostic {
+                    path: String::new(),
+                    msg: d.message.clone(),
+                    positions: vec![format!(
+                        "{}:{}:{}",
+                        self.display(&f.path),
+                        SourceMap::new(&f.src).line_col(d.span.start).line,
+                        SourceMap::new(&f.src).line_col(d.span.start).col
+                    )],
+                    incomplete: false,
+                    primary: true,
+                });
+            }
+        }
+        if !diags.is_empty() {
+            return Err(Error { diagnostics: diags });
+        }
+        let mut map: HashMap<String, PkgId> = HashMap::new();
+        for f in &inst.files {
+            for imp in &f.imports {
+                if map.contains_key(imp) {
+                    continue;
+                }
+                let pid = if let Some(p) = self.rt.builtin_package(imp) {
+                    p
+                } else if let Some(dep) = inst.import(imp) {
+                    let k = dep.key();
+                    self.import_paths
+                        .entry(k.clone())
+                        .or_insert_with(|| imp.clone());
+                    match self.pkgs.get(&k) {
+                        Some(&p) => p,
+                        None => self.compile_instance(dep, Some(&k), None)?,
+                    }
+                } else if !imp.contains('.') {
+                    // An undefined builtin package, which compiling reports.
+                    continue;
+                } else {
+                    return Err(Error::msg(format!("cannot find package \"{imp}\"")));
+                };
+                map.insert(imp.clone(), pid);
+            }
+        }
+        let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
+        for f in &inst.files {
+            // Positions in converted schemas point into their source.
+            let (src, remap) = match self.remaps.get(&(f.path.clone(), f.src.clone())) {
+                Some((src, map)) => (src.as_str(), map.clone()),
+                None => (f.src.as_str(), Vec::new()),
+            };
+            self.files.push(SrcFile {
+                display: self.display(&f.path),
+                key: f.path.clone(),
+                loaded: true,
+                map: SourceMap::new(src),
+                remap,
+            });
+        }
+        let srcs: Vec<SourceFile<'_>> = inst
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| SourceFile {
+                file: base + u32::try_from(i).unwrap_or(0),
+                ast: &f.parsed.ast,
+                src: &f.src,
+            })
+            .collect();
+        let parsed = self.parse_injections(inst, base)?;
+        let injections = injections(&parsed);
+        let scope = if inst.import_path.is_empty() {
+            key.as_str()
+        } else {
+            inst.import_path.as_str()
+        };
+        self.rt
+            .set_language_version(inst.language_version.as_deref().unwrap_or(""));
+        if let Some(o) = outer {
+            self.rt.set_package_scope(id, o.0);
+        }
+        let errs =
+            self.rt
+                .compile_package_with(id, scope, &srcs, &|p| map.get(p).copied(), &injections);
+        if !errs.is_empty() {
+            return Err(self.compile_errors(&errs));
+        }
+        Ok(id)
+    }
+
+    /// Values injected by `-t` tags and `@embed`s, each parsed as its own file so that
+    /// positions point into the embedded file: (target file, offset, decl, file, parse, text).
+    #[allow(clippy::type_complexity)]
+    fn parse_injections(
+        &mut self,
+        inst: &Instance,
+        base: u32,
+    ) -> Result<Vec<(u32, u32, bool, u32, cuecue_syntax::ParseResult, String)>, Error> {
+        let mut parsed = Vec::new();
+        for (i, f) in inst.files.iter().enumerate() {
+            for inj in &f.injections {
+                let (fi, text) = self.injected_text(f, inj)?;
+                let fi = u32::try_from(fi).unwrap_or(u32::MAX);
+                let p = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(fi));
+                if let Some(d) = p.diagnostics.first() {
+                    return Err(Error::msg(format!("injected value: {}", d.message)));
+                }
+                let file = base + u32::try_from(i).unwrap_or(0);
+                parsed.push((file, inj.at, inj.decl, fi, p, text));
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// The CUE text of an injected value, registered as a file for positions (an embedded
+    /// file's positions map back into it).
+    fn injected_text(
+        &mut self,
+        f: &cuecue_load::File,
+        inj: &cuecue_load::Injection,
+    ) -> Result<(usize, String), Error> {
+        use cuecue_load::{Content, FileKind, Injected};
+        let (labels, file) = match &inj.value {
+            Injected::Data { labels, file } => (labels, file),
+            // A `-t` value: Go's injected literals have no position.
+            Injected::Cue(s) => {
+                let fi = self.add_file(self.display(&f.path), s, vec![(0, crate::data::NOPOS)]);
+                return Ok((fi, s.clone()));
+            }
+            _ => return Err(Error::msg("unsupported injected value")),
+        };
+        let mut t = crate::data::Text::default();
+        for l in labels {
+            t.text.push('{');
+            crate::data::quote(&mut t.text, l, '"');
+            t.text.push_str(": ");
+        }
+        let src = match &file.content {
+            Content::Text(s) => s.as_str(),
+            Content::Bytes(_) => "",
+        };
+        match (&file.content, file.kind) {
+            (Content::Bytes(b), _) => {
+                t.map
+                    .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
+                t.text.push('\'');
+                for &c in b {
+                    match c {
+                        b'\'' | b'\\' => {
+                            t.text.push('\\');
+                            t.text.push(char::from(c));
+                        }
+                        0x20..=0x7e => t.text.push(char::from(c)),
+                        _ => {
+                            let _ = write!(t.text, "\\x{c:02x}");
+                        }
+                    }
+                }
+                t.text.push('\'');
+            }
+            // CUE source from the host's embed decoder: a file, built as a struct of its
+            // declarations (Go's `BuildFile`, `internal.ToExpr`).
+            (_, FileKind::Cue) => {
+                t.text.push('{');
+                t.text.push_str(src);
+                t.text.push_str("\n}");
+            }
+            (_, FileKind::Text) => {
+                t.map
+                    .push((u32::try_from(t.text.len()).unwrap_or(u32::MAX), 0));
+                crate::data::quote(&mut t.text, crate::data::strip_bom(src), '"');
+            }
+            _ => {
+                let data = file
+                    .decode(cuecue_encoding::FileId(0))
+                    .map_err(|e| Error::msg(e.cue_message(&file.path)))?;
+                match data.documents().next() {
+                    Some(doc) => t.node(
+                        doc,
+                        src,
+                        matches!(file.kind, FileKind::Json | FileKind::Jsonl),
+                    ),
+                    // An empty YAML file.
+                    None => t.text.push_str("*null | _"),
+                }
+            }
+        }
+        for _ in labels {
+            t.text.push('}');
+        }
+        let shown = if file.kind == FileKind::Cue {
+            &t.text
+        } else {
+            src
+        };
+        // `cue` shows embedded files without `./`.
+        let display = self.display(&file.path);
+        let display = display.strip_prefix("./").unwrap_or(&display).to_owned();
+        let fi = self.add_file(display, shown, t.map);
+        Ok((fi, t.text))
+    }
+}
+
+/// The compiler's view of [`Context::parse_injections`].
+#[allow(clippy::type_complexity)]
+fn injections(
+    parsed: &[(u32, u32, bool, u32, cuecue_syntax::ParseResult, String)],
+) -> Vec<Injection<'_>> {
+    parsed
+        .iter()
+        .filter_map(|(file, at, decl, fi, p, text)| {
+            let expr = match p.ast[p.ast.file.decls].first() {
+                Some(cuecue_syntax::Decl::Embed(e)) => *e,
+                _ => return None,
+            };
+            Some(Injection {
+                file: *file,
+                at: *at,
+                decl: *decl,
+                ast_file: *fi,
+                ast: &p.ast,
+                src: text,
+                expr,
+            })
+        })
+        .collect()
+}
+
+/// The elements of a full label path `a: "b\(c)":`, split at top-level colons.
+fn split_path(l: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    let b = l.as_bytes();
+    let (mut start, mut i) = (0, 0);
+    while i < b.len() {
+        let c = b[i];
+        if stack.last() == Some(&b'"') {
+            match c {
+                b'\\' if b.get(i + 1) == Some(&b'(') => {
+                    stack.push(b'(');
+                    i += 1;
+                }
+                b'\\' => i += 1,
+                b'"' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        } else {
+            match c {
+                b'"' | b'(' | b'[' | b'{' => stack.push(c),
+                b')' | b']' | b'}' => {
+                    stack.pop();
+                }
+                b':' if stack.is_empty() => {
+                    out.push(&l[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// An exported value as CUE syntax.
+fn exported_cue(out: &mut String, e: &Exported) {
+    match e {
+        Exported::Null => out.push_str("null"),
+        Exported::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Exported::Num(n) => out.push_str(&n.to_cue()),
+        Exported::String(s) => crate::data::quote(out, s, '"'),
+        Exported::Bytes(b) => crate::data::quote_bytes(out, b),
+        Exported::List(xs) => {
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                exported_cue(out, x);
+            }
+            out.push(']');
+        }
+        Exported::Struct(fs) => {
+            out.push('{');
+            for (i, (k, x)) in fs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                crate::data::quote(out, k, '"');
+                out.push_str(": ");
+                exported_cue(out, x);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// The name Go gives a file when sorting positions: the absolute path of a loaded file
+/// (the loader's paths are relative to the filesystem root, `var/x.cue`); standard input
+/// stays `-`.
+fn abs_key(path: &str) -> String {
+    if path.starts_with('/') || path == "-" {
+        path.to_owned()
+    } else {
+        format!("/{path}")
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    #[test]
+    fn label_paths() {
+        assert_eq!(
+            super::split_path(r#"a: "x\(b: 1)y": c:"#),
+            ["a", r#" "x\(b: 1)y""#, " c"]
+        );
+    }
+
+    fn export_err(src: &str) -> Vec<(String, Vec<String>)> {
+        let mut ctx = super::Context::new();
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let e = ctx.export_json(v).unwrap_err();
+        e.diagnostics
+            .into_iter()
+            .map(|d| (d.msg, d.positions))
+            .collect()
+    }
+
+    #[test]
+    fn a_disjunction_down_to_one_value_has_no_default() {
+        // Go's crossProduct: the default of `(*1 | 2) & 1` does not carry into `| 3`.
+        let e = export_err("g: (*1 | 2) & 1\nh: g | 3\n");
+        assert!(e[0].0.starts_with("incomplete value 1 | 3"), "{e:?}");
+    }
+
+    #[test]
+    fn a_disjunct_fails_with_every_field_closedness_rejects() {
+        // Go's `checkTypos` joins all of a disjunct's disallowed fields into its error.
+        let e = export_err("#A: {x: *{a: 1} | {c: 1}}\n#B: {x: {b: 1}}\nc: #A & #B\n");
+        assert!(e[0].0.starts_with("3 errors in empty disjunction"), "{e:?}");
+        // A disallowed field's own fields are not allowed either, so it fails the disjunct
+        // and the fields after it go unchecked (`getReqSets`, `failsDisjunct`).
+        let e =
+            export_err("o: x: {y: {t: 1}}\nn: x: *{r: 1} | {y: q: 1}\n#O: o\n#N: n\n#B: #O & #N\n");
+        assert!(e[0].0.starts_with("3 errors in empty disjunction"), "{e:?}");
+    }
+
+    #[test]
+    fn kind_conflicts_name_what_set_the_kind() {
+        // Go's `kindExpr`: the value that last changed the kind, a predeclared range as one.
+        let e = export_err("a: int & 1 & \"a\"\nb: int8 & \"a\"\n");
+        let msgs: Vec<&str> = e.iter().map(|(m, _)| m.as_str()).collect();
+        assert!(
+            msgs.iter()
+                .any(|m| m.starts_with("conflicting values int and \"a\"")),
+            "{msgs:?}"
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.starts_with("conflicting values int8 and \"a\"")),
+            "{msgs:?}"
+        );
+        let (_, pos) = e.iter().find(|(m, _)| m.contains("int and")).unwrap();
+        assert_eq!(pos.len(), 2, "{pos:?}");
+    }
+
+    #[test]
+    fn error_positions() {
+        // The primary position first (here the interpolation), then the others sorted.
+        let e = export_err("a: int\nb: \"x\\(a)\"\n");
+        let (msg, pos) = &e[1];
+        assert!(msg.contains("invalid interpolation"), "{msg}");
+        assert_eq!(pos.len(), 2);
+        assert!(
+            pos[0].ends_with("2:4") && pos[1].ends_with("1:4"),
+            "{pos:?}"
+        );
+        // A selector error: the selector first, then the selected struct.
+        let e = export_err("x: {a: 1}\ny: x.b\n");
+        let (msg, pos) = &e[0];
+        assert!(msg.contains("undefined field: b"), "{msg}");
+        assert!(
+            pos[0].ends_with("2:6") && pos[1].ends_with("1:1"),
+            "{pos:?}"
+        );
+    }
+
+    #[test]
+    fn failed_bound_is_reported_at_the_bound_first() {
+        let e = export_err("b: 5\nb: <3\n");
+        let (msg, pos) = &e[0];
+        assert!(msg.contains("out of bound <3"), "{msg}");
+        assert!(
+            pos[0].ends_with("2:4") && pos[1].ends_with("1:4"),
+            "{pos:?}"
+        );
+    }
+
+    #[test]
+    fn builtin_over_its_own_struct_is_a_cycle_not_a_crash() {
+        let start = std::time::Instant::now();
+        let e = export_err(
+            "import \"list\"\nf: {\n\ta: 3\n\ttotal: list.Sum([for _, v in f {v}])\n}\n",
+        );
+        assert!(e[0].0.contains("structural cycle"), "{e:?}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn printing_recursive_optional_field_terminates() {
+        let mut ctx = super::Context::new();
+        let v = ctx
+            .compile_str("x.cue", "Foo: {foo?: Foo, bar: string}\n")
+            .unwrap();
+        let opts = crate::PrintOptions {
+            optional: true,
+            ..crate::PrintOptions::default()
+        };
+        assert!(ctx.print(v, &opts).contains("foo?:"));
+    }
+    #[test]
+    fn yaml_tags_and_positions() {
+        let mut ctx = super::Context::new();
+        let src = "f: \"x\" @yaml(,tag=\"!F\")\nd: {\"y\", @yaml(,tag=\"!D\")}\n\
+                   e: {\"z\", @yaml(,tag=\"!D\")} @yaml(,tag=\"!E\")\nr: s: 1\n";
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        let e = ctx.export(v).unwrap();
+        let tags = ctx.yaml_tags(v, &e).unwrap();
+        assert_eq!(
+            tags,
+            [
+                (vec![0], "!F".to_owned()),
+                (vec![1], "!D".to_owned()),
+                (vec![2], "!E".to_owned()),
+            ]
+        );
+        let c = ctx
+            .compile_str("y.cue", "a: \"x\" @yaml(,tag=\"!A\") @yaml(,tag=\"!B\")\n")
+            .unwrap();
+        let e = ctx.export(c).unwrap();
+        assert_eq!(
+            ctx.yaml_tags(c, &e).unwrap_err().to_string(),
+            "yaml: conflicting tags \"!A\" and \"!B\":\n    ./y.cue:1:25"
+        );
+        // Leading attributes of a file without a package clause tag the file's value.
+        let f = ctx
+            .compile_str("z.cue", "@yaml(,tag=\"!Doc\")\na: 1\n")
+            .unwrap();
+        let e = ctx.export(f).unwrap();
+        assert_eq!(ctx.yaml_tags(f, &e).unwrap(), [(vec![], "!Doc".to_owned())]);
+        assert_eq!(ctx.position(v, "r.s").as_deref(), Some("./x.cue:4:4"));
+    }
+}

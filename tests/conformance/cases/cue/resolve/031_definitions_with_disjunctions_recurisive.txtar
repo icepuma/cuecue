@@ -1,0 +1,17 @@
+# source: cue-src/testdata/resolve/031_definitions_with_disjunctions_recurisive.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Foo: {
+	x: {
+		field: int
+
+		{a: 1} |
+		{b: 2}
+	}
+	x: c: 3
+} @test(eq, {
+	x: {field: int, c: 3, a: 1} | {field: int, c: 3, b: 2}
+})
+-- expect/export.json --
+{}

@@ -1,0 +1,43 @@
+# source: cue-src/testdata/cycle/issue4430.txtar
+cmd: export
+arg: in.cue
+arg: comprehension.cue
+-- in/in.cue --
+lib: {
+	IMPORT: objects: _
+	objects: ({} & IMPORT).objects
+}
+
+c2: objects: {
+	name: len(data)
+	data: {}
+}
+
+c1: lib & {IMPORT: c2} @test(eq, {IMPORT: {objects: {name: 0, data: {}}}, objects: {name: 0, data: {}}})
+
+c0: lib & {IMPORT: c1} @test(eq, {IMPORT: {IMPORT: {objects: {name: 0, data: {}}}, objects: {name: 0, data: {}}}, objects: {name: 0, data: {}}})
+-- in/comprehension.cue --
+// As above, but through a comprehension, as in the original reproducer:
+// the conjunct is evaluated in the node's own environment.
+comp: {
+	lib: {
+		IMPORT: [...]
+		objects: [
+			for _, imp in IMPORT
+			for _, obj in ({} & imp).objects {obj},
+		]
+	}
+	c2: objects: [{
+		name: len(data)
+		data: {}
+	}]
+	c1: lib & {IMPORT: [c2]}
+	c0: lib & {IMPORT: [c1]}
+
+	OUT: c0.objects @test(eq, [{name: 0, data: {}}])
+}
+-- expect/error --
+lib.IMPORT.objects: incomplete value _:
+    ./in.cue:2:19
+lib.objects: incomplete value _:
+    ./in.cue:3:11

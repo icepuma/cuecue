@@ -1,0 +1,574 @@
+//! The value store: arenas of vertices and environments addressed by `u32` ids.
+//!
+//! A [`Vertex`] is a node of the value graph (Go `adt.Vertex`): a field, list element, or
+//! temporary value. It holds its declared conjuncts (expression + environment + closedness
+//! context), and after evaluation its arcs, scalar state, closedness groups and status.
+//! [`Env`]s are the runtime scopes a struct literal is evaluated in: `up` links the lexical
+//! parent, `vertex` is the struct the literal was evaluated into, so a reference `up: n` finds its
+//! struct by walking `n` environments up.
+
+use std::sync::Arc;
+
+use crate::error::Bottom;
+use crate::hash::FxMap;
+use crate::ir::{ArcType, ExprId, Pos};
+use crate::kind::{DefaultMode, Kind};
+use crate::label::Label;
+use crate::value::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct VertexId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct EnvId(pub u32);
+
+/// A closedness group (see `closedness.rs`). `GroupId(0)` is "no group".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub(crate) struct GroupId(pub u32);
+
+impl GroupId {
+    pub(crate) const NONE: GroupId = GroupId(0);
+
+    pub(crate) fn is_none(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// Where a conjunct came from (Go's `defID` with the `outerID` and `FromEmbed` it is
+/// scheduled with): an entry of `Engine::defs`, whose chain of parents gives the positions of
+/// the references, embeddings and struct scopes that led to it, for messages
+/// (`posInfo.AncestorPositions`). Provenance only: it never tells conjuncts apart, so equality
+/// and hashing ignore it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DefId {
+    pub id: u32,
+    /// Inside a struct scope of the node (Go's `outerID != 0`).
+    pub outer: bool,
+    /// An embedding of a struct literal (Go's `FromEmbed`).
+    pub from_embed: bool,
+    /// Go's typo-check `defID` of the conjunct, for statistics only (see `engine/stats.rs`).
+    pub stat: u32,
+}
+
+impl PartialEq for DefId {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DefId {}
+
+impl std::hash::Hash for DefId {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+/// The closedness context a conjunct is evaluated in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub(crate) struct CloseCtx {
+    /// The group the conjunct's declarations belong to.
+    pub group: GroupId,
+    /// Inside a spread (`x...`): closedness of referenced values is dropped at every level.
+    pub open: bool,
+    /// The first reference followed to reach this conjunct (Go's oldest `CycleInfo.Refs`),
+    /// inherited by child fields. Field order places structs reached through it there.
+    pub via: Option<ExprId>,
+    /// The kind of cycle the conjunct is in (Go's `CycleInfo.CycleType`), inherited by child
+    /// fields.
+    pub cycle: CycleType,
+    /// The references followed to reach the conjunct, newest first (Go's `CycleInfo.Refs`),
+    /// inherited by child fields.
+    pub refs: RefId,
+    /// Where the conjunct came from, for messages.
+    pub def: DefId,
+}
+
+impl CloseCtx {
+    /// Go's `CycleInfo.IsCyclic`.
+    pub(crate) fn is_cyclic(&self) -> bool {
+        self.cycle == CycleType::Cyclic
+    }
+
+    /// Go's `setOptional`: an optional field, pattern constraint or disjunction term may go
+    /// round a cycle once more.
+    pub(crate) fn set_optional(&mut self) {
+        if self.cycle == CycleType::No {
+            self.cycle = CycleType::Optional;
+        }
+    }
+}
+
+/// Go's `CyclicType`: it may only increase for child conjuncts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub(crate) enum CycleType {
+    #[default]
+    No,
+    /// An optional conjunct (`setOptional`): a cycle makes it `Maybe` instead of `Cyclic`.
+    Optional,
+    /// An optional conjunct that went round a cycle once.
+    Maybe,
+    /// A structural cycle.
+    Cyclic,
+}
+
+/// A node of a reference chain (Go's `RefNode`) in [`crate::engine::Engine::refs`]; 0 ends
+/// the chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub(crate) struct RefId(pub u32);
+
+/// Go's `RefNode`: reference `x` resolved to `arc` while evaluating `node`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RefNode {
+    pub x: ExprId,
+    pub arc: VertexId,
+    pub node: VertexId,
+    pub next: RefId,
+    pub depth: u32,
+}
+
+/// A struct literal unified into a vertex (Go's `StructInfo`), for field order.
+#[derive(Clone, Debug)]
+pub(crate) struct StructRec {
+    /// The `Ir::Struct` expression.
+    pub lit: ExprId,
+    pub sid: crate::ir::StructId,
+    /// The comprehension firing that yielded it, or 0.
+    pub comp: u32,
+    /// How many more times it was unified in.
+    pub repeats: u32,
+    /// The environment of its declarations (the scope its `let`s are bound in), and those of
+    /// each repeat.
+    pub env: EnvId,
+    pub repeat_envs: Vec<EnvId>,
+    /// Added through a definition (Go's `StructInfo.fromDef`).
+    pub from_def: bool,
+}
+
+/// What a conjunct holds.
+#[derive(Clone, Debug)]
+pub(crate) enum ConjExpr {
+    Expr(ExprId),
+    /// An already evaluated value (builtin results, comprehension variables, values from the
+    /// host).
+    Value(Value),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Conjunct {
+    pub expr: ConjExpr,
+    pub env: EnvId,
+    pub close: CloseCtx,
+}
+
+/// Evaluation progress of a vertex.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Status {
+    Unprocessed,
+    /// Conjuncts are being processed; arcs found so far are visible.
+    Expanding,
+    /// All conjuncts processed: arcs, scalar state and disjunctions are known.
+    Expanded,
+    /// Children are being finalized.
+    Finalizing,
+    /// Fully evaluated, recursively.
+    Final,
+}
+
+/// A runtime scope.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Env {
+    pub up: Option<EnvId>,
+    pub vertex: VertexId,
+    /// For pattern constraints and dynamic fields: the label of the field being evaluated.
+    pub label: Option<Label>,
+}
+
+/// One alternative of an evaluated disjunction.
+#[derive(Clone, Debug)]
+pub(crate) struct Disjunct {
+    pub value: Value,
+    pub mode: DefaultMode,
+}
+
+/// A recorded pattern constraint `[filter]: value`.
+#[derive(Clone, Debug)]
+pub(crate) struct Pattern {
+    pub filter: ExprId,
+    pub value: ExprId,
+    pub env: EnvId,
+    pub close: CloseCtx,
+}
+
+/// Which labels a closedness group allows in one vertex.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Allowed {
+    pub group: GroupId,
+    pub labels: Vec<Label>,
+    /// Indices into the vertex's patterns.
+    pub patterns: Vec<u32>,
+    pub open: bool,
+}
+
+/// See [`Extra::call_part`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallPart {
+    Result,
+    Args,
+}
+
+/// What last changed the kind of a vertex (Go's `nodeContext.kindExpr`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KindExpr {
+    /// Not tracked: messages describe the vertex by its value.
+    #[default]
+    None,
+    /// The scalar of the vertex.
+    Scalar,
+    /// A type (`int`).
+    Basic(Kind),
+    /// A predeclared range (`int8`), by its expression in [`Program::ranges`].
+    ///
+    /// [`Program::ranges`]: crate::ir::Program::ranges
+    Range(ExprId),
+    /// [`Extra::kind_constraint`].
+    Constraint,
+    /// The struct or list literal ([`Extra::literal`]).
+    Literal,
+    /// A vertex unified in as a value without a literal (Go's `kindExpr` holding the
+    /// `Vertex`, such as data a validator made), printed as its value.
+    Vertex(VertexId),
+}
+
+/// Rarely used vertex state, boxed to keep [`Vertex`] small.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Extra {
+    /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
+    pub temp_of: Option<ExprId>,
+    /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
+    /// the result take the path of the call site followed by their path within the
+    /// result; errors at or under the arguments take the path of the call site.
+    pub call_part: Option<CallPart>,
+    /// All arcs exist although the vertex is still being evaluated (patterns pending).
+    pub fields_known: bool,
+    /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running
+    /// or deferred: they may still add conjuncts. Each is counted from when its struct
+    /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
+    pub comps_active: u32,
+    /// The vertex's error when it is only that of comprehensions still blocked when it was
+    /// expanded (Go keeps their tasks, and the error in `nodeContext.errs`, until the node is
+    /// finalized): a lookup before then reads the fields so far.
+    pub blocked_err: Option<std::sync::Arc<crate::error::Bottom>>,
+    /// The field set was iterated over while still being evaluated (Go's
+    /// `frozen&fieldSetKnown`): where, and the fields its comprehensions declared then
+    /// (Go's pending arcs), the only ones that may still be added.
+    pub frozen: Option<(Pos, Vec<Label>)>,
+    /// Comprehensions (by body) that last waited on another vertex still being evaluated,
+    /// with the fields they declare: Go's pending arcs whose parent task is blocked.
+    pub blocked: Vec<(ExprId, VertexId, Vec<Label>)>,
+    pub patterns: Vec<Pattern>,
+    pub allowed: Vec<Allowed>,
+    /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
+    pub constraints: Vec<(Value, Pos)>,
+    /// `...T` element constraints of open lists.
+    pub list_rest: Vec<(ExprId, EnvId, CloseCtx)>,
+    pub disjuncts: Vec<Disjunct>,
+    /// For disjunct vertices: the term chosen for each disjunction.
+    pub choices: Vec<(DisjKey, u32)>,
+    /// For disjunct vertices: disjunctions of the vertex not chosen yet, left out (later
+    /// steps of the cross product).
+    pub deferred: Vec<DisjKey>,
+    /// For disjunct vertices: the default mode of the cross product so far (Go's
+    /// `defaultMode` handed to a disjunct).
+    pub left_mode: crate::kind::DefaultMode,
+    /// For disjunct vertices entered with no default mode: the mode their own disjunctions
+    /// gave them on coming down to one result (Go sets the disjunct node's `defaultMode`).
+    pub own_mode: Option<crate::kind::DefaultMode>,
+    /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
+    /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
+    pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
+    /// An operand reference not reached through a cycle read the vertex while it was not yet
+    /// evaluated (Go's `processRef` setting `hasNonCycle`): a lookup counts as new structure.
+    pub looked_up: bool,
+    /// Closedness was checked (Go's `checkTypos` runs once a node is complete).
+    pub typos_checked: bool,
+    /// For disjunct vertices: evaluated only in part (Go's `attemptOnly` run mode), as a
+    /// step before the last of the cross product. Disjunctions within it do not finalize.
+    pub attempt_only: bool,
+    /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
+    pub kind_conflict: bool,
+    /// The bound or validator that is the [`Vertex::kind_expr`].
+    pub kind_constraint: Option<Value>,
+    /// Struct literals unified in, in order.
+    pub structs: Vec<StructRec>,
+    /// The `let` clauses of those literals, as Go's let arcs: (let, how many arcs there
+    /// were when its first conjunct came, the reference the literal came through).
+    pub let_arcs: Vec<(crate::ir::LetId, u32, Option<ExprId>)>,
+    /// The length of a closed list.
+    pub list_len: Option<u32>,
+    /// Where a computed list (a builtin result) set `list_len`: Go reports length conflicts
+    /// there.
+    pub list_len_computed: Option<crate::ir::Pos>,
+    /// A length conflict was reported (Go's `invalidListLength` stops there).
+    pub list_len_err: bool,
+    /// The first struct or list literal unified in (how Go names the value in messages).
+    pub literal: Option<ExprId>,
+    /// `...T` element constraints with the index they start at.
+    pub list_rest_start: Vec<u32>,
+    /// Where the positions of the scalar start in `Vertex::pos`: those before are of the
+    /// types noted earlier, which are no part of the scalar (Go's `n.scalar`).
+    pub scalar_from: u32,
+    /// For the vertex of a `let`: its label in error paths (Go's let arc label).
+    pub let_label: Option<Label>,
+    /// Go's `AddChildError` (a `ChildError` `BaseValue`): the first fatal error of a field
+    /// that `faultsParent`, with the vertex it arose in. Set when the vertex is finalized.
+    pub child_err: Option<(VertexId, Arc<Bottom>)>,
+}
+
+/// Identifies a disjunction within a vertex's conjuncts, so disjunct vertices can pick one of
+/// its terms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum DisjKey {
+    /// The `n`-th disjunction of an expression met while evaluating a vertex. Environments
+    /// are not part of the key: those of the vertex itself (and comprehension bindings) are
+    /// recreated in each disjunct, while conjuncts are processed in the same order.
+    Expr(ExprId, u32),
+    Value(VertexId),
+}
+
+/// A node of the value graph.
+#[derive(Clone, Debug)]
+pub(crate) struct Vertex {
+    pub label: Label,
+    pub parent: Option<VertexId>,
+    /// This vertex or an ancestor evaluates an inline expression ([`Extra::temp_of`]). Kept
+    /// by [`Store::new_vertex`], [`Store::set_parent`] and [`Store::mark_temp`], so the engine
+    /// does not walk to the root for it on every expansion.
+    pub in_temp: bool,
+    pub arc_type: ArcType,
+    pub status: Status,
+    pub conjuncts: Vec<Conjunct>,
+    pub arcs: Vec<VertexId>,
+    /// Basic kinds still possible.
+    pub kind: Kind,
+    /// The concrete scalar, if any.
+    pub scalar: Option<Value>,
+    /// Where the scalar came from (Go's `Pos` of the scalar value).
+    pub scalar_pos: Pos,
+    /// The error, if the vertex evaluated to bottom.
+    pub err: Option<Arc<Bottom>>,
+    /// Set when the vertex was replaced by another (structure sharing, single disjunct).
+    pub forward: Option<VertexId>,
+    /// `forward` is structure sharing (see `share.rs`).
+    pub shared: bool,
+    /// Shared only through opened references (Go's `OpenedShared`).
+    pub opened_shared: bool,
+    /// Shared through a reference naming a definition (Go's `ClosedShared`).
+    pub closed_shared: bool,
+    /// The vertex is an evaluated disjunction with several remaining disjuncts.
+    pub is_disjunction: bool,
+    /// List: the vertex had a list literal; `closed_len` is the length when no `...` was seen.
+    pub is_list: bool,
+    pub list_open: bool,
+    /// The vertex had a struct literal.
+    pub is_struct: bool,
+    /// The vertex is a disjunct being evaluated (not a field of the tree).
+    pub is_disjunct: bool,
+    /// What last changed the kind (Go's `nodeContext.kindExpr`), which kind conflicts name.
+    pub kind_expr: KindExpr,
+    /// Where [`Vertex::kind_expr`] is written.
+    pub kind_pos: Pos,
+    /// Positions of the conjuncts that determined the value, for messages.
+    pub pos: Vec<Pos>,
+    /// Where the conjuncts that last set the kind and the scalar came from (Go's `kindID`,
+    /// `scalarID`), for messages.
+    pub kind_def: u32,
+    pub scalar_def: u32,
+    pub extra: Option<Box<Extra>>,
+}
+
+impl Vertex {
+    pub(crate) fn new(label: Label, parent: Option<VertexId>) -> Vertex {
+        Vertex {
+            label,
+            parent,
+            arc_type: ArcType::NotPresent,
+            status: Status::Unprocessed,
+            conjuncts: Vec::new(),
+            arcs: Vec::new(),
+            kind: Kind::TOP,
+            scalar: None,
+            scalar_pos: Pos::NONE,
+            err: None,
+            forward: None,
+            shared: false,
+            opened_shared: false,
+            closed_shared: false,
+            is_disjunction: false,
+            is_list: false,
+            list_open: false,
+            is_struct: false,
+            is_disjunct: false,
+            kind_expr: KindExpr::None,
+            kind_pos: Pos::NONE,
+            pos: Vec::new(),
+            kind_def: 0,
+            scalar_def: 0,
+            extra: None,
+            in_temp: false,
+        }
+    }
+
+    pub(crate) fn extra(&mut self) -> &mut Extra {
+        self.extra.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn patterns(&self) -> &[Pattern] {
+        self.extra.as_ref().map_or(&[], |e| &e.patterns)
+    }
+
+    pub(crate) fn disjuncts(&self) -> &[Disjunct] {
+        self.extra.as_ref().map_or(&[], |e| &e.disjuncts)
+    }
+
+    pub(crate) fn constraints(&self) -> &[(Value, Pos)] {
+        self.extra.as_ref().map_or(&[], |e| &e.constraints)
+    }
+
+    pub(crate) fn allowed(&self) -> &[Allowed] {
+        self.extra.as_ref().map_or(&[], |e| &e.allowed)
+    }
+}
+
+/// Arenas of one evaluation.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Store {
+    pub(crate) vertices: Vec<Vertex>,
+    pub(crate) envs: Vec<Env>,
+    /// Index from (parent, label) to arc for vertices with many arcs.
+    pub(crate) arc_index: FxMap<(VertexId, Label), VertexId>,
+    /// Arcs of vertices evaluated again, by parent and label, until their parent adds them
+    /// back ([`Store::recycle`]).
+    pub(crate) recycled: FxMap<(VertexId, Label), VertexId>,
+}
+
+/// Arc count above which lookups go through `arc_index`.
+pub(crate) const INDEX_THRESHOLD: usize = 8;
+
+impl Store {
+    pub(crate) fn new_vertex(&mut self, label: Label, parent: Option<VertexId>) -> VertexId {
+        let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
+        let mut x = Vertex::new(label, parent);
+        x.in_temp = parent.is_some_and(|p| self.v(p).in_temp);
+        self.vertices.push(x);
+        id
+    }
+
+    /// Makes `v` the vertex evaluating the inline expression `e`.
+    pub(crate) fn mark_temp(&mut self, v: VertexId, e: ExprId) {
+        let x = self.vm(v);
+        x.extra().temp_of = Some(e);
+        x.in_temp = true;
+    }
+
+    /// Moves `v` under `parent`, updating [`Vertex::in_temp`] below it.
+    pub(crate) fn set_parent(&mut self, v: VertexId, parent: Option<VertexId>) {
+        self.vm(v).parent = parent;
+        let mut stack = vec![v];
+        while let Some(w) = stack.pop() {
+            let x = self.v(w);
+            let in_temp = x.extra.as_ref().is_some_and(|e| e.temp_of.is_some())
+                || x.parent.is_some_and(|p| self.v(p).in_temp);
+            if in_temp != x.in_temp || w == v {
+                stack.extend(x.arcs.iter().copied());
+                self.vm(w).in_temp = in_temp;
+            }
+        }
+    }
+
+    pub(crate) fn new_env(&mut self, env: Env) -> EnvId {
+        let id = EnvId(u32::try_from(self.envs.len()).unwrap_or(u32::MAX));
+        self.envs.push(env);
+        id
+    }
+
+    pub(crate) fn v(&self, id: VertexId) -> &Vertex {
+        &self.vertices[id.0 as usize]
+    }
+
+    pub(crate) fn vm(&mut self, id: VertexId) -> &mut Vertex {
+        &mut self.vertices[id.0 as usize]
+    }
+
+    pub(crate) fn env(&self, id: EnvId) -> &Env {
+        &self.envs[id.0 as usize]
+    }
+
+    /// Follows forwarding to the vertex that holds the value.
+    pub(crate) fn deref(&self, mut id: VertexId) -> VertexId {
+        while let Some(f) = self.v(id).forward {
+            id = f;
+        }
+        id
+    }
+
+    /// [`Store::deref`] up to a vertex that shares another (Go's `DerefNonShared`).
+    pub(crate) fn deref_unshared(&self, mut id: VertexId) -> VertexId {
+        while !self.v(id).shared
+            && let Some(f) = self.v(id).forward
+        {
+            id = f;
+        }
+        id
+    }
+
+    /// The arc of `v` with `label`, without evaluating anything.
+    pub(crate) fn arc(&self, v: VertexId, label: Label) -> Option<VertexId> {
+        let vx = self.v(v);
+        if vx.arcs.len() > INDEX_THRESHOLD {
+            return self.arc_index.get(&(v, label)).copied();
+        }
+        vx.arcs.iter().copied().find(|&a| self.v(a).label == label)
+    }
+
+    /// Adds a new arc to `v`.
+    /// Keeps the arcs of a vertex evaluated again for its new evaluation: Go adds to the
+    /// same arcs, so a reference bound to one (a `for` variable, structure sharing) sees
+    /// the value it gets. Until the vertex adds a label back ([`Store::push_arc`]), its old
+    /// arc keeps its old state for those still reading it; one still evaluating then is left
+    /// to finish on its own.
+    pub(crate) fn recycle(&mut self, arcs: Vec<VertexId>) {
+        for a in arcs {
+            let x = self.v(a);
+            if let Some(p) = x.parent {
+                self.recycled.insert((p, x.label), a);
+            }
+        }
+    }
+
+    pub(crate) fn push_arc(&mut self, v: VertexId, label: Label) -> VertexId {
+        let a = match self.recycled.remove(&(v, label)) {
+            Some(a) if !matches!(self.v(a).status, Status::Expanding | Status::Finalizing) => {
+                let x = self.vm(a);
+                let in_temp = x.in_temp;
+                let arcs = std::mem::take(&mut x.arcs);
+                *x = Vertex::new(label, Some(v));
+                x.in_temp = in_temp;
+                self.recycle(arcs);
+                a
+            }
+            _ => self.new_vertex(label, Some(v)),
+        };
+        let n = self.v(v).arcs.len();
+        if n == INDEX_THRESHOLD {
+            let arcs = self.v(v).arcs.clone();
+            for x in arcs {
+                let l = self.v(x).label;
+                self.arc_index.insert((v, l), x);
+            }
+        }
+        self.vm(v).arcs.push(a);
+        if n >= INDEX_THRESHOLD {
+            self.arc_index.insert((v, label), a);
+        }
+        a
+    }
+}

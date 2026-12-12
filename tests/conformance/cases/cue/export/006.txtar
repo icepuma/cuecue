@@ -1,0 +1,15 @@
+# source: cue-src/testdata/export/006.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{a: {b: 2.0, s: "abc"}, b: a.b, c: a.c, d: a["d"], e: a.t[2:3]}
+-- expect/error --
+c: undefined field: c:
+    ./in.cue:1:38
+    ./in.cue:1:2
+d: undefined field: d:
+    ./in.cue:1:46
+    ./in.cue:1:2
+e: undefined field: t:
+    ./in.cue:1:57
+    ./in.cue:1:2

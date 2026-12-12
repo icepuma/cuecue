@@ -1,0 +1,10 @@
+exit 0
+{
+    "pi": 3.1415,
+    "plus": 1.23,
+    "minus": -4.56,
+    "exponent": 1E+67,
+    "exponent_plus": 5E+20,
+    "exponent_minus": -0.0002,
+    "exponent_dot": 6.789E-30
+}

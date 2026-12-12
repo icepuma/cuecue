@@ -1,0 +1,21 @@
+# source: cue-src/testdata/cycle/issue4373.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+t: {a: 0, out: 1} | {
+	a: [_]
+	out: (t & {a: a[0]}).out
+} | {
+	a: [_]
+	out: (t & {a: a[0]}).out
+}
+
+out: (t & {a: 0}).out @test(eq, 1)
+-- expect/export.json --
+{
+    "t": {
+        "a": 0,
+        "out": 1
+    },
+    "out": 1
+}

@@ -1,0 +1,12 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_e_hidden.txtar
+cmd: export
+arg: -e
+arg: _a
+-- in/dep.cue --
+package dep
+
+_a: 34
+-- in/tst.cue --
+_a: 34
+-- expect/export.json --
+34

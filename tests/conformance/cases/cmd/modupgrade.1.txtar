@@ -1,0 +1,54 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/modupgrade.txtar
+cmd: export
+arg: .
+-- in/cue.mod/module.cue --
+module: "mod.test"
+
+language: version: "v0.14.0"
+
+-- in/in.cue --
+package foo
+
+#A: a: int
+#B: b: int
+
+#X: {
+	#A // foo
+
+	// bar
+	#B
+	c: string
+}
+
+Y: [Name=string]: n?: Name
+
+out: #X & {a: 1, b: 2, c: "c"}
+-- in/expect/outmod --
+module: "mod.test"
+language: version: "v0.18.0"
+-- in/expect/out --
+package foo
+
+#A: a: int
+#B: b: int
+
+#X: {
+	#A... // foo
+
+	// bar
+	#B...
+	c: string
+}
+
+Y: [string]~(Name,_): n?: Name
+
+out: #X & {a: 1, b: 2, c: "c"}
+-- expect/export.json --
+{
+    "Y": {},
+    "out": {
+        "a": 1,
+        "b": 2,
+        "c": "c"
+    }
+}

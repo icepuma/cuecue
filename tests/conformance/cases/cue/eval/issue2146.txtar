@@ -1,0 +1,92 @@
+# source: cue-src/testdata/eval/issue2146.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+p1: {
+	#A: {
+		x?: int
+		y?: int
+
+		let list = [x, y]
+		all:  [for v in list if v != _|_ {v}]
+
+		*{
+			x?: _|_
+			y:  1
+		} | _
+	}
+
+	a: #A & { x: 3 }
+	b: #A & a
+	@test(eq, {
+		#A: *{
+			y: 1, all: [1], x?: _|_ @test(err, code=user, contains="explicit error", pos=[9:8])
+		} | {
+			x?: int, y?: int, all: []
+		}
+		a: {x: 3, y?: int, all: [3]}
+		b: {x: 3, y?: int, all: [3]}
+	})
+}
+p2: {
+	#A: {
+		x?: int
+		y?: int
+
+		let list = [x, y]
+		all:  [for v in list if v != _|_ {v}]
+
+		_ | *{
+			x?: _|_
+			y:  1
+		}
+	}
+
+	a: #A & { x: 3, y: 2 }
+	b: #A & a
+	@test(eq, {
+		#A: *{
+			y: 1, all: [1], x?: _|_ @test(err, code=user, contains="explicit error")
+		} | {
+			x?: int, y?: int, all: []
+		}
+		a: {x: 3, y: 2, all: [3, 2]}
+		b: {x: 3, y: 2, all: [3, 2]}
+	})
+}
+
+-- expect/export.json --
+{
+    "p1": {
+        "a": {
+            "x": 3,
+            "all": [
+                3
+            ]
+        },
+        "b": {
+            "x": 3,
+            "all": [
+                3
+            ]
+        }
+    },
+    "p2": {
+        "a": {
+            "x": 3,
+            "y": 2,
+            "all": [
+                3,
+                2
+            ]
+        },
+        "b": {
+            "x": 3,
+            "y": 2,
+            "all": [
+                3,
+                2
+            ]
+        }
+    }
+}

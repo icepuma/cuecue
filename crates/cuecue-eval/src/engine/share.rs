@@ -1,0 +1,331 @@
+//! Structure sharing, ported from Go's evalv3 (`internal/core/adt/share.go`).
+//!
+//! A reference met while a vertex `v` holds nothing else makes `v` share the vertex `w` it
+//! denotes instead of copying `w`'s conjuncts (`shareIfPossible`). `w` is not evaluated then:
+//! `v` holds the reference until its conjuncts are all processed. A later reference to the
+//! same vertex, or to a definition `w` was already directly unified with, keeps sharing
+//! (`addShared`, `sharedClosedBy`); any other conjunct ends it, and the held references are
+//! unified in as usual (`unshare`). If sharing survives, `v` forwards to `w`
+//! (`finalizeSharing`) and takes its value and field order.
+//!
+//! This turns reference chains and fan-ins (billion laughs, `deps: [a0, b0]` graphs) from
+//! exponential into linear. Sharing is refused where it could change the result: a
+//! closedness context on the reference, a target that is not part of the tree (inline values,
+//! `let`, disjuncts being evaluated), a target among the vertex's ancestors or descendants, a
+//! reference cycle through an ancestor, and a vertex that already has fields or an error.
+
+use crate::engine::Engine;
+use crate::engine::unify::NodeCtx;
+use crate::error::{Bottom, ErrCode};
+use crate::ir::{ExprId, Ir};
+use crate::store::{CloseCtx, ConjExpr, Status, VertexId};
+
+impl Engine {
+    /// Whether the vertex being expanded can share `w` (Go's `shareIfPossible`).
+    pub(crate) fn can_share(&self, ctx: &NodeCtx, w: VertexId, close: CloseCtx) -> bool {
+        let v = ctx.v;
+        let x = self.store.v(v);
+        if ctx.no_share
+            || self.open_inline
+            || ctx.share.is_some()
+            || !x.arcs.is_empty()
+            || x.err.is_some()
+            || x.extra.as_ref().is_some_and(|e| e.temp_of.is_some())
+        {
+            return false;
+        }
+        // Go: a cyclic conjunct is evaluated further, to recognize a structural cycle, in a
+        // node that is not rooted.
+        if close.is_cyclic() && !self.rooted(v) {
+            return false;
+        }
+        // Go: an open value is not shared into a recursively closed node (`#def: sub: reg`), as
+        // the node would take its closedness from it; a target closed by a definition, or by
+        // a conjunct from or naming one (`closedByConjunct`), may be.
+        // ponytail: Go reads `ClosedRecursive` flags as evaluation has set them so far (a
+        // vertex takes its parent's when its evaluation starts); the closedness context of
+        // the reference and the target's definition label stand in for them.
+        let t = self.store.deref(w);
+        if !close.group.is_none() && !self.store.v(t).label.is_def() && !self.closed_by_conjunct(t)
+        {
+            return false;
+        }
+        // Go: sharing a let is not supported.
+        !self.let_vertices.contains(&t)
+            && !self.store.v(w).conjuncts.is_empty()
+            && t != v
+            && !self.is_ancestor(t, v)
+            && !self.is_ancestor(v, t)
+            && self.rooted(w)
+    }
+
+    /// Go's `Vertex.ClosedRecursive`: `v` is a definition, closed by one (a closedness group
+    /// closing recursively), or its parent is closed recursively.
+    pub(crate) fn closed_recursive(&self, v: VertexId) -> bool {
+        let mut cur = Some(v);
+        while let Some(x) = cur {
+            let vx = self.store.v(x);
+            if vx.label.is_def()
+                || vx.allowed().iter().any(|a| {
+                    !a.open
+                        && self.groups.closing(a.group)
+                            == crate::engine::closedness::Closing::Recursively
+                })
+            {
+                return true;
+            }
+            cur = vx.parent;
+        }
+        false
+    }
+
+    /// Go's `Vertex.closedByConjunct`: `v`, not evaluated yet, has a conjunct from a
+    /// definition or one directly referring to a definition, which closes it once resolved.
+    fn closed_by_conjunct(&self, v: VertexId) -> bool {
+        let x = self.store.v(v);
+        if x.status != Status::Unprocessed {
+            return false;
+        }
+        x.conjuncts.iter().any(|c| {
+            if self.groups.closing(c.close.group) == crate::engine::closedness::Closing::Recursively
+            {
+                return true;
+            }
+            // Go's `directExpr`: neither opened nor embedded.
+            let ConjExpr::Expr(e) = c.expr else {
+                return false;
+            };
+            if c.close.open || c.close.def.from_embed {
+                return false;
+            }
+            let mut ops = Vec::new();
+            self.and_operands(e, &mut ops);
+            ops.into_iter().any(|x| self.names_definition(x))
+        })
+    }
+
+    /// Whether a reference to `w` keeps the sharing of the vertex being expanded: it denotes
+    /// the shared vertex, or a definition that vertex is already an instance of.
+    pub(crate) fn keeps_sharing(&mut self, ctx: &NodeCtx, w: VertexId, close: CloseCtx) -> bool {
+        let Some(s) = ctx.share else {
+            return false;
+        };
+        // The shared vertex again (Go's `deref(n.node) == deref(arc)`), opened or not.
+        if close.group.is_none() && self.store.deref(w) == self.store.deref(s) {
+            return true;
+        }
+        // A definition closes nothing more than it already did; not so through an opened
+        // reference, which the definition re-closes.
+        let opened = close.open || ctx.shared.iter().all(|e| e.1.open);
+        !opened && self.shared_closed_by(s, w)
+    }
+
+    /// Whether `v`, or a vertex it shares, shares through an opened reference, stopping at
+    /// one sharing a definition (Go's `Vertex.sharesOpened`). A reference to it is opened:
+    /// it denotes `v` itself, not the vertex shared.
+    pub(crate) fn shares_opened(&self, mut v: VertexId) -> bool {
+        loop {
+            let x = self.store.v(v);
+            if x.closed_shared || !x.shared {
+                return false;
+            }
+            if x.opened_shared {
+                return true;
+            }
+            match x.forward {
+                Some(f) => v = f,
+                None => return false,
+            }
+        }
+    }
+
+    /// Whether `e` refers to a definition or into one (Go's `IsDef`).
+    pub(crate) fn names_definition(&self, e: ExprId) -> bool {
+        match self.prog.ir(e) {
+            Ir::FieldRef { label, .. } => label.is_def(),
+            Ir::Selector { x, label } => label.is_def() || self.names_definition(*x),
+            Ir::Index { x, .. } => self.names_definition(*x),
+            _ => false,
+        }
+    }
+
+    /// Ends sharing for the vertex being expanded: no later reference shares, and the held
+    /// ones are unified in (Go's `unshare`).
+    pub(crate) fn unshare_ctx(&mut self, ctx: &mut NodeCtx) {
+        ctx.no_share = true;
+        if ctx.share.is_none() {
+            return;
+        }
+        self.stat_shared(ctx);
+        ctx.share = None;
+        for (w, close, pos) in std::mem::take(&mut ctx.shared) {
+            if self.unified_before(ctx, w, close) {
+                continue;
+            }
+            self.copy_vertex(ctx, w, close, pos);
+        }
+    }
+
+    /// Whether a term of the disjunction `e` is a reference, possibly in a conjunction (Go's
+    /// `hasResolver`).
+    pub(crate) fn has_resolver(&self, e: ExprId) -> bool {
+        let Ir::Disjunction { elems, .. } = self.prog.ir(e) else {
+            return false;
+        };
+        elems.iter().any(|&(t, _)| {
+            let mut ops = Vec::new();
+            self.and_operands(t, &mut ops);
+            ops.iter().any(|&x| {
+                matches!(
+                    self.prog.ir(x),
+                    Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Index { .. } | Ir::Import(_)
+                )
+            })
+        })
+    }
+
+    /// Whether the shared vertex holds a value that is not a disjunction, finalizing it to know
+    /// (Go's `sharesSingleValue`).
+    pub(crate) fn shares_single_value(&mut self, ctx: &NodeCtx) -> bool {
+        let Some(w) = ctx.share else {
+            return false;
+        };
+        self.finalize(w);
+        let t = self.store.deref(w);
+        self.store.v(t).status == Status::Final && !self.store.v(t).is_disjunction
+    }
+
+    /// Makes the vertex being expanded forward to the vertex it shares, if it still does
+    /// (Go's `finalizeSharing`); reports whether it did. A vertex with disjunctions takes its
+    /// value from its disjuncts, which share on their own (Go's `dropSharing`).
+    pub(crate) fn finish_sharing(&mut self, ctx: &mut NodeCtx) -> bool {
+        let Some(w) = ctx.share else {
+            return false;
+        };
+        let v = ctx.v;
+        self.stat_shared(ctx);
+        if !ctx.disjunctions.is_empty() {
+            ctx.share = None;
+            ctx.shared.clear();
+            return false;
+        }
+        if self.store.v(v).err.is_some() {
+            // An error trumps sharing.
+            ctx.share = None;
+            return false;
+        }
+        // A vertex that gained fields of its own while holding the reference no longer shares:
+        // the held reference is unified in after what came after it, as Go's `unshare` does.
+        if !self.store.v(v).arcs.is_empty() {
+            self.unshare_ctx(ctx);
+            self.drain(ctx);
+            self.settle(ctx);
+            return false;
+        }
+        // Go's `share` and `addShared`: opened while every reference shared opened it; closed by
+        // one that is not opened and names a definition.
+        let opened = ctx.shared.iter().all(|e| e.1.open);
+        let closed = ctx.shared.iter().any(|e| {
+            !e.1.open
+                && (self.store.v(self.store.deref(e.0)).label.is_def()
+                    || e.1.via.is_some_and(|x| self.names_definition(x)))
+        });
+        let vx = self.store.vm(v);
+        vx.forward = Some(w);
+        vx.shared = true;
+        vx.opened_shared = opened;
+        vx.closed_shared = closed;
+        vx.status = Status::Expanded;
+        // Go's `processRef` goes on to the vertex shared: a lookup counts for it too.
+        let looked_up = vx.extra.as_ref().is_some_and(|e| e.looked_up);
+        let t = self.store.deref(w);
+        if looked_up && self.store.v(t).status < Status::Expanded {
+            self.store.vm(t).extra().looked_up = true;
+        }
+        self.expand(w);
+        // `w` turned out to hold `v` (`x: y, y: a: x`).
+        let t = self.store.deref(v);
+        if self.store.v(v).shared && self.is_ancestor(t, v) {
+            self.unshare(v);
+            let pos = self.conjunct_positions(v);
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
+            self.add_err(v, b.arc());
+        }
+        true
+    }
+
+    /// Whether the vertex `s` holds a direct conjunct referring to the definition `d`, so that
+    /// it already is an instance of it (Go's `sharedClosedBy`).
+    fn shared_closed_by(&mut self, s: VertexId, d: VertexId) -> bool {
+        let d = self.store.deref(d);
+        if !self.store.v(d).label.is_def() {
+            return false;
+        }
+        for c in self.store.v(s).conjuncts.clone() {
+            let ConjExpr::Expr(e) = c.expr else {
+                continue;
+            };
+            if c.close.open {
+                continue;
+            }
+            let mut ops = Vec::new();
+            self.and_operands(e, &mut ops);
+            for x in ops {
+                if !matches!(
+                    self.prog.ir(x),
+                    Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Index { .. } | Ir::Import(_)
+                ) {
+                    continue;
+                }
+                if let Ok(Some(t)) = self.resolve(x, c.env)
+                    && self.store.deref(t) == d
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The operands of a conjunction `e`, descending into nested conjunctions, or `e` itself.
+    fn and_operands(&self, e: ExprId, out: &mut Vec<ExprId>) {
+        match self.prog.ir(e) {
+            Ir::Unify(x, y) => {
+                let (x, y) = (*x, *y);
+                self.and_operands(x, out);
+                self.and_operands(y, out);
+            }
+            _ => out.push(e),
+        }
+    }
+
+    /// Makes a shared vertex stand for itself again, so an error can be recorded on it (the
+    /// vertex it shares is not wrong).
+    pub(crate) fn unshare(&mut self, v: VertexId) {
+        let vx = self.store.vm(v);
+        if vx.shared {
+            vx.shared = false;
+            vx.forward = None;
+            vx.opened_shared = false;
+            vx.closed_shared = false;
+        }
+    }
+
+    /// Whether `w` is a node of a package's value tree: not a temporary, `let` or a disjunct
+    /// that is not (yet) the value of its field.
+    fn rooted(&self, w: VertexId) -> bool {
+        let mut c = w;
+        loop {
+            let x = self.store.v(c);
+            match x.parent {
+                None => return self.pkgs.iter().any(|p| p.root == Some(c)),
+                Some(p) => {
+                    if x.is_disjunct && self.store.deref(p) != self.store.deref(c) {
+                        return false;
+                    }
+                    c = p;
+                }
+            }
+        }
+    }
+}

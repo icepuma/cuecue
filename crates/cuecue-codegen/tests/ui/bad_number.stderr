@@ -1,0 +1,5 @@
+error: expected a number
+ --> tests/ui/bad_number.rs:5:17
+  |
+5 |     #[cue(min = "one")]
+  |                 ^^^^^

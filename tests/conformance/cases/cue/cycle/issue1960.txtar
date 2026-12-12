@@ -1,0 +1,76 @@
+# source: cue-src/testdata/cycle/issue1960.txtar
+cmd: export
+arg: issue1960.cue
+-- in/issue1960.cue --
+// evalv3 regression: a spurious structural cycle error was reported for a
+// pattern that had previously evaluated correctly, causing valid CUE to fail.
+// https://cuelang.org/issue/1960
+t1: {
+	z: blah: s: [for z in z {}]
+	z: hello: {
+		for x in p {}
+		let q = z.blah
+		p: q.r // Incomplete error should not cause cycle.
+		p: t: 1
+	}
+}
+
+t2: {
+	z: blah: s: [for z in z {}]
+	z: hello: {
+		for x in p {}
+		let q = z.blah
+		p: t: 1
+	}
+}
+
+t3: {
+	#z: {
+		n: string
+		p: t: "e"
+		s: [...string]
+		_p: {
+			n: string
+			e: p: {}
+		}
+		r: (_p)[p.t]
+		for _, pl in r.p {
+			if pl.blah {}
+		}
+	}
+
+	#i: {
+		#z
+		t: "i"
+		r: e: {}
+	}
+
+	#c: {
+		#z
+		t: "c"
+		n: string
+	}
+
+	z: [=~"^b"]~(N,_): #i & {
+		s: [
+			for n, z in z
+			if z.t == "c"
+			if z.n == N {n},
+		]
+	}
+
+	z: [=~"^h"]~(N,_): #c & {
+		n: string
+		// Causes a structural cycle on its own, but not when referenced below.
+		let q = z[n]
+		p: q.r.e
+	}
+
+	z: {
+		"blah": {}
+		"hello": n: "blah"
+	}
+}
+-- expect/error --
+t2.z.hello: unreferenced alias or let clause q:
+    ./issue1960.cue:18:3

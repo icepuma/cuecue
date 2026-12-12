@@ -1,0 +1,5 @@
+args: _a.cue
+-- _a.cue --
+a: 1
+-- expect --
+a

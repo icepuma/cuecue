@@ -1,0 +1,58 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_toplevel_layout.txtar
+cmd: export
+arg: list.cue
+-- in/list.cue --
+["aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd", "eeeeeeee", "ffffffff", "gggggggg", "hhhhhhhh", "iiiiiiii", "jjjjjjjj", "kkkkkkkk"]
+-- in/disj.cue --
+#D: int
+#D | string
+-- in/eval-list.golden --
+[
+    "aaaaaaaa",
+    "bbbbbbbb",
+    "cccccccc",
+    "dddddddd",
+    "eeeeeeee",
+    "ffffffff",
+    "gggggggg",
+    "hhhhhhhh",
+    "iiiiiiii",
+    "jjjjjjjj",
+    "kkkkkkkk",
+]
+-- in/export-list.golden --
+[
+	"aaaaaaaa",
+	"bbbbbbbb",
+	"cccccccc",
+	"dddddddd",
+	"eeeeeeee",
+	"ffffffff",
+	"gggggggg",
+	"hhhhhhhh",
+	"iiiiiiii",
+	"jjjjjjjj",
+	"kkkkkkkk",
+]
+-- in/eval-disj.golden --
+{
+    int
+    #D: int
+} | {
+    string
+    #D: int
+}
+-- expect/export.json --
+[
+    "aaaaaaaa",
+    "bbbbbbbb",
+    "cccccccc",
+    "dddddddd",
+    "eeeeeeee",
+    "ffffffff",
+    "gggggggg",
+    "hhhhhhhh",
+    "iiiiiiii",
+    "jjjjjjjj",
+    "kkkkkkkk"
+]

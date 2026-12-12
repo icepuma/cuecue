@@ -1,0 +1,23 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_required.txtar
+cmd: export
+arg: y.cue
+-- in/x.cue --
+#Person: {
+	name!: string
+	age?:  int
+}
+-- in/y.cue --
+a: x!: 5
+a: x?: int // do not include this position
+
+#Def: {
+	x!: int
+}
+
+b: #Def
+-- expect/error --
+a.x: field is required but not present:
+    ./y.cue:1:4
+b.x: field is required but not present:
+    ./y.cue:5:2
+    ./y.cue:8:4

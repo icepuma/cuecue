@@ -1,0 +1,2 @@
+exit 1
+cuesrc_170.yaml:2: cannot decode "123.456" as !!int: not a literal number

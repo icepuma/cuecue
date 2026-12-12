@@ -1,0 +1,21 @@
+# source: cue-src/testdata/cycle/issue2766.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+t1: p: {
+	let P = {p}
+	x: _
+	P.x
+	@test(eq, {x: _})
+}
+t2: p~(S): {
+	let P = {S}
+	x: _
+	P.x
+	@test(eq, {x: _})
+}
+-- expect/error --
+t1.p.x: incomplete value _:
+    ./in.cue:3:5
+t2.p.x: incomplete value _:
+    ./in.cue:9:5

@@ -1,0 +1,3 @@
+exit 1
+invalid JSON:
+    ./bom_in_string.json:1:9

@@ -1,0 +1,12 @@
+# source: cue-src/testdata/lists/closelist.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+c:   close([1])
+ok:  c & [1]    @test(eq, [1])
+err: c & [1, 2] @test(err, contains="incompatible list lengths")
+
+oneLevel: close([{a: 1}]) & [{a: 1, b: 2}] @test(eq, [{a: 1, b: 2}])
+-- expect/error --
+err: incompatible list lengths (1 and 2):
+    ./in.cue:1:12

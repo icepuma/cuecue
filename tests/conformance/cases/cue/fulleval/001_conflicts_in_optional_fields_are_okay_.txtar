@@ -1,0 +1,18 @@
+# source: cue-src/testdata/fulleval/001_conflicts_in_optional_fields_are_okay_.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+d: {a: 1, b?: 3} | {a: 2} @test(eq, {a: 1, b?: 3} | {a: 2})
+
+// the following conjunction should not eliminate any disjuncts
+c: d & {b?: 4} @test(eq, {
+	b?: _|_ @test(err, code=eval, contains="conflicting values", args=[3, 4], pos=[-3:15, 0:4, 0:13])
+	a: 1
+} | {
+	b?: 4, a: 2
+})
+-- expect/error --
+c: incomplete value {b?:_|_(c.b: conflicting values 3 and 4),a:1} | {b?:4,a:2}:
+    ./in.cue:4:4
+d: incomplete value {a:1,b?:3} | {a:2}:
+    ./in.cue:1:4

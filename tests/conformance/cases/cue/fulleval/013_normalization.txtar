@@ -1,0 +1,14 @@
+# source: cue-src/testdata/fulleval/013_normalization.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: string | string @test(eq, string)
+b: *1 | *int       @test(eq, *1 | *int)
+c: *1.0 | *float   @test(eq, *1.0 | *float)
+-- expect/error --
+a: incomplete value string:
+    ./in.cue:1:4
+b: incomplete value 1 | int:
+    ./in.cue:2:4
+c: incomplete value 1.0 | float:
+    ./in.cue:3:4

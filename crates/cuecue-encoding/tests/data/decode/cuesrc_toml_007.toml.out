@@ -1,0 +1,15 @@
+exit 0
+{
+    "a-b": "dashes",
+    "a_b": "underscore unquoted",
+    "_": "underscore quoted",
+    "_ab": "underscore prefix quoted",
+    "123": "numbers",
+    "x": {
+        "_": {
+            "y": {
+                "_": "underscores quoted"
+            }
+        }
+    }
+}

@@ -1,0 +1,19 @@
+# source: cue-src/testdata/compile/erralias.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+let X = {}
+
+["foo"]~(Y,_): 3
+a:             Y
+
+c: {}
+for x in c {a: E}
+[string]~(Z2,Z1): Z1 + Z2
+-- expect/error --
+unreferenced alias or let clause X:
+    ./in.cue:1:1
+a: reference "Y" not found:
+    ./in.cue:4:16
+for[].a: reference "E" not found:
+    ./in.cue:7:16

@@ -1,0 +1,39 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue1926.txtar
+cmd: export
+arg: foo.cue
+arg: prd.json
+-- in/foo.cue --
+package foo
+
+_env: =~"(prd)-"
+
+#Foo
+
+#Foo: {
+	env: "dev" | _env
+	baz: bool | *false
+
+	if env == "dev" {
+		_defaults.dev
+	}
+}
+
+_defaults: {
+	"dev": {
+		baz: true
+	}
+}
+
+-- in/prd.json --
+{
+	"env": "prd-foo"
+}
+-- in/dev.json --
+{
+	"env": "dev"
+}
+-- expect/export.json --
+{
+    "env": "prd-foo",
+    "baz": false
+}

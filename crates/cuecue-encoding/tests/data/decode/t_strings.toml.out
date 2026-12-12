@@ -1,0 +1,10 @@
+exit 0
+{
+    "a": "tab\there",
+    "b": "C:\\Users",
+    "c": "line1\nline2",
+    "d": "raw \\n\n",
+    "e": "é😀",
+    "f": "a b",
+    "g": "\u001b"
+}

@@ -1,0 +1,2 @@
+exit 1
+y_bad_binary.yaml:1: !!binary value contains invalid base64 data

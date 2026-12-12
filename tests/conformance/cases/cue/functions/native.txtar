@@ -1,0 +1,896 @@
+# source: cue-src/testdata/functions/native.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(functions)
+
+import "strings"
+
+arguments: {
+	sum: {
+		fn: func(a: int, b: int) -> int: a + b
+
+		positional: fn(1, 2) @test(eq, 3)
+		labeled:    fn(a: 1, b: 2) @test(eq, 3)
+		mixed:      fn(1, b: 2) @test(eq, 3)
+
+		tooMany:        fn(1, 2, 3) @test(err, code=eval, contains="too many positional arguments")
+		unknownLabeled: fn(a: 1, b: 2, c: 3) @test(err, code=eval, contains="unknown argument c")
+		duplicateArg:   fn(1, a: 2) @test(err, code=eval, contains="argument a provided by position and label")
+		duplicateLabeled: fn(a: 1, a: 2) @test(err, code=eval, contains="duplicate argument a")
+	}
+
+	alias: {
+		add1:     func(_~x: int) -> int: x + 1
+		addNamed: func(_~x: int, a: int) -> int: x + a
+
+		positional: add1(1) @test(eq, 2)
+		beforeNamed: addNamed(1, 2) @test(eq, 3)
+		mixed:       addNamed(1, a: 2) @test(eq, 3)
+	}
+
+	keyword: {
+		fn: func(a!: int, b?: int) -> int: a
+
+		nameOnly:   fn(a: 4) @test(eq, 4)
+		positional: fn(4) @test(err, code=eval, contains="missing required argument a")
+	}
+
+	order: {
+		fn:       func(int, a: int) -> int: a
+		required: func(int, a!: int) -> int: a
+
+		positionalThenNamed: fn(1, a: 2) @test(eq, 2)
+		allPositional:       fn(1, 2) @test(eq, 2)
+		requiredNamed:       required(1, a: 2) @test(eq, 2)
+	}
+
+	missing: {
+		positional: (func(int) -> int: 1)() @test(err, code=eval, contains="not enough arguments")
+		named:      (func(a: int) -> int: a)() @test(err, code=eval, contains="missing argument a")
+	}
+
+	builtin: {
+		labeled: len(x: "foo") @test(err, code=eval, contains="labeled arguments are not supported for builtin")
+	}
+}
+
+// A parameter default is declared with = and applies only when the caller
+// leaves the parameter unbound; a supplied argument makes it irrelevant. A
+// default reached through a reference is an ordinary part of the constraint
+// and does not make the parameter omittable.
+defaults: {
+	value:   int | *6
+	pick:    func(a: int = 5) -> int: a
+	pickRef: func(a: value) -> int: a
+	pickAmbiguous: func(a: int = 1 | 2) -> int: a
+	pickRecursive: func(a: int = pickRecursive()) -> int: a
+	pickMutualA:   func(a: int = pickMutualB()) -> int: a
+	pickMutualB:   func(a: int = pickMutualA()) -> int: a
+
+	literal:   pick() @test(eq, 5)
+	supplied:  pick(3) @test(eq, 3)
+	reference: pickRef() @test(err, code=eval, contains="missing argument a")
+	referenceSupplied: pickRef(1) @test(eq, 1)
+	ambiguous: pickAmbiguous() @test(eq, 1 | 2)
+
+	// A default that calls its own function is a cycle when it fires, and
+	// nothing else: the literal is not an error, and a call that supplies
+	// the argument never evaluates the default.
+	recursive:         pickRecursive() @test(err, code=structural_cycle, contains="structural cycle")
+	recursiveSupplied: pickRecursive(3) @test(eq, 3)
+	mutualRecursive:   pickMutualA() @test(err, code=structural_cycle, contains="structural cycle")
+	mutualSupplied:    pickMutualA(4) @test(eq, 4)
+
+	// The same holds when the self-reference is nested inside a
+	// disjunction, a struct, or a list in the default: the declaration
+	// check must not taint the function for callers that supply the
+	// argument.
+	compound: {
+		f:    func(n: int = 1 | f()) -> int: n
+		out:  f(3) @test(eq, 3)
+		g:    func(n: {x: int} = {x: g({x: 1})}) -> int: n.x
+		outg: g({x: 4}) @test(eq, 4)
+		h:    func(n: [...int] = [h([1])]) -> int: n[0]
+		outh: h([5]) @test(eq, 5)
+	}
+}
+
+// The declared-default scenarios and the argument-kind × binding-mode matrix:
+// a supplied argument of any kind displaces the default.
+declaredDefaults: {
+	add: func(a: int, b: int = 10) -> int: a + b
+	// id returns the parameter itself, so the value the parameter took is
+	// observable even when it is not concrete.
+	id:  func(a: int, b: int = 10) -> int: b
+	x:   int | *5
+	ref: 7
+
+	omitted:    add(1) @test(eq, 11)
+	positional: add(1, 2) @test(eq, 3)
+	labeled:    add(1, b: 2) @test(eq, 3)
+	reordered:  add(b: 2, a: 1) @test(eq, 3)
+
+	// An argument carrying its own disjunction default keeps it: the
+	// parameter is the argument unified with the constraint, and no conflict
+	// with the parameter default is reported.
+	defaultedArg: id(1, x) @test(eq, int | *5)
+	defaultedArgSelected: {
+		out: add(1, x)
+		@test(eq, {
+			out: 6 @test(final)
+		})
+	}
+	// A non-concrete argument does not fire the default: the parameter is
+	// the argument, and arithmetic on it is incomplete rather than 11.
+	topArg:     id(1, _) @test(eq, int)
+	topArgSum:  add(1, _) @test(err, code=incomplete)
+
+	// {literal, reference, defaulted disjunction, top} × {positional,
+	// labeled, via partial application}.
+	matrix: {
+		posLit:  add(1, 2) @test(eq, 3)
+		posRef:  add(1, ref) @test(eq, 8)
+		posDef:  id(1, x) @test(eq, int | *5)
+		posTop:  id(1, _) @test(eq, int)
+		labLit:  add(1, b: 2) @test(eq, 3)
+		labRef:  add(1, b: ref) @test(eq, 8)
+		labDef:  id(1, b: x) @test(eq, int | *5)
+		labTop:  id(1, b: _) @test(eq, int)
+		partLit: add(1, 2, ...)() @test(eq, 3)
+		partRef: add(1, ref, ...)() @test(eq, 8)
+		partDef: id(1, x, ...)() @test(eq, int | *5)
+		partTop: id(1, _, ...)() @test(eq, int)
+	}
+
+	// The default resolves in the signature's scope, not the caller's.
+	scope: {
+		base: 7
+		f:    func(a: int = base) -> int: a
+		caller: {
+			base: 9 @test(eq, 9)
+			out:  f() @test(eq, 7)
+		}
+	}
+
+	// A required parameter is the name-only counterpart of a plain one: a
+	// default makes it omittable the same way, and it takes the default
+	// when omitted.
+	required: {
+		f:        func(a!: int = 1, b?: int) -> int: a
+		omitted:  f() @test(eq, 1)
+		supplied: f(a: 4) @test(eq, 4)
+		labeled:  f(b: 2, a: 3) @test(eq, 3)
+		noDefault: {
+			g:   func(a!: int, b!: int = 2) -> int: a + b
+			out: g(a: 1) @test(eq, 3)
+			err: g(b: 1) @test(err, code=eval, contains="missing required argument a")
+		}
+	}
+
+	// An omitted optional parameter is absent in the body, as an absent
+	// optional field is: a reference to it is the same error, and the call
+	// is incomplete. Supplying it binds it like any other argument.
+	optional: {
+		g:       func(b?: int) -> _: b
+		absent:  g() @test(err, code=incomplete, contains="cannot reference optional field")
+		present: g(b: 3) @test(eq, 3)
+		unused:  (func(a: int, b?: int) -> int: a)(1) @test(eq, 1)
+	}
+
+	// A positional-only parameter with a default is omitted by supplying
+	// fewer positional arguments; later parameters are then bound by label.
+	positionalOnly: {
+		f:        func(_~x: int = 1, y: int) -> int: x + y
+		byLabel:  f(y: 2) @test(eq, 3)
+		both:     f(5, 2) @test(eq, 7)
+		missingY: f(5) @test(err, code=eval, contains="missing argument y")
+	}
+
+	// A default reached through a reference does not make the parameter
+	// omittable, but flows into the parameter like any other value.
+	viaReference: {
+		#Port:    int | *80
+		f:        func(p: #Port) -> int: p
+		omitted:  f() @test(err, code=eval, contains="missing argument p")
+		supplied: f(8080) @test(eq, 8080)
+		open:     f(int) @test(eq, int | *80)
+	}
+
+	// Partial application: a bound parameter loses its default; the rest keep
+	// theirs until completion.
+	partial: {
+		add3: func(a: int, b: int = 10, c: int = 100) -> int: a + b + c
+		f:    add3(1, ...)
+		all:  f() @test(eq, 111)
+		one:  f(2) @test(eq, 103)
+		lab:  f(c: 3) @test(eq, 14)
+	}
+}
+
+// A default is checked against its parameter's constraint once the struct
+// declaring the literal has completed, whether or not the function is called;
+// the function value is then the error. A default that cannot be evaluated
+// yet leaves the check undone: the omitting call is incomplete.
+declarationCheck: {
+	uncalled: {
+		f: func(a: int = "x") -> int: 1
+		@test(err, at=f, code=eval, contains="conflicting values")
+	}
+	// A supplied argument never meets the default, so a call made while the
+	// struct is still evaluating succeeds; the literal is still reported.
+	called: {
+		f:   func(a: int = "x") -> int: 1
+		out: f(1) @test(eq, 1)
+		@test(err, at=f, code=eval, contains="conflicting values")
+	}
+	// A default that is itself an error is reported as an invalid default.
+	erroneous: {
+		f: func(a: int = (1 & "x")) -> int: a
+		@test(err, at=f, code=eval, contains="invalid default for parameter a")
+	}
+	incomplete: {
+		pending: int
+		f:       func(a: int = pending) -> int: a
+		out:     f() @test(eq, int)
+	}
+	// The check is per closure: a literal that closes over a call's
+	// parameter is checked against the value it received.
+	closure: {
+		make:   func(v: _) -> _: func(a: int = v) -> int: a
+		ok:     make(2)() @test(eq, 2)
+		alone:  make("x")(1) @test(err, code=eval, contains="invalid default for parameter a")
+		nested: make(make("x")(1))() @test(err, code=eval, contains="invalid default for parameter a")
+	}
+}
+
+scoping: {
+	capture: {
+		base: 10
+		fn:   func(a: int) -> int: a + base
+
+		sameScope: fn(2) @test(eq, 12)
+		callerArg: {
+			local: 3
+			out:   fn(local) @test(eq, 13)
+		}
+	}
+
+	parameter: {
+		// A parameter constraint resolves in the scope enclosing the function,
+		// so it may refer to an outer field (but not to another parameter; see
+		// TestFunctionParameterScope). A default reached through such a
+		// reference flows into the parameter but does not make it omittable.
+		base:    int | *7
+		fn:      func(a: string, b: base) -> int: b
+		out:     fn("shadow", 1) @test(eq, 1)
+		omitted: fn("shadow") @test(err, code=eval, contains="missing argument b")
+		open:    fn("shadow", int) @test(eq, int | *7)
+		selected: {
+			out: fn("shadow", int)
+			@test(eq, {
+				out: 7 @test(final)
+			})
+		}
+	}
+
+	returnType: {
+		// The return type also resolves in the enclosing scope and is enforced
+		// on the result of a call.
+		bound: <10
+		fn:    func(a: int) -> bound: a
+		ok:    fn(5) @test(eq, 5)
+		bad:   fn(50) @test(err, code=eval, contains="out of bound")
+	}
+
+	returnConstraint: (func() -> string: 1)() @test(err, code=eval, contains="conflicting values %s and %s (mismatched types %s and %s)", args=[1, string, int, string])
+
+	// The reserved-parameter rule applies one signature at a time: a function
+	// literal nested within another function's signature or body resolves its
+	// own parameters in its own body as usual.
+	nested: {
+		// A function-typed result: the body closes over the outer parameter
+		// (currying).
+		curry: {
+			adder: func(x: int) -> (func(y: int) -> int): func(y: int) -> int: x + y
+			add3:  adder(3)
+			out:   add3(4) @test(eq, 7)
+		}
+
+		// A function literal with a body in a parameter default refers to its
+		// own parameter.
+		paramDefault: {
+			f:       func(g: _ = (func(a: int) -> int: a + 1)) -> int: 1
+			out:     f(2) @test(eq, 1)
+			omitted: f() @test(eq, 1)
+		}
+
+		// The same, in a return-type disjunction.
+		returnDisjunct: {
+			f:   func(x: int) -> (int | (func(a: int) -> int: a)): x
+			out: f(3) @test(eq, 3)
+		}
+
+		// A function nested in the outer function's body may refer to the
+		// outer parameter from its own signature: it is not one of its own
+		// parameters.
+		outerParam: {
+			f: func(x: int) -> int: {
+				g:   func(y: x) -> int: y
+				out: g(x)
+			}.out
+			out: f(5) @test(eq, 5)
+		}
+	}
+}
+
+cycles: {
+	direct: {
+		fn:  func(n: int) -> int: fn(n)
+		out: fn(1) @test(err, code=structural_cycle, contains="structural cycle")
+	}
+
+	mutual: {
+		a:   func(n: int) -> int: b(n)
+		b:   func(n: int) -> int: a(n)
+		out: a(1) @test(err, code=structural_cycle, contains="structural cycle")
+	}
+
+	fibonacci: {
+		fib: func(n: int) -> int: fib(n-1) + fib(n-2)
+		out: fib(5) @test(err, code=structural_cycle, contains="structural cycle")
+	}
+
+	ackermann: {
+		fn:  func(m: int, n: int) -> int: fn(m-1, fn(m, n-1))
+		out: fn(2, 2) @test(err, code=structural_cycle, contains="structural cycle")
+	}
+
+	// Self-application recurses through a fresh closure on every unrolling:
+	// each call of g creates a new closure of the same literal capturing an
+	// equal argument. Such closures are the same function value, so the
+	// recursion is a structural cycle like the direct forms above.
+	// See https://cuelang.org/issue/4495.
+	selfApply: {
+		w:     func(x: _): x(x)
+		omega: w(w) @test(err, code=structural_cycle, contains="structural cycle")
+
+		fix: func(f: _): {
+			let g = func(x: _): f(func(n: _): x(x)(n))
+			g(g)
+		}
+		forever: fix(func(self: _): func(n: int): self(n + 1))
+		out:     forever(0) @test(err, code=structural_cycle, contains="structural cycle")
+
+		fact: func(self: _): func(n: int): [
+			if n == 0 {1},
+			if n > 0 {n * self(n - 1)},
+		][0]
+		fact5: fix(fact)(5) @test(err, code=structural_cycle, contains="structural cycle")
+
+		// The same, with the recursing closure bound by a let in the body.
+		fixLet: func(f: _): {
+			let g = func(x: _): {
+				let h = func(n: _): x(x)(n)
+				f(h)
+			}
+			g(g)
+		}
+		factLet: fixLet(fact)(5) @test(err, code=structural_cycle, contains="structural cycle")
+
+		// The same, with the recursing closure nested in a struct of the body.
+		fixDeep: func(f: _): {
+			let g = func(x: _): {
+				inner: {h: func(n: _): x(x)(n)}
+				out: f(inner.h)
+			}.out
+			g(g)
+		}
+		factDeep: fixDeep(fact)(5) @test(err, code=structural_cycle, contains="structural cycle")
+	}
+
+	// A recursive call in a disjunct of the function body is a structural
+	// cycle and is eliminated from the disjunction, like any other erroring
+	// disjunct. It must not be absorbed and survive as the function's
+	// return type (this used to yield 1 | int).
+	disjunct: {
+		f:   func(n: int) -> int: n | f(n)
+		out: f(1) @test(eq, 1)
+
+		// If every disjunct recurses, the call fails as a structural cycle.
+		g:   func(n: int) -> int: g(n+1) | g(n)
+		bad: g(1) @test(err, code=structural_cycle, contains="empty disjunction")
+
+		// A non-recursive call in a disjunct evaluates normally: the
+		// disjunction of both branches survives.
+		inc:  func(n: int) -> int: n + 1
+		h:    func(n: int) -> int: n | inc(n)
+		both: h(1) @test(eq, 1 | 2)
+
+		// Mutual recursion through a disjunct is eliminated as well.
+		ma:   func(n: int) -> int: mb(n)
+		mb:   func(n: int) -> int: n | ma(n)
+		out2: mb(1) @test(eq, 1)
+	}
+
+	// Non-recursive nesting of calls to the same function must NOT be flagged
+	// as a cycle. This guards against collapsing all calls to one identity.
+	nesting: {
+		sum:   func(a: int, b: int) -> int: a + b
+		twice: func(n: int) -> int: sum(n, n)
+		out:   twice(twice(2)) @test(eq, 8)
+
+		// Deeper nesting: the argument of each call is itself a call whose
+		// body re-enters the same call site (sum inside twice). The
+		// argument's evaluation must keep the caller's cycle-reference
+		// context rather than adopt the enclosing body's chain, or the
+		// sum call site falsely re-appears in one chain at depth >= 3.
+		deep: twice(twice(twice(2))) @test(eq, 16)
+		d4:   twice(twice(twice(twice(2)))) @test(eq, 32)
+
+		// A helper whose body merely forwards to another function: nesting
+		// the helper re-enters the twice call site inside h's body through
+		// the lazily evaluated arguments.
+		h:     func(n: int) -> int: twice(n)
+		alias: h(h(h(1))) @test(eq, 8)
+
+		// A cycle must not be misattributed to an unrelated intermediate
+		// field consumed as an argument.
+		mid:   twice(2) @test(eq, 4)
+		outer: twice(twice(mid)) @test(eq, 16)
+
+		// An identity body returns its parameter: the result structure-shares
+		// the argument, which in a nested call is again a call to the same
+		// function.
+		f:     func(v: int) -> int: v
+		ident: f(f(f(3))) @test(eq, 3)
+
+		// Closures of the same literal nest freely when they capture
+		// different values, even when reached through the same call site.
+		comp:     func(f: _, g: _): func(x: _): f(g(x))
+		inc:      func(n: int) -> int: n + 1
+		composed: comp(comp(comp(inc, inc), inc), inc)(1) @test(eq, 5)
+
+		// The same holds for closures created at a single call site, by
+		// separate calls of one helper.
+		wrap:    func(f: _): comp(f, inc)
+		wrapped: wrap(wrap(wrap(inc)))(1) @test(eq, 5)
+
+		// Equal closures nest freely at distinct call sites, or when one is
+		// an argument of the other.
+		mk:      func(k: int): func(v: int) -> int: v + k
+		apply:   func(f: _, v: _): f(v)
+		closures: mk(1)(mk(1)(1)) @test(eq, 3)
+		applied:  apply(mk(1), apply(mk(1), 1)) @test(eq, 3)
+	}
+}
+
+// Calling a disjunction is only possible once it has resolved to a single
+// callee: an unresolved disjunction is ambiguous, and, since further
+// unification may still resolve it, calling one is an incomplete error
+// rather than a permanent one. This guards against the crash class where
+// the callee evaluates to no single value at all.
+disjunction: {
+	f: func(a: int) -> int: a
+	g: func(a: int) -> int: a + 1
+
+	// It is unknown which disjunct to call.
+	ambiguous: {
+		h:   f | g
+		out: h(1) @test(err, code=incomplete, contains="unresolved disjunction")
+	}
+
+	// A disjunction with a single default of function kind resolves to
+	// its default and the call proceeds.
+	defaulted: {
+		h:   *f | g
+		out: h(1) @test(eq, 1)
+	}
+
+	// Disjuncts that dedup to a single value remain callable.
+	dedup: {
+		h:   f | f
+		out: h(1) @test(eq, 1)
+	}
+
+	// The same crash class applies to other callee kinds: builtins and
+	// disjunctions mixing a function with a non-function.
+	builtins: {
+		h:   strings.ToUpper | strings.ToLower
+		out: h("Hello") @test(err, code=incomplete, contains="unresolved disjunction")
+	}
+	mixed: {
+		h:   f | 1
+		out: h(1) @test(err, code=incomplete, contains="unresolved disjunction")
+	}
+
+	// Callees that are themselves errors or incomplete fail gracefully.
+	callee: {
+		bottom: (1 & 2)(1) @test(err, code=eval, contains="conflicting values")
+		incomplete: {
+			x:   _
+			out: x(1) @test(err, code=incomplete, contains="cannot call non-concrete value")
+		}
+	}
+}
+
+// Memoized call results must be matched on the callee, not just on the call
+// site: overlay cloning shares environment pointers across disjunct branches,
+// so the same call site may be dispatched to different callees per branch.
+memoization: {
+	f: func(a: int) -> int: a + 1
+	g: func(a: int) -> int: a + 2
+
+	x: {h: _, out: h(10)}
+	x: {h: f} | {h: g}
+
+	// Unifying with out: 12 eliminates the f branch and keeps the g branch.
+	// A memoized result leaking from the f branch would empty the
+	// disjunction instead.
+	y: x & {out: 12}
+	check: y.out @test(eq, 12)
+
+	// The callee identity includes the arguments bound by partial
+	// application.
+	partialArgs: {
+		add: func(a: int, b: int) -> int: a + b
+
+		x: {h: _, out: h(10)}
+		x: {h: add(1, ...)} | {h: add(2, ...)}
+
+		y: x & {out: 12}
+		check: y.out @test(eq, 12)
+	}
+
+	// A call site evaluated in distinct environments of one struct, such as
+	// the body of a comprehension, is memoized per environment.
+	perEnv: {
+		x:  {for v in [1, 2] {"k\(v)": f(v)}}
+		k1: x.k1 @test(eq, 2)
+		k2: x.k2 @test(eq, 3)
+	}
+}
+
+// An argument that is not yet defined makes the call incomplete, exactly like
+// len(y.q): the result may still become known when more information arrives,
+// and until then the result must not be used, let alone be memoized.
+incompleteArgs: {
+	f: func(a: int) -> string: "ok"
+	y: {}
+	x: f(y.q) @test(err, code=incomplete, contains="undefined field: q")
+
+	// The equivalent builtin call behaves the same way.
+	z: len(y.q) @test(err, code=incomplete, contains="undefined field: q")
+
+	// A later conjunct may still supply the field, in which case the call
+	// completes.
+	resolved: {
+		w: {}
+		out: f(w.q) @test(eq, "ok")
+		w: q: 1
+	}
+}
+
+// A parameter may share its name with the synthetic label under which a call
+// selects its result. This guards against the result arc colliding with a
+// parameter arc in the call instance.
+paramNamedOut: {
+	f: func(out: int) -> int: out + 1
+	x: f(3) @test(eq, 4)
+
+	g: func(_~out: int) -> int: out * 2
+	y: g(5) @test(eq, 10)
+}
+
+// Parameter lists are a restricted form of struct declarations. Parameters
+// may carry field-style attributes, which do not affect evaluation. A
+// trailing "..." marks a bodyless signature as open (a partial signature).
+declarations: {
+	attrs: {
+		f:   func(a: int @tag(x), b: int @foo() @bar()) -> int: a + b
+		out: f(1, 2) @test(eq, 3)
+	}
+
+	open: {
+		// An open signature admits further parameters supplied by the closed
+		// implementation with which it is unified.
+		T:   func(a: int, ...) -> number
+		f:   T & (func(a: int, b: int) -> int: a + b)
+		out: f(3, 4) @test(eq, 7)
+
+		// A bodyless signature remains a type and cannot be called directly.
+		bad: T(1) @test(err, code=eval, contains="cannot call function without implementation")
+	}
+}
+
+// A call written with a trailing "..." is a partial application: it binds the
+// given arguments and yields a function over the remaining parameters, rather
+// than evaluating the body.
+partial: {
+	add: func(a: int, b: int, c: int) -> int: a + b + c
+
+	// Bind by label or by position; the result is a function of the rest.
+	byLabel:    add(a: 1, ...)
+	byPosition: add(1, ...)
+	labelOut:   byLabel(2, 3) @test(eq, 6)
+	posOut:     byPosition(2, 3) @test(eq, 6)
+
+	// Binding no arguments yields an equivalent function.
+	none: add(...)
+	noneOut: none(1, 2, 3) @test(eq, 6)
+
+	// Binding every argument still yields a function; call it with no
+	// arguments to evaluate the body.
+	all:    add(1, 2, 3, ...)
+	allOut: all() @test(eq, 6)
+
+	// Partial applications chain, accumulating bound arguments.
+	step1:   add(1, ...)
+	step2:   step1(2, ...)
+	chainOut: step2(3) @test(eq, 6)
+
+	// Completing a partial application by label binds the remaining
+	// parameter.
+	half:     add(1, 2, ...)
+	halfOut:  half(c: 3) @test(eq, 6)
+
+	// A parameter left unbound after a non-partial call is still required.
+	missing: byPosition(2) @test(err, code=eval, contains="missing argument c")
+
+	// Parameter constraints are enforced across a partial application.
+	bounded: func(a: int, b: <10) -> int: a + b
+	pinned:  bounded(1, ...)
+	oob:     pinned(50) @test(err, code=eval, contains="out of bound")
+
+	// A surplus argument to a partial application is rejected, as for a
+	// complete call.
+	tooMany: add(1, 2, 3, 4, ...) @test(err, code=eval, contains="too many positional arguments")
+
+	// Recursion through a partial application is still bounded by the
+	// structural cycle detector.
+	rec:    func(n: int) -> int: rec(n)
+	recP:   rec(...)
+	recOut: recP(1) @test(err, code=structural_cycle, contains="structural cycle")
+
+	// Two partial applications are equal only when they bound the same
+	// arguments: different bindings conflict, as bound arguments cannot be
+	// carried over to another implementation, and must not silently merge
+	// into one of the two.
+	conflictArgs: add(1, ...) & add(2, ...) @test(err, code=eval, contains="conflicting values")
+
+	// A plain function and a partial application of itself differ the same
+	// way.
+	conflictPlain: add & add(1, ...) @test(err, code=eval, contains="conflicting values")
+
+	// A partial application does unify with itself.
+	same:    step1 & step1
+	sameOut: same(2, 3) @test(eq, 6)
+}
+
+// What is cached per environment must not carry over from one disjunct
+// branch to another, even when the callee is the same in each branch.
+disjunctEnv: {
+	inc: func(n: int) -> int: n + 1
+
+	// The argument of the call differs per branch.
+	args: {
+		x: {v: int, r: inc(v)}
+		x: {v: 1, k: "x"} | {v: 2, k: "y"}
+		x: k: "y"
+		out: x.r @test(eq, 3)
+	}
+
+	// The same holds for a call in a nested struct, and across the product
+	// of two disjunctions.
+	nested: {
+		x: {v: int, w: int, s: r: inc(v + w)}
+		x: {v: 1, k: "x"} | {v: 2, k: "y"}
+		x: {w: 10, j: "x"} | {w: 20, j: "y"}
+		x: {k: "y", j: "y"}
+		out: x.s.r @test(eq, 23)
+	}
+
+	// The default of a function literal is checked in each branch, as it
+	// refers to a field that differs per branch.
+	defaults: {
+		x: {k: int, fn: func(a: <5 = k) -> int: 7}
+		x: {k: 1, j: 1} | {k: 9, j: 2}
+		x: j: 2
+		out: x.j @test(err, code=eval,
+			suberr=(contains="conflicting values"),
+			suberr=(contains="invalid default for parameter a"))
+	}
+}
+
+// Declared compatibility aligns parameters as calls bind them: a type's
+// constraint on a labeled or omittable parameter must be covered by the
+// implementation parameter it binds to, while a default is no coverage
+// obligation.
+admission: {
+	T:   func(a: int, b?: int) -> int
+	f:   T & (func(a: number, b: number = 2) -> int: 1)
+	fX:  f(1) @test(eq, 1)
+	fB:  f(1, b: 3) @test(eq, 1)
+	bad: T & (func(a: number, b: string = "x") -> int: 1) @test(err, code=eval, contains="parameter b of function accepts string, but its signature requires int")
+
+	// A labeled signature parameter binds the implementation's positional
+	// parameter in that position and must be covered there.
+	U:    func(n: int) -> int
+	g:    U & (func(_~v: number) -> int: 1)
+	gX:   g(n: 2) @test(eq, 1)
+	gBad: U & (func(_~v: string) -> int: 1) @test(err, code=eval, contains="parameter n of function accepts string, but its signature requires int")
+}
+-- expect/error --
+conflicting values 2 and 1:
+    ./in.cue:505:12
+    ./in.cue:505:16
+cycles.disjunct.both: incomplete value 1 | 2:
+    ./in.cue:404:9
+declarationCheck.incomplete.out: incomplete value int:
+    ./in.cue:230:38
+    ./in.cue:231:12
+declarationCheck.incomplete.pending: incomplete value int:
+    ./in.cue:229:12
+declaredDefaults.matrix.labTop: incomplete value int:
+    ./in.cue:101:36
+    ./in.cue:135:12
+declaredDefaults.matrix.partTop: incomplete value int:
+    ./in.cue:101:36
+    ./in.cue:139:12
+declaredDefaults.matrix.posTop: incomplete value int:
+    ./in.cue:101:36
+    ./in.cue:131:12
+declaredDefaults.topArg: incomplete value int:
+    ./in.cue:101:36
+    ./in.cue:122:14
+defaults.ambiguous: incomplete value 1 | 2:
+    ./in.cue:71:13
+disjunctEnv.defaults.x: 2 errors in empty disjunction:
+disjunctEnv.defaults.x.j: conflicting values 1 and 2:
+    ./in.cue:693:16
+    ./in.cue:694:9
+disjunction.ambiguous.h: incomplete value func(a: int) -> int: ... | func(a: int) -> int: ...:
+    ./in.cue:475:8
+disjunction.builtins.h: incomplete value strings.ToUpper | strings.ToLower:
+    ./in.cue:495:8
+disjunction.callee.incomplete.x: incomplete value _:
+    ./in.cue:507:9
+disjunction.mixed.h: incomplete value func(a: int) -> int: ... | 1:
+    ./in.cue:499:8
+memoization.partialArgs.x: incomplete value {h:func(a: int, b: int) -> int: ...,out:11} | {h:func(a: int, b: int) -> int: ...,out:12}:
+    ./in.cue:534:6
+    ./in.cue:535:6
+memoization.x: incomplete value {h:func(a: int) -> int: ...,out:11} | {h:func(a: int) -> int: ...,out:12}:
+    ./in.cue:520:5
+    ./in.cue:521:5
+partial.conflictArgs: conflicting values func(a: int, b: int, c: int) -> int: ... and func(a: int, b: int, c: int) -> int: ...:
+    ./in.cue:606:7
+partial.conflictPlain: conflicting values func(a: int, b: int, c: int) -> int: ... and func(a: int, b: int, c: int) -> int: ...:
+    ./in.cue:606:7
+    ./in.cue:659:17
+scoping.returnConstraint: conflicting values 1 and string (mismatched types int and string):
+    ./in.cue:282:31
+    ./in.cue:282:39
+scoping.returnType.bound: incomplete value <10:
+    ./in.cue:276:10
+arguments.sum.tooMany: too many positional arguments in function call:
+    ./in.cue:13:19
+arguments.sum.unknownLabeled: unknown argument c:
+    ./in.cue:14:19
+arguments.sum.duplicateArg: argument a provided by position and label:
+    ./in.cue:15:19
+arguments.sum.duplicateLabeled: duplicate argument a:
+    ./in.cue:16:21
+arguments.keyword.positional: missing required argument a:
+    ./in.cue:32:15
+arguments.missing.positional: not enough arguments in function call:
+    ./in.cue:45:15
+arguments.missing.named: missing argument a:
+    ./in.cue:46:15
+arguments.builtin.labeled: labeled arguments are not supported for builtin len: it declares no parameter names:
+    ./in.cue:50:12
+defaults.recursive: structural cycle:
+    ./in.cue:63:31
+defaults.mutualRecursive: structural cycle:
+    ./in.cue:64:31
+defaults.reference: missing argument a:
+    ./in.cue:69:13
+declaredDefaults.topArgSum: non-concrete value int in operand to +:
+    ./in.cue:98:41
+    ./in.cue:98:23
+    ./in.cue:123:21
+declaredDefaults.required.noDefault.err: missing required argument a:
+    ./in.cue:163:9
+declaredDefaults.optional.absent: cannot reference optional field: b:
+    ./in.cue:171:32
+declaredDefaults.positionalOnly.missingY: missing argument y:
+    ./in.cue:183:13
+declaredDefaults.viaReference.omitted: missing argument p:
+    ./in.cue:191:13
+invalid default for parameter a: conflicting values "x" and int (mismatched types string and int):
+    ./in.cue:213:20
+    ./in.cue:213:14
+invalid default for parameter a: conflicting values "x" and int (mismatched types string and int):
+    ./in.cue:219:22
+    ./in.cue:219:16
+invalid default for parameter a: conflicting values 1 and "x" (mismatched types int and string):
+    ./in.cue:225:21
+    ./in.cue:225:25
+invalid default for parameter a: conflicting values int and "x" (mismatched types int and string):
+    ./in.cue:236:42
+    ./in.cue:236:36
+    ./in.cue:238:16
+invalid default for parameter a: invalid default for parameter a: conflicting values int and "x" (mismatched types int and string):
+    ./in.cue:236:42
+    ./in.cue:236:36
+    ./in.cue:239:21
+scoping.parameter.omitted: missing argument b:
+    ./in.cue:263:12
+scoping.returnType.bad: invalid value 50 (out of bound <10):
+    ./in.cue:276:10
+    ./in.cue:279:13
+cycles.direct.out: structural cycle:
+    ./in.cue:325:29
+cycles.mutual.out: structural cycle:
+    ./in.cue:330:29
+cycles.fibonacci.out: structural cycle:
+    ./in.cue:336:29
+cycles.fibonacci.out: structural cycle:
+    ./in.cue:336:40
+cycles.ackermann.out: structural cycle:
+    ./in.cue:341:37
+cycles.selfApply.omega: structural cycle:
+    ./in.cue:351:22
+cycles.selfApply.fact5: structural cycle:
+    ./in.cue:355:38
+cycles.selfApply.out: structural cycle:
+    ./in.cue:355:38
+cycles.selfApply.factLet: structural cycle:
+    ./in.cue:370:25
+cycles.selfApply.factDeep: structural cycle:
+    ./in.cue:380:28
+2 errors in empty disjunction::
+    ./in.cue:397:29
+structural cycle:
+    ./in.cue:397:29
+2 errors in empty disjunction::
+    ./in.cue:397:38
+structural cycle:
+    ./in.cue:397:38
+cycles.disjunct.bad: 4 errors in empty disjunction::
+    ./in.cue:398:8
+disjunction.ambiguous.out: cannot call h: unresolved disjunction func(a: int) -> int: ... | func(a: int) -> int: ... (type func):
+    ./in.cue:476:8
+disjunction.builtins.out: cannot call h: unresolved disjunction strings.ToUpper | strings.ToLower (type func):
+    ./in.cue:496:8
+disjunction.mixed.out: cannot call h: unresolved disjunction func(a: int) -> int: ... | 1 (type (int|func)):
+    ./in.cue:500:8
+disjunction.callee.incomplete.out: cannot call non-concrete value x (type _):
+    ./in.cue:508:9
+incompleteArgs.x: undefined field: q:
+    ./in.cue:556:9
+    ./in.cue:555:2
+incompleteArgs.z: undefined field: q:
+    ./in.cue:559:11
+    ./in.cue:555:2
+declarations.open.bad: cannot call function without implementation:
+    ./in.cue:598:8
+partial.missing: missing argument c:
+    ./in.cue:634:11
+partial.oob: invalid value 50 (out of bound <10):
+    ./in.cue:637:27
+    ./in.cue:639:18
+partial.tooMany: too many positional arguments in function call:
+    ./in.cue:643:11
+partial.recOut: structural cycle:
+    ./in.cue:647:31
+invalid default for parameter a: invalid value 9 (out of bound <5):
+    ./in.cue:692:32
+    ./in.cue:692:27
+    ./in.cue:693:25
+admission.bad: parameter b of function accepts string, but its signature requires int:
+    ./in.cue:710:12
+    ./in.cue:706:7
+admission.gBad: parameter n of function accepts string, but its signature requires int:
+    ./in.cue:717:13
+    ./in.cue:714:8

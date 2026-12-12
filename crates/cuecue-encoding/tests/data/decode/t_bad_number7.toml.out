@@ -1,0 +1,3 @@
+exit 1
+integers cannot have leading zeroes:
+    ./t_bad_number7.toml:1:5

@@ -1,0 +1,21 @@
+[package]
+name = "cuecue"
+description = "Embedding API for cuecue, a Rust implementation of CUE"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cuecue-encoding = { path = "../cuecue-encoding" }
+cuecue-eval = { path = "../cuecue-eval" }
+cuecue-format = { path = "../cuecue-format" }
+cuecue-load = { path = "../cuecue-load" }
+cuecue-num = { path = "../cuecue-num" }
+cuecue-pkg = { path = "../cuecue-pkg" }
+cuecue-stdlib = { path = "../cuecue-stdlib" }
+cuecue-syntax = { path = "../cuecue-syntax" }
+
+[lints]
+workspace = true

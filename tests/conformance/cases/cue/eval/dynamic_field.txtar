@@ -1,0 +1,131 @@
+# source: cue-src/testdata/eval/dynamic_field.txtar
+cmd: export
+arg: in.cue
+arg: constraints.cue
+arg: issue3828.cue
+arg: invalidkey.cue
+-- in/in.cue --
+a: "foo"
+"\(a)": b: c: d: e
+e: 2 @test(eq, 2)
+
+b: "bar"
+"\(b)"~(X): {
+	a: 1
+}
+c: X @test(eq, {a: 1})
+
+withError: {
+	// Panic when running cue eval with a struct used in a string interpolation.
+	// https://cuelang.org/issue/799
+	issue799: {key: int32} & {"\(1 & 2)": 123}
+	@test(err, code=eval, contains="invalid interpolation: conflicting values 2 and 1", pos=[3:28, 3:31, 3:35])
+}
+
+parenExprRefParent: {
+	a: (x): {}
+	x: "foo"
+	@test(eq, {a: {foo: {}}, x: "foo"})
+}
+parenExprRefEqual: {
+	(x): {}
+	x:   "foo"
+	@test(eq, {x: "foo", foo: {}})
+}
+chainedResolution: x: {
+	@test(permute, count=6)
+	(x.baz): "bar"
+	(x.foo): "baz"
+	baz:     "foo"
+	@test(eq, {
+		baz: "foo", foo: "bar", bar: "baz"
+	})
+}
+
+// A dynamic field key that references an incomplete value (string interpolation
+// using abstract string) must produce an "incomplete" error, not a spurious
+// "cycle error". The error should also include path and position information.
+// https://cuelang.org/issue/1407
+noCycleError: {
+	foo: [_]: {
+		#ID: "\(string)"
+	}
+	foo: bar: entries: (foo.baz.#ID): true
+	foo: baz: {}
+	@test(err, at=foo.bar.entries, code=incomplete, contains="non-concrete value string", pos=[4:22, 2:8, 2:11])
+	@test(err, at=foo.bar.#ID, code=incomplete, contains="non-concrete value string", pos=[2:8, 2:11])
+	@test(err, at=foo.baz.#ID, code=incomplete, contains="non-concrete value string", pos=[2:8, 2:11])
+
+	@test(eq, {
+		foo: {
+			bar: {
+				entries: _|_
+				#ID: _|_
+			}
+			baz: { #ID: _|_ }
+		}
+	})
+}
+
+-- in/constraints.cue --
+constraints: {
+	t1: "foo"
+	t2: "bar"
+	(t1)?: (t2)!: 3
+	@test(eq, {t1: "foo", t2: "bar", foo?: {bar!: 3}})
+}
+-- in/issue3828.cue --
+// evalv3 regression: a let inside a comprehension with a dynamic field key
+// failed to produce the correct output due to a "cycle with field" error.
+// https://cuelang.org/issue/3828
+issue3828: reduced: {
+	a: b: {}
+	a: [_]: {
+		if true let x = str {
+			(x): true
+		}
+	}
+	str: "foobot1"
+	@test(eq, {a: {b: {foobot1: true}}, str: "foobot1"})
+}
+issue3828: full: {
+	orgs: org1: {
+		repos: repo1: {}
+	}
+	botUser: "bot1"
+	orgs: [_]: {
+		let config = self
+		for repo_name, _ in config.repos
+		let orgBotUser = botUser {
+			collaborators: (repo_name): (orgBotUser): true
+		}
+	}
+	@test(eq, {
+		orgs: org1: {
+			repos: {repo1: {}}
+			collaborators: {repo1: {bot1: true}}
+		}
+		botUser: "bot1"
+	})
+}
+-- in/invalidkey.cue --
+// A dynamic field whose key has a concrete value of a kind that cannot be a
+// label reports an "invalid index" error. The field can never exist, so its
+// value must not be evaluated.
+invalidKeyValue: {
+	x: (k): 1 / 0
+	k: true
+	@test(err, code=eval, contains="invalid index k (invalid type bool)", pos=[1:10, 1:6])
+}
+-- expect/error --
+invalid dynamic field key: invalid interpolation: conflicting values 2 and 1:
+    ./in.cue:14:28
+    ./in.cue:14:31
+    ./in.cue:14:35
+noCycleError.foo.baz.#ID: invalid dynamic field key: invalid interpolation: non-concrete value string (type string):
+    ./in.cue:46:22
+    ./in.cue:44:8
+    ./in.cue:44:11
+invalidKeyValue.x: invalid index k (invalid type bool):
+    ./invalidkey.cue:5:10
+    ./invalidkey.cue:5:6

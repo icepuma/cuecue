@@ -1,0 +1,3 @@
+exit 1
+error converting number to decimal: exponent out of range in number "1e99999999999":
+    ./big_exp.json:1:2

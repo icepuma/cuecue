@@ -1,0 +1,37 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/encoding_empty.txtar
+cmd: export
+arg: jsonl:
+arg: slash-comments
+-- in/as-cue.stdout --
+{}
+-- in/empty-as-json.stderr --
+invalid JSON: unexpected end of JSON input:
+    ./empty:1:1
+-- in/newlines-as-json.stderr --
+invalid JSON: unexpected end of JSON input:
+    ./newlines:3:1
+-- in/slash-comments-as-json.stderr --
+invalid JSON: invalid character '/' looking for beginning of value:
+    ./slash-comments:1:1
+-- in/slash-comments-as-jsonl.stderr --
+invalid JSON: invalid character '/' looking for beginning of value:
+    ./slash-comments:1:1
+-- in/as-jsonl.stdout --
+-- in/as-yaml.stdout --
+null
+-- in/as-toml.stdout --
+{}
+-- in/empty --
+-- in/newlines --
+
+
+
+-- in/slash-comments --
+// Just two lines
+// of comments.
+-- in/hash-comments --
+# Just two lines
+# of comments.
+-- expect/error --
+invalid JSON: invalid character '/' looking for beginning of value:
+    ./slash-comments:1:1

@@ -1,0 +1,555 @@
+//! Resolving references, selectors and index expressions to vertices.
+
+use crate::engine::Engine;
+use crate::error::{Bottom, ErrCode, EvalResult};
+use crate::ir::{ArcType, ExprId, Ir, Pos};
+use crate::kind::{DefaultMode, Kind};
+use crate::label::Label;
+use crate::store::{EnvId, Status, VertexId};
+use crate::value::Value;
+
+impl Engine {
+    /// Resolves a reference-like expression to the vertex it denotes. `Ok(None)` means the
+    /// expression is not a reference and must be evaluated as a value.
+    pub(crate) fn resolve(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
+        let w = self.resolve_ref(e, env)?;
+        if self.disjunct_of.is_empty() {
+            return Ok(w);
+        }
+        let site = self.store.env(env).vertex;
+        Ok(w.map(|w| self.current_disjunct(self.store.deref(w), site)))
+    }
+
+    fn resolve_ref(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
+        let pos = self.prog.pos(e);
+        match self.prog.ir(e).clone() {
+            Ir::FieldRef { up, label } => {
+                let env = self.env_up(env, up);
+                let p = self.store.env(env).vertex;
+                self.lookup(p, label, pos, true).map(Some)
+            }
+            Ir::LetRef { up, id, .. } => {
+                let env = self.env_up(env, up);
+                // A let bound to a bare value reference (`let S = self`) denotes the
+                // enclosing vertex itself, not a copy that would contain the let again (Go's
+                // `ValueBinding`). Any other let is its own vertex.
+                let x = self.prog.let_expr(id);
+                if matches!(self.prog.ir(x), Ir::SelfRef | Ir::ValueRef { .. }) {
+                    return self.resolve(x, env);
+                }
+                Ok(Some(self.let_vertex(env, id)))
+            }
+            Ir::ValueRef { up, .. } => {
+                let env = self.env_up(env, up);
+                let x = *self.store.env(env);
+                match x.label {
+                    Some(l) => self.lookup(x.vertex, l, pos, true).map(Some),
+                    None => Ok(Some(x.vertex)),
+                }
+            }
+            Ir::Import(p) => Ok(Some(self.pkg_root(p))),
+            Ir::SelfRef => Ok(Some(self.store.env(env).vertex)),
+            Ir::Selector { x, label } => {
+                let w = self.resolve_vertex(x, env)?;
+                self.operand_node(e, x, w, label.is_data())?;
+                // Go reports selector errors at the selector (`b` of `x.b`).
+                self.lookup(w, label, self.prog.sel_pos(x), false).map(Some)
+            }
+            Ir::Index { x, index } => {
+                let w = self.resolve_vertex(x, env)?;
+                self.operand_node(e, x, w, true)?;
+                let raw = match self.eval_expr(index, env) {
+                    Value::Bottom(b) => Value::Bottom(self.not_nil(b)),
+                    v => v,
+                };
+                let label = self.index_label(index, &raw, env, pos)?;
+                // Go reports at the index (`x.Src.Index.Pos()`).
+                self.lookup(w, label, self.prog.pos(index), false).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Go's `LabelFromValue`: the label an index value selects. `pos` is the index
+    /// expression's.
+    pub(crate) fn index_label(
+        &mut self,
+        src: ExprId,
+        raw: &Value,
+        env: EnvId,
+        pos: Pos,
+    ) -> EvalResult<Label> {
+        let v = self.concrete(raw);
+        let k = self.kind_of(&v);
+        // Go's Pos(v): where the value is declared (a reference's target).
+        let vpos = |this: &mut Engine| {
+            let w = match raw {
+                Value::Vertex(w) => Some(*w),
+                _ => this.resolve(src, env).ok().flatten(),
+            };
+            match w {
+                Some(w) => {
+                    let w = this.store.deref(w);
+                    (this.store.v(w).pos.first().copied())
+                        .or_else(|| this.conjunct_positions(w).first().copied())
+                        .unwrap_or(pos)
+                }
+                None => this.prog.pos(src),
+            }
+        };
+        let ground = |this: &mut Engine, want: &str| {
+            let s = this.fmt_value(&v);
+            let p = vpos(this);
+            // Go's `addErrf(IncompleteError, Pos(v), msgGround, …)`.
+            Err(Bottom::incomplete(format!(
+                "invalid non-ground value {s} (must be concrete {want})"
+            ))
+            .at(p)
+            .primary()
+            .arc())
+        };
+        match &v {
+            Value::Bottom(b) => Err(b.clone()),
+            Value::Num(n) if n.is_int() => match crate::num::to_i64(n) {
+                Some(i) if i >= 0 => Ok(Label::index(u32::try_from(i).unwrap_or(u32::MAX))),
+                _ if matches!(self.prog.ir(src), Ir::Num(_) | Ir::Unary { .. }) => {
+                    // A constant is always an error.
+                    Err(Bottom::eval(format!(
+                        "invalid index {} (index must be non-negative)",
+                        n.to_cue()
+                    ))
+                    .at(pos)
+                    .primary()
+                    .at(self.prog.pos(src))
+                    .arc())
+                }
+                _ => {
+                    let vp = vpos(self);
+                    Err(Bottom::eval(format!(
+                        "index {} out of range [{}]",
+                        self.fmt_expr(src),
+                        n.to_cue()
+                    ))
+                    .at(pos)
+                    .primary()
+                    .at(self.prog.pos(src))
+                    .at(vp)
+                    .arc())
+                }
+            },
+            Value::Str(s) => Ok(Label::string(&mut self.int, s)),
+            _ if k == Kind::INT || k == Kind::NUMBER => ground(self, "int"),
+            _ if k == Kind::STRING => ground(self, "string"),
+            _ => Err(Bottom::eval(format!(
+                "invalid index {} (invalid type {})",
+                self.fmt_expr(src),
+                k.name()
+            ))
+            .at(pos)
+            .primary()
+            .at(self.prog.pos(src))
+            .arc()),
+        }
+    }
+
+    /// Go's `OpContext.node`: the operand `x` of selector or index `orig` must be a struct or
+    /// list. A value that may still become one is incomplete; a disjunction is left to the
+    /// lookup, which selects its default. Only a `scalar` access (a regular selector or an
+    /// index) unwraps the operand to a scalar and rejects it.
+    fn operand_node(
+        &mut self,
+        orig: ExprId,
+        x: ExprId,
+        w: VertexId,
+        scalar: bool,
+    ) -> EvalResult<()> {
+        use crate::kind::Kind;
+        self.expand(w);
+        let wd = self.store.deref(w);
+        let k = self.kind_of(&Value::Vertex(wd));
+        let wx = self.store.v(wd);
+        if wx.err.is_some() || wx.status == Status::Expanding || wx.is_disjunction || k.is_bottom()
+        {
+            return Ok(());
+        }
+        // Go's `unifyNode`: a finalized value whose field failed is that error
+        // (`AddChildError`); one not finalized yet reads as its fields so far.
+        if let Some(b) = self.finalized_fault(wd) {
+            return Err(b);
+        }
+        if scalar && !k.overlaps(Kind::STRUCT.join(Kind::LIST)) {
+            return Err(Bottom::eval(format!(
+                "invalid operand {} (found {}, want list or struct)",
+                self.fmt_expr(x),
+                k.name()
+            ))
+            .at(self.prog.pos(x))
+            // Go's `addErrf(0, Pos(x), …)`.
+            .primary()
+            .arc());
+        }
+        if k.overlaps(Kind::STRUCT) && k != Kind::STRUCT && k != Kind::LIST {
+            return Err(Bottom::incomplete(format!(
+                "{} undefined as {} is incomplete (type {})",
+                self.fmt_expr(orig),
+                self.fmt_expr(x),
+                k.name()
+            ))
+            .at(self.prog.pos(x))
+            // Go's `addErrf(IncompleteError, Pos(x), …)`.
+            .primary()
+            .arc());
+        }
+        Ok(())
+    }
+
+    /// Resolves or evaluates `x` to a vertex (for selectors and indexing).
+    pub(crate) fn resolve_vertex(&mut self, x: ExprId, env: EnvId) -> EvalResult<VertexId> {
+        let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
+        if let Some(w) = r? {
+            self.process_ref(w);
+            return Ok(w);
+        }
+        match self.eval_expr(x, env) {
+            Value::Vertex(w) => Ok(w),
+            Value::Bottom(b) => Err(b),
+            other => {
+                let s = self.fmt_value(&other);
+                let pos = self.prog.pos(x);
+                let k = self.kind_of(&other);
+                let b = if self.is_concrete_deep(&other) {
+                    // Go's `addErrf(0, Pos(x), …)`.
+                    Bottom::eval(format!(
+                        "invalid operand {s} (found {}, want list or struct)",
+                        k.name()
+                    ))
+                    .at(pos)
+                    .primary()
+                } else {
+                    Bottom::incomplete(format!("{s} is not a struct or list"))
+                };
+                Err(b.at(pos).arc())
+            }
+        }
+    }
+
+    /// Go's `processRef`: an operand reference not reached through a cycle counts as new
+    /// structure on the vertex it reads (see "Lookups in inline cycles" in Go's cycle.go),
+    /// and on the vertex that one comes to share once evaluated.
+    /// Go calls it from `unifyNode`, for the operands of selectors and indices and the
+    /// sources of `for` clauses.
+    pub(crate) fn process_ref(&mut self, w: VertexId) {
+        let mut v = self.store.deref(w);
+        loop {
+            let status = self.store.v(v).status;
+            if !self.ci_cyclic && status < Status::Expanded {
+                self.store.vm(v).extra().looked_up = true;
+            }
+            if status == Status::Unprocessed {
+                self.expand(v);
+            }
+            let w = self.store.deref(v);
+            if w == v {
+                return;
+            }
+            v = w;
+        }
+    }
+
+    /// Looks up arc `label` of `p`, expanding `p` as needed. `lexical` lookups (plain
+    /// identifiers) see the arc even while `p` is still being expanded.
+    pub(crate) fn lookup(
+        &mut self,
+        p: VertexId,
+        label: Label,
+        pos: Pos,
+        lexical: bool,
+    ) -> EvalResult<VertexId> {
+        let r = self.lookup_arc(p, label, pos, lexical);
+        if let Some(pr) = &mut self.probe {
+            pr.read(p, Some(label), r.as_ref().ok().copied());
+        }
+        r
+    }
+
+    fn lookup_arc(
+        &mut self,
+        p: VertexId,
+        label: Label,
+        pos: Pos,
+        lexical: bool,
+    ) -> EvalResult<VertexId> {
+        let _ = lexical;
+        self.expand(p);
+        let mut p = self.store.deref(p);
+        if self.store.v(p).status == Status::Expanding {
+            self.run_unstarted(p);
+            p = self.store.deref(p);
+        }
+        // Selecting into a disjunction uses its default, a vertex without conjuncts of its
+        // own in Go.
+        let disjunct = self.store.v(p).is_disjunction;
+        if disjunct {
+            if let Some(d) = self.default_vertex(p) {
+                self.expand(d);
+                p = self.store.deref(d);
+            } else {
+                let s = self.fmt_value(&Value::Vertex(p));
+                return Err(Bottom::incomplete(format!(
+                    "unresolved disjunction {s} (type {})",
+                    self.kind_of(&Value::Vertex(p)).name()
+                ))
+                .at(pos)
+                .arc());
+            }
+        }
+        let px = self.store.v(p);
+        // Selecting into an erroneous value fails with its error; a value still incomplete
+        // because of a reference cycle may yet resolve. A let is evaluated per reference
+        // (Go's `LetReference` cache vertex) only as far as a lookup needs (`processRef`):
+        // its errors stay with its tasks (`nodeContext.errs`) until it is finalized or has
+        // disjunctions, so a lookup reads its fields so far.
+        let let_errs_pending =
+            self.let_vertices.contains(&p) && px.status != Status::Final && !px.is_disjunction;
+        // The error of comprehensions blocked when it was expanded becomes the value only
+        // when it is finalized (Go's `nodeContext.errs`).
+        let blocked = px.status != Status::Final
+            && px
+                .extra
+                .as_ref()
+                .and_then(|x| x.blocked_err.as_ref())
+                .map(std::sync::Arc::as_ptr)
+                == px.err.as_ref().map(std::sync::Arc::as_ptr)
+            && px.err.is_some();
+        if let Some(e) = &px.err
+            && !let_errs_pending
+            && !blocked
+            && (!e.is_incomplete() || (e.code != ErrCode::Cycle && px.status != Status::Expanding))
+        {
+            return Err(e.clone());
+        }
+        // Go's `unblockTasks`: an arc no waiting task declares is absent.
+        let expanding = px.status == Status::Expanding && !self.absent_now(p, label);
+        let is_list = px.is_list;
+        let scalar = px.scalar.clone();
+        match self.store.arc(p, label) {
+            Some(a) => {
+                let at = self.store.v(a).arc_type;
+                match at {
+                    // Go's `handleResolver`: a field sharing through an opened reference opens
+                    // what refers to it, so it stands for itself, not the vertex it shares.
+                    ArcType::Member if self.shares_opened(a) => Ok(a),
+                    ArcType::Member => Ok(self.store.deref(a)),
+                    ArcType::NotPresent if expanding => Err(self.not_yet(p, label, pos)),
+                    _ => {
+                        let n = label.selector(&self.int);
+                        let msg = if at == ArcType::Required {
+                            format!("required field missing: {n}")
+                        } else {
+                            format!("cannot reference optional field: {n}")
+                        };
+                        // Go's `NewPosf(pos, …)`.
+                        Err(Bottom::incomplete(msg).at(pos).primary().arc())
+                    }
+                }
+            }
+            // Go's `attemptOnly` lookup of an arc the vertex may still declare: a pending
+            // arc, which is no value yet, without an error.
+            // Go's `Vertex.lookup`: a closed vertex that does not accept the field can never
+            // get it, so no pending arc is created (`!v.Accept(f)`): reported as missing below.
+            None if expanding
+                && self.attempt_only
+                && self.task_running(p)
+                && !self.rejects(p, label) =>
+            {
+                let b = self.not_yet(p, label, pos);
+                self.nil_lookup = Some(b.clone());
+                Err(b)
+            }
+            None if (expanding && self.pending_comp_arc(p, label))
+                || self.declared_now(p, label)
+                || self.blocked_arc(p, label) =>
+            {
+                let n = label.selector(&self.int);
+                Err(
+                    Bottom::new(ErrCode::Cycle, format!("cyclic reference to field {n}"))
+                        .at(pos)
+                        .arc(),
+                )
+            }
+            None if expanding && !self.rejects(p, label) => Err(self.not_yet(p, label, pos)),
+            None => {
+                if let Some(s) = scalar {
+                    let s = self.fmt_value(&s);
+                    let k = s.clone();
+                    let _ = k;
+                    return Err(Bottom::eval(format!(
+                        "invalid selector {}: {s} is not a struct or list",
+                        label.selector(&self.int)
+                    ))
+                    .at(pos)
+                    .arc());
+                }
+                // Go's reportFieldIndexError: an index into a value that can never be a list.
+                if let Some(i) = label.as_index() {
+                    let k = self.kind_of(&Value::Vertex(p));
+                    if !k.is_bottom() && !k.overlaps(Kind::LIST) {
+                        return Err(Bottom::eval(format!(
+                            "invalid index {i} (found {}, want list)",
+                            k.name()
+                        ))
+                        .at(pos)
+                        .primary()
+                        .arc());
+                    }
+                }
+                // Go's addVertexPositions: where the selected value was declared, by field
+                // or by expression.
+                let decls = if disjunct {
+                    Vec::new()
+                } else {
+                    self.decl_positions(p)
+                };
+                // Go's reportFieldError: the code of the value's own error, else incomplete
+                // as the field may still be added, unless the value can never accept it.
+                let code = if let Some(e) = &self.store.v(p).err {
+                    e.code
+                } else if self.accepts(p, label) {
+                    ErrCode::Incomplete
+                } else {
+                    ErrCode::Eval
+                };
+                let msg = match (is_list, label.as_index()) {
+                    // Go counts the elements (`Vertex.Elems`), not definitions beside them.
+                    (true, Some(i)) => {
+                        let n = (self.store.v(p).arcs.iter())
+                            .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                            .count();
+                        format!("index out of range [{i}] with length {n}")
+                    }
+                    _ => format!("undefined field: {}", label.selector(&self.int)),
+                };
+                Err(Bottom::new(code, msg)
+                    .at(pos)
+                    .at_all(&decls)
+                    .primary()
+                    .arc())
+            }
+        }
+    }
+
+    /// Whether `label` of `p` is declared by a comprehension of `p` blocked on a vertex still
+    /// being evaluated (Go's pending arc whose parent task waits): `cyclic reference`.
+    fn blocked_arc(&self, p: VertexId, label: Label) -> bool {
+        self.store.v(p).extra.as_ref().is_some_and(|e| {
+            e.blocked.iter().any(|(_, on, ls)| {
+                self.store.v(*on).status == Status::Expanding && ls.contains(&label)
+            })
+        })
+    }
+
+    /// Whether `label` may be a field of `p` (Go's `Vertex.Accept`): definitions and hidden
+    /// fields always, an element of a list below its length or if the list is open, a field
+    /// of a struct that is open, has it, or whose closedness allows it; a disjunction if any
+    /// of its disjuncts does.
+    pub(crate) fn accepts(&mut self, p: VertexId, label: Label) -> bool {
+        if label.is_def() || label.is_hidden() {
+            return true;
+        }
+        let p = self.store.deref(p);
+        if self.store.v(p).is_disjunction {
+            let ds = self.store.v(p).disjuncts().to_vec();
+            return ds.iter().any(|d| match d.value {
+                Value::Vertex(w) => self.accepts(w, label),
+                _ => false,
+            });
+        }
+        let x = self.store.v(p);
+        if let Some(i) = label.as_index() {
+            if x.is_list {
+                let n = (x.arcs.iter())
+                    .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                    .count();
+                return (i as usize) < n || x.list_open;
+            }
+            return self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST);
+        }
+        let k = self.kind_of(&Value::Vertex(p));
+        if !k.overlaps(Kind::STRUCT) && !k.is_bottom() {
+            return false;
+        }
+        // An open struct allows any field (`allows` with no closing group).
+        self.store.arc(p, label).is_some() || self.allows(p, label)
+    }
+
+    /// A field of a vertex still being evaluated: a reference cycle, which a concrete value
+    /// from another conjunct or a later retry may resolve.
+    /// (Go's `ArcPending` arc, reported by `reportFieldIndexError` with the cycle's code.)
+    fn not_yet(&self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
+        self.waits.set(self.waits.get() + 1);
+        self.wait_target.set(Some(p));
+        let n = label.selector(&self.int);
+        Bottom::new(ErrCode::Cycle, format!("undefined field: {n}"))
+            .at(pos)
+            .at_all(&self.decl_positions(p))
+            .primary()
+            .arc()
+    }
+
+    /// The arc a field reference or selector `e` names, before following structure sharing
+    /// (Go's `LookupRaw`).
+    pub(crate) fn raw_arc(&mut self, e: ExprId, env: EnvId) -> Option<VertexId> {
+        let (p, label) = match self.prog.ir(e).clone() {
+            Ir::FieldRef { up, label } => {
+                let env = self.env_up(env, up);
+                (self.store.env(env).vertex, label)
+            }
+            Ir::Selector { x, label } => (self.resolve(x, env).ok()??, label),
+            _ => return None,
+        };
+        self.store.arc(self.store.deref(p), label)
+    }
+
+    /// Whether `p` is closed and does not accept `label` (Go's `!v.IsOpenStruct() &&
+    /// !v.Accept(f)`).
+    fn rejects(&mut self, p: VertexId, label: Label) -> bool {
+        !self.is_open_struct(p) && !self.accepts(p, label)
+    }
+
+    /// Go's `Vertex.IsOpenStruct`: open with an ellipsis, closed by closedness that applies.
+    fn is_open_struct(&self, p: VertexId) -> bool {
+        let allowed = self.store.v(p).allowed();
+        allowed.is_empty() || allowed.iter().any(|a| a.open)
+    }
+
+    /// Go's `OpContext.node` and `value` on a `nil` lookup (see `lookup_arc`) inside an
+    /// expression: an incomplete error, no longer a `nil`.
+    fn not_nil(&self, b: std::sync::Arc<Bottom>) -> std::sync::Arc<Bottom> {
+        match &self.nil_lookup {
+            Some(n) if std::sync::Arc::ptr_eq(n, &b) => (*b).clone().arc(),
+            _ => b,
+        }
+    }
+
+    /// Go's `addVertexPositions`: where `p` was declared, by field or by expression.
+    fn decl_positions(&self, p: VertexId) -> Vec<Pos> {
+        (self.store.v(p).conjuncts.iter())
+            .filter_map(|c| match c.expr {
+                crate::store::ConjExpr::Expr(e) => Some(self.prog.label_pos(e)),
+                crate::store::ConjExpr::Value(_) => None,
+            })
+            .collect()
+    }
+
+    /// The single default (or only) disjunct of an evaluated disjunction.
+    pub(crate) fn default_vertex(&mut self, d: VertexId) -> Option<VertexId> {
+        let ds = self.store.v(d).disjuncts().to_vec();
+        let defaults: Vec<_> = ds.iter().filter(|x| x.mode == DefaultMode::Is).collect();
+        let pick = if defaults.len() == 1 {
+            Some(defaults[0].value.clone())
+        } else {
+            None
+        }?;
+        Some(self.value_vertex(pick))
+    }
+}

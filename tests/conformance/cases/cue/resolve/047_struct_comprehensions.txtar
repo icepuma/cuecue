@@ -1,0 +1,35 @@
+# source: cue-src/testdata/resolve/047_struct_comprehensions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+obj: foo: a: "bar"
+obj: [string]~(Name,_): {
+	a: *"dummy" | string
+	if true {
+		sub: as: a
+	}
+}
+
+for k, v in {#def: 1, opt?: 2, _hid: 3, reg: 4} {
+	"\(k)": v
+}
+@test(eq, {
+  obj: foo: {
+      a: "bar"
+      sub: as: "bar"
+  },
+  reg: 4
+})
+
+-- expect/export.json --
+{
+    "obj": {
+        "foo": {
+            "a": "bar",
+            "sub": {
+                "as": "bar"
+            }
+        }
+    },
+    "reg": 4
+}

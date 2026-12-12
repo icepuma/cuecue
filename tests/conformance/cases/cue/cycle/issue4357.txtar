@@ -1,0 +1,54 @@
+# source: cue-src/testdata/cycle/issue4357.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+
+// xFirst declares the field referencing the shared let (x) before the source
+// field (id); this is the ordering that used to fail.
+xFirst: {
+	x:  "B"
+	id: "A:B"
+
+	let s = strings.Split(id, ":")
+	let b = s[1]
+
+	id!: "\(s[0]):\(b)"
+	x!:  "\(b)"
+} @test(eq, {
+	x:  "B"
+	id: "A:B"
+})
+
+// idFirst declares the source field (id) first; this ordering always passed.
+idFirst: {
+	id: "A:B"
+	x:  "B"
+
+	let s = strings.Split(id, ":")
+	let b = s[1]
+
+	id!: "\(s[0]):\(b)"
+	x!:  "\(b)"
+} @test(eq, {
+	id: "A:B"
+	x:  "B"
+})
+
+// requiredCycle exercises a let whose value resolves through required fields
+// to a genuine cycle: x is a.b, which only ever exists as a cycle placeholder
+// because its required subfields never become concrete. Recomputing such a
+// cached placeholder on every access used to loop indefinitely; evaluation
+// must terminate (here with "required field not present" errors).
+requiredCycle: {
+	a!: b!: {c!: d!: _}
+	a: {}
+	let x = a.b
+	o: x.c.d @test(err, code=incomplete, contains="required field missing: %s", args=[c], pos=[0:7])
+}
+-- expect/error --
+requiredCycle.a.b: field is required but not present:
+    ./in.cue:40:6
+    ./in.cue:41:5
+requiredCycle.o: required field missing: c:
+    ./in.cue:43:7

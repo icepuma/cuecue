@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '1' after object key:
+    ./bad_colon.json:1:6

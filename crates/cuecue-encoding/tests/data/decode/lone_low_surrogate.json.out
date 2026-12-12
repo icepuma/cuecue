@@ -1,0 +1,3 @@
+exit 1
+invalid string: unmatched surrogate pair:
+    ./lone_low_surrogate.json:1:7

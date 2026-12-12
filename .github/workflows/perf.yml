@@ -1,0 +1,60 @@
+name: perf
+
+# Instruction-count gate: gungraun (callgrind) counts for the bench corpus,
+# compared with the PR's base. Fails when any benchmark's instruction count
+# grows by more than 5%. Wall time is too noisy on shared runners; it is
+# reported nightly instead (nightly.yml). Runs no benchmarks while
+# `cuecue_bench::runner()` is None.
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "tests/bench/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - ".github/workflows/perf.yml"
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  GUNGRAUN_VERSION: "0.20.1" # must match the gungraun dev-dependency in Cargo.lock
+  GUNGRAUN_HOME: ${{ github.workspace }}/../gungraun
+
+jobs:
+  instructions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: gungraun-runner@${{ env.GUNGRAUN_VERSION }}
+      - name: Baseline from the base branch
+        id: base
+        run: |
+          git worktree add ../base "origin/${{ github.base_ref }}"
+          if [ ! -d ../base/crates/cuecue-bench ]; then
+            echo "Base has no cuecue-bench; nothing to compare." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # One target dir for both trees: dependencies build once.
+          (cd ../base && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo bench -p cuecue-bench --bench instructions --locked -- --save-baseline=base)
+          echo "have=true" >> "$GITHUB_OUTPUT"
+      - name: Compare with the baseline (fails on >5% more instructions)
+        run: |
+          if [ "${{ steps.base.outputs.have }}" = true ]; then
+            cargo bench -p cuecue-bench --bench instructions --locked -- --baseline=base --callgrind-limits='ir=5%'
+          else
+            cargo bench -p cuecue-bench --bench instructions --locked
+          fi

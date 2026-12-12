@@ -1,0 +1,31 @@
+# source: cue-src/testdata/cycle/issue494.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+_Q: [{pos: 0}, {pos: 1}]
+
+a: [string]~(rn,_): _Q[0:len(a[rn])]
+a: ben:             [{}] @test(eq, [{pos: 0}])
+
+b: [string]~(rn,_): _Q[0:1]
+b: ben:             [{}] @test(eq, [{pos: 0}])
+
+c: [string]~(rn,_): [...{l: len(a[rn])}]
+c: ben:             [{}] @test(eq, [{l: 1}])
+
+#d: [string]~(rn,_): [...{pos: uint}] & _Q[0:len(#d[rn])]
+#d: ben:             [{}] @test(eq, [{pos: 0}])
+
+d: #d @test(eq, {ben: [{pos: 0}]})
+
+e: [string]~(rn,_): _Q[0 : len(a[rn])+1]
+e: ben:             [{}, ...] @test(eq, [{pos: 0}, {pos: 1}])
+
+f: [string]~(rn,_): _Q[0 : len(a[rn])+1]
+f: ben:             [{}] @test(err, code=eval, contains="incompatible list lengths", pos=[])
+
+g: [string]~(rn,_): _Q[0:len(a[rn])]
+g: ben:             [{}, {}] @test(err, code=eval, contains="incompatible list lengths", pos=[])
+-- expect/error --
+f.ben: incompatible list lengths (1 and 2)
+g.ben: incompatible list lengths (1 and 2)

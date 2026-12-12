@@ -1,0 +1,2 @@
+exit 1
+mut_259.yaml:1: cannot decode "0o1234..._" as !!float: illegal number "0o1234..._"

@@ -1,0 +1,527 @@
+//! Binary operators, equality and slicing.
+
+use std::cmp::Ordering;
+use std::sync::Arc;
+
+use crate::engine::Engine;
+use crate::error::Bottom;
+use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
+use crate::kind::Kind;
+use crate::label::Label;
+use crate::store::{EnvId, VertexId};
+use crate::value::Value;
+
+impl Engine {
+    pub(crate) fn binary(
+        &mut self,
+        op: BinOp,
+        x: ExprId,
+        y: ExprId,
+        env: EnvId,
+        pos: Pos,
+    ) -> Value {
+        for e in [x, y] {
+            if let Some(b) = self.concrete_impossible(op.token(), e) {
+                return b;
+            }
+        }
+        // `x == _|_` / `x != _|_`: whether `x` is an error (an existence test).
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let is_bot = |e: ExprId| matches!(self.prog.ir(e), crate::ir::Ir::Bottom(_));
+            // Go tests the right operand if the left is the literal, also if both are.
+            let other = match (is_bot(x), is_bot(y)) {
+                (true, _) => Some(y),
+                (false, true) => Some(x),
+                _ => None,
+            };
+            if let Some(o) = other {
+                let v = self.eval_expr(o, env);
+                let err = match &v {
+                    // Go's `validate`: a cycle is passed on, not tested.
+                    Value::Bottom(b) if b.code == crate::error::ErrCode::Cycle => return v,
+                    Value::Bottom(_) => true,
+                    Value::Vertex(w) => {
+                        self.expand(*w);
+                        let w = self.store.deref(*w);
+                        self.store.v(w).err.is_some()
+                    }
+                    _ => false,
+                };
+                return Value::Bool(err == (op == BinOp::Eq));
+            }
+        }
+        let xv = self.eval_expr(x, env);
+        // Short-circuit logical operators (`@experiment(shortcircuit)`).
+        if matches!(op, BinOp::And | BinOp::Or)
+            && self.prog.short_circuit.contains(&self.prog.pos(x).file)
+        {
+            let xc = self.concrete(&xv);
+            match (&xc, op) {
+                (Value::Bool(false), BinOp::And) => return Value::Bool(false),
+                (Value::Bool(true), BinOp::Or) => return Value::Bool(true),
+                _ => {}
+            }
+        }
+        let yv = self.eval_expr(y, env);
+        self.binop(op, &xv, &yv, ([x, y], env, pos))
+    }
+
+    /// `at` is the operand expressions, their environment and the operator's position.
+    fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value, at: ([ExprId; 2], EnvId, Pos)) -> Value {
+        let a = self.concrete(xv);
+        let b = self.concrete(yv);
+        if let Value::Bottom(_) = a {
+            return a;
+        }
+        if let Value::Bottom(_) = b {
+            return b;
+        }
+        // Go's `OpContext.concrete`: an operand that is an unresolved disjunction is reported
+        // as such (after a value error of the other operand), both if both are.
+        let is_disj = |s: &Self, v: &Value| matches!(v, Value::Vertex(w) if s.store.v(s.store.deref(*w)).is_disjunction);
+        if is_disj(self, &a) || is_disj(self, &b) {
+            let mut unresolved: Vec<Bottom> = Vec::new();
+            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
+                if is_disj(self, v) {
+                    let k = self.kind_of(v);
+                    let s = self.fmt_value(v);
+                    unresolved.push(Bottom::incomplete(format!(
+                        "unresolved disjunction {s} (type {})",
+                        k.name()
+                    )));
+                } else if !v.is_concrete_scalar() && self.composite(v).is_none() {
+                    return self.incomplete_operand(op, v, e, at.1, at.2);
+                }
+            }
+            let mut first = unresolved.remove(0);
+            first.children = unresolved.into_iter().map(Bottom::arc).collect();
+            return Value::bottom(first);
+        }
+        // Go's `OpContext.concrete`: an operand that is not concrete (a struct or list is).
+        for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
+            if !v.is_concrete_scalar() && self.composite(v).is_none() {
+                return self.incomplete_operand(op, v, e, at.1, at.2);
+            }
+        }
+        // Go's `BinOp`: a struct or list operand must be concrete throughout.
+        for (v, side) in [(&a, "left"), (&b, "right")] {
+            if let Some(w) = self.composite(v)
+                && let Some(err) = self.validate_operand(w)
+            {
+                let k = self.kind_of(v).name();
+                let mut b = (*err).clone();
+                b.msg = format!(
+                    "invalid {side}-hand value to '{}' (type {k}): {}",
+                    op.token(),
+                    b.msg
+                );
+                b.pos = Vec::new();
+                b.path = None;
+                b.children = Vec::new();
+                return Value::bottom(b.at(at.2).primary());
+            }
+        }
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let eq = self.values_equal(&a, &b);
+            return Value::Bool(eq == (op == BinOp::Eq));
+        }
+        let r = match (op, &a, &b) {
+            (BinOp::Add, Value::Num(x), Value::Num(y)) => return num(x.add(y)),
+            (BinOp::Sub, Value::Num(x), Value::Num(y)) => return num(x.sub(y)),
+            (BinOp::Mul, Value::Num(x), Value::Num(y)) => return num(x.mul(y)),
+            (BinOp::Div, Value::Num(x), Value::Num(y)) => {
+                if y.value().is_zero() {
+                    // apd's Quo: 0/0 raises DivisionUndefined, x/0 DivisionByZero.
+                    let what = if x.value().is_zero() {
+                        "division undefined"
+                    } else {
+                        "division by zero"
+                    };
+                    // Go's `NewErrf`: positioned at the expression (`c.src`), primary.
+                    return Value::bottom(
+                        Bottom::eval(format!("failed arithmetic: {what}")).primary(),
+                    );
+                }
+                return num(x.quo(y));
+            }
+            (BinOp::Add, Value::Str(x), Value::Str(y)) => {
+                Some(Value::Str(Arc::from(format!("{x}{y}").as_str())))
+            }
+            (BinOp::Add, Value::Bytes(x), Value::Bytes(y)) => {
+                let mut v = x.to_vec();
+                v.extend_from_slice(y);
+                Some(Value::Bytes(Arc::from(v.as_slice())))
+            }
+            (BinOp::Mul, Value::Str(s), Value::Num(n))
+            | (BinOp::Mul, Value::Num(n), Value::Str(s))
+                if n.is_int() =>
+            {
+                return match repeat_count(n, "string multiplication") {
+                    Ok(k) => Value::Str(Arc::from(s.repeat(k).as_str())),
+                    Err(b) => Value::bottom(b),
+                };
+            }
+            (BinOp::Mul, Value::Bytes(s), Value::Num(n))
+            | (BinOp::Mul, Value::Num(n), Value::Bytes(s))
+                if n.is_int() =>
+            {
+                return match repeat_count(n, "bytes multiplication") {
+                    Ok(k) => Value::Bytes(Arc::from(s.repeat(k).as_slice())),
+                    Err(b) => Value::bottom(b),
+                };
+            }
+            (BinOp::Mul, Value::Num(n), Value::Vertex(w))
+            | (BinOp::Mul, Value::Vertex(w), Value::Num(n))
+                if n.is_int() && self.store.v(self.store.deref(*w)).is_list =>
+            {
+                return Value::bottom(Bottom::eval(
+                    "Multiplication of lists is superseded by list.Repeat; see https://cuelang.org/e/v0.11-list-arithmetic",
+                ));
+            }
+            (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, _, _) => {
+                let ord = match (&a, &b) {
+                    (Value::Num(x), Value::Num(y)) => Some(x.compare(y)),
+                    (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
+                    (Value::Bytes(x), Value::Bytes(y)) => Some(x.cmp(y)),
+                    _ => None,
+                };
+                ord.map(|o| {
+                    Value::Bool(match op {
+                        BinOp::Lt => o == Ordering::Less,
+                        BinOp::Le => o != Ordering::Greater,
+                        BinOp::Gt => o == Ordering::Greater,
+                        _ => o != Ordering::Less,
+                    })
+                })
+            }
+            (BinOp::And, Value::Bool(x), Value::Bool(y)) => Some(Value::Bool(*x && *y)),
+            (BinOp::Or, Value::Bool(x), Value::Bool(y)) => Some(Value::Bool(*x || *y)),
+            (BinOp::Match | BinOp::NotMatch, Value::Str(_), Value::Str(_)) => {
+                let bop = if op == BinOp::Match {
+                    BoundOp::Match
+                } else {
+                    BoundOp::NotMatch
+                };
+                return match self.bound_holds(bop, &a, &b) {
+                    Ok(m) => Value::Bool(m),
+                    Err(e) => Value::bottom(e),
+                };
+            }
+            // Go's `c.regexp(right)` and `c.stringValue(left, op)`: a type error for the
+            // operand that is not a pattern or a string.
+            (BinOp::Match | BinOp::NotMatch, _, _) => {
+                let (v, e, want, inop) = if matches!(b, Value::Str(_) | Value::Bytes(_)) {
+                    (&a, at.0[0], Kind::STRING, format!(" in {}", op.token()))
+                } else {
+                    (&b, at.0[1], Kind::STRING | Kind::BYTES, String::new())
+                };
+                let msg = format!(
+                    "cannot use {} (type {}) as type {}{inop}",
+                    self.fmt_value(v),
+                    self.kind_of(v).name(),
+                    want.name()
+                );
+                let ps = self.operand_positions(v, e, at.1);
+                return Value::bottom(Bottom::eval(msg).at(at.2).primary().at_all(&ps));
+            }
+            _ => None,
+        };
+        if let Some(v) = r {
+            v
+        } else {
+            // Go's `NewErrf("invalid operands %s and %s to '%s' (type %s and %s)")`: at the
+            // operation, then where the operands come from.
+            let (sa, sb) = (self.fmt_value(&a), self.fmt_value(&b));
+            let (ka, kb) = (self.kind_of(&a), self.kind_of(&b));
+            let msg = format!(
+                "invalid operands {sa} and {sb} to '{}' (type {} and {})",
+                op.token(),
+                ka.name(),
+                kb.name()
+            );
+            let mut err = Bottom::eval(msg).at(at.2).primary();
+            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
+                let ps = self.operand_positions(v, e, at.1);
+                err = err.at_all(&ps);
+            }
+            Value::bottom(err)
+        }
+    }
+
+    /// A struct or list operand (Go's concrete composite values).
+    fn composite(&self, v: &Value) -> Option<VertexId> {
+        let Value::Vertex(w) = v else { return None };
+        let w = self.store.deref(*w);
+        let x = self.store.v(w);
+        (x.is_struct || x.is_list).then_some(w)
+    }
+
+    /// Go's `validateValue(v, checkConcrete)` of a struct or list operand: the first error
+    /// or non-concrete field, as `path: message` relative to the operand.
+    fn validate_operand(&mut self, w: VertexId) -> Option<Arc<Bottom>> {
+        let errs = self.export(w).err()?;
+        let e = errs.into_iter().next()?;
+        let base = self.path_of(w);
+        let path = e.err.path.clone().unwrap_or(e.path);
+        let rel = path.strip_prefix(base.as_slice()).unwrap_or(&path);
+        let mut b = (*e.err).clone();
+        if !rel.is_empty() {
+            b.msg = format!("{}: {}", self.path_string(rel), b.msg);
+        }
+        Some(b.arc())
+    }
+
+    /// Go's `appendNodePositions` of an operand: those of the conjuncts of the vertex it is
+    /// or refers to, otherwise the operand expression's.
+    fn operand_positions(&mut self, v: &Value, e: ExprId, env: EnvId) -> Vec<Pos> {
+        let w = match v {
+            Value::Vertex(w) => Some(*w),
+            _ => self.resolve(e, env).ok().flatten(),
+        };
+        match w {
+            Some(w) => {
+                let w = self.store.deref(w);
+                self.conjunct_positions(w)
+            }
+            None => vec![self.prog.pos(e)],
+        }
+    }
+
+    /// Go's `concreteIsPossible`: an operand that is a non-concrete literal value (`int`,
+    /// `<=2`, `_`) can never become concrete, which is a permanent error.
+    pub(crate) fn concrete_impossible(&self, op: &str, e: ExprId) -> Option<Value> {
+        use crate::ir::Ir;
+        match self.prog.ir(e) {
+            Ir::Basic(_) | Ir::Bound { .. } | Ir::Top => Some(Value::bottom(
+                Bottom::eval(format!(
+                    "invalid operand {} ('{op}' requires concrete value)",
+                    self.fmt_expr(e)
+                ))
+                .at(self.prog.pos(e)),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Go's `NewErrf("non-concrete value %v in operand to %s", w, op)`: the operator's
+    /// position first, then those of the operand's conjuncts.
+    fn incomplete_operand(
+        &mut self,
+        op: BinOp,
+        v: &Value,
+        e: ExprId,
+        env: EnvId,
+        pos: Pos,
+    ) -> Value {
+        let s = self.fmt_value(v);
+        let mut b = Bottom::incomplete(format!(
+            "non-concrete value {s} in operand to {}",
+            op.token()
+        ))
+        .at(pos)
+        .primary();
+        // The operand's vertex: a scalar-valued reference evaluates to its value alone.
+        let w = match v {
+            Value::Vertex(w) => Some(*w),
+            _ => self.resolve(e, env).ok().flatten(),
+        };
+        if let Some(w) = w {
+            let w = self.store.deref(w);
+            b = b.at_all(&self.conjunct_positions(w));
+        }
+        Value::bottom(b)
+    }
+
+    /// Structural equality of concrete values.
+    pub(crate) fn values_equal(&mut self, a: &Value, b: &Value) -> bool {
+        let a = self.concrete(a);
+        let b = self.concrete(b);
+        match (&a, &b) {
+            (Value::Vertex(x), Value::Vertex(y)) => {
+                if x == y {
+                    return true;
+                }
+                let (x, y) = (self.store.deref(*x), self.store.deref(*y));
+                let (xl, yl) = (self.store.v(x).is_list, self.store.v(y).is_list);
+                let (xs, ys) = (self.store.v(x).is_struct, self.store.v(y).is_struct);
+                if xl != yl || xs != ys {
+                    return false;
+                }
+                let fa = self.data_arcs(x);
+                let fb = self.data_arcs(y);
+                if fa.len() != fb.len() {
+                    return false;
+                }
+                for (l, av) in fa {
+                    let Some(&(_, bv)) = fb.iter().find(|(m, _)| *m == l) else {
+                        return false;
+                    };
+                    if !self.values_equal(&crate::value::Value::Vertex(av), &Value::Vertex(bv)) {
+                        return false;
+                    }
+                }
+                true
+            }
+            (Value::Num(x), Value::Num(y)) => x.compare(y).is_eq(),
+            _ => crate::value::scalar_eq(&a, &b),
+        }
+    }
+
+    /// Regular member arcs and list elements.
+    pub(crate) fn data_arcs(
+        &mut self,
+        v: crate::store::VertexId,
+    ) -> Vec<(Label, crate::store::VertexId)> {
+        self.expand(v);
+        let v = self.store.deref(v);
+        let arcs = self.store.v(v).arcs.clone();
+        arcs.into_iter()
+            .filter_map(|a| {
+                let ax = self.store.v(a);
+                (ax.label.is_data() && ax.arc_type == ArcType::Member).then_some((ax.label, a))
+            })
+            .collect()
+    }
+
+    /// Go's `SliceExpr.evaluate`: lists and bytes slice; index errors accumulate like Go's
+    /// `c.uint64`, which records them and goes on with 0.
+    pub(crate) fn slice(
+        &mut self,
+        x: ExprId,
+        lo: Option<ExprId>,
+        hi: Option<ExprId>,
+        env: EnvId,
+        pos: Pos,
+    ) -> Value {
+        let xv = self.eval_expr(x, env);
+        let xv = self.concrete(&xv);
+        let len = match &xv {
+            Value::Bytes(b) => b.len(),
+            b @ Value::Bottom(_) => return b.clone(),
+            Value::Vertex(w) if self.store.v(self.store.deref(*w)).is_disjunction => {
+                // Go: evaluating the subject records getDefault's error and yields nothing,
+                // so both errors are reported, at the slice.
+                let d = self.fmt_value(&xv);
+                let k = self.kind_of(&xv).name();
+                let unresolved =
+                    Bottom::incomplete(format!("unresolved disjunction {d} (type {k})")).at(pos);
+                let s = self.fmt_expr(x);
+                let mut b = Bottom::incomplete(format!("non-concrete slice subject {s}")).at(pos);
+                b.children.push(unresolved.arc());
+                return Value::bottom(b);
+            }
+            Value::Vertex(_) if self.list_elems(&xv).is_some() => {
+                self.list_elems(&xv).map_or(0, |e| e.len())
+            }
+            other => {
+                let s = self.fmt_value(other);
+                let k = self.kind_of(other);
+                return Value::bottom(
+                    Bottom::eval(format!("cannot slice {s} (type {})", k.name())).at(pos),
+                );
+            }
+        };
+        let mut err: Option<Arc<Bottom>> = None;
+        let mut index = |e: Option<ExprId>, dflt: u64, this: &mut Engine| -> u64 {
+            let Some(e) = e else { return dflt };
+            let v = this.eval_expr(e, env);
+            // Go's evalState yields the error already recorded, so a later index is only
+            // evaluated, not checked: only its own evaluation errors are added.
+            if err.is_some() && !matches!(this.concrete(&v), Value::Bottom(_)) {
+                return 0;
+            }
+            let b = match this.concrete(&v) {
+                Value::Num(n) if n.is_int() => {
+                    if n.value().is_negative() {
+                        Bottom::eval("cannot convert negative number to uint64").at(pos)
+                    } else if let Some(i) = crate::num::to_i64(&n) {
+                        return u64::try_from(i).unwrap_or(0);
+                    } else {
+                        Bottom::eval(format!("cannot convert number {} to uint64", n.to_cue()))
+                            .at(pos)
+                    }
+                }
+                Value::Bottom(b) => (*b).clone(),
+                other => {
+                    // Go's typeErrorAs(v, IntKind, "slice index").
+                    let s = this.fmt_value(&other);
+                    let k = this.kind_of(&other);
+                    if !this.is_concrete_deep(&other) && k.overlaps(Kind::INT) {
+                        Bottom::incomplete(format!("incomplete int in slice index: {s}"))
+                            .at(this.prog.pos(e))
+                    } else {
+                        Bottom::eval(format!(
+                            "cannot use {s} (type {}) as type int in slice index",
+                            k.name()
+                        ))
+                        .at(pos)
+                        .primary()
+                        .at(this.prog.pos(e))
+                    }
+                }
+            };
+            let b = b.arc();
+            err = Some(match err.take() {
+                Some(a) => crate::error::combine(a, b),
+                None => b,
+            });
+            0
+        };
+        let l = index(lo, 0, self);
+        let h = index(hi, u64::try_from(len).unwrap_or(u64::MAX), self);
+        if let Some(b) = err {
+            return Value::Bottom(b);
+        }
+        if h > u64::try_from(len).unwrap_or(u64::MAX) {
+            return Value::bottom(Bottom::eval(format!("index {h} out of range")).at(pos));
+        }
+        if l > h {
+            return Value::bottom(Bottom::eval(format!("invalid slice index: {l} > {h}")).at(pos));
+        }
+        let (l, h) = (
+            usize::try_from(l).unwrap_or(0),
+            usize::try_from(h).unwrap_or(0),
+        );
+        match &xv {
+            Value::Bytes(b) => Value::Bytes(Arc::from(&b[l..h])),
+            _ => {
+                let elems = self.list_elems(&xv).unwrap_or_default();
+                let vals = elems[l..h].iter().map(|&e| Value::Vertex(e)).collect();
+                self.make_list(vals)
+            }
+        }
+    }
+}
+
+fn num(r: Result<crate::num::Num, crate::num::NumError>) -> Value {
+    match r {
+        Ok(n) => Value::Num(n),
+        Err(e) => Value::bottom(Bottom::eval(format!("failed arithmetic: {e}"))),
+    }
+}
+
+/// `adt.MaxRepeatCount`: the largest count of string and bytes multiplication.
+const MAX_REPEAT_COUNT: u64 = 1_000_000;
+
+/// Go's `OpContext.repeatCount`: the count `n` as a `uint64` no larger than
+/// [`MAX_REPEAT_COUNT`].
+fn repeat_count(n: &crate::num::Num, what: &str) -> Result<usize, Bottom> {
+    let i = n
+        .to_int()
+        .ok_or_else(|| Bottom::eval(format!("cannot convert number {n} to uint64")))?;
+    if i.is_negative() {
+        return Err(Bottom::eval("cannot convert negative number to uint64"));
+    }
+    let k: u64 = i
+        .to_string()
+        .parse()
+        .map_err(|_| Bottom::eval(format!("cannot convert number {n} to uint64")))?;
+    if k > MAX_REPEAT_COUNT {
+        // Go's `AddErrf` at the expression (`c.pos()`).
+        return Err(Bottom::eval(format!(
+            "{what} count {k} exceeds limit of {MAX_REPEAT_COUNT}"
+        ))
+        .primary());
+    }
+    usize::try_from(k).map_err(|_| Bottom::eval(format!("cannot convert number {n} to uint64")))
+}

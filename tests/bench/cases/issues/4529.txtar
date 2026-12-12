@@ -1,0 +1,26 @@
+# source: https://github.com/cue-lang/cue/issues/4529
+# explicitopen and declaration order
+arg: x.cue
+-- in/x.cue --
+@experiment(explicitopen)
+
+package p
+
+#B: {x: 2}
+w: #B
+
+c1: #B...
+c1: #B
+m1: c1 & {y: 3}
+
+c2: #B
+c2: #B...
+m2: c2 & {y: 3}
+
+c3: w...
+c3: w
+m3: c3 & {y: 3}
+
+c4: w
+c4: w...
+m4: c4 & {y: 3}

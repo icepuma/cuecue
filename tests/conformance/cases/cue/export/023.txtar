@@ -1,0 +1,28 @@
+# source: cue-src/testdata/export/023.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	#emb: {
+		a: 1
+
+		sub: {
+			f: 3
+		}
+	}
+	#def: {
+		#emb... // spread, as b is not one of its fields
+
+		b: 2
+	}
+	#f: a: 10
+	#e: {
+		#f... // spread, as b is not one of its fields
+
+		b: int
+		{[_]: <100}
+		{[_]: <300}
+	}
+}
+-- expect/export.json --
+{}

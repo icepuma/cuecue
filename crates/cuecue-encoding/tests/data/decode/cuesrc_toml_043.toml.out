@@ -1,0 +1,38 @@
+exit 0
+{
+    "foo": [
+        {
+            "foo1": "foo1 value",
+            "nested1": [
+                {
+                    "nest1a": "nest1a value"
+                },
+                {
+                    "nest1b": "nest1b value"
+                }
+            ],
+            "nested2": [
+                {
+                    "nest2": "nest2 value",
+                    "deeper": [
+                        {
+                            "nest2d": "nest2d value"
+                        }
+                    ]
+                }
+            ],
+            "nested3": {
+                "directly": {
+                    "deeper": [
+                        {
+                            "nest3d": "nest3d value"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "foo2": "foo2 value"
+        }
+    ]
+}

@@ -1,0 +1,338 @@
+//! Template data and the Go values the executor moves around.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use dashu_int::IBig;
+
+/// Template data: a CUE value decoded the way `cue.Value.Decode` fills an `interface{}`.
+///
+/// Structs become `Map` (Go `map[string]interface{}`; keys are always iterated sorted), lists
+/// `List`, integers that fit in 64 bits `Int` (Go `int64`) and others `BigInt` (`*big.Int`),
+/// floats `Float` (`float64`), bytes `Bytes` (`[]byte`) and `null` `Null` (a nil interface).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Data {
+    Null,
+    Bool(bool),
+    Int(i64),
+    BigInt(IBig),
+    Float(f64),
+    String(String),
+    Bytes(Vec<u8>),
+    List(Vec<Data>),
+    Map(BTreeMap<String, Data>),
+}
+
+/// A non-nil Go value of one of the types a template can see.
+#[derive(Debug, Clone)]
+pub(crate) enum Go<'a> {
+    Bool(bool),
+    /// Go `int`: template constants and `len`.
+    Int(i64),
+    /// Go `int64`: integer data.
+    Int64(i64),
+    /// Go `uint8`: `index` of a string or byte slice.
+    Uint8(u8),
+    Float(f64),
+    Complex(f64, f64),
+    Str(Cow<'a, [u8]>),
+    Bytes(Bytes<'a>),
+    List(List<'a>),
+    Map(&'a BTreeMap<String, Data>),
+    Big(&'a IBig),
+}
+
+/// A `[]uint8` from `bytes.Clone` of the data: `len` bytes from `start` of a backing array of
+/// capacity `start + cap`, whose bytes past the data are zero (`buf` is padded once a slice
+/// reaches them).
+#[derive(Debug, Clone)]
+pub(crate) struct Bytes<'a> {
+    buf: Cow<'a, [u8]>,
+    start: usize,
+    len: usize,
+    cap: usize,
+}
+
+impl<'a> Bytes<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            buf: Cow::Borrowed(data),
+            start: 0,
+            len: data.len(),
+            cap: bytes_clone_cap(data.len()),
+        }
+    }
+
+    /// `reflect.Value.Cap`.
+    pub(crate) fn cap(&self) -> usize {
+        self.cap
+    }
+
+    /// `reflect.Value.Slice3(i, j, k)` (`k` is the capacity for `Slice`); the caller checks
+    /// `i <= j <= k <= cap`.
+    pub(crate) fn slice(mut self, i: usize, j: usize, k: usize) -> Self {
+        if self.start + j > self.buf.len() {
+            self.buf.to_mut().resize(self.start + self.cap, 0);
+        }
+        Self {
+            buf: self.buf,
+            start: self.start + i,
+            len: j - i,
+            cap: k - i,
+        }
+    }
+}
+
+impl std::ops::Deref for Bytes<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.buf[self.start..self.start + self.len]
+    }
+}
+
+/// A `[]interface{}` as `cue.Value.Decode` builds it: `len` elements from `start` of a backing
+/// array of capacity `start + cap`, whose elements past the data are nil.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct List<'a> {
+    data: &'a [Data],
+    start: usize,
+    len: usize,
+    cap: usize,
+}
+
+static NIL: Data = Data::Null;
+
+impl<'a> List<'a> {
+    fn new(data: &'a [Data]) -> Self {
+        Self {
+            data,
+            start: 0,
+            len: data.len(),
+            cap: decoded_list_cap(data.len()),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// `reflect.Value.Cap`.
+    pub(crate) fn cap(&self) -> usize {
+        self.cap
+    }
+
+    pub(crate) fn get(&self, i: usize) -> Option<&'a Data> {
+        (i < self.len).then(|| self.data.get(self.start + i).unwrap_or(&NIL))
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &'a Data> + use<'a> {
+        let this = *self;
+        (0..self.len).filter_map(move |i| this.get(i))
+    }
+
+    /// `reflect.Value.Slice3(i, j, k)` (`k` is the capacity for `Slice`); the caller checks
+    /// `i <= j <= k <= cap`.
+    pub(crate) fn slice(self, i: usize, j: usize, k: usize) -> Self {
+        Self {
+            data: self.data,
+            start: self.start + i,
+            len: j - i,
+            cap: k - i,
+        }
+    }
+}
+
+/// The capacity of the `[]interface{}` that `cue.Value.Decode` builds for a list of `n`
+/// elements by appending them one at a time to a nil slice.
+fn decoded_list_cap(n: usize) -> usize {
+    const ELEM: usize = 16; // an interface value
+    let mut cap = 0;
+    while cap < n {
+        cap = roundupsize(next_slice_cap(cap + 1, cap) * ELEM, false) / ELEM;
+    }
+    cap
+}
+
+/// The capacity of `bytes.Clone` of `n` bytes: `append([]byte{}, b...)`.
+fn bytes_clone_cap(n: usize) -> usize {
+    if n == 0 {
+        0
+    } else {
+        roundupsize(next_slice_cap(n, 0), true)
+    }
+}
+
+/// Go's `runtime.nextslicecap`.
+fn next_slice_cap(new_len: usize, old_cap: usize) -> usize {
+    const THRESHOLD: usize = 256;
+    let double = old_cap + old_cap;
+    if new_len > double {
+        return new_len;
+    }
+    if old_cap < THRESHOLD {
+        return double;
+    }
+    let mut cap = old_cap;
+    while cap < new_len {
+        cap += (cap + 3 * THRESHOLD) >> 2;
+    }
+    cap
+}
+
+/// Go's `runtime.roundupsize` (go1.27, 64-bit): the size class (or page multiple) an allocation
+/// of `size` bytes gets, minus the malloc header of a pointerful object over 512 bytes.
+/// `SizeToSizeClass8`/`SizeToSizeClass128` map a size to the smallest class that holds it,
+/// which is what the search below finds.
+fn roundupsize(size: usize, noscan: bool) -> usize {
+    const MAX_SMALL_SIZE: usize = 32768;
+    const MALLOC_HEADER_SIZE: usize = 8;
+    const MIN_SIZE_FOR_MALLOC_HEADER: usize = 512;
+    const PAGE_SIZE: usize = 8192;
+    const SIZE_CLASSES: [usize; 68] = [
+        0, 8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288,
+        320, 352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536,
+        1792, 2048, 2304, 2688, 3072, 3200, 3456, 4096, 4864, 5376, 6144, 6528, 6784, 6912, 8192,
+        9472, 9728, 10240, 10880, 12288, 13568, 14336, 16384, 18432, 19072, 20480, 21760, 24576,
+        27264, 28672, 32768,
+    ];
+    if size <= MAX_SMALL_SIZE - MALLOC_HEADER_SIZE {
+        let mut req = size;
+        if !noscan && req > MIN_SIZE_FOR_MALLOC_HEADER {
+            req += MALLOC_HEADER_SIZE;
+        }
+        let class = SIZE_CLASSES[SIZE_CLASSES.partition_point(|&c| c < req)];
+        return class - (req - size);
+    }
+    size.div_ceil(PAGE_SIZE) * PAGE_SIZE
+}
+
+/// A `reflect.Value` as `text/template` sees it.
+#[derive(Debug, Clone)]
+pub(crate) enum Val<'a> {
+    /// The zero `reflect.Value`.
+    Invalid,
+    /// `missingVal`: no final pipeline argument.
+    Missing,
+    /// A nil `interface{}`.
+    Nil,
+    /// A value; `true` when it is still boxed in an `interface{}` (a map or list element).
+    V(Go<'a>, bool),
+}
+
+/// The `reflect.Kind`s the executor distinguishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Bool,
+    Int,
+    Uint,
+    Float,
+    Complex,
+    String,
+    Slice,
+    Map,
+    Pointer,
+}
+
+impl<'a> Go<'a> {
+    /// The value inside an `interface{}` holding `d`; `None` for null.
+    pub(crate) fn of(d: &'a Data) -> Option<Go<'a>> {
+        Some(match d {
+            Data::Null => return None,
+            Data::Bool(b) => Go::Bool(*b),
+            Data::Int(i) => Go::Int64(*i),
+            Data::BigInt(b) => Go::Big(b),
+            Data::Float(f) => Go::Float(*f),
+            Data::String(s) => Go::Str(Cow::Borrowed(s.as_bytes())),
+            Data::Bytes(b) => Go::Bytes(Bytes::new(b)),
+            Data::List(l) => Go::List(List::new(l)),
+            Data::Map(m) => Go::Map(m),
+        })
+    }
+
+    pub(crate) fn kind(&self) -> Kind {
+        match self {
+            Go::Bool(_) => Kind::Bool,
+            Go::Int(_) | Go::Int64(_) => Kind::Int,
+            Go::Uint8(_) => Kind::Uint,
+            Go::Float(_) => Kind::Float,
+            Go::Complex(..) => Kind::Complex,
+            Go::Str(_) => Kind::String,
+            Go::Bytes(_) | Go::List(_) => Kind::Slice,
+            Go::Map(_) => Kind::Map,
+            Go::Big(_) => Kind::Pointer,
+        }
+    }
+
+    pub(crate) fn type_name(&self) -> &'static str {
+        match self {
+            Go::Bool(_) => "bool",
+            Go::Int(_) => "int",
+            Go::Int64(_) => "int64",
+            Go::Uint8(_) => "uint8",
+            Go::Float(_) => "float64",
+            Go::Complex(..) => "complex128",
+            Go::Str(_) => "string",
+            Go::Bytes(_) => "[]uint8",
+            Go::List(_) => "[]interface {}",
+            Go::Map(_) => "map[string]interface {}",
+            Go::Big(_) => "*big.Int",
+        }
+    }
+
+    /// `reflect.Value.Len` for the kinds that have one.
+    pub(crate) fn len(&self) -> Option<usize> {
+        match self {
+            Go::Str(s) => Some(s.len()),
+            Go::Bytes(b) => Some(b.len()),
+            Go::List(l) => Some(l.len()),
+            Go::Map(m) => Some(m.len()),
+            _ => None,
+        }
+    }
+}
+
+impl<'a> Val<'a> {
+    /// The value boxed in an `interface{}`, as stored in a list or map.
+    pub(crate) fn elem(d: &'a Data) -> Val<'a> {
+        match Go::of(d) {
+            Some(g) => Val::V(g, true),
+            None => Val::Nil,
+        }
+    }
+
+    pub(crate) fn go(g: Go<'a>) -> Val<'a> {
+        Val::V(g, false)
+    }
+
+    pub(crate) fn str(s: impl Into<Cow<'a, [u8]>>) -> Val<'a> {
+        Val::V(Go::Str(s.into()), false)
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        !matches!(self, Val::Invalid)
+    }
+
+    /// `indirectInterface`: unbox an interface; a nil interface becomes invalid.
+    pub(crate) fn indirect_interface(self) -> Val<'a> {
+        match self {
+            Val::Nil => Val::Invalid,
+            Val::V(g, _) => Val::V(g, false),
+            v => v,
+        }
+    }
+
+    /// `reflect.Value.Type().String()`; `None` for an invalid value.
+    pub(crate) fn type_name(&self) -> Option<&'static str> {
+        match self {
+            Val::Invalid => None,
+            Val::Missing => Some("template.missingValType"),
+            Val::Nil | Val::V(_, true) => Some("interface {}"),
+            Val::V(g, false) => Some(g.type_name()),
+        }
+    }
+}

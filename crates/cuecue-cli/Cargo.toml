@@ -1,0 +1,51 @@
+[package]
+name = "cuecue-cli"
+description = "The cuecue command: a cue-compatible CLI (eval, export, vet, fmt, import, mod)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "cuecue"
+path = "src/main.rs"
+# The library crate `cuecue` documents under the same name.
+doc = false
+
+[dependencies]
+clap = { workspace = true }
+cuecue = { path = "../cuecue" }
+cuecue-encoding = { path = "../cuecue-encoding" }
+cuecue-format = { path = "../cuecue-format" }
+cuecue-load = { path = "../cuecue-load", features = ["registry"] }
+cuecue-registry = { path = "../cuecue-registry" }
+cuecue-schema = { path = "../cuecue-schema" }
+cuecue-syntax = { path = "../cuecue-syntax" }
+cuecue-tools = { path = "../cuecue-tools" }
+regex = { workspace = true }
+rustls = { workspace = true }
+signal-hook = { workspace = true }
+stacker = { workspace = true }
+stats_alloc = { workspace = true }
+ureq = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+cuecue-conformance = { path = "../cuecue-conformance" }
+flate2 = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+zip = { workspace = true }
+
+[[test]]
+name = "script"
+# `main` also runs the programs of Go's test binary (`cuectx_export`), as `testscript.Main`.
+harness = false
+
+[lints]
+workspace = true

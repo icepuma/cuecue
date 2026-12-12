@@ -1,0 +1,36 @@
+# source: cue-src/testdata/definitions/root6.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+c: "foo"
+a: b: int
+#Schema
+#Schema: close({ a: b: int}) @test(closed)
+
+x: {
+	c: "foo"
+	a: b: int
+	#Schema
+	#Schema: close({ a: b: int})
+} @test(closed)
+
+@test(eq, {
+	a: b: int
+	c: "foo"
+	#Schema: { a: b: int }
+	x: {
+		a: b: int
+		c: "foo"
+		#Schema: a: b: int
+	}
+})
+-- expect/error --
+a.b: incomplete value int:
+    ./in.cue:2:7
+    ./in.cue:4:24
+x.a.b: incomplete value int:
+    ./in.cue:8:8
+    ./in.cue:10:25

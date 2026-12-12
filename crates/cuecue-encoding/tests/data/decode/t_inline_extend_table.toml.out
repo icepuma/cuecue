@@ -1,0 +1,3 @@
+exit 1
+duplicate key: a:
+    ./t_inline_extend_table.toml:2:2

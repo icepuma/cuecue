@@ -1,0 +1,3 @@
+exit 1
+duplicate key: foo."bar.baz".zzz:
+    ./cuesrc_toml_013.toml:3:4

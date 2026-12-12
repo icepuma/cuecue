@@ -1,0 +1,9 @@
+# source: https://github.com/cue-lang/cue/issues/4603
+# Go v0.18.0 hangs here
+arg: in.cue
+-- in/in.cue --
+Helm: {
+	values: {...} | *{}
+}
+
+t: (Helm & {}).values.missing != _|_

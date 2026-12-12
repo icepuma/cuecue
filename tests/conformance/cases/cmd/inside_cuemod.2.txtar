@@ -1,0 +1,37 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/inside_cuemod.txtar
+cmd: export
+arg: cue.mod/module.cue
+-- in/root.cue --
+package root
+
+location: "at module root"
+-- in/cue.mod/module.cue --
+module: "example.com@v0"
+language: version: "v0.9.0"
+
+-- in/cue.mod/somefile.cue --
+package somefile
+
+location: "in cue.mod"
+-- in/cue.mod/subdir/data.cue --
+package subdir
+
+location: "in cue.mod/subdir"
+-- in/cue.mod/pkg/foo.com/bar/data.cue --
+package bar
+
+location: "in cue.mod/pkg/foo.com/bar"
+-- in/export-module.stdout --
+{
+    "module": "example.com@v0",
+    "language": {
+        "version": "v0.9.0"
+    }
+}
+-- expect/export.json --
+{
+    "module": "example.com@v0",
+    "language": {
+        "version": "v0.9.0"
+    }
+}

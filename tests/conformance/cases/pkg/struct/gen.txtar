@@ -1,0 +1,21 @@
+# source: cue-src/pkg/struct/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "struct"
+
+t1: struct.MinFields(0) & ""
+t2: struct.MinFields(0) & {a: 1}
+t3: struct.MinFields(2) & {a: 1}
+t4: struct.MaxFields(0) & {a: 1}
+t5: struct.MaxFields(2) & {a: 1}
+-- expect/error --
+t1: conflicting values "" and struct.MinFields(0) (mismatched types string and struct):
+    ./in.cue:3:5
+    ./in.cue:3:27
+t3: invalid value {a:1} (does not satisfy struct.MinFields(2)): len(fields) < MinFields(2) (1 < 2):
+    ./in.cue:5:5
+    ./in.cue:5:22
+t4: invalid value {a:1} (does not satisfy struct.MaxFields(0)): len(fields) > MaxFields(0) (1 > 0):
+    ./in.cue:6:5
+    ./in.cue:6:22

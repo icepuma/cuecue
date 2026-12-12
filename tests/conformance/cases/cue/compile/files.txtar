@@ -1,0 +1,17 @@
+# source: cue-src/testdata/compile/files.txtar
+cmd: export
+-- in/in.cue --
+package repro
+
+a: [] @test(eq, [])
+-- in/out.cue --
+package repro
+
+x: {for a in a {}}   @test(eq, {})
+y: {{{for a in a {}}}} @test(eq, {})
+-- expect/export.json --
+{
+    "a": [],
+    "x": {},
+    "y": {}
+}

@@ -1,0 +1,41 @@
+# source: https://github.com/cue-lang/cue/issues/4531
+# discriminated recursive disjunction, (attrs, depth); parameter = (200, 1)
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+#F: {
+	#type!: "string" | "number" | "bool"
+	out: type: #type
+} | {
+	#type!: ["object", _]
+	out: {
+		type:       "object"
+		properties: {for name, t in #type[1] {(name): (#F & {#type: t}).out}}
+	}
+} | {
+	#type!: ["map", _]
+	let value = #type[1]
+	out: {
+		type:                 "object"
+		additionalProperties: (#F & {#type: value}).out
+	}
+} | {
+	#type!: ["set", _]
+	let value = #type[1]
+	out: {
+		type:  "array"
+		items: (#F & {#type: value}).out
+	}
+} | {
+	#type!: ["list", _]
+	let value = #type[1]
+	out: {
+		type:  "array"
+		items: (#F & {#type: value}).out
+	}
+}
+
+attrs: {for i in list.Range(0, 200, 1) {"f\(i)": ["list", "string"]}}
+
+out: {for name, t in attrs {(name): (#F & {#type: t}).out}}

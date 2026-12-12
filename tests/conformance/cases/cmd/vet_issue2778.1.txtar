@@ -1,0 +1,81 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue2778.txtar
+cmd: export
+arg: file.cue
+-- in/file.cue --
+package p
+
+import "list"
+
+x: [[1, 2, 3]]
+x: list.Contains([1, 2])
+x: list.Contains([3, 4])
+x: list.Contains([5, 6])
+x: list.Contains(["5", "6"])
+x: list.Contains([3, 4, 5])
+x: list.Contains([4, 5, 6])
+x: list.Contains("aString")
+-- expect/error --
+x: invalid value [[1,2,3]] (does not satisfy list.Contains([1,2])):
+    ./file.cue:6:4
+    ./file.cue:5:4
+    ./file.cue:7:4
+    ./file.cue:8:4
+    ./file.cue:9:4
+    ./file.cue:10:4
+    ./file.cue:11:4
+    ./file.cue:12:4
+x: invalid value [[1,2,3]] (does not satisfy list.Contains([3,4])):
+    ./file.cue:7:4
+    ./file.cue:5:4
+    ./file.cue:6:4
+    ./file.cue:8:4
+    ./file.cue:9:4
+    ./file.cue:10:4
+    ./file.cue:11:4
+    ./file.cue:12:4
+x: invalid value [[1,2,3]] (does not satisfy list.Contains([5,6])):
+    ./file.cue:8:4
+    ./file.cue:5:4
+    ./file.cue:6:4
+    ./file.cue:7:4
+    ./file.cue:9:4
+    ./file.cue:10:4
+    ./file.cue:11:4
+    ./file.cue:12:4
+x: invalid value [[1,2,3]] (does not satisfy list.Contains(["5","6"])):
+    ./file.cue:9:4
+    ./file.cue:5:4
+    ./file.cue:6:4
+    ./file.cue:7:4
+    ./file.cue:8:4
+    ./file.cue:10:4
+    ./file.cue:11:4
+    ./file.cue:12:4
+x: invalid value [[1,2,3]] (does not satisfy list.Contains([3,4,5])):
+    ./file.cue:10:4
+    ./file.cue:5:4
+    ./file.cue:6:4
+    ./file.cue:7:4
+    ./file.cue:8:4
+    ./file.cue:9:4
+    ./file.cue:11:4
+    ./file.cue:12:4
+x: invalid value [[1,2,3]] (does not satisfy list.Contains([4,5,6])):
+    ./file.cue:11:4
+    ./file.cue:5:4
+    ./file.cue:6:4
+    ./file.cue:7:4
+    ./file.cue:8:4
+    ./file.cue:9:4
+    ./file.cue:10:4
+    ./file.cue:12:4
+x: invalid value [[1,2,3]] (does not satisfy list.Contains("aString")):
+    ./file.cue:12:4
+    ./file.cue:5:4
+    ./file.cue:6:4
+    ./file.cue:7:4
+    ./file.cue:8:4
+    ./file.cue:9:4
+    ./file.cue:10:4
+    ./file.cue:11:4
+    ./file.cue:12:18

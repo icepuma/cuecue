@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '1' after array element:
+    ./bad_lead_zero.json:1:3

@@ -1,0 +1,3 @@
+exit 1
+duplicate key: foo.subtable:
+    ./cuesrc_toml_042.toml:5:5

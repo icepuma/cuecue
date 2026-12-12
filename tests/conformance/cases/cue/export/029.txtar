@@ -1,0 +1,14 @@
+# source: cue-src/testdata/export/029.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	#And: {
+		#: "Fn::And": [...(3 | #And)]
+	}
+	#Ands: #And & {
+		#: "Fn::And": [_]
+	}
+}
+-- expect/export.json --
+{}

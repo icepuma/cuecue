@@ -1,0 +1,11 @@
+exit 0
+{
+    "zero": 0,
+    "positive": 123,
+    "plus": 40,
+    "minus": -40,
+    "underscores": 1002003,
+    "hexadecimal": 3735928559,
+    "octal": 493,
+    "binary": 214
+}

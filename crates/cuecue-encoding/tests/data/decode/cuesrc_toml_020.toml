@@ -1,0 +1,9 @@
+
+			pi             = 3.1415
+			plus           = +1.23
+			minus          = -4.56
+			exponent       = 1e067
+			exponent_plus  = 5e+20
+			exponent_minus = -2E-4
+			exponent_dot   = 6.789e-30
+			

@@ -1,0 +1,11 @@
+# source: cue-src/testdata/compile/fields.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#dev:   int   @test(eq, int)
+"#dev": int   @test(eq, int)
+_dev:   int   @test(eq, int)
+_#dev:  int   @test(eq, int)
+-- expect/error --
+"#dev": incomplete value int:
+    ./in.cue:2:9

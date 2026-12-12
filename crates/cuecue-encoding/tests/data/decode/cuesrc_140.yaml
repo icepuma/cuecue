@@ -1,0 +1,7 @@
+start: 100
+
+# Before
+a: 123 # Inline
+# After
+
+end: 200

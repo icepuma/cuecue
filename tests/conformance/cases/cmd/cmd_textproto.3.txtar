@@ -1,0 +1,36 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/cmd_textproto.txtar
+cmd: export
+arg: -d
+arg: #X
+arg: schema.cue
+arg: foo.textproto
+arg: -l
+arg: c
+-- in/topschema.cue --
+a: int
+b: [...int]
+c: string
+-- in/schema.cue --
+#X: {
+        a: int
+        b: [...int]
+        c: string
+}
+-- in/foo.textproto --
+a: 4
+b: 1
+b: 2
+b: 3
+b: 4
+b: 5
+c: "foo"
+-- in/out/topfoo.textproto --
+a: 4
+b: [1, 2, 3, 4, 5]
+c: "foo"
+-- in/out/foo.textproto --
+a: 4
+b: [1, 2, 3, 4, 5]
+c: "foo"
+-- expect/error --
+cannot combine --schema flag with flag "path", "list", or "files"

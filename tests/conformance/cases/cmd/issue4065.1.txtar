@@ -1,0 +1,13 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue4065.txtar
+cmd: export
+arg: --list
+arg: x.cue
+arg: x.json
+-- in/x.cue --
+[...{a: string}]
+-- in/x.json --
+{"a": 1}
+-- expect/error --
+0.a: conflicting values 1 and string (mismatched types int and string):
+    ./x.cue:1:9
+    ./x.json:1:7

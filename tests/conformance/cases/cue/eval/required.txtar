@@ -1,0 +1,193 @@
+# source: cue-src/testdata/eval/required.txtar
+cmd: export
+arg: in.cue
+arg: issue3918.cue
+-- in/in.cue --
+self: t1: {
+	a?: int
+	@test(eq, {a?: int})
+}
+
+self: t2: {
+	a!: int
+	a!: int
+	@test(eq, {a!: int})
+}
+
+unify: t1: {
+	@test(permute, count=2)
+	a!: int
+	a: int
+	@test(eq, {a: int})
+}
+
+unify: t2: {
+	@test(permute)
+	a!: int
+	a?: int
+	@test(eq, {a!: int})
+}
+
+#Def: t1: {
+	a!: int
+	@test(eq, {a!: int})
+}
+
+// A required field makes a value a struct, so it conflicts with an embedded
+// scalar even though the field is not present.
+embedScalar: t1: {
+	1
+	a!: int
+} @test(err, code=eval, contains="cannot combine regular field %q with %v", args=[a, 1], pos=[2:6, 1:2])
+
+// Required fields do not cause vet to fail with definitions: a required field
+// in one definition should block a disallowed field from another definition.
+// https://cuelang.org/issue/2306
+allowed: {
+	issue2306: {
+		#A: a!: int
+		#A: #B @test(err, code=eval, path=a, contains="field not allowed", pos=[-1:7])
+
+		#B: b!: int
+	}
+}
+
+reference: {
+	toWithinDefinition: {
+		@test(permute, count=2)
+		#Foo: a!: int
+		b: #Foo.a @test(err, code=incomplete, contains="required field missing: %s", args=[a], pos=[0:11])
+	}
+	toFieldFromDefinition: {
+		@test(permute, count=6)
+		#Foo: a!: int
+		b: #Foo
+		c: b.a @test(err, code=incomplete, contains="required field missing: %s", args=[a], pos=[0:8])
+	}
+	toNonDefinition: {
+		@test(permute, count=2)
+		x: y!: _
+		b: x.y @test(err, code=incomplete, contains="required field missing: %s", args=[y], pos=[0:8])
+	}
+	toConcrete: {
+		@test(permute, count=2)
+		a!: 1
+		b: a + 1 @test(err, code=incomplete, contains="required field missing: %s", args=[a], pos=[0:6])
+	}
+	// A reference to a required-but-missing field reports "required field
+	// missing", not "cannot reference optional field".
+	// https://cuelang.org/issue/2937
+	issue2937: {
+		min!: number
+		max!: number & >min @test(err, code=incomplete, contains="required field missing: %s", args=[min], pos=[0:19])
+		max:  10
+	}
+	// Calling a required-but-missing field reports the missing field, rather
+	// than complaining that an error is not a function.
+	// https://cuelang.org/issue/4330
+	issue4330: {
+		#Foo: fn!: _
+		b: #Foo.fn("foo") @test(err, code=incomplete, contains="required field missing: %s", args=[fn], pos=[0:11])
+	}
+}
+-- in/issue3918.cue --
+import "strings"
+
+// Required fields do not work on the function pattern: a required field used
+// as an input to a definition-based function was not satisfied at the call site.
+// https://cuelang.org/issue/3918
+issue3918: {
+	reduced: {
+		#disjuncts: {
+			in!: [...string]
+			out: strings.Join(in, "|") @test(err, code=incomplete, contains="required field missing: %s", args=[in], pos=[0:22])
+		}
+
+		x: (#disjuncts & {
+			in: ["foo", "bar"]
+		}).out
+		@test(eq, {
+			#disjuncts: {
+				in!: []
+				out: _|_
+			}
+			x: "foo|bar"
+		})
+	}
+	noFunction: {
+		#disjuncts: {
+			in!: [...string]
+			out: in @test(err, code=incomplete, contains="required field missing: %s", args=[in], pos=[0:9])
+		}
+		_foo: #disjuncts & {} @test(err, at=out, code=incomplete, contains="required field missing: %s", args=[in], pos=[-2:9])
+		x: _foo.out @test(err, code=incomplete, path=issue3918.noFunction._foo.out, contains="required field missing: %s", args=[in], pos=[-3:9])
+		@test(eq, {
+			#disjuncts: {
+				in!: []
+				out: _|_
+			}
+			_foo: {
+				in!: []
+				out: _|_
+			}
+			x: _|_
+		})
+	}
+}
+// A required field error is incomplete error. Ensure that setting a vertex
+// to this error does not escalate it to an evaluation error.
+doNotEscalateError: {
+	a: {
+		in:  _
+		out: in.self @test(err, code=incomplete, contains="%s undefined as %s is incomplete (type %s)", args=[in.self, in, _], pos=[0:8])
+	}
+	b: {
+		required!: _
+		pass:    (a & {in: required}).out @test(err, code=incomplete, contains="undefined field: %s", args=[self], pos=[-4:11, -5:3, 0:18])
+	}
+}
+-- expect/error --
+doNotEscalateError.a.in: incomplete value _:
+    ./issue3918.cue:48:8
+doNotEscalateError.b.required: field is required but not present:
+    ./issue3918.cue:52:3
+reference.issue2937.min: field is required but not present:
+    ./in.cue:76:3
+reference.toConcrete.a: field is required but not present:
+    ./in.cue:69:3
+reference.toFieldFromDefinition.b.a: field is required but not present:
+    ./in.cue:58:9
+    ./in.cue:59:6
+reference.toNonDefinition.x.y: field is required but not present:
+    ./in.cue:64:6
+self.t2.a: field is required but not present:
+    ./in.cue:7:2
+    ./in.cue:8:2
+unify.t1.a: incomplete value int:
+    ./in.cue:14:6
+    ./in.cue:15:5
+unify.t2.a: field is required but not present:
+    ./in.cue:21:2
+embedScalar.t1: cannot combine regular field "a" with 1:
+    ./in.cue:35:6
+    ./in.cue:34:2
+reference.toWithinDefinition.b: required field missing: a:
+    ./in.cue:54:11
+reference.toFieldFromDefinition.c: required field missing: a:
+    ./in.cue:60:8
+reference.toNonDefinition.b: required field missing: y:
+    ./in.cue:65:8
+reference.toConcrete.b: required field missing: a:
+    ./in.cue:70:6
+reference.issue2937.max: required field missing: min:
+    ./in.cue:77:19
+reference.issue4330.b: required field missing: fn:
+    ./in.cue:85:11
+issue3918.noFunction._foo.out: required field missing: in:
+    ./issue3918.cue:27:9
+doNotEscalateError.a.out: in.self undefined as in is incomplete (type _):
+    ./issue3918.cue:49:8
+doNotEscalateError.b.pass: undefined field: self:
+    ./issue3918.cue:49:11
+    ./issue3918.cue:48:3
+    ./issue3918.cue:53:18

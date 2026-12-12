@@ -1,0 +1,17 @@
+# source: cue-src/testdata/cycle/021_delayed_constraint_failure.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: b - 100 @test(eq, 100) // Okay to have no error here, as long as there is an error with b.
+b: a + 110
+b: 200 @test(err, code=eval, pos=[-1:4, 0:4])
+
+x: 100
+x: x + 1 @test(err, code=eval, pos=[-1:4, 0:4])
+-- expect/error --
+b: conflicting values 210 and 200:
+    ./in.cue:2:4
+    ./in.cue:3:4
+x: conflicting values 101 and 100:
+    ./in.cue:5:4
+    ./in.cue:6:4

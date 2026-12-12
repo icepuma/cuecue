@@ -1,0 +1,23 @@
+# source: cue-src/testdata/definitions/explicitopen_cycle.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+issue4006: {
+	#A: {
+		#B
+		fieldA: string
+	}
+	#B: {#A}
+	#C: #A & {}
+	out: #C & #B
+
+	@test(eq, {
+		#A: {fieldA: string}
+		#B: {fieldA: string}
+		#C: {fieldA: string}
+		out: {fieldA: string}
+	})
+}
+-- expect/error --
+issue4006.out.fieldA: incomplete value string:
+    ./in.cue:4:11

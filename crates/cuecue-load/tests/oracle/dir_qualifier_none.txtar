@@ -1,0 +1,11 @@
+args: ./x:q
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- x/x.cue --
+package x
+x: 1
+-- expect --
+error:
+build constraints exclude all CUE files in ./x:
+    ./x/x.cue: package is x, want q

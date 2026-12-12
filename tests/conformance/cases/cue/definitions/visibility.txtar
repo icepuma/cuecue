@@ -1,0 +1,22 @@
+# source: cue-src/testdata/definitions/visibility.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#foo: {
+	name: string
+}
+foo: #foo & {
+	// These should all be allowed.
+	_name:  "foo"
+	_#name: "bar"
+
+	#name: "baz"
+} @test(closed) @test(eq, {
+	_name: "foo"
+	_#name: "bar"
+	#name: "baz"
+	name: string
+})
+-- expect/error --
+foo.name: incomplete value string:
+    ./in.cue:2:8

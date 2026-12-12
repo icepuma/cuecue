@@ -1,0 +1,537 @@
+//! Loader behaviour beyond what `cue export` shows: configuration, caches, dependencies,
+//! skipped directories, resolvers.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::sync::Arc;
+
+use cuecue_load::{
+    EmbedDecoder, EmbedValue, Injected, LoadConfig, LoadError, Loader, MemFs, ModuleResolver,
+    ParseCache, ResolvedPackage, SkipReason, TagVar,
+};
+
+const MODULE: &str = "module: \"mod.com\"\nlanguage: version: \"v0.15.0\"\n";
+
+fn fs(files: &[(&str, &str)]) -> MemFs {
+    files
+        .iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+fn paths(i: &cuecue_load::Instance) -> Vec<&str> {
+    i.files.iter().map(|f| f.path.as_str()).collect()
+}
+
+#[test]
+fn dependencies_and_fingerprints() {
+    let mut files = vec![
+        ("cue.mod/module.cue", MODULE),
+        (
+            "root.cue",
+            "package app\nimport \"mod.com/lib\"\nr: lib.l\n",
+        ),
+        (
+            "x/x.cue",
+            "@extern(embed)\npackage app\nimport \"strings\"\nd: _ @embed(glob=\"*.json\")\n",
+        ),
+        ("x/a.json", "{\"a\": 1}"),
+        ("lib/lib.cue", "package lib\nl: 1\n"),
+    ];
+    let m = fs(&files);
+    let insts = Loader::new(&m, "x").load(&[]).unwrap();
+    let i = &insts[0];
+    assert_eq!(i.language_version.as_deref(), Some("v0.15.0"));
+    assert_eq!(i.imports.len(), 1);
+    assert_eq!(i.import("mod.com/lib").unwrap().package, "lib");
+    let d = i.dependencies();
+    assert_eq!(d.files, ["lib/lib.cue", "root.cue", "x/x.cue"]);
+    assert_eq!(d.embedded, ["x/a.json"]);
+    assert_eq!(d.embed_patterns, ["x/*.json"]);
+    let Ok(EmbedValue::Glob(g)) = &i.embeds[0].value else {
+        panic!("{:?}", i.embeds)
+    };
+    assert_eq!(g[0].0, "a.json");
+
+    // The fingerprint follows imported packages.
+    let fp = i.fingerprint();
+    assert_eq!(Loader::new(&m, "x").load(&[]).unwrap()[0].fingerprint(), fp);
+    files[4] = ("lib/lib.cue", "package lib\nl: 2\n");
+    let m2 = fs(&files);
+    assert_ne!(
+        Loader::new(&m2, "x").load(&[]).unwrap()[0].fingerprint(),
+        fp
+    );
+}
+
+#[test]
+fn parse_cache_is_shared() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a.cue", "package a\na: 1\n"),
+    ]);
+    let cache = Arc::new(ParseCache::new(8));
+    let load = || {
+        Loader::new(&m, "")
+            .with_cache(Arc::clone(&cache))
+            .load(&[])
+            .unwrap()
+    };
+    let a = load();
+    let b = load();
+    assert!(Arc::ptr_eq(&a[0].files[0].parsed, &b[0].files[0].parsed));
+    assert_eq!(cache.hits(), 1);
+    // Bounded.
+    let small = ParseCache::new(1);
+    let m3 = fs(&[("x.cue", "x: 1"), ("y.cue", "y: 1")]);
+    let cfg = LoadConfig::new("");
+    Loader::with_config(&m3, cfg)
+        .with_cache(Arc::new(small))
+        .load(&["x.cue".into(), "y.cue".into()])
+        .unwrap();
+}
+
+#[test]
+fn overlay_tag_vars_and_packages() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a.cue", "package a\nos: string @tag(os, var=os)\n"),
+        ("b.cue", "package b\nb: 1\n"),
+        ("c.cue", "c: 1\n"),
+    ]);
+    let cfg = LoadConfig::new("")
+        .with_package("*")
+        .with_overlay("d.cue", "package a\nd: 1\n")
+        .with_tag_var("os", TagVar::String("linux".into()));
+    let insts = Loader::with_config(&m, cfg).load(&[]).unwrap();
+    let pkgs: Vec<_> = insts.iter().map(|i| i.package.as_str()).collect();
+    assert_eq!(pkgs, ["_", "a", "b"]);
+    assert_eq!(paths(&insts[1]), ["a.cue", "d.cue"]);
+    let f = &insts[1].files[0];
+    assert_eq!(f.src, "package a\nos: string @tag(os, var=os)\n");
+    let j = &f.injections[0];
+    assert_eq!((j.at, j.decl), (14, false));
+    assert_eq!(j.value, Injected::Cue("\"linux\"".into()));
+    assert_eq!(insts[1].key(), ":a");
+
+    let missing = LoadConfig::new("")
+        .with_package("a")
+        .with_tag_var("x", TagVar::Int("1".into()));
+    let err = Loader::with_config(&m, missing).load(&[]).unwrap_err();
+    assert_eq!(err.to_string(), "tag variable 'os' not found");
+}
+
+#[test]
+fn recursive_skips_and_excludes() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a/a.cue", "package a\na: 1\n"),
+        ("b/b.cue", "package b\nb: 1\n"),
+        ("_u/u.cue", "package u\n"),
+        (".h/deep/h.cue", "package h\n"),
+        ("testdata/t.cue", "package t\n"),
+        ("n/cue.mod/module.cue", MODULE),
+        ("n/n.cue", "package n\n"),
+        ("e/data.json", "{}"),
+    ]);
+    let cfg = LoadConfig::new("").with_exclude("b");
+    let l = Loader::with_config(&m, cfg);
+    let insts = l.load(&["./...".into()]).unwrap();
+    let pkgs: Vec<_> = insts.iter().map(|i| i.package.as_str()).collect();
+    assert_eq!(pkgs, ["a"]);
+    let skipped: Vec<_> = l
+        .skipped_dirs()
+        .into_iter()
+        .map(|s| (s.path, s.reason))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            (".h".to_owned(), SkipReason::Dot),
+            ("_u".to_owned(), SkipReason::Underscore),
+            ("b".to_owned(), SkipReason::Excluded),
+            ("n".to_owned(), SkipReason::NestedModule),
+            ("testdata".to_owned(), SkipReason::Testdata),
+        ]
+    );
+}
+
+#[test]
+fn data_files_and_old_entry_points() {
+    let m = fs(&[
+        ("s.cue", "a: int\n"),
+        ("d.json", "{\"a\": 1}"),
+        ("d.txt", "a: 2\n"),
+    ]);
+    let l = Loader::new(&m, "");
+    let insts = l
+        .load(&[
+            "s.cue".into(),
+            "d.json".into(),
+            "yaml:".into(),
+            "d.txt".into(),
+        ])
+        .unwrap();
+    assert_eq!(insts.len(), 1);
+    let data: Vec<_> = insts[0]
+        .data
+        .iter()
+        .map(|d| (d.path.as_str(), d.kind))
+        .collect();
+    assert_eq!(
+        data,
+        [
+            ("d.json", cuecue_load::FileKind::Json),
+            ("d.txt", cuecue_load::FileKind::Yaml)
+        ]
+    );
+    let doc = insts[0].data[1].decode(cuecue_encoding::FileId(1)).unwrap();
+    let (k, _) = doc.root().unwrap().entries().next().unwrap();
+    assert_eq!(k.span().text(insts[0].data[1].text().unwrap()), "a");
+    // `load_args` takes data files too.
+    assert_eq!(l.load_args(&["d.json".into()]).unwrap()[0].data.len(), 1);
+    assert_eq!(l.load_args(&["s.cue".into()]).unwrap()[0].files.len(), 1);
+}
+
+struct Fake(Arc<MemFs>);
+
+impl ModuleResolver for Fake {
+    fn resolve(&self, import_path: &str) -> Result<Option<ResolvedPackage>, String> {
+        Ok(import_path.strip_prefix("dep.com/").map(|p| {
+            ResolvedPackage::new("dep.com@v0.1.0", self.0.clone(), "", p)
+                .with_display_root("/cache/dep.com@v0.1.0")
+        }))
+    }
+}
+
+#[test]
+fn resolver_modules() {
+    let dep = fs(&[
+        (
+            "cue.mod/module.cue",
+            "module: \"dep.com@v0\"\nlanguage: version: \"v0.9.0\"\n",
+        ),
+        ("root.cue", "package x\nfromRoot: 1\n"),
+        ("x/x.cue", "@if(t)\npackage x\nx: 1\n"),
+        ("x/y.cue", "package x\nimport \"dep.com/z\"\ny: z.z\n"),
+        ("z/z.cue", "package z\nz: 1\n"),
+    ]);
+    let r = Fake(Arc::new(dep));
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a.cue", "package a\nimport \"dep.com/x\"\na: x.y\n"),
+        ("b.cue", "@if(t)\npackage a\nb: 1\n"),
+    ]);
+    // Tags do not apply to other modules.
+    let cfg = LoadConfig::new("").with_tags(["t"]);
+    let insts = Loader::with_config(&m, cfg)
+        .with_resolver(&r)
+        .load(&[])
+        .unwrap();
+    let x = insts[0].import("dep.com/x").unwrap();
+    assert_eq!(
+        paths(x),
+        [
+            "/cache/dep.com@v0.1.0/root.cue",
+            "/cache/dep.com@v0.1.0/x/y.cue"
+        ]
+    );
+    assert_eq!(x.language_version.as_deref(), Some("v0.9.0"));
+    assert_eq!(x.import("dep.com/z").unwrap().files.len(), 1);
+}
+
+#[test]
+fn import_cycles() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a/a.cue", "package a\nimport \"mod.com/b\"\na: b.b\n"),
+        ("b/b.cue", "package b\nimport \"mod.com/a\"\nb: a.a\n"),
+    ]);
+    let err = Loader::new(&m, "").load(&["./a".into()]).unwrap_err();
+    assert!(
+        err.to_string().contains("package import cycle not allowed"),
+        "{err}"
+    );
+}
+
+#[test]
+fn explicit_module_root() {
+    let m = fs(&[
+        ("sub/cue.mod/module.cue", MODULE),
+        ("sub/x/x.cue", "package x\nx: 1\n"),
+    ]);
+    let l = Loader::with_config(&m, LoadConfig::new("sub/x").with_module_root("sub"));
+    assert_eq!(l.module_root(), Some("sub"));
+    assert_eq!(l.module().unwrap().path, "mod.com");
+    let insts = l.load(&[]).unwrap();
+    assert_eq!(insts[0].display_path, ".");
+}
+
+#[test]
+fn stdin() {
+    let m = fs(&[("x/a.cue", "a: 1\n")]);
+    let cfg = LoadConfig::new("x").with_stdin("@if(foo)\n@if(bar)\npackage x\nb: 1\n");
+    let err = Loader::with_config(&m, cfg)
+        .load(&["-".into()])
+        .unwrap_err();
+    assert_eq!(err.to_string(), "multiple @if attributes:\n    -:2:1");
+    let cfg = LoadConfig::new("x").with_stdin("b: 1\n");
+    let insts = Loader::with_config(&m, cfg)
+        .load(&["-".into(), "a.cue".into()])
+        .unwrap();
+    assert_eq!(paths(&insts[0]), ["-", "x/a.cue"]);
+    assert!(Loader::new(&m, "x").load(&["-".into()]).is_err());
+    let cfg = LoadConfig::new("x").with_overlay("x/-", "c: 1\n");
+    let insts = Loader::with_config(&m, cfg).load(&["-".into()]).unwrap();
+    assert_eq!(paths(&insts[0]), ["x/-"]);
+    let m = fs(&[("-", "d: 1\n")]);
+    assert_eq!(
+        Loader::new(&m, "").load(&["-".into()]).unwrap()[0].files[0].src,
+        "d: 1\n"
+    );
+}
+
+#[test]
+fn embeds_are_injected() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        (
+            "x.cue",
+            "@extern(embed)\npackage x\n@embed(file=t.yaml)\na: _ @embed(glob=\"*.json\")\nb: 1\n",
+        ),
+        ("a.json", "{\"k\": [1, \"s\\n\"]}"),
+        ("t.yaml", "y: true\n"),
+    ]);
+    let i = &Loader::new(&m, "").load(&[]).unwrap()[0];
+    let f = &i.files[0];
+    assert!(f.src.starts_with("@extern(embed)\npackage x\n@embed"));
+    let got: Vec<_> = f
+        .injections
+        .iter()
+        .map(|j| match &j.value {
+            Injected::Data { labels, file } => (j.at, j.decl, labels.clone(), file.path.clone()),
+            v => panic!("{v:?}"),
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (25, true, vec![], "t.yaml".to_owned()),
+            (48, false, vec!["a.json".to_owned()], "a.json".to_owned()),
+        ]
+    );
+
+    // A decoder for types the loader does not know.
+    let m2 = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        (
+            "x.cue",
+            "@extern(embed)\npackage x\na: _ @embed(file=s.json, type=jsonschema)\n",
+        ),
+        ("s.json", "{}"),
+    ]);
+    let dec = EmbedDecoder::new(|t, b, p| {
+        if b == b"{}" {
+            Ok(format!("{{t: {t:?}, p: {p:?}}}"))
+        } else {
+            Err(LoadError::new("bad"))
+        }
+    });
+    let mut cfg = LoadConfig::new("");
+    cfg.embed_decoder = Some(dec);
+    let i = &Loader::with_config(&m2, cfg).load(&[]).unwrap()[0];
+    let Injected::Data { file, .. } = &i.files[0].injections[0].value else {
+        panic!()
+    };
+    assert_eq!(file.text(), Some("{t: \"jsonschema\", p: \"s.json\"}"));
+
+    // Failures are reported together; `@embed` needs `@extern(embed)`.
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        (
+            "x.cue",
+            "@extern(embed)\npackage x\na: _ @embed(glob=\"*.json\")\nb: _ @embed(file=no.json)\n",
+        ),
+        ("y/y.cue", "package y\na: _ @embed(file=t.txt)\n"),
+    ]);
+    assert_eq!(
+        Loader::new(&m, "").load(&[]).unwrap_err().to_string(),
+        "@embed: no matches for glob pattern \"*.json\":\n    ./x.cue:3:6\n\
+         @embed: open no.json: no such file or directory:\n    ./x.cue:4:6"
+    );
+    assert_eq!(
+        Loader::new(&m, "y").load(&[]).unwrap_err().to_string(),
+        "@embed attribute requires a file-level @extern(embed) declaration:\n    ./y.cue:2:6"
+    );
+}
+
+#[test]
+fn package_argument_errors() {
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a.cue", "package a\n"),
+        ("empty/sub/.keep", ""),
+        ("n/cue.mod/module.cue", MODULE),
+        ("n/n.cue", "package n\n"),
+        ("cue.mod/x/x.cue", "package x\n"),
+        ("x/x.cue", "package x\n"),
+    ]);
+    let err = |dir: &str, a: &str| {
+        Loader::new(&m, dir)
+            .load(&[a.to_owned()])
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(err("", "./empty"), "cue: \"./empty\" matched no packages");
+    assert_eq!(
+        err("", "./empty/:a"),
+        "cue: \"./empty\" matched no packages"
+    );
+    assert_eq!(
+        err("", "./n"),
+        "cannot determine import path for \"./n\" (directory is in a nested module)"
+    );
+    assert_eq!(
+        err("cue.mod/x", "."),
+        "cannot load packages inside the cue.mod directory"
+    );
+    assert_eq!(
+        err("", "noext"),
+        "standard library import path \"noext\" cannot be imported as a CUE package"
+    );
+    assert_eq!(
+        Loader::new(&m, "").load(&["mod.com/x/".into()]).unwrap()[0].package,
+        "x"
+    );
+}
+
+#[test]
+fn form_qualifiers() {
+    let m = fs(&[
+        (
+            "d.cue",
+            "import \"strings\"\n#d: 1\na: b\nc: *1 | 2\ne: [...]\n",
+        ),
+        ("ok.cue", "a: {b: -1, c: \"x\"} @attr()\n"),
+    ]);
+    let l = Loader::new(&m, "");
+    let err = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        l.load(&args).unwrap_err().to_string()
+    };
+    assert_eq!(
+        err(&["data:", "d.cue"]),
+        "imports not allowed in data mode:\n    ./d.cue:1:1\n\
+         definitions not allowed in data mode:\n    ./d.cue:2:1\n\
+         references not allowed in data mode:\n    ./d.cue:3:4\n\
+         expressions not allowed in data mode:\n    ./d.cue:4:4\n\
+         ellipsis not allowed in data mode:\n    ./d.cue:5:5"
+    );
+    assert!(err(&["graph:", "d.cue"]).contains("expressions not allowed in graph mode"));
+    assert!(!err(&["graph:", "d.cue"]).contains("references"));
+    assert!(l.load(&["data:".into(), "ok.cue".into()]).is_ok());
+    assert!(l.load(&["schema:".into(), "d.cue".into()]).is_ok());
+    assert_eq!(err(&["data+graph:", "ok.cue"]), "invalid tag combination");
+    assert_eq!(err(&["final:", "ok.cue"]), "unknown filetype final");
+}
+
+#[test]
+fn ini_and_xml_qualifiers() {
+    use cuecue_load::FileKind;
+    let m = fs(&[
+        ("a.ini", "[s]\nk = v\n"),
+        ("a.xml", "<r>x</r>"),
+        ("a.conf", "k = v\n"),
+    ]);
+    let l = Loader::new(&m, "");
+    let kind = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        l.load(&args)
+            .map(|i| i[0].data[0].kind)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(kind(&["a.ini"]), Ok(FileKind::Ini(None)));
+    assert_eq!(
+        kind(&["flavor=git:", "a.ini"]),
+        Ok(FileKind::Ini(Some("git")))
+    );
+    assert_eq!(
+        kind(&["ini+flavor=python:", "a.conf"]),
+        Ok(FileKind::Ini(Some("python")))
+    );
+    assert_eq!(kind(&["koala:", "a.xml"]), Ok(FileKind::XmlKoala));
+    assert_eq!(kind(&["xml+koala:", "a.xml"]), Ok(FileKind::XmlKoala));
+    // Go's decoder reports the missing variant when the file is read.
+    assert_eq!(kind(&["a.xml"]), Ok(FileKind::Unsupported("xml")));
+    assert_eq!(
+        kind(&["ini+flavor=bogus:", "a.ini"]),
+        Err("invalid value \"bogus\" for tag \"flavor\"; must be one of: git, python, systemd, windows".into())
+    );
+    assert_eq!(
+        kind(&["ini+flavor=git+flavor=systemd:", "a.ini"]),
+        Err("conflicting values for tag \"flavor\": \"git\" and \"systemd\"".into())
+    );
+    let i = &l.load(&["koala:".into(), "a.xml".into()]).unwrap()[0];
+    assert!(i.data[0].decode(cuecue_encoding::FileId(0)).is_ok());
+}
+
+#[test]
+fn proto_files_and_pb_qualifier() {
+    let m = fs(&[
+        (
+            "a.proto",
+            "syntax = \"proto3\";\npackage x.y;\nimport \"inc/b.proto\";\nmessage M { int64 n = 1; B b = 2; }\n",
+        ),
+        (
+            "include/inc/b.proto",
+            "syntax = \"proto3\";\npackage x.y;\nmessage B { string s = 1; }\n",
+        ),
+        ("d.json", "{\"n\": \"1\"}"),
+        ("d.yaml", "n: \"1\"\n"),
+    ]);
+    let mut cfg = LoadConfig::new("");
+    cfg.proto_paths = vec!["include".into()];
+    cfg.proto_package = Some("api".into());
+    let l = Loader::with_config(&m, cfg);
+    let i = &l.load(&["a.proto".into()]).unwrap()[0];
+    assert_eq!(i.package, "api");
+    assert!(i.files[0].src.contains("#M: {"), "{}", i.files[0].src);
+    let load = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        l.load(&args).map(|i| {
+            let d = &i[0].data[0];
+            (d.kind, d.protobuf)
+        })
+    };
+    assert_eq!(
+        load(&["pb:", "d.json"]).unwrap(),
+        (cuecue_load::FileKind::Json, true)
+    );
+    assert_eq!(
+        load(&["yaml+pb:", "d.yaml"]).unwrap(),
+        (cuecue_load::FileKind::Yaml, true)
+    );
+    assert_eq!(
+        load(&["d.json"]).unwrap(),
+        (cuecue_load::FileKind::Json, false)
+    );
+    assert_eq!(
+        load(&["pb+pb:", "d.json"]).unwrap_err().to_string(),
+        "invalid tag combination"
+    );
+}
+
+/// Structs as deep as Go's parser accepts load on a 2 MiB thread (the @tag/@embed walk).
+#[test]
+fn deep_structs_load() {
+    let h = std::thread::spawn(|| {
+        let n = 9_990;
+        let src = format!("package x\nx: {}1{}\n", "{a: ".repeat(n), "}".repeat(n));
+        let m = fs(&[("x/a.cue", &src)]);
+        let insts = Loader::with_config(&m, LoadConfig::new("x"))
+            .load(&[])
+            .unwrap();
+        assert_eq!(insts.len(), 1);
+    });
+    assert!(h.join().is_ok());
+}

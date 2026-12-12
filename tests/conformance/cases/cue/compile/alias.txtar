@@ -1,0 +1,19 @@
+# source: cue-src/testdata/compile/alias.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+dynamic: {
+	@test(permute, count=6)
+	(a)~(X): 1
+	x:       X
+	a:       "name"
+	@test(eq, {x: 1, a: "name", name: 1})
+}
+-- expect/export.json --
+{
+    "dynamic": {
+        "name": 1,
+        "x": 1,
+        "a": "name"
+    }
+}

@@ -1,0 +1,4 @@
+exit 1
+conflicting values [null] and 2 (mismatched types list and int):
+    ./mut_205.yaml:1:1
+    ./mut_205.yaml:2:5

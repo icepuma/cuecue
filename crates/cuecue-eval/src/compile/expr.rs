@@ -1,0 +1,501 @@
+//! Expressions, literals and predeclared identifiers.
+
+use std::sync::Arc;
+
+use cuecue_syntax::{BinaryOp, ExprId as AstExpr, ExprKind, UnaryOp, literal};
+
+use super::{CompileError, Compiler};
+use crate::ir::{BinOp, BoundOp, ExprId, Ir, ListElem, Pos, UnOp};
+use crate::kind::Kind;
+use crate::label::Label;
+use crate::num::{Num, parse_literal, scan_literal};
+use crate::value::Value;
+
+impl Compiler<'_> {
+    /// Nesting recurses here; it runs on a grown stack, as Go's goroutine stacks grow.
+    pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
+        crate::engine::grow_stack(|| self.expr_inner(e))
+    }
+
+    fn expr_inner(&mut self, e: AstExpr) -> ExprId {
+        let node = self.ast[e];
+        let pos = self.pos(node.span);
+        let ir = match node.kind {
+            ExprKind::Bad => return self.err(pos, "invalid expression"),
+            ExprKind::Bottom => Ir::Bottom(None),
+            ExprKind::Null => Ir::Null,
+            ExprKind::Bool(b) => Ir::Bool(b),
+            ExprKind::Int | ExprKind::Float => {
+                let text = node.span.text(self.src);
+                // Go's compiler: `literal.ParseNum`, then `NumInfo.Decimal`.
+                let n = match scan_literal(text) {
+                    Ok(lit) => lit
+                        .decimal()
+                        .map_err(|e| format!("error converting number to decimal: {e}")),
+                    Err(e) => Err(format!("parse error: {e}")),
+                };
+                match n {
+                    Ok(n) => {
+                        let id = self.add(Ir::Num(n), pos);
+                        let plain = text == "0"
+                            || (!text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()));
+                        if !plain {
+                            self.prog.lit_texts.insert(id, Arc::from(text));
+                        }
+                        return id;
+                    }
+                    Err(e) => return self.err(pos, e),
+                }
+            }
+            ExprKind::String => {
+                let text = node.span.text(self.src);
+                let (ir, plain) = match literal::unquote(text) {
+                    Ok(literal::Unquoted::Str(s)) => (
+                        Ir::Str(Arc::from(s.as_str())),
+                        text.starts_with('"')
+                            && !text.starts_with("\"\"\"")
+                            && !text.contains('\\')
+                            && !text.chars().any(char::is_control),
+                    ),
+                    Ok(literal::Unquoted::Bytes(b)) => (Ir::Bytes(Arc::from(b.as_slice())), false),
+                    Err(err) => return self.err(pos, err.to_string()),
+                };
+                let id = self.add(ir, pos);
+                // Go's export prints a literal as written (`extractBasic`).
+                if !plain {
+                    self.prog.lit_texts.insert(id, Arc::from(text));
+                }
+                return id;
+            }
+            ExprKind::Interpolation { segments, exprs } => {
+                let ast = self.ast;
+                let parts = match literal::unquote_interpolation(self.src, &ast[segments]) {
+                    Ok(p) => p,
+                    Err(err) => return self.err(pos, err.to_string()),
+                };
+                let bytes = matches!(parts.first(), Some(literal::Unquoted::Bytes(_)));
+                let parts = parts
+                    .into_iter()
+                    .map(|p| match p {
+                        literal::Unquoted::Str(s) => Arc::from(s.as_str()),
+                        literal::Unquoted::Bytes(b) => {
+                            Arc::from(String::from_utf8_lossy(&b).as_ref())
+                        }
+                    })
+                    .collect();
+                let exprs = ast[exprs].iter().map(|&x| self.expr(x)).collect();
+                Ir::Interpolation {
+                    parts,
+                    exprs,
+                    bytes,
+                }
+            }
+            ExprKind::Ident(sym) => {
+                let name = self.ast.name(sym).to_owned();
+                return self.resolve(&name, pos);
+            }
+            ExprKind::Struct { decls, closed } => {
+                return self.struct_lit(decls, closed, node.span, false);
+            }
+            ExprKind::List { elems, closed } => {
+                let e = self.list(elems, pos);
+                if closed {
+                    self.prog.closed_lists.insert(e);
+                }
+                return e;
+            }
+            // Go's `%s values not allowed in this position` with `ast.Name(n)`.
+            ExprKind::Comprehension(_) => {
+                return self.err(pos, "comprehension values not allowed in this position");
+            }
+            ExprKind::Ellipsis(_) => {
+                return self.err(pos, "ellipsis values not allowed in this position");
+            }
+            ExprKind::Paren(x) => return self.expr(x),
+            ExprKind::Selector { x, sel, quoted } => {
+                let xe = self.expr(x);
+                let sp = self.pos(sel.span);
+                self.prog.sel_pos.insert(xe, sp);
+                let name = self.ast.name(sel.name).to_owned();
+                let label = if quoted {
+                    match literal::unquote(&name).map(cuecue_syntax::literal::Unquoted::into_string)
+                    {
+                        Ok(Ok(s)) => Label::string(self.int, &s),
+                        _ => return self.err(pos, format!("invalid selector {name}")),
+                    }
+                } else {
+                    self.ident_label(&name)
+                };
+                Ir::Selector { x: xe, label }
+            }
+            ExprKind::Index { x, index } => Ir::Index {
+                x: self.expr(x),
+                index: self.expr(index),
+            },
+            ExprKind::Slice { x, lo, hi } => Ir::Slice {
+                x: self.expr(x),
+                lo: lo.map(|l| self.expr(l)),
+                hi: hi.map(|h| self.expr(h)),
+            },
+            ExprKind::Call {
+                func,
+                args,
+                partial,
+            } => {
+                let f = self.expr(func);
+                let ast = self.ast;
+                let args_ast = &ast[args];
+                let args = args_ast.iter().map(|a| self.expr(a.value)).collect();
+                let labels = match self.arg_labels(args_ast) {
+                    Ok(l) => l,
+                    Err(b) => return b,
+                };
+                Ir::Call {
+                    func: f,
+                    args,
+                    labels,
+                    partial,
+                }
+            }
+            ExprKind::Unary { op, x } => return self.unary(op, x, pos),
+            ExprKind::Binary { op, x, y } => return self.binary(op, x, y, pos),
+            ExprKind::Open(x) => Ir::Open(self.expr(x)),
+            ExprKind::Optional(_) => {
+                return self.err(pos, "optional expressions are not supported");
+            }
+            ExprKind::Alias { .. } => return self.err(pos, "alias not allowed here"),
+            ExprKind::Func(f) => {
+                let id = self.func(f, pos);
+                let text = &self.src[node.span.start as usize..node.span.end as usize];
+                self.prog.func_srcs.insert(id, Arc::from(text));
+                return id;
+            }
+            _ => return self.err(pos, "unsupported expression"),
+        };
+        self.add(ir, pos)
+    }
+
+    fn list(&mut self, elems: cuecue_syntax::Slice<AstExpr>, pos: Pos) -> ExprId {
+        self.push_frame(1);
+        let ast = self.ast;
+        let mut out = Vec::new();
+        let mut rest = None;
+        let all = &ast[elems];
+        for (i, &el) in all.iter().enumerate() {
+            match ast[el].kind {
+                ExprKind::Ellipsis(t) => {
+                    if i + 1 != all.len() {
+                        let p = self.pos_of(el);
+                        let e = self.err(p, "ellipsis must be last element in list");
+                        out.push(ListElem::Expr(e));
+                    }
+                    rest = Some(t.map(|t| self.expr(t)));
+                }
+                ExprKind::Comprehension(c) => {
+                    out.push(ListElem::Comprehension(self.comprehension(c)));
+                }
+                _ => out.push(ListElem::Expr(self.expr(el))),
+            }
+        }
+        self.pop_frame();
+        self.add(Ir::List { elems: out, rest }, pos)
+    }
+
+    fn unary(&mut self, op: UnaryOp, x: AstExpr, pos: Pos) -> ExprId {
+        let bound = |op| Some(op);
+        let b = match op {
+            UnaryOp::Lss => bound(BoundOp::Lt),
+            UnaryOp::Leq => bound(BoundOp::Le),
+            UnaryOp::Gtr => bound(BoundOp::Gt),
+            UnaryOp::Geq => bound(BoundOp::Ge),
+            UnaryOp::Neq => bound(BoundOp::Ne),
+            UnaryOp::Eql => bound(BoundOp::Eq),
+            UnaryOp::Mat => bound(BoundOp::Match),
+            UnaryOp::NMat => bound(BoundOp::NotMatch),
+            _ => None,
+        };
+        if let Some(op) = b {
+            let xe = self.expr(x);
+            return self.add(Ir::Bound { op, x: xe }, pos);
+        }
+        let op = match op {
+            UnaryOp::Neg => UnOp::Neg,
+            UnaryOp::Pos => UnOp::Pos,
+            UnaryOp::Not => UnOp::Not,
+            UnaryOp::Default => {
+                return self.err(pos, "preference mark not allowed at this position");
+            }
+            _ => return self.err(pos, "unsupported unary operator"),
+        };
+        // Fold negative number literals so `-1` is a constant.
+        let xe = self.expr(x);
+        if let (UnOp::Neg, Ir::Num(n)) = (op, self.prog.ir(xe)) {
+            let n = n.neg();
+            let id = self.add(Ir::Num(n), pos);
+            if let Some(t) = self.prog.lit_texts.get(&xe) {
+                let t = Arc::from(format!("-{t}"));
+                self.prog.lit_texts.insert(id, t);
+            }
+            return id;
+        }
+        self.add(Ir::Unary { op, x: xe }, pos)
+    }
+
+    fn binary(&mut self, op: BinaryOp, x: AstExpr, y: AstExpr, pos: Pos) -> ExprId {
+        match op {
+            BinaryOp::Or => {
+                let mut elems = Vec::new();
+                self.flatten_or(x, &mut elems);
+                self.flatten_or(y, &mut elems);
+                let has_defaults = elems.iter().any(|(_, d)| *d);
+                self.add(
+                    Ir::Disjunction {
+                        elems,
+                        has_defaults,
+                    },
+                    pos,
+                )
+            }
+            BinaryOp::And => {
+                let (xe, ye) = (self.expr(x), self.expr(y));
+                self.add(Ir::Unify(xe, ye), pos)
+            }
+            _ => {
+                let op = match op {
+                    BinaryOp::LOr => BinOp::Or,
+                    BinaryOp::LAnd => BinOp::And,
+                    BinaryOp::Eql => BinOp::Eq,
+                    BinaryOp::Neq => BinOp::Ne,
+                    BinaryOp::Lss => BinOp::Lt,
+                    BinaryOp::Leq => BinOp::Le,
+                    BinaryOp::Gtr => BinOp::Gt,
+                    BinaryOp::Geq => BinOp::Ge,
+                    BinaryOp::Mat => BinOp::Match,
+                    BinaryOp::NMat => BinOp::NotMatch,
+                    BinaryOp::Add => BinOp::Add,
+                    BinaryOp::Sub => BinOp::Sub,
+                    BinaryOp::Mul => BinOp::Mul,
+                    BinaryOp::Quo => BinOp::Div,
+                    _ => return self.err(pos, "unsupported binary operator"),
+                };
+                let (xe, ye) = (self.expr(x), self.expr(y));
+                self.assert_concrete_is_possible(x, xe, op);
+                self.assert_concrete_is_possible(y, ye, op);
+                self.add(Ir::Binary { op, x: xe, y: ye }, pos)
+            }
+        }
+    }
+
+    /// Go's `compiler.assertConcreteIsPossible`: an operand of an arithmetic or comparison
+    /// operator that is a non-concrete value (`int`, `<=2`, `_`) can never be concrete.
+    fn assert_concrete_is_possible(&mut self, src: AstExpr, e: ExprId, op: BinOp) {
+        if !matches!(self.prog.ir(e), Ir::Basic(_) | Ir::Bound { .. } | Ir::Top) {
+            return;
+        }
+        // Go's astinternal.DebugStr: a bound prints without the space after its operator.
+        let span = self.ast[src].span;
+        let text = match self.ast[src].kind {
+            ExprKind::Unary { x, .. } => {
+                let inner = self.ast[x].span;
+                let op = self.src[span.start as usize..inner.start as usize].trim();
+                format!(
+                    "{op}{}",
+                    &self.src[inner.start as usize..inner.end as usize]
+                )
+            }
+            _ => self.src[span.start as usize..span.end as usize].to_owned(),
+        };
+        let pos = self.pos(span);
+        self.errors.push(CompileError {
+            path: self.path.join("."),
+            prev: None,
+            msg: format!(
+                "invalid operand {text} ('{}' requires concrete value)",
+                op.token()
+            ),
+            pos,
+        });
+    }
+
+    /// Collects the terms of a syntactically consecutive disjunction with their default marks.
+    fn flatten_or(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
+        crate::engine::grow_stack(|| self.flatten_or_inner(e, out));
+    }
+
+    fn flatten_or_inner(&mut self, e: AstExpr, out: &mut Vec<(ExprId, bool)>) {
+        match self.ast[e].kind {
+            ExprKind::Binary {
+                op: BinaryOp::Or,
+                x,
+                y,
+            } => {
+                self.flatten_or(x, out);
+                self.flatten_or(y, out);
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Default,
+                x,
+            } => out.push((self.expr(x), true)),
+            _ => out.push((self.expr(e), false)),
+        }
+    }
+
+    /// Predeclared identifiers: basic types, builtins and integer/float ranges.
+    pub(crate) fn predeclared(&mut self, name: &str, pos: Pos) -> Option<ExprId> {
+        // Go: `__closeAll` and `__reclose` exist only with their prefix.
+        if matches!(name, "__closeAll" | "__reclose")
+            && let Some(f) = self.registry.lookup("", name)
+        {
+            return Some(self.add(Ir::Builtin(f), pos));
+        }
+        if name == "__test_experiment" {
+            let f = self.registry.lookup("", "testExperiment")?;
+            return Some(self.add(Ir::Builtin(f), pos));
+        }
+        if matches!(name, "testExperiment" | "__testExperiment") {
+            return None;
+        }
+        let n = name.strip_prefix("__").unwrap_or(name);
+        let kind = match n {
+            "string" => Some(Kind::STRING),
+            "bytes" => Some(Kind::BYTES),
+            "bool" => Some(Kind::BOOL),
+            "int" => Some(Kind::INT),
+            "float" => Some(Kind::FLOAT),
+            "number" => Some(Kind::NUMBER),
+            _ => None,
+        };
+        if let Some(k) = kind {
+            return Some(self.add(Ir::Basic(k), pos));
+        }
+        if n == "self" {
+            // The innermost enclosing struct (aliasv2, stable in v0.18). Go's `verifyVersion`.
+            if !self.ast.alias_v2() {
+                return Some(self.err(
+                    pos,
+                    format!(
+                        "predeclared identifier {name:?} requires language version v0.18.0 or @experiment(aliasv2)"
+                    ),
+                ));
+            }
+            return Some(self.add(Ir::SelfRef, pos));
+        }
+        if let Some(f) = self.registry.lookup("", n) {
+            // Go's `verifyVersion`: a file at an earlier language version than the one that
+            // added the builtin cannot use it; one without a version has the latest.
+            let added = self.registry.func(f).and_then(|x| x.added);
+            let exp = self.ast.experiments();
+            let v = exp.language_version();
+            if let Some(added) = added
+                && !v.is_empty()
+                && cuecue_syntax::version::compare(added, v).is_gt()
+            {
+                return Some(self.err(
+                    pos,
+                    format!(
+                        "builtin {n:?} is not available in version {v}; it was added in version {added:?}"
+                    ),
+                ));
+            }
+            return Some(self.add(Ir::Builtin(f), pos));
+        }
+        let (name, (lo, hi, k)) = range(n)?;
+        // Go's range conjunction is synthesized: it has no source position.
+        let _ = pos;
+        let pos = Pos::NONE;
+        let mut e = self.add(Ir::Basic(k), pos);
+        for (op, text) in [(BoundOp::Ge, lo), (BoundOp::Le, hi)] {
+            let Some(text) = text else { continue };
+            let n = parse_literal(text).ok()?;
+            let v = self.add(Ir::Num(n), pos);
+            let b = self.add(Ir::Bound { op, x: v }, pos);
+            e = self.add(Ir::Unify(e, b), pos);
+        }
+        self.prog.ranges.insert(e, name);
+        Some(e)
+    }
+}
+
+type Range = (Option<&'static str>, Option<&'static str>, Kind);
+
+/// Go's `builtinRanges`, in its order: name, lower and upper bound, and whether the range
+/// is of ints.
+const RANGES: &[(&str, &str, Option<&str>, bool)] = &[
+    ("rune", "0", Some("1114111"), true),
+    ("int8", "-128", Some("127"), true),
+    ("int16", "-32768", Some("32767"), true),
+    ("int32", "-2147483648", Some("2147483647"), true),
+    (
+        "int64",
+        "-9223372036854775808",
+        Some("9223372036854775807"),
+        true,
+    ),
+    (
+        "int128",
+        "-170141183460469231731687303715884105728",
+        Some("170141183460469231731687303715884105727"),
+        true,
+    ),
+    ("uint", "0", None, true),
+    ("uint8", "0", Some("255"), true),
+    ("uint16", "0", Some("65535"), true),
+    ("uint32", "0", Some("4294967295"), true),
+    ("uint64", "0", Some("18446744073709551615"), true),
+    (
+        "uint128",
+        "0",
+        Some("340282366920938463463374607431768211455"),
+        true,
+    ),
+    (
+        "float32",
+        "-3.40282346638528859811704183484516925440e+38",
+        Some("3.40282346638528859811704183484516925440e+38"),
+        false,
+    ),
+    (
+        "float64",
+        "-1.797693134862315708145274237317043567981e+308",
+        Some("1.797693134862315708145274237317043567981e+308"),
+        false,
+    ),
+];
+
+fn range(name: &str) -> Option<(&'static str, Range)> {
+    let &(name, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
+    Some((
+        name,
+        (Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }),
+    ))
+}
+
+/// Go's `compile.MatchBuiltinRange`: the predeclared range that the bounds `cs`, with an
+/// `int` type if `has_int`, precisely represent, as messages print it (`int8`).
+pub(crate) fn builtin_range_name(cs: &[&Value], has_int: bool) -> Option<&'static str> {
+    use std::cmp::Ordering;
+    let (mut lo, mut hi) = (None, None);
+    for c in cs {
+        let Value::Bound(op, v) = c else { return None };
+        let Value::Num(n) = &**v else { return None };
+        let slot = match op {
+            BoundOp::Ge => &mut lo,
+            BoundOp::Le => &mut hi,
+            _ => return None,
+        };
+        if slot.replace(n).is_some() {
+            return None;
+        }
+    }
+    let lo = lo?;
+    let eq =
+        |n: &Num, text: &str| parse_literal(text).is_ok_and(|r| n.compare(&r) == Ordering::Equal);
+    RANGES.iter().find_map(|&(name, rlo, rhi, int)| {
+        let same_hi = match (hi, rhi) {
+            (None, None) => true,
+            (Some(h), Some(r)) => eq(h, r),
+            _ => false,
+        };
+        (int == has_int && same_hi && eq(lo, rlo)).then_some(name)
+    })
+}

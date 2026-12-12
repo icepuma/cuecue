@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["fuzz"] # cargo-fuzz workspace (nightly)
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/icepuma/cuecue"
+
+[workspace.dependencies]
+base64 = "0.23"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+crc32fast = "1"
+dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+divan = "0.1"
+ed25519-dalek = { version = "2", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+hmac = "0.12"
+md-5 = "0.10"
+nix = { version = "0.32", default-features = false, features = ["resource"] }
+proc-macro2 = "1"
+quote = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha1 = "0.10"
+sha2 = "0.10"
+signal-hook = "0.4"
+stacker = "0.1"
+stats_alloc = "0.1"
+syn = "2"
+trybuild = "1"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+unwrap_used = "warn"
+panic = "warn"
+
+[profile.release]
+lto = "thin"

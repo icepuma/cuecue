@@ -1,0 +1,27 @@
+# source: cue-src/testdata/fulleval/018_recursive_evaluation_within_list.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+l: [a]          @test(eq, [{c: "t", d: "t"}]) @test(shareID=L, at=0)
+a: b & {c: "t"} @test(eq, {c: "t", d: "t"})  @test(shareID=L)
+b: {
+	d: c
+	c: string
+} @test(eq, {d: string, c: string})
+l1: [a1] @test(eq, [{c: "t", d: "st"}]) @test(shareID=L1, at=0)
+a1: b1 & {c: "t"} @test(eq, {c: "t", d: "st"}) @test(shareID=L1)
+b1: {
+	d: "s" + c @test(err, code=incomplete)
+	c: string
+}
+-- expect/error --
+b.c: incomplete value string:
+    ./in.cue:5:5
+b.d: incomplete value string:
+    ./in.cue:4:5
+    ./in.cue:5:5
+b1.c: incomplete value string:
+    ./in.cue:11:5
+b1.d: non-concrete value string in operand to +:
+    ./in.cue:10:5
+    ./in.cue:11:5

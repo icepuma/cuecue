@@ -1,0 +1,14 @@
+# source: https://github.com/cue-lang/cue/issues/2854
+# billion laughs hidden, one leaf exported, levels; parameter = 9
+arg: in.cue
+-- in/in.cue --
+_a: ["lol", "lol", "lol", "lol", "lol", "lol", "lol", "lol", "lol"]
+_b: [_a, _a, _a, _a, _a, _a, _a, _a, _a]
+_c: [_b, _b, _b, _b, _b, _b, _b, _b, _b]
+_d: [_c, _c, _c, _c, _c, _c, _c, _c, _c]
+_e: [_d, _d, _d, _d, _d, _d, _d, _d, _d]
+_f: [_e, _e, _e, _e, _e, _e, _e, _e, _e]
+_g: [_f, _f, _f, _f, _f, _f, _f, _f, _f]
+_h: [_g, _g, _g, _g, _g, _g, _g, _g, _g]
+_i: [_h, _h, _h, _h, _h, _h, _h, _h, _h]
+out: _i[8][8][8][8][8][8][8][8][8]

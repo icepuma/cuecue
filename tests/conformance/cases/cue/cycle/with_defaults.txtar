@@ -1,0 +1,24 @@
+# source: cue-src/testdata/cycle/with_defaults.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+range1: {
+	min:   *1 | int
+	range: >min
+	range: 8
+	@test(eq, {min: *1 | int, range: 8})
+}
+range2: {
+	min: *1 | int
+	max: int & >min
+	@test(eq, {min: *1 | int, max: >1 & int})
+}
+rg: range2
+rg: {
+	//   min: 1
+	max: 8
+	@test(eq, {max: 8, min: *1 | int})
+}
+-- expect/error --
+range2.max: incomplete value >1 & int:
+    ./in.cue:9:7

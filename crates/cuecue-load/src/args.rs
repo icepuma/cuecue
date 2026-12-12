@@ -1,0 +1,753 @@
+//! Command-line style arguments: directories, `./...` patterns and files (Go's
+//! `importPaths`, `matchPackagesInFS` and `cueFilesPackage`).
+
+use std::collections::BTreeSet;
+
+use crate::error::LoadError;
+use crate::filetype::{FileKind, extension};
+use crate::form::Form;
+use crate::fs::FileSystem;
+use crate::instance::{Content, DataFile, Instance, Interpretation, SchemaTags};
+use crate::loader::{Loader, SkipReason, SkippedDir};
+use crate::package::{Built, Loc, Mode, Request, multiple_packages};
+use crate::path::{ImportPath, base, is_local, join, rel, resolve, within};
+use crate::resolver::AbsolutePackage;
+
+impl Loader<'_> {
+    fn local_display(arg_path: &str) -> String {
+        let c = resolve("", arg_path.trim_start_matches("./")).unwrap_or_default();
+        if arg_path.starts_with("..") {
+            let ups = arg_path.split('/').take_while(|s| *s == "..").count();
+            let rest: Vec<&str> = arg_path
+                .split('/')
+                .skip(ups)
+                .filter(|s| !s.is_empty() && *s != ".")
+                .collect();
+            let mut s = "../".repeat(ups);
+            s.push_str(&rest.join("/"));
+            return s.trim_end_matches('/').to_owned();
+        }
+        if c.is_empty() {
+            ".".into()
+        } else {
+            format!("./{c}")
+        }
+    }
+
+    /// The directory relative to the module root (or the working directory), for
+    /// `found packages ... in "x"` messages.
+    pub(crate) fn rel_dir(&self, dir: &str) -> String {
+        let base = self.root.as_deref().unwrap_or(&self.dir);
+        let r = rel(dir, base);
+        if r.is_empty() {
+            ".".into()
+        } else {
+            r.to_owned()
+        }
+    }
+
+    /// Go's `Instances` checks of package arguments with a version: a single one with an
+    /// absolute version (`foo.com/bar@v1.2.3`) is loaded from its module as the main module
+    /// (`loadAbsPackage`); a major version alone needs a main module to resolve it.
+    pub(crate) fn absolute_package(
+        &self,
+        pkgs: &[&str],
+    ) -> Result<Option<AbsolutePackage>, LoadError> {
+        let version = |p: &str| ImportPath::parse(p).version;
+        let is_abs = |p: &&str| {
+            let v = version(p);
+            !v.is_empty() && !is_major_version(&v)
+        };
+        let abs = pkgs.iter().any(is_abs);
+        if abs && pkgs.len() > 1 {
+            return Err(LoadError::new(
+                "only a single package with absolute version may be specified",
+            ));
+        }
+        if self.module.as_ref().is_none_or(|m| m.path.is_empty()) {
+            for p in pkgs {
+                let v = version(p);
+                if is_major_version(&v) {
+                    return Err(LoadError::new(format!(
+                        "package {p}: {v} is not a valid version to use as an argument; use a fully qualified version like {v}.0.0, {v}.latest, or @latest"
+                    )));
+                }
+            }
+        }
+        if !abs {
+            return Ok(None);
+        }
+        let Some(r) = self.resolver else {
+            return Err(LoadError::new(format!(
+                "cannot resolve {:?}: no module registry",
+                pkgs[0]
+            )));
+        };
+        r.absolute_package(pkgs[0])
+            .map(Some)
+            .map_err(LoadError::new)
+    }
+
+    /// The error for a wildcard pattern that is not a local path. Go's `cutModulePrefix`:
+    /// a pattern inside the main module passes expansion but then matches nothing
+    /// (`matchPackages` is a stub); any other is an external package path.
+    fn non_local_pattern(&self, a: &str, path: &str) -> LoadError {
+        let mod_path = self.module.as_ref().map_or("", |m| m.path.as_str());
+        let (mp, mv) = mod_path.split_once('@').unwrap_or((mod_path, ""));
+        let (pp, pv) = path.split_once('@').unwrap_or((path, ""));
+        let inside = !mp.is_empty()
+            && pp
+                .strip_prefix(mp)
+                .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+            && (pv.is_empty() || mv.is_empty() || pv == mv || pp == mp);
+        if inside {
+            LoadError::new(format!("cue: {a:?} matched no packages"))
+        } else {
+            LoadError::new(format!(
+                "pattern not allowed in external package path {a:?}"
+            ))
+        }
+    }
+
+    /// Go's checks of a local package argument `orig` naming `dir`: inside a module it
+    /// must lie in the module root (`importPathFromAbsDir`), and without a qualifier it must
+    /// not be a file (`appendExpandedUnqualifiedPackagePath`).
+    fn check_local(&self, orig: &str, dir: &str, explicit: bool) -> Result<(), LoadError> {
+        if self.module.as_ref().is_some_and(|m| !m.path.is_empty())
+            && let Some(root) = &self.root
+            && !within(dir, root)
+        {
+            return Err(LoadError::new(format!(
+                "cannot determine import path for {orig:?} (dir outside of root)"
+            )));
+        }
+        if !explicit && !self.fs.is_dir(dir) && self.fs.is_file(dir) {
+            return Err(LoadError::new(format!(
+                "{orig} is a file and not a package directory"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn load_pkg_arg(&self, orig: &str) -> Result<Vec<Instance>, LoadError> {
+        let a = &clean_pattern(orig);
+        // Go's meta packages (`isMetaPackage`) match nothing: `matchPackages` is unimplemented.
+        if matches!(a.as_str(), "std" | "cmd" | "all") {
+            return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
+        }
+        let ip = ImportPath::parse(a);
+        if ip.explicit && ip.qualifier == "_" {
+            return Err(LoadError::new(format!(
+                "invalid import path qualifier _ in {a:?}"
+            )));
+        }
+        let mode = if ip.explicit {
+            Mode::Named(ip.qualifier.clone())
+        } else {
+            match self.cfg.package.as_deref() {
+                Some("*") => Mode::All,
+                Some(n) if !n.is_empty() => Mode::Named(n.to_owned()),
+                _ => Mode::First,
+            }
+        };
+        let path = if ip.path.is_empty() && ip.explicit {
+            "."
+        } else {
+            ip.path.as_str()
+        };
+        if !is_local(path) {
+            if path.contains("...") {
+                return Err(self.non_local_pattern(a, path));
+            }
+            let inst = self.import(a)?;
+            let mut i = (*inst).clone();
+            a.clone_into(&mut i.import_path);
+            return Ok(vec![i]);
+        }
+        if path.contains("...") {
+            let out = self.match_fs(path, &mode, a)?;
+            // Go's `warnUnmatched`.
+            if out.is_empty() {
+                return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
+            }
+            return Ok(out);
+        }
+        let Some(dir) = resolve(&self.dir, path) else {
+            return Err(LoadError::new(format!("cannot find package {path:?}")));
+        };
+        self.check_local(orig, &dir, ip.explicit)?;
+        let display = Self::local_display(path);
+        let loc = self.main_loc();
+        let mode = if mode == Mode::First {
+            self.dir_package(&loc, &dir, &ip)?
+        } else {
+            mode
+        };
+        if !self.fs.is_dir(&dir) {
+            return Err(LoadError::new(format!("cannot find package {display:?}")));
+        }
+        if let (Some(root), true) = (&self.root, self.module.is_some())
+            && !within(&dir, &join(root, "cue.mod"))
+        {
+            // A directory of a nested module (its own `cue.mod/module.cue`) is not ours.
+            let mut d = dir.as_str();
+            while d != root.as_str() && within(d, root) {
+                if self.fs.read_file(&join(d, "cue.mod/module.cue")).is_ok() {
+                    return Err(LoadError::new(format!(
+                        "cannot determine import path for {path:?} (directory is in a nested module)"
+                    )));
+                }
+                d = d.rsplit_once('/').map_or("", |(p, _)| p);
+            }
+        }
+        // Go drops a package without any file, so the pattern matches nothing.
+        if !self
+            .fs
+            .read_dir(&dir)
+            .is_ok_and(|es| es.iter().any(|e| !e.is_dir))
+        {
+            return Err(LoadError::new(format!(
+                "cue: {display:?} matched no packages"
+            )));
+        }
+        let req = Request {
+            loc: &loc,
+            dirs: vec![(
+                self.root.clone().unwrap_or_else(|| self.dir.clone()),
+                dir.clone(),
+            )],
+            mode,
+            ancestors: self.root.is_some(),
+            rel_dir: self.rel_dir(&dir),
+        };
+        let mut out = Vec::new();
+        for b in self.import_pkg(&req)? {
+            if let Some(e) = b.no_files(&display) {
+                return Err(e);
+            }
+            out.push(self.instance(&loc, b, &dir, &display, a));
+        }
+        Ok(out)
+    }
+
+    /// The package of a directory argument without qualifier: the one named like the
+    /// directory, else the only one (Go's `appendExpandedUnqualifiedPackagePath`).
+    fn dir_package(&self, loc: &Loc<'_>, dir: &str, ip: &ImportPath) -> Result<Mode, LoadError> {
+        let Some(names) = self.cue_names(loc.fs, dir)? else {
+            return Ok(Mode::First);
+        };
+        let mut pkgs: Vec<(String, String)> = Vec::new();
+        for n in names {
+            if n.starts_with(['.', '_']) {
+                continue;
+            }
+            let f = self.parse_file(loc, &join(dir, &n))?;
+            let mut set = |t: &str| self.tag_is_set(t);
+            if crate::attr::should_build(&f.parsed.ast, &f.src, &mut set).is_err() {
+                continue;
+            }
+            let Some(p) = &f.package else { continue };
+            if !ip.qualifier.is_empty() && *p == ip.qualifier {
+                return Ok(Mode::Named(p.clone()));
+            }
+            pkgs.push((p.clone(), n));
+        }
+        let Some((first, ff)) = pkgs.first() else {
+            return Ok(Mode::First);
+        };
+        if let Some((p, f)) = pkgs.iter().find(|(p, _)| p != first) {
+            return Err(multiple_packages(&self.rel_dir(dir), [first, p], [ff, f]));
+        }
+        Ok(Mode::Named(first.clone()))
+    }
+
+    /// `./...` patterns (Go's `matchPackagesInFS`).
+    fn match_fs(&self, pattern: &str, mode: &Mode, arg: &str) -> Result<Vec<Instance>, LoadError> {
+        let before = &pattern[..pattern.find("...").unwrap_or(pattern.len())];
+        let dir_part = before.rfind('/').map_or("", |i| &before[..=i]);
+        let Some(root) = resolve(&self.dir, dir_part) else {
+            return Err(LoadError::new(format!("cannot find package {pattern:?}")));
+        };
+        let mod_root = self.root.clone().unwrap_or_else(|| self.dir.clone());
+        if !within(&root, &mod_root) {
+            return Err(LoadError::new(format!(
+                "cue: pattern {pattern} refers to dir {root}, outside module root {mod_root}"
+            )));
+        }
+        let clean = crate::embed::clean_path(pattern);
+        let segs: Vec<&str> = clean.split("...").collect();
+        let suffix = if clean.ends_with("/...") { "/" } else { "" };
+        let matches = |rel: &str| match_segments(&format!("{rel}{suffix}"), &segs);
+        let excluded: BTreeSet<String> = self
+            .cfg
+            .exclude
+            .iter()
+            .filter_map(|e| resolve("", e))
+            .filter(|e| !e.is_empty())
+            .collect();
+        let loc = self.main_loc();
+        let mut out = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            let top = dir == root;
+            let Ok(entries) = self.fs.read_dir(&dir) else {
+                if !top {
+                    self.skip(&dir, &mod_root, SkipReason::Unreadable);
+                }
+                continue;
+            };
+            let r = rel(&dir, &self.dir);
+            let relp = if r.is_empty() { "." } else { r };
+            if within(&dir, &self.dir) && matches(relp) {
+                let display = if r.is_empty() {
+                    ".".to_owned()
+                } else {
+                    format!("./{r}")
+                };
+                let m = if *mode == Mode::First {
+                    self.dir_package(&loc, &dir, &ImportPath::default())?
+                } else {
+                    mode.clone()
+                };
+                let req = Request {
+                    loc: &loc,
+                    dirs: vec![(mod_root.clone(), dir.clone())],
+                    mode: m,
+                    ancestors: self.root.is_some(),
+                    rel_dir: self.rel_dir(&dir),
+                };
+                for b in self.import_pkg(&req)? {
+                    if b.no_files(&display).is_none() {
+                        let ip = if arg.contains(':') {
+                            format!("{display}:{}", b.name)
+                        } else {
+                            display.clone()
+                        };
+                        out.push(self.instance(&loc, b, &dir, &display, &ip));
+                    }
+                }
+            }
+            let mut subs = Vec::new();
+            for e in entries.iter().filter(|e| e.is_dir && !e.symlink) {
+                let sub = join(&dir, &e.name);
+                if sub == join(&root, "cue.mod") {
+                    continue;
+                }
+                let n = e.name.as_str();
+                let reason = if n.starts_with('.') {
+                    Some(SkipReason::Dot)
+                } else if n.starts_with('_') {
+                    Some(SkipReason::Underscore)
+                } else if n == "testdata" {
+                    Some(SkipReason::Testdata)
+                } else if self.fs.is_dir(&join(&sub, "cue.mod"))
+                    || self.fs.is_file(&join(&sub, "cue.mod"))
+                {
+                    Some(SkipReason::NestedModule)
+                } else if excluded.contains(rel(&sub, &mod_root)) {
+                    Some(SkipReason::Excluded)
+                } else {
+                    None
+                };
+                match reason {
+                    Some(r) => self.skip(&sub, &mod_root, r),
+                    None => subs.push(sub),
+                }
+            }
+            stack.extend(subs.into_iter().rev());
+        }
+        Ok(out)
+    }
+
+    /// Records a skipped directory if it holds CUE files somewhere below.
+    fn skip(&self, dir: &str, mod_root: &str, reason: SkipReason) {
+        let mut stack = vec![dir.to_owned()];
+        let mut has_cue = false;
+        while let Some(d) = stack.pop() {
+            let Ok(es) = self.fs.read_dir(&d) else {
+                has_cue = true;
+                break;
+            };
+            if es.iter().any(|e| !e.is_dir && e.name.ends_with(".cue")) {
+                has_cue = true;
+                break;
+            }
+            stack.extend(es.iter().filter(|e| e.is_dir).map(|e| join(&d, &e.name)));
+        }
+        if has_cue {
+            self.skipped.borrow_mut().push(SkippedDir {
+                path: rel(dir, mod_root).to_owned(),
+                reason,
+            });
+        }
+    }
+
+    /// Files named on the command line: one instance of the CUE files, plus the data files
+    /// (Go's `cueFilesPackage`).
+    #[allow(clippy::too_many_lines)] // mirrors Go's cueFilesPackage
+    pub(crate) fn load_files(&self, args: &[&str]) -> Result<Instance, LoadError> {
+        let loc = self.main_loc();
+        let mut scope = Scope::default();
+        let mut b = Built::default();
+        let mut data = Vec::new();
+        let mut first_file = String::new();
+        for (i, a) in args.iter().enumerate() {
+            if let Some(q) = a.strip_suffix(':').filter(|q| !q.contains(['/', ':'])) {
+                if i + 1 == args.len() {
+                    return Err(LoadError::new(format!(
+                        "scoped qualifier {a:?} without file"
+                    )));
+                }
+                scope = qualifier(q)?;
+                continue;
+            }
+            if a.is_empty() {
+                // Go's `filetypes.ParseArgs`.
+                return Err(LoadError::new("empty file name"));
+            }
+            let form = scope.form;
+            // Go's `encodingPinned`: `auto:`, `jsonschema:` and `openapi:` default their
+            // encoding to JSON (`encoding: *"json" | _`), so the file extension is not consulted.
+            let kind = match scope.kind {
+                Some(k) => k,
+                None if scope.interpretation.is_some() => FileKind::Json,
+                None if *a == "-" => FileKind::Cue,
+                None => FileKind::of_path(a).ok_or_else(|| {
+                    let ext = extension(a);
+                    LoadError::new(if ext.is_empty() {
+                        format!("no encoding specified for file {a:?}")
+                    } else {
+                        format!("unknown file extension {ext}")
+                    })
+                })?,
+            };
+            // XML without a variant (`xml+koala:`) fails when it is decoded, as Go's decoder
+            // does (`internal/encoding`).
+            let kind = match kind {
+                FileKind::Ini(f) => FileKind::Ini(scope.flavor.or(f)),
+                k => k,
+            };
+            // `-` is the configured stdin, else a file named `-` (e.g. an overlay entry).
+            let path = if *a == "-" && self.cfg.stdin.is_some() {
+                Some("-".to_owned())
+            } else {
+                resolve(&self.dir, a)
+            };
+            let Some(path) = path else {
+                return Err(LoadError::new(format!(
+                    "open {a}: no such file or directory"
+                )));
+            };
+            // Go's `modes: input`: `.json`, `.yaml`, `.yml`, `.toml` and `.xml` files default to
+            // the `auto` interpretation; `pb` has its own.
+            let interpretation = scope.interpretation.or_else(|| {
+                let auto = [".json", ".yaml", ".yml", ".toml", ".xml"];
+                (!scope.protobuf && auto.contains(&extension(a).as_str()))
+                    .then_some(Interpretation::Auto)
+            });
+            // CUE read as a schema (`openapi+cue:`) is data to convert.
+            let schema = interpretation.is_some_and(|i| i != Interpretation::Auto);
+            if schema || !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
+                let display = self.display(&loc, &path);
+                let content = if kind == FileKind::Binary && path != "-" {
+                    self.fs.read_bytes(&path).map(Content::Bytes)
+                } else {
+                    self.read_text(&self.fs, &path).map(Content::Text)
+                }
+                .map_err(|e| LoadError::new(format!("open {display}: {e}")))?;
+                data.push(DataFile {
+                    path,
+                    kind,
+                    content,
+                    protobuf: scope.protobuf,
+                    interpretation,
+                    tags: scope.tags,
+                });
+                continue;
+            }
+            let file = if kind == FileKind::Cue {
+                self.parse_file(&loc, &path)?
+            } else {
+                self.parse_proto(&loc, &path, a)?
+            };
+            // Go's `fileProcessor.add`: a named file is checked like those of a directory.
+            self.check_version_attr(&loc, &path, &file)?;
+            if let Some(f) = form {
+                let errs = crate::form::validate(&file.parsed.ast, &file.src, f)
+                    .into_iter()
+                    .map(|(m, off)| LoadError::at(m, self.pos(&loc, &file, off)))
+                    .collect();
+                if let Some(e) = LoadError::join(errs) {
+                    return Err(e);
+                }
+            }
+            let display = self.display(&loc, &path);
+            let mut set = |t: &str| self.tag_is_set(t);
+            let build = if self.cfg.all_cue_files {
+                Ok(())
+            } else {
+                crate::attr::should_build(&file.parsed.ast, &file.src, &mut set)
+            };
+            match build {
+                Ok(()) => {}
+                Err(crate::attr::Exclude::Excluded(why, _)) => {
+                    b.ignored.push((display, why, true));
+                    continue;
+                }
+                Err(crate::attr::Exclude::Invalid(why, off)) => {
+                    return Err(LoadError::at(
+                        why,
+                        off.and_then(|o| self.pos(&loc, &file, o)),
+                    ));
+                }
+            }
+            if let Some(p) = &file.package {
+                if b.name.is_empty() {
+                    b.name.clone_from(p);
+                    base(&path).clone_into(&mut first_file);
+                } else if *p != b.name {
+                    return Err(multiple_packages(
+                        ".",
+                        [&b.name, p],
+                        [&first_file, base(&path)],
+                    ));
+                }
+            }
+            let name = base(&path);
+            if name.ends_with("_test.cue") && !self.cfg.tests {
+                b.ignored.push((
+                    display,
+                    "_test.cue files excluded in non-test mode".into(),
+                    true,
+                ));
+            } else if name.ends_with("_tool.cue") && !self.cfg.tools {
+                b.ignored.push((
+                    display,
+                    "_tool.cue files excluded in non-cmd mode".into(),
+                    true,
+                ));
+            } else {
+                b.files.push(file);
+            }
+        }
+        if data.is_empty()
+            && let Some(e) = b.no_files("command-line-arguments")
+        {
+            return Err(e);
+        }
+        // Go's `normalizeFiles`: parent directories first, then by name.
+        let key = |p: &str| (p.matches('/').count(), p.to_owned());
+        b.files.sort_by_cached_key(|f| key(&f.path));
+        data.sort_by_cached_key(|d| key(&d.path));
+        let mut inst = self.instance(&loc, b, &self.dir, "command-line-arguments", "");
+        inst.data = data;
+        Ok(inst)
+    }
+}
+
+/// A `qualifier:` scope: `+`-separated encoding, form and tag qualifiers (`json`, `data`,
+/// `cue+graph`, `xml+koala`, `ini+flavor=git`).
+fn qualifier(q: &str) -> Result<Scope, LoadError> {
+    let mut sc = Scope::default();
+    for t in q.split('+') {
+        if let Some(f) = t.strip_prefix("flavor=") {
+            let Some(&name) = cuecue_encoding::ini::FLAVORS.iter().find(|n| **n == f) else {
+                return Err(LoadError::new(format!(
+                    "invalid value {f:?} for tag \"flavor\"; must be one of: {}",
+                    cuecue_encoding::ini::FLAVORS.join(", ")
+                )));
+            };
+            if let Some(old) = sc.flavor.filter(|o| *o != name) {
+                return Err(LoadError::new(format!(
+                    "conflicting values for tag \"flavor\": {old:?} and {name:?}"
+                )));
+            }
+            sc.flavor = Some(name);
+            continue;
+        }
+        // Go's `TagSubsidiaryBool` tags: `strict`, `strictKeywords=0`.
+        let (name, val) = t.split_once('=').map_or((t, None), |(n, v)| (n, Some(v)));
+        if SchemaTags::default().set(name, true) {
+            let on = match val {
+                None => true,
+                Some(v) => parse_bool(v).ok_or_else(|| {
+                    LoadError::new(format!("invalid boolean value for tag {name:?}"))
+                })?,
+            };
+            sc.tags.set(name, on);
+            continue;
+        }
+        let dup = if let Some(i) = Interpretation::from_qualifier(t) {
+            sc.interpretation.replace(i).is_some()
+        } else if t == "pb" {
+            std::mem::replace(&mut sc.protobuf, true)
+        } else if let Some(k) = FileKind::from_qualifier(t) {
+            match (sc.kind, k) {
+                // `xml+koala`
+                (Some(FileKind::Unsupported("xml")), FileKind::XmlKoala)
+                | (Some(FileKind::XmlKoala), FileKind::Unsupported("xml")) => {
+                    sc.kind = Some(FileKind::XmlKoala);
+                    false
+                }
+                _ => sc.kind.replace(k).is_some(),
+            }
+        } else if let Some(f) = Form::from_qualifier(t) {
+            sc.form.replace(f).is_some()
+        } else {
+            // Go's `parseScope` names the tag without its `=value`.
+            let name = t.split_once('=').map_or(t, |(n, _)| n);
+            return Err(LoadError::new(format!("unknown filetype {name}")));
+        };
+        if dup {
+            return Err(LoadError::new("invalid tag combination"));
+        }
+    }
+    Ok(sc)
+}
+
+/// The file type a `qualifier:` sets for the files after it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Scope {
+    kind: Option<FileKind>,
+    form: Option<Form>,
+    flavor: Option<&'static str>,
+    /// `pb`: the protobuf JSON interpretation.
+    protobuf: bool,
+    /// `auto`, `jsonschema`, `openapi`.
+    interpretation: Option<Interpretation>,
+    tags: SchemaTags,
+}
+
+/// Go's `strconv.ParseBool`.
+fn parse_bool(s: &str) -> Option<bool> {
+    match s {
+        "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
+        "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),
+        _ => None,
+    }
+}
+
+/// Go's `cleanPatterns`: a cleaned path, keeping a leading `./` and the `:qualifier`.
+fn clean_pattern(a: &str) -> String {
+    let (p, suffix) = match a.rfind(['/', ':']) {
+        Some(i) if a.as_bytes()[i] == b':' => a.split_at(i),
+        _ => (a, ""),
+    };
+    if p.is_empty() {
+        return a.to_owned();
+    }
+    let mut out: Vec<&str> = Vec::new();
+    for s in p.split('/') {
+        match s {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|l| *l != "..") => {
+                out.pop();
+            }
+            s => out.push(s),
+        }
+    }
+    let c = out.join("/");
+    let c = if p.starts_with('/') {
+        format!("/{c}")
+    } else if p.starts_with("./") || p == "." {
+        if c.is_empty() {
+            ".".into()
+        } else {
+            format!("./{c}")
+        }
+    } else if c.is_empty() {
+        ".".into()
+    } else {
+        c
+    };
+    format!("{c}{suffix}")
+}
+
+/// Go's `matchSegments` for `...` patterns.
+fn match_segments(name: &str, segs: &[&str]) -> bool {
+    let [first, mid @ .., last] = segs else {
+        return segs.first().is_some_and(|s| *s == name);
+    };
+    let Some(rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    let Some(mut rest) = rest.strip_suffix(last) else {
+        return false;
+    };
+    for s in mid {
+        match rest.find(s) {
+            Some(i) => rest = &rest[i + s.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Whether `v` is a bare major version (`v0`, `v12`): Go's `semver.Major(v) == v`.
+fn is_major_version(v: &str) -> bool {
+    v.strip_prefix('v').is_some_and(|d| {
+        !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) && (d == "0" || !d.starts_with('0'))
+    })
+}
+
+/// Go's `filetypes.SplitArgs`: package arguments, then file arguments (everything from the
+/// first `qualifier:` on, and anything with a file extension).
+pub(crate) fn split_args(args: &[String]) -> (Vec<&str>, Vec<&str>) {
+    let mut pkgs = Vec::new();
+    let mut files = Vec::new();
+    let mut file_scope = false;
+    for a in args {
+        let scope = a
+            .strip_suffix(':')
+            .is_some_and(|q| !q.is_empty() && !q.contains(['/', ':', '.']));
+        if scope {
+            file_scope = true;
+            files.push(a.as_str());
+        } else if !file_scope && is_package(a) {
+            pkgs.push(a.as_str());
+        } else {
+            files.push(a.as_str());
+        }
+    }
+    (pkgs, files)
+}
+
+/// Go's `filetypes.IsPackage`.
+fn is_package(s: &str) -> bool {
+    match s {
+        "." | ".." => return true,
+        "" | "-" => return false,
+        _ => {}
+    }
+    let ip = ImportPath::parse(s);
+    if ip.explicit {
+        if ip.path.contains(':') || ip.path == "-" {
+            return false;
+        }
+        if crate::attr::is_ident(&ip.qualifier) {
+            return true;
+        }
+        return ip.path.contains('/');
+    }
+    if !ip.version.is_empty() {
+        return !ip.version.contains('/');
+    }
+    extension(s).trim_start_matches('.').is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn args() {
+        let a: Vec<String> = ["./x", "a.cue", "mod.com/y:z", "json:", "d.txt", "./w"]
+            .map(String::from)
+            .to_vec();
+        let (p, f) = split_args(&a);
+        assert_eq!(p, ["./x", "mod.com/y:z"]);
+        assert_eq!(f, ["a.cue", "json:", "d.txt", "./w"]);
+        assert!(match_segments("x/y/", &["x/", ""]));
+        assert!(!match_segments("xy/", &["x/", ""]));
+    }
+}

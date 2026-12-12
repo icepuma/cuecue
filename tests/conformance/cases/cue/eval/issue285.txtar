@@ -1,0 +1,27 @@
+# source: cue-src/testdata/eval/issue285.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#TopLevel: [string]~(name,_): {
+	path:    string
+	content: string
+}
+
+#Mid: #TopLevel & {
+	myoutput: path: "/output"
+} @test(closed) @test(eq, {
+	myoutput: {path: "/output", content: string}
+})
+
+val: #Mid & {} & {myoutput: {content: "foo"}} @test(closed) @test(eq, {
+	myoutput: {content: "foo", path: "/output"}
+}) // Should work.
+-- expect/export.json --
+{
+    "val": {
+        "myoutput": {
+            "path": "/output",
+            "content": "foo"
+        }
+    }
+}

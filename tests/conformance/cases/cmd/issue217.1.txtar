@@ -1,0 +1,30 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue217.txtar
+cmd: export
+-- in/schema.cue --
+package tst
+
+x: {
+	a: #A
+	b: #A
+}
+
+#A: string | [#A]
+
+-- in/def-stdout --
+package tst
+
+x: {
+	a: #A
+	b: #A
+}
+#A: string | [#A]
+-- in/eval-stdout --
+x: {
+    a: string
+    b: string
+}
+#A: string
+-- expect/error --
+x.a: incomplete value string:
+    ./schema.cue:4:5
+    ./schema.cue:8:5

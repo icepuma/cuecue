@@ -1,0 +1,4 @@
+exit 0
+{
+    "foo\nbar\nbaz\n": 2
+}

@@ -1,0 +1,5 @@
+error: unknown cue attribute; expected `regex`, `min`, `max`, `expr`, `type` or `default`
+ --> tests/ui/unknown_attr.rs:5:11
+  |
+5 |     #[cue(maximum = 3)]
+  |           ^^^^^^^

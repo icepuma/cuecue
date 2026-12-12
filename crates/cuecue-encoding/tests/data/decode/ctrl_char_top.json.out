@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '\x01' looking for beginning of value:
+    ./ctrl_char_top.json:1:1

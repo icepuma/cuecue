@@ -1,0 +1,39 @@
+//! Embedding API: load CUE instances, evaluate them and export JSON.
+//!
+//! ```
+//! let mut ctx = cuecue::Context::new();
+//! let v = ctx.compile_str("in.cue", "a: 1\nb: a + 1").unwrap();
+//! assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":1,"b":2}"#);
+//! ```
+
+mod args;
+mod context;
+mod data;
+mod debug;
+mod error;
+pub mod flow;
+mod head;
+mod inspect;
+mod interpret;
+mod jsonpb;
+mod print;
+mod textproto;
+
+pub use args::{ArgOptions, Built, Selected};
+pub use context::{Context, DataOptions, Value, registry, total_stats};
+/// The builtin interface, for host packages (see [`Context::in_call`]).
+pub use cuecue_eval::builtin;
+pub use cuecue_eval::builtin::Registry;
+pub use cuecue_eval::{
+    Attr, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Literal,
+    Num, NumKind, Op, Reference, SrcKind, Stats,
+};
+pub use cuecue_load::{
+    Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,
+    Loader, MemFs, ModuleResolver, OsFs, ParseCache, SchemaTags,
+};
+pub use debug::DebugFlags;
+pub use error::{Diagnostic, Error};
+pub use inspect::{ConjunctInfo, Disjunction, Field, Src};
+pub use interpret::{Converted, Interpreter, Schema, detect};
+pub use print::{DefOutput, LinkedTree, PrintOptions};

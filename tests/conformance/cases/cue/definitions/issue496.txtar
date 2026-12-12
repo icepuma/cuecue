@@ -1,0 +1,17 @@
+# source: cue-src/testdata/definitions/issue496.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#A: _
+
+#N: #A & {
+	_E: {
+		name: "hello"
+	}
+} @test(shareID=lN)
+
+l: #N @test(shareID=lN)
+-- expect/export.json --
+{
+    "l": {}
+}

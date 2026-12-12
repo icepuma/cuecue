@@ -1,0 +1,84 @@
+# source: cue-src/pkg/uuid/testdata/uuid.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "uuid"
+
+sha1: a: uuid.SHA1(uuid.ns.DNS, "cuelang.org")
+
+md5: a: uuid.MD5(uuid.ns.URL, "https://cuelang.org")
+
+validTable: {
+	a: "052ef62d-7223-58b6-a551-c1deee46d401"
+	b: "052EF62D-7223-58B6-A551-C1DEEE46D401"
+	c: "urn:uuid:123e4567-e89b-12d3-a456-426655440000"
+	d: "{123e4567-e89b-12d3-a456-426655440000}"
+	e: "123e4567e89b12d3a456426655440000"
+}
+
+invalidTable: {
+	a: "052ef62d_7223_58b6_a551_c1deee46d401"
+	b: "052ef62d-7223-58b6-a551-c1deee"
+	c: "{123e4567-e89b-12d3-a456-426655440000"
+}
+
+valid: {
+	for k, v in validTable {
+		ok: (k): v & uuid.Valid
+	}
+	for k, v in invalidTable {
+		err: (k): v & uuid.Valid
+	}
+}
+
+parse: {
+	for k, v in validTable {
+		ok: (k): uuid.Parse(v)
+	}
+	for k, v in invalidTable {
+		err: (k): uuid.Parse(v)
+	}
+}
+
+fromInt: a: uuid.FromInt(0x052ef62d_7223_58b6_a551_c1deee46d401)
+
+// A UUID derived from a large integer must keep the low-order digits which
+// distinguish it; see https://cuelang.org/issue/4263.
+fromIntLarge: {
+	seed:   123456789012345678901234567890123456789
+	a:      uuid.FromInt(seed)
+	b:      uuid.FromInt(seed + 1)
+	differ: a != b
+}
+
+variant: a: uuid.Variant(sha1.a)
+version: a: uuid.Version(sha1.a)
+urn: a:     uuid.URN(sha1.a)
+
+// ToInt decodes the 128-bit value of a UUID in any form accepted by Parse,
+// and is the inverse of FromInt.
+toInt: {
+	a:         uuid.ToInt(sha1.a)
+	dns:       uuid.ToInt(uuid.ns.DNS)
+	urn:       uuid.ToInt(validTable.c)
+	roundTrip: uuid.FromInt(a)
+	invalid:   uuid.ToInt(invalidTable.a)
+}
+-- expect/error --
+valid.err.a: invalid value "052ef62d_7223_58b6_a551_c1deee46d401" (does not satisfy uuid.Valid): invalid UUID format:
+    ./in.cue:16:5
+    ./in.cue:26:13
+valid.err.b: invalid value "052ef62d-7223-58b6-a551-c1deee" (does not satisfy uuid.Valid): invalid UUID length: 30:
+    ./in.cue:17:5
+    ./in.cue:26:13
+valid.err.c: invalid value "{123e4567-e89b-12d3-a456-426655440000" (does not satisfy uuid.Valid): invalid UUID length: 37:
+    ./in.cue:18:5
+    ./in.cue:26:13
+parse.err.a: error in call to uuid.Parse: invalid UUID format:
+    ./in.cue:35:13
+parse.err.b: error in call to uuid.Parse: invalid UUID length: 30:
+    ./in.cue:35:13
+parse.err.c: error in call to uuid.Parse: invalid UUID length: 37:
+    ./in.cue:35:13
+toInt.invalid: error in call to uuid.ToInt: invalid UUID format:
+    ./in.cue:61:13

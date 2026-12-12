@@ -1,0 +1,92 @@
+# source: cue-src/testdata/resolve/034_closing_structs.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+op: {x: int}             @test(eq, {x: int}) // {x: int}
+ot: {x: int, ...}        @test(eq, {x: int}) // {x: int, ...}
+cp: close({x: int})      @test(eq, {x: int}) @test(closed) // closed({x: int})
+ct: close({x: int, ...}) @test(eq, {x: int}) @test(closed) @test(shareID=ctct) @test(allows, string)
+
+opot: op & ot @test(eq, {x: int}) // {x: int, ...}
+otop: ot & op @test(eq, {x: int}) // {x: int, ...}
+opcp: op & cp @test(eq, {x: int}) @test(closed) @test(allows=false, string)
+cpop: cp & op @test(eq, {x: int}) @test(closed) @test(allows=false, string)
+opct: op & ct @test(eq, {x: int}) @test(closed) @test(allows, string)
+ctop: ct & op @test(eq, {x: int}) @test(closed) @test(allows, string)
+otcp: ot & cp @test(eq, {x: int}) @test(closed) @test(allows=false, string)
+cpot: cp & ot @test(eq, {x: int}) @test(closed) @test(allows=false, string)
+otct: ot & ct @test(eq, {x: int}) @test(closed) @test(allows, string)
+ctot: ct & ot @test(eq, {x: int}) @test(closed) @test(allows, string)
+cpct: cp & ct @test(eq, {x: int}) @test(closed) @test(allows=false, string)
+ctcp: ct & cp @test(eq, {x: int}) @test(closed) @test(allows=false, string)
+ctct: ct & ct @test(eq, {x: int}) @test(closed) @test(shareID=ctct) @test(allows, string)
+
+// An ellipsis only opens the struct it is part of, also below the top level.
+nested: {
+	#cp: a: {x: int}
+	#ct: a: {x: int, ...}
+
+	otcp: #cp
+	otcp: a: {...} @test(allows=false, string)
+	opct: #ct
+	opct: a: {x: 1} @test(allows, string)
+	otct: #ct
+	otct: a: {...} @test(allows, string)
+	cpct: #cp & #ct
+	cpct: a: _ @test(allows=false, string)
+}
+-- expect/error --
+cp.x: incomplete value int:
+    ./in.cue:3:15
+cpct.x: incomplete value int:
+    ./in.cue:3:15
+    ./in.cue:4:15
+cpop.x: incomplete value int:
+    ./in.cue:1:9
+    ./in.cue:3:15
+cpot.x: incomplete value int:
+    ./in.cue:2:9
+    ./in.cue:3:15
+ct.x: incomplete value int:
+    ./in.cue:4:15
+ctcp.x: incomplete value int:
+    ./in.cue:3:15
+    ./in.cue:4:15
+ctct.x: incomplete value int:
+    ./in.cue:4:15
+    ./in.cue:18:7
+ctop.x: incomplete value int:
+    ./in.cue:1:9
+    ./in.cue:4:15
+ctot.x: incomplete value int:
+    ./in.cue:2:9
+    ./in.cue:4:15
+nested.cpct.a.x: incomplete value int:
+    ./in.cue:22:14
+    ./in.cue:23:14
+nested.otcp.a.x: incomplete value int:
+    ./in.cue:22:14
+nested.otct.a.x: incomplete value int:
+    ./in.cue:23:14
+op.x: incomplete value int:
+    ./in.cue:1:9
+opcp.x: incomplete value int:
+    ./in.cue:1:9
+    ./in.cue:3:15
+opct.x: incomplete value int:
+    ./in.cue:1:9
+    ./in.cue:4:15
+opot.x: incomplete value int:
+    ./in.cue:1:9
+    ./in.cue:2:9
+ot.x: incomplete value int:
+    ./in.cue:2:9
+otcp.x: incomplete value int:
+    ./in.cue:2:9
+    ./in.cue:3:15
+otct.x: incomplete value int:
+    ./in.cue:2:9
+    ./in.cue:4:15
+otop.x: incomplete value int:
+    ./in.cue:1:9
+    ./in.cue:2:9

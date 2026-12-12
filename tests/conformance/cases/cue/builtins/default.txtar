@@ -1,0 +1,21 @@
+# source: cue-src/testdata/builtins/default.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+Len: len(*[1, 2, 3] | 0) @test(eq, 3)
+Close: close(*{} | 0)    @test(eq, *{} | 0)
+CloseDenied: Close & {a: 1} @test(err, code=eval, suberr=(contains="field not allowed"), suberr=(contains="conflicting values"))
+And: and(*[1, 1] | int)  @test(eq, 1)
+Or: or(*[1, 1] | int)    @test(eq, 1)
+Div: div(*5 | string, 2) @test(eq, 2)
+Mod: mod(*5 | string, 2) @test(eq, 1)
+Quo: quo(*5 | string, 2) @test(eq, 2)
+Rem: rem(*5 | string, 2) @test(eq, 1)
+-- expect/error --
+CloseDenied: 2 errors in empty disjunction:
+CloseDenied: conflicting values {a:1} and 0 (mismatched types struct and int):
+    ./in.cue:2:20
+    ./in.cue:3:14
+    ./in.cue:3:22
+CloseDenied.a: field not allowed:
+    ./in.cue:3:23

@@ -1,0 +1,80 @@
+# source: cue-src/pkg/time/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "time"
+
+t1: time.Time & "1937-01-01T12:00:27.87+00:20"
+t2: time.Time & "no time"
+t3: time.Unix(1500000000, 123456)
+
+parse: {
+	t1: time.Parse(time.RFC822, "01 Jul 21 17:54 CEST")
+	t1: time.Parse(time.RFC822, "01 Jul 21 17:54 CDST")
+	t1: time.Parse(time.RFC822, "01 Jul 21 17:54 PST")
+	t1: time.Parse(time.RFC822, "01 Jul 21 17:54 PDT")
+	t1: time.Parse(time.RFC822, "01 Jul 21 17:54 EST")
+	t1: time.Parse(time.RFC822, "01 Jul 21 17:54 EDT")
+
+	t2: time.Parse(time.RFC3339Date, "2021-02-19")
+
+	_layout: "01/02 03:04:05PM '06 -0700"
+	t3:      time.Parse(_layout, _layout)
+}
+
+split: {
+	t1: time.Split("2017-07-14T02:40:00.000123456Z")
+}
+
+toUnix: {
+	epoch:      time.ToUnix("1970-01-01T00:00:00Z")
+	epochNano:  time.ToUnixNano("1970-01-01T00:00:00Z")
+	frac:       time.ToUnix("2017-07-14T02:40:00.000123456Z")
+	fracNano:   time.ToUnixNano("2017-07-14T02:40:00.000123456Z")
+	offset:     time.ToUnix("2019-01-02T15:04:05-08:00")
+	offsetNano: time.ToUnixNano("2019-01-02T15:04:05-08:00")
+
+	missingZone: time.ToUnix("2019-01-02T15:04:05")
+	badSeconds:  time.ToUnix("2019-01-02T15:04:61Z")
+	garbage:     time.ToUnixNano("not a time")
+}
+
+// An argument outside the range of int64 must be an error rather than saturate.
+// Unlike sec, every int64 nsec has a corresponding time.
+unixRange: {
+	min:       time.Unix(0, -9223372036854775808)
+	max:       time.Unix(0, 9223372036854775807)
+	underflow: time.Unix(0, -9223372036854775809)
+	overflow:  time.Unix(0, 9223372036854775808)
+	uint64:    time.Unix(0, 18446744073709551615)
+	wide:      time.Unix(0, 18446744073709551616)
+}
+
+// Times beyond the years 1678 to 2262 do not fit in 64 bits as nanoseconds,
+// yet a CUE integer holds them exactly.
+toUnixNanoWide: {
+	min:    time.ToUnixNano("1677-09-21T00:12:43.145224192Z")
+	max:    time.ToUnixNano("2262-04-11T23:47:16.854775807Z")
+	before: time.ToUnixNano("1677-09-21T00:12:43.145224191Z")
+	after:  time.ToUnixNano("2262-04-11T23:47:16.854775808Z")
+	early:  time.ToUnixNano("0001-01-01T00:00:00Z")
+	late:   time.ToUnixNano("9999-12-31T23:59:59.999999999Z")
+}
+-- expect/error --
+t2: invalid value "no time" (does not satisfy time.Time): invalid time "no time":
+    ./in.cue:4:5
+    ./in.cue:4:17
+toUnix.missingZone: error in call to time.ToUnix: parsing time "2019-01-02T15:04:05" as "2006-01-02T15:04:05.999999999Z07:00": cannot parse "" as "Z07:00":
+    ./in.cue:33:15
+toUnix.badSeconds: error in call to time.ToUnix: parsing time "2019-01-02T15:04:61Z": second out of range:
+    ./in.cue:34:15
+toUnix.garbage: error in call to time.ToUnixNano: parsing time "not a time" as "2006-01-02T15:04:05.999999999Z07:00": cannot parse "not a time" as "2006":
+    ./in.cue:35:15
+unixRange.underflow: error in call to time.Unix: int -9223372036854775809 overflows int64 in argument 1:
+    ./in.cue:43:13
+unixRange.overflow: error in call to time.Unix: int 9223372036854775808 overflows int64 in argument 1:
+    ./in.cue:44:13
+unixRange.uint64: error in call to time.Unix: int 18446744073709551615 overflows int64 in argument 1:
+    ./in.cue:45:13
+unixRange.wide: error in call to time.Unix: int 18446744073709551616 overflows int64 in argument 1:
+    ./in.cue:46:13

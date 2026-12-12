@@ -1,0 +1,4 @@
+exit 1
+a: invalid value "1979-5-27" (does not satisfy time.Format("2006-01-02")): invalid time "1979-5-27":
+    ./t_date_only_short.toml:1:5
+    <builtin:RFC3339Date>:1:1

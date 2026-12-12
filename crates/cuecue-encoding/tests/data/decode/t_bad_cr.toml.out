@@ -1,0 +1,3 @@
+exit 1
+expected newline but got U+000D:
+    ./t_bad_cr.toml:1:6

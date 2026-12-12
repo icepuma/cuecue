@@ -1,0 +1,37 @@
+[package]
+name = "cuecue-stdlib"
+description = "Pure-Rust implementations of CUE's standard library packages, bit-compatible with Go CUE v0.18."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cuecue-syntax = { path = "../cuecue-syntax" }
+dashu-int = { workspace = true }
+regex = { workspace = true }
+ed25519-dalek = { workspace = true }
+hmac = { workspace = true }
+md-5 = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+divan = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "stdlib"
+harness = false
+
+[[bench]]
+name = "time_template"
+harness = false
+
+[[bench]]
+name = "text"
+harness = false

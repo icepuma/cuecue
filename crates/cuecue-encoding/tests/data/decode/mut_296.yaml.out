@@ -1,0 +1,4 @@
+exit 1
+conflicting values "a1" and {"a-":2} (mismatched types string and struct):
+    ./mut_296.yaml:1:1
+    ./mut_296.yaml:3:1

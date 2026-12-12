@@ -1,0 +1,13 @@
+exit 0
+a: it's
+b: "tab\there"
+c: "del\x7F"
+d: "nul\0"
+e: quote"
+"f": back\slash
+g: ""
+h: |
+  multi
+  line
+i: "\b\f\r"
+j: ''''

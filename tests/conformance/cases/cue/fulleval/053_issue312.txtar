@@ -1,0 +1,12 @@
+# source: cue-src/testdata/fulleval/053_issue312.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+
+for x in [1] {
+	*close({}) | {[_]: null}
+}
+
+@test(eq, *{} | {})
+-- expect/export.json --
+{}

@@ -1,0 +1,11 @@
+exit 0
+{
+    "a": "str\n",
+    "b": "str",
+    "c": [
+        "str"
+    ],
+    "d": {
+        "str": null
+    }
+}

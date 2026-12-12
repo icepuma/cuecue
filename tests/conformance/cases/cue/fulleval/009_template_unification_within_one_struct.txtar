@@ -1,0 +1,34 @@
+# source: cue-src/testdata/fulleval/009_template_unification_within_one_struct.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {
+	{[string]~(A,_): {name: A}}
+
+	{[string]~(A,_): {kind: A}}
+}
+a: "A": _          @test(eq, {name: "A", kind: "A"})
+a: "C": _          @test(eq, {name: "C", kind: "C"})
+a: "E": {c: "bar"} @test(eq, {
+	c: "bar"
+	name: "E"
+	kind: "E"
+})
+-- expect/export.json --
+{
+    "a": {
+        "A": {
+            "name": "A",
+            "kind": "A"
+        },
+        "C": {
+            "name": "C",
+            "kind": "C"
+        },
+        "E": {
+            "name": "E",
+            "kind": "E",
+            "c": "bar"
+        }
+    }
+}

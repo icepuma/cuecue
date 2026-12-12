@@ -1,0 +1,27 @@
+# source: cue-src/testdata/eval/closed_disjunction.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#A: {
+	b?: int
+	*{} | {c?: int} | {d?: int} | {e?: int}
+} @test(eq, *{b?: int} | {b?: int, c?: int} | {b?: int, d?: int} | {b?: int, e?: int})
+
+a: #A & {
+	b: 3
+	c: 3
+} @test(eq, {b: 3, c: 3}) @test(closed)
+
+b: #A & {
+	c: 3
+	d: 4
+} @test(err, code=eval, contains="2 errors in empty disjunction",,
+	suberr=(code=eval, contains="field not allowed", pos=[1:2]),
+	suberr=(code=eval, contains="field not allowed", pos=[2:2])
+)
+-- expect/error --
+b: 2 errors in empty disjunction:
+b.c: field not allowed:
+    ./in.cue:12:2
+b.d: field not allowed:
+    ./in.cue:13:2

@@ -1,0 +1,22 @@
+# source: cue-src/testdata/definitions/root3.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+x: _
+#D: b: x
+#D & { b: _ }
+
+@test(eq, {
+	x: _
+	#D: b: _
+	b: _
+})
+-- expect/error --
+b: incomplete value _:
+    ./in.cue:2:8
+    ./in.cue:3:11
+x: incomplete value _:
+    ./in.cue:1:4

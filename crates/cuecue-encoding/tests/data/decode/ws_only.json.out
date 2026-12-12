@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: unexpected end of JSON input:
+    ./ws_only.json:2:2

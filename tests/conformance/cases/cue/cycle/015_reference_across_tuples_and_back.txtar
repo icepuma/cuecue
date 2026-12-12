@@ -1,0 +1,25 @@
+# source: cue-src/testdata/cycle/015_reference_across_tuples_and_back.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+t1: {
+    a: {c: b.e, d: b.f}
+    b: {e: 3, f: a.c}
+    @test(eq, {
+      a: {c: 3, d: 3}
+      b: {e: 3, f: 3}
+    })
+}
+-- expect/export.json --
+{
+    "t1": {
+        "a": {
+            "c": 3,
+            "d": 3
+        },
+        "b": {
+            "e": 3,
+            "f": 3
+        }
+    }
+}

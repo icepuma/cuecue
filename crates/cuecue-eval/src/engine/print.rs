@@ -1,0 +1,649 @@
+//! Printing values as CUE syntax, for messages.
+
+use crate::engine::Engine;
+use crate::error::{Bottom, ErrCode};
+use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, ListElem, UnOp};
+use crate::kind::{DefaultMode, Kind};
+use crate::label::quote;
+use crate::store::{ConjExpr, VertexId};
+use crate::value::Value;
+
+/// A bytes literal: `'a\'b'`.
+fn bytes_lit(b: &[u8]) -> String {
+    let q = quote(&String::from_utf8_lossy(b));
+    let body = q[1..q.len() - 1].replace("\\\"", "\"").replace('\'', "\\'");
+    format!("'{body}'")
+}
+
+impl Engine {
+    /// Formats a value as CUE syntax (compact, for error messages).
+    pub(crate) fn fmt_value(&mut self, v: &Value) -> String {
+        let mut s = String::new();
+        self.write_value(&mut s, v, 0);
+        s
+    }
+
+    fn write_value(&mut self, s: &mut String, v: &Value, depth: u32) {
+        match v {
+            Value::Top => s.push('_'),
+            Value::Null => s.push_str("null"),
+            Value::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
+            Value::Num(n) => s.push_str(&num_string(n)),
+            Value::Str(x) => s.push_str(&quote(x)),
+            Value::Bytes(b) => s.push_str(&bytes_lit(b)),
+            Value::Basic(k) => s.push_str(&k.name()),
+            Value::Bound(op, x) => {
+                s.push_str(op.token());
+                self.write_value(s, x, depth + 1);
+            }
+            Value::Validator(vd) => {
+                let name = self
+                    .registry
+                    .func(vd.func)
+                    .map_or_else(String::new, |f| f.name.clone());
+                // Go prints a BuiltinValidator as a call, `time.Time()` included.
+                s.push_str(&name);
+                s.push('(');
+                for (i, a) in vd.args.iter().enumerate() {
+                    if i > 0 {
+                        s.push_str(", ");
+                    }
+                    self.write_value(s, a, depth + 1);
+                }
+                s.push(')');
+            }
+            Value::Func(f, _) => {
+                let name = self
+                    .registry
+                    .func(*f)
+                    .map_or_else(String::new, |f| f.name.clone());
+                s.push_str(&name);
+            }
+            Value::Fn(f) => self.write_func_value(s, f, true),
+            Value::Bottom(b) => self.write_bottom(s, b, None),
+            Value::Vertex(w) => self.write_vertex(s, *w, depth),
+        }
+    }
+
+    /// Go's `printer.funcValue`: the function and the types it was unified with, as a
+    /// conjunction. `compact` elides bodies (Go's message form).
+    pub(crate) fn write_func_value(
+        &self,
+        s: &mut String,
+        f: &crate::value::FuncValue,
+        compact: bool,
+    ) {
+        self.write_fn(s, f.head.lit, compact);
+        for t in &f.types {
+            s.push_str(" & ");
+            self.write_fn(s, t.lit, compact);
+        }
+    }
+
+    /// Go's `printer.fn`.
+    pub(crate) fn write_fn(&self, s: &mut String, e: ExprId, compact: bool) {
+        let Ir::Func(lit) = self.prog.ir(e) else {
+            s.push_str("func");
+            return;
+        };
+        let node = |this: &Engine, s: &mut String, x: ExprId| {
+            if compact {
+                this.write_expr(s, x, 1);
+            } else {
+                this.write_debug_expr(s, x);
+            }
+        };
+        s.push_str("func(");
+        for (i, p) in lit.params.iter().enumerate() {
+            if i > 0 {
+                s.push_str(", ");
+            }
+            if let Some(l) = p.label {
+                s.push_str(&l.selector(&self.int));
+                match p.arc {
+                    ArcType::Required => s.push('!'),
+                    ArcType::Optional => s.push('?'),
+                    _ => {}
+                }
+                s.push_str(": ");
+            }
+            match p.value {
+                Some(v) => node(self, s, v),
+                None => s.push('_'),
+            }
+            if let Some(d) = p.default {
+                s.push_str(" = ");
+                node(self, s, d);
+            }
+        }
+        if lit.open {
+            if !lit.params.is_empty() {
+                s.push_str(", ");
+            }
+            s.push_str("...");
+        }
+        s.push(')');
+        if let Some(r) = lit.ret {
+            s.push_str(" -> ");
+            node(self, s, r);
+        }
+        if let Some(b) = lit.body {
+            if compact {
+                s.push_str(": ...");
+            } else {
+                s.push_str(": ");
+                node(self, s, b);
+            }
+        }
+    }
+
+    /// An error value as Go prints it in messages: `_|_(path: msg (and N more errors))`. The
+    /// path is that of the value in error, if known; explicit errors and cycles have none.
+    fn write_bottom(&self, s: &mut String, b: &Bottom, at: Option<VertexId>) {
+        s.push_str("_|_(");
+        if !matches!(b.code, ErrCode::User | ErrCode::Cycle) {
+            let path = b.path.clone().or_else(|| at.map(|w| self.path_of(w)));
+            if let Some(p) = path.filter(|p| !p.is_empty()) {
+                s.push_str(&self.path_string(&p));
+                s.push_str(": ");
+            }
+        }
+        s.push_str(&b.msg);
+        if !b.children.is_empty() {
+            s.push_str(" (and ");
+            s.push_str(&b.children.len().to_string());
+            s.push_str(" more errors)");
+        }
+        s.push(')');
+    }
+
+    /// The vertex a list or struct shares its structure with: one declared by exactly one
+    /// reference to another value (`x: #a`).
+    fn shared_target(&mut self, w: VertexId) -> Option<VertexId> {
+        let cs = &self.store.v(w).conjuncts;
+        let [c] = cs.as_slice() else { return None };
+        let (ConjExpr::Expr(e), env) = (&c.expr, c.env) else {
+            return None;
+        };
+        let e = *e;
+        if !matches!(self.prog.ir(e), Ir::FieldRef { .. } | Ir::Selector { .. }) {
+            return None;
+        }
+        let t = self.resolve(e, env).ok()??;
+        let t = self.store.deref(t);
+        (t != w).then_some(t)
+    }
+
+    /// A field or element, so that an error in it prints with its path.
+    fn write_arc(&mut self, s: &mut String, a: VertexId, depth: u32) {
+        // Go's compact printer: a field not evaluated yet (no `BaseValue`, as the arcs of an
+        // inline value only completed shallowly) is printed as its conjuncts.
+        if self.store.v(a).status == crate::store::Status::Unprocessed {
+            let cs = self.store.v(a).conjuncts.clone();
+            for (i, c) in cs.iter().enumerate() {
+                if i > 0 {
+                    s.push_str(" & ");
+                }
+                match &c.expr {
+                    ConjExpr::Expr(x) => self.write_expr(s, *x, depth),
+                    ConjExpr::Value(v) => self.write_value(s, v, depth),
+                }
+            }
+            return;
+        }
+        self.expand(a);
+        // A field sharing another value stands for it with its own (single) reference.
+        if self.store.v(a).shared
+            && let Some(t) = self.shared_target(a)
+        {
+            s.push_str("~(");
+            let path = self.path_of(t);
+            s.push_str(&self.path_string(&path));
+            s.push(')');
+            return;
+        }
+        match self.value_of(a) {
+            Value::Bottom(b) => self.write_bottom(s, &b, Some(a)),
+            v => self.write_value(s, &v, depth),
+        }
+    }
+
+    fn write_vertex(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
+        crate::engine::grow_stack(|| self.write_vertex_inner(s, w, depth));
+    }
+
+    fn write_vertex_inner(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
+        self.expand(w);
+        let w = self.store.deref(w);
+        // Go's `pushVertex`: a value inside itself is printed as its path.
+        if self.printing.contains(&w) {
+            s.push_str("value at path '");
+            s.push_str(&self.path_string(&self.path_of(w)));
+            s.push('\'');
+            return;
+        }
+        self.printing.push(w);
+        self.write_vertex_body(s, w, depth);
+        self.printing.pop();
+    }
+
+    fn write_vertex_body(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
+        let x = self.store.v(w).clone();
+        if let Some(b) = &x.err {
+            self.write_bottom(s, b, Some(w));
+            return;
+        }
+        if (x.is_list || x.is_struct)
+            && let Some(t) = self.shared_target(w)
+        {
+            // Structure shared with another value (`x: #a`): Go prints a reference to it.
+            s.push_str("~(");
+            let path = self.path_of(t);
+            s.push_str(&self.path_string(&path));
+            s.push(')');
+            return;
+        }
+        if x.is_disjunction {
+            for (i, d) in x.disjuncts().iter().enumerate() {
+                if i > 0 {
+                    s.push_str(" | ");
+                }
+                if d.mode == DefaultMode::Is {
+                    s.push('*');
+                }
+                self.write_value(s, &d.value, depth + 1);
+            }
+            return;
+        }
+        if x.is_list {
+            s.push('[');
+            let mut first = true;
+            for a in x.arcs {
+                if self.store.v(a).label.as_index().is_none() {
+                    continue;
+                }
+                if !first {
+                    s.push(',');
+                }
+                first = false;
+                self.write_arc(s, a, depth + 1);
+            }
+            // Go prints an open list by its elements only.
+            s.push(']');
+            return;
+        }
+        if x.is_struct {
+            s.push('{');
+            let mut first = true;
+            for a in x.arcs {
+                let ax = self.store.v(a).clone();
+                if ax.arc_type == ArcType::NotPresent {
+                    continue;
+                }
+                if !first {
+                    s.push(',');
+                }
+                first = false;
+                s.push_str(&ax.label.selector(&self.int));
+                match ax.arc_type {
+                    ArcType::Optional => s.push('?'),
+                    ArcType::Required => s.push('!'),
+                    _ => {}
+                }
+                s.push(':');
+                self.write_arc(s, a, depth + 1);
+            }
+            s.push('}');
+            return;
+        }
+        if let Some(sc) = &x.scalar {
+            self.write_value(s, sc, depth);
+            return;
+        }
+        let mut cs = x.constraints().to_vec();
+        // Go's getValidators: the lower bound, the upper bound, then the other checks.
+        cs.sort_by_key(|(c, _)| match c {
+            Value::Bound(crate::ir::BoundOp::Gt | crate::ir::BoundOp::Ge, _) => 0,
+            Value::Bound(crate::ir::BoundOp::Lt | crate::ir::BoundOp::Le, _) => 1,
+            _ => 2,
+        });
+        let mut implied = Kind::TOP;
+        for (c, _) in &cs {
+            // A validator restricts the kind to that of its first parameter.
+            implied = implied & self.constraint_kind(c);
+        }
+        // Go's compact printer names a conjunction that is a predeclared range (`int8`).
+        let extra = cs.is_empty() || x.kind != implied;
+        if !extra || x.kind == Kind::INT {
+            let vals: Vec<&Value> = cs.iter().map(|(c, _)| c).collect();
+            if let Some(name) = crate::compile::builtin_range_name(&vals, extra) {
+                s.push_str(name);
+                return;
+            }
+        }
+        for (i, (c, _)) in cs.iter().enumerate() {
+            if i > 0 {
+                s.push_str(" & ");
+            }
+            self.write_value(s, c, depth + 1);
+        }
+        if extra {
+            if !cs.is_empty() {
+                s.push_str(" & ");
+            }
+            s.push_str(&x.kind.name());
+        }
+    }
+}
+
+impl Engine {
+    /// An expression in compact source form, as Go prints a conjunct in messages
+    /// (`conflicting values {a:1} and number`): struct and list literals with their
+    /// declarations, references by name, binary expressions parenthesized.
+    pub(crate) fn fmt_expr(&self, e: ExprId) -> String {
+        let mut s = String::new();
+        self.write_expr(&mut s, e, 0);
+        s
+    }
+
+    fn write_expr(&self, s: &mut String, e: ExprId, depth: u32) {
+        let d = depth + 1;
+        match self.prog.ir(e) {
+            Ir::Top => s.push('_'),
+            // Go's compact printer adds the error of the `adt.Bottom` the literal compiles to.
+            Ir::Bottom(msg) => {
+                s.push_str("_|_(");
+                s.push_str(
+                    msg.as_deref()
+                        .unwrap_or("explicit error (_|_ literal) in source"),
+                );
+                s.push(')');
+            }
+            Ir::Null => s.push_str("null"),
+            Ir::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
+            Ir::Num(n) => s.push_str(&num_string(n)),
+            Ir::Str(x) => s.push_str(&quote(x)),
+            Ir::Bytes(b) => s.push_str(&bytes_lit(b)),
+            Ir::Basic(k) => s.push_str(&k.name()),
+            Ir::Interpolation {
+                parts,
+                exprs,
+                bytes,
+            } => {
+                let q = if *bytes { '\'' } else { '"' };
+                s.push(q);
+                for (i, p) in parts.iter().enumerate() {
+                    s.push_str(p);
+                    if let Some(&x) = exprs.get(i) {
+                        s.push_str("\\(");
+                        self.write_expr(s, x, d);
+                        s.push(')');
+                    }
+                }
+                s.push(q);
+            }
+            Ir::Struct(id) => {
+                s.push('{');
+                for (i, decl) in self.prog.strukt(*id).decls.iter().enumerate() {
+                    if i > 0 {
+                        s.push(',');
+                    }
+                    self.write_decl(s, decl, d);
+                }
+                s.push('}');
+            }
+            Ir::List { elems, rest } => {
+                s.push('[');
+                for (i, el) in elems.iter().enumerate() {
+                    if i > 0 {
+                        s.push(',');
+                    }
+                    match el {
+                        ListElem::Expr(x) => self.write_expr(s, *x, d),
+                        ListElem::Comprehension(c) => self.write_comprehension(s, c, d),
+                    }
+                }
+                if let Some(r) = rest {
+                    if !elems.is_empty() {
+                        s.push(',');
+                    }
+                    s.push_str("...");
+                    if let Some(t) = r {
+                        self.write_expr(s, *t, d);
+                    }
+                }
+                s.push(']');
+            }
+            Ir::FieldRef { label, .. } => s.push_str(&label.selector(&self.int)),
+            Ir::LabelRef { .. } | Ir::ValueRef { .. } => {
+                s.push_str(self.prog.ref_names.get(&e).map_or("_", |n| &**n));
+            }
+            Ir::LetRef { id, .. } => self.write_expr(s, self.prog.let_expr(*id), d),
+            Ir::SelfRef => s.push_str("self"),
+            Ir::Outer { x, .. } => self.write_expr(s, *x, d),
+            Ir::Import(p) => {
+                let path = self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str());
+                s.push_str(path);
+            }
+            Ir::Builtin(f) => {
+                let name = self.registry.func(*f).map_or("", |f| f.name.as_str());
+                s.push_str(name);
+            }
+            Ir::Selector { x, label } => {
+                self.write_expr(s, *x, d);
+                s.push('.');
+                s.push_str(&label.selector(&self.int));
+            }
+            Ir::Index { x, index } => {
+                self.write_expr(s, *x, d);
+                s.push('[');
+                self.write_expr(s, *index, d);
+                s.push(']');
+            }
+            Ir::Slice { x, lo, hi } => {
+                self.write_expr(s, *x, d);
+                s.push('[');
+                if let Some(lo) = lo {
+                    self.write_expr(s, *lo, d);
+                }
+                s.push(':');
+                if let Some(hi) = hi {
+                    self.write_expr(s, *hi, d);
+                }
+                s.push(']');
+            }
+            Ir::Call {
+                func, args, labels, ..
+            } => {
+                self.write_expr(s, *func, d);
+                s.push('(');
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        s.push_str(", ");
+                    }
+                    if let Some(Some(l)) = labels.get(i) {
+                        s.push_str(&l.selector(&self.int));
+                        s.push_str(": ");
+                    }
+                    self.write_expr(s, *a, d);
+                }
+                s.push(')');
+            }
+            Ir::Func(_) => self.write_fn(s, e, true),
+            Ir::Unary { op, x } => {
+                s.push_str(match op {
+                    UnOp::Neg => "-",
+                    UnOp::Pos => "+",
+                    UnOp::Not => "!",
+                });
+                self.write_expr(s, *x, d);
+            }
+            Ir::Bound { op, x } => {
+                s.push_str(op.token());
+                self.write_expr(s, *x, d);
+            }
+            Ir::Binary { op, x, y } => self.write_binary(s, op.token(), *x, *y, d),
+            Ir::Unify(x, y) => self.write_binary(s, "&", *x, *y, d),
+            Ir::Disjunction { elems, .. } => {
+                s.push('(');
+                for (i, (x, default)) in elems.iter().enumerate() {
+                    if i > 0 {
+                        s.push('|');
+                    }
+                    if *default {
+                        s.push('*');
+                    }
+                    self.write_expr(s, *x, d);
+                }
+                s.push(')');
+            }
+            Ir::Open(x) => {
+                self.write_expr(s, *x, d);
+                s.push_str("...");
+            }
+        }
+    }
+
+    fn write_binary(&self, s: &mut String, op: &str, x: ExprId, y: ExprId, depth: u32) {
+        s.push('(');
+        self.write_expr(s, x, depth);
+        s.push(' ');
+        s.push_str(op);
+        s.push(' ');
+        self.write_expr(s, y, depth);
+        s.push(')');
+    }
+
+    fn write_decl(&self, s: &mut String, decl: &Decl, depth: u32) {
+        let suffix = |a: &ArcType| match a {
+            ArcType::Optional => "?",
+            ArcType::Required => "!",
+            _ => "",
+        };
+        match decl {
+            Decl::Field { label, arc, value } => {
+                s.push_str(&label.selector(&self.int));
+                s.push_str(suffix(arc));
+                s.push(':');
+                self.write_expr(s, *value, depth);
+            }
+            Decl::Dynamic {
+                key, arc, value, ..
+            } => {
+                self.write_expr(s, *key, depth);
+                s.push_str(suffix(arc));
+                s.push(':');
+                self.write_expr(s, *value, depth);
+            }
+            Decl::Pattern { filter, value } => {
+                s.push('[');
+                self.write_expr(s, *filter, depth);
+                s.push_str("]:");
+                self.write_expr(s, *value, depth);
+            }
+            Decl::Ellipsis => s.push_str("..."),
+            Decl::Embed(x) => self.write_expr(s, *x, depth),
+            Decl::Comprehension(c) => self.write_comprehension(s, c, depth),
+        }
+    }
+
+    fn write_comprehension(&self, s: &mut String, c: &Comprehension, depth: u32) {
+        for clause in &c.clauses {
+            match clause {
+                Clause::For {
+                    key, value, src, ..
+                } => {
+                    s.push_str("for ");
+                    if let Some(k) = key {
+                        s.push_str(&k.selector(&self.int));
+                        s.push_str(", ");
+                    }
+                    s.push_str(&value.selector(&self.int));
+                    s.push_str(" in ");
+                    self.write_expr(s, *src, depth);
+                    s.push(' ');
+                }
+                Clause::If(x) => {
+                    s.push_str("if ");
+                    self.write_expr(s, *x, depth);
+                    s.push(' ');
+                }
+                Clause::Let { label, expr } => {
+                    s.push_str("let ");
+                    s.push_str(&label.selector(&self.int));
+                    s.push_str(" = ");
+                    self.write_expr(s, *expr, depth);
+                    s.push(' ');
+                }
+            }
+        }
+        self.write_expr(s, c.body, depth);
+    }
+}
+
+/// A number as Go's compact printer writes it in messages (`numString`): apd's form
+/// (`1E+3`), with `.0` added to a float that has neither exponent nor point.
+fn num_string(n: &crate::num::Num) -> String {
+    let mut s = n.to_json();
+    if !n.is_int() && !s.contains(['e', 'E', '.']) {
+        s.push_str(".0");
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use crate::builtin::Registry;
+    use crate::label::Label;
+    use crate::store::ConjExpr;
+    use crate::{Runtime, SourceFile};
+    use cuecue_syntax::{FileId, parse_file};
+
+    /// The compact source form of the expression declaring each top-level field.
+    fn exprs(src: &str) -> Vec<String> {
+        let p = parse_file(src, FileId(0));
+        let mut rt = Runtime::new(Registry::with_core());
+        let id = rt.declare_package("main");
+        let files = [SourceFile {
+            file: 0,
+            ast: &p.ast,
+            src,
+        }];
+        assert_eq!(rt.compile_package(id, "main", &files, &|_| None).len(), 0);
+        let root = rt.root(id);
+        let eng = &mut rt.eng;
+        eng.expand(root);
+        let names = ["a", "b", "c", "d"];
+        let mut out = Vec::new();
+        for n in names {
+            let l = Label::ident(&mut eng.int, n, "");
+            let Some(a) = eng.store.arc(root, l) else {
+                break;
+            };
+            let ConjExpr::Expr(e) = eng.store.v(a).conjuncts[0].expr else {
+                panic!("not an expression")
+            };
+            out.push(eng.fmt_expr(e));
+        }
+        out
+    }
+
+    #[test]
+    fn compact_source_form() {
+        let got = exprs(
+            "a: {x: 1, y?: string, [=~\"^z\"]: int, ...}\nb: [1, \"s\", ...int]\n\
+             c: *1 | >2 & <5\nd: a.x + len(b)\n",
+        );
+        assert_eq!(
+            got,
+            [
+                "{x:1,y?:string,[=~\"^z\"]:int,...}",
+                "[1,\"s\",...int]",
+                "(*1|(>2 & <5))",
+                "(a.x + len(b))",
+            ]
+        );
+    }
+}

@@ -1,0 +1,3 @@
+exit 1
+expected ']]' to close array table name:
+    ./t_aot_unclosed.toml:1:4

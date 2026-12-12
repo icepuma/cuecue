@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '_' after array element:
+    ./invalid_underscore.json:1:3

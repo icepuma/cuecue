@@ -1,0 +1,41 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_trailing.txtar
+cmd: export
+arg: data-trailing-garbage.json
+-- in/schema.cue --
+foo: int
+-- in/data-trailing-garbage.json --
+{
+	"foo": 123
+}
+hi there
+-- in/data-trailing-mismatch.json --
+{
+	"foo": 123
+}
+{
+	"foo": 456
+}
+{
+	"foo": "789"
+}
+-- in/data-trailing-garbage.jsonl --
+{
+	"foo": 123
+}
+{
+	"foo": 456
+}
+hi there
+-- in/data-trailing-mismatch.jsonl --
+{
+	"foo": 123
+}
+{
+	"foo": 456
+}
+{
+	"foo": "789"
+}
+-- expect/error --
+invalid JSON: invalid character 'h' after top-level value:
+    ./data-trailing-garbage.json:4:1

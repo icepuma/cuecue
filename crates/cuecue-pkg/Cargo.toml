@@ -1,0 +1,23 @@
+[package]
+name = "cuecue-pkg"
+description = "CUE builtin packages (strings, list, math, encoding/json, ...) bound to the cuecue evaluator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cuecue-encoding = { path = "../cuecue-encoding" }
+cuecue-eval = { path = "../cuecue-eval" }
+cuecue-num = { path = "../cuecue-num" }
+cuecue-stdlib = { path = "../cuecue-stdlib" }
+dashu-int = { workspace = true }
+
+[dev-dependencies]
+cuecue-conformance = { path = "../cuecue-conformance" }
+cuecue-syntax = { path = "../cuecue-syntax" }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

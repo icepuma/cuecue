@@ -1,0 +1,84 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_issue2391.txtar
+cmd: export
+arg: -e
+arg: _x
+arg: not_ok.cue
+-- in/ok.cue --
+_x: #Ref & {
+	type: "ref"
+	ref:  "foo"
+}
+
+#Ref: string | {
+	type!: "ref"
+	ref!:  =~"^#"
+}
+-- in/not_ok.cue --
+_x: #Object & {
+	type: "object"
+	property: {
+		type: "array"
+		items: {
+			type: "ref"
+			ref:  "foo"
+		}
+	}
+}
+
+#Object: {
+	type!:     "object"
+	property!: #Ref | #Array
+}
+
+#Array: {
+	type!: "array"
+	items: #Ref
+}
+
+#Ref: string | {
+	type!: "ref"
+
+	// This is the line the error must point at.
+	ref!: =~"^#"
+}
+-- in/job.cue --
+#ValidCells: 1 | 2
+
+requirement: {
+	type:  "A"
+	cells: #ValidCells
+} | {
+	type:  "B"
+	cells: #ValidCells
+} | {
+	type:  "C"
+	cells: #ValidCells
+}
+
+requirement: {
+	type:  "C"
+	cells: 3
+}
+-- expect/error --
+_x.property: 2 errors in empty disjunction:
+_x.property: 6 errors in empty disjunction:
+_x.property: conflicting values {type:"array",items:{type:"ref",ref:"foo"}} and string (mismatched types struct and string):
+    ./not_ok.cue:1:5
+    ./not_ok.cue:3:12
+    ./not_ok.cue:14:13
+    ./not_ok.cue:22:7
+_x.property.items: 2 errors in empty disjunction:
+_x.property.items: conflicting values {type:"ref",ref:"foo"} and string (mismatched types struct and string):
+    ./not_ok.cue:1:5
+    ./not_ok.cue:5:10
+    ./not_ok.cue:14:20
+    ./not_ok.cue:19:9
+    ./not_ok.cue:22:7
+_x.property.type: conflicting values "ref" and "array":
+    ./not_ok.cue:1:5
+    ./not_ok.cue:4:9
+    ./not_ok.cue:14:13
+    ./not_ok.cue:23:9
+_x.property.items.ref: invalid value "foo" (out of bound =~"^#"):
+    ./not_ok.cue:26:8
+    ./not_ok.cue:7:10

@@ -1,0 +1,14 @@
+# source: cue-src/testdata/resolve/010_optional_field_resolves_to_incomplete.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+r: {
+	a?: 3
+	b:  a      @test(err, code=incomplete, contains="cannot reference optional field: a", pos=[0:6])
+	c:  r["a"] @test(err, code=incomplete, contains="cannot reference optional field: a", pos=[0:8])
+}
+-- expect/error --
+r.b: cannot reference optional field: a:
+    ./in.cue:3:6
+r.c: cannot reference optional field: a:
+    ./in.cue:4:8

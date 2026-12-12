@@ -1,0 +1,45 @@
+# source: cue-src/testdata/fulleval/008_nested_templates_in_one_field.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: [string]~(A,_): b: [string]~(B,_): {
+	name: A
+	kind: B
+}
+a: "A": b: "B":   _          @test(eq, {name: "A", kind: "B"})
+a: "C": b: "D":   _          @test(eq, {name: "C", kind: "D"})
+a: "EE": b: "FF": {c: "bar"} @test(eq, {
+	c:    "bar"
+	name: "EE"
+	kind: "FF"
+})
+-- expect/export.json --
+{
+    "a": {
+        "A": {
+            "b": {
+                "B": {
+                    "name": "A",
+                    "kind": "B"
+                }
+            }
+        },
+        "C": {
+            "b": {
+                "D": {
+                    "name": "C",
+                    "kind": "D"
+                }
+            }
+        },
+        "EE": {
+            "b": {
+                "FF": {
+                    "name": "EE",
+                    "kind": "FF",
+                    "c": "bar"
+                }
+            }
+        }
+    }
+}

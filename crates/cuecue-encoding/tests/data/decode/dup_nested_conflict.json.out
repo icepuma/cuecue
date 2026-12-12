@@ -1,0 +1,4 @@
+exit 1
+a.b: conflicting values "y" and "x":
+    ./dup_nested_conflict.json:1:13
+    ./dup_nested_conflict.json:1:30

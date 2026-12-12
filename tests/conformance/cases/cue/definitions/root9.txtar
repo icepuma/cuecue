@@ -1,0 +1,37 @@
+# source: cue-src/testdata/definitions/root9.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+#PartA: values: ["a"]
+#PartB: elsewhere: 1
+
+_whole: {
+	#PartA
+	#PartB
+}
+
+_whole
+extra: 1
+
+@test(eq, {
+	#PartA: values: ["a"]
+	#PartB: elsewhere: 1
+	_whole: {
+		values: ["a"]
+		elsewhere: 1
+	}
+	values:    ["a"]
+	elsewhere: 1
+	extra:     1
+})
+-- expect/export.json --
+{
+    "elsewhere": 1,
+    "extra": 1,
+    "values": [
+        "a"
+    ]
+}

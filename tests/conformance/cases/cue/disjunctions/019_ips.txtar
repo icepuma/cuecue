@@ -1,0 +1,43 @@
+# source: cue-src/testdata/disjunctions/019_ips.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+IP: list.Repeat([uint8], 4)
+
+Private:
+	*[ 192, 168, uint8, uint8] |
+	[ 10, uint8, uint8, uint8] |
+	[ 172, >=16 & <=32, uint8, uint8]
+
+Inst: Private & [ _, 10, ...]
+
+MyIP: Inst & [_, _, 10, 10] @test(eq, [10, 10, 10, 10])
+@test(eq, {
+	IP: [
+		>=0 & <=255 & int,
+		>=0 & <=255 & int,
+		>=0 & <=255 & int,
+		>=0 & <=255 & int
+	]
+	Private: *[192, 168, >=0 & <=255 & int, >=0 & <=255 & int] |
+		[10, >=0 & <=255 & int, >=0 & <=255 & int, >=0 & <=255 & int] |
+		[172, >=16 & <=32, >=0 & <=255 & int, >=0 & <=255 & int]
+	Inst: [
+		10,
+		10,
+		>=0 & <=255 & int,
+		>=0 & <=255 & int
+	]
+	MyIP: [10, 10, 10, 10]
+})
+-- expect/error --
+IP.0: incomplete value uint8
+IP.1: incomplete value uint8
+IP.2: incomplete value uint8
+IP.3: incomplete value uint8
+Inst.2: incomplete value uint8
+Inst.3: incomplete value uint8
+Private.2: incomplete value uint8
+Private.3: incomplete value uint8

@@ -1,0 +1,10 @@
+
+			root1 = "root1 value"
+			root2 = "root2 value"
+			[foo]
+			foo1 = "foo1 value"
+			foo2 = "foo2 value"
+			[bar]
+			bar1 = "bar1 value"
+			bar2 = "bar2 value"
+			

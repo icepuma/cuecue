@@ -1,0 +1,43 @@
+# source: cue-src/testdata/fulleval/035_optionals_with_label_filters.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#JobID: =~"^[a-zA-Z]*$"
+#Job: {
+	name: string
+	cmd:  string
+}
+#Jobs: {
+	{[#JobID]: #Job}
+
+	{[=~"Test$"]: name: =~"^test"}// Must work without ...
+}
+
+jobs: foo: name: "allGood"
+jobs: foo: name: "allGood"
+
+jobs1:          #Jobs
+jobs1: foo1: {} // faulty
+@test(err, code=eval, at=jobs1.foo1, contains="field not allowed", pos=[-1:8])
+
+jobs2: #Jobs
+jobs2: fooTest: name: "badName" // faulty
+@test(err, code=eval, at=jobs2.fooTest.name, contains="invalid value", pos=[-12:22, -18:8, -1:23])
+
+jobs3: #Jobs
+jobs3: [string]: #Job
+jobs3: fooTest1: name: "badName" // faulty
+@test(err, code=eval, at=jobs3.fooTest1, contains="field not allowed", pos=[-2:8, -1:8])
+
+-- expect/error --
+jobs1.foo1: field not allowed:
+    ./in.cue:16:8
+jobs2.fooTest.cmd: incomplete value string:
+    ./in.cue:4:8
+jobs3.fooTest1: field not allowed:
+    ./in.cue:24:8
+    ./in.cue:25:8
+jobs2.fooTest.name: invalid value "badName" (out of bound =~"^test"):
+    ./in.cue:9:22
+    ./in.cue:3:8
+    ./in.cue:20:23

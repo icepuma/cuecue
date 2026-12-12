@@ -1,0 +1,171 @@
+//! Bottom values: evaluation errors with CUE-compatible messages and source positions.
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::ir::Pos;
+use crate::label::Label;
+
+/// The class of an error (Go `adt.ErrorCode`). The order matters: when several errors combine,
+/// the most severe code wins (`Eval` over `Incomplete`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ErrCode {
+    /// Not enough information yet (non-concrete values, unresolved references in progress).
+    Incomplete,
+    /// A reference cycle that did not resolve.
+    Cycle,
+    /// A definite error: conflicts, invalid operations.
+    Eval,
+    /// An explicit `_|_` or `error()`.
+    User,
+    /// An infinitely nested structure.
+    StructuralCycle,
+}
+
+/// An error value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bottom {
+    pub code: ErrCode,
+    pub msg: String,
+    /// Positions of the conjuncts involved, in report order.
+    pub pos: Vec<Pos>,
+    /// The path at which the error was detected, if known (set when reporting).
+    pub path: Option<Vec<Label>>,
+    /// Errors folded into this one (e.g. every failed disjunct).
+    pub children: Vec<Arc<Bottom>>,
+    /// The first position is where the error is (Go's `Position()`), reported before the
+    /// others; otherwise all positions are reported sorted.
+    pub primary: bool,
+    /// The children are reported sorted by position, path and message (Go's
+    /// `errors.Sanitize`, which needs file names to order positions).
+    pub sorted_children: bool,
+    /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
+    pub close_check: bool,
+    /// For an error that arose in the result of a function call, without a path yet: its
+    /// path within the result, which follows the path of the field holding the call (Go's
+    /// `atCallSite`).
+    pub call_rel: Option<Box<[Label]>>,
+    /// For an error wrapping another (Go's `errors.Wrapf`): the length of its own text,
+    /// which `msg` continues with `: ` and the wrapped message; 0 if it wraps nothing.
+    pub wrap: u32,
+}
+
+impl Bottom {
+    pub fn new(code: ErrCode, msg: impl Into<String>) -> Bottom {
+        Bottom {
+            code,
+            msg: msg.into(),
+            pos: Vec::new(),
+            path: None,
+            children: Vec::new(),
+            primary: false,
+            sorted_children: false,
+            close_check: false,
+            call_rel: None,
+            wrap: 0,
+        }
+    }
+
+    /// This error wrapped in one with message `own` (Go's `errors.Wrapf`).
+    #[must_use]
+    pub fn wrapped(&self, own: &str) -> Bottom {
+        let mut w = self.clone();
+        w.msg = format!("{own}: {}", self.msg);
+        w.wrap = u32::try_from(own.len()).unwrap_or(0);
+        w
+    }
+
+    /// Go's one-element `errors.list` of this error: its message is the error's own
+    /// (`list.Msg`), without what it wraps (a list does not unwrap).
+    #[must_use]
+    pub fn listed(&self) -> Bottom {
+        let mut b = self.clone();
+        let n = std::mem::take(&mut b.wrap) as usize;
+        if n > 0 {
+            b.msg.truncate(n);
+        }
+        b
+    }
+
+    pub fn eval(msg: impl Into<String>) -> Bottom {
+        Bottom::new(ErrCode::Eval, msg)
+    }
+
+    pub fn incomplete(msg: impl Into<String>) -> Bottom {
+        Bottom::new(ErrCode::Incomplete, msg)
+    }
+
+    #[must_use]
+    pub fn at(mut self, p: Pos) -> Bottom {
+        if !p.is_none() && !self.pos.contains(&p) {
+            self.pos.push(p);
+        }
+        self
+    }
+
+    /// Puts `p` before the positions already there.
+    #[must_use]
+    pub fn first_at(mut self, p: Pos) -> Bottom {
+        if !p.is_none() {
+            self.pos.retain(|&q| q != p);
+            self.pos.insert(0, p);
+        }
+        self
+    }
+
+    /// Marks the first position as the primary one.
+    #[must_use]
+    pub fn primary(mut self) -> Bottom {
+        self.primary = true;
+        self
+    }
+
+    /// Marks the first position as the primary one, if there is one.
+    #[must_use]
+    pub fn primary_if_placed(self) -> Bottom {
+        if self.pos.is_empty() {
+            self
+        } else {
+            self.primary()
+        }
+    }
+
+    #[must_use]
+    pub fn at_all(mut self, ps: &[Pos]) -> Bottom {
+        for &p in ps {
+            self = self.at(p);
+        }
+        self
+    }
+
+    pub fn is_incomplete(&self) -> bool {
+        matches!(self.code, ErrCode::Incomplete | ErrCode::Cycle)
+    }
+
+    pub fn arc(self) -> Arc<Bottom> {
+        Arc::new(self)
+    }
+}
+
+impl fmt::Display for Bottom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+
+/// Combines two errors: the more severe one wins. Errors of the same code from different
+/// conjuncts are both kept, as Go's `CombineErrors` appends them (`errors.Append`).
+pub(crate) fn combine(a: Arc<Bottom>, b: Arc<Bottom>) -> Arc<Bottom> {
+    if b.code != a.code {
+        return if b.code > a.code { b } else { a };
+    }
+    if Arc::ptr_eq(&a, &b) || *a == *b || a.children.iter().any(|c| **c == *b) {
+        return a;
+    }
+    let mut c = (*a).clone();
+    c.children.push(b);
+    c.arc()
+}
+
+/// Result alias used throughout the evaluator.
+pub(crate) type EvalResult<T> = Result<T, Arc<Bottom>>;

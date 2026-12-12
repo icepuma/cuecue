@@ -1,0 +1,3 @@
+exit 1
+invalid escape character U+0071 'q':
+    ./t_bad_escape.toml:1:6

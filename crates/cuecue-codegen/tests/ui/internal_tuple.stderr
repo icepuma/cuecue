@@ -1,0 +1,5 @@
+error: internally tagged enums cannot have tuple variants
+ --> tests/ui/internal_tuple.rs:6:6
+  |
+6 |     A(u8, u8),
+  |      ^^^^^^^^

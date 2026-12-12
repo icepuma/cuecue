@@ -1,0 +1,17 @@
+# source: cue-src/testdata/resolve/004.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: _
+b: a @test(eq, {d: 1}) @test(shareID=ba)
+a: {d: 1, d: _} @test(eq, {d: 1}) @test(shareID=ba)
+b: _
+-- expect/export.json --
+{
+    "a": {
+        "d": 1
+    },
+    "b": {
+        "d": 1
+    }
+}

@@ -1,0 +1,19 @@
+# source: cue-src/pkg/encoding/openapi/testdata/marshalerror.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import (
+	"encoding/openapi"
+	"strings"
+)
+
+k: int
+config: openapi.#Config & {version: "3.0.0", info: {title: "T", version: "1"}}
+schema: #S: s: strings.MinRunes(k)
+result: openapi.MarshalSchema(config, schema)
+-- expect/error --
+k: incomplete value int:
+    ./in.cue:6:4
+result: error in call to encoding/openapi.MarshalSchema: could not retrieve int: schema.#S.s: non-concrete value int:
+    ./in.cue:9:9
+    ./in.cue:6:4

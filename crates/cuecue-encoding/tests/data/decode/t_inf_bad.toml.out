@@ -1,0 +1,3 @@
+exit 1
+expected keyword "inf":
+    ./t_inf_bad.toml:1:5
