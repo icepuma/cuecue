@@ -149,6 +149,10 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
+    /// The reference being unified in selects from an inline struct into a definition that
+    /// does not enclose it (see `Engine::opens_inline`): what it brings in is not closed by
+    /// the definition, and is copied rather than shared.
+    pub(crate) open_inline: bool,
     /// The nodes of reference chains (Go's `RefNode`s), indexed by [`crate::store::RefId`];
     /// index 0 is the empty chain.
     pub(crate) refs: Vec<crate::store::RefNode>,
@@ -219,6 +223,7 @@ impl Engine {
             unblocking: None,
             probe: None,
             copying: Vec::new(),
+            open_inline: false,
             refs: vec![crate::store::RefNode {
                 x: crate::ir::ExprId(0),
                 arc: crate::store::VertexId(0),

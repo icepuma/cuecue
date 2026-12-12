@@ -1452,8 +1452,7 @@ impl Syn<'_> {
             x.is_struct || x.is_list
         };
         // Go's `len(n.Arcs) == 0`: a field sharing another value has no arcs of its own.
-        let no_arcs = self.rt.eng.store.v(n).arcs.is_empty()
-            || (self.rt.eng.store.v(n).extra.as_ref()).is_some_and(|x| x.inline_shared.is_some());
+        let no_arcs = self.rt.eng.store.v(n).arcs.is_empty();
         let err = self.rt.eng.store.v(w).err.is_some();
         // Inline a value only when this cannot expand exponentially: used once, or a
         // simple scalar.
@@ -1468,8 +1467,9 @@ impl Syn<'_> {
             if let Some(p) = &mut self.piv {
                 p.inlining.insert(n);
             }
-            let cs = self.rt.eng.store.v(w).conjuncts.clone();
-            let r = self.merge(cs, Some(w), depth + 1);
+            // Go's `expr(nil, n)`: the conjuncts of the node itself, not of a value it shares.
+            let cs = self.rt.eng.store.v(n).conjuncts.clone();
+            let r = self.merge(cs, Some(n), depth + 1);
             if let Some(p) = &mut self.piv {
                 p.inlining.remove(&n);
             }

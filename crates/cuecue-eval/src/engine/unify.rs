@@ -606,6 +606,9 @@ impl Engine {
             | Ir::Import(_) => match self.parked(ctx, |s| s.resolve(e, env)) {
                 Ok(Some(w)) => {
                     // Go's `addResolver`: the reference is where what it brings in came from.
+                    // Go's `crossesDefinition`: selecting from an inline struct into a
+                    // definition that does not enclose it opens the definition's closedness.
+                    let open_inline = self.opens_inline(e, env, w);
                     let close = CloseCtx {
                         via: close.via.or(Some(e)),
                         def: self.new_def(close.def, pos),
@@ -619,6 +622,7 @@ impl Engine {
                         close,
                         pos,
                         chain: self.copying.clone(),
+                        open_inline,
                     });
                 }
                 Ok(None) => {
@@ -790,6 +794,34 @@ impl Engine {
             cur = self.store.v(c).parent;
         }
         false
+    }
+
+    /// Go's `crossesDefinition` for a reference resolved against an inline struct: `e`,
+    /// resolved in `env` to `w`, selects into a definition that does not enclose the scope it
+    /// is resolved against (Go's `refScope`), and that scope has no path from the root, so
+    /// the definition's closedness opens (cue/testdata/eval/openinline.txtar).
+    fn opens_inline(&self, mut e: ExprId, env: EnvId, w: VertexId) -> bool {
+        let scope = loop {
+            match self.prog.ir(e) {
+                Ir::Selector { x, .. } | Ir::Index { x, .. } => e = *x,
+                Ir::FieldRef { up, .. } | Ir::ValueRef { up, .. } => {
+                    break self.store.env(self.env_up(env, *up)).vertex;
+                }
+                _ => return false,
+            }
+        };
+        if !self.inline_between(VertexId(0), scope) {
+            return false;
+        }
+        // The nearest definition enclosing `w`, not `w` itself (Go's `enclosingDef(arc.Parent)`).
+        let w = self.store.deref(w);
+        let mut def = self.store.v(w).parent;
+        while let Some(d) = def
+            && !self.store.v(d).label.is_def()
+        {
+            def = self.store.v(d).parent;
+        }
+        def.is_some_and(|d| !self.is_ancestor(d, scope))
     }
 
     /// Whether a reference to `w` carries the closedness `w` inherited from an enclosing
@@ -1061,7 +1093,7 @@ impl Engine {
         }
         self.copying.push(w);
         let copied = conjuncts.len();
-        let keep = self.keeps_closedness(w);
+        let keep = !std::mem::take(&mut self.open_inline) && self.keeps_closedness(w);
         for c in conjuncts {
             let c = self.drop_inherited(c, keep);
             let close = self.combine_ctx(c.close, close);
