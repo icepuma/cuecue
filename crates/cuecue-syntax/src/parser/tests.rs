@@ -553,5 +553,5 @@ fn scope_errors() {
         errors("a: {\n\tlet X = 1\n\tlet X = 2\n\tv: X\n}"),
         ["alias \"X\" redeclared in same scope"]
     );
-    assert!(errors("let f = 1\ng: f").is_empty());
+    assert_eq!(errors("let f = 1\ng: f"), Vec::<String>::new());
 }
