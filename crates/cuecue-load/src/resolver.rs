@@ -122,6 +122,20 @@ mod registry {
     }
 
     impl RegistryResolver {
+        /// Use the module's declared dependencies to resolve package imports.
+        ///
+        /// ```
+        /// use cuecue_load::{ModuleResolver, RegistryResolver};
+        /// use cuecue_registry::{ModFile, ModuleCache};
+        ///
+        /// let cache = ModuleCache::offline(std::env::temp_dir());
+        /// let src = br#"module: "example.com/main@v0", language: version: "v0.9.0""#;
+        /// let file = ModFile::parse(src, "module.cue")?;
+        /// let imports = cache.imports(&file)?;
+        /// let resolver = RegistryResolver::new(cache, imports);
+        /// assert!(resolver.resolve("example.com/other/pkg")?.is_none());
+        /// # Ok::<(), Box<dyn std::error::Error>>(())
+        /// ```
         pub fn new(cache: ModuleCache, imports: Imports) -> RegistryResolver {
             RegistryResolver {
                 cache,

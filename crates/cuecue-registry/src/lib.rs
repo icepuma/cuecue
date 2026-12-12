@@ -18,20 +18,20 @@
 //!
 //! # Plugging into `cuecue-load`
 //!
-//! The loader's module resolver needs one operation: given an import path, the module that
-//! provides it and the package directory. [`ResolvedModules::locate_package`] is exactly that
-//! (it fetches as needed), so an adapter is
+//! Enable the `registry` feature of `cuecue-load` to use its `RegistryResolver`.
+//! For direct package lookup, use [`ResolvedModules::locate_package`]. This example
+//! checks that a module with no dependencies cannot supply an external package.
 //!
-//! ```ignore
-//! impl cuecue_load::ModuleResolver for RegistryResolver {
-//!     fn resolve(&self, import_path: &str) -> Result<Option<PathBuf>, _> {
-//!         Ok(self.resolved.locate_package(&self.cache, import_path)?.map(|(_, dir)| dir))
-//!     }
-//! }
 //! ```
+//! use cuecue_registry::{ModFile, ModuleCache};
 //!
-//! with the module tree read through the loader's ordinary `FileSystem` (the cache is a plain
-//! directory). Hosts that must not touch the network use [`ModuleCache::offline`].
+//! let cache = ModuleCache::offline(std::env::temp_dir());
+//! let src = br#"module: "example.com/main@v0", language: version: "v0.9.0""#;
+//! let file = ModFile::parse(src, "module.cue")?;
+//! let modules = cache.resolve(&file)?;
+//! assert!(modules.locate_package(&cache, "example.com/other/pkg")?.is_none());
+//! # Ok::<(), cuecue_registry::Error>(())
+//! ```
 //!
 //! # Dependencies
 //!
