@@ -12,13 +12,11 @@ use crate::cue::CueValue;
 use crate::generate::SchemaValue;
 
 /// The package's CUE declarations, as in Go's generated `pkg.go` (positions in messages
-/// such as `encoding/openapi:6:20` refer to it). Like the other builtin packages, the
-/// function's signature is not declared: the evaluator has no function types to unify it
-/// with, so `MarshalSchema` is the native builtin alone; its line is kept as a comment.
+/// such as `encoding/openapi:6:20` refer to it).
 const CUE: &str = r#"
 @experiment(functions)
 @pure()
-// MarshalSchema: func(config: _, schema: _ @schema()) -> string
+MarshalSchema: func(config: _, schema: _ @schema()) -> string
 #Config: {
 	version!:         "3.0.0"
 	info?:            #Info
@@ -42,8 +40,7 @@ const CUE: &str = r#"
 #License: {
 	name!: string
 	url?:  string
-}
-"#;
+}"#;
 
 /// The `encoding/openapi` package, to add to a [`Registry`] (see
 /// [`Context::with_registry`]): it cannot be part of the standard library that
@@ -58,10 +55,11 @@ pub fn package() -> Package {
             Mode::Raw,
             Arc::new(marshal_schema),
         )
-        .cue(CUE)
+        .cue_source(CUE)
 }
 
 fn marshal_schema(c: &mut Call<'_>) -> Result<Val, CallError> {
+    c.check_schema(&c.arg(1))?;
     match Context::in_call(c, |ctx, args| match args {
         [config, schema] => marshal(ctx, *config, *schema),
         _ => Err(Failed::Msg("MarshalSchema takes two arguments".to_owned())),
@@ -224,6 +222,30 @@ mod tests {
         let r = ctx.lookup(v, "r").unwrap();
         let want = r##""{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"T\",\"version\":\"1\"},\"paths\":{},\"components\":{\"schemas\":{\"A\":{\"description\":\"An A.\",\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"integer\",\"minimum\":0},\"b\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/B\"}}}},\"B\":{\"type\":\"string\",\"enum\":[\"x\",\"y\"]}}}}""##;
         assert_eq!(ctx.export_json(r).unwrap().trim_end(), want);
+    }
+
+    #[test]
+    fn marshal_schema_reports_config_and_schema_errors() {
+        let src = r#"import "encoding/openapi"
+cfg: openapi.#Config & {version: "bad"}
+bad: openapi.MarshalSchema(cfg, {})
+other: openapi.MarshalSchema({version:"3.0.0"}, {#A: {x: string & len(_) > 0}})
+"#;
+        let mut ctx = Context::with_registry(crate::registry());
+        let v = ctx.compile_str("t.cue", src).unwrap();
+        let mut e = ctx.export_json(v).unwrap_err();
+        e.sanitize(std::path::Path::new("."));
+        assert_eq!(
+            e.to_string(),
+            r#"cfg.version: conflicting values "3.0.0" and "bad":
+    ./t.cue:2:6
+    ./t.cue:2:34
+    encoding/openapi:6:20
+other: error in call to encoding/openapi.MarshalSchema: error in call to len: incomplete argument _ (type _):
+    ./t.cue:4:8
+    ./t.cue:4:67
+    ./t.cue:4:71"#
+        );
     }
 
     /// Go's `UnifyAccept`: the conjuncts of a field reached through a let make one

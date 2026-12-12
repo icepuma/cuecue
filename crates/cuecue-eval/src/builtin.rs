@@ -925,6 +925,20 @@ impl Call<'_> {
         errors
     }
 
+    /// Report errors within a schema, including failed expressions in definitions.
+    /// Constraints and required fields do not have to be concrete.
+    pub fn check_schema(&mut self, v: &Val) -> Result<(), CallError> {
+        let cfg = crate::validate::Config {
+            report_incomplete: true,
+            first_only: true,
+            ..Default::default()
+        };
+        match self.validate_with(v, cfg).into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
     /// Go's `Validate(c, v, finalCfg)` with `finalCfg = {ReportIncomplete, Final}`: the
     /// errors of `v`, incomplete ones included, and its required fields not present, without
     /// requiring concreteness; it stops after the first error. Each error has its path

@@ -1402,6 +1402,7 @@ pkg/encoding/json/issue2782 msg
 pkg/encoding/json/marshalerror
 pkg/encoding/json/marshalerror msg
 pkg/encoding/openapi/gen
+pkg/encoding/openapi/gen msg
 pkg/encoding/openapi/marshalerror
 pkg/encoding/openapi/marshalerror msg
 pkg/encoding/toml/marshal

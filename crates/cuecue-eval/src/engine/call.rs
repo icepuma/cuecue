@@ -378,6 +378,18 @@ impl Engine {
         let call_pos = (!pos.is_none()).then_some(pos);
         for (i, v) in vals.into_iter().enumerate() {
             if func.raw {
+                // evalStateCI propagates a failed argument before the builtin runs.
+                // A vertex with an incomplete child can still be used as a schema.
+                let fault = match &v {
+                    Value::Bottom(b) => Some(b.clone()),
+                    Value::Vertex(w) if !validating => self.finalized_fault(*w),
+                    _ => None,
+                };
+                if let Some(b) = fault
+                    && !b.is_incomplete()
+                {
+                    return Value::Bottom(b);
+                }
                 args.push(v);
                 continue;
             }
