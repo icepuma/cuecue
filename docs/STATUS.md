@@ -29,17 +29,19 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 | Area | Matching `cue` | Notes |
 |---|---|---|
-| Parser, formatter (v2 and legacy), standard library | 100% | parser 2,046/2,046; `cue fmt` byte-identical |
+| Parser and formatter (v2 and legacy) | 2,046/2,046 parser cases | `cue fmt` output matches byte for byte. |
+| Standard library | All comparisons pass | Includes all 3,407 math, 6,186 strconv and 5,738 template cases. |
+| Data decoders | 927/927 | JSON 71, JSON Lines 10, TOML 158, YAML 688 |
 | Upstream language cases | 538 / 538 | |
 | Upstream command cases | 328 / 328 | |
-| cuenv cases | 114 / 115 | `services-api` still fails |
-| Standard-library cases | 57 / 57 | |
-| Export corpus (CLI bytes) | values 926/926, `--out yaml` 430/430 | about 92 cases still differ, almost all in error text |
-| CLI test scripts (upstream `testdata/script`) | 487 pass, 3 fail, 31 unsupported | |
-| JSON Schema / OpenAPI / CRDs, both directions | all of Go's cases | |
+| cuenv cases | 115 / 115 | |
+| Standard-library cases | 60 / 60 | |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 437 of 533 cases. |
+| CLI test scripts (upstream `testdata/script`) | 494 pass, 27 fail | All 521 scripts run. |
+| JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
-| `cue trim` | 89 / 92 | |
-| Open entries in `docs/SHORTCUTS.md` | 9 | plus the Go-limit table |
+| `cue trim` | 89 / 92 | Previous trim suite result. |
+| Open entries in `docs/SHORTCUTS.md` | 5 | plus the Go-limit table |
 
 ## Checklist
 
@@ -77,14 +79,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       evidence is lost when a combined pair is crossed with a third. Compare
       `doDisjunct` (disjunct2.go ~601, `cloneRoot`) and `mergeCloseInfo`
       (typocheck.go:1078) with `Extra::allowed`.
-- [ ] `issue217`: the engine already drops the `[#A]` arm (export and `x: #A`
-      give `string`); only `cue eval` printing the field `#A` itself differs,
-      `string | list` vs Go's `string`. Printer/inspect rendering of a chosen
-      disjunct (print.rs or inspect/syntax.rs).
+- [x] `issue217` (`cue eval` prints only the surviving alternative of `#A`.
+      `cue def` keeps the original expression.)
 - [ ] `issue3571`: extra incomplete paths under `simplified.in.in.*` and different
       positions; Go reports only `simplified.in.x.in` and `simplified.in.x.x`.
       Not investigated; possibly value copying/sharing under `#T` embedding.
-- [ ] cuenv `services-api`.
+- [x] cuenv `services-api` preserves the first reference for field order.
 - [ ] Legacy embed closedness (pre-v0.18 modules): `#B2 & #A2` wrongly allowed
       when `#B2` embeds a definition (`definitions/embed` reclose3,
       `disjunctions/embed`, `definitions/exclude`). An earlier attempt broke
@@ -92,7 +92,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       closedness properly.
 - [ ] Closedness queue on paused branch `14c7c62` (E3): untested runaway fixes.
       Its own copy of unevaluated-arc printing duplicates `e83d587`; keep one.
-- [ ] About 92 export-corpus error messages: mostly which conflicting values Go
+- [ ] 96 export-corpus error messages: mostly which conflicting values Go
       names, their order, and positions (CLI agent's list; `docs/PARITY.md`).
 
 ### CLI
@@ -104,32 +104,36 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       two extra compiler errors cue doesn't (`unreferenced alias…`, `reference "Z" not found`).
 
 - [x] `encoding_comments`, `vet_issue1319`, `export_incomplete`.
-- [ ] `export_issue3986`: one extra error left (`undefined field: #Foo_typo` from
-      `yaml.Marshal`). Go loses matchN's `AddBottom` errors when a `cue.Value` API
-      builtin finalizes its argument in a fresh `OpContext`; matching it means
-      tracking which context first finalized a vertex. Builtins now validate
-      their arguments with Go's `Validate` (`Concrete(true)`), not export.
-- [ ] `eval_try_err` (needs the `try` experiment), plus the language ones above.
+- [x] `export_issue3986` now keeps the extra schema errors from `matchN`
+      in the validation context that produced them.
+- [x] The Go toolchain runs the generated code tests and the local module proxy tests.
+      `exp_gengotypes` passes with the declaration comments, comprehension positions
+      and predeclared bound error order that Go uses.
+- [x] `eval_try_err` and the error messages for `else` and `try_compile_errors`.
 - [x] `openapi generate` in the CLI reports Go's `openapiError`.
-- [x] `can_share` (`engine/share.rs`) follows Go's `shareIfPossible` (except the
-      `ClosedRecursive` timing, in `docs/SHORTCUTS.md`); was: differs: refuses
-      fields closed by an enclosing definition that Go shares, and has no let/dynamic
-      arc refusal. Port the exact conditions, then real sharing in temporaries.
-- [ ] `try` experiment (paused branch `49aec05`, hook in `sched.rs`
-      `run_unstarted`).
+- [x] The evaluator records recursive closedness when it creates an arc.
+      Temporary values can share definitions. Open selectors and indexes
+      keep the operand open.
+- [x] Evaluate `if ... else` and `for ... fallback` in structs and lists.
+      A fallback runs once in the outer scope when no iteration yields a value.
+      The scheduler checks both bodies for cycles.
+- [x] Evaluate `try` bindings, struct-form `try`, and optional references.
+- [ ] Match the remaining cycle diagnostics in `comprehensions/try`.
 - [ ] `cue add --list` (currently refused): run stdin as a `text/template`, as Go.
 - [ ] Paused `cue fix`/trim branch `b11d680`: `eval -c` concrete printing and a
       `resolve.rs` field-reference change, unverified; trim's last 3 cases.
-- Out of scope for v1: `cue get go`, LSP (most of the 31 unsupported scripts).
+- [ ] `cue get go` (25 scripts), `cue lsp` (1 script) and CPU and memory
+      profiling (1 script). The full parity goal includes these features.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 
 - [ ] Vertex reset recycles arcs; Go never resets (add conjuncts to a live evaluation).
 - [ ] Inline struct arcs evaluated eagerly; Go completes them shallowly.
-- [ ] Duplicate quoting helpers (four crates) and duplicate `IsPrint` tables.
-- [ ] Time zone abbreviations get offset 0.
-- [ ] Schema markers and trim's sort (groups 8–9).
-- [ ] CLI memory stats via env vars; `cue add --list` (see above).
+- [x] Use shared quoting functions and Unicode tables.
+- [x] Keep `time.Parse` in UTC. Use the local zone for `time.FormatString` when the offset matches.
+- [x] Use Go’s sort order for trim sets of all sizes.
+- [x] Resolve the schema approximations and imported file metadata in trim.
+- [x] Only the test executable reads the test statistics files.
 - [ ] Remove the opt-level-2 dev profile once the slow cases are fixed in phase 2.
 
 ### Not started
