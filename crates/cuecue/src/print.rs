@@ -39,6 +39,9 @@ pub struct PrintOptions {
     pub schema: bool,
     /// Erroneous values print as `_|_ // path: message` (`cue eval -i`).
     pub errors: bool,
+    /// With [`PrintOptions::errors`], a value that is not concrete prints as its error too
+    /// (Go's export `Concrete`, `cue eval -i -c`).
+    pub concrete: bool,
     /// The indentation unit: four spaces for `cue eval`, a tab for `--out cue`.
     pub indent: String,
     /// With [`PrintOptions::schema`], references into imported non-builtin packages are
@@ -65,6 +68,7 @@ impl Default for PrintOptions {
             docs: false,
             schema: false,
             errors: false,
+            concrete: false,
             indent: "    ".into(),
             inline_imports: false,
             compact: false,
@@ -253,6 +257,8 @@ impl Context {
             if let Some(m) = p.missing(v) {
                 let b = p.bottom(Some(&m));
                 vec![p.embed(b)]
+            } else if p.shows_error_fields(v) {
+                p.data(v)
             } else if p.ctx.is_incomplete(v) {
                 p.file(v)
             } else if p.ctx.list_info(v).is_none()
@@ -532,10 +538,31 @@ impl Printer<'_> {
     }
 
     /// In `cue eval`, a value that is not written as an expression.
+    /// Go's export of a struct that is itself incomplete, as with `ShowErrors` and `Final`
+    /// in `Concrete` mode (`cue eval -i -c`): its error next to its fields rather than its
+    /// conjuncts.
+    fn shows_error_fields(&mut self, v: Value) -> bool {
+        self.opts.errors
+            && self.opts.concrete
+            && self.ctx.is_incomplete(v)
+            && self.ctx.list_info(v).is_none()
+            && !self.ctx.fields(v).is_empty()
+    }
+
     fn data(&mut self, v: Value) -> Vec<NodeId> {
-        if self.is_struct(v) {
+        if self.is_struct(v) || self.shows_error_fields(v) {
             let fs = self.shown(v);
-            self.field_list(&fs, 0)
+            let mut decls = Vec::new();
+            // Go's `structComposite` of a struct in error: the error next to its fields.
+            if self.opts.errors
+                && self.opts.concrete
+                && let Some(m) = self.ctx.incomplete_error(v)
+            {
+                let b = self.bottom(Some(&m));
+                decls.push(self.embed(b));
+            }
+            decls.extend(self.field_list(&fs, 0));
+            decls
         } else {
             let x = self.value(v, 0);
             vec![self.embed(x)]
@@ -620,7 +647,23 @@ impl Printer<'_> {
 
     /// With [`PrintOptions::errors`], the first error of a value that is an error itself.
     fn error(&mut self, v: Value) -> Option<String> {
-        if !self.opts.errors || self.ctx.incomplete_kind(v) != Kind::BOTTOM {
+        if !self.opts.errors {
+            return None;
+        }
+        // Go's export `Concrete`: a value that is not concrete is its incomplete error.
+        if self.opts.concrete
+            && !self.is_struct(v)
+            && self.ctx.list_info(v).is_none()
+            && let Err(e) = self.ctx.validate(v, true)
+            && let Some(d) = e.diagnostics.into_iter().next()
+        {
+            return Some(if d.path.is_empty() {
+                d.msg
+            } else {
+                format!("{}: {}", d.path, d.msg)
+            });
+        }
+        if self.ctx.incomplete_kind(v) != Kind::BOTTOM {
             return None;
         }
         let e = self.ctx.validate(v, false).err()?;

@@ -287,6 +287,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.attributes = EvalArgs::on(a.show_attributes);
     popts.definitions = !EvalArgs::on(a.concrete);
     popts.errors = ignore;
+    popts.concrete = EvalArgs::on(a.concrete);
     popts.compact = sink.compact;
     popts.simplify = EvalArgs::on(a.simplify);
     let env = Env::new()?;
