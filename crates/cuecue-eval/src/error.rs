@@ -53,8 +53,22 @@ pub struct Bottom {
 pub(crate) struct Deferred {
     /// The path in a function result, relative to the call site.
     pub relative: Option<Vec<Label>>,
-    /// Parts of an interpolated message that depend on pending fields.
-    pub values: Vec<(std::ops::Range<usize>, crate::store::VertexId)>,
+    pub message: Option<Message>,
+}
+
+/// An error interpolation can reorder, repeat or omit its arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Message {
+    pub start: usize,
+    pub format: Vec<u8>,
+    pub args: Vec<MessageArg>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MessageArg {
+    Scalar(Vec<u8>),
+    Node(String),
+    Vertex(crate::store::VertexId),
 }
 
 impl Bottom {
@@ -110,9 +124,8 @@ impl Bottom {
 
     pub(crate) fn prepend(&mut self, own: &str) {
         self.msg = format!("{own}: {}", self.msg);
-        for (span, _) in self.deferred.iter_mut().flat_map(|d| &mut d.values) {
-            span.start += own.len() + 2;
-            span.end += own.len() + 2;
+        if let Some(msg) = self.deferred.as_mut().and_then(|d| d.message.as_mut()) {
+            msg.start += own.len() + 2;
         }
     }
 
@@ -137,7 +150,7 @@ impl Bottom {
         if n > 0 {
             b.msg.truncate(n);
             if let Some(d) = &mut b.deferred {
-                d.values.clear();
+                d.message = None;
             }
         }
         b

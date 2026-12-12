@@ -1760,6 +1760,30 @@ x:b:#D
     }
 
     #[test]
+    fn custom_error_format_directives() {
+        for (src, want) in [
+            (r#"x: error("50%% %s")"#, "50%% %s"),
+            (r#"x: error("100% \(1)")"#, "100%v%!(EXTRA string=1)"),
+            (
+                r#"x: error("%% %d \(42)")"#,
+                "% %!d(string=42) %!v(MISSING)",
+            ),
+            (
+                r#"x: error("%[2]T %[1]v \(int), \(1/0)")"#,
+                "adt.Formatter int (1 / 0), %!v(MISSING)",
+            ),
+            (
+                r#"x: error("%[1]q %[1]v \({a:1})")"#,
+                r#""{a:1}" {a:1} %!v(MISSING)"#,
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src}");
+            assert_eq!(errors[0].msg, want, "{src}");
+        }
+    }
+
+    #[test]
     fn custom_error_preserves_input_positions() {
         let errors = export_diagnostics("x: >10 | error(\"bad\")\nx: 3");
         assert_eq!(errors[0].msg, "bad");

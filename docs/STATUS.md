@@ -107,7 +107,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       diagnostics. Interpolation errors include the input declarations.
 - [x] Match `cue/builtins/error` and `cue/references/self`. Keep custom errors
       from list elements. Print field values after evaluation.
-- [ ] Match Go format directives in interpolated `error()` messages.
+- [x] Apply Go format directives to interpolated `error()` messages. Preserve
+      plain messages and format pending fields after evaluation.
+- [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
+      addresses. Rust currently formats the node text for these directives.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict
       resolves a cycle. Preserve child errors in failed disjunctions.
 - [ ] Match the printed fields in both `cue/cycle/issue4228` messages.

@@ -330,6 +330,7 @@ version = "0.1.0"
 dependencies = [
  "cuecue-format",
  "cuecue-num",
+ "cuecue-stdlib",
  "cuecue-syntax",
  "regex",
  "stacker",

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::builtin::FuncId;
 use crate::engine::Engine;
-use crate::error::{Bottom, ErrCode};
+use crate::error::{Bottom, ErrCode, Message, MessageArg};
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, LetId, ListElem, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
@@ -184,16 +184,28 @@ impl Engine {
         self.store.push_vertex(copy)
     }
 
+    pub(super) fn format_message(&mut self, msg: &Message) -> String {
+        use cuecue_stdlib::template::sprintf_strings;
+        use std::borrow::Cow;
+        let args = msg.args.iter().map(|arg| match arg {
+            MessageArg::Scalar(s) => ("string", Cow::Borrowed(s.as_slice())),
+            MessageArg::Node(s) => ("adt.Formatter", Cow::Borrowed(s.as_bytes())),
+            MessageArg::Vertex(w) => (
+                "adt.Formatter",
+                Cow::Owned(self.fmt_value(&Value::Vertex(*w)).into_bytes()),
+            ),
+        });
+        String::from_utf8_lossy(&sprintf_strings(&msg.format, args)).into_owned()
+    }
+
     pub(crate) fn render_error(&mut self, err: &mut std::sync::Arc<Bottom>) {
-        if err.deferred.as_ref().is_none_or(|d| d.values.is_empty()) && err.children.is_empty() {
+        if err.deferred.as_ref().is_none_or(|d| d.message.is_none()) && err.children.is_empty() {
             return;
         }
         let b = std::sync::Arc::make_mut(err);
-        // Go retains value arguments until the message is printed. Siblings
-        // and shared references can now have values that were pending before.
-        for (span, w) in b.deferred.iter_mut().flat_map(|d| d.values.drain(..).rev()) {
-            b.msg
-                .replace_range(span, &self.fmt_value(&Value::Vertex(w)));
+        // Keep the wrapper and format again once pending fields have values.
+        if let Some(msg) = b.deferred.as_mut().and_then(|d| d.message.take()) {
+            b.msg.replace_range(msg.start.., &self.format_message(&msg));
         }
         for child in &mut b.children {
             crate::engine::grow_stack(|| self.render_error(child));
@@ -205,8 +217,9 @@ impl Engine {
     fn write_bottom(&self, s: &mut String, b: &Bottom, at: Option<VertexId>) {
         if b.deferred
             .iter()
-            .flat_map(|d| &d.values)
-            .any(|(_, w)| self.printing.contains(&self.store.deref(*w)))
+            .filter_map(|d| d.message.as_ref())
+            .flat_map(|m| &m.args)
+            .any(|arg| matches!(arg, MessageArg::Vertex(w) if self.printing.contains(&self.store.deref(*w))))
         {
             s.push_str("_|_");
             return;

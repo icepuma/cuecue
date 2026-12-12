@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::engine::Engine;
-use crate::error::Bottom;
+use crate::error::{Bottom, Message, MessageArg};
 use crate::ir::{ArcType, ExprId, Ir, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
@@ -1037,7 +1037,7 @@ impl Engine {
         };
         let mut out: Vec<u8> = Vec::new();
         let mut inputs = Vec::new();
-        let mut values = Vec::new();
+        let mut args = Vec::new();
         // Like Go's Interpolation.evaluate, every part is evaluated and the errors combine.
         // Once an error is recorded, Go's evalState yields it for later parts, so those are
         // not converted: only their own evaluation errors are added.
@@ -1066,27 +1066,29 @@ impl Engine {
             if err.is_some() && !matches!(c, Value::Bottom(_)) {
                 continue;
             }
-            if append_scalar(&mut out, &c, bytes && error_site.is_none()) {
+            if error_site.is_some() {
+                // Go's errorBuiltin passes each scalar as a string and each
+                // other operand as a node to Errf. Keep literal % directives.
+                out.extend_from_slice(b"%v");
+                let mut scalar = Vec::new();
+                args.push(if append_scalar(&mut scalar, &c, false) {
+                    MessageArg::Scalar(scalar)
+                } else if matches!(c, Value::Bottom(_)) {
+                    inputs.push(self.prog.pos(x));
+                    MessageArg::Node(self.fmt_expr(x))
+                } else if let Value::Vertex(w) = c {
+                    inputs.extend(self.node_positions(w));
+                    MessageArg::Vertex(self.message_value(w))
+                } else {
+                    inputs.extend(self.arg_pos(&v, Some((x, env))));
+                    MessageArg::Node(self.fmt_value(&c))
+                });
+                continue;
+            }
+            if append_scalar(&mut out, &c, bytes) {
                 continue;
             }
             let b = match c {
-                // Go's `errorBuiltin` prints failed parts as expressions.
-                Value::Bottom(_) if error_site.is_some() => {
-                    out.extend_from_slice(self.fmt_expr(x).as_bytes());
-                    inputs.push(self.prog.pos(x));
-                    continue;
-                }
-                _ if error_site.is_some() => {
-                    let start = out.len();
-                    out.extend_from_slice(self.fmt_value(&c).as_bytes());
-                    if let Value::Vertex(w) = c {
-                        inputs.extend(self.node_positions(w));
-                        values.push((start..out.len(), self.message_value(w)));
-                    } else {
-                        inputs.extend(self.arg_pos(&v, Some((x, env))));
-                    }
-                    continue;
-                }
                 Value::Null => {
                     out.extend_from_slice(b"null");
                     continue;
@@ -1138,12 +1140,17 @@ impl Engine {
             });
         }
         if let Some(pos) = error_site {
-            let mut b = Bottom::new(crate::error::ErrCode::User, String::from_utf8_lossy(&out))
+            let msg = Message {
+                start: 0,
+                format: out,
+                args,
+            };
+            let mut b = Bottom::new(crate::error::ErrCode::User, self.format_message(&msg))
                 .at(pos)
                 .primary_if_placed()
                 .at_all(&inputs);
-            if !values.is_empty() {
-                b.deferred().values = values;
+            if msg.args.iter().any(|a| matches!(a, MessageArg::Vertex(_))) {
+                b.deferred().message = Some(msg);
             }
             return Value::bottom(b);
         }

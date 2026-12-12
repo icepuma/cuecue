@@ -24,6 +24,17 @@ pub(crate) use strconv::quote;
 pub(crate) use unicode::decode_rune;
 pub use value::{Data, Method, Object, Output};
 
+/// Go's `fmt.Sprintf` for string arguments, including named types for `%T`.
+pub fn sprintf_strings<'a>(
+    format: &[u8],
+    args: impl Iterator<Item = (&'static str, std::borrow::Cow<'a, [u8]>)>,
+) -> Vec<u8> {
+    let args: Vec<_> = args
+        .map(|(name, bytes)| Some(value::Go::Str(bytes, name)))
+        .collect();
+    fmt::sprintf(format, &args)
+}
+
 /// A parsed template: its source and every tree it defines.
 #[derive(Debug)]
 struct Parsed {
