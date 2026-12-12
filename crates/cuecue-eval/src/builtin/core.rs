@@ -76,7 +76,7 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
     let mut errs = Vec::new();
     for s in schemas {
         let u = c.unify(vec![v.clone(), s]);
-        let es = c.final_errors(&u);
+        let es = c.validate_final(&u);
         if es.is_empty() {
             count += 1;
         } else if es.iter().all(|e| e.incomplete) {
@@ -118,15 +118,24 @@ fn match_if(c: &mut Call<'_>) -> Result<Val, CallError> {
         return Ok(Val::bool(false));
     };
     let cond = c.unify(vec![v.clone(), c.arg(1)]);
-    let branch = if c.check_final(&cond).is_ok() {
+    // Go validates with `finalCfg`: errors, incomplete ones too, but not concreteness.
+    let branch = if c.validate_final(&cond).is_empty() {
         c.arg(2)
     } else {
         c.arg(3)
     };
     let u = c.unify(vec![v, branch]);
-    match c.check_final(&u) {
-        Ok(()) => Ok(Val::bool(true)),
-        Err(e) => Err(CallError { raw: true, ..e }),
+    let mut errs = c.validate_final(&u).into_iter();
+    match errs.next() {
+        None => Ok(Val::bool(true)),
+        Some(mut first) => {
+            // Go's `Validate` returns its errors combined: incomplete only if all are.
+            let rest: Vec<_> = errs.collect();
+            first.incomplete &= rest.iter().all(|e| e.incomplete);
+            first.path = None;
+            first.children.extend(rest);
+            Err(CallError { raw: true, ..first })
+        }
     }
 }
 
