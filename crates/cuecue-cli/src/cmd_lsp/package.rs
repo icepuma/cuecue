@@ -1,8 +1,11 @@
 //! Package loading for one editor session. The loader applies unsaved
 //! buffers before package selection, parsing and import resolution.
+mod registry;
+
 use super::session::Session;
 use cuecue::{Context, Instance, LoadConfig, Loader, OsFs};
 use cuecue_stdlib::net::{path_escape, path_unescape};
+use registry::Registry;
 use std::path::{Path, PathBuf};
 
 pub(super) fn path(uri: &str) -> Option<PathBuf> {
@@ -20,18 +23,52 @@ pub(super) struct Package {
     pub root: PathBuf,
 }
 
+fn module_dir(file: &Path) -> Option<&Path> {
+    file.ancestors()
+        .skip(1)
+        .find(|p| p.join("cue.mod").exists())
+}
+
 impl Session {
-    fn loader<'a>(&self, fs: &'a OsFs, root: &Path, mut cfg: LoadConfig) -> Loader<'a> {
-        for (u, doc) in &self.docs {
-            if let Some(p) = path(u)
-                && let Ok(relative) = p.strip_prefix(root)
-            {
-                cfg.overlay
-                    .entry(relative.to_string_lossy().replace('\\', "/"))
-                    .or_insert_with(|| doc.text.clone());
+    fn overlays<'a>(&'a self, root: &'a Path) -> impl Iterator<Item = (String, &'a str)> {
+        self.docs.iter().filter_map(move |(uri, doc)| {
+            let file = path(uri)?;
+            let relative = file.strip_prefix(root).ok()?;
+            Some((
+                relative.to_string_lossy().replace('\\', "/"),
+                doc.text.as_str(),
+            ))
+        })
+    }
+
+    fn loader<'a>(
+        &self,
+        fs: &'a OsFs,
+        root: &Path,
+        mut cfg: LoadConfig,
+        registry: &'a Registry<'_>,
+    ) -> Loader<'a> {
+        for (key, text) in self.overlays(root) {
+            cfg.overlay.entry(key).or_insert_with(|| text.to_owned());
+        }
+        Loader::with_config(fs, cfg)
+            .with_cache(self.cache.clone())
+            .with_resolver(registry)
+    }
+
+    pub(super) fn parse_document(&self, uri: &str, src: &str) -> cuecue_syntax::ParseResult {
+        let mut opts = cuecue_syntax::ParseOptions::default().with_node_comments();
+        if let Some(file) = path(uri)
+            && let Some(root) = module_dir(&file)
+        {
+            let fs = OsFs::new(root);
+            let registry = Registry::new(self, root);
+            let loader = self.loader(&fs, root, LoadConfig::new(""), &registry);
+            if let Some(version) = loader.module().and_then(|m| m.language_version.as_ref()) {
+                opts = opts.with_version(version.clone());
             }
         }
-        Loader::with_config(fs, cfg).with_cache(self.cache.clone())
+        cuecue_syntax::parse_file_with(src, cuecue_syntax::FileId(0), &opts)
     }
 
     pub(super) fn package(&self, uri: &str, text: &str) -> Result<Package, cuecue::LoadError> {
@@ -73,10 +110,7 @@ impl Session {
         else {
             return Ok(single());
         };
-        let root = dir
-            .ancestors()
-            .find(|p| p.join("cue.mod").exists())
-            .unwrap_or(dir);
+        let root = module_dir(&file).unwrap_or(dir);
         let relative = |p: &Path| {
             p.strip_prefix(root)
                 .ok()
@@ -90,7 +124,8 @@ impl Session {
         cfg.tools = key.ends_with("_tool.cue");
         cfg.overlay.insert(key.clone(), text.to_owned());
         let fs = OsFs::new(root);
-        let loader = self.loader(&fs, root, cfg);
+        let registry = Registry::new(self, root);
+        let loader = self.loader(&fs, root, cfg, &registry);
         for (mut inst, err) in loader.load_each(&[])? {
             if inst.files.iter().any(|f| f.path == key)
                 || (partial && inst.invalid_files.iter().any(|f| f.path == key))
@@ -150,8 +185,9 @@ impl Package {
             cfg.tests |= name.ends_with("_test.cue");
             cfg.tools |= name.ends_with("_tool.cue");
         }
+        let registry = Registry::new(session, &self.root);
         let instances = session
-            .loader(&fs, &self.root, cfg)
+            .loader(&fs, &self.root, cfg, &registry)
             .load_each(&["./...".to_owned()])?;
         Ok(instances
             .into_iter()
@@ -184,6 +220,7 @@ impl Package {
         if self.instance.is_none() {
             return self.key.clone();
         }
+        // Dependency paths are absolute. Path::join preserves their cache root.
         let full = self.root.join(file);
         if let Some(u) = session
             .docs

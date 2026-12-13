@@ -172,12 +172,17 @@ impl FileSystem for OsFs {
 }
 
 /// A filesystem with in-memory files laid over another one (`LoadConfig::overlay`).
-pub(crate) struct Overlay<'a> {
-    pub(crate) base: &'a dyn FileSystem,
+pub(crate) type Overlay<'a> = LayeredFs<&'a dyn FileSystem>;
+
+pub(crate) struct LayeredFs<F> {
+    pub(crate) base: F,
     pub(crate) files: BTreeMap<String, String>,
 }
 
-impl FileSystem for Overlay<'_> {
+impl<F: std::ops::Deref> FileSystem for LayeredFs<F>
+where
+    F::Target: FileSystem,
+{
     fn stat(&self, path: &str) -> io::Result<()> {
         if self.files.contains_key(path) {
             Ok(())

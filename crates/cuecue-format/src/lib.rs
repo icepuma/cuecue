@@ -203,8 +203,6 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
             simplify: opts.simplify,
         },
     );
-    let mut c = convert::Conv::new(tree);
-    let d = c.node(root);
     let cfg = render::Config {
         indent: &opts.indent,
         indent_width: opts.indent_width,
@@ -215,12 +213,62 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
         },
         prefix: "",
     };
+    render_tree(tree, root, &cfg)
+}
+
+/// Print a generated expression like Go's `internal/pretty` without applying
+/// file layout rules. Only documentation follows the expression. Resolve it
+/// before clearing braces so a field chain keeps its original leaf.
+pub fn pretty_expr(tree: &mut Tree<'_>, root: NodeId, indent: &str) -> String {
+    let mut docs = doc_comments(tree, root);
+    for id in (0u32..).map(NodeId).take(tree.len()) {
+        let groups = docs.remove(&id).unwrap_or_else(|| {
+            tree.comments(id)
+                .iter()
+                .copied()
+                .filter(|&cg| tree.cg_doc(cg) && tree.cg_position(cg) == 0)
+                .collect()
+        });
+        tree.set_comments(id, groups);
+        // Unlike export, the hover copier clears positions inside functions,
+        // clauses and comments too.
+        let node = tree.node_mut(id);
+        match node {
+            Node::For { pos, .. }
+            | Node::If { pos, .. }
+            | Node::Let { pos, .. }
+            | Node::Try { pos, .. }
+            | Node::Fallback { pos, .. } => *pos = Pos::NONE,
+            Node::CommentGroup { list, .. } => {
+                for comment in list {
+                    comment.slash = Pos::NONE;
+                }
+            }
+            _ => node.unposition(),
+        }
+    }
+    let cfg = render::Config {
+        indent,
+        indent_width: if indent == "\t" {
+            4
+        } else {
+            indent.chars().count()
+        },
+        width: 120,
+        prefix: "",
+    };
+    render_tree(tree, root, &cfg)
+}
+
+fn render_tree(tree: &Tree<'_>, root: NodeId, cfg: &render::Config<'_>) -> String {
+    let mut c = convert::Conv::new(tree);
+    let d = c.node(root);
     let mut out = if matches!(tree.node(root), Node::File { .. }) {
         String::with_capacity(tree.source().len() + 64)
     } else {
         String::new()
     };
-    render::render(&c.d, &cfg, d, &mut out);
+    render::render(&c.d, cfg, d, &mut out);
     out
 }
 

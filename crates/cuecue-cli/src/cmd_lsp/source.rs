@@ -1,5 +1,6 @@
 //! Source scopes used by the editor. An incomplete value still binds its label.
 //! Lexical lookup sees enclosing scopes, while selectors follow only members.
+mod hover;
 use super::session::{Session, range};
 use cuecue_syntax::{
     FileId, Span,
@@ -8,6 +9,7 @@ use cuecue_syntax::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 type Id = usize;
 
@@ -39,7 +41,8 @@ struct Cursor {
 }
 
 #[derive(Default)]
-struct Graph {
+struct Graph<'a> {
+    hover: Option<hover::Index<'a>>,
     nodes: Vec<Node>,
     cursor: Cursor,
     invalid_import: bool,
@@ -47,7 +50,7 @@ struct Graph {
     packages: HashMap<String, Id>,
 }
 
-impl Graph {
+impl<'a> Graph<'a> {
     fn new_node(&mut self, parent: Option<Id>) -> Id {
         let id = self.nodes.len();
         self.nodes.push(Node {
@@ -86,8 +89,8 @@ impl Graph {
 
     // Follow each reference once per remaining selector path. This includes
     // alternatives and embeddings without evaluating a possibly cyclic value.
-    fn members(&self, root: Id) -> BTreeMap<String, String> {
-        let mut names = BTreeMap::<String, String>::new();
+    fn expand(&self, root: Id) -> Vec<Id> {
+        let mut nodes = Vec::new();
         let mut todo = vec![(root, Vec::<Id>::new())];
         let mut seen = HashSet::new();
         while let Some((id, mut path)) = todo.pop() {
@@ -124,12 +127,20 @@ impl Graph {
                     todo.push((v, path));
                 }
             } else {
-                for (name, target) in &n.fields {
-                    if !name.starts_with("__") {
-                        let detail = names.entry(name.clone()).or_default();
-                        if let Some(sig) = self.signatures.get(target) {
-                            detail.clone_from(sig);
-                        }
+                nodes.push(id);
+            }
+        }
+        nodes
+    }
+
+    fn members(&self, root: Id) -> BTreeMap<String, String> {
+        let mut names = BTreeMap::<String, String>::new();
+        for id in self.expand(root) {
+            for (name, target) in &self.nodes[id].fields {
+                if !name.starts_with("__") {
+                    let detail = names.entry(name.clone()).or_default();
+                    if let Some(sig) = self.signatures.get(target) {
+                        detail.clone_from(sig);
                     }
                 }
             }
@@ -145,12 +156,19 @@ impl Graph {
         self.packages.insert(path.to_owned(), id);
         if let Some(src) = cuecue::builtin_source(path) {
             let parsed = cuecue_syntax::parse_file(src, FileId(0));
-            self.file(id, None, &parsed.ast, src, None);
+            self.file(
+                id,
+                None,
+                &Arc::new(parsed),
+                src,
+                None,
+                &format!("cue-stdlib/{path}.cue"),
+            );
         }
         id
     }
 
-    fn package(&mut self, pkg: &cuecue::Instance, active: &str, at: usize) -> Id {
+    fn package(&mut self, pkg: &'a cuecue::Instance, active: &str, at: usize) -> Id {
         let key = pkg.key();
         if let Some(&id) = self.packages.get(&key) {
             return id;
@@ -161,9 +179,10 @@ impl Graph {
             self.file(
                 root,
                 Some(pkg),
-                &f.parsed.ast,
+                &f.parsed,
                 &f.src,
                 (f.path == active).then_some(at),
+                &f.path,
             );
         }
         root
@@ -172,11 +191,17 @@ impl Graph {
     fn file(
         &mut self,
         root: Id,
-        pkg: Option<&cuecue::Instance>,
-        ast: &Ast,
-        src: &str,
+        pkg: Option<&'a cuecue::Instance>,
+        parsed: &Arc<cuecue_syntax::ParseResult>,
+        src: &'a str,
         at: Option<usize>,
+        path: &str,
     ) {
+        let ast = &parsed.ast;
+        let index = self
+            .hover
+            .as_mut()
+            .map_or(0, |h| h.file(path, src, parsed, at, root));
         let file = self.new_node(Some(root));
         for spec in &ast[ast.file.imports] {
             let Some(path) = scope::go_unquote(spec.path.text(src)) else {
@@ -197,9 +222,21 @@ impl Graph {
             } else {
                 self.builtin(&path)
             };
+            if let Some(h) = &mut self.hover
+                && at.is_some_and(|p| {
+                    (spec.span.start as usize..=spec.span.end as usize).contains(&p)
+                })
+            {
+                h.definition = Some(target);
+            }
             self.nodes[file].vars.insert(name, target);
         }
-        let source = Source { ast, src, at };
+        let source = Source {
+            index,
+            ast,
+            src,
+            at,
+        };
         if let Some(pos) = at {
             self.cursor = Cursor {
                 start: pos,
@@ -267,6 +304,7 @@ impl Graph {
 }
 
 struct Source<'a> {
+    index: usize,
     ast: &'a Ast,
     src: &'a str,
     at: Option<usize>,
@@ -329,6 +367,9 @@ impl Source<'_> {
                             graph.nodes[target].fields.insert(name.clone(), id);
                             id
                         };
+                        if let Some(h) = &mut graph.hover {
+                            h.parents.insert(id, (target, name.clone()));
+                        }
                         graph.nodes[scope].vars.insert(name, id);
                         id
                     } else {
@@ -350,6 +391,21 @@ impl Source<'_> {
                             && (self.end(f.value).is_some_and(|end| at <= end as usize)
                                 || ast[f.attrs].iter().any(|t| self.contains(t.span)))
                     });
+                    if let Some(h) = &mut graph.hover {
+                        h.declare(node, self.index, f.value, f.span.start);
+                        if inside.is_some() {
+                            h.field = matches!(f.label, Label::Ident(_) | Label::String(_))
+                                .then_some(node);
+                            h.definition = if inside.is_some_and(|at| {
+                                at < ast[f.value].span.start as usize
+                                    && !self.src[f.span.start as usize..at].contains(':')
+                            }) {
+                                Some(node)
+                            } else {
+                                None
+                            };
+                        }
+                    }
                     if let Some(at) = inside {
                         let mut cursor = Cursor {
                             start: at,
@@ -410,6 +466,12 @@ impl Source<'_> {
                 }
                 Decl::Let { ident, expr, .. } => {
                     let node = graph.bind(scope, ast.name(ident.name));
+                    if let Some(h) = &mut graph.hover {
+                        h.declare(node, self.index, expr, ident.span.start);
+                        if self.contains(ast[expr].span) {
+                            h.field = None;
+                        }
+                    }
                     let e = self.expr(graph, scope, expr, None);
                     graph.nodes[node].links.push(e);
                 }
@@ -432,6 +494,9 @@ impl Source<'_> {
         let node = graph.new_node(None);
         let expr = ast[x];
         let pos = self.at.filter(|_| self.contains(expr.span));
+        if let Some(h) = &mut graph.hover {
+            h.expression(self.index, x, node, pos);
+        }
         if let Some(at) = self.at
             && (pos.is_some()
                 || (at < expr.span.start as usize
@@ -512,6 +577,16 @@ impl Source<'_> {
             E::List { elems, .. } => {
                 for (i, &e) in ast[elems].iter().enumerate() {
                     let slot = graph.new_node(None);
+                    if let Some(h) = &mut graph.hover
+                        && !matches!(ast[e].kind, E::Ellipsis(_))
+                    {
+                        h.parents
+                            .insert(slot, (field.unwrap_or(node), format!("__{i}")));
+                        h.declare(slot, self.index, e, ast[e].span.start);
+                        if self.contains(ast[e].span) {
+                            h.field = Some(slot);
+                        }
+                    }
                     let child = self.expr(graph, scope, e, Some(slot));
                     graph.nodes[slot].links.push(child);
                     graph.nodes[node].fields.insert(format!("__{i}"), slot);
@@ -557,6 +632,14 @@ impl Source<'_> {
                         let params = graph.new_node(None);
                         graph.nodes[params].edge =
                             Some(Edge::Member(callee, "__params".to_owned()));
+                        if let Some(h) = &mut graph.hover {
+                            let key = graph.nodes.len();
+                            graph.nodes.push(Node {
+                                edge: Some(Edge::Member(params, ast.name(label.name).to_owned())),
+                                ..Node::default()
+                            });
+                            h.reference = Some(key);
+                        }
                         graph.cursor = Cursor {
                             receiver: Some(params),
                             start: label.span.start as usize,
@@ -599,6 +682,11 @@ impl Source<'_> {
                         Clause::If { condition, .. } => (None, None, condition),
                         _ => continue,
                     };
+                    if let Some(h) = &mut graph.hover
+                        && self.contains(ast[source].span)
+                    {
+                        h.field = None;
+                    }
                     let source = self.expr(graph, local, source, None);
                     local = graph.new_node(Some(local));
                     if let Some(k) = key {
@@ -629,8 +717,23 @@ impl Source<'_> {
                 graph.nodes[node]
                     .fields
                     .insert("__params".to_owned(), local);
+                if let Some(h) = &mut graph.hover {
+                    h.parents
+                        .insert(local, (field.unwrap_or(node), "__params".to_owned()));
+                }
                 for p in &ast[f.params] {
                     let value = self.expr(graph, local, p.value, None);
+                    if let Some(h) = &mut graph.hover
+                        && let Some(label) = p.label
+                    {
+                        h.parents
+                            .insert(value, (local, ast.name(label.name).to_owned()));
+                        h.declare(value, self.index, p.value, label.span.start);
+                        if self.contains(label.span) {
+                            h.field = Some(value);
+                            h.definition = Some(value);
+                        }
+                    }
                     if let Some(label) = p.label
                         && ast.name(label.name) != "_"
                     {
@@ -671,19 +774,26 @@ impl Source<'_> {
 }
 
 impl Session {
-    pub(super) fn completion(&self, uri: &str, src: &str, at: usize) -> Value {
-        let mut graph = Graph::default();
-        if let Ok(pkg) = self.source_package(uri, src)
+    pub(super) fn source_query(&self, uri: &str, src: &str, at: usize, hover: bool) -> Value {
+        let package = self.source_package(uri, src).ok();
+        let mut graph = Graph {
+            hover: hover.then(hover::Index::default),
+            ..Graph::default()
+        };
+        if let Some(pkg) = &package
             && let Some(instance) = &pkg.instance
         {
             graph.package(instance, &pkg.key, at);
         } else {
-            let parsed = cuecue_syntax::parse_file(src, FileId(0));
+            let parsed = self.parse_document(uri, src);
             let root = graph.new_node(None);
-            graph.file(root, None, &parsed.ast, src, Some(at));
+            graph.file(root, None, &Arc::new(parsed), src, Some(at), uri);
         }
         if graph.invalid_import {
             return Value::Null;
+        }
+        if let Some(h) = &graph.hover {
+            return h.result(&graph, self, package.as_ref());
         }
         graph.items(src, at)
     }
@@ -719,7 +829,7 @@ mod tests {
         let complete = |marked: &str| {
             let at = marked.find('‸').expect("cursor");
             let src = marked.replace('‸', "");
-            session.completion("untitled:test", &src, at)["items"].clone()
+            session.source_query("untitled:test", &src, at, false)["items"].clone()
         };
         let prefix = "@experiment(functions)\nf: func(x: int, by: int = 2) -> int: x * by\ng: f\n";
         let args = complete(&format!("{prefix}r: g(b‸y: 2, x: 4)"));
@@ -771,7 +881,7 @@ mod tests {
             ("close: func(x: _): 1\nf: close", false),
         ] {
             let text = format!("@experiment(functions)\n{binding}\nx: f({{a:1}}).");
-            let result = session.completion("untitled:test", &text, text.len());
+            let result = session.source_query("untitled:test", &text, text.len(), false);
             assert_eq!(result["items"][0]["label"] == "a", expected, "{binding}");
         }
     }

@@ -284,7 +284,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       standard library imports. Show signatures for user-defined functions.
       Track parameter, default, return and body scopes while editing. Verify
       that a local declaration of `close` takes precedence over the builtin.
-- [ ] Complete source-level hover and navigation for incomplete files. Check
+- [x] Show source constraints and linked documentation on hover. Resolve
+      function parameters, list aliases, and references across packages.
+      All 196 hover comparisons match Go CUE v0.18.0.
+- [x] Resolve imports from the local module cache and local replacements.
+      Include unsaved edits to dependencies and module replacement rules.
+      Editor requests do not download modules.
+- [ ] Complete source-level navigation for incomplete files. Check
       remaining completion contexts, including JSON and YAML data files.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)

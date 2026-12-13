@@ -4,7 +4,6 @@ use super::session::{Session, range};
 use cuecue::{Context, SrcKind, Value as Field};
 use cuecue_syntax::{
     FileId,
-    ast::{Ast, Decl, ExprKind},
     lexer::{Scanner, TokenKind},
     literal,
 };
@@ -29,22 +28,6 @@ struct Index {
     seen: HashSet<Field>,
 }
 
-fn enclosing_fields(ast: &Ast, at: usize) -> Vec<cuecue_syntax::ast::Field> {
-    let mut fields = Vec::new();
-    let mut decls = ast.file.decls;
-    while let Some(field) = ast[decls].iter().find_map(|d| match d {
-        Decl::Field(f) if (f.span.start as usize..=f.span.end as usize).contains(&at) => Some(*f),
-        _ => None,
-    }) {
-        fields.push(field);
-        let ExprKind::Struct { decls: nested, .. } = ast[field.value].kind else {
-            break;
-        };
-        decls = nested;
-    }
-    fields
-}
-
 impl Index {
     fn at<'a>(&self, file: &str, src: &'a str, at: usize) -> Option<(Token<'a>, &Links)> {
         let (site, links) = self
@@ -61,55 +44,6 @@ impl Index {
         }
         let token = site.token(src)?;
         (token.start <= at && at <= token.start + token.text.len()).then_some((token, links))
-    }
-
-    fn hover(&self, ctx: &mut Context, file: &str, src: &str, at: usize) -> Option<Value> {
-        let ast = cuecue_syntax::parse_file(src, FileId(0)).ast;
-        let token = self
-            .at(file, src, at)
-            .and_then(|(_, links)| links.uses.iter().next().copied());
-        let mut subject = token;
-        let mut show_value = token.is_some();
-        if let Some(field) = enclosing_fields(&ast, at).last() {
-            let site = Site {
-                file: file.to_owned(),
-                start: field.span.start as usize,
-            };
-            let expr = &ast[field.value];
-            if (token.is_none()
-                || matches!(
-                    expr.kind,
-                    ExprKind::Ident(_) | ExprKind::Selector { .. } | ExprKind::Index { .. }
-                ))
-                && let Some(&v) = self.sites.get(&site)?.declarations.iter().next()
-            {
-                subject = Some(v);
-                // A lone declaration with no references is already visible.
-                show_value = self
-                    .sites
-                    .range(site..)
-                    .take_while(|(s, _)| s.file == file && s.start < expr.span.end as usize)
-                    .any(|(_, l)| !l.uses.is_empty())
-                    || ctx.leaf_conjuncts(v).len() > 1;
-            }
-        }
-        let field = subject?;
-        let mut parts = Vec::new();
-        if let Some(doc) = ctx.doc(token.unwrap_or(field)) {
-            parts.push(doc.trim().to_owned());
-        }
-        if show_value {
-            let mut options = cuecue::PrintOptions::default();
-            options.indent = "  ".into();
-            let value = ctx.print(field, &options);
-            let value = value.trim();
-            parts.push(if value.contains('\n') {
-                format!("Unified with:\n```cue\n{value}\n```")
-            } else {
-                format!("Unified with: `{value}`")
-            });
-        }
-        (!parts.is_empty()).then(||json!({"contents":{"kind":"markdown","value":parts.join("\n\n")},"range":range(src,0,0)}))
     }
 
     fn link(&mut self, src: cuecue::Src, field: Field, declaration: bool) {
@@ -219,9 +153,6 @@ impl Session {
         }
         let mut index = Index::default();
         index.collect(&mut ctx, root);
-        if method == "textDocument/hover" {
-            return index.hover(&mut ctx, &package.key, src, at);
-        }
         let (token, links) = index.at(&package.key, src, at)?;
         let targets = if links.declarations.is_empty() {
             &links.uses

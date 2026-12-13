@@ -239,6 +239,16 @@ pub struct MainModule {
 impl MainModule {
     /// Sets up the main module rooted at `root` from its parsed `module.cue`.
     pub fn load(root: &Path, base: ModFile) -> Result<Self> {
+        Self::load_with_overlay(root, base, None)
+    }
+
+    /// Use the open editor buffer for `cue.mod/local-module.cue` when supplied.
+    /// Both sources follow the same replacement and module path checks.
+    pub fn load_with_overlay(
+        root: &Path,
+        base: ModFile,
+        local_source: Option<&[u8]>,
+    ) -> Result<Self> {
         // The replaceWith field belongs in local-module.cue, so published modules never
         // carry one.
         if let Some((mpath, _)) = base.deps.iter().find(|(_, d)| !d.replace_with.is_empty()) {
@@ -247,7 +257,11 @@ impl MainModule {
             )));
         }
         let local_file = root.join("cue.mod").join("local-module.cue");
-        let (file, local) = match std::fs::read(&local_file) {
+        let source = local_source.map_or_else(
+            || std::fs::read(&local_file).map(std::borrow::Cow::Owned),
+            |src| Ok(std::borrow::Cow::Borrowed(src)),
+        );
+        let (file, local) = match source {
             Ok(data) => (
                 ModFile::parse_local(&data, &local_file.display().to_string(), &base)?,
                 true,

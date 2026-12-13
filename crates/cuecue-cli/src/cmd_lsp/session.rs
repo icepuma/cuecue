@@ -443,7 +443,7 @@ impl Session {
         if self.workspace.dynamic {
             files.extend(path(uri));
         }
-        let parsed = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
+        let parsed = self.parse_document(uri, src);
         if !parsed.diagnostics.is_empty() {
             return parsed.diagnostics.iter().map(|d|json!({"severity":1,"source":"cue","message":d.message,"range":range(src,d.span.start as usize,d.span.end as usize)})).collect();
         }
@@ -562,8 +562,8 @@ impl Session {
             _ => return Err(UNKNOWN),
         }
         let at = offset(src, &p["position"]).ok_or(INVALID)?;
-        if method == "textDocument/completion" {
-            return Ok(self.completion(uri, src, at));
+        if matches!(method, "textDocument/completion" | "textDocument/hover") {
+            return Ok(self.source_query(uri, src, at, method == "textDocument/hover"));
         }
         if method == "textDocument/rename" && !p["newName"].is_string() {
             return Err(INVALID);

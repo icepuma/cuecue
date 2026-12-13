@@ -36,6 +36,18 @@ impl ResolvedPackage {
         }
     }
 
+    /// Apply unsaved files to this dependency, relative to the root of its filesystem.
+    #[must_use]
+    pub fn with_overlay(mut self, files: std::collections::BTreeMap<String, String>) -> Self {
+        if !files.is_empty() {
+            self.fs = Arc::new(crate::fs::LayeredFs {
+                base: self.fs,
+                files,
+            });
+        }
+        self
+    }
+
     #[must_use]
     pub fn with_display_root(mut self, root: impl Into<String>) -> Self {
         self.display_root = root.into();

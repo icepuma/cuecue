@@ -1,8 +1,8 @@
 //! Editor sessions over standard I/O or a shared TCP or Unix listener.
 mod actions;
 mod braces;
-mod completion;
 mod connection;
+mod hover_format;
 mod navigation;
 mod organize;
 mod package;
@@ -10,6 +10,7 @@ mod profile;
 mod session;
 mod settings;
 mod snapshot;
+mod source;
 mod validator;
 mod wire;
 mod workspace;

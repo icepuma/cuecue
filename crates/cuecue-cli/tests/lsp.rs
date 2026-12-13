@@ -276,6 +276,162 @@ fn completion_during_edits() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+// Each edit replaces the document. The marker gives the cursor in the new text.
+// Some buffers are intentionally incomplete, so ask for hover before diagnostics.
+fn check_hovers(dir: &std::path::Path, uri: &str, cases: &[(&str, &str)]) {
+    let mut messages = vec![open(uri, "package p\n", 1)];
+    for (i, (marked, _)) in cases.iter().enumerate() {
+        let (before, after) = marked.split_once('‸').unwrap();
+        let line = u32::try_from(before.matches('\n').count()).unwrap();
+        let column =
+            u32::try_from(before.rsplit('\n').next().unwrap().encode_utf16().count()).unwrap();
+        messages.push(json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":i+2},"contentChanges":[{"text":format!("{before}{after}")}]}}));
+        messages.push(request(&i.to_string(), "hover", uri, line, column));
+    }
+    let replies = exchange(
+        dir,
+        &messages,
+        &json!({"capabilities":{},"initializationOptions":{"diagnosticsDelay":"1m"}}),
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+    let zero = json!({"line":0,"character":0});
+    for (i, (marked, markdown)) in cases.iter().enumerate() {
+        let id = i.to_string();
+        let reply = replies.iter().find(|r| r["id"] == id).unwrap();
+        let want = if markdown.is_empty() {
+            Value::Null
+        } else {
+            json!({"contents":{"kind":"markdown","value":markdown},"range":{"start":zero,"end":zero}})
+        };
+        assert_eq!(reply.get("result"), Some(&want), "{marked}");
+    }
+}
+
+fn hover_workspace(version: &str) -> std::path::PathBuf {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("cue hover {version} {}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(dir.join("cue.mod")).unwrap();
+    fs::write(
+        dir.join("cue.mod/module.cue"),
+        format!("module: \"example.org/test@v0\"\nlanguage:version:\"{version}\"\n"),
+    )
+    .unwrap();
+    fs::write(dir.join("a.cue"), "package p\n").unwrap();
+    dir
+}
+
+#[test]
+fn hover_legacy_list_aliases() {
+    // Prefix aliases were valid through CUE v0.17.
+    let dir = hover_workspace("v0.17.0");
+    let uri = format!("file://{}/a.cue", dir.display()).replace(' ', "%20");
+    check_hovers(
+        &dir,
+        &uri,
+        &[
+            ("l: [A=‸ 5, A]\nl: [6, 7]\n", "Unified with: `6`"),
+            (
+                "package p\nl: [A=5, A]\nl: [‸6, 7]\n",
+                "Unified with: `A=5`",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn hover_during_edits() {
+    use std::fs;
+    let dir = hover_workspace("v0.18.0");
+    fs::create_dir(dir.join("lib")).unwrap();
+    fs::write(
+        dir.join("lib/service.cue"),
+        "package lib\n// Service port.\nport: 5\nport: int\n#S: n: int\n",
+    )
+    .unwrap();
+
+    // Go resolves the relative filenames of standard library definitions
+    // against the server's working directory. Project files retain their URI.
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let cwd = format!("file://{}", dir.canonicalize().unwrap().display()).replace(' ', "%20");
+    let uri = format!("{root}/a.cue");
+    let cases: &[(&str, &str)] = &[
+        ("package p\nx: 5\nx: int\nx: ‸\n", "Unified with: `5 & int`"),
+        ("package p\nx: 5‸\nx: int\n", "Unified with: `int`"),
+        (
+            "package p\nx: 5\nx: int\ny: ‸x\n",
+            "Unified with: `5 & int`",
+        ),
+        (
+            "package p\nx: y\ny: {a: z, b: 4, c: x}\nz: 3\nx: ‸\n",
+            "Unified with: `{a: 3, b: 4, c: x}`",
+        ),
+        (
+            "package p\nx: 3\ny: 7‸ & (x + 4)\n",
+            "Unified with: `(3 + 4)`",
+        ),
+        (
+            "package p\na: b: x: int\nc: a & {b: x: ‸4}\n",
+            "Unified with: `int`",
+        ),
+        ("package p\nl: [7]\nl: [‸8, 9]\n", "Unified with: `7`"),
+        ("package p\nx: int\nx: len(1 + ‸2)\n", ""),
+        (
+            "package p\n// one\nx: int\n// two\nx: 4\ny: ‸x\n",
+            &format!(
+                "one\n([a.cue line 3]({uri}#L3))\n\ntwo\n([a.cue line 5]({uri}#L5))\n\nUnified with: `int & 4`"
+            ),
+        ),
+        ("package p\n// one\nx: ‸4\n", ""),
+        (
+            "package p\nimport \"example.org/test/lib\"\nx: lib.‸port\n",
+            &format!(
+                "Service port.\n([service.cue line 3]({root}/lib/service.cue#L3))\n\nUnified with: `5 & int`"
+            ),
+        ),
+        (
+            "package p\nimport \"example.org/test/lib\"\nx: lib.#S & {n: ‸4}\n",
+            "Unified with: `int`",
+        ),
+        (
+            "package p\nimport \"strings\"\nx: strings.‸ToUpper(\"hi\")\n",
+            &format!(
+                "```cue\nfunc(s: string) -> string\n```\n\nToUpper returns s with all Unicode letters mapped to their upper case.\n([strings.cue line 167]({cwd}/cue-stdlib/strings.cue#L167))"
+            ),
+        ),
+        (
+            "@experiment(functions)\npackage p\nf: func(x: int) -> int: ‸x + 1\n",
+            "Unified with: `int`",
+        ),
+        (
+            "@experiment(functions)\npackage p\n#F: func(a: int) -> int\nf: #F & func(a: int) -> int: a + 1\nr: f(‸a: 1)\n",
+            "Unified with: `int & int`",
+        ),
+        (
+            "@experiment(functions)\npackage p\n#F: func(a: int) -> int\nf: #F & func(a: int) -> int: ‸a + 1\nr: f(a: 1)\n",
+            "Unified with: `int & int`",
+        ),
+        (
+            "@experiment(functions)\npackage p\nimport \"strings\"\nn: strings.ByteAt(‸b: \"abc\", i: 0)\n",
+            "Unified with: `bytes | string`",
+        ),
+        (
+            "package p\nx: y\n// comment 1\ny: z: 3\n// comment 2\ny: {\n    // comment 3\n    a: int\n}\nx: ‸\n",
+            "Unified with:\n```cue\n{\n  // comment 1\n  z: 3\n} & {\n  // comment 3\n  a: int\n}\n```",
+        ),
+        (
+            "package p\nn: 7\ns: {title: \"🌍\", num: ‸n}\n",
+            "Unified with: `7`",
+        ),
+        (
+            "package p\nx: 1 | 2\nx: int\nx: ‸\n",
+            "Unified with: `(1 | 2) & int`",
+        ),
+    ];
+    check_hovers(&dir, &uri, cases);
+}
+
 #[test]
 fn empty_list_comprehension_references() {
     let dir = std::env::temp_dir().join(format!("cuecue-list-{}", std::process::id()));
