@@ -290,8 +290,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Resolve imports from the local module cache and local replacements.
       Include unsaved edits to dependencies and module replacement rules.
       Editor requests do not download modules.
-- [ ] Complete source-level navigation for incomplete files. Check
-      remaining completion contexts, including JSON and YAML data files.
+- [x] Complete JSON and YAML field names. Preserve JSON quotes and YAML
+      mapping scopes. Exclude variable suggestions in data files. Check
+      341 requests against Go CUE, including incomplete keys and values.
+- [ ] Complete source-level navigation for incomplete files. Check completion
+      against schemas supplied by other packages and YAML document streams
+      that contain a syntax error before the active document.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 

@@ -181,8 +181,15 @@ fn line_error(file: FileId, line: usize, sp: Span, message: String) -> Error {
 }
 
 fn yaml_error(file: FileId, e: &YamlError) -> Error {
-    let at = e.problem_mark.byte;
-    line_error(file, e.line(), span(at, at), e.problem.clone())
+    // Keep the start of the offending token as well as the point where
+    // parsing failed. Editors can still decode the preceding token prefix.
+    let start = e.context_mark.unwrap_or(e.problem_mark).byte;
+    line_error(
+        file,
+        e.line(),
+        span(start, e.problem_mark.byte),
+        e.problem.clone(),
+    )
 }
 
 struct Composer<'a> {
@@ -256,7 +263,18 @@ impl<'a> Composer<'a> {
         }
         let mut stack: Vec<usize> = Vec::new();
         let root = loop {
-            let ev = self.next()?;
+            let ev = self.next().map_err(|mut err| {
+                // With no first element the parser reports the missing
+                // token. Include the unmatched opener in the error span.
+                if let Some(&id) = stack.last()
+                    && self.nodes[id].flow
+                    && self.nodes[id].children.is_empty()
+                    && let Some(span) = &mut err.span
+                {
+                    span.start = span.start.min(self.nodes[id].span.start);
+                }
+                err
+            })?;
             let (start, end) = (ev.start, ev.end);
             let new = match ev.ev {
                 Ev::Scalar {

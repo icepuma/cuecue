@@ -276,17 +276,112 @@ fn completion_during_edits() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+fn marked_text(marked: &str) -> (String, u32, u32) {
+    let (before, after) = marked.split_once('‸').unwrap();
+    let line = u32::try_from(before.matches('\n').count()).unwrap();
+    let column = u32::try_from(before.rsplit('\n').next().unwrap().encode_utf16().count()).unwrap();
+    (format!("{before}{after}"), line, column)
+}
+
+#[test]
+fn data_file_completion() {
+    // Replace from the specified column to the cursor. In JSON this includes
+    // the opening quote. No variable suggestions are valid in data files.
+    let cases: &[(&str, &str, u32, &[&str])] = &[
+        (
+            "json",
+            r#"{"alpha":1, "b‸eta":2}"#,
+            12,
+            &["\"alpha\"", "\"beta\""],
+        ),
+        ("json", r#"{"alpha":1, ‸}"#, 12, &["\"alpha\""]),
+        ("json", r#"{"a":1, "b":{"c":3, ‸}}"#, 20, &["\"c\""]),
+        (
+            "json",
+            r#"{"a":1, "b":{"d": 3,"c‸ount":3},"other":4}"#,
+            20,
+            &["\"count\"", "\"d\""],
+        ),
+        (
+            "json",
+            r#"{"x": [{ "first": 1, "la‸st": 2}]}"#,
+            21,
+            &["\"first\"", "\"last\""],
+        ),
+        ("json", r#"{"🌍":1,"na‸me":2}"#, 8, &["\"name\"", "\"🌍\""]),
+        ("json", r#"{"alpha":1,"beta":‸2}"#, 18, &[]),
+        ("json", r#"{"a":"ab‸cd","b":1}"#, 8, &[]),
+        ("yaml", "one: 1\n‸", 0, &["one"]),
+        ("yaml", "a: 1\nb: ‸", 3, &[]),
+        ("yaml", "a: 1\n‸b: [", 0, &["a", "b"]),
+        ("yaml", "a: 1\nb:‸\nc: 3\n", 2, &[]),
+        ("yaml", "a: 1\nb: 2\npa‸", 2, &["a", "b"]),
+        ("yaml", "one: 1\n\"tw‸o\": 2\n", 0, &["one", "two"]),
+        (
+            "yaml",
+            "one: 1\n\"second-key\": 2\n‸",
+            0,
+            &["\"second-key\"", "one"],
+        ),
+        (
+            "yaml",
+            "one: 1\nnested:\n  a: 2\n  b‸eta: 3\nlast: 4\n",
+            2,
+            &["a", "beta"],
+        ),
+        ("yaml", "one: 1\nnested:\n  a: 2\n  ‸\nlast: 4\n", 2, &["a"]),
+        (
+            "yaml",
+            "one: 1\nnested:\n  a: 2\n  beta: 3\nl‸ast: 4\n",
+            0,
+            &["last", "nested", "one"],
+        ),
+        (
+            "yaml",
+            "one: 1\nnested:\n  a: 2\n  b: ‸3\nlast: 4\n",
+            5,
+            &[],
+        ),
+        ("yaml", "one: 1\nb: hel‸lo\n", 6, &[]),
+    ];
+    let dir = editor_workspace("data", "v0.18.0");
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let mut messages = Vec::new();
+    let mut expected = Vec::new();
+    for (i, &(ext, marked, start, names)) in cases.iter().enumerate() {
+        let (text, line, column) = marked_text(marked);
+        let id = format!("case{i}.{ext}");
+        let uri = format!("{root}/{id}");
+        let mut doc = open(&uri, &text, 1);
+        doc["params"]["textDocument"]["languageId"] = json!(ext);
+        messages.push(doc);
+        messages.push(request(&id, "completion", &uri, line, column));
+        let items: Vec<_> = names
+            .iter()
+            .map(|name| json!({"label":name,"kind":5,"textEdit":edit(line,start,column,name)}))
+            .collect();
+        expected.push((id, marked, json!({"isIncomplete":false,"items":items})));
+    }
+    let replies = exchange(
+        &dir,
+        &messages,
+        &json!({"capabilities":{},"initializationOptions":{"diagnosticsDelay":"1m"}}),
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+    for (id, marked, want) in expected {
+        let reply = replies.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!(reply["result"], want, "{marked}");
+    }
+}
+
 // Each edit replaces the document. The marker gives the cursor in the new text.
 // Some buffers are intentionally incomplete, so ask for hover before diagnostics.
 fn check_hovers(dir: &std::path::Path, uri: &str, cases: &[(&str, &str)]) {
     let mut messages = vec![open(uri, "package p\n", 1)];
     for (i, (marked, _)) in cases.iter().enumerate() {
-        let (before, after) = marked.split_once('‸').unwrap();
-        let line = u32::try_from(before.matches('\n').count()).unwrap();
-        let column =
-            u32::try_from(before.rsplit('\n').next().unwrap().encode_utf16().count()).unwrap();
+        let (text, line, column) = marked_text(marked);
         messages.push(json!({"method":"textDocument/didChange","params":{
-            "textDocument":{"uri":uri,"version":i+2},"contentChanges":[{"text":format!("{before}{after}")}]}}));
+            "textDocument":{"uri":uri,"version":i+2},"contentChanges":[{"text":text}]}}));
         messages.push(request(&i.to_string(), "hover", uri, line, column));
     }
     let replies = exchange(
@@ -308,9 +403,9 @@ fn check_hovers(dir: &std::path::Path, uri: &str, cases: &[(&str, &str)]) {
     }
 }
 
-fn hover_workspace(version: &str) -> std::path::PathBuf {
+fn editor_workspace(name: &str, version: &str) -> std::path::PathBuf {
     use std::fs;
-    let dir = std::env::temp_dir().join(format!("cue hover {version} {}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cue {name} {version} {}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     fs::create_dir(dir.join("cue.mod")).unwrap();
     fs::write(
@@ -325,7 +420,7 @@ fn hover_workspace(version: &str) -> std::path::PathBuf {
 #[test]
 fn hover_legacy_list_aliases() {
     // Prefix aliases were valid through CUE v0.17.
-    let dir = hover_workspace("v0.17.0");
+    let dir = editor_workspace("hover", "v0.17.0");
     let uri = format!("file://{}/a.cue", dir.display()).replace(' ', "%20");
     check_hovers(
         &dir,
@@ -343,7 +438,7 @@ fn hover_legacy_list_aliases() {
 #[test]
 fn hover_during_edits() {
     use std::fs;
-    let dir = hover_workspace("v0.18.0");
+    let dir = editor_workspace("hover", "v0.18.0");
     fs::create_dir(dir.join("lib")).unwrap();
     fs::write(
         dir.join("lib/service.cue"),

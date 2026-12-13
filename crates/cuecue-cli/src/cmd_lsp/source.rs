@@ -1,7 +1,9 @@
 //! Source scopes used by the editor. An incomplete value still binds its label.
 //! Lexical lookup sees enclosing scopes, while selectors follow only members.
+mod data;
 mod hover;
 use super::session::{Session, range};
+use cuecue_load::FileKind;
 use cuecue_syntax::{
     FileId, Span,
     ast::{Ast, BinaryOp, Clause, Decl, ExprId, ExprKind as E, Label, Slice, UnaryOp},
@@ -42,6 +44,7 @@ struct Cursor {
 
 #[derive(Default)]
 struct Graph<'a> {
+    encoding: Option<FileKind>,
     hover: Option<hover::Index<'a>>,
     nodes: Vec<Node>,
     cursor: Cursor,
@@ -257,13 +260,16 @@ impl<'a> Graph<'a> {
 
     fn items(&self, src: &str, at: usize) -> Value {
         let mut items = BTreeMap::new();
-        let c = &self.cursor;
+        let yaml = (self.encoding == Some(FileKind::Yaml))
+            .then(|| data::yaml(src, at))
+            .flatten();
+        let c = yaml.as_ref().map_or(&self.cursor, |(cursor, _)| cursor);
         let edit = range(src, c.start, at);
         let mut add = |name: &str, kind: u8, suffix: bool, detail: &str| {
             if name.starts_with("__") {
                 return;
             }
-            let label = if literal::is_valid_ident(name) {
+            let label = if self.encoding != Some(FileKind::Json) && literal::is_valid_ident(name) {
                 name.to_owned()
             } else {
                 literal::go_quote(name)
@@ -281,7 +287,14 @@ impl<'a> Graph<'a> {
             }
             items.insert((label, kind), item);
         };
-        let mut scope = c.vars;
+        if let Some((_, names)) = &yaml {
+            for name in names {
+                add(name, 5, c.suffix, "");
+            }
+        }
+        // Data files cannot reference variables or select their members.
+        let data = matches!(self.encoding, Some(FileKind::Json | FileKind::Yaml));
+        let mut scope = if data { None } else { c.vars };
         let mut visible = HashSet::new();
         while let Some(id) = scope {
             for (name, target) in &self.nodes[id].vars {
@@ -292,7 +305,7 @@ impl<'a> Graph<'a> {
             }
             scope = self.nodes[id].parent;
         }
-        for (root, kind) in [(c.fields, 5), (c.receiver, 6)] {
+        for (root, kind) in [(c.fields, 5), (if data { None } else { c.receiver }, 6)] {
             if let Some(id) = root {
                 for (name, detail) in self.members(id) {
                     add(&name, kind, c.suffix, &detail);
@@ -359,6 +372,8 @@ impl Source<'_> {
                         Label::String(e) => scope::go_unquote(ast[e].span.text(self.src)),
                         _ => None,
                     };
+                    let data_ident = graph.encoding == Some(FileKind::Json)
+                        && label.as_deref().is_some_and(literal::is_valid_ident);
                     let node = if let Some(name) = label {
                         let id = if let Some(&id) = graph.nodes[target].fields.get(&name) {
                             id
@@ -413,8 +428,18 @@ impl Source<'_> {
                         };
                         match f.label {
                             Label::String(i) if self.contains(ast[i].span) => {
-                                cursor.start = ast[i].span.start as usize;
-                                cursor.vars = Some(scope);
+                                let span = ast[i].span;
+                                cursor.start = span.start as usize;
+                                if data_ident && at < span.end as usize {
+                                    cursor.fields = Some(target);
+                                } else if graph.encoding == Some(FileKind::Json)
+                                    && at == cursor.start
+                                {
+                                    cursor.fields = Some(target);
+                                    cursor.suffix = true;
+                                } else {
+                                    cursor.vars = Some(scope);
+                                }
                             }
                             Label::Ident(i) if self.contains(i.span) => {
                                 cursor.start = i.span.start as usize;
@@ -527,7 +552,9 @@ impl Source<'_> {
                         graph.cursor = Cursor::default();
                     } else {
                         graph.cursor.fields = Some(owner);
-                        graph.cursor.suffix = at == expr.span.start as usize;
+                        graph.cursor.suffix = at == expr.span.start as usize
+                            && !(graph.encoding == Some(FileKind::Json)
+                                && graph.nodes[scope].parent == field);
                     }
                 }
                 graph.nodes[node].parent = Some(scope);
@@ -775,11 +802,15 @@ impl Source<'_> {
 
 impl Session {
     pub(super) fn source_query(&self, uri: &str, src: &str, at: usize, hover: bool) -> Value {
-        let package = self.source_package(uri, src).ok();
         let mut graph = Graph {
+            encoding: FileKind::of_path(uri),
             hover: hover.then(hover::Index::default),
             ..Graph::default()
         };
+        if !hover && graph.encoding == Some(FileKind::Yaml) {
+            return graph.items(src, at);
+        }
+        let package = self.source_package(uri, src).ok();
         if let Some(pkg) = &package
             && let Some(instance) = &pkg.instance
         {
