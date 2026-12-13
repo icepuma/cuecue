@@ -36,3 +36,13 @@ literal. The real and imaginary parts are valid outputs.
 
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
 allocations) are not correctness shortcuts and stay until a benchmark says otherwise.
+
+## Open differences from Go CUE v0.18.0
+
+- The [standalone export checks](STATUS.md#standalone-export-checks) keep
+  four timeouts as failures. Go exceeds 10 seconds on all three issue 4603
+  inputs and the large inline union in issue 4540. Rust finishes all four.
+  The issue 4603 tests check each result. The large inline union produces
+  the same 15 tasks as the equivalent named definition in Go.
+- Some debug formats for a CUE node, such as `%#v`, include process addresses
+  in Go. These addresses change between runs. Rust does not print them.

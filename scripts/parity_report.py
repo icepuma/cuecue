@@ -1,6 +1,9 @@
 """Builds docs/PARITY.md from the raw suite output of scripts/parity-report.sh.
 
-Usage: parity_report.py RAW_DIR COMMIT [CUECUE_BINARY] > PARITY.md
+Usage: parity_report.py RAW_DIR|NEXTEST_LOG COMMIT [CUECUE_BINARY] > PARITY.md
+
+A combined nextest log must include the output of each passing test. Use the
+raw directory for failed runs so the per-case differences are available.
 
 Every failing case is grouped by a cause computed from the shape of its diff, and given
 an owning crate. Both are a first triage from fixed rules (see `classify_*`), not a
@@ -21,7 +24,35 @@ COMMIT = sys.argv[2] if len(sys.argv) > 2 else "?"
 NO_RESULT = "no result (see log)"
 
 
+def nextest_logs(path):
+    """Separate the captured suite output from other tests with similar summaries."""
+    text = path.read_text(errors="replace")
+    summary = re.search(r"^ +Summary \[.*?\] (\d+) tests run: \1 passed(?: \(.*?\))?, 0 skipped$", text, re.M)
+    records = re.split(r"^ +PASS +\[.*?\] +\( *\d+/\d+\) ", text, flags=re.M)[1:]
+    if not summary or len(records) != int(summary.group(1)):
+        raise SystemExit("Expected a complete passing nextest run with no skipped tests")
+    logs = defaultdict(list)
+    for block in records:
+        test, _, output = block.partition("\n")
+        if test.startswith("cuecue-schema::"):
+            name = "schema.log"
+        else:
+            name = {
+                "cuecue-conformance::corpus corpus": "conformance.log",
+                "cuecue-cli::export_corpus export_corpus": "export.log",
+                "cuecue-cli::script scripts": "scripts.log",
+            }.get(test)
+        if name:
+            logs[name].append(re.sub("^    ", "", output, flags=re.M))
+    return {name: "\n".join(parts) for name, parts in logs.items()}, summary.group(1)
+
+
+LOGS, TEST_COUNT = nextest_logs(RAW) if RAW.is_file() else ({}, None)
+
+
 def read(name):
+    if TEST_COUNT:
+        return LOGS.get(name, "")
     p = RAW / name
     return p.read_text(errors="replace") if p.exists() else ""
 
@@ -141,13 +172,6 @@ def conformance():
             w = lines[1][len("want: ") :] if len(lines) > 1 else ""
             g = lines[2][len("got:  ") :] if len(lines) > 2 else ""
             rows.append((case, "exported value differs", "eval", first_diff(w, g)))
-        elif head.startswith("unexpected error: unsupported"):
-            # The embedding-API runner takes no CLI flags or qualifiers; the export suite
-            # runs these cases through the CLI.
-            rows.append(
-                (case, "CLI-only arguments (covered by the export suite)", "conformance runner",
-                 f"`{cut(head[len('unexpected error: '):])}`")
-            )
         elif head.startswith("unexpected error"):
             loader = re.search(r"cannot find package|import|module", why)
             rows.append(
@@ -162,12 +186,16 @@ def conformance():
             rows.append((case, "cue fails, cuecue succeeds", "eval", f"`{cut(head)}`"))
         else:
             rows.append((case, "other", "eval", f"`{cut(head)}`"))
-    table = re.findall(r"^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/(\d+)$", read("conformance.log"), re.M)
-    total = [sum(int(r[i]) for r in table) for i in range(1, 7)]
-    summary = (
-        f"{total[1]}/{total[0] - total[3]} pass ({total[3]} skipped), "
-        f"error messages {total[4]}/{total[5]} exact" if table else NO_RESULT
-    )
+    # Report::table prints suite, total, pass, fail, and matching/compared messages.
+    table = re.findall(r"^ *\S+ +(\d+) +(\d+) +(\d+) +(\d+)/(\d+) *$", read("conformance.log"), re.M)
+    if not table:
+        return NO_RESULT, rows
+    total, passed, failed, matched, compared = (sum(map(int, col)) for col in zip(*table))
+    if passed + failed != total or matched > compared:
+        raise SystemExit("Inconsistent conformance totals")
+    if len(rows) != failed + compared - matched:
+        raise SystemExit("The conformance failure details do not match the suite totals")
+    summary = f"{passed}/{total} pass, error messages {matched}/{compared} exact"
     return summary, rows
 
 
@@ -183,8 +211,8 @@ def export():
         else:
             cause, owner = "--out yaml differs", "encoding"
         rows.append((f"{case} ({kind})", cause, owner, first_diff(want, got)))
-    m = re.search(r"^export corpus: .*$", read("export.log"), re.M)
-    return (m.group(0)[len("export corpus: ") :] if m else NO_RESULT), rows
+    m = re.search(r"^(?:test export_corpus \.\.\. )?export corpus: (.*)$", read("export.log"), re.M)
+    return (m.group(1) if m else NO_RESULT), rows
 
 
 SCRIPT_OWNERS = [
@@ -228,8 +256,8 @@ def scripts():
                 g, w = parts[2], parts[4]
         summary = first_diff(w, g) if (w or g) else f"`{cut(' '.join(lines[1:3]))}`"
         rows.append((name, f"{cause}: `{cut(cmd, 60)}`" if cause == "other" else cause, owner, summary))
-    m = re.search(r"^scripts: .*$", read("scripts.log"), re.M)
-    return (m.group(0)[len("scripts: ") :] if m else NO_RESULT), rows
+    m = re.search(r"^(?:test scripts \.\.\. )?scripts: (.*)$", read("scripts.log"), re.M)
+    return (m.group(1) if m else NO_RESULT), rows
 
 
 def schema():
@@ -245,12 +273,14 @@ def schema():
         if not m:
             continue
         suite = m.group(1)
+        if TEST_COUNT and m.group(2) != m.group(3):
+            raise SystemExit(f"Use raw suite logs to diagnose differences in {suite}")
         sums.append(f"{suite} {m.group(2)}/{m.group(3)}")
         for name, body in pending:
             w, g = want_got(body)
             rows.append((f"{suite}: {name}", suite, "schema", first_diff(w, g)))
         pending = []
-    return ("; ".join(sums) if sums else NO_RESULT), rows
+    return ("<br>".join(sums) if sums else NO_RESULT), rows
 
 
 def main():
@@ -261,13 +291,18 @@ def main():
         ("Schema ratchets", schema()),
     ]
     print("# Parity with cue v0.18.0\n")
-    print(
-        f"Generated by `scripts/parity-report.sh` at {COMMIT}.\n"
-        "The report groups differences by their first visible symptom. Check the cause before you make a change.\n"
-    )
+    if TEST_COUNT:
+        if any(summary == NO_RESULT for _, (summary, _) in suites):
+            raise SystemExit("Missing suite output. Run nextest with --success-output immediate")
+        print(f"Generated by `scripts/parity_report.py` at {COMMIT}.")
+        print(f"All {TEST_COUNT} tests in the nextest run passed. No tests were skipped.\n")
+    else:
+        print(f"Generated by `scripts/parity-report.sh` at {COMMIT}.\n")
+    print("The results apply to the cases below. They do not establish full feature parity.\n")
     print("| Suite | Result | Failing |\n|---|---|---|")
     for title, (summary, rows) in suites:
-        print(f"| {title} | {summary} | {len(rows)} |")
+        failing = "—" if summary == NO_RESULT and not rows else len(rows)
+        print(f"| {title} | {summary} | {failing} |")
     if all(summary != NO_RESULT and not rows for _, (summary, rows) in suites):
         return
     # Report both suite totals. List a shared diagnostic only once when the
@@ -365,11 +400,14 @@ def report_stats():
     print("\n## Evaluation statistics (`CUE_STATS_FILE`)\n")
     path = RAW / "stats.json"
     if len(sys.argv) > 3:
-        path.write_text(json.dumps(measure_stats(sys.argv[3]), indent=2))
-    if not path.exists():
+        runs = measure_stats(sys.argv[3])
+        if not TEST_COUNT:
+            path.write_text(json.dumps(runs, indent=2))
+    elif path.exists():
+        runs = json.loads(path.read_text())
+    else:
         print("No counter measurements in the suite logs.")
         return
-    runs = json.loads(path.read_text())
     gaps = []
     for cmd, source, go, rust in runs:
         diff = [f"{k} {go.get(k, '-')}/{rust.get(k, '-')}" for k in sorted(go.keys() | rust.keys())

@@ -133,6 +133,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare traversal paths, kinds and concrete values with Go for 58
       inputs, including all 19 inputs in `TestWalk`. Keep the parent path
       through shared structs. Check callbacks when a caller omits a subtree.
+- [x] Convert CUE numbers to a signed binary significand and exponent with
+      `Context::float`. Use the default rounding mode of Go's `big.Float`
+      (nearest, ties to even). Share the float64 range check with TOML.
 - [x] Build lists from existing values with `Context::new_list`. Keep defaults,
       constraints and references. Return typed path selectors with `Context::path`.
       Preserve package scopes and distinguish wildcards from literal fields.
@@ -356,6 +359,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Report syntax errors before resolving imports from invalid files.
       Report both invalid package names and missing modules. Resolve imports
       before reading embedded files.
+- [x] Check the type of the first argument of `make` before the argument
+      count. Report size errors in operand order. Add 92 regression cases.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
@@ -467,6 +472,11 @@ output differences below now match Go CUE v0.18.0. Six inputs timed out at that 
       in 9.63 seconds. The sampled peak was 2,593 MiB. The previous full
       comparison matched 2,358 of 2,363 inputs, including one Rust timeout
       on this case among the five differences.
+
+The latest full comparison matched 2,359 of 2,363 inputs. Rust finished
+all inputs. Go exceeded the 10-second limit on the three issue 4603 inputs
+and the large inline union in issue 4540. All other exit codes, output
+bytes and diagnostics matched.
 
 ### Not started
 
