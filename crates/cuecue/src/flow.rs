@@ -361,7 +361,7 @@ impl Controller {
         for &l in labels {
             cur = ctx.rt.lookup_label(cur, l)?;
         }
-        Some(Value(cur))
+        Some(Value::new(cur))
     }
 
     /// Go's `updateTaskResults`: adds the results of task `i` to the configuration.
@@ -373,7 +373,7 @@ impl Controller {
     ) -> Result<(), TaskError> {
         let x = data_expr(ctx, d, 0)?;
         let v = ctx.rt.host_fill(&self.tasks[i].labels, x);
-        self.fills.push(Value(v));
+        self.fills.push(Value::new(v));
         Ok(())
     }
 
@@ -407,17 +407,16 @@ pub fn fill_task(
     d: &Data,
 ) -> Result<Value, TaskError> {
     let x = data_expr(ctx, d, 0)?;
-    let mut labels = ctx.rt.path_labels(task.0);
+    let mut labels = ctx.path_labels(task);
     labels.push(ctx.rt.string_label(field));
-    let root = Value(ctx.rt.root_of(task.0));
-    let v = Value(ctx.rt.host_fill(&labels, x));
+    let root = Value::new(ctx.rt.root_of(task.0));
+    let v = Value::new(ctx.rt.host_fill(&labels, x));
     Ok(ctx.unify(&[root, v]))
 }
 
 /// The names of the fields from the configuration's root to `v`, as a [`Config::root`].
 pub fn field_path(ctx: &Context, v: Value) -> Vec<String> {
-    ctx.rt
-        .path_labels(v.0)
+    ctx.path_labels(v)
         .into_iter()
         .map(|l| ctx.rt.label_name(l))
         .collect()

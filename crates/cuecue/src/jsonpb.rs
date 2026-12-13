@@ -122,7 +122,7 @@ impl Rewriter<'_> {
                     .ctx
                     .rt
                     .template_field(schema.0, &sel)
-                    .map(|x| (Value(x), selector(&sel))),
+                    .map(|x| (Value::new(x), selector(&sel))),
             };
             let Some((x, seg)) = found else { continue };
             let p = join(path, &seg);
@@ -139,7 +139,7 @@ impl Rewriter<'_> {
                         node.x = X::Raw(s);
                         return;
                     }
-                    if !self.is_concrete(d)
+                    if !self.ctx.is_concrete(d)
                         && let Some(z) = zero_value(self.ctx.incomplete_kind(schema))
                     {
                         node.x = z;
@@ -269,11 +269,6 @@ impl Rewriter<'_> {
         });
     }
 
-    /// Go's `Value.IsConcrete`: a concrete value, or an error that is not incomplete.
-    fn is_concrete(&mut self, v: Value) -> bool {
-        self.ctx.kind(v) != Kind::BOTTOM || self.ctx.is_error(v)
-    }
-
     /// `v.Syntax(cue.Final())` of a concrete `v`.
     fn concrete_syntax(&mut self, v: Value) -> Option<String> {
         if self.ctx.kind(v) == Kind::BOTTOM {
@@ -336,7 +331,7 @@ pub(crate) fn match_by_symbol(ctx: &mut Context, v: Value, name: &str) -> Option
         }
     }
     let d = ctx.rt.dereference(v.0)?;
-    match_symbol(ctx, Value(d), name)
+    match_symbol(ctx, Value::new(d), name)
 }
 
 fn match_symbol(ctx: &mut Context, v: Value, name: &str) -> Option<i64> {

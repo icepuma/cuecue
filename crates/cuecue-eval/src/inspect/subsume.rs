@@ -357,37 +357,32 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// The kind of `v` if it is concrete (Go's `Value.Kind`), default applied: a struct or
-    /// list literal counts, a value with only validators or bounds is `BOTTOM`.
+    /// Go's `Value.Kind` checks the value itself before selecting a default.
     pub fn kind(&mut self, v: VertexId) -> Kind {
-        if let Some(l) = self.literal(v) {
-            return match l {
-                Literal::Null => Kind::NULL,
-                Literal::Bool(_) => Kind::BOOL,
-                Literal::Num(n) if n.is_int() => Kind::INT,
-                Literal::Num(_) => Kind::FLOAT,
-                Literal::String(_) => Kind::STRING,
-                Literal::Bytes(_) => Kind::BYTES,
-            };
-        }
-        let w = self.resolved(v);
-        let w = if self.eng.store.v(w).is_disjunction {
-            match self.eng.default_vertex(w) {
-                Some(d) => self.resolved(d),
-                None => return Kind::BOTTOM,
-            }
-        } else {
-            w
-        };
+        self.eng.finalize(v);
+        let w = self.eng.store.deref(v);
         let x = self.eng.store.v(w);
-        if x.err.as_ref().is_some_and(|e| !e.is_incomplete()) {
+        if x.is_disjunction || self.eng.fault(w).is_some() {
             Kind::BOTTOM
         } else if x.is_list {
             Kind::LIST
         } else if x.is_struct {
             Kind::STRUCT
+        } else if let Some(s) = &x.scalar
+            && s.is_concrete_scalar()
+        {
+            s.scalar_kind()
         } else {
             Kind::BOTTOM
         }
+    }
+
+    /// Terminal errors count as concrete. Constraints and incomplete errors do not.
+    pub fn is_concrete(&mut self, v: VertexId) -> bool {
+        !self.kind(v).is_bottom()
+            || self
+                .eng
+                .fault(v)
+                .is_some_and(|(_, err)| !err.is_incomplete())
     }
 }

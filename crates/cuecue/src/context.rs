@@ -14,9 +14,16 @@ use crate::error::{Diagnostic, Error};
 
 /// A value in a [`Context`] (a cheap handle).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Value(pub(crate) VertexId);
+pub struct Value(
+    pub(crate) VertexId,
+    pub(crate) Option<std::num::NonZeroUsize>,
+);
 
 impl Value {
+    pub(crate) fn new(id: VertexId) -> Self {
+        Self(id, None)
+    }
+
     /// The value as a builtin result (see [`Context::in_call`]).
     pub fn to_builtin(self) -> crate::builtin::Val {
         crate::builtin::Val::vertex(self.0)
@@ -92,6 +99,10 @@ type Remap = (String, Vec<(u32, u32)>);
 pub struct Context {
     pub(crate) rt: Runtime,
     files: Vec<SrcFile>,
+    // Go's linkParent preserves the path through a shared value. Intern
+    // each parent once so repeated walks reuse the same handles.
+    parents: Vec<Value>,
+    parent_ids: HashMap<Value, std::num::NonZeroUsize>,
     pkgs: HashMap<String, PkgId>,
     /// The import path each imported package was first written as, by package key.
     import_paths: HashMap<String, String>,
@@ -171,7 +182,7 @@ impl Context {
         call.with_runtime(|rt, args| {
             let mut ctx = Context::with_registry(Registry::default());
             std::mem::swap(&mut ctx.rt, rt);
-            let args: Vec<Value> = args.iter().map(|&v| Value(v)).collect();
+            let args: Vec<Value> = args.iter().map(|&v| Value::new(v)).collect();
             let r = f(&mut ctx, &args);
             std::mem::swap(&mut ctx.rt, rt);
             r
@@ -183,9 +194,35 @@ impl Context {
         self.rt.stats()
     }
 
+    pub(crate) fn child(&mut self, parent: Value, id: VertexId) -> Value {
+        if parent.1.is_none() && self.rt.parent(id) == Some(parent.0) {
+            return Value::new(id);
+        }
+        let link = *self.parent_ids.entry(parent).or_insert_with(|| {
+            self.parents.push(parent);
+            std::num::NonZeroUsize::new(self.parents.len()).expect("just added a parent")
+        });
+        Value(id, Some(link))
+    }
+
+    pub(crate) fn linked_parent(&self, v: Value) -> Option<Value> {
+        v.1.map(|i| self.parents[i.get() - 1])
+    }
+
+    pub(crate) fn path_labels(&self, mut v: Value) -> Vec<cuecue_eval::Label> {
+        let mut tail = Vec::new();
+        while let Some(parent) = self.linked_parent(v) {
+            tail.push(self.rt.label(v.0));
+            v = parent;
+        }
+        let mut path = self.rt.path_labels(v.0);
+        path.extend(tail.into_iter().rev());
+        path
+    }
+
     /// The package or file value `v` is part of, which references within it are relative to.
     pub fn root_of(&self, v: Value) -> Value {
-        Value(self.rt.root_of(v.0))
+        Value::new(self.rt.root_of(v.0))
     }
 
     /// A context with the given builtin packages (stdlib, host packages).
@@ -196,6 +233,8 @@ impl Context {
         Context {
             rt,
             files: Vec::new(),
+            parents: Vec::new(),
+            parent_ids: HashMap::new(),
             pkgs: HashMap::new(),
             import_paths: HashMap::new(),
             anon: 0,
@@ -276,7 +315,7 @@ impl Context {
     /// Like [`Context::build`], placing data documents as `opts` says.
     pub fn build_with(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Value, Error> {
         let id = self.compile_instance(inst, None, None)?;
-        let root = Value(self.rt.root(id));
+        let root = Value::new(self.rt.root(id));
         if inst.data.is_empty() {
             return Ok(root);
         }
@@ -408,7 +447,7 @@ impl Context {
                         ));
                     };
                     let mut node = crate::jsonpb::Node::new(doc);
-                    let path = self.rt.path_of(schema.0);
+                    let path = self.path_string(schema);
                     self.pb_rewrite(schema, &path, &mut node, fi)?;
                     Some(node)
                 } else {
@@ -594,7 +633,7 @@ impl Context {
             };
             v = x;
         }
-        let mut path = self.rt.path_of(v.0);
+        let mut path = self.path_string(v);
         if list {
             let Some(x) = self.any_element(v) else {
                 return Ok(());
@@ -833,7 +872,7 @@ impl Context {
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }
-        Ok(Value(self.rt.root(id)))
+        Ok(Value::new(self.rt.root(id)))
     }
 
     /// Compiles CUE expression `expr` in the scope of `scope`: identifiers refer to its
@@ -850,6 +889,16 @@ impl Context {
         scope: Value,
         expr: &str,
         display: &str,
+    ) -> Result<Value, Error> {
+        self.expression_in(scope, expr, display, true)
+    }
+
+    fn expression_in(
+        &mut self,
+        scope: Value,
+        expr: &str,
+        display: &str,
+        infer_imports: bool,
     ) -> Result<Value, Error> {
         let fi = self.add_file(display.into(), expr, vec![(0, 0)]);
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
@@ -886,9 +935,61 @@ impl Context {
                 ));
             }
         }
-        let (prefix, r) = self.rt.resolve_expr(scope.0, file, expr);
-        self.files[fi].remap = vec![(prefix, 0)];
-        r.map(Value).map_err(|errs| self.compile_errors(&errs))
+        let mut scopes = Vec::new();
+        let mut current = Some(scope);
+        while let Some(v) = current {
+            scopes.push(v.0);
+            current = self.parent(v);
+        }
+        scopes.reverse();
+        let source = SourceFile {
+            file,
+            ast: &p.ast,
+            src: expr,
+        };
+        self.rt
+            .scoped_expression(&scopes, source, infer_imports)
+            .map(Value::new)
+            .map_err(|errs| self.compile_errors(&errs))
+    }
+
+    /// Compile an expression at the longest existing prefix of the path,
+    /// then fill that path. Names can refer to fields in enclosing scopes.
+    pub fn fill_expr(
+        &mut self,
+        base: Value,
+        path: &[crate::Selector<'_>],
+        expr: &str,
+    ) -> Result<Value, Error> {
+        let mut scope = base;
+        for &sel in path {
+            let Some(v) = self.lookup_path(scope, &[sel]) else {
+                break;
+            };
+            scope = v;
+        }
+        let value = self.expression_in(scope, expr, "--expression", false)?;
+        self.fill_path(base, path, value)
+    }
+
+    /// Unify `base` with `value` at a path, leaving both inputs unchanged.
+    /// Both values must belong to this context. An empty path unifies the
+    /// values directly. A wildcard constrains all matching fields or elements.
+    ///
+    /// # Errors
+    ///
+    /// An invalid selector returns an error. As with [`Context::unify`],
+    /// conflicts are part of the resulting value.
+    pub fn fill_path(
+        &mut self,
+        base: Value,
+        path: &[crate::Selector<'_>],
+        value: Value,
+    ) -> Result<Value, Error> {
+        self.rt
+            .fill_path(base.0, path, value.0)
+            .map(Value::new)
+            .map_err(Error::msg)
     }
 
     /// The unification of `values` (`a & b`).
@@ -897,17 +998,17 @@ impl Context {
             return *v;
         }
         let ids: Vec<_> = values.iter().map(|v| v.0).collect();
-        Value(self.rt.unify(&ids))
+        Value::new(self.rt.unify(&ids))
     }
 
     /// Unify two open operands and check the resulting fields against `accept`.
     pub fn unify_accept(&mut self, v: Value, w: Value, accept: Value) -> Value {
-        Value(self.rt.unify_accept(v.0, w.0, accept.0))
+        Value::new(self.rt.unify_accept(v.0, w.0, accept.0))
     }
 
     /// `v` unified with `w`, keeping the path of `v` (Go's `Value.Unify`).
     pub fn unify_at(&mut self, v: Value, w: Value) -> Value {
-        Value(self.rt.unify_at(v.0, w.0))
+        Value::new(self.rt.unify_at(v.0, w.0))
     }
 
     fn compile_errors(&self, errs: &[cuecue_eval::CompileError]) -> Error {
@@ -944,14 +1045,33 @@ impl Context {
     /// The regular field `name` of `v` (Go's `LookupPath(MakePath(Str(name)))`), if it
     /// exists.
     pub fn lookup_field(&mut self, v: Value, name: &str) -> Option<Value> {
-        let l = self.rt.string_label(name);
-        self.rt.lookup_label(v.0, l).map(Value)
+        self.lookup_path(v, &[crate::Selector::Field(name)])
+    }
+
+    /// Look up a path of typed selectors. Optional and required selectors
+    /// also match field constraints. An absent path returns `None`.
+    pub fn lookup_path(&mut self, mut v: Value, path: &[crate::Selector<'_>]) -> Option<Value> {
+        for &sel in path {
+            let id = self.rt.select(v.0, sel)?;
+            v = self.child(v, id);
+        }
+        Some(v)
     }
 
     /// Looks up a field path such as `a.b.#c`.
-    pub fn lookup(&mut self, v: Value, path: &str) -> Option<Value> {
-        let parts: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
-        self.rt.lookup_path(v.0, &parts).map(Value)
+    pub fn lookup(&mut self, mut v: Value, path: &str) -> Option<Value> {
+        let scope = self.rt.package_scope(self.root_of(v).0);
+        for name in path.split('.').filter(|s| !s.is_empty()) {
+            let sel = if name.starts_with('#') {
+                crate::Selector::Definition(name)
+            } else if name.starts_with('_') {
+                crate::Selector::Hidden(name, &scope)
+            } else {
+                crate::Selector::Field(name)
+            };
+            v = self.lookup_path(v, &[sel])?;
+        }
+        Some(v)
     }
 
     /// Where the field at dotted `path` (`a.b`, `a.b[0]`) below `v` is declared, as `cue`
@@ -1239,14 +1359,14 @@ impl Context {
     /// not used.
     pub fn build_in(&mut self, inst: &Instance, scope: Value) -> Result<Value, Error> {
         let id = self.compile_instance(inst, None, Some(scope))?;
-        Ok(Value(self.rt.root(id)))
+        Ok(Value::new(self.rt.root(id)))
     }
 
     /// The unification of the regular fields of `values`, without definitions, hidden
     /// fields or closedness (Go's `cue.Merge` of instances).
     pub fn merge(&mut self, values: &[Value]) -> Value {
         let ids: Vec<_> = values.iter().map(|v| v.0).collect();
-        Value(self.rt.merge(&ids))
+        Value::new(self.rt.merge(&ids))
     }
 
     fn compile_instance(

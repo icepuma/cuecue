@@ -227,7 +227,7 @@ impl Context {
 
     /// The path of `v` as errors print it (`a.b.0`).
     pub(crate) fn error_path(&self, v: Value) -> String {
-        self.rt.path_string(&self.rt.path_labels(v.0))
+        self.rt.path_string(&self.path_labels(v))
     }
 
     /// Where `v` is written (Go's `Value.Pos`): the label of the field that declares it, or
@@ -252,7 +252,7 @@ impl Context {
     /// Go's `Value.Err`: the error `v` evaluated to, if any.
     pub fn value_err(&mut self, v: Value) -> Option<TaskError> {
         let (x, b) = self.rt.child_error(v.0)?;
-        Some(self.bottom_error(Value(x), &b))
+        Some(self.bottom_error(Value::new(x), &b))
     }
 
     /// Go's `Value.checkKind` after `Default`: an error unless `v` is a concrete value of
@@ -356,7 +356,7 @@ impl Context {
             .into_iter()
             .filter(|f| !f.optional && !f.required && !f.is_definition())
             .filter(|f| f.label.as_index().is_none() && (hidden || !f.is_hidden()))
-            .map(|f| (f.name, Value(f.value)))
+            .map(|f| (f.name, self.child(v, f.value)))
             .collect()
     }
 
@@ -382,14 +382,14 @@ impl Context {
             .fields(v.0)
             .into_iter()
             .filter(|f| f.label.as_index().is_some())
-            .map(|f| Value(f.value))
+            .map(|f| Value::new(f.value))
             .collect()
     }
 
     /// The value of member `name` of builtin package `pkg` (`tool/exec`, `Run`).
     pub fn builtin(&mut self, pkg: &str, name: &str) -> Option<Value> {
         let id = self.rt.builtin_package(pkg)?;
-        let root = Value(self.rt.root(id));
+        let root = Value::new(self.rt.root(id));
         self.lookup_field(root, name)
     }
 
@@ -430,7 +430,7 @@ impl Context {
 
     /// Go's `Value.Path().String()` of `v` (`a.b[0]`).
     pub fn path_string(&self, v: Value) -> String {
-        self.rt.path_of(v.0)
+        self.rt.format_path(&self.path_labels(v))
     }
 }
 

@@ -26,12 +26,17 @@ use crate::value::Value;
 pub enum Selector<'a> {
     /// A regular string label, including names that start with # or _.
     Field(&'a str),
+    /// An optional regular field (`a?:`).
+    Optional(&'a str),
+    /// A required regular field (`a!:`).
+    Required(&'a str),
     Index(u32),
     AnyString,
     AnyIndex,
-    /// Definitions, hidden fields and pattern constraints are always permitted.
-    Definition,
-    Hidden,
+    /// A definition name, with or without the leading `#`.
+    Definition(&'a str),
+    /// A hidden field or definition and its package ID.
+    Hidden(&'a str, &'a str),
     Pattern,
 }
 
@@ -120,6 +125,29 @@ impl Runtime {
     pub(crate) fn resolved(&mut self, v: VertexId) -> VertexId {
         self.eng.expand(v);
         self.eng.store.deref(v)
+    }
+
+    /// The regular members of a struct in export order, or list elements in index order.
+    pub fn walk_members(&mut self, v: VertexId) -> (VertexId, Vec<VertexId>) {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        // Go's List iterator takes the dereferenced list as its parent.
+        // Struct iteration retains the reference that led to the struct.
+        if x.is_list {
+            let elements = x
+                .arcs
+                .iter()
+                .copied()
+                .filter(|&a| self.eng.store.v(a).label.as_index().is_some())
+                .collect();
+            return (w, elements);
+        }
+        let mut arcs = self.eng.field_order(w);
+        arcs.retain(|&a| {
+            let child = self.eng.store.v(a);
+            child.arc_type == ArcType::Member && child.label.is_regular()
+        });
+        (v, arcs)
     }
 
     /// The fields of a struct (or elements of a list) in declaration order, including
@@ -504,11 +532,13 @@ impl Runtime {
     /// Whether a selector is permitted, even if it is absent.
     pub fn allows(&mut self, v: VertexId, selector: Selector<'_>) -> bool {
         let feature = match selector {
-            Selector::Field(name) => Feature::Field(self.string_label(name)),
+            Selector::Field(name) | Selector::Optional(name) | Selector::Required(name) => {
+                Feature::Field(self.string_label(name))
+            }
             Selector::Index(i) => Feature::Index(i),
             Selector::AnyIndex => Feature::AnyIndex,
             Selector::AnyString => Feature::AnyString,
-            Selector::Definition | Selector::Hidden | Selector::Pattern => return true,
+            Selector::Definition(_) | Selector::Hidden(_, _) | Selector::Pattern => return true,
         };
         let w = self.resolved(v);
         self.eng.accepts_feature(w, feature)

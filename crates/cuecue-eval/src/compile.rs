@@ -137,9 +137,6 @@ pub(crate) struct Compiler<'a> {
     /// The file being compiled has `@experiment(functions)`.
     pub(crate) functions: bool,
     try_owner: Option<Pos>,
-    /// Files without a package clause declare their fields across files too (the synthetic
-    /// file of [`crate::Runtime::compile_expr`], which declares the scope's names).
-    pub(crate) anon_file_scope: bool,
     /// Go's `compile.Config.Imports`, used only for expression evaluation.
     pub(crate) inferred: FxMap<String, PkgId>,
     /// The labels of the vertex the package is compiled in the scope of (Go's
@@ -190,7 +187,6 @@ impl<'a> Compiler<'a> {
             legacy_embed: false,
             functions: false,
             try_owner: None,
-            anon_file_scope: false,
             inferred: FxMap::default(),
             outer: FxSet::default(),
             frames: Vec::new(),
@@ -226,6 +222,30 @@ impl<'a> Compiler<'a> {
         out
     }
 
+    /// One enclosing vertex in Go's `compile.Config.Scope`. Each frame
+    /// corresponds to a real evaluation environment, from outer to inner.
+    pub(crate) fn scope(&mut self, labels: impl Iterator<Item = Label>) {
+        self.push_frame(1);
+        for label in labels {
+            let name = label.name(self.int);
+            if cuecue_syntax::literal::is_valid_ident(&name)
+                && Label::ident(self.int, &name, self.pkg) == label
+            {
+                self.bind(&name, Binding::Field(label));
+            }
+        }
+    }
+
+    pub(crate) fn expression(&mut self, source: SourceFile<'a>, x: AstExpr) -> ExprId {
+        self.file = source.file;
+        self.ast = source.ast;
+        self.src = source.src;
+        if !self.legacy_embed {
+            self.prog.explicit_open.push(self.file);
+        }
+        self.expr(x)
+    }
+
     /// Compiles every file to a struct literal expression; the package value is their
     /// unification.
     pub(crate) fn compile_files(&mut self, files: &[SourceFile<'a>]) -> Vec<ExprId> {
@@ -233,7 +253,7 @@ impl<'a> Compiler<'a> {
             // Go's `compileFiles`: an anonymous file (no package or `package _`) declares
             // nothing for other files.
             let anon = f.ast.file.package.is_none_or(|p| f.ast.name(p.name) == "_");
-            if anon && !self.anon_file_scope {
+            if anon {
                 continue;
             }
             for d in &f.ast[f.ast.file.decls] {

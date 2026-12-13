@@ -64,7 +64,7 @@ impl Context {
                 selector: f.selector,
                 optional: f.optional,
                 required: f.required,
-                value: Value(f.value),
+                value: self.child(v, f.value),
                 doc: f.doc,
                 section: f.section,
                 attrs: f.attrs,
@@ -109,7 +109,7 @@ impl Context {
     /// The alternatives of `v` if it is an unresolved disjunction.
     pub fn disjunction(&mut self, v: Value) -> Option<Disjunction> {
         self.rt.disjunction(v.0).map(|d| Disjunction {
-            values: d.values.into_iter().map(Value).collect(),
+            values: d.values.into_iter().map(Value::new).collect(),
             default: d.default,
             references: d.references,
         })
@@ -126,7 +126,7 @@ impl Context {
         self.rt
             .evaluated_disjunction(v.0, defaults)
             .map(|d| Disjunction {
-                values: d.values.into_iter().map(Value).collect(),
+                values: d.values.into_iter().map(Value::new).collect(),
                 default: d.default,
                 references: d.references,
             })
@@ -134,7 +134,7 @@ impl Context {
 
     /// The default of disjunction `v`.
     pub fn default(&mut self, v: Value) -> Option<Value> {
-        self.rt.default(v.0).map(Value)
+        self.rt.default(v.0).map(Value::new)
     }
 
     /// The concrete scalar of `v` (default applied), if any.
@@ -166,7 +166,7 @@ impl Context {
 
     /// The value any regular field of struct `v` must unify with (`[string]: T`).
     pub fn any_field(&mut self, v: Value) -> Option<Value> {
-        self.rt.any_field(v.0).map(Value)
+        self.rt.any_field(v.0).map(Value::new)
     }
 
     /// The pattern constraints `[filter]: value` of struct `v`.
@@ -174,7 +174,7 @@ impl Context {
         self.rt
             .patterns(v.0)
             .into_iter()
-            .map(|(f, x)| (Value(f), Value(x)))
+            .map(|(f, x)| (Value::new(f), Value::new(x)))
             .collect()
     }
 
@@ -184,7 +184,7 @@ impl Context {
         self.rt
             .validators(v.0)
             .into_iter()
-            .map(|(n, args)| (n, args.into_iter().map(Value).collect()))
+            .map(|(n, args)| (n, args.into_iter().map(Value::new).collect()))
             .collect()
     }
 
@@ -196,7 +196,7 @@ impl Context {
 
     /// The value elements past the fixed ones of list `v` must unify with (`[...T]`).
     pub fn any_element(&mut self, v: Value) -> Option<Value> {
-        self.rt.any_element(v.0).map(Value)
+        self.rt.any_element(v.0).map(Value::new)
     }
 
     /// `Some(open)` if `v` is a list.
@@ -218,7 +218,7 @@ impl Context {
     /// (resolved in that conjunct's environment, so it works below an unresolved
     /// disjunction), else `v`. A failed resolution returns an error value at the original path.
     pub fn dereference(&mut self, v: Value) -> Option<Value> {
-        self.rt.dereference(v.0).map(Value)
+        self.rt.dereference(v.0).map(Value::new)
     }
 
     /// The top-level operation of `v` as written and its operands (Go's `Value.Expr`):
@@ -226,7 +226,7 @@ impl Context {
     /// `(Call, [function, args...])`, a value with several conjuncts `And` of them.
     pub fn expr(&mut self, v: Value) -> (Op, Vec<Value>) {
         let (op, a) = self.rt.expr(v.0);
-        (op, a.into_iter().map(Value).collect())
+        (op, a.into_iter().map(Value::new).collect())
     }
 
     /// [`Context::expr`] of `v`'s evaluated value (Go's `v.Eval().Expr()`): an unresolved
@@ -235,13 +235,52 @@ impl Context {
     /// `(And, [int, >10, <1000])`, a lone `>0` is `(Greater, [0])`); others `(None, [v])`.
     pub fn eval_expr(&mut self, v: Value) -> (Op, Vec<Value>) {
         let (op, a) = self.rt.eval_expr(v.0);
-        (op, a.into_iter().map(Value).collect())
+        (op, a.into_iter().map(Value::new).collect())
     }
 
     /// The kind of `v` if it is concrete (Go's `Value.Kind`): structs and lists count, a
     /// value with only bounds or validators is `BOTTOM`.
     pub fn kind(&mut self, v: Value) -> Kind {
         self.rt.kind(v.0)
+    }
+
+    /// Reports whether the value itself is concrete, including terminal errors.
+    /// A struct or list may still contain incomplete members.
+    pub fn is_concrete(&mut self, v: Value) -> bool {
+        self.rt.is_concrete(v.0)
+    }
+
+    /// Visit regular members depth first, as in Go's `Value.Walk`.
+    /// Returning false from `before` on a struct or list omits its children
+    /// and its `after` call. Leaves always receive both calls.
+    pub fn walk(
+        &mut self,
+        root: Value,
+        mut before: impl FnMut(&mut Self, Value) -> bool,
+        mut after: impl FnMut(&mut Self, Value),
+    ) {
+        let mut stack = vec![(root, false)];
+        while let Some((v, leaving)) = stack.pop() {
+            if leaving {
+                after(self, v);
+                continue;
+            }
+            let container = matches!(self.kind(v), Kind::STRUCT | Kind::LIST);
+            let descend = before(self, v);
+            if !container {
+                after(self, v);
+            } else if descend {
+                stack.push((v, true));
+                let (parent, children) = self.rt.walk_members(v.0);
+                let parent = Value(parent, v.1);
+                stack.extend(
+                    children
+                        .into_iter()
+                        .rev()
+                        .map(|id| (self.child(parent, id), false)),
+                );
+            }
+        }
     }
 
     /// The builtin function `v` is, qualified (`strings.MinRunes`, `close`).
@@ -358,7 +397,11 @@ impl Context {
     /// config, each `Dependency.Node`): not those inside its fields' values (except in call
     /// arguments) nor names local to a literal; `let`s are looked through.
     pub fn dependencies(&mut self, v: Value) -> Vec<Value> {
-        self.rt.dependencies(v.0).into_iter().map(Value).collect()
+        self.rt
+            .dependencies(v.0)
+            .into_iter()
+            .map(Value::new)
+            .collect()
     }
 
     /// Whether `v` is closed through a definition, recursively (Go's
@@ -374,7 +417,7 @@ impl Context {
             // Go's Value.toErr gives a pathless error the path of the
             // validated value, even when it came from a nested field.
             if err.diagnostics.iter().any(|d| d.path.is_empty()) {
-                let path = self.rt.path_of(v.0);
+                let path = self.path_string(v);
                 for d in &mut err.diagnostics {
                     if d.path.is_empty() {
                         d.path.clone_from(&path);
@@ -483,24 +526,29 @@ impl Context {
     /// The arcs of `v` in insertion order (Go's `Vertex.Arcs`), definitions, hidden and
     /// optional fields included.
     pub fn arcs(&mut self, v: Value) -> Vec<Value> {
-        self.rt.evaluated_arcs(v.0).into_iter().map(Value).collect()
+        self.rt
+            .evaluated_arcs(v.0)
+            .into_iter()
+            .map(Value::new)
+            .collect()
     }
 
     /// The value `v` is a field or element of.
     pub fn parent(&self, v: Value) -> Option<Value> {
-        self.rt.parent(v.0).map(Value)
+        self.linked_parent(v)
+            .or_else(|| self.rt.parent(v.0).map(Value::new))
     }
 
     /// The value `v` takes from another (Go's `BaseValue.(*Vertex)`): the one it shares or
     /// the single disjunct it resolved to.
     pub fn base_vertex(&mut self, v: Value) -> Option<Value> {
-        self.rt.base_vertex(v.0).map(Value)
+        self.rt.base_vertex(v.0).map(Value::new)
     }
 
     /// `v`, or the disjunct it resolved to (Go's `Vertex.DerefDisjunct`); structure sharing
     /// is not followed.
     pub fn deref_disjunct(&mut self, v: Value) -> Value {
-        Value(self.rt.deref_disjunct(v.0))
+        Value::new(self.rt.deref_disjunct(v.0))
     }
 
     /// Whether `v` evaluated to a disjunction of several values (Go's
@@ -515,7 +563,7 @@ impl Context {
         self.rt
             .pattern_constraints(v.0)
             .into_iter()
-            .map(Value)
+            .map(Value::new)
             .collect()
     }
 
@@ -525,7 +573,7 @@ impl Context {
         self.rt
             .disjunction_branches(v.0)
             .into_iter()
-            .map(Value)
+            .map(Value::new)
             .collect()
     }
 
@@ -539,7 +587,7 @@ impl Context {
     pub fn resolved_references(&mut self, c: &Conjunct) -> Vec<(Src, Value)> {
         let rs = self.rt.resolved_references(c);
         rs.into_iter()
-            .map(|(s, v)| (self.src(s), Value(v)))
+            .map(|(s, v)| (self.src(s), Value::new(v)))
             .collect()
     }
 
@@ -549,7 +597,7 @@ impl Context {
         self.rt
             .reference_tokens(c)
             .into_iter()
-            .map(|(s, v)| (self.src(s), Value(v)))
+            .map(|(s, v)| (self.src(s), Value::new(v)))
             .collect()
     }
 
@@ -561,7 +609,7 @@ impl Context {
             .map(|(s, rs)| {
                 let rs = rs
                     .into_iter()
-                    .map(|(r, v)| (self.src(r), Value(v)))
+                    .map(|(r, v)| (self.src(r), Value::new(v)))
                     .collect();
                 (self.src(s), rs)
             })
@@ -586,7 +634,7 @@ impl Context {
             offset: src.offset,
             kind: src.kind,
         };
-        self.rt.struct_conjunct_vertex(v.0, s).map(Value)
+        self.rt.struct_conjunct_vertex(v.0, s).map(Value::new)
     }
 }
 

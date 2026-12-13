@@ -141,7 +141,7 @@ impl Controller {
                 return Slot::None;
             }
             if !d.is_root {
-                let s = self.get_task(ctx, Slot::None, Value(x));
+                let s = self.get_task(ctx, Slot::None, Value::new(x));
                 if s != Slot::None {
                     return s;
                 }

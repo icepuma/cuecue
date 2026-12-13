@@ -2645,6 +2645,17 @@ impl Syn<'_> {
                 Some(x) => x,
                 None => self.field_ref(e, env, up, label),
             },
+            // A host fill binds its value outside the generated path.
+            // There is no source alias to print, so inline the bound vertex.
+            Ir::ValueRef {
+                up,
+                field_alias: false,
+            } if self.rt.eng.prog.ref_name(e).is_none() => {
+                let binding = self.rt.eng.env_up(env, up);
+                let node = self.rt.eng.store.env(binding).vertex;
+                let cs = self.rt.eng.store.v(node).conjuncts.clone();
+                self.merge(cs, Some(node), d)
+            }
             Ir::LabelRef { .. } | Ir::ValueRef { .. } => match self.rt.eng.prog.ref_name(e) {
                 Some(n) => Expr::Ident(self.alias_name(n)),
                 None => Expr::Top,

@@ -498,14 +498,14 @@ fn not_struct(ctx: &mut Context, v: Value) -> Option<Diagnostic> {
         return None;
     }
     // Go's error is at the evaluated value: a reference (`-d x`) is the field it names.
-    let v = ctx.rt.dereference(v.0).map_or(v, Value);
+    let v = ctx.rt.dereference(v.0).map_or(v, Value::new);
     let s = ctx.rt.message_str(v.0);
     let positions = match ctx.rt.position(v.0) {
         Some(p) => ctx.positions(&[p]),
         None => Vec::new(),
     };
     Some(Diagnostic {
-        path: ctx.rt.path_of(v.0),
+        path: ctx.path_string(v),
         msg: format!("cannot use value {s} (type {}) as struct", k.name()),
         primary: !positions.is_empty(),
         positions,
@@ -701,7 +701,7 @@ fn match_by_int(ctx: &mut Context, v: Value, val: i64) -> Option<String> {
             }
         }
     }
-    let d = ctx.rt.dereference(v.0).map_or(v, Value);
+    let d = ctx.rt.dereference(v.0).map_or(v, Value::new);
     match_int(ctx, d, val)
 }
 

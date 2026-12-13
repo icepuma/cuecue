@@ -271,146 +271,113 @@ impl Runtime {
         file: u32,
         expr: &str,
     ) -> (u32, Result<VertexId, Vec<CompileError>>) {
-        let mut root = scope;
-        while let Some(p) = self.eng.store.v(root).parent {
-            root = p;
-        }
-        self.eng.finalize(root);
         self.compile_expr(scope, file, expr)
     }
 
-    /// Compiles expression `expr` in the scope of `scope` (a package value or a struct of it):
-    /// its identifiers refer to `scope`'s fields, and names such as `strings` that nothing
-    /// declares to standard library packages (Go's `cue.InferBuiltins`). Positions are in
-    /// `file`, at offsets that start `prefix` bytes before the expression: the result is
-    /// `prefix` and the value. `expr` must parse as a single expression.
+    /// Compile one expression in the scope of a value. The source needs no prefix.
     pub fn compile_expr(
         &mut self,
         scope: VertexId,
         file: u32,
         expr: &str,
     ) -> (u32, Result<VertexId, Vec<CompileError>>) {
-        let mut root = scope;
-        while let Some(p) = self.eng.store.v(root).parent {
-            root = p;
-        }
-        let pkg = self
-            .eng
-            .pkgs
-            .iter()
-            .find(|p| p.root == Some(root))
-            .map_or_else(String::new, |p| p.scope.clone());
-        self.eng.expand(scope);
-        let scope = self.eng.store.deref(scope);
-        let names: Vec<String> = self
-            .eng
-            .store
-            .v(scope)
-            .arcs
-            .clone()
-            .into_iter()
-            .map(|a| self.eng.store.v(a).label.name(&self.eng.int))
-            .filter(|n| {
-                let b = n.strip_prefix('_').unwrap_or(n);
-                let b = b.strip_prefix('#').unwrap_or(b);
-                !b.is_empty() && crate::label::is_identifier(b)
-            })
-            .collect();
-        // The scope's names are declared in the synthetic file, so references to them resolve
-        // like references to top-level fields; the expression is its last (embedded)
-        // declaration.
-        let mut src = String::new();
-        for n in &names {
-            src.push_str(n);
-            src.push_str(": _\n");
-        }
-        let prefix = u32::try_from(src.len()).unwrap_or(u32::MAX);
-        src.push_str(expr);
-        src.push('\n');
-        // Go parses expressions at the module's language version, like its files.
         let mut opts = ParseOptions::default();
         if !self.language_version.is_empty() {
             opts = opts.with_version(self.language_version.clone());
         }
-        let parsed = parse_file_with(&src, FileId(file), &opts);
-        let files = [SourceFile {
+        let parsed = parse_file_with(expr, FileId(file), &opts);
+        let source = SourceFile {
             file,
             ast: &parsed.ast,
-            src: &src,
-        }];
+            src: expr,
+        };
+        let mut scopes = Vec::new();
+        let mut current = Some(scope);
+        while let Some(v) = current {
+            scopes.push(v);
+            current = self.parent(v);
+        }
+        scopes.reverse();
+        (0, self.scoped_expression(&scopes, source, true))
+    }
+
+    /// Compile a parsed expression. Scopes are ordered from root to leaf.
+    /// Only command expressions infer imports from unresolved names.
+    pub fn scoped_expression(
+        &mut self,
+        scopes: &[VertexId],
+        source: SourceFile<'_>,
+        infer_imports: bool,
+    ) -> Result<VertexId, Vec<CompileError>> {
+        let [cuecue_syntax::Decl::Embed(expr)] = &source.ast[source.ast.file.decls] else {
+            return Err(vec![CompileError {
+                path: String::new(),
+                prev: None,
+                msg: "not an expression".into(),
+                pos: Pos {
+                    file: source.file,
+                    offset: 0,
+                },
+            }]);
+        };
         let registry = self.eng.registry.clone();
-        let empty = Ast::default();
-        // A lexical binding always wins. The compiler consults this table only
-        // for unresolved identifiers, immediately before predeclared names.
         let mut inferred = crate::hash::FxMap::default();
-        for name in parsed.ast.identifier_expressions() {
-            if !inferred.contains_key(name)
-                && let Some(path) = registry.builtin_path(name)
-                && let Some(id) = self.builtin_package(path)
-            {
-                inferred.insert(name.to_owned(), id);
+        if infer_imports {
+            for name in source.ast.identifier_expressions() {
+                if !inferred.contains_key(name)
+                    && let Some(path) = registry.builtin_path(name)
+                    && let Some(id) = self.builtin_package(path)
+                {
+                    inferred.insert(name.to_owned(), id);
+                }
             }
         }
-        let (exprs, errors) = {
+        if let Some(&root) = scopes.first() {
+            self.eng.finalize(root);
+        }
+        let pkg = scopes
+            .first()
+            .map_or_else(String::new, |&root| self.package_scope(root));
+        let mut up = None;
+        for &v in scopes {
+            let w = self.resolved(v);
+            up = Some(self.eng.new_env(up, w));
+        }
+        let env = up.unwrap_or_else(|| self.eng.root_env());
+        let e = {
             let mut c = Compiler::new(
                 &mut self.eng.prog,
                 &mut self.eng.int,
                 &registry,
                 &pkg,
                 &|_| None,
-                &empty,
+                source.ast,
             );
             c.legacy_embed = self.legacy_embed;
             c.inferred = inferred;
-            c.anon_file_scope = true;
-            let exprs = c.compile_files(&files);
-            (exprs, c.errors)
-        };
-        if !errors.is_empty() {
-            return (prefix, Err(errors));
-        }
-        let embed = exprs.first().and_then(|&e| match self.eng.prog.ir(e) {
-            crate::ir::Ir::Struct(sid) => {
-                self.eng
-                    .prog
-                    .strukt(*sid)
-                    .decls
-                    .iter()
-                    .rev()
-                    .find_map(|d| match d {
-                        crate::ir::Decl::Embed(x) => Some(*x),
-                        _ => None,
-                    })
+            for &v in scopes {
+                let w = self.eng.store.deref(v);
+                c.scope(
+                    self.eng
+                        .store
+                        .v(w)
+                        .arcs
+                        .iter()
+                        .map(|&a| self.eng.store.v(a).label),
+                );
             }
-            _ => None,
-        });
-        let Some(e) = embed else {
-            return (
-                prefix,
-                Err(vec![CompileError {
-                    path: String::new(),
-                    prev: None,
-                    msg: "not an expression".into(),
-                    pos: Pos {
-                        file,
-                        offset: prefix,
-                    },
-                }]),
-            );
+            let e = c.expression(source, *expr);
+            if !c.errors.is_empty() {
+                return Err(c.errors);
+            }
+            e
         };
-        let env = self.eng.store.new_env(crate::store::Env {
-            up: None,
-            vertex: scope,
-            label: None,
-        });
-        // Go's `BuildExpr` (`adt.Resolve`): a reference is the vertex it resolves to.
+        // Go's adt.Resolve retains the original arc of a shared field.
         if let Ok(Some(w)) = self.eng.resolve(e, env) {
-            // The arc itself (`LookupRaw`): a field sharing another value is reported at its
-            // own path.
             let raw = self.eng.raw_arc(e, env).filter(|&a| {
                 self.eng.store.v(a).shared && self.eng.store.deref(a) == self.eng.store.deref(w)
             });
-            return (prefix, Ok(raw.unwrap_or_else(|| self.eng.store.deref(w))));
+            return Ok(raw.unwrap_or_else(|| self.eng.store.deref(w)));
         }
         let x = self.eng.store.new_vertex(Label::index(0), None);
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
@@ -419,7 +386,7 @@ impl Runtime {
             env,
             close: crate::store::CloseCtx::default(),
         });
-        (prefix, Ok(x))
+        Ok(x)
     }
 
     /// A new value: the unification of `values` (like `a & b`, conjuncts are shared).
@@ -610,8 +577,13 @@ impl Runtime {
 
     /// Go's `Value.Path().String()`: the labels from the package root to `v` (`a.#B[0]."c-d"`).
     pub fn path_of(&self, v: VertexId) -> String {
+        self.format_path(&self.eng.path_of(v))
+    }
+
+    /// Format a selector path with bracketed list indices.
+    pub fn format_path(&self, labels: &[Label]) -> String {
         let mut out = String::new();
-        for l in self.eng.path_of(v) {
+        for &l in labels {
             if let Some(i) = l.as_index() {
                 let _ = write!(out, "[{i}]");
                 continue;

@@ -130,6 +130,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Expose `Context::allows` for field and index selectors. Check the
       39 cases in Go CUE's `TestAllows` and six additional cases. An
       ellipsis in one constraint cannot open a separate closed constraint.
+- [x] Compare traversal paths, kinds and concrete values with Go for 58
+      inputs, including all 19 inputs in `TestWalk`. Keep the parent path
+      through shared structs. Check callbacks when a caller omits a subtree.
+- [x] Support typed path lookup and filling with values or expressions.
+      Bind each enclosing scope directly in the compiler. Test wildcard,
+      hidden, optional, required and definition selectors, list elements,
+      conflicts, shared references and all six expression cases in `TestFillPath`.
 - [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
       addresses. Rust currently formats the node text for these directives.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict
