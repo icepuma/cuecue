@@ -923,11 +923,18 @@ fn production_stats_ignore_test_files() -> std::io::Result<()> {
 #[test]
 fn get_go_constants_and_recursive_types() -> std::io::Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
-    for (pkg, valid) in [(".", true), ("./invalid", false)] {
+    for (pkg, valid, flags) in [
+        (".", true, &[][..]),
+        ("./invalid", false, &[][..]),
+        ("./generic", true, &[][..]),
+        ("./generic", true, &["--codec=jsonv2"][..]),
+    ] {
         let run = |bin: &str| {
             Command::new(bin)
                 .current_dir(&dir)
-                .args(["get", "go", "--outfile", "-", pkg])
+                .args(["get", "go", "--outfile", "-"])
+                .args(flags)
+                .arg(pkg)
                 .output()
         };
         let oracle = run("cue")?;

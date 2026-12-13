@@ -71,7 +71,7 @@ pub(super) fn attributes(
         };
         if go != typ {
             body.push(',');
-            if go.contains(['#', '"', '\'', '(', ')', '=']) {
+            if go.contains(['#', '"', '\'', ',', '(', ')', '=']) {
                 body.push_str(&quote(go));
             } else {
                 body.push_str(go);

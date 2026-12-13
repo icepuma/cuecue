@@ -3,7 +3,7 @@
 mod cycles;
 mod initializers;
 mod types;
-pub(super) use types::render_constraint;
+pub(super) use types::{Ty, render_constraint};
 
 use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, ast, exported, token,

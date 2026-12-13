@@ -1,4 +1,5 @@
 mod constants;
+use super::check::Ty;
 use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, def, exported,
     quote, tags, token,
@@ -508,7 +509,6 @@ impl<'a> Writer<'a> {
                             typ,
                             *assign != token::NO_POS,
                             self.e.codecs[0],
-                            &mut BTreeSet::new(),
                         ) {
                             continue;
                         } else if let Expr::StructType { fields, .. } = typ {
@@ -755,7 +755,7 @@ impl<'a> Writer<'a> {
                 && !self.excluded(pkg, name)
                 && (pkg.import_path == self.pkg.import_path || exported(name))
                 && (own || self.e.encoding(pkg, name).is_none())
-                && self.supported(s, expr, codec, &mut BTreeSet::new())
+                && self.supported(s, expr, codec)
                 && indices.clone().all(|i| {
                     let name = &rows[i].name;
                     !name.is_empty() && winners[name].1 == Some(i)
@@ -779,9 +779,7 @@ impl<'a> Writer<'a> {
             }
             for i in indices {
                 let row = &rows[i];
-                if winners[&row.name].1 != Some(i)
-                    || !self.supported(row.scope, row.expr, codec, &mut BTreeSet::new())
-                {
+                if winners[&row.name].1 != Some(i) || !self.supported(row.scope, row.expr, codec) {
                     continue;
                 }
                 if row.name.is_empty() {
@@ -855,7 +853,8 @@ impl<'a> Writer<'a> {
         }
         let fallback = embedded
             && (codec == "yaml" || option(opts, "embed"))
-            && (matches!(typ, Expr::MapType { .. }) || is_jsontext(s, self.e, base));
+            && (matches!(typ, Expr::MapType { .. })
+                || s.named(self.e, base).is_some_and(jsontext_value));
         for i in 0..f.names.len().max(1) {
             let original = f.names.get(i).map_or_else(
                 || s.file.text(base).rsplit('.').next().unwrap_or_default(),
@@ -1030,9 +1029,8 @@ pub(super) fn numeric(b: &str) -> bool {
     )
 }
 
-fn is_jsontext<'a>(s: Scope<'a>, e: &'a Extractor<'_>, base: &'a Expr) -> bool {
-    s.named(e, base)
-        .is_some_and(|(p, n)| p.import_path == "encoding/json/jsontext" && n == "Value")
+fn jsontext_value((p, n): (&Package, &str)) -> bool {
+    p.import_path == "encoding/json/jsontext" && n == "Value"
 }
 
 // go/types tests the declaration's named type before looking at its RHS.
@@ -1050,15 +1048,14 @@ fn standard_support(pkg: &Package, name: &str, codec: &str) -> Option<bool> {
 impl<'a> Writer<'a> {
     // An interface used as a map key must have the empty method set and
     // no type restrictions. Embedded empty interfaces preserve that property.
-    fn empty_interface(&self, s: Scope<'a>, x: &'a Expr) -> bool {
-        match x.unparen() {
+    fn empty_interface(t: &Ty<'_>) -> bool {
+        match t.x {
             Expr::Ident(n) => n.name == "any",
             Expr::InterfaceType { methods, .. } => methods.list.iter().all(|f| {
                 f.names.is_empty()
-                    && f.typ.as_ref().is_some_and(|typ| {
-                        let (owner, k) = s.underlying(self.e, typ);
-                        self.empty_interface(owner, k)
-                    })
+                    && f.typ
+                        .as_ref()
+                        .is_some_and(|typ| Self::empty_interface(&t.at(typ).underlying()))
             }),
             _ => false,
         }
@@ -1071,46 +1068,51 @@ impl<'a> Writer<'a> {
         typ: &'a Expr,
         alias: bool,
         codec: &str,
-        stack: &mut BTreeSet<(&'a str, &'a str)>,
     ) -> bool {
         // A definition inherits the underlying representation, not the
         // encoding methods or standard-library policy of the RHS name.
         if !alias && let Some(supported) = standard_support(s.pkg, name, codec) {
             return supported;
         }
-        let (owner, body) = s.underlying(self.e, typ);
-        self.supported(owner, body, codec, stack)
+        let invalid = BTreeSet::new();
+        let body = Ty::new(self.e, s.pkg, s.file, typ, &invalid).underlying();
+        self.supported_type(&body, codec, &mut BTreeSet::new())
     }
 
-    fn supported(
-        &self,
-        s: Scope<'a>,
-        x: &'a Expr,
-        codec: &str,
-        stack: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> bool {
-        if let Some((pkg, n)) = s.named(self.e, x) {
+    fn supported(&self, s: Scope<'a>, x: &'a Expr, codec: &str) -> bool {
+        let invalid = BTreeSet::new();
+        let t = Ty::new(self.e, s.pkg, s.file, x, &invalid);
+        self.supported_type(&t, codec, &mut BTreeSet::new())
+    }
+
+    // Like get_go.supportedType, inspect the instantiated type. Keep the
+    // declaration syntax for output, including references to generic names.
+    fn supported_type(&self, ty: &Ty<'_>, codec: &str, stack: &mut BTreeSet<String>) -> bool {
+        if let Some((pkg, n)) = ty.named() {
             if self.e.encoding(pkg, n).is_some() {
                 return true;
             }
-            let Some((file, expr, alias)) = pkg.decl(n) else {
+            let Some((_, _, alias)) = pkg.decl(n) else {
                 return standard_support(pkg, n, codec).unwrap_or(false);
             };
-            let key = (pkg.import_path.as_str(), n);
-            if !stack.insert(key) {
+            if !alias && let Some(supported) = standard_support(pkg, n, codec) {
+                return supported;
+            }
+            let key = ty.key();
+            if !stack.insert(key.clone()) {
                 return true;
             }
-            let valid = self.supported_decl(Scope { pkg, file }, n, expr, alias, codec, stack);
+            let valid = self.supported_type(&ty.underlying(), codec, stack);
             stack.remove(&key);
             return valid;
         }
-        match x {
+        match ty.x {
             Expr::Star { x, .. } | Expr::Paren { x, .. } | Expr::ArrayType { elt: x, .. } => {
-                self.supported(s, x, codec, stack)
+                self.supported_type(&ty.at(x), codec, stack)
             }
             Expr::StructType { fields, .. } => {
                 let codec = self.codec(fields);
-                if codec == "jsonv2" && !self.valid_json_v2(s, fields) {
+                if codec == "jsonv2" && !self.valid_json_v2(ty, fields) {
                     return false;
                 }
                 fields.list.is_empty()
@@ -1118,7 +1120,7 @@ impl<'a> Writer<'a> {
                         f.typ.as_ref().is_some_and(|t| {
                             let visible = if f.names.is_empty() {
                                 exported(
-                                    s.file
+                                    ty.file
                                         .text(deref(t).0)
                                         .rsplit('.')
                                         .next()
@@ -1127,20 +1129,21 @@ impl<'a> Writer<'a> {
                             } else {
                                 f.names.iter().any(|n| exported(&n.name))
                             };
-                            visible && self.supported(s, t, codec, stack)
+                            visible && self.supported_type(&ty.at(t), codec, stack)
                         })
                     })
             }
             Expr::MapType { key, value, .. } => {
-                let (owner, k) = s.underlying(self.e, key);
-                let admissible = self.empty_interface(owner, k)
-                    || basic(k.unparen()).is_some_and(|n| numeric(n) || n == "string")
-                    || s.named(self.e, key).is_some_and(|(p, n)| {
+                let key = ty.at(key);
+                let k = key.underlying();
+                let admissible = Self::empty_interface(&k)
+                    || basic(k.x).is_some_and(|n| numeric(n) || n == "string")
+                    || key.named().is_some_and(|(p, n)| {
                         self.e.methods(p, n).iter().any(|m| m.ends_with("Text"))
                     });
                 admissible
-                    && self.supported(s, key, codec, stack)
-                    && self.supported(s, value, codec, stack)
+                    && self.supported_type(&key, codec, stack)
+                    && self.supported_type(&ty.at(value), codec, stack)
             }
             Expr::Ident(_)
             | Expr::InterfaceType { .. }
@@ -1150,7 +1153,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn valid_json_v2(&self, s: Scope<'a>, fields: &'a FieldList) -> bool {
+    fn valid_json_v2<'t>(&self, ty: &Ty<'t>, fields: &'t FieldList) -> bool {
         let mut names = BTreeSet::new();
         let mut fallback = false;
         let mut has_field = fields.list.is_empty();
@@ -1190,17 +1193,25 @@ impl<'a> Writer<'a> {
             if embed && tag != ",embed" {
                 return false;
             }
-            let base = deref(t).0;
-            let (owner, typ) = s.underlying(self.e, base);
-            let custom = s
-                .named(self.e, base)
+            let field_type = ty.at(t);
+            let base = field_type.at(deref(field_type.x).0);
+            let owner = base.underlying();
+            let typ = owner.x;
+            let custom = base
+                .named()
                 .is_some_and(|(p, n)| self.e.encoding(p, n).is_some());
             if option(tag, "string") && !custom && !basic(typ).is_some_and(numeric) {
                 return false;
             }
             for i in 0..f.names.len().max(1) {
                 let field = f.names.get(i).map_or_else(
-                    || s.file.text(base).rsplit('.').next().unwrap_or_default(),
+                    || {
+                        ty.file
+                            .text(deref(t).0)
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or_default()
+                    },
                     |n| &n.name,
                 );
                 if !exported(field) {
@@ -1220,8 +1231,8 @@ impl<'a> Writer<'a> {
                         if !embed || fallback {
                             return false;
                         }
-                        fallback = matches!(typ,Expr::MapType{key,..} if basic(owner.underlying(self.e,key).1)==Some("string"))
-                            || is_jsontext(s, self.e, base);
+                        fallback = matches!(typ,Expr::MapType{key,..} if basic(owner.at(key).underlying().x)==Some("string"))
+                            || base.named().is_some_and(jsontext_value);
                         if !fallback {
                             return false;
                         }

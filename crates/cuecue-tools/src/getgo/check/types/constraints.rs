@@ -28,7 +28,7 @@ pub(in crate::getgo) fn render_constraint(
 }
 
 #[derive(Clone)]
-struct Ty<'a> {
+pub(in crate::getgo) struct Ty<'a> {
     inferred_length: Option<u64>,
     iota: usize,
     origin: &'a Package,
@@ -37,9 +37,9 @@ struct Ty<'a> {
     // T.M has an explicit first parameter in the caller's package and scope.
     receiver: Option<Rc<(Ty<'a>, &'a str)>>,
     e: &'a Extractor<'a>,
-    pkg: &'a Package,
-    file: &'a File,
-    x: &'a Expr,
+    pub(in crate::getgo) pkg: &'a Package,
+    pub(in crate::getgo) file: &'a File,
+    pub(in crate::getgo) x: &'a Expr,
     invalid: &'a BTreeSet<*const Expr>,
     bounds: Rc<Bounds<'a>>,
     args: Rc<BTreeMap<&'a str, Ty<'a>>>,
@@ -125,7 +125,7 @@ pub(super) fn parameters(list: &FieldList) -> impl Iterator<Item = (&str, &Expr)
 }
 
 impl<'a> Ty<'a> {
-    fn at(&self, x: &'a Expr) -> Self {
+    pub(in crate::getgo) fn at(&self, x: &'a Expr) -> Self {
         if let Expr::Ident(n) = x.unparen()
             && let Some(arg) = self.args.get(n.name.as_str())
         {
@@ -142,7 +142,7 @@ impl<'a> Ty<'a> {
         }
     }
 
-    fn new(
+    pub(in crate::getgo) fn new(
         e: &'a Extractor<'a>,
         pkg: &'a Package,
         file: &'a File,
@@ -184,7 +184,7 @@ impl<'a> Ty<'a> {
         })
     }
 
-    fn named(&self) -> Option<(&'a Package, &'a str)> {
+    pub(in crate::getgo) fn named(&self) -> Option<(&'a Package, &'a str)> {
         if self.signature.is_some() {
             return None;
         }
@@ -256,7 +256,7 @@ impl<'a> Ty<'a> {
         t
     }
 
-    fn underlying(&self) -> Self {
+    pub(in crate::getgo) fn underlying(&self) -> Self {
         self.expand(false)
     }
 
@@ -353,7 +353,7 @@ impl<'a> Ty<'a> {
         })
     }
 
-    fn key(&self) -> String {
+    pub(in crate::getgo) fn key(&self) -> String {
         self.format(true, true)
     }
     fn text(&self) -> String {

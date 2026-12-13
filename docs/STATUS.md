@@ -345,6 +345,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       1.16, 1.17, 1.19 and 1.20. Check offsets, lengths and oversized
       types on Linux 386 and amd64. Keep valid field offsets and alignment
       when the total size exceeds the signed 64-bit limit.
+- [x] Check instantiated Go types for map keys, list elements, nested
+      structs and JSON v2 tags. Compare generated files with both codecs.
+      Go CUE can emit a reference to `#Dict` without a definition when it
+      omits the generic declaration. The output comparison includes this case.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
