@@ -407,7 +407,7 @@ impl Engine {
         env: EnvId,
         close: CloseCtx,
     ) {
-        if ctx.guards_replayed {
+        if ctx.alternatives_evaluated {
             self.comp_done(ctx.v, comp.body);
             return;
         }
@@ -426,7 +426,7 @@ impl Engine {
             self.parked(ctx, |s| s.yield_envs(comp, env))
         };
         self.running_comp = outer;
-        if ctx.guards_replayed {
+        if ctx.alternatives_evaluated {
             // The overlays ran all guards. Only the read that started the
             // disjunction can still report an error on the original node.
             self.comp_done(ctx.v, comp.body);

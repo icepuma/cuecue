@@ -376,6 +376,86 @@ fn references_during_disjunctions() -> Result<(), String> {
 }
 
 #[test]
+fn suspended_operand_reads() -> Result<(), String> {
+    // Each read can start a different task before z supplies a value.
+    for rhs in [
+        "x-1",
+        "x-1,y:int",
+        "x-1,y:>=0",
+        "x-1+len([])",
+        "(x-1)+0",
+        "x-1,y:3",
+        "x-1,y:4",
+        "x-1,y:number",
+        "x-1,y:_",
+        "x-1,y:<5",
+    ] {
+        for n in [1, 2, 4] {
+            let reads = "x:y+1,".repeat(n);
+            compare_export_stats(&format!("{reads}x:z+1,z:3,y:{rhs}"))?;
+        }
+    }
+    for n in 1..=5 {
+        let reads = "x:y+1,".repeat(n);
+        compare_export_stats(&format!("{reads}x:z+1,z:3,y:x-1,y:#Y,#Y:bool|int"))?;
+    }
+    // Finishing an inline expression can wake an earlier operand.
+    for term in [
+        "len([])",
+        "len({})",
+        "len([0])-1",
+        "len({a:1})-1",
+        "len(\"\")",
+        "(0 & int)",
+        "(0|*0)",
+        "0",
+        "[0][0]",
+        "{v:0}.v",
+        "int & 0",
+        "len([for i in [] {i}])",
+    ] {
+        compare_export_stats(&format!("x:y+1,x:y+1,x:z+1,z:3,y:x-1+({term})"))?;
+    }
+    // A reader outside the cycle sees the error at the cycle entry.
+    for entry in 0..=4 {
+        for last in entry..=entry + 3 {
+            let mut fields = (0..last)
+                .map(|i| format!("v{i}:v{}+1", i + 1))
+                .collect::<Vec<_>>();
+            fields.push(format!("v{last}:v{entry}+1"));
+            compare_export_stats(&fields.join(","))?;
+        }
+    }
+    // A cycle without a value must report each waiting field.
+    for source in [
+        "a:b+1,b:c+1,c:a-2,a:z+1,z:3",
+        "a:b+1,b:c+1,c:a-2,b:z+1,z:3",
+        "a:b+1,b:c+1,c:a-2,c:z+1,z:3",
+        "a:b+1,b:c+1,c:a-2,a:4",
+        "a:b+1,b:c+1,c:a-2,b:4",
+        "a:b+1,b:c+1,c:a-2,c:4",
+        "a:b+1,b:c+1,c:a-2",
+        "a:b+1,b:a-1,a:z+1,z:3",
+        "a:b+1,b:a-1,a:z+1,z:3,b:int",
+        "a:b+1,b:a-1,a:z+1,z:3,b:>5",
+        "a:b+1,b:a-1,a:z+1,z:3,b:3",
+        "a:b+1,b:a+1,a:z+1,z:3",
+        "a:b+1,b:a-1,b:2,a:4",
+        "x:y+1,y:x-1,x:4,y:3",
+        "a:b+1,b:a-1,a:2,a:3",
+        "v0:v1+1,v1:v0-1",
+        "v0:v1+1,v1:v2+1,v2:v0-2",
+        "v0:v1+1,v1:v2+1,v2:v3+1,v3:v0-3",
+        "v0:v1+1,v1:v2+1,v2:v3+1,v3:v4+1,v4:v0-4",
+        "v0:v1+1,v1:v2+1,v2:v3+1,v3:v4+1,v4:v5+1,v5:v0-5",
+        "v0:v1+1,v1:v2+1,v2:v3+1,v3:v4+1,v4:v5+1,v5:v6+1,v6:v0-6",
+    ] {
+        compare_export_stats(source)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn comprehension_dependencies() -> Result<(), String> {
     // A guard may read through an alias, select a default, or wait
     // for a sibling to promote an optional field. Check the counters

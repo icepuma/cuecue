@@ -711,7 +711,17 @@ impl Engine {
     /// Whether `w` is not finalized and failed only with a cycle (Go: still `evaluating`, its
     /// task waiting, with no value that breaks the cycle).
     fn cycle_pending(&self, w: VertexId) -> bool {
-        let x = self.store.v(self.store.deref(w));
+        let w = self.store.deref(w);
+        // A task waiting only on its own scalar has closed the cycle.
+        // Its caller sees the existing error at the cycle entry.
+        if self
+            .cycle_waits
+            .get(&w)
+            .is_some_and(|wait| wait.reads.iter().all(|&read| read == (w, None)))
+        {
+            return false;
+        }
+        let x = self.store.v(w);
         if x.failed_cycle() {
             return x.status < Status::Final
                 && x.err
@@ -776,6 +786,9 @@ impl Engine {
                 // A scalar read starts the other tasks before freezing a type
                 // or bound. A queued task can still supply a concrete value.
                 self.run_unstarted(target, pos);
+                if self.attempt_only && mode == ReadMode::Concrete {
+                    self.run_active_disjunction(target);
+                }
                 let x = self.store.v(target);
                 if mode == ReadMode::Concrete
                     && x.is_struct
@@ -788,6 +801,7 @@ impl Engine {
                     && !x.is_list
                     && !x.is_disjunction
                     && let Some(ctx) = self.parked.iter().rev().find(|c| c.v == target)
+                    && !self.attempt_only
                     && ctx.resolver.is_none()
                     && ctx.disjunctions.is_empty()
                     && (x.kind != Kind::TOP || ctx.has_top || !x.constraints().is_empty())
@@ -890,8 +904,10 @@ impl Engine {
             if x.status == Status::Expanding && x.scalar.is_none()
                 || x.status == Status::Expanded
                     && x.extra.as_ref().is_some_and(|e| !e.structs.is_empty())
-                    && self.cycle_waits.get(&w).is_some_and(|reads| {
-                        reads.iter().any(|&(v, field)| v == w && field.is_some())
+                    && self.cycle_waits.get(&w).is_some_and(|wait| {
+                        wait.reads
+                            .iter()
+                            .any(|&(v, field)| v == w && field.is_some())
                     })
             {
                 return Value::Vertex(w);

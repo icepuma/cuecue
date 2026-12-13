@@ -27,6 +27,13 @@ pub(crate) struct Disj {
 #[derive(Clone, Debug)]
 pub(crate) enum Pending {
     Conj(Conjunct),
+    /// A concrete operand yielded on a running scheduler.
+    Operand {
+        target: VertexId,
+        e: ExprId,
+        env: EnvId,
+        close: CloseCtx,
+    },
     Dynamic {
         sid: StructId,
         idx: usize,
@@ -40,6 +47,13 @@ pub(crate) enum Pending {
     },
 }
 
+/// A suspended scheduler and the reads that can make its tasks ready.
+#[derive(Clone, Debug)]
+pub(crate) struct CycleWait {
+    pub(super) reads: Vec<(VertexId, Option<Label>)>,
+    ctx: Box<NodeCtx>,
+}
+
 /// Per-expansion state.
 #[derive(Clone, Debug)]
 pub(crate) struct NodeCtx {
@@ -51,7 +65,7 @@ pub(crate) struct NodeCtx {
     pub(super) comp_contributes: bool,
     pub(crate) disjunctions: Vec<Disj>,
     pub(super) disjunction_source: Pos,
-    pub(super) guards_replayed: bool,
+    pub(super) alternatives_evaluated: bool,
     /// Readers that already supplied a scalar but still have constraints
     /// blocked on this vertex (Go's scalarKnown before allTasksCompleted).
     waiting_scalars: Vec<NodeCtx>,
@@ -120,7 +134,7 @@ pub(crate) struct NodeCtx {
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
     /// Calls that depend on a reference need independent evidence to run.
     cyclic_calls: Vec<Task>,
-    /// Parked references let in by such a conjunct, for [`Engine::settle`] to add (Go's
+    /// Parked references let in by such a conjunct, for [`Engine::run_tasks`] to add (Go's
     /// `overrideCyclicConjuncts` schedules them).
     released: Vec<(VertexId, CloseCtx, Pos)>,
     /// What Go's node context records for its statistics (see `stats.rs`).
@@ -143,7 +157,7 @@ impl NodeCtx {
             comp_contributes: false,
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
-            guards_replayed: false,
+            alternatives_evaluated: false,
             waiting_scalars: Vec::new(),
             waiting_disjunctions: Vec::new(),
             operand_waits: Vec::new(),
@@ -213,7 +227,7 @@ impl NodeCtx {
 
     /// Go's `updateCyclicStatus` / `overrideCyclicConjuncts`: a conjunct not reached through
     /// a cycle that gives the vertex a value lets the parked references to ancestors in: they
-    /// are scheduled, so [`Engine::settle`] adds them. A lookup (`processRef`) only sets
+    /// are scheduled, so [`Engine::run_tasks`] adds them. A lookup (`processRef`) only sets
     /// `has_non_cycle`: what was parked before stays parked.
     fn update_cyclic_status(&mut self, close: CloseCtx) {
         if close.is_cyclic() {
@@ -266,7 +280,7 @@ impl Engine {
             && let Some(reads) = self.cycle_waits.get(&target)
         {
             // A cached cycle blocks its caller on the same reads.
-            self.blocked_reads.extend_from_slice(reads);
+            self.blocked_reads.extend_from_slice(&reads.reads);
         }
         if fresh {
             self.copying = outer;
@@ -396,18 +410,16 @@ impl Engine {
         }
         let v = self.store.deref(v);
         let x = self.store.v(v);
-        // A vertex that failed only because a vertex it refers to was still being evaluated
-        // (`x: y + 100, y: x - 100, x: 200`) is evaluated again once that one may be done.
-        if x.status >= Status::Expanded
-            && x.status != Status::Finalizing
-            && x.err.as_ref().is_some_and(|e| e.code == ErrCode::Cycle)
-            && !x.is_disjunct
-            && self
-                .cycle_waits
-                .get(&v)
-                .is_some_and(|reads| reads.iter().any(|&(w, label)| self.read_ready(w, label)))
+        // A late value wakes just the tasks that were blocked. Keep all
+        // earlier declarations and field identities on the original node.
+        if x.status == Status::Expanded
+            && self.cycle_waits.get(&v).is_some_and(|wait| {
+                wait.reads
+                    .iter()
+                    .any(|&(w, label)| self.read_ready(w, label))
+            })
         {
-            self.reset(v);
+            self.resume_cycle(v);
         }
         let x = self.store.v(v);
         let resume = x.has_deferred_tasks()
@@ -419,6 +431,23 @@ impl Engine {
             return;
         }
         self.expand_ready(v, mode, resume);
+    }
+
+    pub(super) fn resume_cycle(&mut self, v: VertexId) {
+        if self
+            .store
+            .v(v)
+            .err
+            .as_ref()
+            .is_some_and(|b| b.code == ErrCode::Cycle)
+            && let Some(wait) = self.cycle_waits.remove(&v)
+        {
+            let x = self.store.vm(v);
+            x.err = None;
+            x.status = Status::Unprocessed;
+            x.extra().blocked_err = None;
+            x.extra().scheduled = Some((x.conjuncts.len(), wait.ctx));
+        }
     }
 
     fn expand_ready(&mut self, v: VertexId, mode: Option<ReadMode>, resume: bool) {
@@ -434,7 +463,6 @@ impl Engine {
             self.leave();
             return;
         }
-        self.cycle_waits.remove(&v);
         self.store.vm(v).status = Status::Expanding;
         let mut ctx = self.schedule_conjuncts(v);
         if mode == Some(ReadMode::ArcType) {
@@ -524,10 +552,51 @@ impl Engine {
 
     fn finish_expansion(&mut self, mut ctx: NodeCtx, mode: Option<ReadMode>, first_read: usize) {
         let v = ctx.v;
-        self.settle(&mut ctx);
+        self.run_tasks(&mut ctx);
         while self.reembed(&mut ctx) {
-            self.settle(&mut ctx);
+            self.run_tasks(&mut ctx);
         }
+        let x = self.store.v(v);
+        let reads = &self.blocked_reads[first_read..];
+        if !reads.is_empty()
+            && !ctx.pending.is_empty()
+            && !x.is_disjunct
+            && x.err.is_none()
+            && !x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
+            && ctx.disjunctions.is_empty()
+            && x.extra.as_ref().is_none_or(|e| e.default_attempt.is_none())
+            && ctx
+                .pending
+                .iter()
+                .all(|(_, b, failed)| !failed && b.code == ErrCode::Cycle)
+        {
+            let reads = reads.to_vec();
+            for (_, b, _) in &ctx.pending {
+                self.add_err(v, b.clone());
+            }
+            let x = self.store.vm(v);
+            x.status = Status::Expanded;
+            if ctx
+                .pending
+                .iter()
+                .all(|(p, ..)| matches!(p, Pending::Comp { .. }))
+            {
+                let err = x.err.clone();
+                x.extra().blocked_err = err;
+            }
+            self.cycle_waits.insert(
+                v,
+                CycleWait {
+                    reads,
+                    ctx: Box::new(ctx),
+                },
+            );
+            return;
+        }
+        if x.extra.as_ref().is_some_and(|x| x.temp_of.is_some()) && self.trials.is_empty() {
+            self.unblock_inline_reads();
+        }
+        self.finish_pending(&mut ctx);
         // Go clones resolved references into each alternative. Replay
         // must retain their original target if finalization forwarded it.
         if !ctx.disjunctions.is_empty() {
@@ -622,42 +691,28 @@ impl Engine {
             return;
         }
         self.complete_tasks(ctx);
-        if self
-            .store
-            .v(v)
-            .err
-            .as_ref()
-            .is_some_and(|e| e.code == ErrCode::Cycle)
-        {
-            // A failed default choice is final. Retrying it as a pending
-            // lookup can discard the cycle once the other field resolves.
-            let reads = &self.blocked_reads[first_read..];
-            if !reads.is_empty()
-                && self
-                    .store
-                    .v(v)
-                    .extra
-                    .as_ref()
-                    .is_none_or(|e| e.default_attempt.is_none())
-            {
-                self.cycle_waits.insert(v, reads.to_vec());
-            }
-        }
     }
 
-    pub(super) fn run_guard_disjunction(&mut self, owner: VertexId) {
-        if self.running_comp.is_some_and(|(v, ..)| v == owner)
-            && self.store.v(owner).status == Status::Expanding
+    pub(super) fn run_active_disjunction(&mut self, owner: VertexId) {
+        if self.store.v(owner).status == Status::Expanding
             && let Some(i) = self.parked.iter().rposition(|c| c.v == owner)
             && !self.parked[i].disjunctions.is_empty()
             && !self.parked[i].ancestor_cycle
             && self.init_arcs(owner)
         {
             let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(owner));
-            self.process_disjunctions(&mut ctx);
+            self.process_active_disjunctions(&mut ctx);
             ctx.disjunctions.clear();
-            ctx.guards_replayed = true;
+            ctx.alternatives_evaluated = true;
             self.parked[i] = ctx;
+        }
+    }
+
+    /// Once the field starts finalization, its cycle error is permanent.
+    /// Release pending producers and finish any readers it still owns.
+    pub(super) fn finish_cycle(&mut self, v: VertexId) {
+        if let Some(wait) = self.cycle_waits.remove(&v) {
+            self.complete_tasks(*wait.ctx);
         }
     }
 
@@ -858,8 +913,44 @@ impl Engine {
         changed
     }
 
+    /// Finalizing an inline expression also unblocks tasks in the caller.
+    /// Freeze the condition before retrying a task whose operand is still running.
+    fn unblock_inline_reads(&mut self) {
+        // Go freezes the entire batch before signaling the first task.
+        // Reads registered during a retry belong to the next batch.
+        let mut ready = Vec::new();
+        for i in 0..self.parked.len() {
+            if self.parked[i].pending.is_empty() {
+                continue;
+            }
+            for (p, b, failed) in std::mem::take(&mut self.parked[i].pending) {
+                if !failed
+                    && let Pending::Operand {
+                        target,
+                        e,
+                        env,
+                        close,
+                    } = p
+                    && self.task_running(target)
+                    && self.store.v(target).scalar.is_none()
+                {
+                    self.store.vm(target).extra().scalar_frozen = true;
+                    ready.push((i, e, env, close));
+                } else {
+                    self.parked[i].pending.push((p, b, failed));
+                }
+            }
+        }
+        for (i, e, env, close) in ready {
+            let v = self.parked[i].v;
+            let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(v));
+            self.eval_task(&mut ctx, e, env, close);
+            self.parked[i] = ctx;
+        }
+    }
+
     /// Retries pending work and runs comprehensions until nothing changes.
-    pub(crate) fn settle(&mut self, ctx: &mut NodeCtx) {
+    pub(super) fn run_tasks(&mut self, ctx: &mut NodeCtx) {
         // A fixpoint: each round either makes progress or ends the loop.
         loop {
             let before = ctx.progress;
@@ -873,7 +964,7 @@ impl Engine {
             }
             let pending = std::mem::take(&mut ctx.pending);
             for (p, err, failed) in pending {
-                if failed && err.code == ErrCode::Incomplete {
+                if failed {
                     ctx.pending.push((p, err, failed));
                 } else {
                     self.run_pending(ctx, p);
@@ -897,6 +988,9 @@ impl Engine {
             }
         }
         self.check_bounds(ctx.v);
+    }
+
+    pub(super) fn finish_pending(&mut self, ctx: &mut NodeCtx) {
         // Every disjunct evaluates the conjuncts again, with its term: work that is incomplete
         // here may complete there (`if type == "bar"` beside `{type: "foo"} | {type: "bar"}`),
         // or the disjunct fails first (Go copies the blocked tasks into each disjunct).
@@ -945,6 +1039,7 @@ impl Engine {
 
     pub(crate) fn run_pending(&mut self, ctx: &mut NodeCtx, p: Pending) {
         match p {
+            Pending::Operand { e, env, close, .. } => self.schedule_expr(ctx, e, env, close),
             Pending::Conj(c) => {
                 ctx.stat.retry = true;
                 self.add_conjunct(ctx, c);
@@ -1311,6 +1406,8 @@ impl Engine {
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let waits = self.waits.get();
         let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
+        let first_wait = ctx.operand_waits.len();
+        let first_read = self.blocked_reads.len();
         let prior = std::mem::replace(&mut ctx.expr_refs, close.refs);
         // The overlay inherits finished tasks. Re-evaluating the expression
         // can create a second comprehension with different bindings.
@@ -1331,6 +1428,9 @@ impl Engine {
         };
         ctx.expr_refs = prior;
         self.cycle_refs = outer;
+        if ctx.alternatives_evaluated && self.store.v(ctx.v).err.is_some() {
+            return;
+        }
         // A provisional cycle contributes no value when the node settles.
         // Its other conjuncts still determine the result and its kind.
         if matches!(&val, Value::Bottom(b) if b.is_placeholder()) {
@@ -1339,12 +1439,32 @@ impl Engine {
         if let Value::Bottom(b) = &val
             && b.is_incomplete()
         {
-            let p = Pending::Conj(Conjunct {
-                expr: ConjExpr::Expr(e),
-                env,
-                close,
-            });
-            let failed = self.waits.get() == waits;
+            let p = if b.code == ErrCode::Cycle
+                && let Some(&(target, ..)) = ctx
+                    .operand_waits
+                    .iter()
+                    .skip(first_wait)
+                    .find(|(_, _, mode)| *mode == ReadMode::Concrete)
+            {
+                Pending::Operand {
+                    target,
+                    e,
+                    env,
+                    close,
+                }
+            } else {
+                Pending::Conj(Conjunct {
+                    expr: ConjExpr::Expr(e),
+                    env,
+                    close,
+                })
+            };
+            // A cached dependency can still wake this task. A disjunction
+            // can only inherit a wait registered on its own scheduler.
+            let failed = self.waits.get() == waits
+                && (self.blocked_reads.len() == first_read
+                    || self.store.v(ctx.v).is_disjunct
+                    || !ctx.disjunctions.is_empty());
             self.defer_failed(ctx, p, b.clone(), failed);
             return;
         }

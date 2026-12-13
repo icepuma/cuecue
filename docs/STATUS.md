@@ -279,8 +279,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Remove trial evaluation and resets from comprehension scheduling.
       Run producers on demand and preserve the registration order for
       blocked guards. `comprehension_dependencies` checks 64 cases with Go.
-- [ ] Remove the remaining resets for cycles and changes to expanded
-      fields without a live evaluation context.
+- [x] Resume blocked cycle tasks when a dependency becomes available.
+      `suspended_operand_reads` compares output, errors and counters with Go
+      for 88 cases, including cycles with one to seven fields.
+- [ ] Remove resets for expanded fields without a live evaluation context.
 - [x] Complete inline literals shallowly. Publish pending task errors when a selector completes a nested field.
 - [x] Complete inline conjunctions during comparisons with `_|_`. Keep loop sources shallow unless a comparison requires all fields.
 - [x] Schedule fields before iteration. Preserve resolver IDs across disjunctions and reclaim inline values. See the [counter checks](PARITY.md#evaluation-statistics-cue_stats_file).

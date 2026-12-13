@@ -297,7 +297,8 @@ impl Engine {
         if !self.store.v(v).arcs.is_empty() {
             self.unshare_ctx(ctx);
             self.drain(ctx);
-            self.settle(ctx);
+            self.run_tasks(ctx);
+            self.finish_pending(ctx);
             return false;
         }
         // Go's `share` and `addShared`: opened while every reference shared opened it; closed by

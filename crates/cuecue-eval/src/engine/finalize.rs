@@ -169,6 +169,15 @@ impl Engine {
             self.stat_reclaim(v);
         }
         let v = t;
+        // A nested read cannot finalize a task while its producer is
+        // still running. The enclosing evaluation will finish the field.
+        if self.cycle_waits.get(&v).is_some_and(|wait| {
+            wait.reads
+                .iter()
+                .any(|&(w, _)| self.store.v(self.store.deref(w)).status == Status::Expanding)
+        }) {
+            return;
+        }
         if self.store.v(v).status >= Status::Finalizing {
             return;
         }
@@ -180,6 +189,7 @@ impl Engine {
         if let Some(ex) = &mut x.extra {
             ex.scheduled = None;
         }
+        self.finish_cycle(v);
         if self
             .store
             .v(v)

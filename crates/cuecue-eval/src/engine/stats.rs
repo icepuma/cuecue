@@ -339,6 +339,14 @@ impl Engine {
         id
     }
 
+    /// A disjunction started by another running task inherits only
+    /// the constraint groups already inserted when it started.
+    pub(super) fn process_active_disjunctions(&mut self, ctx: &mut NodeCtx) {
+        self.stats.infos.insert(ctx.v, ctx.stat.infos.clone());
+        self.process_disjunctions(ctx);
+        self.stats.infos.remove(&ctx.v);
+    }
+
     pub(super) fn stat_save_resolvers(&mut self, ctx: &NodeCtx) {
         if !ctx.stat.reqs.is_empty() {
             self.stats.resolvers.insert(ctx.v, ctx.stat.reqs.clone());
@@ -434,11 +442,22 @@ impl Engine {
     /// Go's `updateConjunctInfo`: a conjunct gave the vertex a value.
     pub(crate) fn stat_info(&mut self, ctx: &mut NodeCtx, close: CloseCtx) {
         let id = close.def.stat;
+        let inherited = self
+            .store
+            .v(ctx.v)
+            .parent
+            .filter(|_| self.stats.has(ctx.v, DISJUNCT))
+            .and_then(|p| self.stats.infos.get(&p));
+        if ctx.stat.infos.is_empty()
+            && let Some(ids) = inherited
+        {
+            ctx.stat.infos.clone_from(ids);
+        }
         if ctx.stat.infos.contains(&id) {
             return;
         }
         ctx.stat.infos.push(id);
-        if !ctx.stat.counting {
+        if !ctx.stat.counting && inherited.is_none() {
             return;
         }
         self.stat_add_infos(1, ctx.stat.infos.len());

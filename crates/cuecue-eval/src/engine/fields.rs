@@ -185,6 +185,9 @@ impl Engine {
 
     /// Adds a conjunct to an arc, re-evaluating the arc if it was already evaluated.
     pub(crate) fn add_arc_conjunct(&mut self, a: VertexId, c: Conjunct) {
+        if self.store.v(a).status == Status::Expanded {
+            self.resume_cycle(a);
+        }
         let arc = self.store.vm(a);
         arc.conjuncts.push(c);
         if matches!(arc.status, Status::Unprocessed | Status::Expanded)

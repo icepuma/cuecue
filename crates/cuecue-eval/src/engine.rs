@@ -126,7 +126,7 @@ pub struct Engine {
     depth: u32,
     /// Reads blocked on a vertex still expanding, or on one of its fields.
     /// A failed evaluation can resume only when a dependency becomes available.
-    pub(crate) cycle_waits: FxMap<VertexId, Vec<(VertexId, Option<Label>)>>,
+    pub(crate) cycle_waits: FxMap<VertexId, unify::CycleWait>,
     pub(crate) blocked_reads: Vec<(VertexId, Option<Label>)>,
     /// The disjuncts being expanded, per vertex whose disjunction they belong to (innermost
     /// last). Each overlay retains its original vertex for reference identity.
