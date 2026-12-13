@@ -16,6 +16,8 @@ mod head;
 mod inspect;
 mod interpret;
 mod jsonpb;
+mod length;
+mod number;
 mod print;
 mod textproto;
 

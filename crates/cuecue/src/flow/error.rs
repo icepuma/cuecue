@@ -257,7 +257,7 @@ impl Context {
 
     /// Go's `Value.checkKind` after `Default`: an error unless `v` is a concrete value of
     /// a kind in `want`.
-    fn check_kind(&mut self, v: Value, want: Kind) -> Result<Value, TaskError> {
+    pub(crate) fn check_kind(&mut self, v: Value, want: Kind) -> Result<Value, TaskError> {
         let v = self.default(v).unwrap_or(v);
         if let Some(b) = self.rt.bottom(v.0) {
             return Err(self.bottom_error(v, &b));
@@ -334,13 +334,7 @@ impl Context {
 
     /// Go's `Value.Int64`.
     pub fn value_int64(&mut self, v: Value) -> Result<i64, TaskError> {
-        let v = self.check_kind(v, Kind::INT)?;
-        let Some(Literal::Num(n)) = self.literal(v) else {
-            return Err(TaskError::new("not an int"));
-        };
-        n.to_string()
-            .parse::<i64>()
-            .map_err(|_| TaskError::new(format!("int value {n} out of range for int64")))
+        self.int64(v).map_err(TaskError::from_error)
     }
 
     /// Whether `v` is `null` (Go's `Value.IsNull`).

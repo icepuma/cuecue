@@ -130,6 +130,13 @@ impl Num {
         (self.is_int() && self.value.is_finite()).then(|| self.int_operand())
     }
 
+    /// Signed decimal coefficient and exponent, preserving trailing zeros.
+    pub fn mant_exp(&self) -> Option<(Int, i32)> {
+        let d = &self.value;
+        d.is_finite()
+            .then(|| (Int::from_sign_mag(d.negative, d.coeff.clone()), d.exponent))
+    }
+
     pub fn from_int(i: &Int) -> Self {
         let (neg, mag) = i.to_sign_mag();
         Self::new(NumKind::Int, Decimal::from_parts(neg, mag, 0))
@@ -176,10 +183,41 @@ impl Num {
         }
     }
 
+    /// Appends the result of CUE's `Value.AppendFloat`. Precision counts significant
+    /// digits. For `f`, CUE adds the digits before the decimal point to that count.
+    pub fn append_float(&self, out: &mut Vec<u8>, format: u8, precision: i64) -> fmt::Result {
+        struct Buffer<'a>(&'a mut Vec<u8>);
+        impl Write for Buffer<'_> {
+            fn write_str(&mut self, s: &str) -> fmt::Result {
+                self.0.extend_from_slice(s.as_bytes());
+                Ok(())
+            }
+        }
+        if self.value.form == Form::Infinite {
+            out.extend_from_slice(if self.value.negative { "-∞" } else { "∞" }.as_bytes());
+            return Ok(());
+        }
+        let mut d = self.value.clone();
+        let mut digits = precision;
+        if format == b'f' {
+            let places = d.num_digits() + i64::from(d.exponent);
+            digits = digits.wrapping_add(places.max(0));
+        }
+        // Go converts the signed sum to uint32 even for negative precision.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let ctx = Context::BASE.with_precision(digits as u32);
+        ctx.round_in_place(&mut d);
+        if d.is_finite() && !matches!(format, b'e' | b'E' | b'f' | b'g' | b'G') {
+            out.extend_from_slice(&[b'%', format]);
+            return Ok(());
+        }
+        d.write_format(&mut Buffer(out), format)
+    }
+
     /// Writes the number as `cue export` writes it to JSON (and YAML): apd's `%G` form, so
     /// `1.0`, `1E+10`, `-0`, and an integral float such as `math.Sqrt(4)` as `2`.
     pub fn write_json(&self, out: &mut impl Write) -> fmt::Result {
-        self.value.write_g(out, 'E')
+        self.value.write_format(out, b'G')
     }
 
     pub fn to_json(&self) -> String {
@@ -215,5 +253,35 @@ impl fmt::Display for Num {
     /// The CUE syntax form; see [`Num::to_cue`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_cue())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_float_preserves_the_prefix_and_decimal_precision() {
+        for (value, format, precision, expected) in [
+            (Decimal::new(12345, -3), b'f', 2, "12.35"),
+            (Decimal::new(12345, -6), b'f', 2, "0.012"),
+            (Decimal::new(9999, -3), b'f', 2, "10.0"),
+            (Decimal::new(12345, 0), b'f', -1, "12350"),
+            (Decimal::new(12345, 0), b'g', -1, "12345"),
+            (Decimal::new(-125, -2), b'E', 2, "-1.3E+0"),
+            (Decimal::new(150, -2), b'e', 0, "1.50e+0"),
+            (Decimal::new(1, -6), b'G', 0, "0.000001"),
+            (Decimal::new(1, -7), b'g', 0, "1e-7"),
+            (Decimal::new(1, 2), b'G', 0, "1E+2"),
+            (Decimal::new(-1, 0), b'x', 0, "%x"),
+            (Decimal::infinity(false), b'f', 0, "∞"),
+            (Decimal::infinity(true), b'x', 0, "-∞"),
+        ] {
+            let mut out = b"a=".to_vec();
+            Num::new(NumKind::Float, value)
+                .append_float(&mut out, format, precision)
+                .expect("format decimal");
+            assert_eq!(out, format!("a={expected}").as_bytes());
+        }
     }
 }

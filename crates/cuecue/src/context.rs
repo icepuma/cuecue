@@ -95,6 +95,24 @@ pub struct DataOptions {
 /// A generated file's source, and the map of its offsets into it.
 type Remap = (String, Vec<(u32, u32)>);
 
+fn package_scope(inst: &Instance) -> &str {
+    if inst.id.is_empty() {
+        &inst.import_path
+    } else {
+        &inst.id
+    }
+}
+
+/// A compiled import depends on the loaded inputs, its hidden field scope and
+/// the working directory used to display source positions.
+#[derive(PartialEq, Eq, Hash)]
+struct ImportKey {
+    package: String,
+    scope: String,
+    dir: String,
+    fingerprint: u64,
+}
+
 /// Holds everything one evaluation needs. Values are handles into it.
 pub struct Context {
     pub(crate) rt: Runtime,
@@ -103,7 +121,7 @@ pub struct Context {
     // each parent once so repeated walks reuse the same handles.
     parents: Vec<Value>,
     parent_ids: HashMap<Value, std::num::NonZeroUsize>,
-    pkgs: HashMap<String, PkgId>,
+    pkgs: HashMap<ImportKey, PkgId>,
     /// The import path each imported package was first written as, by package key.
     import_paths: HashMap<String, String>,
     anon: u32,
@@ -1369,6 +1387,26 @@ impl Context {
         Value::new(self.rt.merge(&ids))
     }
 
+    fn compile_import(&mut self, dep: &Instance, path: &str) -> Result<PkgId, Error> {
+        let key = ImportKey {
+            package: dep.key(),
+            scope: package_scope(dep).to_owned(),
+            dir: self.dir.clone(),
+            fingerprint: dep.fingerprint(),
+        };
+        if let Some(&id) = self.pkgs.get(&key) {
+            return Ok(id);
+        }
+        // The loader rejects cycles. Only publish an import after all its files
+        // and dependencies have compiled successfully.
+        let id = self.compile_instance(dep, Some(&key.package), None)?;
+        self.import_paths
+            .entry(key.package.clone())
+            .or_insert_with(|| path.to_owned());
+        self.pkgs.insert(key, id);
+        Ok(id)
+    }
+
     fn compile_instance(
         &mut self,
         inst: &Instance,
@@ -1381,8 +1419,6 @@ impl Context {
             self.anon += 1;
             format!("main:{}", self.anon)
         };
-        let id = self.rt.declare_package(&key);
-        self.pkgs.insert(key.clone(), id);
         let mut diags = Vec::new();
         for f in &inst.files {
             for d in &f.parsed.diagnostics {
@@ -1412,14 +1448,7 @@ impl Context {
                 let pid = if let Some(p) = self.rt.builtin_package(imp) {
                     p
                 } else if let Some(dep) = inst.import(imp) {
-                    let k = dep.key();
-                    self.import_paths
-                        .entry(k.clone())
-                        .or_insert_with(|| imp.clone());
-                    match self.pkgs.get(&k) {
-                        Some(&p) => p,
-                        None => self.compile_instance(dep, Some(&k), None)?,
-                    }
+                    self.compile_import(dep, imp)?
                 } else if !imp.contains('.') {
                     // An undefined builtin package, which compiling reports.
                     continue;
@@ -1458,13 +1487,10 @@ impl Context {
         let injections = injections(&parsed);
         // Go qualifies hidden fields with build.Instance.ID(). The cache key is
         // private to this context and can contain a filesystem path.
-        let scope = if inst.id.is_empty() {
-            inst.import_path.as_str()
-        } else {
-            inst.id.as_str()
-        };
+        let scope = package_scope(inst);
         self.rt
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
+        let id = self.rt.new_package(&key);
         if let Some(o) = outer {
             self.rt.set_package_scope(id, o.0);
         }
@@ -1706,6 +1732,56 @@ fn abs_key(path: &str) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    fn import_files() -> cuecue_load::MemFs {
+        let mut fs = cuecue_load::MemFs::new();
+        fs.insert(
+            "cue.mod/module.cue",
+            "module: \"example.org/app\"\nlanguage: version: \"v0.18.0\"",
+        );
+        fs.insert(
+            "root.cue",
+            "package app\nimport \"example.org/app/middle\"\nimport \"example.org/app/leaf\"\nx: middle.x & leaf.x",
+        );
+        fs.insert(
+            "middle/m.cue",
+            "package middle\nimport \"example.org/app/leaf\"\nx: leaf.x",
+        );
+        fs.insert("leaf/l.cue", "package leaf\nx: 1");
+        fs
+    }
+
+    #[test]
+    fn import_cache_tracks_transitive_edits() {
+        let mut fs = import_files();
+        let mut ctx = super::Context::new();
+        let args = [".".into()];
+        let first = ctx.load(&fs, "", &args).unwrap()[0];
+        let files = ctx.files.len();
+        let same = ctx.load(&fs, "", &args).unwrap()[0];
+        // The two branches share the leaf. An unchanged load compiles only the root.
+        assert_eq!(files, 3);
+        assert_eq!(ctx.files.len(), files + 1);
+        fs.insert("leaf/l.cue", "package leaf\nx: 2");
+        let changed = ctx.load(&fs, "", &args).unwrap()[0];
+        assert_eq!(ctx.export_json(changed).unwrap(), r#"{"x":2}"#);
+        assert_eq!(ctx.export_json(first).unwrap(), r#"{"x":1}"#);
+        assert_eq!(ctx.export_json(same).unwrap(), r#"{"x":1}"#);
+    }
+
+    #[test]
+    fn import_cache_retries_failed_builds() {
+        let mut fs = import_files();
+        let mut ctx = super::Context::new();
+        let args = [".".into()];
+        fs.insert("leaf/l.cue", "package leaf\nx: missing");
+        let first = ctx.load(&fs, "", &args).unwrap_err();
+        assert!(first.to_string().contains("missing"));
+        assert_eq!(ctx.load(&fs, "", &args).unwrap_err(), first);
+        fs.insert("leaf/l.cue", "package leaf\nx: 3");
+        let fixed = ctx.load(&fs, "", &args).unwrap()[0];
+        assert_eq!(ctx.export_json(fixed).unwrap(), r#"{"x":3}"#);
+    }
+
     #[test]
     fn reopening_an_import_keeps_the_first_reference_for_field_order() {
         let files = [

@@ -137,6 +137,15 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Bind each enclosing scope directly in the compiler. Test wildcard,
       hidden, optional, required and definition selectors, list elements,
       conflicts, shared references and all six expression cases in `TestFillPath`.
+- [x] Support `Value.Len` on lists, strings and bytes. Open lists return
+      integer constraints. Preserve the path and position on errors.
+- [x] Read signed and unsigned integers, decimal coefficients and exponents,
+      and binary64 numbers. Report the saturated result and the rounding
+      direction at range limits. Format integers in bases 2 through 62 and
+      decimal numbers with CUE's five format directives.
+- [x] Cache successful imports by package, scope, display directory and
+      transitive input fingerprint. Check repeated loads, edits to a shared
+      dependency, old values, repeated errors and recovery in one context.
 - [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
       addresses. Rust currently formats the node text for these directives.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict

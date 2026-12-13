@@ -1,7 +1,7 @@
 //! Arbitrary-precision integers with an inline `i64` fast path.
 
 use crate::condition::NumError;
-use dashu_int::ops::{DivEuclid, DivRem, RemEuclid, UnsignedAbs};
+use dashu_int::ops::{DivEuclid, DivRem, DivRemAssign, RemEuclid, UnsignedAbs};
 use dashu_int::{IBig, Sign, UBig};
 use std::cmp::Ordering;
 use std::fmt;
@@ -92,6 +92,46 @@ impl Int {
         IBig::from_str_radix(s, radix)
             .map(Self::from_ibig)
             .map_err(|e| NumError::msg(format!("invalid integer {s:?}: {e}")))
+    }
+
+    /// Appends the signed digits in bases 2 through 62, as in Go's `big.Int.Append`.
+    /// Digits 10 through 35 are lowercase and 36 through 61 are uppercase.
+    pub fn append_radix(&self, out: &mut Vec<u8>, base: u32) -> Result<(), NumError> {
+        use std::io::Write;
+
+        const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let base = u8::try_from(base)
+            .ok()
+            .filter(|b| (2..=62).contains(b))
+            .ok_or_else(|| NumError::msg("invalid base"))?;
+        if base <= 36 {
+            return match &self.0 {
+                Repr::Small(i) => write!(out, "{}", IBig::from(*i).in_radix(base)),
+                Repr::Big(b) => write!(out, "{}", b.in_radix(base)),
+            }
+            .map_err(|e| NumError::msg(e.to_string()));
+        }
+
+        // Dashu stops at base 36. Extract a machine word of digits per division.
+        let (negative, mut magnitude) = self.to_sign_mag();
+        if negative {
+            out.push(b'-');
+        }
+        let start = out.len();
+        let base = usize::from(base);
+        let width = usize::MAX.ilog(base);
+        let divisor = base.pow(width);
+        loop {
+            let mut chunk = magnitude.div_rem_assign(divisor);
+            for _ in 0..width {
+                out.push(DIGITS[chunk % base]);
+                chunk /= base;
+                if chunk == 0 && magnitude.is_zero() {
+                    out[start..].reverse();
+                    return Ok(());
+                }
+            }
+        }
     }
 
     #[must_use]
@@ -288,6 +328,45 @@ mod tests {
 
     fn int(s: &str) -> Int {
         Int::from_str_radix(s, 10).unwrap_or(Int::ZERO)
+    }
+
+    #[test]
+    fn append_radix_preserves_prefix_and_digit_case() -> Result<(), NumError> {
+        for base in 2..=62_u32 {
+            let mut out = b"prefix".to_vec();
+            Int::from(i64::from(base)).append_radix(&mut out, base)?;
+            assert_eq!(out, b"prefix10");
+        }
+        for (number, base, expected) in [
+            ("0", 62, "0"),
+            ("-9223372036854775808", 16, "-8000000000000000"),
+            ("18446744073709551616", 16, "10000000000000000"),
+            ("35", 36, "z"),
+            ("36", 37, "A"),
+            (
+                "-704423425546998022968330264616372469",
+                62,
+                "-1000000000000000000AZ",
+            ),
+        ] {
+            let mut out = vec![0xff];
+            Int::from_str_radix(number, 10)?.append_radix(&mut out, base)?;
+            assert_eq!(out[0], 0xff);
+            assert_eq!(&out[1..], expected.as_bytes());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_base_leaves_output_intact() {
+        let mut out = b"prefix".to_vec();
+        for base in [0, 1, 63, 258, u32::MAX] {
+            assert_eq!(
+                Int::ZERO.append_radix(&mut out, base),
+                Err(NumError::msg("invalid base"))
+            );
+            assert_eq!(out, b"prefix");
+        }
     }
 
     #[test]

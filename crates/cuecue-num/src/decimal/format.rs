@@ -1,14 +1,12 @@
-//! Formatting (apd's `Decimal.Append` with the `'G'` verb, which `cue export` writes to JSON).
+//! Decimal formatting with the verbs from apd's `Decimal.Append`.
 
 use super::{Decimal, Form};
 use std::fmt::{self, Write};
 
 impl Decimal {
-    /// Appends apd's `%G` form of `self`: plain notation (`1.50`, `0.000001`, `100`) when the
-    /// exponent is not positive and the adjusted exponent is at least -6, scientific notation
-    /// (`1E+10`, `1.5E-7`) otherwise. `exp_char` is `'E'` for apd and JSON and `'e'` for CUE
-    /// syntax.
-    pub(crate) fn write_g(&self, out: &mut impl Write, exp_char: char) -> fmt::Result {
+    /// General notation uses fixed point for nonpositive exponents with an adjusted
+    /// exponent of at least -6, and scientific notation otherwise.
+    pub(crate) fn write_format(&self, out: &mut impl Write, format: u8) -> fmt::Result {
         if self.negative {
             out.write_char('-')?;
         }
@@ -27,6 +25,11 @@ impl Decimal {
             heap.as_str()
         };
         let exp = i64::from(self.exponent);
+        match format {
+            b'e' | b'E' => return write_e(out, exp, digits, char::from(format)),
+            b'f' => return write_f(out, exp, digits),
+            _ => {}
+        }
         let mut digit_len = len(digits);
         if self.coeff.is_zero() && (-2000..0).contains(&exp) {
             digit_len -= exp;
@@ -35,7 +38,7 @@ impl Decimal {
         if exp <= 0 && adj >= -6 {
             write_f(out, exp, digits)
         } else {
-            write_e(out, exp, digits, exp_char)
+            write_e(out, exp, digits, if format == b'g' { 'e' } else { 'E' })
         }
     }
 }
@@ -118,6 +121,6 @@ fn write_f(out: &mut impl Write, exp: i64, digits: &str) -> fmt::Result {
 impl fmt::Display for Decimal {
     /// apd's `String()`: the `%G` form, e.g. `1.50`, `1E+10`, `-Infinity`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write_g(f, 'E')
+        self.write_format(f, b'G')
     }
 }

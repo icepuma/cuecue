@@ -692,7 +692,7 @@ impl Engine {
     }
 
     /// Go's isFixedLengthList. An ellipsis cannot extend a list with a fixed length.
-    fn fixed_length_list(v: &crate::store::Vertex) -> bool {
+    pub(crate) fn fixed_length_list(v: &crate::store::Vertex) -> bool {
         v.is_list && (!v.list_open || v.extra.as_ref().is_some_and(|e| e.list_len.is_some()))
     }
 

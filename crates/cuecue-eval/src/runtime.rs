@@ -1,6 +1,7 @@
 //! The public entry point: register packages, compile them, evaluate and export.
 
 mod host;
+mod length;
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -100,6 +101,12 @@ impl Runtime {
         if let Some(i) = self.eng.pkgs.iter().position(|p| p.path == path) {
             return PkgId(u32::try_from(i).unwrap_or(u32::MAX));
         }
+        self.new_package(path)
+    }
+
+    /// Reserves a fresh package for a new build. Earlier values keep their original
+    /// package IDs even if the source at the same path has changed.
+    pub fn new_package(&mut self, path: &str) -> PkgId {
         let builtin = self.eng.registry.package_index(path);
         self.eng.pkgs.push(PkgEntry {
             path: path.to_owned(),
