@@ -20,43 +20,23 @@ pub(super) fn int(t: &str) -> Result<i64, String> {
 
 /// `Value.Float64`, or the `big.Float` text for values beyond float64's range.
 pub(super) fn float(t: &str) -> Result<f64, String> {
-    let Some(d) = parse_literal(t).ok().map(cuecue_num::Num::into_value) else {
+    let Ok(n) = parse_literal(t) else {
         return Err(t.to_owned());
     };
-    if d.is_zero() {
-        return Ok(0.0);
+    match n.float64_with_range() {
+        Some((f, Ordering::Equal)) => Ok(f),
+        Some(_) => Err(big_float_text(n.value()).unwrap_or_else(|| t.to_owned())),
+        None => Err(t.to_owned()),
     }
-    // Go's `initFloat64Bounds`: 40-digit decimals, compared exactly.
-    let bound = |s: &str| parse_literal(s).map(cuecue_num::Num::into_value);
-    let (Ok(small), Ok(max)) = (
-        bound("4.940656458412465441765687928682213723651e-324"),
-        bound("1.797693134862315708145274237317043567981e+308"),
-    ) else {
-        return Err(t.to_owned());
-    };
-    let a = d.abs();
-    let text = d.to_string();
-    if a.compare(&small) == Ordering::Less || a.compare(&max) == Ordering::Greater {
-        return Err(big_float_text(&text).unwrap_or(text));
-    }
-    text.parse().map_err(|_| text)
 }
 
 /// `new(big.Float).Parse(text, 0)` (precision 64) followed by `Text('g', -1)`, for nonzero
 /// values beyond float64 (always `%e` form).
-fn big_float_text(text: &str) -> Option<String> {
-    let (neg, t) = text.strip_prefix('-').map_or((false, text), |r| (true, r));
-    let (mant, exp) = t.split_once(['e', 'E']).unwrap_or((t, "0"));
-    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
-    let exp10 = exp.parse::<i64>().ok()? - i64::try_from(frac.len()).ok()?;
-    let coeff = UBig::from_str_radix(&format!("{int}{frac}"), 10).ok()?;
-    if coeff == UBig::ZERO {
-        return None;
-    }
-    let value = BigFloat::scaled(coeff, i32::try_from(exp10).ok()?, false, 64);
+fn big_float_text(d: &cuecue_num::Decimal) -> Option<String> {
+    let value = BigFloat::from_decimal_abs(d, 64)?;
     let (digits, dexp) = shortest(&value);
     let mut out = String::new();
-    if neg {
+    if d.is_negative() {
         out.push('-');
     }
     // Go's `fmtE` with the shortest precision.

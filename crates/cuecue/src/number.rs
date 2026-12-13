@@ -1,8 +1,6 @@
 //! Numeric conversions from Go CUE's cue/types.go.
 use crate::{Context, Error, Int, Kind, Literal, Num, Value};
-use cuecue_num::Decimal;
 use std::cmp::Ordering::{self, Equal, Greater, Less};
-use std::sync::LazyLock;
 
 fn checked<T>((value, direction): (T, Ordering)) -> Result<T, Error> {
     match direction {
@@ -55,6 +53,15 @@ impl Context {
             .map_err(|e| Error::msg(e.to_string()))
     }
 
+    /// Go's `Value.Float` as a signed integer significand and binary exponent.
+    /// The value is `significand × 2^exponent`. Precision is in bits, with zero
+    /// selecting 64 bits. Halfway cases round to the even significand.
+    pub fn float(&mut self, v: Value, precision: u32) -> Result<(Int, i64), Error> {
+        self.number(v, Kind::NUMBER)?
+            .binary_mant_exp(precision)
+            .ok_or_else(|| Error::msg("infinite"))
+    }
+
     /// The signed integer, or an error if outside the i64 range.
     pub fn int64(&mut self, v: Value) -> Result<i64, Error> {
         checked(self.int64_with_range(v)?)
@@ -93,39 +100,8 @@ impl Context {
     /// Go's result and range status. Equal means in range, even if the nearest
     /// binary float cannot represent the exact decimal.
     pub fn float64_with_range(&mut self, v: Value) -> Result<(f64, Ordering), Error> {
-        // CUE compares the decimal to these 40-digit bounds before rounding to binary.
-        static MIN: LazyLock<Decimal> = LazyLock::new(|| {
-            "4.940656458412465441765687928682213723651e-324"
-                .parse()
-                .expect("minimum f64")
-        });
-        static MAX: LazyLock<Decimal> = LazyLock::new(|| {
-            "1.797693134862315708145274237317043567981e+308"
-                .parse()
-                .expect("maximum f64")
-        });
-        let n = self.number(v, Kind::NUMBER)?;
-        let d = n.value();
-        if d.is_zero() {
-            return Ok((0.0, Equal));
-        }
-        let abs = d.abs();
-        if abs.compare(&MIN) == Less {
-            return Ok(if d.is_negative() {
-                (-0.0, Greater)
-            } else {
-                (0.0, Less)
-            });
-        }
-        if abs.compare(&MAX) == Greater {
-            return Ok(if d.is_negative() {
-                (f64::NEG_INFINITY, Less)
-            } else {
-                (f64::INFINITY, Greater)
-            });
-        }
-        d.to_f64()
-            .map(|f| (f, Equal))
+        self.number(v, Kind::NUMBER)?
+            .float64_with_range()
             .ok_or_else(|| Error::msg("invalid float"))
     }
 }

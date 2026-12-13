@@ -42,7 +42,11 @@ d: {x?: int}
 fn quoted_field_names_and_indices_are_distinct() -> Result<(), Error> {
     let mut ctx = Context::new();
     let root = ctx.compile_str("in.cue", "a: [{\"x.y\": {\"[0]\": 2}}]\nb: {\"0\": 3}")?;
-    for path in [r#"a[0]."x.y"."[0]""#, r#"a[0]["x.y"]["[0]"]"#] {
+    for path in [
+        r#"["a"][0]["x.y"]["[0]"]"#,
+        r#"a[0]."x.y"."[0]""#,
+        r#"a[0]["x.y"]["[0]"]"#,
+    ] {
         let v = ctx.lookup(root, path).expect("quoted path");
         assert_eq!(ctx.int64(v)?, 2);
         assert_eq!(ctx.position(root, path).as_deref(), Some("./in.cue:1:14"));
@@ -50,7 +54,9 @@ fn quoted_field_names_and_indices_are_distinct() -> Result<(), Error> {
     let a = ctx.lookup(root, "a").expect("a");
     assert!(ctx.lookup(a, "[0]").is_some());
     assert!(ctx.lookup(root, r#"b["0"]"#).is_some());
-    for path in ["b[0]", "a[1+2]", "a[", "a..b", "a[0].x.y", "a[x]"] {
+    for path in [
+        "[true]", "[null]", "[0, 1]", "['a']", "b[0]", "a[1+2]", "a[", "a..b", "a[0].x.y", "a[x]",
+    ] {
         assert!(ctx.lookup(root, path).is_none(), "{path}");
     }
     Ok(())

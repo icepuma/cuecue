@@ -137,6 +137,50 @@ impl Num {
             .then(|| (Int::from_sign_mag(d.negative, d.coeff.clone()), d.exponent))
     }
 
+    /// The signed binary significand and exponent, rounded to the given precision.
+    pub fn binary_mant_exp(&self, precision: u32) -> Option<(Int, i64)> {
+        let f = crate::binary::BigFloat::from_decimal_abs(&self.value, precision)?;
+        Some((Int::from_sign_mag(self.value.negative, f.m), f.e))
+    }
+
+    /// Go CUE's float64 result and range status. In-range decimals return Equal.
+    pub fn float64_with_range(&self) -> Option<(f64, Ordering)> {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        use std::sync::LazyLock;
+
+        // CUE compares the decimal to these 40-digit bounds before rounding to binary.
+        static MIN: LazyLock<Decimal> = LazyLock::new(|| {
+            "4.940656458412465441765687928682213723651e-324"
+                .parse()
+                .expect("minimum f64")
+        });
+        static MAX: LazyLock<Decimal> = LazyLock::new(|| {
+            "1.797693134862315708145274237317043567981e+308"
+                .parse()
+                .expect("maximum f64")
+        });
+        let d = self.value();
+        if d.is_zero() {
+            return Some((0.0, Equal));
+        }
+        let abs = d.abs();
+        if abs.compare(&MIN) == Less {
+            return Some(if d.is_negative() {
+                (-0.0, Greater)
+            } else {
+                (0.0, Less)
+            });
+        }
+        if abs.compare(&MAX) == Greater {
+            return Some(if d.is_negative() {
+                (f64::NEG_INFINITY, Less)
+            } else {
+                (f64::INFINITY, Greater)
+            });
+        }
+        d.to_f64().map(|f| (f, Equal))
+    }
+
     pub fn from_int(i: &Int) -> Self {
         let (neg, mag) = i.to_sign_mag();
         Self::new(NumKind::Int, Decimal::from_parts(neg, mag, 0))

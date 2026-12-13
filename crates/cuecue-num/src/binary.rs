@@ -79,6 +79,22 @@ fn pow5(mut n: u64, prec: i64) -> BigFloat {
 }
 
 impl BigFloat {
+    /// Magnitude of a finite decimal, rounded to the nearest even significand.
+    /// A precision of zero selects the 64-bit default of Go's `big.Float.Parse`.
+    pub fn from_decimal_abs(d: &crate::Decimal, precision: u32) -> Option<Self> {
+        if !d.is_finite() {
+            return None;
+        }
+        if d.is_zero() {
+            return Some(Self {
+                m: UBig::ZERO,
+                e: 0,
+            });
+        }
+        let bits = if precision == 0 { 64 } else { precision };
+        Some(Self::scaled(d.coeff.clone(), d.exponent, false, bits))
+    }
+
     /// Round a nonnegative rational with an unbounded binary exponent.
     pub fn ratio(n: UBig, d: UBig, precision: u32) -> Option<Self> {
         (d != UBig::ZERO).then(|| {

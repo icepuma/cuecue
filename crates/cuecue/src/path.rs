@@ -82,10 +82,7 @@ impl Context {
                     closed: false,
                 } => {
                     let &[index] = &ast[elems] else { return None };
-                    let step @ Step::Index(_) = literal(index)? else {
-                        return None;
-                    };
-                    steps.push(step);
+                    steps.push(literal(index)?);
                     break;
                 }
                 ExprKind::Ident(name) => {
