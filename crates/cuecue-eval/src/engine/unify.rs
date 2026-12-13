@@ -1047,6 +1047,7 @@ impl Engine {
                     scope.group = self.groups.scope(close.group, closing, reclose);
                 }
                 scope.def = self.new_def(close.def, self.prog.pos(lit));
+                scope.def.stat = self.stat_literal(ctx, close.def.stat);
                 self.add_expr(ctx, lit, env, scope);
             }
             _ if self.is_task(e) => {
@@ -1634,8 +1635,6 @@ impl Engine {
             ctx.shared.push((w, close, pos, self.copying.clone()));
             return;
         }
-        let mut close = close;
-        close.def.stat = self.stat_resolver(ctx, w);
         self.copy_vertex(ctx, w, close, pos);
     }
 
@@ -1712,13 +1711,13 @@ impl Engine {
         // Go's arcMap schedules an external vertex only once. A second
         // copy for closedness must keep its original position. A field
         // of the node being built can still acquire new conjuncts.
-        let mut placement = close;
-        if self.store.v(w).label.is_def()
+        let definition = self.store.v(w).label.is_def()
             || close.scope == RefScope::External
-            || close.via.is_some_and(|e| self.names_definition(e))
-        {
-            placement.from_def = true;
-        }
+            || close.via.is_some_and(|e| self.names_definition(e));
+        let mut close = close;
+        close.def.stat = self.stat_resolver(ctx, w, close.def.stat, definition && !close.open);
+        let mut placement = close;
+        placement.from_def |= definition;
         if self.store.v(w).parent != Some(ctx.v)
             && let Some((_, first)) = ctx.seen.iter().find(|(arc, _)| *arc == w)
         {

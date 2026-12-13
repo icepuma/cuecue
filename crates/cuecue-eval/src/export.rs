@@ -116,6 +116,8 @@ struct Exporter<'a> {
     /// The first value without a data form (a function): Go's marshaling stops there,
     /// after validation found no error.
     unconvertible: Option<ExportError>,
+    /// Struct vertices in visit order. Go orders fields only after validation.
+    structs: std::collections::VecDeque<VertexId>,
     /// The path of the vertex being exported: one stack, pushed and popped per level, so a
     /// deep value does not copy its path at every level.
     path: Vec<Label>,
@@ -139,13 +141,15 @@ impl Engine {
             visited: crate::hash::FxSet::default(),
             muted: 0,
             unconvertible: None,
+            structs: std::collections::VecDeque::new(),
             path,
         };
-        let out = x.vertex(v);
+        let mut out = x.vertex(v);
         if let (true, Some(e)) = (x.errs.is_empty(), x.unconvertible.take()) {
             return Err(vec![e]);
         }
         if x.errs.is_empty() {
+            x.order_fields(&mut out);
             Ok(out)
         } else {
             for e in &mut x.errs {
@@ -248,6 +252,39 @@ impl Exporter<'_> {
         out
     }
 
+    /// Visit children in the original order before changing their parent's order.
+    fn order_fields(&mut self, value: &mut Exported) {
+        match value {
+            Exported::List(items) => {
+                for item in items {
+                    crate::engine::grow_stack(|| self.order_fields(item));
+                }
+            }
+            Exported::Struct(fields) => {
+                let v = self
+                    .structs
+                    .pop_front()
+                    .expect("one vertex per exported struct");
+                for (_, child) in &mut *fields {
+                    crate::engine::grow_stack(|| self.order_fields(child));
+                }
+                let order = self.eng.field_order(v);
+                if order != self.eng.store.v(v).arcs {
+                    let rank: crate::hash::FxMap<_, _> = order
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(i, a)| {
+                            let l = self.eng.store.v(a).label;
+                            l.is_regular().then(|| (self.eng.int.str(l.sym()), i))
+                        })
+                        .collect();
+                    fields.sort_unstable_by_key(|(name, _)| rank[name.as_str()]);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn vertex_inner(&mut self, v: VertexId) -> Exported {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
@@ -301,7 +338,7 @@ impl Exporter<'_> {
             // Go validates shared targets at the first path in insertion order.
             // Apply output order only after visiting their values.
             let arcs = x.arcs.clone();
-            let order = self.eng.field_order(w);
+            self.structs.push_back(w);
             let mut out = Vec::with_capacity(arcs.len());
             for &a in &arcs {
                 let ax = self.eng.store.v(a);
@@ -319,18 +356,9 @@ impl Exporter<'_> {
                     }
                     _ => continue,
                 }
-                out.push((a, self.at(label, |x| x.vertex(a))));
+                out.push((label.name(&self.eng.int), self.at(label, |x| x.vertex(a))));
             }
-            if order != arcs && self.errs.is_empty() {
-                let rank: crate::hash::FxMap<_, _> =
-                    order.into_iter().enumerate().map(|(i, a)| (a, i)).collect();
-                out.sort_unstable_by_key(|(a, _)| rank[a]);
-            }
-            return Exported::Struct(
-                out.into_iter()
-                    .map(|(a, value)| (self.eng.store.v(a).label.name(&self.eng.int), value))
-                    .collect(),
-            );
+            return Exported::Struct(out);
         }
         // Definitions and hidden fields of a scalar (embedded scalars) are still checked.
         let arcs = x.arcs.clone();

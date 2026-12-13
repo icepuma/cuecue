@@ -278,6 +278,7 @@ impl Engine {
             close.group = self.groups.closed_literal(close.group);
             // Go's `closedScope`.
             close.def = self.new_def(close.def, pos);
+            close.def.stat = self.stat_literal(ctx, close.def.stat);
         } else if has_embed
             && legacy_lang
             && close.def.outer == 0

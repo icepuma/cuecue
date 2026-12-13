@@ -429,7 +429,7 @@ impl Engine {
 
     /// A disjunct overlays the original field. Only actual fields inherit
     /// requirements from their parent, not inline expressions or let bindings.
-    fn field_parent(&self, mut field: VertexId) -> Option<VertexId> {
+    pub(super) fn field_parent(&self, mut field: VertexId) -> Option<VertexId> {
         while self.store.v(field).has_choices() {
             field = self.store.v(field).parent?;
         }
@@ -585,10 +585,14 @@ impl Engine {
         // Go's checkTypos skips a struct with its own error. A child
         // error still permits checks of the other fields.
         let x = self.store.v(v);
-        if x.allowed().is_empty()
+        if x.arcs.is_empty()
             || x.extra.as_ref().is_some_and(|e| e.typos_checked)
             || x.err.as_ref().is_some_and(|b| !b.close_check)
         {
+            return;
+        }
+        self.stat_requirements(v);
+        if self.store.v(v).allowed().is_empty() {
             return;
         }
         self.store.vm(v).extra().typos_checked = true;

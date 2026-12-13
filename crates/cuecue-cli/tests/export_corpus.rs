@@ -268,6 +268,107 @@ lt2:  "00:32:00.999999" & time.Format("15:04:05")
 }
 
 #[test]
+fn selected_value_supplies_missing_error_path() -> Result<(), String> {
+    for args in [vec!["eval", "-c"], vec!["def"], vec!["export"]] {
+        let out = timeout::output(
+            Command::new(env!("CARGO_BIN_EXE_cuecue"))
+                .args(&args)
+                .args(["-e", "a", "-"]),
+            Some("a:{b:_|_}"),
+        )?;
+        assert!(!out.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "a: explicit error (_|_ literal) in source:\n    -:1:6\n",
+            "{args:?}"
+        );
+    }
+    Ok(())
+}
+
+fn export_stats(source: &str) -> Result<serde_json::Value, String> {
+    let output = timeout::output(
+        Command::new(env!("CARGO_BIN_EXE_cuecue"))
+            .args(["export", "-"])
+            .env("CUE_STATS_FILE", "-"),
+        Some(source),
+    )?;
+    assert!(
+        output.status.success(),
+        "{source}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stderr).map_err(|e| e.to_string())
+}
+
+#[test]
+fn export_stats_reclaim_let_bindings() -> Result<(), String> {
+    // cue v0.18.0 frees the let and its fields at finalization. A later
+    // list comprehension can reuse both node contexts.
+    for (source, freed, reused, allocs) in [
+        ("let X = 1, b: X", 3, 0, 3),
+        ("let X = {a: 1}, b: X.a, c: X.a", 5, 0, 5),
+        (
+            "let X = {a: 1}, b: X.a, c: [for v in [1,2] {v * 2}]",
+            7,
+            2,
+            8,
+        ),
+    ] {
+        let stats = export_stats(source)?;
+        let cue = &stats["CUE"];
+        assert_eq!(cue["Freed"], freed, "{source}");
+        assert_eq!(cue["Reused"], reused, "{source}");
+        assert_eq!(cue["Allocs"], allocs, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn export_counts_requirement_sets() -> Result<(), String> {
+    for (source, sets, ids) in [
+        ("#A:{a:1}, x:#A", 0, 0),
+        ("A:{a:1}, x:A & {a:1}", 0, 1),
+        ("#A:{}, x:#A & {}", 0, 1),
+        ("#A:{a:1}, x:#A & {a:1}", 1, 1),
+        ("#A:{a:1}, #B:{a:1}, x:#A & #B", 2, 2),
+        ("x:close({a:close({b:1})})", 2, 2),
+        ("x:close({a:close({_b:close({c:1})})})", 3, 3),
+        ("x:close({a:1}) & {_b:close({c:1})}", 1, 2),
+    ] {
+        let stats = export_stats(source)?;
+        assert_eq!(stats["CUE"]["MaxReqSets"], sets, "{source}");
+        assert_eq!(stats["CUE"]["NumCloseIDs"], ids, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn export_validates_before_ordering_fields() -> Result<(), String> {
+    let required = "b: field is required but not present:\n    -:1:15\n";
+    for (source, error, edges) in [
+        ("a: {p:1,q:2}, b!:int", required, 0),
+        ("a: {p:1,q:2}, b:2", "", 2),
+    ] {
+        let out = timeout::output(
+            Command::new(env!("CARGO_BIN_EXE_cuecue"))
+                .args(["export", "-"])
+                .env("CUE_STATS_FILE", "-"),
+            Some(source),
+        )?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), error.is_empty(), "{stderr}");
+        assert_eq!(out.stdout.is_empty(), !error.is_empty());
+        let json = stderr
+            .strip_suffix(error)
+            .ok_or_else(|| stderr.to_string())?;
+        let stats: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        assert_eq!(stats["CUE"]["OrderEdges"], edges, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn production_stats_ignore_test_files() -> std::io::Result<()> {
     let output = Command::new(env!("CARGO_BIN_EXE_cuecue"))
         .args(["export", "-"])

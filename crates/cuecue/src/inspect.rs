@@ -365,6 +365,23 @@ impl Context {
     /// Evaluates `v` fully, definitions included. With `concrete`, regular fields must be
     /// concrete too (like `cue vet -c`).
     pub fn validate(&mut self, v: Value, concrete: bool) -> Result<(), Error> {
+        self.validate_node(v, concrete).map_err(|mut err| {
+            // Go's Value.toErr gives a pathless error the path of the
+            // validated value, even when it came from a nested field.
+            if err.diagnostics.iter().any(|d| d.path.is_empty()) {
+                let path = self.rt.path_of(v.0);
+                for d in &mut err.diagnostics {
+                    if d.path.is_empty() {
+                        d.path.clone_from(&path);
+                    }
+                }
+            }
+            err
+        })
+    }
+
+    /// Syntax comments show the underlying node error before Value.toErr.
+    pub(crate) fn validate_node(&mut self, v: Value, concrete: bool) -> Result<(), Error> {
         let errs = self.rt.validate(v.0, concrete);
         if errs.is_empty() {
             Ok(())

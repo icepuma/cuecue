@@ -658,7 +658,7 @@ impl Printer<'_> {
         if self.opts.concrete
             && !self.is_struct(v)
             && self.ctx.list_info(v).is_none()
-            && let Err(e) = self.ctx.validate(v, true)
+            && let Err(e) = self.ctx.validate_node(v, true)
             && let Some(d) = e.diagnostics.into_iter().next()
         {
             return Some(if d.path.is_empty() {
@@ -670,7 +670,7 @@ impl Printer<'_> {
         if self.ctx.incomplete_kind(v) != Kind::BOTTOM {
             return None;
         }
-        let e = self.ctx.validate(v, false).err()?;
+        let e = self.ctx.validate_node(v, false).err()?;
         let d = e.diagnostics.into_iter().find(|d| !d.incomplete)?;
         Some(if d.path.is_empty() {
             d.msg

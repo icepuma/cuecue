@@ -42,8 +42,10 @@ pub(crate) struct Counter {
     /// Per vertex: [`STATE`], [`UNIFIED`], [`DISJUNCT`], [`DETACHED`], [`KNOWN`],
     /// [`IN_DISJUNCT`].
     flags: Vec<u8>,
-    /// The last typo-check `defID` handed out (Go's `OpContext.nextDefID`).
-    next_def: u32,
+    /// Local requirement sets before inheritance in Go's getReqSets.
+    requirements: crate::hash::FxMap<VertexId, Vec<u32>>,
+    /// Parent of each typo-check `defID`. Zero denotes the root.
+    def_parents: Vec<u32>,
     /// The `conjunctInfo` of vertices within disjuncts, which Go merges when it drops a
     /// duplicate disjunct (`mergeCloseInfo`).
     infos: crate::hash::FxMap<VertexId, Vec<u32>>,
@@ -87,7 +89,8 @@ impl Default for Counter {
             },
             free: 0,
             flags: Vec::new(),
-            next_def: 0,
+            def_parents: vec![0],
+            requirements: crate::hash::FxMap::default(),
             infos: crate::hash::FxMap::default(),
         }
     }
@@ -201,23 +204,83 @@ impl Engine {
     }
 
     /// Go's `getNextDefID`. Only counted for conjuncts that count.
-    fn stat_next_def(&mut self, ctx: &NodeCtx) -> u32 {
-        self.stats.next_def += 1;
+    fn stat_next_def(&mut self, ctx: &NodeCtx, parent: u32) -> u32 {
+        let id = u32::try_from(self.stats.def_parents.len()).unwrap_or(u32::MAX);
+        self.stats.def_parents.push(parent);
         if ctx.stat.counting {
             self.stats.counts.num_close_ids += 1;
         }
-        self.stats.next_def
+        id
     }
 
-    /// Go's `addResolver`: the `defID` of the conjuncts a reference to `w` brings into the
-    /// vertex, the one of an earlier reference to `w` if there was one.
-    pub(crate) fn stat_resolver(&mut self, ctx: &mut NodeCtx, w: VertexId) -> u32 {
-        if let Some(&(_, id)) = ctx.stat.reqs.iter().find(|(x, _)| *x == w) {
-            return id;
-        }
-        let id = self.stat_next_def(ctx);
-        ctx.stat.reqs.push((w, id));
+    /// Keep a literal scope even when it is open (Go's newReq).
+    pub(super) fn stat_literal(&mut self, ctx: &NodeCtx, parent: u32) -> u32 {
+        let id = self.stat_next_def(ctx, parent);
+        self.stats.requirements.entry(ctx.v).or_default().push(id);
         id
+    }
+
+    /// Go's addResolver reuses a reference ID. A later closed reference
+    /// can activate a requirement ignored for an earlier open reference.
+    pub(super) fn stat_resolver(
+        &mut self,
+        ctx: &mut NodeCtx,
+        w: VertexId,
+        parent: u32,
+        closed: bool,
+    ) -> u32 {
+        let id = if let Some(&(_, id)) = ctx.stat.reqs.iter().find(|(x, _)| *x == w) {
+            id
+        } else {
+            let id = self.stat_next_def(ctx, parent);
+            ctx.stat.reqs.push((w, id));
+            id
+        };
+        if closed {
+            let reqs = self.stats.requirements.entry(ctx.v).or_default();
+            if !reqs.contains(&id) {
+                reqs.push(id);
+            }
+        }
+        id
+    }
+
+    /// Go's getReqSets includes inherited sets even after a one-level
+    /// closure expires. A hidden field inherits only the sets that
+    /// contributed to one of its declarations.
+    pub(super) fn stat_requirements(&mut self, mut v: VertexId) {
+        let Some(local) = self.stats.requirements.get(&v) else {
+            return;
+        };
+        if self.stats.has(v, DETACHED) {
+            return;
+        }
+        let mut count = local.len();
+        let mut visible = None;
+        while let Some(parent) = self.field_parent(v) {
+            if !self.stats.has(parent, STATE) {
+                break;
+            }
+            if visible.is_none() && !self.store.v(v).label.is_data() {
+                let mut ids = crate::hash::FxSet::default();
+                for c in &self.store.v(v).conjuncts {
+                    let mut id = c.close.def.stat;
+                    while id != 0 && ids.insert(id) {
+                        id = self.stats.def_parents[id as usize];
+                    }
+                }
+                visible = Some(ids);
+            }
+            if let Some(reqs) = self.stats.requirements.get(&parent) {
+                count += match &visible {
+                    None => reqs.len(),
+                    Some(ids) => reqs.iter().filter(|id| ids.contains(*id)).count(),
+                };
+            }
+            v = parent;
+        }
+        let count = i64::try_from(count).unwrap_or(i64::MAX);
+        self.stats.counts.max_req_sets = self.stats.counts.max_req_sets.max(count);
     }
 
     /// Go's `updateConjunctInfo`: a conjunct gave the vertex a value.
@@ -303,7 +366,9 @@ impl Engine {
             }
             path.push(c);
             let x = self.store.v(c);
-            if x.is_disjunct {
+            // A let uses is_disjunct to hide its path. Only an enclosing
+            // disjunction can delay reclamation of the let and its fields.
+            if x.is_disjunct && !self.let_vertices.contains(&c) {
                 r = true;
                 break;
             }
