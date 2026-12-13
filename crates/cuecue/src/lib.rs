@@ -27,8 +27,8 @@ pub use context::{Context, DataOptions, Value, registry, total_stats};
 pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
-    Attr, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Literal,
-    Num, NumKind, Op, Reference, Selector, SrcKind, Stats,
+    Attr, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Limits,
+    Literal, Num, NumKind, Op, Reference, Selector, SrcKind, Stats,
 };
 pub use cuecue_load::{
     Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,

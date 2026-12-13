@@ -95,20 +95,12 @@ pub struct DataOptions {
 /// A generated file's source, and the map of its offsets into it.
 type Remap = (String, Vec<(u32, u32)>);
 
-fn package_scope(inst: &Instance) -> &str {
-    if inst.id.is_empty() {
-        &inst.import_path
-    } else {
-        &inst.id
-    }
-}
-
-/// A compiled import depends on the loaded inputs, its hidden field scope and
-/// the working directory used to display source positions.
+/// Import aliases and version qualifiers for the same resolved package must
+/// share one hidden field namespace. Source positions also depend on the cwd.
 #[derive(PartialEq, Eq, Hash)]
 struct ImportKey {
     package: String,
-    scope: String,
+    module: Option<String>,
     dir: String,
     fingerprint: u64,
 }
@@ -187,6 +179,11 @@ impl Context {
     /// A context with the predeclared builtins and the standard library.
     pub fn new() -> Context {
         Context::with_registry(registry())
+    }
+
+    /// Set optional evaluation budgets. The default has no limits.
+    pub fn set_limits(&mut self, limits: crate::Limits) {
+        self.rt.set_limits(limits);
     }
 
     /// Runs `f` on the arguments of builtin call `call` with a context over the evaluator
@@ -1390,7 +1387,10 @@ impl Context {
     fn compile_import(&mut self, dep: &Instance, path: &str) -> Result<PkgId, Error> {
         let key = ImportKey {
             package: dep.key(),
-            scope: package_scope(dep).to_owned(),
+            module: dep
+                .module
+                .as_ref()
+                .map(|m| m.resolved_module.as_ref().unwrap_or(&m.path).clone()),
             dir: self.dir.clone(),
             fingerprint: dep.fingerprint(),
         };
@@ -1487,7 +1487,11 @@ impl Context {
         let injections = injections(&parsed);
         // Go qualifies hidden fields with build.Instance.ID(). The cache key is
         // private to this context and can contain a filesystem path.
-        let scope = package_scope(inst);
+        let scope = if inst.id.is_empty() {
+            inst.import_path.as_str()
+        } else {
+            inst.id.as_str()
+        };
         self.rt
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
         let id = self.rt.new_package(&key);
@@ -1766,6 +1770,30 @@ mod tests {
         assert_eq!(ctx.export_json(changed).unwrap(), r#"{"x":2}"#);
         assert_eq!(ctx.export_json(first).unwrap(), r#"{"x":1}"#);
         assert_eq!(ctx.export_json(same).unwrap(), r#"{"x":1}"#);
+    }
+
+    #[test]
+    fn import_cache_shares_hidden_fields_across_import_spellings() {
+        let mut fs = import_files();
+        fs.insert(
+            "root.cue",
+            r#"package app
+import (
+    a "example.org/app/leaf"
+    b "example.org/app/leaf:leaf"
+    c "example.org/app/leaf@v0"
+)
+x: (a.#Input & b.#Output).x
+y: (a.#Input & c.#Output).x
+"#,
+        );
+        fs.insert(
+            "leaf/l.cue",
+            "package leaf\n#Input: {_v: 7, ...}\n#Output: {_v: int, x: _v, ...}",
+        );
+        let mut ctx = super::Context::new();
+        let root = ctx.load(&fs, "", &[".".into()]).unwrap()[0];
+        assert_eq!(ctx.export_json(root).unwrap(), r#"{"x":7,"y":7}"#);
     }
 
     #[test]

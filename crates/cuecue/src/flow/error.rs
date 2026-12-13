@@ -272,8 +272,15 @@ impl Context {
         // and struct vertices have no position, even when their literals do.
         let pos = if concrete == Kind::LIST || concrete == Kind::STRUCT {
             None
-        } else {
+        } else if concrete == Kind::BOTTOM {
             self.value_pos(v)
+        } else {
+            // A scalar argument can come from an inline expression without
+            // a field position. Use its own source in that case.
+            self.value_pos(v)
+                .filter(|p| !p.is_none())
+                .or_else(|| self.rt.position(v.0))
+                .or_else(|| self.rt.node_positions(v.0).first().copied())
         };
         let fail = |this: &Self, msg: String, incomplete: bool| TaskError {
             cue: true,
