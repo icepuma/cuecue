@@ -256,7 +256,7 @@ impl Runtime {
 
     /// Go's Fields(Patterns(true)) in first declaration order. Both the filter
     /// and its combined constraint have the path of the containing value.
-    pub fn pattern_pairs(&mut self, v: VertexId) -> Vec<(VertexId, VertexId)> {
+    pub fn patterns(&mut self, v: VertexId) -> Vec<(VertexId, VertexId)> {
         let selected = self.default(v).unwrap_or(v);
         self.pattern_pairs_at(v, selected)
     }

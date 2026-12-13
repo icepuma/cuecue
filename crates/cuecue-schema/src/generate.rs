@@ -119,7 +119,8 @@ pub trait SchemaValue: Clone {
     fn func_name(&self) -> Option<String>;
     /// Regular, optional and required fields, in order.
     fn fields(&self) -> Vec<Field<Self>>;
-    /// Pattern constraints `[p]: v` as (pattern, value).
+    /// Pattern constraints `[p]: v` as (pattern, value), including the
+    /// lower bound of every list ellipsis as in Go's `Fields(Patterns(true))`.
     fn patterns(&self) -> Vec<(Self, Self)>;
     /// Go's `LookupPath(MakePath(AnyString))`: what `...` or a universal pattern allows.
     fn any_field(&self) -> Option<Self>;
@@ -1146,11 +1147,6 @@ impl<V: SchemaValue> Gen<'_, V> {
                 Some(IndexPattern::From(i)) => bounds.push((i, value)),
                 None => {}
             }
-        }
-        if let Some(r) = rest
-            && r.incomplete_kind() != Kind::TOP
-        {
-            bounds.push((n, r));
         }
         let mut prefix_len = n;
         if !closed {

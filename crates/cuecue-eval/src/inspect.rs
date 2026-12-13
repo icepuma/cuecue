@@ -415,26 +415,6 @@ impl Runtime {
         })
     }
 
-    /// The pattern constraints `[filter]: value` of struct `v`, as (filter, value) pairs.
-    pub fn patterns(&mut self, v: VertexId) -> Vec<(VertexId, VertexId)> {
-        let w = self.resolved(v);
-        let ps = self.eng.store.v(w).patterns().to_vec();
-        let mut out = Vec::with_capacity(ps.len());
-        for p in ps {
-            let f = self.eng.eval_expr(p.filter, p.env);
-            let f = self.eng.value_vertex(f);
-            let conj = vec![Conjunct {
-                expr: self.eng.literal_expr(p.value),
-                env: p.env,
-                close: p.close,
-            }];
-            if let Some(val) = self.child_of(w, conj, Label::ANY_STRING) {
-                out.push((f, val));
-            }
-        }
-        out
-    }
-
     /// The default of a disjunction `v`, if it has exactly one.
     pub fn default(&mut self, v: VertexId) -> Option<VertexId> {
         let w = self.resolved(v);

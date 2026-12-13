@@ -194,15 +194,6 @@ impl Context {
         self.rt.string_pattern(v.0).map(Value::new)
     }
 
-    /// The pattern constraints `[filter]: value` of struct `v`.
-    pub fn patterns(&mut self, v: Value) -> Vec<(Value, Value)> {
-        self.rt
-            .patterns(v.0)
-            .into_iter()
-            .map(|(f, x)| (Value::new(f), Value::new(x)))
-            .collect()
-    }
-
     /// The validators of `v` with every argument as a value, literal or not
     /// (`matchN(>=1, [{a!: int}])` gives `("matchN", [>=1, [{a!: int}]])`).
     pub fn validators(&mut self, v: Value) -> Vec<(String, Vec<Value>)> {
@@ -553,11 +544,20 @@ impl Context {
         self.rt.is_disjunction(v.0)
     }
 
+    /// Evaluated (filter, constraint) pairs, including list ellipses.
+    pub fn patterns(&mut self, v: Value) -> Vec<(Value, Value)> {
+        self.rt
+            .patterns(v.0)
+            .into_iter()
+            .map(|(filter, constraint)| (Value(filter, v.1), Value(constraint, v.1)))
+            .collect()
+    }
+
     /// The pattern fields that Go's `Fields(Patterns(true))` yields before
     /// named fields. Equal filters share a constraint. Lists include a lower
     /// bound for each ellipsis, even after unification with a fixed list.
     pub fn pattern_fields(&mut self, v: Value) -> Vec<PatternField> {
-        let pairs = self.rt.pattern_pairs(v.0);
+        let pairs = self.patterns(v);
         let is_index = self.kind(v) == Kind::LIST;
         let opts = crate::PrintOptions {
             schema: true,
@@ -568,15 +568,14 @@ impl Context {
         };
         pairs
             .into_iter()
-            .map(|(f, x)| {
-                let filter = Value(f, v.1);
+            .map(|(filter, value)| {
                 let expression = self
                     .print(filter, &opts)
                     .trim_matches(['\r', '\n'])
                     .to_owned();
                 PatternField {
                     filter,
-                    value: Value(x, v.1),
+                    value,
                     label: cuecue_eval::PatternLabel {
                         expression,
                         is_index,
