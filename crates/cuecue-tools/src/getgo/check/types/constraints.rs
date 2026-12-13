@@ -325,6 +325,11 @@ impl<'a> Ty<'a> {
                 .is_some_and(|(_, x, _)| self.invalid.contains(&std::ptr::from_ref(x)))
     }
     fn interface(&self) -> bool {
+        // A method expression retains its receiver's syntax for name lookup.
+        // Its type is the method signature, even for an interface receiver.
+        if self.signature.is_some() {
+            return false;
+        }
         matches!(self.x, Expr::InterfaceType { .. })
             || matches!(self.x,Expr::Ident(n) if matches!(n.name.as_str(),"any"|"comparable"|"error") && self.named().is_none())
     }

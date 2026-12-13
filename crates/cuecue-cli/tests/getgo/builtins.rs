@@ -229,4 +229,9 @@
     ("var V=append([]error{},recover())", false),
     ("var V=append([]string{},recover())", false),
     ("var V=delete(map[any]int{},recover())", false),
+    ("var V=len(error.Error)", false),
+    ("var V=append([]int{},error.Error)", false),
+    ("var V=append([]func(error)string{},error.Error)", true),
+    ("var x error;var V=len(x.Error)", false),
+    ("var x error;var V=append([]int{},x.Error)", false),
 ]
