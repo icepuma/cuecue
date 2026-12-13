@@ -727,7 +727,7 @@ impl Call<'_> {
                 v
             }
         };
-        self.eng.finalize(v);
+        self.eng.finalize_schema(v);
         Val(Value::Vertex(v))
     }
 
@@ -1292,10 +1292,14 @@ impl Call<'_> {
 
     /// A value with closedness applied to its top level (`close`).
     pub fn close(&mut self, v: &Val) -> Val {
-        match self.literal_arg(0) {
-            Some(e) => Val(self.eng.close_expr(e, self.env, false)),
-            None => Val(self.eng.close_value(&v.0, false)),
+        let result = match self.literal_arg(0) {
+            Some(e) => self.eng.close_expr(e, self.env, false),
+            None => self.eng.close_value(&v.0, false),
+        };
+        if let (Value::Vertex(w), Value::Vertex(source)) = (&result, &v.0) {
+            self.eng.store.vm(*w).extra().wrapped = Some(*source);
         }
+        Val(result)
     }
 
     /// Argument `i` if it is written as a struct or list literal. Closing builtins close the

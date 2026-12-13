@@ -41,6 +41,8 @@ pub(crate) struct Counter {
     pub(crate) counts: Stats,
     /// Node contexts in Go's free list of the current `OpContext`.
     free: i64,
+    /// Wrapper being completed by a different context in value.Make.
+    foreign_wrapper: Option<VertexId>,
     /// Per vertex: [`STATE`], [`UNIFIED`], [`DISJUNCT`], [`DETACHED`], [`KNOWN`],
     /// [`IN_DISJUNCT`], [`ESCAPES`].
     flags: Vec<u8>,
@@ -119,6 +121,7 @@ impl Default for Counter {
                 ..Stats::default()
             },
             free: 0,
+            foreign_wrapper: None,
             flags: Vec::new(),
             inline: crate::hash::FxMap::default(),
             shared: crate::hash::FxMap::default(),
@@ -160,6 +163,18 @@ impl Engine {
     pub(crate) fn stat_foreign_read(&self, v: VertexId, reader: &mut Stats) {
         if self.stats.has(v, STATE) {
             reader.generation_mismatch += 1;
+        }
+    }
+
+    /// Encode completes the shared source before the wrapper's own arcs.
+    pub(crate) fn finalize_schema(&mut self, v: VertexId) {
+        if let Some(source) = self.store.v(v).extra.as_ref().and_then(|x| x.wrapped) {
+            self.finalize(source);
+            let outer = self.stats.foreign_wrapper.replace(v);
+            self.finalize(v);
+            self.stats.foreign_wrapper = outer;
+        } else {
+            self.finalize(v);
         }
     }
 
@@ -610,6 +625,14 @@ impl Engine {
             {
                 self.stat_free_node(v);
             }
+        }
+        // clearArcs drops a shared wrapper's own children. The foreign
+        // context cannot put their states back on the owner's free list.
+        if self.stats.foreign_wrapper == Some(v) {
+            for &a in &self.store.v(v).arcs {
+                self.stats.set(a, STATE, false);
+            }
+            return;
         }
         for i in 0..self.store.v(v).arcs.len() {
             let a = self.store.v(v).arcs[i];

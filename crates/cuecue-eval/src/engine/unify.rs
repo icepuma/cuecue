@@ -1937,11 +1937,13 @@ impl Engine {
         let keep = self.keeps_closedness(w, close.scope);
         // Go notifies the embedding synchronously when copying a conjunct
         // adds another one to the source. Process those before its siblings.
-        let original = self.store.v(w).conjuncts.len();
-        let mut copied = original;
+        let mut copied = self.store.v(w).conjuncts.len();
         let mut scheduled = std::collections::VecDeque::new();
-        for index in 0..original {
-            let c = self.store.v(w).conjuncts[index].clone();
+        // scheduleVertexConjuncts follows the live length, including
+        // declarations added through synchronous notifications.
+        let mut index = 0;
+        while let Some(c) = self.store.v(w).conjuncts.get(index).cloned() {
+            index += 1;
             let c = self.drop_inherited(c, keep);
             let close = self.combine_ctx(c.close, placement);
             self.add_conjunct(ctx, Conjunct { close, ..c });
@@ -1963,8 +1965,20 @@ impl Engine {
         }
         ctx.queue.append(&mut scheduled);
         self.copying.pop();
-        if let Some(path) = self.path_below(ctx.v, w) {
-            ctx.embeds.push((path, copied, close));
+        // A descendant can still receive declarations while this
+        // receiver is running. Register it once (Go's addNotify2).
+        let receiver = self.store.v(ctx.v);
+        let dynamic = receiver.extra.as_ref().is_some_and(|x| x.temp_of.is_some());
+        if (!receiver.in_temp || dynamic)
+            && self.store.v(w).status != Status::Final
+            && let Some(path) = self.path_below(ctx.v, w)
+            && !ctx
+                .embeds
+                .iter()
+                .any(|(registered, ..)| *registered == path)
+        {
+            self.stats.counts.notifications += 1;
+            ctx.embeds.push((path, copied, placement));
         }
     }
 

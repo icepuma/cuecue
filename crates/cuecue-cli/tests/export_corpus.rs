@@ -339,6 +339,11 @@ fn command_stats(args: &[&str], source: &str) -> Result<serde_json::Value, Strin
 #[test]
 fn live_field_refinements() -> Result<(), String> {
     for source in [
+        "x:{a,a:{x:1},a}",
+        "x:{c,c:c:g:1}",
+        "x:{#D,#D:{a:1}}.a",
+        "x:{s:{#D,#D:{a:1}}}.s.a",
+        "x:{a:{x:1},b:a & {}}",
         "b: _, a:{x:int}, for k,v in a { b:v+1, a:x:1 }",
         "b: _, a:{x:int}, for k,v in a { a:x:1, b:v+1 }",
         "b: _, a:{x:{v:int}}, for k,v in a { b:v.new, a:x:{v:1,new:2} }",
@@ -371,6 +376,11 @@ fn decoded_schema_validation() -> Result<(), String> {
         r#"x:yaml.Validate("a: 1\na: 2", {a:int})"#,
         r#"x:yaml.ValidatePartial("{}", {a!:int})"#,
         r#"x:yaml.Validate("a: 1",{a:int} & _)"#,
+        r#"x:yaml.Validate("a: 1",close({a:int}))"#,
+        r#"x:yaml.Validate("{}",close({a:{b:int,c:int}}))"#,
+        r#"#S:{a:int},x:yaml.Validate("{}",close(#S))"#,
+        r#"x:yaml.Validate("a: 1", {#D,#D:{a:int}})"#,
+        r#"x:yaml.Validate("a: 1\nb: 2", {#D,#D:{a:int}})"#,
     ] {
         compare_export_stats(&format!("import \"encoding/yaml\"\n{body}"))?;
     }

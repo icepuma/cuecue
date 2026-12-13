@@ -107,10 +107,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       as a file and build YAML documents as separate expressions. Partial
       YAML validation permits missing required fields. All 74 direct checks
       matched Go for output, errors, and exit status.
-- [ ] Match the last three counter differences in those 74 checks. A direct
-      `close({a:int})` schema differs in child evaluation and reclamation.
-      Two schemas with an embedded local definition differ in notifications.
-      The other 71 checks matched all CUE counters.
+- [x] All 74 JSON and YAML checks match all CUE counters. A `close`
+      wrapper retains its source for schema evaluation. An embedded field
+      registers once for updates. The source walk includes new declarations.
+      All 22 closure checks and 18 notification checks also matched.
 - [x] Slices evaluate each selected element and retain its scope.
       The bounds accept the full unsigned 64-bit range. See `8a3984e4`.
       All 127 slice comparisons matched in both `export` and `def`.

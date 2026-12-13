@@ -121,7 +121,16 @@ impl Engine {
             .get(&v)
             .filter(|f| self.store.v(a).conjuncts.is_empty() && !f.labels.contains(&label))
             .map(|f| f.by);
-        self.add_arc_conjunct(a, c);
+        // A synchronous notification and the source walk can deliver
+        // the same declaration. Go's findConjunct compares both the
+        // expression and its environment. Keep the new permissions below.
+        let duplicate = self.store.v(a).conjuncts.iter().any(|old| {
+            matches!((&old.expr, &c.expr), (ConjExpr::Expr(x), ConjExpr::Expr(y)) if x == y)
+                && self.env_equal(old.env, c.env)
+        });
+        if !duplicate {
+            self.add_arc_conjunct(a, c);
+        }
         if let Some(by) = late {
             // Go's getArc reports the first field-set read, even after a reset.
             let n = label.selector(&self.int);
@@ -755,7 +764,7 @@ impl Engine {
             let Some(w) = self.field_at(ctx.v, &path, &mut expanded) else {
                 continue;
             };
-            let all = self.store.v(w).conjuncts.clone();
+            let all = &self.store.v(w).conjuncts;
             if all.len() <= n {
                 // Expanded only to look: leave them to be evaluated in their own turn.
                 for e in expanded {
@@ -766,7 +775,8 @@ impl Engine {
             ctx.embeds[k].1 = all.len();
             changed = true;
             let keep = self.keeps_closedness(w, close.scope);
-            for c in all.into_iter().skip(n) {
+            let added = all[n..].to_vec();
+            for c in added {
                 let c = self.drop_inherited(c, keep);
                 let close = self.combine_ctx(c.close, close);
                 self.add_conjunct(ctx, Conjunct { close, ..c });

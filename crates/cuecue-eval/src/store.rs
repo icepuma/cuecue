@@ -312,6 +312,8 @@ pub(crate) struct Extra {
     pub scalar_frozen: bool,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
+    /// Original vertex shared by a close wrapper (Go's OpContext.Wrap).
+    pub wrapped: Option<VertexId>,
     /// The inline expression reached an ancestor during expansion. A later
     /// selection can still encounter this cycle after its tasks have finished.
     pub inline_ancestor_cycle: bool,
