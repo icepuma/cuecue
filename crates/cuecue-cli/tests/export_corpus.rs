@@ -376,6 +376,77 @@ fn references_during_disjunctions() -> Result<(), String> {
 }
 
 #[test]
+fn comprehension_dependencies() -> Result<(), String> {
+    // A guard may read through an alias, select a default, or wait
+    // for a sibling to promote an optional field. Check the counters
+    // as well as output so a second evaluation cannot hide a stale read.
+    for source in [
+        "x: *false|bool\ng: x\nif g {a:1}\nif true {x:true}",
+        "items: {}\nn: len(items)\nif n > 0 {ok: true}\nif true {items: a:1}",
+        "x: *false|bool\nif x {a:1}\nif true {x:true}",
+        "x: *false|bool\nif true {x:true}\nif x {a:1}",
+        "x:*false|bool,g:x,h:g,if h {a:1},if true {x:true}",
+        "x:*false|bool,g:!x,if g {a:1},if true {x:true}",
+        "x:*1|int,g:x+1,if g>2 {a:1},if true {x:2}",
+        "x:{v:*false|bool},if x.v {a:1},if true {x:v:true}",
+        "x:{v:*false|bool},g:x.v,if g {a:1},if true {x:v:true}",
+        "x: {},if len(x)>0 {a:1},if true {x:v:true}",
+        "x: {},if x.v!=_|_ {a:1},if true {x:v:true}",
+        "x: {},for k,v in x {out:(k):v},if true {x:v:true}",
+        "x:{v:1},if x.v==1 {a:1},if true {x:z:true}",
+        "x:{v:1},if x.v==1 {a:1},if false {x:v:true}",
+        "x:*false|bool,g:x,if g {a:1},if false {x:true}",
+        "x:*false|bool,if x {a:1},if true {x:true},if true {x:bool}",
+        "x:*false|bool,if x {a:1},if y {x:true},if true {y:true}",
+        "x:*false|bool,if x {a:1}, if true {if true {x:true}}",
+        "t:{if t.b == _|_ {a:1},if t.a == _|_ {b:1}}",
+        "x:{raises?:{},if raises==_|_ {ret:a:1},ret?:{},if ret!=_|_ {raises:a:1}}",
+        "x:{ret?:{},if ret!=_|_ {raises:a:1},raises?:{},if raises==_|_ {ret:a:1}}",
+        "x:{raises?:{},if raises==_|_ {ret:a:1},ret?:{},if ret!=_|_ {foo:a:1}}",
+        "x:{ret?:{},if ret!=_|_ {foo:a:1},raises?:{},if raises==_|_ {ret:a:1}}",
+        "x:{if #E.x!=_|_ {#E:y:true},if #E.y==_|_ {#E:x:true},#E:[_]:bool}",
+        "x:{if #E.x!=_|_ {#E:y:true},if #E.y==_|_ {#E:x:true},#E:[_]:bool,#E:x:true}",
+        "x:{if #E.x==_|_ {#E:y:true},if #E.y==_|_ {#E:x:true},#E:[_]:bool}",
+        "a:{flag:bool|*false,items:[string]:string,results:[string]:int},a:flag:true,if a.flag {a: items: i:\"d\"},for k,v in a.items {a:results:(k):2}",
+        "a:{flag:bool|*false,items:[string]:string,results:[string]:int},a:flag:true,for k,v in a.items {a:results:(k):2},if a.flag {a:items:i:\"d\"}",
+        "a:{flag:bool|*false,items:{i:1}},a:flag:true,for k,v in a.items {a:results:(k):2}",
+        "a:{flag:bool|*false,items:{}},a:flag:true,if a.flag {a:items:i:1}",
+        "a:{flag:bool|*false,items:{}},a:flag:true,if a.flag {a:items:i:1},for k,v in a.items {a:results:(k):2}",
+        "a:{flag:bool|*false,items:{}},a:flag:true,if a.flag {a:items:i:1},for k,v in a.items {out:(k):2}",
+        "a:{items:{i:1}},for k,v in a.items {a:results:(k):2}",
+        "a:{flag:bool|*false},a:flag:true,if a.flag {b:1}",
+        "a:{items:{i:1}},for k,v in a.items {out:(k):2}",
+        "a:{flag:bool|*false,items:{i:1}},a:flag:true,for k,v in a.items {out:(k):2}",
+    ] {
+        compare_export_stats(source)?;
+    }
+    for producer in [
+        "if true {if true {c:g:1}}",
+        "for i in [1] {if i == 1 {c:g:i}}",
+        "if true {c:g:1}",
+        "if true {c:{if true {g:1}}}",
+    ] {
+        for guard in ["if c.g != _|_ {seen:c.g}", "if c.g == _|_ {seen:0}"] {
+            compare_export_stats(&format!("x:{{c:{{}},{guard},{producer}}}"))?;
+            compare_export_stats(&format!("x:{{c:{{}},{producer},{guard}}}"))?;
+        }
+    }
+    // A field-set read waits for dynamic labels. A comparison with
+    // bottom can finalize the field before the dynamic label arrives.
+    for (prefix, producer) in [
+        ("", r#"if true {("c"):g:1}"#),
+        ("", r#"if true {if true {("c"):g:1}}"#),
+        (r#"key:"c","#, "if true {(key):g:1}"),
+    ] {
+        for guard in ["if len(c)>0 {seen:1}", "if c != _|_ {if c.g==1 {seen:1}}"] {
+            compare_export_stats(&format!("{prefix}x:{{c:{{}},{guard},{producer}}}"))?;
+            compare_export_stats(&format!("{prefix}x:{{c:{{}},{producer},{guard}}}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn nested_embedding_updates() -> Result<(), String> {
     // The label may already exist when a later task contributes a field.
     // Keep the receiver subscribed through dynamic keys, list indices,

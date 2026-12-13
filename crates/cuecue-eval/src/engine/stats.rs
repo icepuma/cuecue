@@ -514,7 +514,7 @@ impl Engine {
             .parked
             .last()
             .map(|task| task.v)
-            .or_else(|| self.running_comp.map(|(w, _)| w));
+            .or_else(|| self.running_comp.map(|(w, ..)| w));
         if let Some(owner) = owner {
             self.stats.inline.entry(owner).or_default().push(v);
         }

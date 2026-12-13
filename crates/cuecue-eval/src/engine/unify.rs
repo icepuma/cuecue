@@ -47,7 +47,7 @@ pub(crate) struct NodeCtx {
     /// Work that could not complete, with its error and whether it failed for good (it
     /// read nothing that was still being evaluated: Go's task fails rather than waits).
     pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
-    pub(crate) comps: Vec<Pending>,
+    pub(crate) comps: std::collections::VecDeque<Pending>,
     pub(super) comp_contributes: bool,
     pub(crate) disjunctions: Vec<Disj>,
     pub(super) disjunction_source: Pos,
@@ -73,8 +73,10 @@ pub(crate) struct NodeCtx {
     /// `(new, old)`: a vertex seen again under group `new` was unified only under `old`; what
     /// `old` allows is copied to `new` once the node settles.
     aliases: Vec<(GroupId, GroupId)>,
-    /// Arc/constraint pairs processed during the preceding expansion.
-    applied: (usize, usize, usize),
+    /// A pending field can acquire a value after its siblings already
+    /// matched the patterns. Track the next pattern per arc.
+    applied_patterns: Vec<usize>,
+    applied_list: (usize, usize),
     pub(crate) progress: u64,
     /// The comprehension firing being yielded (Go's `CompID`), or 0.
     pub(crate) comp: u32,
@@ -137,7 +139,7 @@ impl NodeCtx {
         NodeCtx {
             v,
             pending: Vec::new(),
-            comps: Vec::new(),
+            comps: std::collections::VecDeque::new(),
             comp_contributes: false,
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
@@ -152,7 +154,8 @@ impl NodeCtx {
             aliases: Vec::new(),
             legacy: BTreeMap::new(),
             comp: 0,
-            applied: (0, 0, 0),
+            applied_patterns: Vec::new(),
+            applied_list: (0, 0),
             progress: 0,
             origin: None,
             occurrences: Vec::new(),
@@ -314,7 +317,7 @@ impl Engine {
         let v = ctx.v;
         let owner = self
             .running_comp
-            .map(|(w, _)| w)
+            .map(|(w, ..)| w)
             .into_iter()
             .chain(self.parked.iter().rev().map(|c| c.v))
             .find(|&w| !self.internal_read(w))
@@ -415,13 +418,7 @@ impl Engine {
         if !resume && x.status != Status::Unprocessed {
             return;
         }
-        let reads = self.probe.as_ref().map(|p| p.reads.len());
         self.expand_ready(v, mode, resume);
-        if let Some(p) = &mut self.probe
-            && reads != Some(p.reads.len())
-        {
-            p.expanded.push(v);
-        }
     }
 
     fn expand_ready(&mut self, v: VertexId, mode: Option<ReadMode>, resume: bool) {
@@ -454,16 +451,17 @@ impl Engine {
             && !ctx.queue.is_empty()
             && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
             && x.err.is_none()
-            && !self.parked.is_empty()
+            && (!self.parked.is_empty() || self.running_comp.is_some())
         {
             // A speculative branch may read a rooted scalar. It cannot
             // finish that scalar's constraints on behalf of the other branches.
             if self.internal_read(v) {
                 self.defer_internal_read(ctx);
-            } else if self
-                .disjunct_of
-                .values()
-                .any(|ds| ds.last().is_some_and(|&(d, _)| !self.is_ancestor(d, v)))
+            } else if self.running_comp.is_some()
+                || self
+                    .disjunct_of
+                    .values()
+                    .any(|ds| ds.last().is_some_and(|&(d, _)| !self.is_ancestor(d, v)))
             {
                 self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
             } else if let Some(reader) = self.parked.last_mut() {
@@ -583,13 +581,12 @@ impl Engine {
         if ctx.disjunctions.is_empty() && ctx.pending.is_empty() {
             self.store.vm(v).extra().fields_known = true;
         }
-        let (arcs, patterns, rest) = ctx.applied;
-        self.apply_patterns(v, arcs, patterns);
+        let (arcs, rest) = ctx.applied_list;
+        self.apply_patterns(v, &mut ctx.applied_patterns);
         self.apply_list_rest(v, arcs, rest);
         let x = self.store.v(v);
-        ctx.applied = (
+        ctx.applied_list = (
             x.arcs.len(),
-            x.patterns().len(),
             x.extra.as_ref().map_or(0, |e| e.list_rest.len()),
         );
         // Recover the declarations merged by the previous step. Even in a
@@ -649,7 +646,7 @@ impl Engine {
     }
 
     pub(super) fn run_guard_disjunction(&mut self, owner: VertexId) {
-        if self.running_comp.is_some_and(|(v, _)| v == owner)
+        if self.running_comp.is_some_and(|(v, ..)| v == owner)
             && self.store.v(owner).status == Status::Expanding
             && let Some(i) = self.parked.iter().rposition(|c| c.v == owner)
             && !self.parked[i].disjunctions.is_empty()
@@ -712,7 +709,13 @@ impl Engine {
         // comprehension that produced no values.
         for i in 0..self.store.v(v).arcs.len() {
             let a = self.store.v(v).arcs[i];
-            if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent {
+            if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent
+                && !self
+                    .store
+                    .v(v)
+                    .parent
+                    .is_some_and(|p| self.pending_producer(p, v, self.store.v(a).label, None))
+            {
                 self.schedule_arc(a);
             }
         }
@@ -877,8 +880,9 @@ impl Engine {
                 }
             }
             self.drain(ctx);
-            let comps = std::mem::take(&mut ctx.comps);
-            self.run_comps(ctx, comps);
+            while let Some(task) = ctx.comps.pop_front() {
+                self.run_pending(ctx, task);
+            }
             self.drain(ctx);
             let parked = !ctx.released.is_empty();
             if ctx.pending.is_empty() && ctx.comps.is_empty() && !parked {

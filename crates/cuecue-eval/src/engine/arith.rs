@@ -108,17 +108,10 @@ impl Engine {
         crate::engine::grow_stack(|| self.eval_expr_inner(expr, env, super::expr::ReadMode::Ignore))
     }
 
-    /// Go's `verifyNonMonotonicResult`. A trial read in `waits()` does not
-    /// commit its condition. Nodes expanded by the trial own their checks
-    /// and discard them on reset if the comprehension must wait.
+    /// Go's `verifyNonMonotonicResult`.
     fn defer_comparison(&mut self, expr: ExprId, env: EnvId, expect_error: bool) {
         let v = self.store.deref(self.store.env(env).vertex);
-        if self.store.v(v).status == Status::Final
-            || self
-                .probe
-                .as_ref()
-                .is_some_and(|p| !p.expanded.contains(&v))
-        {
+        if self.store.v(v).status == Status::Final {
             return;
         }
         self.store

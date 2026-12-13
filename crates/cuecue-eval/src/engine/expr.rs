@@ -728,6 +728,9 @@ impl Engine {
     }
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode, pos: crate::ir::Pos) -> Value {
+        if self.running_comp.is_some() {
+            self.run_parent_tasks(w, matches!(mode, ReadMode::FieldSet | ReadMode::ForSource));
+        }
         // Builtin arguments freeze fieldSetKnown on the active
         // alternative, even when a sibling requests the fields.
         if mode == ReadMode::FieldSet
@@ -822,7 +825,7 @@ impl Engine {
                         return Value::Bottom(crate::error::CYCLE_PLACEHOLDER.clone());
                     }
                     if self.parked.last().is_some_and(|c| c.v == target)
-                        || self.running_comp.is_some_and(|(v, _)| v == target)
+                        || self.running_comp.is_some_and(|(v, ..)| v == target)
                     {
                         return self.current_value(target);
                     }

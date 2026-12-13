@@ -379,7 +379,9 @@ impl Engine {
         let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
         if let Some(w) = r? {
             let w = self.field_source(w, env);
-            self.run_parent_tasks(w);
+            if self.running_comp.is_none() {
+                self.run_parent_tasks(w, false);
+            }
             // unifyNode keeps the operand source while it evaluates the reference.
             let outer = self
                 .operand_source
@@ -450,7 +452,7 @@ impl Engine {
     ) -> EvalResult<VertexId> {
         // Go's handleResolver follows shared values except through an opened
         // reference, which also opens the referring field.
-        let r = self.lookup_arc(p, label, pos, target).map(|a| {
+        self.lookup_arc(p, label, pos, target).map(|a| {
             if self.shares_opened(a) {
                 a
             } else if target.is_some() {
@@ -458,11 +460,7 @@ impl Engine {
             } else {
                 self.store.deref(a)
             }
-        });
-        if let Some(pr) = &mut self.probe {
-            pr.read(p, Some(label), r.as_ref().ok().copied());
-        }
-        r
+        })
     }
 
     /// Return the declared arc, preserving its source for Value.LookupPath.
@@ -498,6 +496,27 @@ impl Engine {
                 p = self.store.deref(d);
             } else {
                 return Err(self.unresolved_disjunction(&Value::Vertex(p), pos).arc());
+            }
+        }
+        if let Some((owner, _, body)) = self.running_comp {
+            match self.store.arc(p, label) {
+                Some(a) if self.store.v(a).arc_type == ArcType::Member => {
+                    if target.is_some() {
+                        self.run_parent_tasks(a, false);
+                    }
+                }
+                _ if self.unblocking.is_none()
+                    && self.pending_producer(owner, p, label, Some(body)) =>
+                {
+                    // The guard owns this wait. It retries in the same
+                    // scheduler, without invalidating the enclosing vertex.
+                    self.waits.set(self.waits.get() + 1);
+                    return Err(Bottom::new(ErrCode::Cycle, self.missing_field(p, label))
+                        .at(pos)
+                        .primary()
+                        .arc());
+                }
+                _ => {}
             }
         }
         let px = self.store.v(p);
@@ -579,15 +598,12 @@ impl Engine {
                 let b = self.not_yet(p, label, pos);
                 // Only an unscheduled lookup yields nil. A parent task
                 // can still supply a reserved field, so its reader retries.
-                if scheduled.is_none() && !self.pending_comp_arc(p, label) {
+                if scheduled.is_none() {
                     self.nil_lookup = Some(b.clone());
                 }
                 Err(b)
             }
-            None if self.pending_comp_arc(p, label)
-                || self.declared_now(p, label)
-                || self.blocked_arc(p, label) =>
-            {
+            None if self.declared_now(p, label) || self.blocked_arc(p, label) => {
                 let n = label.selector(&self.int);
                 Err(
                     Bottom::new(ErrCode::Cycle, format!("cyclic reference to field {n}"))
@@ -743,7 +759,11 @@ impl Engine {
     fn not_yet(&mut self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
         self.blocked_reads.push((p, Some(label)));
         self.waits.set(self.waits.get() + 1);
-        self.wait_target.set(Some(p));
+        // A ready producer can still answer the lookup. Only a field
+        // waiting on a running task forms a blocked dependency.
+        if !self.has_ready_producer(p, label) {
+            self.wait_target.set(Some(p));
+        }
         Bottom::new(ErrCode::Cycle, self.missing_field(p, label))
             .at(pos)
             .at_all(&self.decl_positions(p))

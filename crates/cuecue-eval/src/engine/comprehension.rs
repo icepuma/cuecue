@@ -18,22 +18,6 @@ pub(crate) struct Trial {
     pub skip: bool,
 }
 
-/// What a comprehension evaluated on trial read.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct Probe {
-    /// A selector records its label and target. A field-set read records
-    /// the target alone. A recursive bottom check records neither.
-    pub(super) reads: Vec<(VertexId, Option<Label>, Option<VertexId>)>,
-    /// Vertices whose evaluation depended on reads during the trial.
-    pub(crate) expanded: Vec<VertexId>,
-}
-
-impl Probe {
-    pub(crate) fn read(&mut self, p: VertexId, label: Option<Label>, found: Option<VertexId>) {
-        self.reads.push((p, label, found));
-    }
-}
-
 /// A vertex whose waiting comprehensions are forced: Go's `unblockTasks` first lets a wait
 /// on an arc no task declared find it absent, then freezes a field set iterated over.
 #[derive(Debug, Clone)]
@@ -42,103 +26,7 @@ pub(crate) struct Unblock {
     pub(crate) freeze: bool,
 }
 
-/// The fields a comprehension body may yield into, by label path.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct Yields {
-    fields: Vec<(Label, Yields)>,
-    /// May yield anything below (embeddings, dynamic fields, non-literal values).
-    any: bool,
-}
-
-impl Yields {
-    /// Whether the body may add a conjunct at `path`.
-    fn reaches(&self, path: &[Label]) -> bool {
-        let mut node = self;
-        for (i, l) in path.iter().enumerate() {
-            if node.any {
-                return true;
-            }
-            let mut found = node.fields.iter().filter(|(k, _)| k == l);
-            let Some((_, child)) = found.next() else {
-                return false;
-            };
-            if found.any(|(_, other)| other.reaches(&path[i + 1..])) {
-                return true;
-            }
-            node = child;
-        }
-        true
-    }
-}
-
 impl Engine {
-    /// Runs one round of comprehensions. Like Go, a comprehension whose clauses read a field
-    /// (or ranges over a field set) that another one, not yet run, may still yield into
-    /// waits for it (`for k, v in a.items` before `if c {a: items: x: 1}`). The clauses are
-    /// evaluated on trial. Only work that depends on a trial read needs repeating. When
-    /// all wait, recursive checks first run the tasks that supply their fields.
-    pub(crate) fn run_comps(&mut self, ctx: &mut NodeCtx, comps: Vec<Pending>) {
-        let yields: Vec<Option<Yields>> = comps
-            .iter()
-            .map(|p| match p {
-                Pending::Comp { comp, .. } => Some(self.comp_yields(comp)),
-                _ => None,
-            })
-            .collect();
-        if yields.iter().filter(|y| y.is_some()).count() < 2 {
-            for p in comps {
-                self.run_pending(ctx, p);
-            }
-            return;
-        }
-        let mut comps: Vec<Option<Pending>> = comps.into_iter().map(Some).collect();
-        let mut producers = vec![None; comps.len()];
-        let mut left: Vec<usize> = (0..comps.len()).collect();
-        while !left.is_empty() {
-            let mut waiting = Vec::new();
-            for (k, &i) in left.iter().enumerate() {
-                let others: Vec<_> = (left[k + 1..].iter().chain(&waiting))
-                    .filter_map(|&j| yields[j].as_ref().map(|y| (j, y)))
-                    .collect();
-                if let Some(Pending::Comp { comp, env, close }) = &comps[i]
-                    && !others.is_empty()
-                {
-                    let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
-                    producers[i] = self.waits(ctx.v, i, comp, *env, &others);
-                    self.cycle_refs = outer;
-                    if producers[i].is_some() {
-                        waiting.push(i);
-                        continue;
-                    }
-                }
-                if let Some(p) = comps[i].take() {
-                    self.run_pending(ctx, p);
-                }
-            }
-            if waiting.len() == left.len() {
-                // Go runs ready parent tasks on demand during a recursive
-                // bottom check. Stop at a producer already on the call stack.
-                // Ordinary missing selectors unblock in registration order.
-                let mut first = waiting[0];
-                while let Some(next) = producers[first].take()
-                    && producers[next].is_some()
-                {
-                    first = next;
-                }
-                waiting.retain(|&i| i != first);
-                let others: Vec<Yields> = (waiting.iter())
-                    .filter_map(|&j| yields[j].clone())
-                    .collect();
-                if let Some(p) = comps[first].take() {
-                    let outer = self.comp_cycle.replace((ctx.v, others));
-                    self.run_pending(ctx, p);
-                    self.comp_cycle = outer;
-                }
-            }
-            left = waiting;
-        }
-    }
-
     /// Go's `unblockTasks` for the comprehensions of `ctx` that wait with nothing left to
     /// run: those waiting on an arc that no comprehension declares find it absent, then the
     /// rest run with what they iterate over frozen. Whether that made progress.
@@ -181,32 +69,97 @@ impl Engine {
     /// Go's pushDownDeps attaches the producers of a field to its
     /// scheduler. A selector needs their declarations before it can
     /// follow a shared value or choose a disjunct.
-    pub(super) fn run_parent_tasks(&mut self, w: VertexId) {
-        let field = self.store.v(w);
-        let Some(p) = field.parent else { return };
-        let label = field.label;
+    pub(super) fn run_parent_tasks(&mut self, w: VertexId, field_set: bool) {
+        let Some(p) = self
+            .running_comp
+            .map(|(v, ..)| v)
+            .or(self.store.v(w).parent)
+        else {
+            return;
+        };
         let Some(i) = self.parked.iter().rposition(|c| c.v == p) else {
             return;
         };
-        if self.parked[i].comps.is_empty() {
+        if self.parked[i].comps.is_empty() || p == w {
             return;
         }
-        let (ready, waiting): (Vec<_>, _) = std::mem::take(&mut self.parked[i].comps)
-            .into_iter()
-            .partition(|task| {
-                let Pending::Comp { comp, .. } = task else {
-                    return false;
-                };
-                std::iter::once(comp.body)
-                    .chain(comp.fallback)
-                    .any(|b| self.declared_fields(b).any(|(l, _)| l == label))
-            });
-        self.parked[i].comps = waiting;
-        if !ready.is_empty() {
-            let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(p));
-            crate::engine::grow_stack(|| self.run_comps(&mut ctx, ready));
-            self.parked[i] = ctx;
+        let Some(path) = self.rel_path(p, w) else {
+            return;
+        };
+        // Remove a task before running it. Its clauses can start another
+        // producer, and its body can register additional parent tasks.
+        while let Some(j) = self.parked[i]
+            .comps
+            .iter()
+            .position(|task| self.task_produces(task, &path, field_set))
+        {
+            let mut ctx = self.parked.remove(i);
+            let task = ctx.comps.remove(j).expect("ready parent task");
+            crate::engine::grow_stack(|| self.run_pending(&mut ctx, task));
+            self.parked.insert(i, ctx);
         }
+        if field_set {
+            self.run_unstarted(p, Pos::NONE);
+        }
+    }
+
+    pub(super) fn has_ready_producer(&self, p: VertexId, label: Label) -> bool {
+        self.parked.iter().rev().filter(|c| c.v == p).any(|ctx| {
+            ctx.comps
+                .iter()
+                .any(|task| self.task_produces(task, &[label], false))
+        })
+    }
+
+    fn task_produces(&self, task: &Pending, path: &[Label], field_set: bool) -> bool {
+        let Pending::Comp { comp, .. } = task else {
+            return false;
+        };
+        std::iter::once(comp.body)
+            .chain(comp.fallback)
+            .any(|b| self.produces(b, path, field_set))
+    }
+
+    fn produces(&self, body: ExprId, path: &[Label], field_set: bool) -> bool {
+        let Some((first, rest)) = path.split_first() else {
+            return true;
+        };
+        let Ir::Struct(sid) = self.prog.ir(body) else {
+            return false;
+        };
+        self.prog.strukt(*sid).decls.iter().any(|d| match d {
+            Decl::Dynamic { .. } => field_set,
+            Decl::Field { label, value, .. } if label == first => {
+                crate::engine::grow_stack(|| self.produces(*value, rest, field_set))
+            }
+            Decl::Comprehension(c) => std::iter::once(c.body)
+                .chain(c.fallback)
+                .any(|b| crate::engine::grow_stack(|| self.produces(b, path, field_set))),
+            _ => false,
+        })
+    }
+
+    /// Exclude the current guard when deciding whether to wait for
+    /// another task. During cycle resolution all pending bodies count.
+    pub(super) fn pending_producer(
+        &self,
+        owner: VertexId,
+        p: VertexId,
+        label: Label,
+        exclude: Option<ExprId>,
+    ) -> bool {
+        let Some(mut path) = self.rel_path(owner, p) else {
+            return false;
+        };
+        path.push(label);
+        self.store
+            .v(owner)
+            .extra
+            .iter()
+            .flat_map(|x| &x.comps_active)
+            .filter(|(body, _)| Some(*body) != exclude)
+            .flat_map(|&(body, fallback)| std::iter::once(body).chain(fallback))
+            .any(|b| self.produces(b, &path, false))
     }
 
     fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
@@ -261,7 +214,7 @@ impl Engine {
     /// Go `lenBuiltin` calls `IsDefined` on each direct field. Unlike a
     /// comparison with bottom, it does not inspect the fields below it.
     pub(crate) fn check_length_fields(&mut self, w: VertexId, arg: ExprId) {
-        if let Some((owner, _)) = self.running_comp {
+        if let Some((owner, ..)) = self.running_comp {
             let w = self.store.deref(w);
             let pos = match self.frozen_fields.get(&w).map(|f| f.by) {
                 Some(FieldRead::Iteration(at)) => at,
@@ -278,10 +231,6 @@ impl Engine {
         pos: Pos,
         recursive: bool,
     ) {
-        if let Some(probe) = &mut self.probe {
-            probe.read(w, None, None);
-            return;
-        }
         let Some(path) = self.rel_path(owner, w) else {
             return;
         };
@@ -333,14 +282,24 @@ impl Engine {
             return !self.pending_labels(p).any(|l| l == label);
         }
         let mut active = self.active_bodies(p).peekable();
-        active.peek().is_some() && active.all(|body| !self.yields(body).reaches(&[label]))
+        active.peek().is_some()
+            && active.all(|body| {
+                let Ir::Struct(sid) = self.prog.ir(body) else {
+                    return false;
+                };
+                self.prog.strukt(*sid).decls.iter().all(|d| match d {
+                    Decl::Field { label: l, .. } => *l != label,
+                    Decl::Pattern { .. } | Decl::Ellipsis => true,
+                    _ => false,
+                })
+            })
     }
 
     /// Whether arc `label` of `p` is one a comprehension still waiting declares, while
     /// another one is forced: a pending arc whose parent task is blocked.
     pub(crate) fn declared_now(&self, p: VertexId, label: Label) -> bool {
-        let hit = (self.unblocking.as_ref())
-            .is_some_and(|u| u.v == p && self.pending_labels(p).any(|l| l == label));
+        let hit =
+            (self.unblocking.as_ref()).is_some_and(|u| self.pending_producer(u.v, p, label, None));
         if hit {
             self.pending_hits.set(self.pending_hits.get() + 1);
         }
@@ -358,71 +317,14 @@ impl Engine {
         }
     }
 
-    /// Whether arc `label` of `p` is one that a comprehension waiting in the deadlock being
-    /// broken may still yield (see `run_comps`).
-    pub(crate) fn pending_comp_arc(&self, p: VertexId, label: Label) -> bool {
-        let Some((v, others)) = &self.comp_cycle else {
-            return false;
-        };
-        let Some(mut path) = self.rel_path(*v, p) else {
-            return false;
-        };
-        path.push(label);
-        others.iter().any(|y| y.reaches(&path))
-    }
-
-    /// A recursive check runs the producer of its fields first. Other
-    /// blocked tasks wait in registration order and retain their own index.
-    fn waits(
-        &mut self,
-        v: VertexId,
-        current: usize,
-        comp: &Comprehension,
-        env: EnvId,
-        others: &[(usize, &Yields)],
-    ) -> Option<usize> {
-        let outer = self.probe.replace(Probe::default());
-        // A clause that met a field still being evaluated (a cycle) waits too.
-        let ok = match self.yield_envs(comp, env) {
-            Ok(_) => true,
-            Err(b) => b.code == crate::error::ErrCode::Cycle,
-        };
-        let probe = std::mem::replace(&mut self.probe, outer).unwrap_or_default();
-        let reads = &probe.reads;
-        let wait = reads.iter().find_map(|&(p, l, found)| {
-            // A selector prefix (the a of a.b) only leads to another read.
-            if !ok || (l.is_some() && found.is_some_and(|f| reads.iter().any(|r| r.0 == f))) {
-                return None;
-            }
-            let mut path = self.rel_path(v, p)?;
-            path.extend(l);
-            let &(i, _) = others.iter().find(|(_, y)| y.reaches(&path))?;
-            Some(if l.is_none() && found.is_none() {
-                i
-            } else {
-                current
-            })
-        });
-        if wait.is_some() {
-            for &w in &probe.expanded {
-                if self.store.v(w).status != Status::Expanding {
-                    self.reset(w);
-                }
-            }
-        } else if let Some(o) = &mut self.probe {
-            o.expanded.extend(probe.expanded);
-        }
-        wait
-    }
-
     /// A loop may refine its source, but may not create a field that
     /// was absent when the loop read the source (Go freeze(fieldSetKnown)).
     pub(super) fn freeze_fields(&mut self, w: VertexId, by: FieldRead) {
         let x = self.store.v(w);
-        if self.probe.is_some() || !x.is_struct || self.frozen_fields.contains_key(&w) {
+        if !x.is_struct || self.frozen_fields.contains_key(&w) {
             return;
         }
-        let Some((owner, _)) = self.running_comp else {
+        let Some((owner, ..)) = self.running_comp else {
             return;
         };
         // A running task reads its own in-progress struct directly. Only
@@ -472,7 +374,7 @@ impl Engine {
         // unblocking. Its source is the guard's frozen field set.
         let frozen =
             self.running_comp
-                .is_some_and(|(v, at)| v == w && !at.is_none())
+                .is_some_and(|(v, at, ..)| v == w && !at.is_none())
                 || self.unblocking.as_ref().is_some_and(|u| {
                     u.freeze && (u.v == w || self.active_bodies(w).next().is_some())
                 });
@@ -497,34 +399,6 @@ impl Engine {
         Some(path)
     }
 
-    fn comp_yields(&self, comp: &Comprehension) -> Yields {
-        let mut y = self.yields(comp.body);
-        if let Some(fb) = comp.fallback {
-            let other = self.yields(fb);
-            y.any |= other.any;
-            y.fields.extend(other.fields);
-        }
-        y
-    }
-
-    fn yields(&self, e: ExprId) -> Yields {
-        let Ir::Struct(sid) = self.prog.ir(e) else {
-            return Yields {
-                fields: Vec::new(),
-                any: true,
-            };
-        };
-        let mut y = Yields::default();
-        for d in &self.prog.strukt(*sid).decls {
-            match d {
-                Decl::Field { label, value, .. } => y.fields.push((*label, self.yields(*value))),
-                Decl::Pattern { .. } | Decl::Ellipsis => {}
-                Decl::Dynamic { .. } | Decl::Embed(_) | Decl::Comprehension(_) => y.any = true,
-            }
-        }
-        y
-    }
-
     /// Runs a struct comprehension, embedding the body once per yielded environment.
     pub(crate) fn run_comprehension(
         &mut self,
@@ -538,16 +412,15 @@ impl Engine {
             return;
         }
         self.wait_target.set(None);
-        let waits = self.waits.get();
         // Go unblockTasks records the task that forced the field set.
         let at = self
             .unblocking
             .as_ref()
             .filter(|u| u.freeze && u.v == ctx.v)
             .map_or(Pos::NONE, |_| comp.pos);
-        let outer = self.running_comp.replace((ctx.v, at));
+        let outer = self.running_comp.replace((ctx.v, at, comp.body));
         // A guard reading its own value can start a pending disjunction.
-        let r = if ctx.disjunctions.is_empty() {
+        let r = if ctx.disjunctions.is_empty() && ctx.comps.is_empty() && ctx.queue.is_empty() {
             self.yield_envs(comp, env)
         } else {
             self.parked(ctx, |s| s.yield_envs(comp, env))
@@ -582,11 +455,10 @@ impl Engine {
         if on.is_some() || had {
             let body = comp.body;
             let labels = match on {
-                Some(_) => self
-                    .comp_yields(comp)
-                    .fields
-                    .into_iter()
-                    .map(|f| f.0)
+                Some(_) => std::iter::once(comp.body)
+                    .chain(comp.fallback)
+                    .flat_map(|b| self.declared_fields(b))
+                    .map(|(label, _)| label)
                     .collect(),
                 None => Vec::new(),
             };
@@ -606,16 +478,6 @@ impl Engine {
                 }
                 ctx.comp = prev;
                 self.comp_done(ctx.v, comp.body);
-            }
-            // A forced lookup of a pending arc reports a cycle immediately.
-            // There is no suspended read to retry after a sibling adds it.
-            Err(b)
-                if b.code == crate::error::ErrCode::Cycle
-                    && self.waits.get() == waits
-                    && self.comp_cycle.as_ref().is_some_and(|(v, _)| *v == ctx.v) =>
-            {
-                self.comp_done(ctx.v, comp.body);
-                self.add_err(ctx.v, b);
             }
             Err(b) => {
                 let p = Pending::Comp {
@@ -703,9 +565,6 @@ impl Engine {
                         if !(wx.is_struct || wx.is_list) {
                             let b = self.range_error(*src, source, &Value::Vertex(w));
                             return Err(b.at(pos).primary().arc());
-                        }
-                        if let Some(pr) = &mut self.probe {
-                            pr.read(w, None, Some(w));
                         }
                         self.freeze_fields(w, FieldRead::Iteration(*at));
                         // Go's ForClause.yield requests arcTypeKnown even when

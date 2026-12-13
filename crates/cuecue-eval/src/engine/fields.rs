@@ -83,7 +83,13 @@ impl Engine {
 
     /// Go's pushDownDeps reserves literal labels in both branches. A body
     /// that can supply a value or field must run before a for-source read.
-    fn push_down_deps(&mut self, ctx: &mut NodeCtx, body: ExprId, fallback: Option<ExprId>) {
+    fn push_down_deps(
+        &mut self,
+        ctx: &mut NodeCtx,
+        v: VertexId,
+        body: ExprId,
+        fallback: Option<ExprId>,
+    ) {
         for expr in std::iter::once(body).chain(fallback) {
             let Ir::Struct(sid) = *self.prog.ir(expr) else {
                 ctx.comp_contributes = true;
@@ -91,13 +97,17 @@ impl Engine {
             };
             for i in 0..self.prog.strukt(sid).decls.len() {
                 match &self.prog.strukt(sid).decls[i] {
-                    Decl::Field { label, .. } => {
-                        self.field_arc(ctx.v, *label);
+                    Decl::Field { label, value, .. } => {
+                        let value = *value;
+                        let a = self.field_arc(v, *label);
                         ctx.comp_contributes = true;
+                        if self.store.v(a).status != Status::Final {
+                            crate::engine::grow_stack(|| self.push_down_deps(ctx, a, value, None));
+                        }
                     }
                     Decl::Comprehension(c) => {
                         let (body, fallback) = (c.body, c.fallback);
-                        crate::engine::grow_stack(|| self.push_down_deps(ctx, body, fallback));
+                        crate::engine::grow_stack(|| self.push_down_deps(ctx, v, body, fallback));
                     }
                     _ => ctx.comp_contributes = true,
                 }
@@ -116,6 +126,10 @@ impl Engine {
         pos: Pos,
     ) -> VertexId {
         let a = self.field_arc(v, label);
+        // A finalized arc has no node context to accept another conjunct.
+        if self.store.v(a).status == Status::Final {
+            return a;
+        }
         let late = self
             .frozen_fields
             .get(&v)
@@ -182,7 +196,7 @@ impl Engine {
             ex.fields_known = false;
             arc.status = Status::Unprocessed;
             self.schedule_arc(a);
-        } else if arc.status >= Status::Expanded {
+        } else if arc.status == Status::Expanded {
             self.reset(a);
         }
     }
@@ -392,14 +406,14 @@ impl Engine {
                     self.add_expr(ctx, x, env2, close);
                 }
                 Decl::Comprehension(c) => {
-                    self.push_down_deps(ctx, c.body, c.fallback);
+                    self.push_down_deps(ctx, v, c.body, c.fallback);
                     let close = embed_ctx(self, Some(c.pos));
                     self.store
                         .vm(ctx.v)
                         .extra()
                         .comps_active
                         .push((c.body, c.fallback));
-                    ctx.comps.push(Pending::Comp {
+                    ctx.comps.push_back(Pending::Comp {
                         comp: Box::new(c),
                         env: env2,
                         close,
@@ -683,20 +697,23 @@ impl Engine {
     }
 
     /// Applies pattern constraints to the matching arcs of `v`.
-    pub(crate) fn apply_patterns(&mut self, v: VertexId, old_arcs: usize, old_patterns: usize) {
+    pub(crate) fn apply_patterns(&mut self, v: VertexId, applied: &mut Vec<usize>) {
         let n = self.store.v(v).patterns().len();
         if n == 0 {
             return;
         }
         self.check_pattern_filters(v);
         let arcs = self.store.v(v).arcs.clone();
-        for (index, a) in arcs.into_iter().enumerate() {
-            let label = self.store.v(a).label;
-            if !label.is_regular() && label.as_index().is_none() {
+        applied.resize(arcs.len(), 0);
+        for (a, next) in arcs.into_iter().zip(applied) {
+            let x = self.store.v(a);
+            let label = x.label;
+            if x.arc_type == ArcType::NotPresent
+                || (!label.is_regular() && label.as_index().is_none())
+            {
                 continue;
             }
-            let start = if index < old_arcs { old_patterns } else { 0 };
-            for i in start..n {
+            for i in std::mem::replace(next, n)..n {
                 if self.pattern_matches(v, i, label) {
                     let p = self.store.v(v).patterns()[i].clone();
                     let env = self.store.new_env(crate::store::Env {

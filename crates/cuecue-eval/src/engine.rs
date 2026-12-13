@@ -135,15 +135,11 @@ pub struct Engine {
     /// Last comprehension firing id handed out.
     pub(crate) next_comp: u32,
     /// The running comprehension and its position if the scheduler forced it.
-    running_comp: Option<(VertexId, Pos)>,
+    running_comp: Option<(VertexId, Pos, crate::ir::ExprId)>,
     /// Readers keep their original field set across live updates. The
     /// store reuses the same arc IDs when expanding a parent again.
     frozen_fields: FxMap<VertexId, fields::FrozenFields>,
     pub(crate) trials: Vec<comprehension::Trial>,
-    /// Reads of a comprehension evaluated on trial (see `run_comps`).
-    pub(crate) probe: Option<crate::engine::comprehension::Probe>,
-    /// While a comprehension deadlock is broken: the vertex and what the comprehensions still
-    /// waiting may yield into it.
     /// Counts reads that Go's scheduler would wait on (a field not there yet in a value
     /// still being evaluated, a value still in progress): a task that read none fails
     /// rather than waits (`runTask`).
@@ -154,10 +150,6 @@ pub struct Engine {
     pub(crate) unblocking: Option<crate::engine::comprehension::Unblock>,
     /// Counts lookups that met such a pending arc (`cyclic reference to field`).
     pub(crate) pending_hits: std::cell::Cell<u64>,
-    pub(crate) comp_cycle: Option<(
-        crate::store::VertexId,
-        Vec<crate::engine::comprehension::Yields>,
-    )>,
     /// Vertices whose conjuncts are being unified into another (`add_vertex`), innermost
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
@@ -250,11 +242,9 @@ impl Engine {
             frozen_fields: FxMap::default(),
             trials: Vec::new(),
             waits: std::cell::Cell::new(0),
-            comp_cycle: None,
             wait_target: std::cell::Cell::new(None),
             pending_hits: std::cell::Cell::new(0),
             unblocking: None,
-            probe: None,
             copying: Vec::new(),
             notifying: None,
             refs: vec![crate::store::RefNode {

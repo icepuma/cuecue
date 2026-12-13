@@ -503,7 +503,7 @@ impl Engine {
         }
         // Go requests fieldSetKnown for concrete builtin arguments.
         if let Value::Vertex(w) = c
-            && let Some((_, at)) = self.running_comp
+            && let Some((_, at, ..)) = self.running_comp
         {
             self.freeze_fields(self.store.deref(w), super::fields::FieldRead::Reference(at));
         }
