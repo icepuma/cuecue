@@ -3,7 +3,8 @@
 //! `scripts/oracle.sh`. Unlike the conformance crate's test (which compares JSON values through
 //! the embedding API), this compares the CLI's bytes: exact stdout for exports, and failure plus
 //! exact stderr for errors; plus `--out yaml` against `tests/export-yaml.oracle` (recorded by
-//! `tests/oracle-yaml.sh`). Ratcheted in `tests/export-baseline.txt` (`ID` = stdout/exit match,
+//! `tests/oracle-yaml.sh`) or Go CUE for cases without a stored result.
+//! Ratcheted in `tests/export-baseline.txt` (`ID` = stdout/exit match,
 //! `ID msg` = stderr matches too, `ID yaml` = YAML output matches); `CUECUE_BLESS=1` rewrites it.
 
 use std::collections::{BTreeSet, HashMap};
@@ -45,7 +46,7 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
         fs::write(&f, body).expect("write fixture");
     }
     fs::create_dir_all(&work).expect("create fixture directory");
-    let export = |fmt: &str| {
+    let export = |bin: &Path, fmt: &str| {
         timeout::output(
             Command::new(bin)
                 .args(["export", "--out", fmt])
@@ -57,24 +58,23 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
             None,
         )
     };
-    let out = export("json");
+    let out = export(bin, "json");
     let mut e = Earned::default();
-    if let Some(want) = yaml {
-        let got = export("yaml").map_or_else(
-            |err| format!("({err})"),
-            |o| {
-                if o.status.success() {
-                    String::from_utf8_lossy(&o.stdout).into_owned()
-                } else {
-                    format!("(failed)\n{}", String::from_utf8_lossy(&o.stderr))
-                }
-            },
-        );
-        if got == **want {
-            e.keys.push(format!("{} yaml", case.id));
-        } else {
-            e.miss(&case.id, "yaml", want, &got);
-        }
+    // Private fixtures, error cases and output that cannot be stored in
+    // txtar are checked against the pinned Go binary in the same directory.
+    let want = yaml.map_or_else(
+        || export(Path::new("cue"), "yaml").expect("run cue export --out yaml"),
+        |text| std::process::Output {
+            status: std::process::ExitStatus::default(),
+            stdout: text.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        },
+    );
+    let got = export(bin, "yaml");
+    if want.status.code().is_some() && got.as_ref() == Ok(&want) {
+        e.keys.push(format!("{} yaml", case.id));
+    } else {
+        e.miss(&case.id, "yaml", &format!("{want:?}"), &format!("{got:?}"));
     }
     let _ = fs::remove_dir_all(&work);
     let out = match out {
@@ -196,8 +196,12 @@ fn export_corpus() -> Result<(), String> {
         let text: String = earned.iter().map(|e| e.failures.as_str()).collect();
         fs::write(path, text).map_err(|e| e.to_string())?;
     }
-    let earned: BTreeSet<String> = earned.into_iter().flat_map(|e| e.keys).collect();
     let _ = fs::remove_dir_all(&tmp);
+    let failure = earned
+        .iter()
+        .find(|e| !e.failures.is_empty())
+        .map(|e| e.failures.clone());
+    let earned: BTreeSet<String> = earned.into_iter().flat_map(|e| e.keys).collect();
     let count = |suffix: &str| earned.iter().filter(|k| k.ends_with(suffix)).count();
     let (msg, yaml_pass) = (count(" msg"), count(" yaml"));
     let pass = earned.len() - msg - yaml_pass;
@@ -209,8 +213,11 @@ fn export_corpus() -> Result<(), String> {
         "export corpus: {pass}/{} exact (stdout or failure), {msg}/{errors} error messages exact, \
          {yaml_pass}/{} --out yaml exact",
         cases.len(),
-        yaml.len()
+        cases.len()
     );
+    if let Some(detail) = failure {
+        return Err(detail);
+    }
     let baseline_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/export-baseline.txt");
     let regressed: Vec<String> = fs::read_to_string(&baseline_path)
         .map_err(|e| e.to_string())?

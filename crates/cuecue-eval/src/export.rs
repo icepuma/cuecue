@@ -103,6 +103,7 @@ impl Exported {
 
 struct Exporter<'a> {
     eng: &'a mut Engine,
+    yaml: bool,
     /// `MarshalJSON` runs in a fresh context, only after validation succeeds.
     json: Option<crate::Stats>,
     errs: Vec<ExportError>,
@@ -126,6 +127,59 @@ struct Exporter<'a> {
 }
 
 impl Engine {
+    fn yaml_function_error(&self, value: &Value) -> String {
+        let unsupported =
+            |node: &str, kind: &str| format!("yaml: unsupported node {node} (*ast.{kind})");
+        match value {
+            Value::Func(id, _) => {
+                let name = &self.registry.func(*id).expect("registered builtin").name;
+                if let Some((path, _)) = name.rsplit_once('.') {
+                    unsupported(
+                        &format!("import {}", crate::label::quote(path)),
+                        "ImportDecl",
+                    )
+                } else {
+                    unsupported(name, "Ident")
+                }
+            }
+            Value::Fn(f) => {
+                // Go reparses each function in a synthetic file with the
+                // experiment enabled. A generated conjunction has no position.
+                let literal = |id| {
+                    let src = format!("@experiment(functions)\n\n{}", self.prog.func_src(id));
+                    let ast = cuecue_syntax::parse_file(&src, cuecue_syntax::FileId(0)).ast;
+                    let [cuecue_syntax::Decl::Embed(expr)] = ast[ast.file.decls] else {
+                        return None;
+                    };
+                    let pos = cuecue_syntax::SourceMap::new(&src).line_col(ast[expr].span.start);
+                    Some((cuecue_format::debug_expr(&ast, &src, expr), pos))
+                };
+                let Some((text, pos)) = literal(f.head.lit) else {
+                    return unsupported(self.prog.func_src(f.head.lit), "Func");
+                };
+                if f.types.is_empty() {
+                    format!(
+                        "{}:\n    {}:{}",
+                        unsupported(&text, "Func"),
+                        pos.line,
+                        pos.col
+                    )
+                } else {
+                    let mut expr = format!("({text})");
+                    for ty in &f.types {
+                        let t = literal(ty.lit).map_or_else(
+                            || self.prog.func_src(ty.lit).to_owned(),
+                            |(text, _)| text,
+                        );
+                        let _ = write!(expr, "&({t})");
+                    }
+                    unsupported(&expr, "BinaryExpr")
+                }
+            }
+            _ => unreachable!("only functions lack a YAML data form"),
+        }
+    }
+
     /// Exports `v` as compact JSON, or returns every error found.
     pub fn export_json(&mut self, v: VertexId) -> Result<String, Vec<ExportError>> {
         self.export_json_data(v).map(|x| x.to_json())
@@ -133,23 +187,30 @@ impl Engine {
 
     /// Build the data tree for a JSON encoder with its own formatting options.
     pub fn export_json_data(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
-        self.export_inner(v, Some(crate::Stats::default()))
+        self.export_inner(v, Some(crate::Stats::default()), false)
     }
 
     /// Exports `v` as data, or returns every error found.
     pub fn export(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
-        self.export_inner(v, None)
+        self.export_inner(v, None, false)
+    }
+
+    /// YAML encodes the final syntax tree, including function literals.
+    pub fn export_yaml_data(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
+        self.export_inner(v, None, true)
     }
 
     fn export_inner(
         &mut self,
         v: VertexId,
         json: Option<crate::Stats>,
+        yaml: bool,
     ) -> Result<Exported, Vec<ExportError>> {
         self.finalize(v);
         let path = self.path_of(v);
         let mut x = Exporter {
             eng: self,
+            yaml,
             json,
             errs: Vec::new(),
             checked: crate::hash::FxSet::default(),
@@ -462,6 +523,17 @@ impl Exporter<'_> {
             Value::Vertex(w) => self.vertex(*w),
             Value::Bottom(b) => {
                 self.err(b.clone());
+                Exported::Null
+            }
+            Value::Fn(_) | Value::Func(..) if self.yaml => {
+                if self.unconvertible.is_none() {
+                    let msg = self.eng.yaml_function_error(v);
+                    self.unconvertible = Some(ExportError {
+                        path: Vec::new(),
+                        err: Bottom::eval(msg).arc(),
+                        made: true,
+                    });
+                }
                 Exported::Null
             }
             // Go's `Value.appendJSON`: a function has no JSON form.

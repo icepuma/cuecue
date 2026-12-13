@@ -107,6 +107,12 @@ fn corpus() -> Result<(), String> {
         fs::write(path, text).map_err(|e| format!("failures: {e}"))?;
     }
 
+    if !report.failures.is_empty() || !report.message_diffs.is_empty() {
+        return Err(format!(
+            "conformance failures {:?}, diagnostic differences {:?}",
+            report.failures, report.message_diffs
+        ));
+    }
     let baseline_path = dir.join("baseline.txt");
     let baseline: BTreeSet<String> = fs::read_to_string(&baseline_path)
         .map_err(|e| e.to_string())?
@@ -135,21 +141,7 @@ fn corpus() -> Result<(), String> {
         return fs::write(&baseline_path, text).map_err(|e| format!("bless: {e}"));
     }
     for id in &regressed {
-        if let Some(case) = id.strip_suffix(" msg")
-            && let Some((_, want, got)) = report
-                .message_diffs
-                .iter()
-                .find(|(name, _, _)| name == case)
-        {
-            println!("REGRESSED {id}\n--- want\n{want}\n--- got\n{got}");
-            continue;
-        }
-        let why = report
-            .failures
-            .iter()
-            .find(|(f, _)| f == *id)
-            .map_or("skipped or missing", |(_, w)| w.as_str());
-        println!("REGRESSED {id}: {why}");
+        println!("Missing baseline case {id}");
     }
     if regressed.is_empty() {
         Ok(())

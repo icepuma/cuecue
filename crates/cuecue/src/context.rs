@@ -979,6 +979,14 @@ impl Context {
             .map_err(|errs| self.error(errs))
     }
 
+    /// Export data for a YAML encoder that supplies its own formatting.
+    pub fn export_yaml_data(&mut self, v: Value) -> Result<Exported, Error> {
+        self.rt
+            .engine()
+            .export_yaml_data(v.0)
+            .map_err(|errs| self.error(errs))
+    }
+
     /// Exports a value as data (bytes stay bytes), for encoders other than JSON.
     pub fn export(&mut self, v: Value) -> Result<Exported, Error> {
         self.rt

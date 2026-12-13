@@ -1001,13 +1001,13 @@ fn scripts() -> Result<(), String> {
     if let Some(path) = std::env::var_os("CUECUE_SCRIPT_FAILURES") {
         fs::write(path, &failures).map_err(|e| e.to_string())?;
     }
+    if results.is_empty() || fail != 0 {
+        return Err(format!(
+            "{} matching scripts, {fail} failed\n{failures}",
+            results.len()
+        ));
+    }
     if filter.is_some() {
-        if results.is_empty() || fail != 0 {
-            return Err(format!(
-                "{} matching scripts, {fail} failed\n{failures}",
-                results.len()
-            ));
-        }
         return Ok(());
     }
     let baseline_path = dir.join("script-baseline.txt");
@@ -1028,9 +1028,6 @@ fn scripts() -> Result<(), String> {
     }
     for n in &regressed {
         println!("REGRESSED {n}");
-        if let Some((_, Outcome::Fail(e))) = results.iter().find(|(m, _)| m == *n) {
-            println!("{e}\n");
-        }
     }
     for n in passing.difference(&baseline) {
         println!("newly passing: {n}");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Records `cue export --out yaml ARGS` (the pinned cue v0.18.0) for every conformance case
 # that exports successfully, into tests/export-yaml.oracle (txtar: one `-- ID --` section of
-# stdout per case). cuenv cases are skipped: their fixtures are AGPL and never committed.
+# stdout per case). The test runs Go CUE directly for private or unstored cases.
 # Run once; the export_corpus test compares `cuecue export --out yaml` with it.
 #
 # Usage: crates/cuecue-cli/tests/oracle-yaml.sh   (ORACLE_JOBS, default 2)
@@ -48,7 +48,7 @@ one() {
 		cp -R "$root/tests/conformance/vendor/$vendor/." "$work/src/cue.mod/pkg/$vendor/"
 	fi
 	(cd "$work/src" && CUE_REGISTRY=none CUE_CACHE_DIR="$work/cache" \
-		timeout 60 cue export --out yaml ${args[@]+"${args[@]}"}) >"$work/out" 2>/dev/null || return 0
+		timeout 60 cue export --out yaml ${args[@]+"${args[@]}"}) >"$work/out" 2>/dev/null || { echo "YAML export failed for $id" >&2; return 1; }
 	# Outputs with txtar markers or no trailing newline cannot be stored.
 	grep -q '^-- .* --$' "$work/out" && return 0
 	[[ -s "$work/out" && -z "$(tail -c1 "$work/out")" ]] || return 0

@@ -78,10 +78,10 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
     let mut hard = None;
     let mut done = l.values.len();
     for (i, (label, v)) in l.values.clone().into_iter().enumerate() {
-        let result = if sink.format == Format::Json {
-            l.ctx.export_json_data(v)
-        } else {
-            l.ctx.export(v)
+        let result = match sink.format {
+            Format::Json => l.ctx.export_json_data(v),
+            Format::Yaml => l.ctx.export_yaml_data(v),
+            _ => l.ctx.export(v),
         };
         let mut e = match result {
             Ok(e) => e,
