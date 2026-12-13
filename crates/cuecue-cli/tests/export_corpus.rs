@@ -354,6 +354,39 @@ fn live_field_refinements() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn decoded_schema_validation() -> Result<(), String> {
+    for body in [
+        r#"x:yaml.Validate("1",int)"#,
+        r#"x:yaml.Validate("a: 1",{a:int})"#,
+        r#"#A:{a:int}, x:yaml.Validate("a: 1",#A)"#,
+        r#"x:yaml.Validate("[1,2]",[...int])"#,
+        r#"x:yaml.Validate("{}", {a!:int})"#,
+        r#"x:yaml.Validate("a: 1",{a:string})"#,
+        r#"x:yaml.Validate({a:int}) & "a: 1""#,
+        r#"x:yaml.Unmarshal("a: 1")"#,
+        r#"x:yaml.Validate("a: 1\n---\na: 2",{a:int})"#,
+        r#"x:yaml.Validate("{}",_)"#,
+        r#"x:yaml.Validate("1",string)"#,
+        r#"x:yaml.Validate("a: 1\na: 2", {a:int})"#,
+        r#"x:yaml.ValidatePartial("{}", {a!:int})"#,
+        r#"x:yaml.Validate("a: 1",{a:int} & _)"#,
+    ] {
+        compare_export_stats(&format!("import \"encoding/yaml\"\n{body}"))?;
+    }
+    for body in [
+        r#"x:json.Validate("{\"a\": 1}",{a:int})"#,
+        r#"x:json.Validate("{}", {a!:int})"#,
+        r#"x:json.Validate("1",string)"#,
+        r#"x:json.Validate("{}", {a:int})"#,
+        r#"x:json.Unmarshal("{\"a\":1}")"#,
+        r#"x:json.Unmarshal("1")"#,
+    ] {
+        compare_export_stats(&format!("import \"encoding/json\"\n{body}"))?;
+    }
+    Ok(())
+}
+
 fn compare_export_stats(source: &str) -> Result<(), String> {
     let run = |bin: &str| -> Result<_, String> {
         let out = timeout::output(

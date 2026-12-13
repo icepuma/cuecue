@@ -53,12 +53,33 @@ pub(crate) struct Counter {
     /// Shared references count only when finalized or unshared (decShared).
     shared: crate::hash::FxMap<VertexId, (usize, usize)>,
     /// Local requirement sets before inheritance in Go's getReqSets.
-    requirements: crate::hash::FxMap<VertexId, Vec<u32>>,
+    requirements: crate::hash::FxMap<VertexId, Vec<Requirement>>,
     /// Parent of each typo-check `defID`. Zero denotes the root.
     def_parents: Vec<u32>,
     /// The `conjunctInfo` of vertices within disjuncts, which Go merges when it drops a
     /// duplicate disjunct (`mergeCloseInfo`).
     infos: crate::hash::FxMap<VertexId, Vec<u32>>,
+}
+
+/// Go's filterTop keeps a scope containing both a struct and top.
+#[derive(Clone, Debug)]
+struct Requirement {
+    id: u32,
+    top: bool,
+    structure: bool,
+}
+
+impl Requirement {
+    fn new(id: u32) -> Self {
+        Self {
+            id,
+            top: false,
+            structure: false,
+        }
+    }
+    fn active(&self) -> bool {
+        !self.top || self.structure
+    }
 }
 
 /// What a Go node context records that the statistics depend on.
@@ -142,6 +163,26 @@ impl Engine {
         }
     }
 
+    /// Context.BuildExpr resolves a decoded expression in its own context.
+    /// Context.make reads that state from a fresh context. The original
+    /// context owns the work and free list, independent of the validator.
+    pub(crate) fn build_data_root(&mut self, v: VertexId) {
+        let mut caller = std::mem::take(&mut self.stats.counts);
+        let free = std::mem::take(&mut self.stats.free);
+        self.expand(v);
+        self.stat_foreign_read(v, &mut caller);
+        self.finalize(v);
+        self.stats.free = free;
+        self.stats.counts = caller;
+    }
+
+    /// `CompileBytes` runs in a separate context with shared statistics.
+    pub(crate) fn compile_data_root(&mut self, v: VertexId) {
+        let free = std::mem::take(&mut self.stats.free);
+        self.finalize(v);
+        self.stats.free = free;
+    }
+
     /// Starts counting for a new Go `OpContext`: its free list starts empty.
     pub(crate) fn new_op_context(&mut self) {
         self.stats.free = 0;
@@ -161,6 +202,10 @@ impl Engine {
         }
         self.stats.counts.disjuncts += 1;
         self.stats.set(v, DISJUNCT, true);
+        // The overlay inherits the outer scopes allocated before scheduling.
+        if let Some(reqs) = self.stats.requirements.get(&of) {
+            self.stats.requirements.insert(v, reqs.clone());
+        }
         self.stat_alloc(v);
     }
 
@@ -247,10 +292,10 @@ impl Engine {
     }
 
     /// Go's `getNextDefID`. Only counted for conjuncts that count.
-    fn stat_next_def(&mut self, ctx: &NodeCtx, parent: u32) -> u32 {
+    fn stat_next_def(&mut self, counting: bool, parent: u32) -> u32 {
         let id = u32::try_from(self.stats.def_parents.len()).unwrap_or(u32::MAX);
         self.stats.def_parents.push(parent);
-        if ctx.stat.counting {
+        if counting {
             self.stats.counts.num_close_ids += 1;
         }
         id
@@ -258,8 +303,22 @@ impl Engine {
 
     /// Keep a literal scope even when it is open (Go's newReq).
     pub(super) fn stat_literal(&mut self, ctx: &NodeCtx, parent: u32) -> u32 {
-        let id = self.stat_next_def(ctx, parent);
-        self.stats.requirements.entry(ctx.v).or_default().push(id);
+        self.stat_scope(ctx.v, ctx.stat.counting, parent)
+    }
+
+    /// Go's addConjuncts requests the bare state before scheduling the inputs.
+    pub(super) fn stat_split_scope(&mut self, v: VertexId, parent: u32) -> u32 {
+        self.stat_alloc(v);
+        self.stat_scope(v, self.stat_counting(v), parent)
+    }
+
+    fn stat_scope(&mut self, v: VertexId, counting: bool, parent: u32) -> u32 {
+        let id = self.stat_next_def(counting, parent);
+        self.stats
+            .requirements
+            .entry(v)
+            .or_default()
+            .push(Requirement::new(id));
         id
     }
 
@@ -288,17 +347,31 @@ impl Engine {
                 .and_then(|v| self.stats.resolvers.get(&v))
                 .and_then(|ids| ids.iter().find(|(target, _)| *target == w))
                 .map(|&(_, id)| id);
-            let id = inherited.unwrap_or_else(|| self.stat_next_def(ctx, parent));
+            let id = inherited.unwrap_or_else(|| self.stat_next_def(ctx.stat.counting, parent));
             ctx.stat.reqs.push((w, id));
             id
         };
         if closed {
             let reqs = self.stats.requirements.entry(ctx.v).or_default();
-            if !reqs.contains(&id) {
-                reqs.push(id);
+            if !reqs.iter().any(|r| r.id == id) {
+                reqs.push(Requirement::new(id));
             }
         }
         id
+    }
+
+    /// Record the declarations that contribute to each enclosing scope.
+    pub(super) fn stat_scope_value(&mut self, v: VertexId, mut id: u32, structure: bool) {
+        let Some(reqs) = self.stats.requirements.get_mut(&v) else {
+            return;
+        };
+        while id != 0 {
+            if let Some(req) = reqs.iter_mut().find(|r| r.id == id) {
+                req.structure |= structure;
+                req.top |= !structure;
+            }
+            id = self.stats.def_parents[id as usize];
+        }
     }
 
     /// Go's getReqSets includes inherited sets even after a one-level
@@ -311,7 +384,7 @@ impl Engine {
         if self.stats.has(v, DETACHED) {
             return;
         }
-        let mut count = local.len();
+        let mut count = local.iter().filter(|r| r.active()).count();
         let mut visible = None;
         while let Some(parent) = self.field_parent(v) {
             if !self.stats.has(parent, STATE) {
@@ -328,10 +401,12 @@ impl Engine {
                 visible = Some(ids);
             }
             if let Some(reqs) = self.stats.requirements.get(&parent) {
-                count += match &visible {
-                    None => reqs.len(),
-                    Some(ids) => reqs.iter().filter(|id| ids.contains(*id)).count(),
-                };
+                count += reqs
+                    .iter()
+                    .filter(|req| {
+                        req.active() && visible.as_ref().is_none_or(|ids| ids.contains(&req.id))
+                    })
+                    .count();
             }
             v = parent;
         }

@@ -4,7 +4,7 @@ use cuecue_encoding::{FileId, yaml};
 use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Package, Val};
 
-use crate::data::{check, from_data, to_data};
+use crate::data::{from_data, to_data};
 use crate::encoding::json::text;
 
 fn decode_err(e: &cuecue_encoding::Error, file: &str) -> CallError {
@@ -18,13 +18,14 @@ fn validate(c: &mut Call<'_>, file: &str, concrete: bool) -> Result<Val, CallErr
     let d = yaml::decode_stream(&src, FileId(0)).map_err(|e| decode_err(&e, file))?;
     let f = c.source_file(file, &src);
     for n in d.documents() {
-        let v = from_data(c, n, f)?;
+        let expr = crate::data::lit(c, n, f)?;
+        let v = c.build_literal(expr)?;
         let u = c.unify(vec![v, schema.clone()]);
         if concrete {
             // Go strips the error codes: an incomplete value is terminal here.
             c.check_final(&u).map_err(terminal)?;
         } else {
-            check(c, &u)?;
+            c.check_partial(&u)?;
         }
     }
     Ok(Val::bool(true))

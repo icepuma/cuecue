@@ -2,14 +2,12 @@
 
 use cuecue_encoding::{FileId, json};
 use cuecue_eval::Kind;
-use cuecue_eval::builtin::{Call, CallError, Package, Val};
+use cuecue_eval::builtin::{Call, CallError, Lit, Package, Val};
 
 use crate::data::{from_data, to_data};
 
 const BS: Kind = Kind::BYTES;
 const S: Kind = Kind::STRING;
-
-type R = Result<Val, CallError>;
 
 #[allow(clippy::needless_pass_by_value)] // used as `map_err(enc_err)`
 pub(crate) fn enc_err(e: cuecue_encoding::Error) -> CallError {
@@ -34,7 +32,7 @@ fn marshal(c: &mut Call<'_>, v: &Val) -> Result<String, CallError> {
 }
 
 /// Go's `json.Unmarshal`: the value of JSON `src`, at positions in a file named `name`.
-fn unmarshal(c: &mut Call<'_>, src: &str, name: &str) -> R {
+fn unmarshal(c: &mut Call<'_>, src: &str, name: &str) -> Result<Lit, CallError> {
     if !json::valid(src.as_bytes()) {
         return Err(CallError::new("json: invalid JSON"));
     }
@@ -43,7 +41,7 @@ fn unmarshal(c: &mut Call<'_>, src: &str, name: &str) -> R {
         .root()
         .ok_or_else(|| CallError::new("json: invalid JSON"))?;
     let file = c.source_file(name, src);
-    from_data(c, root, file)
+    crate::data::lit(c, root, file)
 }
 
 pub fn package() -> Package {
@@ -90,12 +88,14 @@ pub fn package() -> Package {
         })
         .func("Unmarshal", &[BS], Kind::TOP, |c| {
             let src = text(c, 0)?;
-            unmarshal(c, &src, "json")
+            let l = unmarshal(c, &src, "json")?;
+            Ok(c.lit_value(l))
         })
         .raw_validator("Validate", &[sb, Kind::TOP], |c| {
             let src = text(c, 0)?;
             let schema = c.schema(1);
-            let v = unmarshal(c, &src, "json.Validate")?;
+            let l = unmarshal(c, &src, "json.Validate")?;
+            let v = c.compile_literal(l)?;
             let u = c.unify(vec![v, schema]);
             // Go's `Validate(Final)`: errors and missing required fields, not concreteness.
             c.check_final_partial(&u)?;

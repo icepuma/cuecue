@@ -103,8 +103,14 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `eval/counters` and `eval/notify`.
 - [x] The three built-in cycles from `14c7c62` terminate. Export output and
       diagnostics match Go. See `95bcf48c` and `cd065175`.
-- [ ] Match the statistics for `yaml.Validate`. Check the separate scopes
-      that Go creates for each vertex in `adt.addConjuncts`.
+- [x] Give each vertex a separate scope in schema validation. Compile JSON
+      as a file and build YAML documents as separate expressions. Partial
+      YAML validation permits missing required fields. All 74 direct checks
+      matched Go for output, errors, and exit status.
+- [ ] Match the last three counter differences in those 74 checks. A direct
+      `close({a:int})` schema differs in child evaluation and reclamation.
+      Two schemas with an embedded local definition differ in notifications.
+      The other 71 checks matched all CUE counters.
 - [x] Slices evaluate each selected element and retain its scope.
       The bounds accept the full unsigned 64-bit range. See `8a3984e4`.
       All 127 slice comparisons matched in both `export` and `def`.

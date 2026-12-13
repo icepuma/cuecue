@@ -46,7 +46,7 @@ impl Engine {
     }
 
     /// Go's concrete requests concreteKnown for an operator operand.
-    pub(super) fn eval_operand(&mut self, e: ExprId, env: EnvId) -> Value {
+    pub(crate) fn eval_operand(&mut self, e: ExprId, env: EnvId) -> Value {
         crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Concrete))
     }
 

@@ -1074,6 +1074,7 @@ impl Engine {
         match self.prog.ir(e) {
             Ir::NoShare => self.unshare_ctx(ctx),
             Ir::Top => {
+                self.stat_scope_value(ctx.v, close.def.stat, false);
                 ctx.progress += 1;
                 ctx.has_top = true;
                 ctx.update_cyclic_status(close);
@@ -1084,6 +1085,7 @@ impl Engine {
                 self.unshare_ctx(ctx);
                 ctx.update_cyclic_status(close);
                 self.stat_info(ctx, close);
+                self.stat_scope_value(ctx.v, close.def.stat, true);
                 self.add_struct(ctx, sid, e, env, close, pos);
             }
             Ir::List { .. } => {
@@ -2006,11 +2008,18 @@ impl Engine {
         };
         match val {
             Value::Top => {
+                self.stat_scope_value(ctx.v, close.def.stat, false);
                 ctx.has_top = true;
                 ctx.update_cyclic_status(close);
             }
             Value::Vertex(w) => {
                 if reference {
+                    // insertValueConjunct records a computed struct marker
+                    // before scheduling the vertex's own conjuncts.
+                    if origin.is_some() && self.store.v(w).is_struct {
+                        self.stat_info(ctx, close);
+                        self.mark_struct(ctx.v, pos, None, close.def.id);
+                    }
                     // Go registers a closed vertex before deciding whether
                     // to share it. A disjunction delegates this to its terms.
                     let node = self.store.v(w);

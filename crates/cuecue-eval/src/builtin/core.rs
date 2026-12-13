@@ -305,7 +305,7 @@ fn reclose(c: &mut Call<'_>) -> Result<Val, CallError> {
 
 fn and(c: &mut Call<'_>) -> Result<Val, CallError> {
     let l = c.list_shape(0)?;
-    Ok(c.unify(l))
+    Ok(c.conjunction(l, false))
 }
 
 fn or(c: &mut Call<'_>) -> Result<Val, CallError> {

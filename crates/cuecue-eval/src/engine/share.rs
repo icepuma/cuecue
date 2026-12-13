@@ -415,7 +415,11 @@ impl Engine {
         loop {
             let x = self.store.v(c);
             match x.parent {
-                None => return self.pkgs.iter().any(|p| p.root == Some(c)),
+                None => {
+                    // CompileBytes creates a file root without a package entry.
+                    return self.pkgs.iter().any(|p| p.root == Some(c))
+                        || matches!(x.conjuncts.as_slice(), [conj] if matches!(conj.expr,ConjExpr::Expr(e) if self.prog.file_lits.contains(&e)));
+                }
                 Some(p) => {
                     if x.is_disjunct
                         && !self.let_vertices.contains(&c)

@@ -709,11 +709,26 @@ impl Call<'_> {
     /// Go's `CallCtxt.Schema` completes the input before unification.
     /// The schema may still contain non-concrete constraints.
     pub fn schema(&mut self, i: usize) -> Val {
-        let schema = self.arg(i);
-        if let Value::Vertex(v) = schema.0 {
-            self.eng.finalize(v);
-        }
-        schema
+        // BuiltinCallContext.Arg evaluates the source in the active cycle
+        // context, then uses the argument narrowed by the caller's signature.
+        let source = i
+            .checked_sub(usize::from(self.in_validator()))
+            .and_then(|index| self.exprs.get(index))
+            .map(|&expr| self.eng.eval_operand(expr, self.env));
+        let v = match self.args.get(i).cloned().or(source).unwrap_or(Value::Top) {
+            Value::Vertex(v) => v,
+            value => {
+                // value.Make wraps a scalar in a root conjunct. Encode finalizes
+                // that root in a separate context whose statistics are discarded.
+                let pos = self.arg_pos(i);
+                let env = self.eng.root_env();
+                let v = self.eng.temp_vertex(ConjExpr::Value(value, pos), env);
+                self.eng.stat_detached(v);
+                v
+            }
+        };
+        self.eng.finalize(v);
+        Val(Value::Vertex(v))
     }
 
     /// The kind of a value (`Kind::TOP` if not yet known).
@@ -1083,7 +1098,10 @@ impl Call<'_> {
     /// every regular field concrete and every required field (`a!`) present. The error is
     /// incomplete if `v` could still become valid.
     pub fn check_final(&mut self, v: &Val) -> Result<(), CallError> {
-        let errs = self.final_errors(v);
+        Self::validation_result(self.final_errors(v))
+    }
+
+    fn validation_result(errs: Vec<CallError>) -> Result<(), CallError> {
         // Go's `Validate` reports every error; it is incomplete only if all are.
         let incomplete = errs.iter().all(|e| e.incomplete);
         let mut all = errs.into_iter().map(|e| CallError {
@@ -1160,47 +1178,16 @@ impl Call<'_> {
     /// Like [`Call::check_final`] without requiring concreteness (Go `Validate(Final)` without
     /// `Concrete`): errors and missing required fields (`a!`) fail, non-concrete values pass.
     pub fn check_final_partial(&mut self, v: &Val) -> Result<(), CallError> {
-        let w = self.eng.value_vertex(v.0.clone());
-        let mut errs = Vec::new();
-        self.partial_errors(w, &mut errs);
-        let incomplete = errs.iter().all(|e| e.incomplete);
-        let mut all = errs.into_iter().map(|e| CallError { incomplete, ..e });
-        match all.next() {
-            None => Ok(()),
-            Some(mut first) => {
-                first.children.extend(all);
-                Err(first)
-            }
-        }
+        let cfg = crate::validate::Config {
+            final_: true,
+            ..Default::default()
+        };
+        Self::validation_result(self.validate_with(v, cfg))
     }
 
-    fn partial_errors(&mut self, v: VertexId, out: &mut Vec<CallError>) {
-        self.eng.finalize(v);
-        let w = self.eng.store.deref(v);
-        let x = self.eng.store.v(w);
-        if let Some(b) = &x.err {
-            if !b.is_incomplete() {
-                out.push(CallError {
-                    raw: false,
-                    ..CallError::from_bottom(b)
-                });
-            }
-            return;
-        }
-        for a in x.arcs.clone() {
-            let ax = self.eng.store.v(a);
-            if !ax.label.is_regular() && ax.label.as_index().is_none() {
-                continue;
-            }
-            match ax.arc_type {
-                ArcType::Member => self.partial_errors(a, out),
-                ArcType::Required => {
-                    let b = self.eng.required_not_present(a);
-                    out.push(CallError::from_bottom(&b));
-                }
-                _ => {}
-            }
-        }
+    /// Check all conflicts without requiring missing fields or concrete values.
+    pub fn check_partial(&mut self, v: &Val) -> Result<(), CallError> {
+        Self::validation_result(self.validate_with(v, crate::validate::Config::default()))
     }
 
     /// A bound `op v` (`op` one of `<`, `<=`, `>`, `>=`, `!=`, `=~`, `!~`); `_` for others.
@@ -1219,8 +1206,18 @@ impl Call<'_> {
         Val(Value::Bound(op, Arc::new(v.0.clone())))
     }
 
-    /// The unification of values (`and`).
+    /// Unify each value in an independent scope, as in Go's adt.Unify.
     pub fn unify(&mut self, vals: Vec<Val>) -> Val {
+        let result = self.conjunction(vals, true);
+        if let Value::Vertex(v) = result.0 {
+            self.eng.finalize(v);
+        }
+        result
+    }
+
+    /// The and builtin returns a conjunction for the caller to schedule.
+    /// Its terms participate in the caller's scope and cycle detection.
+    fn conjunction(&mut self, vals: Vec<Val>, split: bool) -> Val {
         // Go's adt.Unify places the result at the caller's site. A schema
         // referring to an ancestor must keep that cycle on its conjuncts.
         let site = if self.validation.is_some() {
@@ -1238,14 +1235,18 @@ impl Call<'_> {
         let v = self.eng.store.new_vertex(label, parent);
         let env = self.eng.root_env();
         self.eng.store.vm(v).arc_type = crate::ir::ArcType::Member;
-        // Go clears FromDef and FromEmbed but retains the definition chain.
-        let close = self.validation.as_ref().map_or_default(|(ctx, _)| *ctx);
+        // Go's addConjuncts clears FromDef but retains the definition chain.
+        let mut close = self.validation.as_ref().map_or_default(|(ctx, _)| *ctx);
+        close.from_def = false;
         for x in vals {
             let mut close = close;
-            if let Value::Vertex(w) = x.0
-                && self.eng.is_ancestor(self.eng.store.deref(w), v)
-            {
-                close.cycle = crate::store::CycleType::Cyclic;
+            if let Value::Vertex(w) = x.0 {
+                if split {
+                    close = self.eng.split_scope(v, close);
+                }
+                if self.eng.is_ancestor(self.eng.store.deref(w), v) {
+                    close.cycle = crate::store::CycleType::Cyclic;
+                }
             }
             self.eng.store.vm(v).conjuncts.push(Conjunct {
                 expr: ConjExpr::value(x.0),

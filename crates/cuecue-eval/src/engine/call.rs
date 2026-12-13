@@ -378,7 +378,7 @@ impl Engine {
             return Value::Validator(Arc::new(Validator {
                 func: f,
                 close: CloseCtx::default(),
-                schemas: (self.registry.lookup("", "matchIf") == Some(f))
+                schemas: (func.raw || self.registry.lookup("", "matchIf") == Some(f))
                     .then(|| (exprs.to_vec(), env)),
                 args: vals,
                 src: pos,

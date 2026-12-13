@@ -105,10 +105,69 @@ impl Call<'_> {
 
     /// The value of `l`.
     pub fn lit_value(&mut self, l: Lit) -> Val {
+        Val(Value::Vertex(self.decoded_vertex(l)))
+    }
+
+    fn decoded_vertex(&mut self, l: Lit) -> crate::store::VertexId {
         let env = self.eng.root_env();
-        Val(Value::Vertex(
-            self.eng.temp_vertex(ConjExpr::Expr(l.0), env),
-        ))
+        let value = self.eng.eval_expr(l.0, env);
+        let pos = self.eng.prog.pos(l.0);
+        if let Value::Vertex(v) = value {
+            return v;
+        }
+        // adt.ToVertex wraps an already evaluated scalar without
+        // scheduling a reference back to its expression.
+        let v = self.eng.store.new_vertex(Label::index(0), None);
+        let x = self.eng.store.vm(v);
+        x.arc_type = ArcType::Member;
+        x.status = crate::store::Status::Final;
+        x.kind = value.scalar_kind();
+        x.scalar = Some(value);
+        x.scalar_pos = pos;
+        x.pos.push(pos);
+        v
+    }
+
+    /// Compile a data document as a file with one embedded expression.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors in the file before checking the schema.
+    pub fn compile_literal(&mut self, l: Lit) -> Result<Val, CallError> {
+        let s = self.eng.prog.add_struct(StructLit {
+            decls: vec![Decl::Embed(l.0)],
+            ..StructLit::default()
+        });
+        let file = self.eng.prog.add(Ir::Struct(s), Pos::NONE);
+        self.eng.prog.file_lits.insert(file);
+        let env = self.eng.root_env();
+        let v = self.eng.temp_vertex(ConjExpr::Expr(file), env);
+        self.eng.compile_data_root(v);
+        self.checked_root(v)
+    }
+
+    /// Build a separate data root for schema validation (Go's Context.BuildExpr).
+    ///
+    /// # Errors
+    ///
+    /// Returns errors in the decoded document before checking the schema.
+    pub fn build_literal(&mut self, l: Lit) -> Result<Val, CallError> {
+        let v = if matches!(self.eng.prog.ir(l.0), Ir::Struct(_) | Ir::List { .. }) {
+            let env = self.eng.root_env();
+            let v = self.eng.temp_vertex(ConjExpr::Expr(l.0), env);
+            self.eng.build_data_root(v);
+            v
+        } else {
+            self.decoded_vertex(l)
+        };
+        self.checked_root(v)
+    }
+
+    fn checked_root(&self, v: crate::store::VertexId) -> Result<Val, CallError> {
+        if let Some((_, b)) = self.eng.fault(v) {
+            return Err(CallError::from_bottom(&b));
+        }
+        Ok(Val(Value::Vertex(v)))
     }
 
     fn add(&mut self, ir: Ir, file: u32, offset: u32) -> Lit {

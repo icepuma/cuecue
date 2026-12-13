@@ -264,6 +264,16 @@ fn insert_unique<T: Eq>(items: &mut Vec<T>, item: T) -> bool {
 }
 
 impl Engine {
+    /// Go's addConjuncts gives each vertex its own outer scope so a closed
+    /// embedding in one input cannot admit fields declared by another.
+    pub(crate) fn split_scope(&mut self, dst: VertexId, mut close: CloseCtx) -> CloseCtx {
+        close.group = self.groups.scope(close.group, Closing::No, false);
+        close.def = self.new_def(close.def, Pos::NONE);
+        close.def.outer = close.def.id;
+        close.def.stat = self.stat_split_scope(dst, close.def.stat);
+        close
+    }
+
     /// The closedness context for a field `label` declared by a conjunct in `ctx` inside struct
     /// literal `site`.
     pub(crate) fn child_ctx(&mut self, ctx: CloseCtx, label: Label, site: u32) -> CloseCtx {
