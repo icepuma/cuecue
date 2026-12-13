@@ -101,12 +101,27 @@ pub(super) fn check(
 
 // Type positions are checked separately in types.rs. The outer array
 // keeps its keys, but a keyed struct field is not a value reference.
-fn visit(expr: &Expr, checks: &super::types::Checks, f: &mut dyn FnMut(&Expr) -> bool) {
+fn visit(
+    expr: &Expr,
+    file: &File,
+    checks: &super::types::Checks,
+    f: &mut dyn FnMut(&Expr) -> bool,
+) {
     ast::inspect_exprs(expr, &mut |x| match x {
         _ if checks.unused_args.contains(&std::ptr::from_ref(x)) => false,
+        Expr::Call { fun, args, .. } if file.unsafe_builtin(fun) == Some("Offsetof") => {
+            if let [arg] = args.as_slice() {
+                let base = match arg.unparen() {
+                    Expr::Selector { x, .. } => x.as_ref(),
+                    _ => arg,
+                };
+                visit(base, file, checks, f);
+            }
+            false
+        }
         Expr::CompositeLit { elts, .. } => {
             for elt in elts {
-                visit(elt, checks, f);
+                visit(elt, file, checks, f);
             }
             false
         }
@@ -117,12 +132,12 @@ fn visit(expr: &Expr, checks: &super::types::Checks, f: &mut dyn FnMut(&Expr) ->
         | Expr::MapType { .. }
         | Expr::ChanType { .. } => false,
         Expr::TypeAssert { x, .. } => {
-            visit(x, checks, f);
+            visit(x, file, checks, f);
             false
         }
         Expr::ArrayType { len, .. } => {
             if let Some(len) = len {
-                visit(len, checks, f);
+                visit(len, file, checks, f);
             }
             false
         }
@@ -148,7 +163,11 @@ pub(super) fn declared(
 ) -> bool {
     names.contains_key(name)
         || (name == "C" && pkg.cgo_files.contains(&file.name))
-        || (exported(name) && dots.iter().any(|dep| exports(dep).any(|n| n == name)))
+        || (exported(name)
+            && dots.iter().any(|dep| {
+                dep.import_path == "unsafe" && super::UNSAFE_MEMBERS.contains(&name)
+                    || exports(dep).any(|n| n == name)
+            }))
 }
 
 pub(super) fn is_builtin(name: &str) -> bool {
@@ -225,7 +244,7 @@ fn references(
                 p
             })
     };
-    visit(node.expr, checks, &mut |expr| {
+    visit(node.expr, file, checks, &mut |expr| {
         let key = std::ptr::from_ref(expr);
         if checks.field_keys.contains(&key) || checks.applications.contains_key(&key) {
             return false;
@@ -237,6 +256,14 @@ fn references(
             let Some(dep) = e.packages.get(path) else {
                 return false;
             };
+            if path == "unsafe" && file.unsafe_member(expr).is_none() {
+                errors.push(format!(
+                    "{}: {}",
+                    position(sel.pos()),
+                    file.unknown_unsafe_member(expr, &sel.name)
+                ));
+                return false;
+            }
             if dep.files.is_empty() || path == "C" {
                 return false;
             }

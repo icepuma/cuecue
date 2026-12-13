@@ -190,6 +190,13 @@ impl<'a> Ty<'a> {
         }
         match application(self.x).0 {
             Expr::Ident(n)
+                if (n.name_pos == token::NO_POS && n.name == "unsafe.Pointer")
+                    || (n.name == "Pointer"
+                        && self.file.unsafe_member(self.x) == Some("Pointer")) =>
+            {
+                Some((self.e.packages.get("unsafe")?, "Pointer"))
+            }
+            Expr::Ident(n)
                 if n.name_pos != token::NO_POS && !self.bounds.contains_key(n.name.as_str()) =>
             {
                 if self.pkg.type_spec(&n.name).is_some() {

@@ -36,9 +36,13 @@ impl Target {
         })
     }
 
+    pub(super) fn word_bits(self) -> u64 {
+        self.word_size * 8
+    }
+
     pub(super) fn word(self) -> Layout {
         Layout {
-            size: self.word_size,
+            size: Some(self.word_size),
             align: self.word_size,
         }
     }
@@ -50,14 +54,14 @@ impl Target {
             "int32" | "uint32" | "rune" | "float32" => 4,
             "int64" | "uint64" | "float64" => 8,
             "int" | "uint" | "uintptr" | "unsafe.Pointer" => return Some(self.word()),
-            "string" | "any" | "error" => return self.word().array(2),
+            "string" | "any" | "error" => return Some(self.word().array(2)),
             // Complex numbers align like an array of their two components.
-            "complex64" => return self.basic("float32")?.array(2),
-            "complex128" => return self.basic("float64")?.array(2),
+            "complex64" => return Some(self.basic("float32")?.array(2)),
+            "complex128" => return Some(self.basic("float64")?.array(2)),
             _ => return None,
         };
         Some(Layout {
-            size,
+            size: Some(size),
             align: size.min(self.max_align),
         })
     }
@@ -65,44 +69,60 @@ impl Target {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Layout {
-    pub size: u64,
+    pub size: Option<u64>,
     pub align: u64,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { size: 0, align: 1 }
+        Self {
+            size: Some(0),
+            align: 1,
+        }
     }
 }
 
 impl Layout {
-    // go/types uses signed 64-bit sizes, even on 32-bit targets.
-    fn with_size(self, size: u64) -> Option<Self> {
-        i64::try_from(size).ok()?;
-        Some(Self { size, ..self })
+    // go/types uses signed 64-bit sizes, even on 32-bit targets. An oversized
+    // type still has an alignment and its early field offsets can be valid.
+    fn aligned(size: u64, align: u64) -> Option<u64> {
+        size.checked_next_multiple_of(align)
+            .filter(|&n| i64::try_from(n).is_ok())
     }
 
-    pub(super) fn array(self, len: u64) -> Option<Self> {
-        self.with_size(self.size.checked_mul(len)?)
+    pub(super) fn add_offset(base: Option<u64>, offset: Option<u64>) -> Option<u64> {
+        base?
+            .checked_add(offset?)
+            .filter(|&n| i64::try_from(n).is_ok())
     }
 
-    /// Append a field without adding tail padding to the enclosing struct.
+    pub(super) fn array(self, len: u64) -> Self {
+        let size = if len == 0 {
+            Some(0)
+        } else {
+            self.size
+                .and_then(|n| n.checked_mul(len))
+                .filter(|&n| i64::try_from(n).is_ok())
+        };
+        Self { size, ..self }
+    }
+
+    /// The start of a field can fit even when its end overflows.
     pub(super) fn field(&mut self, field: Self) -> Option<u64> {
-        let offset = self.size.checked_next_multiple_of(field.align)?;
-        *self = self.with_size(offset.checked_add(field.size)?)?;
         self.align = self.align.max(field.align);
-        Some(offset)
+        let offset = self.size.and_then(|n| Self::aligned(n, field.align));
+        self.size = Self::add_offset(offset, field.size);
+        offset
     }
 
-    pub(super) fn finish(self, last_zero: bool) -> Option<Self> {
+    pub(super) fn finish(self, last_zero: bool) -> Self {
         // A trailing zero-size field in a non-empty allocation must have
         // an address inside the allocation.
-        let tail = u64::from(last_zero && self.size != 0);
-        self.with_size(
-            self.size
-                .checked_add(tail)?
-                .checked_next_multiple_of(self.align)?,
-        )
+        let size = self.size.and_then(|n| {
+            let tail = u64::from(last_zero && n != 0);
+            Self::aligned(n + tail, self.align)
+        });
+        Self { size, ..self }
     }
 }
 
@@ -117,19 +137,25 @@ mod tests {
             assert_eq!(
                 t.word(),
                 Layout {
-                    size: word,
+                    size: Some(word),
                     align: word
                 }
             );
             assert_eq!(t.basic("uintptr"), Some(t.word()));
-            assert_eq!(t.basic("string"), t.word().array(2));
+            assert_eq!(t.basic("string"), Some(t.word().array(2)));
             assert_eq!(t.basic("rune"), t.basic("int32"));
             assert_eq!(t.basic("byte"), t.basic("uint8"));
-            assert_eq!(t.basic("complex64"), Some(Layout { size: 8, align: 4 }));
+            assert_eq!(
+                t.basic("complex64"),
+                Some(Layout {
+                    size: Some(8),
+                    align: 4
+                })
+            );
             assert_eq!(
                 t.basic("complex128"),
                 Some(Layout {
-                    size: 16,
+                    size: Some(16),
                     align: wide
                 })
             );
@@ -140,30 +166,66 @@ mod tests {
 
     #[test]
     fn struct_offsets_and_padding() {
-        let byte = Layout { size: 1, align: 1 };
-        let word = Layout { size: 8, align: 8 };
+        let byte = Layout {
+            size: Some(1),
+            align: 1,
+        };
+        let word = Layout {
+            size: Some(8),
+            align: 8,
+        };
         let mut s = Layout::default();
-        assert_eq!(s.finish(false), Some(s));
-        let zero = word.array(0).expect("zero length");
+        assert_eq!(s.finish(false), s);
+        let zero = word.array(0);
         assert_eq!(s.field(zero), Some(0));
-        assert_eq!(s.finish(true), Some(Layout { size: 0, align: 8 }));
+        assert_eq!(
+            s.finish(true),
+            Layout {
+                size: Some(0),
+                align: 8
+            }
+        );
         assert_eq!(s.field(byte), Some(0));
         assert_eq!(s.field(word), Some(8));
         assert_eq!(s.field(Layout::default()), Some(16));
-        assert_eq!(s.size, 16);
-        assert_eq!(s.finish(true), Some(Layout { size: 24, align: 8 }));
+        assert_eq!(s.size, Some(16));
+        assert_eq!(
+            s.finish(true),
+            Layout {
+                size: Some(24),
+                align: 8
+            }
+        );
         assert_eq!(s.field(byte), Some(16));
-        assert_eq!(s.finish(false), Some(Layout { size: 24, align: 8 }));
+        assert_eq!(
+            s.finish(false),
+            Layout {
+                size: Some(24),
+                align: 8
+            }
+        );
     }
 
     #[test]
-    fn reject_oversized_layouts() {
-        let byte = Layout { size: 1, align: 1 };
-        let mut full = byte.array((1 << 63) - 1).expect("largest Go size");
-        assert_eq!(byte.array(1 << 63), None);
-        assert_eq!(full.array(3), None);
-        assert_eq!(full.finish(true), None);
-        assert_eq!(full.field(byte), None);
-        assert_eq!(full.field(Layout { size: 0, align: 8 }), None);
+    fn oversized_layouts() {
+        let byte = Layout {
+            size: Some(1),
+            align: 1,
+        };
+        let mut full = byte.array((1 << 63) - 1);
+        assert_eq!(byte.array(1 << 63).size, None);
+        assert_eq!(full.array(3).size, None);
+        assert_eq!(full.array(3).array(0).size, Some(0));
+        assert_eq!(full.finish(true).size, None);
+        assert_eq!(full.field(byte), Some(i64::MAX as u64));
+        assert_eq!(full.size, None);
+        assert_eq!(
+            full.field(Layout {
+                size: Some(0),
+                align: 8
+            }),
+            None
+        );
+        assert_eq!(full.align, 8);
     }
 }

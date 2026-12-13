@@ -1,6 +1,6 @@
 //! go/types built-ins that preserve untyped constants. Use the same exact
 //! constant arithmetic as the schema writer for implicit conversions.
-use super::{Actual, Diagnostic, Expr, Ty, assign, values};
+use super::{Actual, Diagnostic, Ty, assign, values};
 use crate::getgo::render::numeric;
 
 impl Actual<'_> {
@@ -134,16 +134,10 @@ impl Ty<'_> {
         let mut current = &args[0];
         let mut winner = 0;
         let mut converted = 0;
-        let tuple =
-            matches!(self.x, Expr::Call { args: xs, .. } if xs.len() == 1 && args.len() > 1);
         for (i, arg) in args.iter().enumerate() {
             let base = arg.ty.underlying().text();
             if base != "string" && !numeric(&base) {
-                let desc = if tuple {
-                    format!("{} ({})", super::function_result(i), arg.description())
-                } else {
-                    arg.operand(self)
-                };
+                let desc = arg.operand(self);
                 return vec![(
                     arg.x.pos(),
                     format!("invalid argument: {desc} cannot be ordered"),
@@ -157,11 +151,7 @@ impl Ty<'_> {
                     && arg.untyped.is_none()
                     && current.ty.key() != arg.ty.key())
             {
-                let source = if tuple {
-                    super::function_result(i)
-                } else {
-                    self.file.expression(arg.x)
-                };
+                let source = arg.source(self);
                 return vec![(
                     arg.x.pos(),
                     format!(

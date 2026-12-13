@@ -1209,6 +1209,8 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 fn get_go_declarations() -> std::io::Result<()> {
     const GO120: &[(&str, bool)] = include!("getgo/go120.rs");
     const NEW_GO126: &[(&str, bool)] = include!("getgo/new_go126.rs");
+    const UNSAFE: &[(&str, bool)] = include!("getgo/unsafe.rs");
+    const UNSAFE_VERSIONS: &[(&str, Option<u32>)] = include!("getgo/unsafe_versions.rs");
     const OPERATORS: &[(&str, bool)] = include!("getgo/operators.rs");
     const INDICES: &[(&str, bool)] = include!("getgo/indices.rs");
     const ASSIGNMENTS: &[(&str, bool)] = include!("getgo/assignments.rs");
@@ -1253,6 +1255,7 @@ fn get_go_declarations() -> std::io::Result<()> {
         .iter()
         .chain(CONSTRAINTS)
         .chain(INFERENCE)
+        .chain(UNSAFE)
         .chain(OPERATORS)
         .chain(INDICES)
         .chain(ASSIGNMENTS)
@@ -1300,6 +1303,15 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
     fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.20\n")?;
     for &(decls, valid) in GO120 {
         check(decls, valid)?;
+    }
+    for minor in [16, 17, 19, 20] {
+        fs::write(
+            dir.join("go.mod"),
+            format!("module mod.test/app\n\ngo 1.{minor}\n"),
+        )?;
+        for &(decls, minimum) in UNSAFE_VERSIONS {
+            check(decls, minimum.is_some_and(|v| minor >= v))?;
+        }
     }
     fs::remove_dir_all(dir)
 }
@@ -1449,6 +1461,9 @@ fn get_go_target_layout() -> std::io::Result<()> {
             ("./shadow", true),
             ("./complex", true),
             ("./large", arch == "amd64"),
+            ("./offsets", true),
+            ("./lengths", arch == "amd64"),
+            ("./oversized", false),
             ("./indirect", false),
             ("./nonconstant", false),
             ("./slicelen", false),

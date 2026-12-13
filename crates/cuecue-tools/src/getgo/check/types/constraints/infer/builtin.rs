@@ -15,7 +15,8 @@ impl Context<'_> {
         else {
             return false;
         };
-        let Some(name) = self.pkg.builtin(fun) else {
+        let imported = self.file.unsafe_builtin(fun);
+        let Some(name) = imported.or_else(|| self.pkg.builtin(fun)) else {
             return false;
         };
         let spread = *ellipsis != token::NO_POS;
@@ -28,7 +29,8 @@ impl Context<'_> {
         }
         let before = self.errors.len();
         for arg in args {
-            if matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
+            if name != "Offsetof"
+                && matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
                 && let Err(msg) =
                     self.e
                         .is_constant(self.pkg, self.iota, self.inherited, self.file, arg)
@@ -41,7 +43,8 @@ impl Context<'_> {
         }
         let site = self.ty(call);
         let mut actual = Vec::new();
-        if name != "new" {
+        let special = matches!(name, "new" | "Offsetof");
+        if !special {
             let mut seen = BTreeSet::new();
             for x in args {
                 let Some(values) = site.at(x).values(&mut seen) else {
@@ -51,17 +54,29 @@ impl Context<'_> {
                     self.error(x.pos(), site.multiple_values(x, &values));
                     return false;
                 }
-                actual.extend(values.into_iter().map(|arg| Actual { x, ..arg }));
+                if values.is_empty() {
+                    self.error(
+                        x.pos(),
+                        format!("{} (no value) used as value", self.file.operand_text(x)),
+                    );
+                    return false;
+                }
+                let tuple = values.len() > 1;
+                actual.extend(values.into_iter().enumerate().map(|(i, arg)| Actual {
+                    x,
+                    mode: if tuple {
+                        super::Mode::FunctionResult(i)
+                    } else {
+                        arg.mode
+                    },
+                    ..arg
+                }));
             }
         }
-        let found = if name == "new" {
-            args.len()
-        } else {
-            actual.len()
-        };
+        let found = if special { args.len() } else { actual.len() };
         let expected = match name {
             "print" | "println" | "recover" => 0,
-            "copy" | "delete" | "complex" => 2,
+            "copy" | "delete" | "complex" | "Add" | "Slice" | "String" => 2,
             _ => 1,
         };
         let variadic = matches!(name, "append" | "print" | "println" | "min" | "max");
@@ -77,6 +92,28 @@ impl Context<'_> {
                 format!("invalid operation: {reason} arguments for {text} (expected {expected}, found {found})"),
             );
             return false;
+        }
+        if name == "Offsetof" {
+            return self.offset(&args[0]) && self.check_layout(call);
+        }
+        if imported.is_some() {
+            let diagnostic = site.unsafe_call(name, &actual).err();
+            let version = match name {
+                "Add" | "Slice" => 17,
+                "String" | "StringData" | "SliceData" => 20,
+                _ => 0,
+            };
+            if self.file.go_minor(self.pkg).is_some_and(|v| v < version) {
+                self.error(
+                    fun.pos(),
+                    format!("unsafe.{name} requires go1.{version} or later"),
+                );
+            }
+            if let Some((pos, msg)) = diagnostic {
+                self.error(pos, msg);
+                return false;
+            }
+            return name != "Sizeof" || self.check_layout(call);
         }
         if super::numeric_builtin(name) {
             let errors = site.numeric_call(name, &actual);
@@ -279,7 +316,7 @@ impl<'a> Actual<'a> {
         if self.untyped == Some("nil") {
             return "nil".into();
         }
-        let s = assign::source(site, self.x);
+        let s = self.source(site);
         if let Some((text, _)) = site
             .e
             .argument_constant(site.pkg, site.iota, site.file, self.x, None)

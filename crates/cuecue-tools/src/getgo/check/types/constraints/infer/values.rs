@@ -15,31 +15,7 @@ pub(super) fn rank(kind: &str) -> Option<usize> {
         .position(|&s| s == kind)
 }
 
-pub(super) fn basic(name: &str) -> Option<&'static Expr> {
-    static TYPES: LazyLock<[Expr; 10]> = LazyLock::new(|| {
-        [
-            "int",
-            "rune",
-            "float64",
-            "complex128",
-            "float32",
-            "complex64",
-            "string",
-            "bool",
-            "nil",
-            "byte",
-        ]
-        .map(|s| {
-            Expr::Ident(Ident {
-                name_pos: token::NO_POS,
-                name: s.into(),
-            })
-        })
-    });
-    TYPES
-        .iter()
-        .find(|x| matches!(x,Expr::Ident(n) if n.name==name))
-}
+pub(super) use crate::getgo::check::basic_type as basic;
 
 impl<'a> Ty<'a> {
     pub(super) fn multiple_values(&self, x: &Expr, values: &[Actual<'_>]) -> String {
@@ -69,7 +45,7 @@ impl<'a> Ty<'a> {
         self.wrap(&VARIADIC)
     }
 
-    fn pointer(self) -> Self {
+    pub(super) fn pointer(self) -> Self {
         static POINTER: LazyLock<Expr> = LazyLock::new(|| Expr::Star {
             star: token::NO_POS,
             x: Box::new(Ty::element()),
@@ -304,6 +280,10 @@ impl<'a> Ty<'a> {
                 ..typed(self.at(t))
             },
             Expr::Call { fun, args, .. } => {
+                if let Some(name) = self.file.unsafe_member(fun) {
+                    let ty = self.unsafe_result(name, args, seen)?;
+                    return Some(vec![typed(ty)]);
+                }
                 if let Some((owner, sig)) = self.function(fun, seen) {
                     let decl = self.infer(owner, sig, seen).ok()??;
                     return Some(

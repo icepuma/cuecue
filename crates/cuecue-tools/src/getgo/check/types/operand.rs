@@ -52,15 +52,7 @@ pub(super) fn is_type(e: &Extractor<'_>, pkg: &Package, file: &File, mut x: &Exp
                     && pkg.value_decl(&n.name).is_none()
                     && super::function(pkg, &n.name).is_none();
             }
-            Expr::Selector { x, sel }
-                if sel.name == "Pointer"
-                    && file
-                        .imports
-                        .get(file.text(x))
-                        .is_some_and(|p| p == "unsafe") =>
-            {
-                return true;
-            }
+            _ if file.unsafe_member(x) == Some("Pointer") => return true,
             _ => return declared_type(e, pkg, file, x).is_some(),
         }
     }

@@ -11,6 +11,47 @@ use super::{
 use ast::{FuncType, Ident};
 use token::{Position, Token};
 
+pub(super) fn basic_type(name: &str) -> Option<&'static Expr> {
+    static TYPES: std::sync::LazyLock<[Expr; 12]> = std::sync::LazyLock::new(|| {
+        [
+            "int",
+            "rune",
+            "float64",
+            "complex128",
+            "float32",
+            "complex64",
+            "string",
+            "bool",
+            "nil",
+            "byte",
+            "uintptr",
+            "unsafe.Pointer",
+        ]
+        .map(|s| {
+            Expr::Ident(Ident {
+                name_pos: token::NO_POS,
+                name: s.into(),
+            })
+        })
+    });
+    TYPES
+        .iter()
+        .find(|x| matches!(x,Expr::Ident(n) if n.name==name))
+}
+
+// The compiler supplies these names. unsafe.go only documents them.
+const UNSAFE_MEMBERS: &[&str] = &[
+    "Add",
+    "Alignof",
+    "Offsetof",
+    "Pointer",
+    "Sizeof",
+    "Slice",
+    "SliceData",
+    "String",
+    "StringData",
+];
+
 pub(super) fn package_names(decl: &Decl) -> impl Iterator<Item = &Ident> {
     let (function, specs) = match decl {
         Decl::Func {
@@ -106,6 +147,12 @@ impl Extractor<'_> {
                     )),
                     "_" => {}
                     "." => {
+                        if path == "unsafe" {
+                            for &name in UNSAFE_MEMBERS {
+                                declare(&mut local, name, pos.clone(), errors);
+                                imports.push((name, None, dep, "dot-import"));
+                            }
+                        }
                         for src in &dep.files {
                             for n in src
                                 .ast
@@ -119,14 +166,19 @@ impl Extractor<'_> {
                                     declare(&mut local, &n.name, pos.clone(), errors);
                                 } else {
                                     local.insert(&n.name, location.clone());
-                                    imports.push((n.name.as_str(), location, dep, "dot-import"));
+                                    imports.push((
+                                        n.name.as_str(),
+                                        Some(location),
+                                        dep,
+                                        "dot-import",
+                                    ));
                                 }
                             }
                         }
                     }
                     _ => {
                         declare(&mut local, alias, pos.clone(), errors);
-                        imports.push((alias, pos, dep, "import"));
+                        imports.push((alias, Some(pos), dep, "import"));
                     }
                 }
             }
@@ -176,7 +228,15 @@ impl Extractor<'_> {
         }
         for (alias, old, dep, kind) in imports {
             if let Some(pos) = package.get(alias) {
-                errors.push(format!("{pos}: {alias} already declared through {kind} of package {} (\"{}\")\n{old}: \tother declaration of {alias}",dep.name,dep.import_path));
+                let mut message = format!(
+                    "{pos}: {alias} already declared through {kind} of package {} (\"{}\")",
+                    dep.name, dep.import_path
+                );
+                if let Some(old) = old {
+                    use std::fmt::Write as _;
+                    let _ = write!(message, "\n{old}: \tother declaration of {alias}");
+                }
+                errors.push(message);
             }
         }
         members(pkg, errors);
@@ -186,6 +246,39 @@ impl Extractor<'_> {
 }
 
 impl File {
+    pub(super) fn unsafe_member<'a>(&self, x: &'a Expr) -> Option<&'a str> {
+        let (alias, name) = match x.unparen() {
+            Expr::Selector { x, sel } => {
+                let Expr::Ident(id) = x.as_ref() else {
+                    return None;
+                };
+                (id.name.as_str(), sel.name.as_str())
+            }
+            Expr::Ident(id) => (".", id.name.as_str()),
+            _ => return None,
+        };
+        if !UNSAFE_MEMBERS.contains(&name) {
+            return None;
+        }
+        // There can be several dot imports in one file.
+        self.import_specs
+            .iter()
+            .any(|(_, a, path)| a == alias && path == "unsafe")
+            .then_some(name)
+    }
+
+    pub(super) fn unsafe_builtin<'a>(&self, fun: &'a Expr) -> Option<&'a str> {
+        self.unsafe_member(fun).filter(|name| *name != "Pointer")
+    }
+
+    fn unknown_unsafe_member(&self, x: &Expr, name: &str) -> String {
+        let hint = UNSAFE_MEMBERS
+            .iter()
+            .find(|other| other.eq_ignore_ascii_case(name))
+            .map_or_else(String::new, |other| format!(" (but have {other})"));
+        format!("undefined: {}{hint}", self.expression(x))
+    }
+
     fn dot_imports<'a>(&self, e: &'a Extractor<'_>) -> Vec<&'a Package> {
         self.import_specs
             .iter()

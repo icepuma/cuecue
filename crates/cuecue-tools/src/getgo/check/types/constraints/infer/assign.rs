@@ -121,7 +121,7 @@ pub(super) fn check_value(
                     call.e
                         .numeric_assignment_error(name, kind, call.file.text(arg.x))
                 {
-                    let s = source(call, arg.x);
+                    let s = arg.source(call);
                     let desc = constant(&s, &text, Some(kind), actual);
                     return Err(error(desc, target, reason));
                 }
@@ -137,7 +137,7 @@ pub(super) fn check_value(
                         .argument_constant(call.pkg, call.iota, call.file, arg.x, Some(name))
                 {
                     if let Some(reason) = reason {
-                        let s = source(call, arg.x);
+                        let s = arg.source(call);
                         let desc = constant(&s, &text, Some(kind), actual);
                         return Err(error(desc, target, reason));
                     }
@@ -154,7 +154,7 @@ pub(super) fn check_value(
         return Ok(());
     };
 
-    let s = source(call, arg.x);
+    let s = arg.source(call);
     let kind = if u.interface() { None } else { arg.untyped };
     let desc = if let Some(text) = value.or_else(|| {
         call.e
@@ -169,13 +169,20 @@ pub(super) fn check_value(
 }
 
 impl Actual<'_> {
+    pub(super) fn source(&self, site: &Ty<'_>) -> String {
+        match self.mode {
+            Mode::FunctionResult(i) => super::function_result(i),
+            _ => source(site, self.x),
+        }
+    }
+
     pub(super) fn description(&self) -> String {
         if let Some(kind) = self.untyped {
             return format!("untyped {kind} value");
         }
         let mode = match self.mode {
             Mode::Variable => "variable",
-            Mode::Value => "value",
+            Mode::Value | Mode::FunctionResult(_) => "value",
             Mode::MapIndex => "map index expression",
             Mode::CommaOk => "comma, ok expression",
         };
@@ -186,11 +193,15 @@ impl Actual<'_> {
 impl Ty<'_> {
     fn described_type(&self) -> String {
         let ty = self;
-        let kind = if ty.named().is_some() || matches!(ty.x, Expr::Ident(_)) && ty.interface() {
+        let kind = if ty
+            .named()
+            .is_some_and(|(pkg, _)| pkg.import_path != "unsafe")
+            || matches!(ty.x, Expr::Ident(_)) && ty.interface()
+        {
             let base = ty.underlying();
             let what = base.composite_kind().unwrap_or_else(|| match base.x {
-                Expr::Ident(n) => &n.name,
-                _ => "",
+                Expr::Ident(n) if n.name != "unsafe.Pointer" => &n.name,
+                _ => base.named().map_or("", |(_, name)| name),
             });
             format!("{what} ")
         } else {

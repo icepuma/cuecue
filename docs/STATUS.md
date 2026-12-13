@@ -320,6 +320,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       operators, comparisons, shifts, typed constant overflow, channel
       receives, type assertions and calls on non-functions. Check the
       source positions and order of errors in nested expressions.
+- [x] Compare 431 declarations that use the Go unsafe package. Check
+      pointer conversions, argument and result types, field selection,
+      dot imports, aliases and errors. Repeat 22 declarations for Go
+      1.16, 1.17, 1.19 and 1.20. Check offsets, lengths and oversized
+      types on Linux 386 and amd64. Keep valid field offsets and alignment
+      when the total size exceeds the signed 64-bit limit.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

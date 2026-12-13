@@ -563,7 +563,7 @@ impl<'a> Writer<'a> {
         else {
             return Some(Number::int(!value));
         };
-        let bits = usize::try_from(self.e.target.basic(name)?.size * 8).ok()?;
+        let bits = usize::try_from(self.e.target.basic(name)?.size? * 8).ok()?;
         Some(Number::int(((IBig::ONE << bits) - IBig::ONE) ^ value))
     }
 
@@ -795,17 +795,24 @@ impl<'a> Writer<'a> {
             }
             return None;
         };
-        match self
-            .e
-            .checked_bound(s.file, x, &constant, typ, keyed, self.inherited.as_ref())
-        {
-            Ok(value) => Some(value),
+        let bound = if keyed { Bound::Index } else { Bound::Array };
+        match self.e.checked_bound(s.file, x, &constant, typ, bound) {
+            Ok(value) => u64::try_from(value).ok(),
             Err(msg) => {
-                self.constant_error = Some(msg);
+                self.constant_error =
+                    Some(format!("{}: {msg}", self.constant_position(s, x.pos())));
                 None
             }
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    Array,
+    Index,
+    Length,
+    Offset,
 }
 
 impl super::Extractor<'_> {
@@ -950,18 +957,38 @@ impl super::Extractor<'_> {
                     .position(inherited.unwrap_or_else(|| x.pos()))
             ));
         }
-        self.optional_constant(pkg, iota, inherited, file, x)?
-            .map(|(v, typ)| {
-                self.checked_bound(
-                    file,
-                    x,
-                    &v,
-                    typ,
-                    true,
-                    inherited.map(|p| file.positions.position(p)).as_ref(),
+        let Some((v, typ)) = self.optional_constant(pkg, iota, inherited, file, x)? else {
+            return Ok(None);
+        };
+        self.checked_bound(file, x, &v, typ, Bound::Index)
+            .map(|n| u64::try_from(n).expect("non-negative index"))
+            .map(Some)
+            .map_err(|msg| {
+                format!(
+                    "{}: {msg}",
+                    file.positions
+                        .position(inherited.unwrap_or_else(|| x.pos()))
                 )
             })
-            .transpose()
+    }
+
+    // The builtin checker has already reported errors in the expression.
+    // Only unsafe.Add accepts a signed offset, including a negative constant.
+    pub(in crate::getgo) fn length_constant(
+        &self,
+        pkg: &crate::getgo::Package,
+        iota: usize,
+        file: &crate::getgo::File,
+        x: &Expr,
+        allow_negative: bool,
+    ) -> Option<Result<i64, String>> {
+        let (v, typ) = self.optional_constant(pkg, iota, None, file, x).ok()??;
+        let bound = if allow_negative {
+            Bound::Offset
+        } else {
+            Bound::Length
+        };
+        Some(self.checked_bound(file, x, &v, typ, bound))
     }
 
     fn checked_bound(
@@ -970,9 +997,8 @@ impl super::Extractor<'_> {
         x: &Expr,
         constant: &Constant,
         typ: Option<ConstantType<'_>>,
-        keyed: bool,
-        inherited: Option<&token::Position>,
-    ) -> Result<u64, String> {
+        bound: Bound,
+    ) -> Result<i64, String> {
         let base = typ.and_then(|t| t.basic(self));
         let number = match constant {
             Constant::Num(n) if !matches!(base, Some("float32" | "float64")) => Some(n),
@@ -980,17 +1006,15 @@ impl super::Extractor<'_> {
             _ => None,
         };
         let integer = number.filter(|n| &n.n % &n.d == IBig::ZERO);
-        let fits = integer.filter(|n| n.representable(self.target.word().size * 8, true).is_ok());
+        let fits = integer.filter(|n| n.representable(self.target.word_bits(), true).is_ok());
         if let Some(n) = fits
-            && let Ok(size) = u64::try_from(&n.n / &n.d)
+            && let Ok(size) = i64::try_from(&n.n / &n.d)
+            && (size >= 0 || bound == Bound::Offset)
         {
             return Ok(size);
         }
 
-        let source = file.expression(x);
-        let pos = inherited
-            .cloned()
-            .unwrap_or_else(|| file.positions.position(x.pos()));
+        let source = file.operand_text(x);
         let (kind, value) = constant.diagnostic();
         let desc = match (typ, base) {
             (Some(t), Some(name)) if t.name() != name => {
@@ -998,11 +1022,11 @@ impl super::Extractor<'_> {
             }
             _ => constant_description(typ, kind, &value, &source),
         };
-        if !keyed {
+        if bound == Bound::Array {
             return Err(if integer.is_some() {
-                format!("{pos}: invalid array length {source} ({desc})")
+                format!("invalid array length {source} ({desc})")
             } else {
-                format!("{pos}: array length {source} ({desc}) must be integer")
+                format!("array length {source} ({desc}) must be integer")
             });
         }
 
@@ -1010,19 +1034,24 @@ impl super::Extractor<'_> {
         // For typed constants the integer and sign checks precede overflow.
         if typ.is_none() && fits.is_none() {
             return Err(match kind {
-                "float" | "complex" => format!("{pos}: {source} ({desc}) truncated to int"),
-                "int" => format!("{pos}: {source} ({desc}) overflows int"),
-                _ => format!("{pos}: cannot convert {source} ({desc}) to type int"),
+                "float" | "complex" => format!("{source} ({desc}) truncated to int"),
+                "int" => format!("{source} ({desc}) overflows int"),
+                _ => format!("cannot convert {source} ({desc}) to type int"),
             });
         }
+        let what = if bound == Bound::Index {
+            "index"
+        } else {
+            "length"
+        };
         let error = |desc: &str, reason: &str| {
-            format!("{pos}: invalid argument: index {source} ({desc}) {reason}")
+            format!("invalid argument: {what} {source} ({desc}) {reason}")
         };
         let Some(n) = integer else {
             return Err(error(&desc, "must be integer"));
         };
         let n = &n.n / &n.d;
-        if n < IBig::ZERO {
+        if n < IBig::ZERO && bound != Bound::Offset {
             let desc = if typ.is_some() {
                 desc
             } else if n.to_string() == source {
@@ -1052,7 +1081,7 @@ impl super::Extractor<'_> {
             if matches!(name, "float32" | "float64" | "complex64" | "complex128") {
                 return v.converted(Some(name)).is_none().then_some(" (overflows)");
             }
-            let bits = self.target.basic(name)?.size * 8;
+            let bits = self.target.basic(name)?.size? * 8;
             let signed = name.starts_with("int") || name == "rune";
             let fits = match v {
                 Constant::Num(n) => n.representable(bits, signed).is_ok(),
@@ -1076,7 +1105,7 @@ impl super::Extractor<'_> {
         kind: &str,
         source: &str,
     ) -> Option<(String, &'static str)> {
-        let bits = self.target.basic(target)?.size * 8;
+        let bits = self.target.basic(target)?.size? * 8;
         let floating = matches!(target, "float32" | "float64");
         let reason = if !floating && kind == "float" {
             " (truncated)"

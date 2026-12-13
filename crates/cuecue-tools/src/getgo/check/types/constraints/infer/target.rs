@@ -105,6 +105,15 @@ impl Context<'_> {
         };
         let constant = tok == Token::Const;
         if count > 1 {
+            if let Expr::Call { fun, .. } = x.unparen()
+                && self.file.unsafe_member(fun).is_some()
+            {
+                let name = self.file.expression(fun);
+                return self.error(
+                    x.pos(),
+                    format!("assignment mismatch: {count} variables but {name} returns 1 value"),
+                );
+            }
             if matches!(x.unparen(), Expr::Index { .. } | Expr::IndexList { .. })
                 && !(count == 2 && matches!(vals.as_slice(), [arg] if arg.mode == Mode::MapIndex))
             {

@@ -7,13 +7,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub(super) fn operation<'a>(s: Scope<'_>, fun: &'a Expr) -> Option<&'a str> {
-    let (alias, name) = match fun {
-        Expr::Selector { x, sel } => (basic(x)?, sel.name.as_str()),
-        Expr::Ident(n) => (".", n.name.as_str()),
-        _ => return None,
-    };
-    (s.file.imports.get(alias)? == "unsafe" && matches!(name, "Sizeof" | "Alignof" | "Offsetof"))
-        .then_some(name)
+    s.file
+        .unsafe_builtin(fun)
+        .filter(|op| matches!(*op, "Sizeof" | "Alignof" | "Offsetof"))
 }
 
 // Keep the declaration scope with each type argument. A pointer or slice
@@ -78,7 +74,7 @@ struct Shape<'a> {
 struct Field<'a> {
     name: &'a str,
     embedded: bool,
-    offset: u64,
+    offset: Option<u64>,
     operand: Operand<'a>,
 }
 
@@ -107,7 +103,7 @@ fn declaration_mode(pkg: &crate::getgo::Package, name: &str) -> Mode {
 }
 
 enum Selection<'a> {
-    Field(u64, Operand<'a>),
+    Field(Option<u64>, Operand<'a>),
     Method(Function<'a>),
 }
 
@@ -139,26 +135,32 @@ impl<'a> Writer<'a> {
             seen,
             layouts: BTreeMap::new(),
         };
-        match op {
+        let (operand, value) = match op {
             "len" | "cap" => {
                 let Expr::Call { args, .. } = x else {
                     return None;
                 };
-                m.length(&o.at(args.first()?), x, op)
+                return m.length(&o.at(args.first()?), x, op);
             }
-            "Sizeof" => Some(m.shape(&o)?.layout.size),
-            "Alignof" => Some(m.shape(&o)?.layout.align),
+            "Sizeof" => (x, m.shape(&o)?.layout.size),
+            "Alignof" => return Some(m.shape(&o)?.layout.align),
             "Offsetof" => {
-                let Expr::Selector { x, sel } = x else {
+                let Expr::Selector { x, sel } = x.unparen() else {
                     return None;
                 };
                 let Selection::Field(offset, _) = m.select(&o.at(x), &sel.name, true)? else {
                     return None;
                 };
-                Some(offset)
+                (x.as_ref(), offset)
             }
-            _ => None,
+            _ => return None,
+        };
+        if value.is_none() {
+            let pos = self.constant_position(s, operand.pos());
+            let desc = self.e.layout_operand(s.pkg, s.file, operand, iota);
+            self.constant_error = Some(format!("{pos}: {desc} is too large"));
         }
+        value
     }
 }
 
@@ -175,9 +177,18 @@ impl<'a> Measure<'_, 'a> {
         })
     }
 
+    fn slice(&self, elem: Operand<'a>) -> Shape<'a> {
+        Shape {
+            named: None,
+            layout: self.writer.e.target.word().array(3),
+            kind: Kind::Slice(elem),
+        }
+    }
+
     fn operand(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
         let s = o.scope;
         let word = self.writer.e.target.word();
+        let builtin = |fun: &'a Expr| s.pkg.builtin(fun).or_else(|| s.file.unsafe_builtin(fun));
         let kind = match o.expr {
             Expr::CompositeLit { typ: Some(t), .. }
                 if !matches!(t.as_ref(), Expr::ArrayType { .. }) =>
@@ -219,11 +230,7 @@ impl<'a> Measure<'_, 'a> {
                 let slice = matches!(o.expr, Expr::Slice { .. });
                 match base.kind {
                     Kind::Slice(t) | Kind::Array(t, _) if slice => {
-                        return Some(Shape {
-                            named: None,
-                            layout: word.array(3)?,
-                            kind: Kind::Slice(t),
-                        });
+                        return Some(self.slice(t));
                     }
                     Kind::Slice(t) | Kind::Array(t, _) | Kind::Map(_, t) => return self.shape(&t),
                     Kind::Function(mut f) => {
@@ -243,8 +250,33 @@ impl<'a> Measure<'_, 'a> {
                 value.kind = Kind::Untyped(lit.kind);
                 return Some(value);
             }
-            Expr::Call { fun, .. } if operation(s, fun).is_some() => return self.scalar("uintptr"),
-            Expr::Call { fun, args, .. } => match s.pkg.builtin(fun) {
+            Expr::Call { fun, args, .. } => match builtin(fun) {
+                Some("Sizeof" | "Alignof" | "Offsetof") => return self.scalar("uintptr"),
+                Some("Add") => return self.scalar("unsafe.Pointer"),
+                Some("String") => return self.scalar("string"),
+                Some("StringData") => {
+                    Kind::Pointer(o.typ(crate::getgo::check::basic_type("byte")?))
+                }
+                Some("SliceData") => {
+                    let Kind::Slice(elem) = self.shape(&o.at(args.first()?))?.kind else {
+                        return None;
+                    };
+                    Kind::Pointer(elem)
+                }
+                Some("Slice") => {
+                    let ptr = match args.as_slice() {
+                        [call] => {
+                            let tuple = self.tuple(&o.at(call))?;
+                            self.shape(tuple.first()?)?
+                        }
+                        [ptr, _] => self.shape(&o.at(ptr))?,
+                        _ => return None,
+                    };
+                    let Kind::Pointer(elem) = ptr.kind else {
+                        return None;
+                    };
+                    return Some(self.slice(elem));
+                }
                 Some("min" | "max") => return self.common(o, args),
                 Some("append") => return self.shape(&o.at(args.first()?)),
                 Some("new") => Kind::Pointer(o.typ(args.first()?)),
@@ -280,6 +312,11 @@ impl<'a> Measure<'_, 'a> {
                     return Some(f);
                 }
             },
+            // The element of unsafe.StringData is the predeclared byte,
+            // even in a package that declares its own type named byte.
+            Expr::Ident(n) if n.name_pos == crate::go::token::NO_POS => {
+                return self.scalar(&n.name);
+            }
             Expr::Ident(n) if o.params.contains_key(n.name.as_str()) => {
                 // Resolve T in the caller's scope, before entering this
                 // declaration. Box[Box[int]] is not a recursive definition.
@@ -306,6 +343,9 @@ impl<'a> Measure<'_, 'a> {
             | Expr::Selector { .. }
             | Expr::Index { .. }
             | Expr::IndexList { .. } => {
+                if s.file.unsafe_member(o.expr) == Some("Pointer") {
+                    return self.scalar("unsafe.Pointer");
+                }
                 if let Some((pkg, name)) = s.named(self.writer.e, o.expr) {
                     return self.named(o, pkg, name);
                 }
@@ -479,8 +519,11 @@ impl<'a> Measure<'_, 'a> {
                 if arg == CallOrReceive {
                     return arg;
                 }
-                if operation(s, fun).is_some() {
-                    return Constant;
+                if let Some(name) = s.file.unsafe_builtin(fun) {
+                    return match name {
+                        "Sizeof" | "Alignof" | "Offsetof" => Constant,
+                        _ => CallOrReceive,
+                    };
                 }
                 if matches!(
                     s.pkg.builtin(fun),
@@ -518,11 +561,7 @@ impl<'a> Measure<'_, 'a> {
         };
         let elem = o.typ(elt);
         let Some(len) = len else {
-            return Some(Shape {
-                named: None,
-                layout: self.writer.e.target.word().array(3)?,
-                kind: Kind::Slice(elem),
-            });
+            return Some(self.slice(elem));
         };
         let count = if matches!(len.as_ref(), Expr::Ellipsis { .. }) {
             let Expr::CompositeLit { elts, .. } = o.expr else {
@@ -536,7 +575,7 @@ impl<'a> Measure<'_, 'a> {
         };
         Some(Shape {
             named: None,
-            layout: self.shape(&elem)?.layout.array(count)?,
+            layout: self.shape(&elem)?.layout.array(count),
             kind: Kind::Array(elem, count),
         })
     }
@@ -549,7 +588,7 @@ impl<'a> Measure<'_, 'a> {
             let t = f.typ.as_ref()?;
             let operand = o.typ(t);
             let field = self.shape(&operand)?.layout;
-            last_zero = field.size == 0;
+            last_zero = field.size == Some(0);
             for i in 0..f.names.len().max(1) {
                 let name = match f.names.get(i) {
                     Some(n) => &n.name,
@@ -558,21 +597,21 @@ impl<'a> Measure<'_, 'a> {
                 members.push(Field {
                     name,
                     embedded: f.names.is_empty(),
-                    offset: layout.field(field)?,
+                    offset: layout.field(field),
                     operand: operand.clone(),
                 });
             }
         }
         Some(Shape {
             named: None,
-            layout: layout.finish(last_zero)?,
+            layout: layout.finish(last_zero),
             kind: Kind::Struct(members.into(), o.clone()),
         })
     }
 
     // Go looks for promoted fields one embedding level at a time.
     fn select(&mut self, o: &Operand<'a>, name: &str, offset_only: bool) -> Option<Selection<'a>> {
-        let mut level = vec![(0u64, o.clone(), false)];
+        let mut level = vec![(Some(0u64), o.clone(), false)];
         let mut root = None;
         let mut visited = BTreeSet::new();
         while !level.is_empty() {
@@ -602,7 +641,7 @@ impl<'a> Measure<'_, 'a> {
                 };
                 root.get_or_insert(typ);
                 for f in fields.iter() {
-                    let offset = base.checked_add(f.offset)?;
+                    let offset = Layout::add_offset(base, f.offset);
                     if f.name == name {
                         if result.is_some() {
                             return None;
@@ -638,9 +677,6 @@ impl<'a> Measure<'_, 'a> {
         pkg: &'a crate::getgo::Package,
         name: &'a str,
     ) -> Option<Shape<'a>> {
-        if pkg.import_path == "unsafe" && name == "Pointer" {
-            return self.scalar("unsafe.Pointer");
-        }
         if name == "align64"
             && matches!(
                 pkg.import_path.as_str(),
@@ -649,7 +685,10 @@ impl<'a> Measure<'_, 'a> {
         {
             return Some(Shape {
                 named: None,
-                layout: Layout { size: 0, align: 8 },
+                layout: Layout {
+                    size: Some(0),
+                    align: 8,
+                },
                 kind: Kind::Other,
             });
         }

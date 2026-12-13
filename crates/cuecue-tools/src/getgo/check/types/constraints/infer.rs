@@ -12,7 +12,9 @@ mod conversion;
 mod index;
 mod make;
 mod numeric;
+mod offset;
 mod unary;
+mod unsafe_builtins;
 use bindings::explicit_arguments;
 mod target;
 mod values;
@@ -32,6 +34,7 @@ type Diagnostic = (token::Pos, String);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Value,
+    FunctionResult(usize),
     Variable,
     MapIndex,
     CommaOk,

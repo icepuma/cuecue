@@ -99,7 +99,7 @@ impl<'a> Writer<'a> {
                     return Some(value);
                 }
             } else {
-                let bits = self.e.target.basic(target)?.size * 8;
+                let bits = self.e.target.basic(target)?.size? * 8;
                 let signed = target.starts_with("int") || target == "rune";
                 let check = match &v {
                     Constant::Num(n) => n.representable(bits, signed),

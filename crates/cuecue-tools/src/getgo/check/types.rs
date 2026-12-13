@@ -424,6 +424,25 @@ impl<'a> Checker<'a, '_> {
 
     fn named(&mut self, t: &'a Expr) {
         let (base, _) = application(t);
+        if let Some(name) = self.file.unsafe_member(base) {
+            if name == "Pointer" {
+                self.arity(t, None);
+            } else {
+                self.error(
+                    base.pos(),
+                    format!(
+                        "{} ({}) is not a type",
+                        self.file.expression(base),
+                        if matches!(base, Expr::Ident(_)) {
+                            "built-in function"
+                        } else {
+                            "built-in"
+                        }
+                    ),
+                );
+            }
+            return;
+        }
         let (pkg, n) = match base {
             Expr::Ident(n) => {
                 if n.name == "_" {
@@ -468,7 +487,11 @@ impl<'a> Checker<'a, '_> {
                 let Some(pkg) = self.e.packages.get(path) else {
                     return;
                 };
-                if pkg.files.is_empty() || path == "unsafe" && sel.name == "Pointer" {
+                if path == "unsafe" {
+                    self.error(sel.pos(), self.file.unknown_unsafe_member(base, &sel.name));
+                    return;
+                }
+                if pkg.files.is_empty() {
                     return;
                 }
                 (pkg, sel)
@@ -649,6 +672,13 @@ impl<'a> Checker<'a, '_> {
 
     fn initializer_usage(&mut self, x: &'a Expr, usage: &'static str) {
         crate::go::ast::inspect_exprs(x, &mut |expr| {
+            if usage == "value" && self.file.unsafe_builtin(expr).is_some() {
+                self.error(
+                    expr.pos(),
+                    format!("{} (built-in) must be called", self.file.expression(expr)),
+                );
+                return false;
+            }
             if is_type(self.e, self.pkg, self.file, expr) {
                 self.type_operand(expr, true);
                 return false;
@@ -756,7 +786,27 @@ impl<'a> Checker<'a, '_> {
                         }
                         return false;
                     }
-                    let builtin = self.pkg.builtin(fun);
+                    let builtin = self
+                        .pkg
+                        .builtin(fun)
+                        .or_else(|| self.file.unsafe_builtin(fun));
+                    if builtin == Some("Offsetof") {
+                        // Offsetof resolves only the receiver of a field selector.
+                        // A non-selector gets a syntax error before its own checks.
+                        if let [arg] = args.as_slice() {
+                            if let Expr::Selector { x, .. } = arg.unparen() {
+                                self.initializer(x);
+                            } else {
+                                self.defer(constraints::Check::Builtin(expr, usage));
+                                self.value_or_type(arg);
+                                return false;
+                            }
+                        }
+                        if before == self.errors.len() {
+                            self.defer(constraints::Check::Builtin(expr, usage));
+                        }
+                        return false;
+                    }
                     if builtin == Some("make") {
                         self.make(expr);
                         return false;

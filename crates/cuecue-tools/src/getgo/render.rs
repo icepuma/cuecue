@@ -24,6 +24,9 @@ struct Scope<'a> {
 impl<'a> Scope<'a> {
     fn named(self, e: &'a Extractor<'_>, x: &'a Expr) -> Option<(&'a Package, &'a str)> {
         match x {
+            Expr::Ident(n) if n.name == "Pointer" && self.file.unsafe_member(x).is_some() => {
+                Some((e.packages.get("unsafe")?, "Pointer"))
+            }
             Expr::Ident(n) if self.pkg.decl(&n.name).is_some() => Some((self.pkg, &n.name)),
             Expr::Ident(n) if exported(&n.name) => {
                 let pkg = e.packages.get(self.file.imports.get(".")?)?;
