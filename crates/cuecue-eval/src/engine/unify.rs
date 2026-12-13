@@ -52,8 +52,6 @@ pub(crate) struct NodeCtx {
     pub(crate) disjunctions: Vec<Disj>,
     pub(super) disjunction_source: Pos,
     pub(super) guards_replayed: bool,
-    /// Internal scalar reads whose remaining tasks belong to this rooted task.
-    deferred_reads: Vec<NodeCtx>,
     /// Readers that already supplied a scalar but still have constraints
     /// blocked on this vertex (Go's scalarKnown before allTasksCompleted).
     waiting_scalars: Vec<NodeCtx>,
@@ -141,7 +139,6 @@ impl NodeCtx {
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
             guards_replayed: false,
-            deferred_reads: Vec::new(),
             waiting_scalars: Vec::new(),
             waiting_disjunctions: Vec::new(),
             operand_waits: Vec::new(),
@@ -288,6 +285,36 @@ impl Engine {
         }
     }
 
+    /// Go's Vertex.Internal includes fields under a let declaration.
+    /// The declaration itself can own tasks for those fields.
+    fn internal_read(&self, v: VertexId) -> bool {
+        if self.let_vertices.is_empty() {
+            return self.store.v(v).in_temp;
+        }
+        let parent = |&w: &VertexId| self.store.v(w).parent;
+        !self.let_vertices.contains(&v)
+            && (self.store.v(v).in_temp
+                || std::iter::successors(parent(&v), parent)
+                    .any(|p| self.let_vertices.contains(&p)))
+    }
+
+    /// Go's rootedTaskNode. Internal fields have no independent finalizer.
+    /// Keep their remaining work on the field so all readers see its result.
+    fn defer_internal_read(&mut self, ctx: NodeCtx) {
+        let v = ctx.v;
+        let owner = self
+            .running_comp
+            .map(|(w, _)| w)
+            .into_iter()
+            .chain(self.parked.iter().rev().map(|c| c.v))
+            .find(|&w| !self.internal_read(w))
+            .or_else(|| self.parked.last().map(|c| c.v));
+        if let Some(reader) = owner {
+            self.store.vm(reader).extra().deferred_reads.push(v);
+        }
+        self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
+    }
+
     fn expand_inner(&mut self, v: VertexId, mode: Option<ReadMode>) {
         let v = self.store.deref(v);
         let x = self.store.v(v);
@@ -343,7 +370,6 @@ impl Engine {
         // runs constraints. Those tasks still need the reader's final result.
         let x = self.store.v(v);
         if matches!(mode, Some(ReadMode::Scalar | ReadMode::Concrete))
-            && !x.in_temp
             && !ctx.queue.is_empty()
             && x.scalar.as_ref().is_some_and(Value::is_concrete_scalar)
             && x.err.is_none()
@@ -351,7 +377,9 @@ impl Engine {
         {
             // A speculative branch may read a rooted scalar. It cannot
             // finish that scalar's constraints on behalf of the other branches.
-            if self
+            if self.internal_read(v) {
+                self.defer_internal_read(ctx);
+            } else if self
                 .disjunct_of
                 .values()
                 .any(|ds| ds.last().is_some_and(|&d| !self.is_ancestor(d, v)))
@@ -498,24 +526,6 @@ impl Engine {
                 .push((ctx, pos, read_mode));
             return;
         }
-        // A scalar read can finish before the disjunction task. An internal
-        // field has no independent finalizer. Go's rootedTaskNode schedules
-        // its remaining work on the innermost rooted reader.
-        if scalar_known
-            && x.in_temp
-            && x.scalar.is_some()
-            && x.err.is_none()
-            && !ctx.disjunctions.is_empty()
-            && !self.parked.is_empty()
-        {
-            let owner = self
-                .parked
-                .iter()
-                .rposition(|c| !self.store.v(c.v).in_temp)
-                .unwrap_or(self.parked.len() - 1);
-            self.parked[owner].deferred_reads.push(ctx);
-            return;
-        }
         self.complete_tasks(ctx);
         if self
             .store
@@ -581,12 +591,18 @@ impl Engine {
         }
         // Go processDeferred takes over a failed read only when the reader
         // has no error of its own.
-        for read in std::mem::take(&mut ctx.deferred_reads) {
-            let w = read.v;
-            crate::engine::grow_stack(|| self.complete_tasks(read));
-            if self.store.v(v).err.is_none()
-                && let Some(b) = self.store.v(self.store.deref(w)).err.clone()
-            {
+        let reads = self
+            .store
+            .vm(v)
+            .extra
+            .as_mut()
+            .map_or_default(|e| std::mem::take(&mut e.deferred_reads));
+        for w in reads {
+            if self.fault(v).is_some() {
+                break;
+            }
+            self.expand(w);
+            if let Some((_, b)) = self.fault(w) {
                 self.add_err(v, b);
             }
         }
@@ -597,6 +613,7 @@ impl Engine {
             vx.status = Status::Expanded;
             // Go's validateScalar runs the collected checks once all tasks finish.
             if vx.scalar.is_some()
+                && !vx.dynamic_binding
                 && !vx.is_list
                 && !vx.is_struct
                 && !vx.is_disjunction

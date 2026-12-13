@@ -741,8 +741,11 @@ impl Engine {
 
     fn bind_expression(&mut self, env: EnvId, label: Label, expr: ExprId) -> EnvId {
         let b = self.binding_vertex();
-        let a = self.store.push_arc(b, label);
+        // Go's LetClause.yield gives the binding no parent of its own.
+        let a = self.store.new_vertex(label, None);
+        self.store.vm(b).arcs.push(a);
         let ax = self.store.vm(a);
+        ax.dynamic_binding = true;
         ax.arc_type = ArcType::Member;
         ax.conjuncts.push(Conjunct {
             expr: ConjExpr::Expr(expr),

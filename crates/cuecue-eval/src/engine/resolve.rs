@@ -41,12 +41,15 @@ impl Engine {
     fn let_reference(&mut self, env: EnvId, id: LetId) -> VertexId {
         let arc = self.let_vertex(env, id);
         let status = self.store.v(arc).status;
-        let Some((_, fault)) = self.fault(arc) else {
+        // A let being finalized may have an active field that depends
+        // on this reader. Resolve the reference in its own cached copy.
+        let fault = self.fault(arc).map(|(_, b)| b.code);
+        if fault.is_none() && status != Status::Finalizing {
             return arc;
-        };
+        }
         // Go keeps the arc for a provisional cycle. Our expanding vertex
         // itself represents that placeholder until a value is known.
-        if status != Status::Final && fault.code == ErrCode::Cycle {
+        if status != Status::Final && fault == Some(ErrCode::Cycle) {
             return arc;
         }
         let cached = self.let_cache.get(&arc).copied();
@@ -67,7 +70,7 @@ impl Engine {
         // A reference to an ancestor is cyclic as a declaration but can
         // supply fields to a selector. Keep its identity here. Copying its
         // conjuncts would rebind self and create another copy of this let.
-        if fault.code == ErrCode::StructuralCycle
+        if fault == Some(ErrCode::StructuralCycle)
             && let Ok(Some(target)) = self.resolve(self.prog.let_expr(id), env)
             && self.is_ancestor(target, v)
         {

@@ -371,12 +371,14 @@ impl Engine {
         let at = self.store.v(v).arc_type;
         // The Go overlay inherits processRef evidence from the original node.
         let looked_up = self.store.v(v).extra.as_ref().is_some_and(|e| e.looked_up);
+        let reads = self.store.v(v).deferred_reads().to_vec();
         let x = self.store.vm(dv);
         x.is_disjunct = true;
         x.arc_type = at;
         x.conjuncts = conjuncts;
         let ex = x.extra();
         ex.looked_up = looked_up;
+        ex.deferred_reads = reads;
         ex.choices = choices;
         ex.deferred = deferred.to_vec();
         ex.left_mode = left;

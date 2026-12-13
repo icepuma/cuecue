@@ -2520,6 +2520,45 @@ o: required field missing: c:
     }
 
     #[test]
+    fn a_let_field_can_check_the_value_that_reads_it() {
+        for choice in ["string|int", "int|string"] {
+            let src = format!("let L={{x:1 & !=r,out:x+0}}\nr:L.out & ({choice})");
+            let errors = export_diagnostics(&src);
+            assert_eq!(errors.len(), 3);
+            assert_eq!(errors[1].path, "L.x");
+            assert_eq!(errors[1].msg, "invalid value 1 (out of bound !=1)");
+            assert_eq!(errors[2].positions, ["./x.cue:1:16"]);
+            let mut ctx = super::Context::new();
+            let value = ctx
+                .compile_str("x.cue", &src.replace("x+0", "x+1"))
+                .unwrap();
+            assert_eq!(ctx.export_json(value).unwrap(), r#"{"r":2}"#);
+        }
+    }
+
+    #[test]
+    fn comprehension_let_checks_run_at_the_destination() {
+        let src = "r:[for v in [1,2] let y=v&!=2 if y>0 {y}]";
+        let errors = export_diagnostics(src);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "r.1");
+        let mut ctx = super::Context::new();
+        let value = ctx
+            .compile_str("x.cue", &src.replace("{y}", "{y+0}"))
+            .unwrap();
+        assert_eq!(ctx.export_json(value).unwrap(), r#"{"r":[1,2]}"#);
+    }
+
+    #[test]
+    fn shared_definition_reports_each_failed_field_once() {
+        let mut ctx = super::Context::new();
+        let value = ctx.compile_str("x.cue", "#D: {a:1&2}\nr:#D").unwrap();
+        let error = ctx.export_json(value).unwrap_err();
+        assert_eq!(error.diagnostics.len(), 1);
+        assert_eq!(error.diagnostics[0].path, "#D.a");
+    }
+
+    #[test]
     fn a_failed_branch_does_not_finish_a_shared_scalar() {
         let errors = export_diagnostics("a: b + 2 & 8 | b + 3 & 9\na: 9\nb: 6 & a-2");
         assert_eq!(errors.len(), 1, "{errors:?}");

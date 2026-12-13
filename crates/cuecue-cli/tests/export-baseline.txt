@@ -1345,6 +1345,7 @@ cue/eval/lists yaml
 cue/eval/merge
 cue/eval/merge yaml
 cue/eval/nonrooted
+cue/eval/nonrooted msg
 cue/eval/notify
 cue/eval/notify msg
 cue/eval/openinline

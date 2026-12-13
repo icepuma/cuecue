@@ -89,7 +89,8 @@ impl Engine {
                 typed(self);
                 // Builtin checks run after the remaining conjuncts have supplied
                 // their validators and SimplifyValidator has merged equivalent ones.
-                if immediate_bound(&val)
+                if !self.store.v(v).dynamic_binding
+                    && immediate_bound(&val)
                     && let Some(s) = self.store.v(v).scalar.clone()
                 {
                     if let Err(b) = self.check_constraint(&s, &val) {
@@ -132,7 +133,8 @@ impl Engine {
                 }
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
-                    if immediate_bound(c)
+                    if !self.store.v(v).dynamic_binding
+                        && immediate_bound(c)
                         && let Err(b) = self.check_constraint(&concrete, c)
                     {
                         let b = self.constraint_error(v, b, c, *cp, &[pos]);

@@ -104,8 +104,8 @@ impl Exported {
 struct Exporter<'a> {
     eng: &'a mut Engine,
     errs: Vec<ExportError>,
-    /// Vertices [`Exporter::check`] found free of errors (shared structure is checked once).
-    clean: crate::hash::FxSet<VertexId>,
+    /// Hidden fields and definitions already checked, including shared failures.
+    checked: crate::hash::FxSet<VertexId>,
     /// The references of the shared vertices on the path (Go's `validator.sharedPositions`).
     shared: Vec<crate::ir::Pos>,
     /// Shared vertices reached through a field sharing them (Go's `validator.visited`): their
@@ -134,7 +134,7 @@ impl Engine {
         let mut x = Exporter {
             eng: self,
             errs: Vec::new(),
-            clean: crate::hash::FxSet::default(),
+            checked: crate::hash::FxSet::default(),
             shared: Vec::new(),
             visited: crate::hash::FxSet::default(),
             muted: 0,
@@ -204,11 +204,6 @@ impl Exporter<'_> {
             .as_deref()
             .filter(|p| p.is_empty())
             .unwrap_or(&self.path);
-        if self.errs.iter().any(|e| {
-            e.path == path && e.err.msg == err.msg && (!path.is_empty() || e.err.pos == err.pos)
-        }) {
-            return;
-        }
         let path = path.to_vec();
         self.errs.push(ExportError { path, err, made });
     }
@@ -258,7 +253,11 @@ impl Exporter<'_> {
         let w = self.eng.store.deref(v);
         let x = self.eng.store.v(w);
         if let Some(e) = x.err.clone() {
-            self.err(e);
+            // ValidateAll reports the failure of a shared vertex once.
+            // A partial visit in a definition ignored incomplete errors.
+            if e.is_incomplete() || self.checked.insert(w) {
+                self.err(e);
+            }
             return Exported::Null;
         }
         if x.is_disjunction {
@@ -365,13 +364,8 @@ impl Exporter<'_> {
     fn check(&mut self, a: VertexId) {
         self.eng.finalize(a);
         let w = self.eng.store.deref(a);
-        if self.clean.contains(&w) {
-            return;
-        }
-        let errs = self.errs.len();
-        self.check_arcs(w);
-        if self.errs.len() == errs {
-            self.clean.insert(w);
+        if self.checked.insert(w) {
+            self.check_arcs(w);
         }
     }
 

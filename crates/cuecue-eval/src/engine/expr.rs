@@ -665,6 +665,15 @@ impl Engine {
         if matches!(mode, ReadMode::Scalar | ReadMode::Concrete) {
             let target = self.store.deref(w);
             let x = self.store.v(target);
+            // Replaying the reader in another disjunct must see the scalar
+            // that scheduled the check, even if a sibling ran it already.
+            if let Some(scalar) = &x.scalar
+                && x.err.is_some()
+                && let Some(reader) = self.parked.last()
+                && self.store.v(reader.v).deferred_reads().contains(&target)
+            {
+                return scalar.clone();
+            }
             if x.status == Status::Expanding && x.scalar.is_none() {
                 if x.err.as_ref().is_some_and(|b| !b.is_incomplete())
                     || x.extra.as_ref().is_some_and(|e| e.scalar_frozen)
@@ -773,7 +782,7 @@ impl Engine {
             if let Some(value) = self.fields_known_source(self.store.deref(w)) {
                 return value;
             }
-        } else if mode == ReadMode::Concrete {
+        } else if matches!(mode, ReadMode::Concrete | ReadMode::Scalar) {
             let outer = self.operand_source.replace((self.store.deref(w), pos));
             self.expand_to(w, Some(mode));
             self.operand_source = outer;

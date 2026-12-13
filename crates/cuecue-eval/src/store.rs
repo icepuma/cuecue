@@ -322,6 +322,8 @@ pub(crate) struct Extra {
     pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
+    /// Internal scalars whose remaining constraints this reader must check.
+    pub deferred_reads: Vec<VertexId>,
     /// Work deferred after a reader obtained the field set or a concrete scalar.
     pub deferred_tasks: Option<Box<crate::engine::NodeCtx>>,
     /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running
@@ -421,6 +423,8 @@ pub(crate) struct Vertex {
     /// by [`Store::new_vertex`], [`Store::set_parent`] and [`Store::mark_temp`], so the engine
     /// does not walk to the root for it on every expansion.
     pub in_temp: bool,
+    /// A comprehension binding has no path. Its consumer checks validators.
+    pub dynamic_binding: bool,
     pub arc_type: ArcType,
     pub status: Status,
     pub conjuncts: Vec<Conjunct>,
@@ -495,6 +499,7 @@ impl Vertex {
             scalar_def: 0,
             extra: None,
             in_temp: false,
+            dynamic_binding: false,
         }
     }
 
@@ -520,6 +525,10 @@ impl Vertex {
         self.extra
             .as_ref()
             .is_some_and(|e| e.deferred_tasks.is_some())
+    }
+
+    pub(crate) fn deferred_reads(&self) -> &[VertexId] {
+        self.extra.as_ref().map_or(&[], |e| &e.deferred_reads)
     }
 
     pub(crate) fn let_arcs(&self) -> &[LetArc] {
