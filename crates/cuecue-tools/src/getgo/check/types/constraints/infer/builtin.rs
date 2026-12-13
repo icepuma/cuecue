@@ -20,16 +20,10 @@ impl Context<'_> {
             return false;
         };
         let spread = *ellipsis != token::NO_POS;
-        if spread && name != "append" {
-            self.error(
-                *ellipsis,
-                format!("invalid operation: invalid use of ... with built-in {name}"),
-            );
-            return false;
-        }
         let before = self.errors.len();
         for arg in args {
             if name != "Offsetof"
+                && (name != "new" || args.len() == 1)
                 && matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
                 && let Err(msg) =
                     self.e

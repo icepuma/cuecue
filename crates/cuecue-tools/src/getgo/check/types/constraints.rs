@@ -109,12 +109,13 @@ impl<'a> Checker<'a, '_> {
                         self.literal_input(value, Some(base.at(v)), checks);
                     }
                 }
-                _ => {
+                Expr::StructType { .. } => {
                     if let Some(k) = key {
-                        self.checks.field_keys.insert(std::ptr::from_ref(k));
+                        self.checks.unused_args.insert(std::ptr::from_ref(k));
                     }
-                    self.initializer(value);
+                    self.literal_input(value, None, checks);
                 }
+                _ => self.initializer(value),
             }
         }
     }
@@ -726,10 +727,7 @@ impl Pending<'_> {
                 }
             }
             Check::Literal(literal, operands) => {
-                let Expr::CompositeLit {
-                    typ: Some(t), elts, ..
-                } = literal
-                else {
+                let Expr::CompositeLit { typ: Some(t), .. } = literal else {
                     unreachable!()
                 };
                 let mut state = Literal {
@@ -737,7 +735,7 @@ impl Pending<'_> {
                     operands,
                     unused: unused_args,
                 };
-                c.literal_elements(&mut state, &c.ty(t), elts);
+                c.literal_elements(&mut state, &c.ty(t), literal);
             }
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => {

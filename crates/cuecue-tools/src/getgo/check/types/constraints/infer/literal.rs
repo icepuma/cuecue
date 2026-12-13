@@ -1,4 +1,5 @@
 //! Composite literal checks follow go/types.compositeLit and indexedElts.
+mod structure;
 use super::super::Literal;
 use super::{BTreeSet, Context, Expr, Ty, assign};
 use crate::getgo::render::Bound;
@@ -29,8 +30,11 @@ impl<'ctx> Context<'ctx> {
         &mut self,
         literal: &mut Literal<'_, '_>,
         ty: &Ty<'_>,
-        elts: &[Expr],
+        expr: &Expr,
     ) {
+        let Expr::CompositeLit { elts, rbrace, .. } = expr else {
+            unreachable!()
+        };
         let base = ty.underlying();
         match base.x {
             Expr::ArrayType { len, elt, .. } => {
@@ -39,6 +43,9 @@ impl<'ctx> Context<'ctx> {
             }
             Expr::MapType { key, value, .. } => {
                 self.map_elements(literal, &base.at(key), &base.at(value), elts);
+            }
+            Expr::StructType { fields, .. } if !elts.is_empty() => {
+                self.struct_elements(literal, ty, fields, elts, *rbrace);
             }
             _ => {}
         }
@@ -131,16 +138,15 @@ impl<'ctx> Context<'ctx> {
     where
         'ctx: 'a,
     {
-        if let Expr::CompositeLit {
-            typ: None, elts, ..
-        } = value
-        {
-            let mut nested = want.underlying();
-            if let Expr::Star { x, .. } = nested.x {
-                nested = nested.at(x).underlying();
-            }
+        if let Expr::CompositeLit { typ: None, .. } = value {
+            let u = want.underlying();
+            let nested = if let Expr::Star { x, .. } = u.x {
+                u.at(x)
+            } else {
+                want.clone()
+            };
             if !matches!(
-                nested.x,
+                nested.underlying().x,
                 Expr::ArrayType { .. } | Expr::MapType { .. } | Expr::StructType { .. }
             ) {
                 self.error(
@@ -149,14 +155,27 @@ impl<'ctx> Context<'ctx> {
                 );
                 return None;
             }
-            self.literal_elements(literal, &nested, elts);
+            self.literal_elements(literal, &nested, value);
             return Some(want.clone());
         }
         if !literal.check(self, value) {
             return None;
         }
+        self.assign_element(literal.root, want, value, context)
+    }
+
+    fn assign_element<'a>(
+        &mut self,
+        root: &Expr,
+        want: &Ty<'a>,
+        value: &'a Expr,
+        context: &str,
+    ) -> Option<Ty<'a>>
+    where
+        'ctx: 'a,
+    {
         // The type of a variable inferred from this literal is still unresolved.
-        let mut seen = BTreeSet::from([std::ptr::from_ref(literal.root)]);
+        let mut seen = BTreeSet::from([std::ptr::from_ref(root)]);
         let arg = match self.single_operand_in(value, "value", &mut seen) {
             Ok(arg) => arg?,
             Err(msg) => {

@@ -109,7 +109,12 @@ fn visit(
 ) {
     ast::inspect_exprs(expr, &mut |x| match x {
         _ if checks.unused_args.contains(&std::ptr::from_ref(x)) => false,
-        Expr::Call { fun, args, .. } if file.unsafe_builtin(fun) == Some("Offsetof") => {
+        Expr::Call {
+            fun,
+            args,
+            ellipsis: crate::go::token::NO_POS,
+            ..
+        } if file.unsafe_builtin(fun) == Some("Offsetof") => {
             if let [arg] = args.as_slice() {
                 let base = match arg.unparen() {
                     Expr::Selector { x, .. } => x.as_ref(),
@@ -277,7 +282,7 @@ fn references(
     };
     visit(node.expr, file, checks, &mut |expr| {
         let key = std::ptr::from_ref(expr);
-        if checks.field_keys.contains(&key) || checks.applications.contains_key(&key) {
+        if checks.applications.contains_key(&key) {
             return false;
         }
         if let Expr::Selector { x, sel } = expr

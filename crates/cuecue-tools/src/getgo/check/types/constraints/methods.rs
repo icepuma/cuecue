@@ -237,8 +237,13 @@ pub(super) fn missing_in_set<'a>(
     })
 }
 
+pub(super) struct FieldPath<'a> {
+    pub(super) ids: Vec<&'a Ident>,
+    pub(super) package: &'a str,
+}
+
 pub(super) enum Selection<'a> {
-    Field(&'a str, Ty<'a>, bool),
+    Field(FieldPath<'a>, Ty<'a>, bool),
     Pointer,
     Ambiguous,
     Method(Method<'a>),
@@ -327,13 +332,13 @@ pub(super) fn select<'a>(
     if actual.signature.is_some() {
         return None;
     }
-    let mut level = vec![(actual.clone(), addressable)];
+    let mut level = vec![(actual.clone(), addressable, Vec::new())];
     let mut seen = BTreeSet::new();
     while !level.is_empty() {
         let mut next = Vec::new();
         let mut found = None;
         let mut current = BTreeMap::new();
-        for (ty, mut indirect) in level {
+        for (ty, mut indirect, parents) in level {
             let mut ty = ty.expand(true);
             if let Expr::Star { x, .. } = ty.x.unparen() {
                 indirect = true;
@@ -368,11 +373,21 @@ pub(super) fn select<'a>(
                                 .chain(embed.and_then(embedded))
                                 .find(|id| matches(&id.name, &base.pkg.import_path))
                             {
-                                hit = Some(Selection::Field(&id.name, base.at(t), indirect));
+                                let mut ids = parents;
+                                ids.push(id);
+                                let path = FieldPath {
+                                    ids,
+                                    package: &base.pkg.import_path,
+                                };
+                                hit = Some(Selection::Field(path, base.at(t), indirect));
                                 break;
                             }
-                            if let Some(x) = embed {
-                                next.push((base.at(x), indirect));
+                            if let Some(x) = embed
+                                && let Some(id) = embedded(x)
+                            {
+                                let mut path = parents.clone();
+                                path.push(id);
+                                next.push((base.at(x), indirect, path));
                             }
                         }
                     }

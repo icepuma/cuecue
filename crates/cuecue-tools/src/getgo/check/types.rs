@@ -20,7 +20,6 @@ pub(super) struct Checks {
     pub(super) unused_args: super::BTreeSet<*const Expr>,
     pub(super) invalid_const: super::BTreeSet<*const Expr>,
     pub(super) invalid: super::BTreeSet<*const Expr>,
-    pub(super) field_keys: super::BTreeSet<*const Expr>,
     pub(super) applications: Applications,
     // A reference may be evaluated again while resolving a cycle.
     // Report argument errors after its missing callee on each visit.
@@ -733,7 +732,23 @@ impl<'a> Checker<'a, '_> {
                         self.composite_type(t);
                         self.literal(expr, t, elts);
                     } else {
+                        // Go still checks the values. A key might be a struct
+                        // field, so it cannot resolve as a variable here.
+                        let before = self.errors.len();
                         self.error(expr.pos(), "missing type in composite literal");
+                        self.defer_operand_errors(before);
+                        for elt in elts {
+                            let value = if let Expr::KeyValue { key, value, .. } = elt {
+                                self.checks
+                                    .unused_args
+                                    .insert(std::ptr::from_ref(key.as_ref()));
+                                value.as_ref()
+                            } else {
+                                elt
+                            };
+                            self.use_operand(value);
+                            self.defer_operand_errors(before);
+                        }
                     }
                 }
                 Expr::FuncLit { typ, .. } => self.signature(typ),
@@ -787,7 +802,12 @@ impl<'a> Checker<'a, '_> {
                     let check = self.pending(constraints::Check::Assertion(expr, errors));
                     self.delayed.insert(start, check);
                 }
-                Expr::Call { fun, args, .. } => {
+                Expr::Call {
+                    fun,
+                    args,
+                    ellipsis,
+                    ..
+                } => {
                     let before = self.errors.len();
                     if is_type(self.e, self.pkg, self.file, fun) {
                         self.type_operand(fun, false);
@@ -828,35 +848,45 @@ impl<'a> Checker<'a, '_> {
                         .pkg
                         .builtin(fun)
                         .or_else(|| self.file.unsafe_builtin(fun));
-                    if builtin == Some("Offsetof") {
-                        // Offsetof resolves only the receiver of a field selector.
-                        // A non-selector gets a syntax error before its own checks.
-                        if let [arg] = args.as_slice() {
-                            if let Expr::Selector { x, .. } = arg.unparen() {
-                                self.initializer(x);
-                            } else {
-                                self.defer(constraints::Check::Builtin(expr, usage));
-                                self.value_or_type(arg);
-                                return false;
-                            }
+                    if *ellipsis != token::NO_POS
+                        && let Some(name) = builtin
+                        && name != "append"
+                    {
+                        self.error(
+                            *ellipsis,
+                            format!("invalid operation: invalid use of ... with built-in {name}"),
+                        );
+                        // go/types checks names and types even after an invalid spread.
+                        for arg in args {
+                            self.use_operand(arg);
                         }
-                        if before == self.errors.len() {
+                        return false;
+                    }
+                    if matches!(builtin, Some("new" | "Offsetof")) {
+                        // These built-ins check arity before evaluating any operands.
+                        let [arg] = args.as_slice() else {
+                            self.checks
+                                .unused_args
+                                .extend(args.iter().map(std::ptr::from_ref));
                             self.defer(constraints::Check::Builtin(expr, usage));
+                            return false;
+                        };
+                        if builtin == Some("new") {
+                            self.new_arg(arg, expr);
+                        } else if let Expr::Selector { x, .. } = arg.unparen() {
+                            // Offsetof resolves only the receiver of a field selector.
+                            self.initializer(x);
+                            if before == self.errors.len() {
+                                self.defer(constraints::Check::Builtin(expr, usage));
+                            }
+                        } else {
+                            self.defer(constraints::Check::Builtin(expr, usage));
+                            self.value_or_type(arg);
                         }
                         return false;
                     }
                     if builtin == Some("make") {
                         self.make(expr);
-                        return false;
-                    }
-                    if builtin == Some("new")
-                        && let Expr::Call {
-                            ellipsis: token::NO_POS,
-                            ..
-                        } = expr
-                        && let [arg] = args.as_slice()
-                    {
-                        self.new_arg(arg, expr);
                         return false;
                     }
                     let invalid = self.errors.len() != before;
@@ -867,8 +897,8 @@ impl<'a> Checker<'a, '_> {
                     let arg_start = self.delayed.len();
                     let outer = std::mem::replace(&mut self.in_argument, true);
                     let mut valid_args = !invalid;
-                    for (i, arg) in args.iter().enumerate() {
-                        if invalid || i == 0 && builtin == Some("new") {
+                    for arg in args {
+                        if invalid {
                             self.value_or_type(arg);
                         } else {
                             self.initializer(arg);

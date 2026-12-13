@@ -40,7 +40,7 @@ impl Os {
 
     fn same_word(self, a: &str, b: &str) -> bool {
         if self == Os::Windows {
-            go_equal_fold(a, b)
+            super::equal_fold(a, b)
         } else {
             a == b
         }
@@ -53,29 +53,6 @@ impl Os {
             0
         }
     }
-}
-
-/// Go's `strings.EqualFold` (simple Unicode case folding).
-fn go_equal_fold(a: &str, b: &str) -> bool {
-    a.chars().count() == b.chars().count()
-        && a.chars()
-            .zip(b.chars())
-            .all(|(c, d)| c == d || fold_eq(c, d))
-}
-
-/// Whether `c` and `d` are in the same simple case-folding orbit.
-fn fold_eq(c: char, d: char) -> bool {
-    use super::unicode::{to_lower, to_title, to_upper};
-    let variants = |c: char| {
-        [
-            c,
-            to_upper(c),
-            to_lower(c),
-            to_title(c),
-            to_lower(to_upper(c)),
-        ]
-    };
-    variants(c).iter().any(|v| variants(d).contains(v))
 }
 
 fn is_slash(b: u8) -> bool {

@@ -25,6 +25,14 @@ pub(crate) fn to_lower(c: char) -> char {
     map(tables::TO_LOWER, c).unwrap_or(c)
 }
 
+/// Go's `unicode.SimpleFold` visits a case class in ascending order and wraps.
+pub(crate) fn simple_fold(c: char) -> char {
+    map(tables::FOLD_ORBIT, c).unwrap_or_else(|| {
+        let lower = to_lower(c);
+        if lower == c { to_upper(c) } else { lower }
+    })
+}
+
 /// Go's `unicode.ToTitle`.
 pub(crate) fn to_title(c: char) -> char {
     if c.is_ascii() {

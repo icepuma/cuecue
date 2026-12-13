@@ -407,14 +407,17 @@ impl File {
     }
 }
 
-fn field_names(fields: &FieldList, interface: bool) -> impl Iterator<Item = &Ident> {
+fn field_names(fields: &FieldList, interface: bool) -> impl Iterator<Item = (&Ident, &Expr)> {
     fields.list.iter().flat_map(move |f| {
         let embedded = if !interface && f.names.is_empty() {
             f.typ.as_ref().and_then(embedded)
         } else {
             None
         };
-        f.names.iter().chain(embedded)
+        f.names
+            .iter()
+            .chain(embedded)
+            .filter_map(|id| Some((id, f.typ.as_ref()?)))
     })
 }
 
@@ -488,7 +491,7 @@ fn nested(file: &File, x: &Expr, errors: &mut Vec<String>) {
         };
         let interface = matches!(expr, Expr::InterfaceType { .. });
         let mut names = Names::new();
-        for id in field_names(fields, interface) {
+        for (id, _) in field_names(fields, interface) {
             let name = id.name.as_str();
             let pos = file.positions.position(id.pos());
             if name == "_" {
@@ -604,7 +607,8 @@ fn members(pkg: &Package, errors: &mut Vec<String>) {
             match rhs.unparen() {
                 Expr::Ident(n) => target = &n.name,
                 Expr::StructType { fields, .. } => {
-                    if let Some(n) = field_names(fields, false).find(|n| &n.name == name) {
+                    if let Some((n, _)) = field_names(fields, false).find(|(n, _)| &n.name == name)
+                    {
                         errors.push(format!("{pos}: field and method with the same name {name}\n{}: \tother declaration of {name}",file.positions.position(n.pos())));
                     }
                     break;

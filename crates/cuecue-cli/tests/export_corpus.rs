@@ -1236,32 +1236,35 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
     ("type T[A any] struct{};var _ = T[int]{}", true),
 ];
 
+const GO120: &[(&str, bool)] = include!("getgo/go120.rs");
+const PROMOTED_GO127: &[(&str, bool)] = include!("getgo/promoted_go127.rs");
+const NEW_GO126: &[(&str, bool)] = include!("getgo/new_go126.rs");
+const UNSAFE_VERSIONS: &[(&str, Option<u32>)] = include!("getgo/unsafe_versions.rs");
+const GO125: &[&[(&str, bool)]] = &[
+    GO_DECLARATIONS,
+    include!("getgo/constraints.rs"),
+    include!("getgo/inference.rs"),
+    include!("getgo/unsafe.rs"),
+    include!("getgo/operators.rs"),
+    include!("getgo/indices.rs"),
+    include!("getgo/assignments.rs"),
+    include!("getgo/numeric.rs"),
+    include!("getgo/builtins.rs"),
+    include!("getgo/make.rs"),
+    include!("getgo/interfaces.rs"),
+    include!("getgo/builtin_values.rs"),
+    include!("getgo/conversions.rs"),
+    include!("getgo/typeexpr.rs"),
+    include!("getgo/expressions.rs"),
+    include!("getgo/arrays.rs"),
+    include!("getgo/maps.rs"),
+    include!("getgo/struct_literals.rs"),
+    include!("getgo/methods.rs"),
+    include!("getgo/higher.rs"),
+];
+
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
-    const GO120: &[(&str, bool)] = include!("getgo/go120.rs");
-    const NEW_GO126: &[(&str, bool)] = include!("getgo/new_go126.rs");
-    const UNSAFE_VERSIONS: &[(&str, Option<u32>)] = include!("getgo/unsafe_versions.rs");
-    const CASES: &[&[(&str, bool)]] = &[
-        GO_DECLARATIONS,
-        include!("getgo/constraints.rs"),
-        include!("getgo/inference.rs"),
-        include!("getgo/unsafe.rs"),
-        include!("getgo/operators.rs"),
-        include!("getgo/indices.rs"),
-        include!("getgo/assignments.rs"),
-        include!("getgo/numeric.rs"),
-        include!("getgo/builtins.rs"),
-        include!("getgo/make.rs"),
-        include!("getgo/interfaces.rs"),
-        include!("getgo/builtin_values.rs"),
-        include!("getgo/conversions.rs"),
-        include!("getgo/typeexpr.rs"),
-        include!("getgo/expressions.rs"),
-        include!("getgo/arrays.rs"),
-        include!("getgo/maps.rs"),
-        include!("getgo/methods.rs"),
-        include!("getgo/higher.rs"),
-    ];
     let dir = std::env::temp_dir().join(format!("cuecue-decls-{}", std::process::id()));
     fs::create_dir(&dir)?;
     fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.25\n")?;
@@ -1290,7 +1293,7 @@ fn get_go_declarations() -> std::io::Result<()> {
         assert_eq!(rust.stdout, oracle.stdout, "{decls}");
         Ok(())
     };
-    for &cases in CASES {
+    for &cases in GO125 {
         for &(decls, valid) in cases {
             check(decls, valid)?;
         }
@@ -1322,13 +1325,14 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(errors.iter().any(|e| e == &stderr), "{bin}: {stderr}");
     }
-    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.26\n")?;
-    for &(decls, valid) in NEW_GO126 {
-        check(decls, valid)?;
-    }
-    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.20\n")?;
-    for &(decls, valid) in GO120 {
-        check(decls, valid)?;
+    for (minor, cases) in [(27, PROMOTED_GO127), (26, NEW_GO126), (20, GO120)] {
+        fs::write(
+            dir.join("go.mod"),
+            format!("module mod.test/app\n\ngo 1.{minor}\n"),
+        )?;
+        for &(decls, valid) in cases {
+            check(decls, valid)?;
+        }
     }
     for minor in [16, 17, 19, 20] {
         fs::write(

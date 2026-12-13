@@ -55,25 +55,61 @@ impl<'a> Actual<'a> {
         {
             return format!("type {typ} is pointer to interface, not interface");
         }
-        let missing = format!("type {typ} has no field or method {name}");
-        let similar = methods::select(&self.ty, self.mode == Mode::Variable, |n, _| {
-            n.eq_ignore_ascii_case(name)
-        });
-        let (kind, alt, path) = match similar {
-            Some(Selection::Method(m)) => ("method", m.name, &m.owner.pkg.import_path),
-            Some(Selection::Field(n, t, _)) => ("field", n, &t.pkg.import_path),
-            _ => return missing,
-        };
-        let same_tail = name.chars().skip(1).eq(alt.chars().skip(1));
-        if pkg == path || exported(alt) && (exported(name) || same_tail) {
-            format!("{missing}, but does have {kind} {alt}")
-        } else if exported(name) && same_tail {
-            format!("{missing}, but does have unexported {kind} {alt}")
-        } else if name == alt {
-            format!("cannot refer to unexported {kind} {alt}")
-        } else {
-            missing
-        }
+        lookup_error(
+            &self.ty,
+            self.mode == Mode::Variable,
+            name,
+            pkg,
+            &typ,
+            false,
+        )
+    }
+}
+
+pub(super) fn lookup_error(
+    ty: &Ty<'_>,
+    addressable: bool,
+    name: &str,
+    pkg: &str,
+    typ: &str,
+    literal: bool,
+) -> String {
+    fn tail(name: &str) -> &str {
+        name.char_indices().nth(1).map_or(name, |(i, _)| &name[i..])
+    }
+    let missing = if literal {
+        format!("unknown field {name} in struct literal of type {typ}")
+    } else {
+        format!("type {typ} has no field or method {name}")
+    };
+    let similar = methods::select(ty, addressable, |n, _| {
+        n != "_" && cuecue_stdlib::text::equal_fold(n, name)
+    });
+    let (kind, alt, path) = match similar {
+        Some(Selection::Method(m)) => ("method", m.name, m.owner.pkg.import_path.as_str()),
+        Some(Selection::Field(field, _, _)) => (
+            "field",
+            field.ids.last().expect("selected field").name.as_str(),
+            field.package,
+        ),
+        _ => return missing,
+    };
+    let same_tail = tail(name) == tail(alt);
+    let label = if literal {
+        alt.to_owned()
+    } else {
+        format!("{kind} {alt}")
+    };
+    if pkg == path || exported(alt) && (exported(name) || same_tail) {
+        format!("{missing}, but does have {label}")
+    } else if exported(name) && same_tail {
+        format!("{missing}, but does have unexported {label}")
+    } else if name == alt && literal {
+        format!("cannot refer to unexported field {alt} in struct literal of type {typ}")
+    } else if name == alt {
+        format!("cannot refer to unexported {kind} {alt}")
+    } else {
+        missing
     }
 }
 

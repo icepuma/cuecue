@@ -3,7 +3,7 @@
 use super::{
     Checker, Expr, Extractor, FieldList, File, FuncType, Package, Spec, application, exported,
 };
-use crate::go::{ast, token};
+use crate::go::ast;
 use std::{collections::BTreeSet, fmt::Write as _};
 
 fn declared_type<'a>(
@@ -172,30 +172,9 @@ impl<'a> Checker<'a, '_> {
     }
 
     pub(super) fn make(&mut self, call: &'a Expr) {
-        let Expr::Call {
-            args,
-            ellipsis,
-            rparen,
-            ..
-        } = call
-        else {
+        let Expr::Call { args, rparen, .. } = call else {
             return;
         };
-        if *ellipsis != token::NO_POS {
-            self.error(
-                *ellipsis,
-                "invalid operation: invalid use of ... with built-in make",
-            );
-            // go/types.use1 accepts values and types here and ignores blanks.
-            for arg in args {
-                if matches!(arg.unparen(), Expr::Ident(n) if n.name == "_") {
-                    self.checks.unused_args.insert(std::ptr::from_ref(arg));
-                } else {
-                    self.value_or_type(arg);
-                }
-            }
-            return;
-        }
         let Some((typ, sizes)) = args.split_first() else {
             self.error(
                 *rparen,
@@ -335,6 +314,14 @@ impl<'a> Checker<'a, '_> {
                 );
                 None
             }
+        }
+    }
+
+    pub(super) fn use_operand(&mut self, arg: &'a Expr) {
+        if matches!(arg.unparen(), Expr::Ident(n) if n.name == "_") {
+            self.checks.unused_args.insert(std::ptr::from_ref(arg));
+        } else {
+            self.value_or_type(arg);
         }
     }
 

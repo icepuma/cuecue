@@ -375,6 +375,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 93 map literals with Go CUE. Check duplicate keys after type
       conversion, dynamic types of interface keys, nested assignments and
       error order. A rejected key prevents evaluation of its value.
+- [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
+      Check field order, access, duplicate keys, promoted fields and conflicts
+      with enclosing fields. Use Go simple Unicode folding for suggestions.
+- [x] Check 23 calls with invalid arguments. Check the argument count for
+      `new` before its operands. Report invalid `...` before operand errors.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
