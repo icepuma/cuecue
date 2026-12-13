@@ -17,8 +17,8 @@
 use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ExprId, Ir};
-use crate::store::{CloseCtx, ConjExpr, Status, VertexId};
+use crate::ir::{ArcType, Decl, ExprId, Ir, StructId};
+use crate::store::{CloseCtx, ConjExpr, CycleType, DisjKey, EnvId, Status, VertexId};
 
 impl Engine {
     /// Whether the vertex being expanded can share `w` (Go's `shareIfPossible`).
@@ -140,7 +140,204 @@ impl Engine {
         // A definition closes nothing more than it already did; not so through an opened
         // reference, which the definition re-closes.
         let opened = close.open || ctx.shared.iter().all(|e| e.1.open);
-        !opened && self.shared_closed_by(s, w)
+        !opened
+            && (self.shared_closed_by(s, w)
+                || (close.cycle <= CycleType::Optional
+                    && ctx.shared.iter().all(|r| r.1.cycle <= CycleType::Optional)
+                    && self.covered_by_union(ctx.v, s, w)))
+    }
+
+    /// A final value constrained by A already satisfies A | B when B
+    /// rejects one of its members. Only use facts from the completed
+    /// alternative. Running another branch here could hide a cycle.
+    fn covered_by_union(&self, reader: VertexId, source: VertexId, union: VertexId) -> bool {
+        let d = self.store.v(union);
+        let Some(root) = d.parent else { return false };
+        let [body] = d.conjuncts.as_slice() else {
+            return false;
+        };
+        let ConjExpr::Expr(expr) = body.expr else {
+            return false;
+        };
+        let Ir::Disjunction {
+            elems,
+            has_defaults: false,
+        } = self.prog.ir(expr)
+        else {
+            return false;
+        };
+        let s = self.store.v(source);
+        if !d.label.is_def()
+            || self.store.v(root).parent.is_some()
+            || !self.is_ancestor(root, source)
+            || !self.is_ancestor(root, reader)
+            || body.close.open
+            || body.close.def.embedding != 0
+            || !s.label.is_regular()
+            || s.in_temp
+            || s.dynamic_binding
+            || s.shared
+            || self.store.v(reader).has_choices()
+            || self.store.v(reader).in_temp
+            || self.choice_depth_cycle(source)
+            || self.fault(source).is_some()
+        {
+            return false;
+        }
+        let Some(applied) = self.selected_definition(root, source) else {
+            return false;
+        };
+        let value = self.store.v(self.store.deref(source));
+        let mut matched = false;
+        for &(e, _) in elems {
+            let Some((def, other)) = self.closed_struct_definition(root, body.env, e) else {
+                return false;
+            };
+            if def == applied {
+                matched = true;
+            } else if !value.arcs.iter().any(|&a| {
+                let field = self.store.v(a);
+                field.arc_type == ArcType::Member
+                    && field.label.is_regular()
+                    && !self
+                        .prog
+                        .strukt(other)
+                        .decls
+                        .iter()
+                        .any(|d| matches!(d, Decl::Field { label, .. } if *label == field.label))
+            }) {
+                return false;
+            }
+        }
+        matched && self.stable_shared_data(source)
+    }
+
+    /// A shared value has one diagnostic path and one export order. Incomplete
+    /// data needs a diagnostic at each use. Replaying a definition can also
+    /// change the order when the literals disagree about the fields.
+    fn stable_shared_data(&self, source: VertexId) -> bool {
+        let mut pending = vec![source];
+        let mut seen = crate::hash::FxSet::default();
+        while let Some(arc) = pending.pop() {
+            let v = self.store.deref(arc);
+            if !seen.insert(v) {
+                continue;
+            }
+            let x = self.store.v(v);
+            if x.status != Status::Final || x.err.is_some() || x.is_disjunction {
+                return false;
+            }
+            if x.scalar
+                .as_ref()
+                .is_some_and(crate::value::Value::is_concrete_scalar)
+            {
+                continue;
+            }
+            if !(x.is_struct || Self::fixed_length_list(x)) {
+                return false;
+            }
+            for &a in &x.arcs {
+                let field = self.store.v(a);
+                if field.label.is_data() {
+                    match field.arc_type {
+                        ArcType::Required => return false,
+                        ArcType::Member => pending.push(a),
+                        _ => {}
+                    }
+                }
+            }
+            if x.is_struct
+                && let Some(extra) = &x.extra
+            {
+                for record in &extra.structs {
+                    let mut arcs = x.arcs.iter();
+                    for d in &self.prog.strukt(record.sid).decls {
+                        let Decl::Field { label, .. } = d else {
+                            return false;
+                        };
+                        if !arcs.any(|&a| self.store.v(a).label == *label) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Identify the selected definition by its lexical binding. A matching
+    /// label alone would also admit shadowed or opened definitions.
+    fn selected_definition(&self, root: VertexId, source: VertexId) -> Option<VertexId> {
+        let s = self.store.v(source);
+        let value = self.store.v(s.forward?);
+        let extra = value.extra.as_ref()?;
+        if value.status != Status::Final
+            || value.parent != Some(source)
+            || !value.is_disjunct
+            || value.forward.is_some()
+            || !extra.typos_checked
+        {
+            return None;
+        }
+        let &[(DisjKey::Expr(choice, 0), index)] = extra.choices.as_slice() else {
+            return None;
+        };
+        let Ir::Disjunction {
+            elems,
+            has_defaults: false,
+        } = self.prog.ir(choice)
+        else {
+            return None;
+        };
+        let &(selected, _) = elems.get(index as usize)?;
+        let c = s
+            .conjuncts
+            .iter()
+            .find(|c| matches!(c.expr, ConjExpr::Expr(e) if e == choice))?;
+        if c.close.open || c.close.def.embedding != 0 || c.close.cycle > CycleType::Optional {
+            return None;
+        }
+        let (def, lit) = self.closed_struct_definition(root, c.env, selected)?;
+        extra
+            .structs
+            .iter()
+            .any(|r| r.sid == lit && r.from_def)
+            .then_some(def)
+    }
+
+    /// Resolve without starting tasks. With only fixed field declarations,
+    /// a missing label cannot be supplied by a pattern or an embedding.
+    fn closed_struct_definition(
+        &self,
+        root: VertexId,
+        env: EnvId,
+        e: ExprId,
+    ) -> Option<(VertexId, StructId)> {
+        let Ir::FieldRef { up, label } = *self.prog.ir(e) else {
+            return None;
+        };
+        if !label.is_def() || self.store.env(self.env_up(env, up)).vertex != root {
+            return None;
+        }
+        let def = self.store.arc(root, label)?;
+        let [c] = self.store.v(def).conjuncts.as_slice() else {
+            return None;
+        };
+        let ConjExpr::Expr(x) = c.expr else {
+            return None;
+        };
+        let Ir::Struct(id) = *self.prog.ir(x) else {
+            return None;
+        };
+        (!c.close.open
+            && c.close.def.embedding == 0
+            && self
+                .prog
+                .strukt(id)
+                .decls
+                .iter()
+                .all(|d| matches!(d, Decl::Field { .. })))
+        .then_some((def, id))
     }
 
     /// Whether `v`, or a vertex it shares, shares through an opened reference, stopping at

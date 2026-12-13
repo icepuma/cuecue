@@ -441,7 +441,7 @@ A timeout or a crash fails the check. No input has a size exclusion.
 
 The first full comparison after the loader fix matched 2,349 of 2,363
 inputs. The full comparison at `fcc592ea` matched 2,357 of 2,363. All eight
-output differences below now match Go CUE v0.18.0. Six inputs timed out.
+output differences below now match Go CUE v0.18.0. Six inputs timed out at that revision.
 
 - [x] Preserve the type of a pending field when a loop first reads a
       comprehension (issue 4595). Allow incomplete lookups in embedded
@@ -452,9 +452,15 @@ output differences below now match Go CUE v0.18.0. Six inputs timed out.
       (`cue/definitions/explicitopen`). Keep child errors in
       `cue/definitions/root8` and `cue/eval/embed`. Distinguish interpolated
       labels from parenthesized labels in `cuenv/repo` (schema/images.cue).
-- [ ] Six timeouts. Go alone exceeded the limit on the three issue 4603
-      inputs. Rust alone exceeded it on issue 4531 large and issue 4540
-      inline union medium. Both exceeded it on issue 4540 inline union large.
+- [x] Issue 4540 inline union medium matches Go. Rust also exports the large
+      input. The output matches all 15 expected tasks and the Go result for
+      the equivalent named definition. The original large input times out in Go.
+- [x] Check all three original issue 4603 inputs in Rust with bounded work.
+      Go times out on these inputs. Keep the four Go timeouts visible as
+      failures in the strict comparison.
+- [ ] Issue 4531 large still needs work. The debug comparison with sharing
+      matched 2,358 of 2,363 inputs. Rust exceeded ten seconds on this input.
+      Go exceeded ten seconds on the other four.
 
 ### Not started
 
