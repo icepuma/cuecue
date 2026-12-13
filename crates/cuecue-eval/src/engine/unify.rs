@@ -757,6 +757,9 @@ impl Engine {
             && self.init_arcs(owner)
         {
             let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(owner));
+            // The overlay restarts a resolver that was running when
+            // the disjunction took over (Go's cloneScheduler).
+            self.parked[i].resolver = ctx.resolver;
             self.process_active_disjunctions(&mut ctx);
             ctx.alternatives_evaluated = true;
             self.parked[i] = ctx;
@@ -911,7 +914,19 @@ impl Engine {
     /// Runs the scheduled tasks, then the chosen disjunct terms, first come first served.
     pub(crate) fn drain(&mut self, ctx: &mut NodeCtx) {
         loop {
-            if self.run_task(ctx, Pos::NONE) {
+            // A suspended resolver has not yet contributed fields. Go
+            // inserts the chosen term before restarting that task.
+            let restart = !ctx.terms.is_empty()
+                && ctx.queue.front().is_some_and(|t| match t {
+                    Task::Expr { e, .. } => self.store.v(ctx.v).parent.is_some_and(|p| {
+                        self.parked
+                            .iter()
+                            .rev()
+                            .any(|c| c.v == p && c.resolver.is_some_and(|(r, _)| r == *e))
+                    }),
+                    _ => false,
+                });
+            if !restart && self.run_task(ctx, Pos::NONE) {
                 continue;
             }
             // Finish propagating embedded fields before starting an alternative.
@@ -1461,6 +1476,10 @@ impl Engine {
         self.attempt_only = outer_attempt;
         self.cycle_refs = outer;
         ctx.resolver = prior;
+        if ctx.alternatives_evaluated {
+            // The alternatives ran this resolver on their own overlays.
+            return;
+        }
         match resolved {
             Ok(Some(w)) => {
                 // Go's processResolver checks the field before dereferencing
@@ -2109,6 +2128,7 @@ impl Engine {
         w: VertexId,
         close: CloseCtx,
     ) -> bool {
+        self.stat_replacement(ctx, w, close.def.stat);
         if ctx.seen.contains(&(w, close)) {
             ctx.progress += 1;
             return true;

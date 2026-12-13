@@ -847,6 +847,33 @@ fn export_stats_reclaim_lets_and_inline_values() -> Result<(), String> {
 }
 
 #[test]
+fn eval_counts_redirects_along_the_active_parent_chain() -> Result<(), String> {
+    for (source, redirects) in [
+        ("#A:{a:1},#B:{#A},x:#B & #A", 1),
+        ("#A:{a:1},#B:{#A},x:#A & #B", 0),
+        ("#A:{a:1},#B:{#A},#C:{#A},x:#B & #C", 1),
+        ("#A:{a:1},#B:{#A,#A},x:#B & #A", 2),
+        ("#A:{a:1},#B:{#A,#A},x:#A & #B", 1),
+        ("#A:{},#B:{#A},x:#B & #A", 0),
+        ("#A:{a:1},#B:{#A},x:#B & #A,y:#B & #A", 1),
+        ("#A:{a:1},#B:{#A},#C:{c:#B & #A},#D:{#C},x:#D & #C", 2),
+        ("#A:{a:1},#B:{#A},x:#B & #A & {}", 0),
+        ("#A:{a:1},#B:{#A},x:#A & #B & {}", 1),
+        ("#A:{a:1}|{b:2},#B:{#A,#A},x:#B & #A", 2),
+        ("#A:{a:1}|{b:2},#B:{#A,#A},x:#A & #B", 1),
+        ("#A:{a:1},#B:{#A},x:#A & (#B | #B)", 1),
+        ("#A:{a:1},#B:{#A},x:#B & (#A | #A)", 0),
+        ("#A:{a:1},#B:{#A},x:(#A & #B) | (#A & #B)", 1),
+        ("#A:{a:1},#B:{#A},x:(#B & #A) | (#B & #A)", 0),
+        ("#A:{a:1}|{a:1},#B:{#A},x:#A & #B", 0),
+    ] {
+        let stats = command_stats(&["eval"], source)?;
+        assert_eq!(stats["CUE"]["MaxRedirect"], redirects, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn export_counts_requirement_sets() -> Result<(), String> {
     for (source, sets, ids) in [
         ("#A:{a:1}, x:#A", 0, 0),

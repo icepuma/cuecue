@@ -60,6 +60,8 @@ pub(crate) struct Counter {
     requirements: crate::hash::FxMap<VertexId, Vec<Requirement>>,
     /// Parent of each typo-check `defID`. Zero denotes the root.
     def_parents: Vec<u32>,
+    /// Entries in Go's replaceIDs that cannot use a direct parent link.
+    redirects: crate::hash::FxMap<VertexId, i64>,
     /// The `conjunctInfo` of vertices within disjuncts, which Go merges when it drops a
     /// duplicate disjunct (`mergeCloseInfo`).
     infos: crate::hash::FxMap<VertexId, Vec<u32>>,
@@ -96,11 +98,20 @@ pub(crate) struct NodeStats {
     /// The next conjunct is one scheduled before, retried: it does not count again.
     pub(crate) retry: bool,
     /// The vertices references brought in, with their `defID` (Go's `reqDefIDs`).
-    reqs: Vec<(VertexId, u32)>,
+    reqs: Vec<Resolver>,
     /// The `defID`s of the conjuncts that gave a value (Go's `conjunctInfo`).
     infos: Vec<u32>,
     /// The references held while sharing were recorded (Go's `shareDecremented`).
     shared_done: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Resolver {
+    target: VertexId,
+    id: u32,
+    // A replayed resolver inherits the ID, but must replay its first
+    // parent assignment before repeated references count as redirects.
+    has_parent: bool,
 }
 
 impl NodeStats {
@@ -130,6 +141,7 @@ impl Default for Counter {
             resolvers: crate::hash::FxMap::default(),
             inherited: crate::hash::FxMap::default(),
             def_parents: vec![0],
+            redirects: crate::hash::FxMap::default(),
             requirements: crate::hash::FxMap::default(),
             infos: crate::hash::FxMap::default(),
         }
@@ -349,7 +361,27 @@ impl Engine {
 
     pub(super) fn stat_save_resolvers(&mut self, ctx: &NodeCtx) {
         if !ctx.stat.reqs.is_empty() {
-            self.stats.resolvers.insert(ctx.v, ctx.stat.reqs.clone());
+            self.stats.resolvers.insert(
+                ctx.v,
+                ctx.stat.reqs.iter().map(|r| (r.target, r.id)).collect(),
+            );
+        }
+    }
+
+    /// Go's addReplacement runs even if arcMap already scheduled the target.
+    pub(super) fn stat_replacement(&mut self, ctx: &mut NodeCtx, w: VertexId, from: u32) {
+        if from == 0 {
+            return;
+        }
+        let Some(r) = ctx.stat.reqs.iter_mut().find(|r| r.target == w) else {
+            return;
+        };
+        let parent = &mut self.stats.def_parents[r.id as usize];
+        if from < r.id && !r.has_parent && (*parent == 0 || *parent == from) {
+            *parent = from;
+            r.has_parent = true;
+        } else if from != r.id {
+            *self.stats.redirects.entry(ctx.v).or_default() += 1;
         }
     }
 
@@ -362,8 +394,8 @@ impl Engine {
         parent: u32,
         closed: bool,
     ) -> u32 {
-        let id = if let Some(&(_, id)) = ctx.stat.reqs.iter().find(|(x, _)| *x == w) {
-            id
+        let id = if let Some(r) = ctx.stat.reqs.iter().find(|r| r.target == w) {
+            r.id
         } else {
             let x = self.store.v(ctx.v);
             let origin = x.extra.as_ref().and_then(|e| e.previous).or(x.parent);
@@ -373,7 +405,11 @@ impl Engine {
                 .and_then(|ids| ids.iter().find(|(target, _)| *target == w))
                 .map(|&(_, id)| id);
             let id = inherited.unwrap_or_else(|| self.stat_next_def(ctx.stat.counting, parent));
-            ctx.stat.reqs.push((w, id));
+            ctx.stat.reqs.push(Resolver {
+                target: w,
+                id,
+                has_parent: parent != 0,
+            });
             id
         };
         if closed {
@@ -409,12 +445,19 @@ impl Engine {
         if self.stats.has(v, DETACHED) {
             return;
         }
+        let mut redirects = self.stats.redirects.get(&v).copied().unwrap_or_default();
         let mut count = local.iter().filter(|r| r.active()).count();
         let mut visible = None;
         while let Some(parent) = self.field_parent(v) {
             if !self.stats.has(parent, STATE) {
                 break;
             }
+            redirects += self
+                .stats
+                .redirects
+                .get(&parent)
+                .copied()
+                .unwrap_or_default();
             if visible.is_none() && !self.store.v(v).label.is_data() {
                 let mut ids = crate::hash::FxSet::default();
                 for c in &self.store.v(v).conjuncts {
@@ -436,6 +479,9 @@ impl Engine {
             v = parent;
         }
         let count = i64::try_from(count).unwrap_or(i64::MAX);
+        if count > 0 {
+            self.stats.counts.max_redirect = self.stats.counts.max_redirect.max(redirects);
+        }
         self.stats.counts.max_req_sets = self.stats.counts.max_req_sets.max(count);
     }
 

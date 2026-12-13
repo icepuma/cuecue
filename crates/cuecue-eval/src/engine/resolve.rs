@@ -417,10 +417,24 @@ impl Engine {
             // If an outer operand is already evaluating this node, its
             // lookup owns the disjunction and any missing-field error.
             let owner = self.store.deref(w);
-            if self.running_comp.is_some_and(|(v, ..)| v == owner)
-                && outer.is_none_or(|(target, _)| target != owner)
-            {
-                self.run_active_disjunction(owner);
+            if outer.is_none_or(|(target, _)| target != owner) {
+                // processRef requests fieldSetKnown. A selector that returns
+                // to a suspended resolver must first settle its alternatives,
+                // even if the field is present in the original arc list.
+                let suspended = self.store.v(owner).status == Status::Expanding
+                    && self.parked.last().is_some_and(|c| c.v != owner)
+                    && self
+                        .parked
+                        .iter()
+                        .rev()
+                        .find(|c| c.v == owner)
+                        .is_some_and(|c| c.resolver.is_some() && !c.disjunctions.is_empty());
+                if suspended {
+                    self.run_unstarted(owner, self.prog.pos(x));
+                }
+                if suspended || self.running_comp.is_some_and(|(v, ..)| v == owner) {
+                    self.run_active_disjunction(owner);
+                }
             }
             self.operand_source = outer;
             return Ok(w);
