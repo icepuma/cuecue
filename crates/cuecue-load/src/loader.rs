@@ -1316,7 +1316,11 @@ mod tests {
         let roots = loader.load_sources(&[]).unwrap();
         let lib = roots[0].import("mod.com/lib").unwrap();
         assert!(lib.incomplete);
-        assert!(!lib.files[1].parsed.diagnostics.is_empty());
+        assert!(
+            lib.files
+                .iter()
+                .any(|file| file.path == "lib/b.cue" && !file.parsed.diagnostics.is_empty())
+        );
         let sub = lib.import("mod.com/sub@v0:sub").unwrap();
         assert_eq!(sub.key(), "sub:sub");
         assert!(sub.files.iter().any(|f| f.path == "sub/new.cue"));
