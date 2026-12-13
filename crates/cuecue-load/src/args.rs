@@ -448,7 +448,7 @@ impl Loader<'_> {
             // the `auto` interpretation; `pb` has its own.
             let interpretation = scope.interpretation.or_else(|| {
                 let auto = [".json", ".yaml", ".yml", ".toml", ".xml"];
-                (!scope.protobuf && auto.contains(&extension(a).as_str()))
+                (scope.kind.is_none() && !scope.protobuf && auto.contains(&extension(a).as_str()))
                     .then_some(Interpretation::Auto)
             });
             // CUE read as a schema (`openapi+cue:`) is data to convert.

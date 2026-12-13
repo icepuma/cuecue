@@ -328,6 +328,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       when the total size exceeds the signed 64-bit limit.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
+- [x] Compare 57 import commands with Go CUE. Check mode selection,
+      directory filters, schema order, text placement, standard input,
+      format overrides and invalid inputs.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
 - [x] Load CUE packages with editor overlays. Resolve definitions, references and rename edits across module imports. Refresh diagnostics after edits and file changes.
 - [x] Support immediate and deferred code actions. Add, remove and toggle struct braces. Organize imports with scope and comment tracking. Use the same bounded text diff for formatting and actions.

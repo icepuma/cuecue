@@ -1,7 +1,4 @@
 //! `cuecue`: a command-line interface compatible with `cue` v0.18.0.
-//!
-//! Each subcommand matches `cue`'s flags, output bytes, error text and exit codes for what
-//! the `cuecue` embedding API supports; the rest fails with a "not yet supported" error.
 
 // `.cue` and data file extensions are case-sensitive in `cue` too.
 #![allow(
@@ -54,10 +51,6 @@ impl Fail {
             msg: msg.into(),
             code: 1,
         }
-    }
-
-    pub(crate) fn unsupported(what: &str) -> Fail {
-        Fail::new(format!("{what}: not yet supported by cuecue"))
     }
 }
 

@@ -109,10 +109,7 @@ pub(crate) fn run(cmd: &GetCmd) -> Result<()> {
         return Err(Fail::new("must specify at least one file"));
     }
     let env = Env::new()?;
-    let inp = input::classify(&env, files)?;
-    if inp.cue {
-        return Err(Fail::new("input must be individual files not packages"));
-    }
+    let inp = input::classify(&env, files, input::CueFiles::Reject)?;
     let cfg = crd::Config {
         target_language_version: crate::cmd_import::language_version(
             &env,
@@ -124,7 +121,7 @@ pub(crate) fn run(cmd: &GetCmd) -> Result<()> {
     let auto = group.is_empty();
     let mut groups = BTreeSet::new();
     let mut err = std::io::stderr().lock();
-    for d in &inp.data {
+    for d in &inp {
         let data = d.decode()?;
         let format = if d.kind() == cuecue_load::FileKind::Yaml {
             Format::Yaml

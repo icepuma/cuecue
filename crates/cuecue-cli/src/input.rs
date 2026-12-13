@@ -6,7 +6,7 @@ use std::io::{self, Read as _};
 
 use cuecue::{DataOptions, LoadConfig, Loader, OsFs};
 use cuecue_encoding::{Data, FileId};
-use cuecue_load::{FileKind, Interpretation, TagVar};
+use cuecue_load::{FileKind, TagVar};
 
 use crate::{Fail, Result};
 
@@ -22,12 +22,11 @@ pub(crate) struct DataFile {
     pub file: cuecue_load::DataFile,
 }
 
-/// The positional arguments as the loader reads them.
-#[derive(Debug, Default)]
-pub(crate) struct Inputs {
-    pub data: Vec<DataFile>,
-    /// CUE files or packages are among them.
-    pub cue: bool,
+/// Plain CUE files supply the schema for import. CRD extraction accepts only data.
+#[derive(Clone, Copy)]
+pub(crate) enum CueFiles {
+    Schema,
+    Reject,
 }
 
 /// The filesystem view: rooted at the module root (or the working directory), with the
@@ -75,9 +74,9 @@ pub(crate) fn absolute(p: &std::path::Path) -> std::io::Result<std::path::PathBu
     std::path::absolute(getwd()?.join(p))
 }
 
-/// Reads the positional arguments with the loader: the data files, and whether there is CUE.
-pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
-    let mut inp = Inputs::default();
+/// Load the data files and handle CUE sources separately.
+pub(crate) fn classify(env: &Env, args: &[String], cue: CueFiles) -> Result<Vec<DataFile>> {
+    let mut inp = Vec::new();
     if args.is_empty() {
         return Ok(inp);
     }
@@ -92,9 +91,16 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
         .map_err(|e| Fail::new(e.to_string()))?;
     let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
-    for inst in insts {
-        inp.cue |= !inst.files.is_empty();
-        for mut file in inst.data {
+    for mut inst in insts {
+        let data = std::mem::take(&mut inst.data);
+        if !inst.files.is_empty() {
+            if matches!(cue, CueFiles::Reject) {
+                return Err(Fail::new("input must be individual files not packages"));
+            }
+            // Go builds the CUE schema separately, without unifying the orphaned data.
+            ctx.build(&inst)?;
+        }
+        for mut file in data {
             let display = ctx.display(&file.path);
             let long_name = if display == "-" {
                 display.clone()
@@ -108,7 +114,7 @@ pub(crate) fn classify(env: &Env, args: &[String]) -> Result<Inputs> {
                 file.content = cuecue_load::Content::Text(ctx.export_json(v)?);
                 file.kind = FileKind::Json;
             }
-            inp.data.push(DataFile {
+            inp.push(DataFile {
                 display,
                 long_name,
                 file,
@@ -133,13 +139,6 @@ impl DataFile {
 
     pub(crate) fn kind(&self) -> FileKind {
         self.file.kind
-    }
-
-    /// The explicit interpretation (`jsonschema:`, `openapi:`), if any.
-    pub(crate) fn interp(&self) -> Option<Interpretation> {
-        self.file
-            .interpretation
-            .filter(|i| *i != Interpretation::Auto)
     }
 
     /// The qualifier that reads the file the same way (`yaml:`, `ini+flavor=git:`).
@@ -395,15 +394,21 @@ pub(crate) fn context(env: &Env) -> cuecue::Context {
     ctx
 }
 
-/// The `-l` labels of every document of the data files named by `args` (for `import`).
+/// The `-l` labels of each document before schema conversion.
 pub(crate) fn data_labels(
     env: &Env,
-    args: &[String],
+    d: &DataFile,
     opts: &DataOptions,
 ) -> Result<Vec<Option<Vec<String>>>> {
     let fs = OsFs::new(&env.root);
-    let loader = Loader::with_config(&fs, LoadConfig::new(env.cwd.clone()));
-    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
+    let mut cfg = LoadConfig::new(env.cwd.clone());
+    if d.display == "-" {
+        cfg.stdin = Some(d.src().to_owned());
+    }
+    let loader = Loader::with_config(&fs, cfg);
+    let insts = loader
+        .load(&[d.qualifier(), d.display.clone()])
+        .map_err(|e| Fail::new(e.to_string()))?;
     let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let mut out = Vec::new();

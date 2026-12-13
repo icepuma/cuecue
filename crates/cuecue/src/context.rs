@@ -383,7 +383,7 @@ impl Context {
             let src = df.text().unwrap_or_default();
             let fi = self.add_loaded_file(&df.path, src);
             let fid = cuecue_syntax::FileId(u32::try_from(fi).unwrap_or(u32::MAX));
-            if let Some((labels, t)) = self.whole_document(df.kind, opts, fi, src)? {
+            if let Some((labels, t)) = self.textproto_document(df.kind, opts, fi, src)? {
                 docs.push((labels, fi, t));
                 continue;
             }
@@ -486,23 +486,15 @@ impl Context {
         Ok(docs)
     }
 
-    /// The one document of a text file (`.txt`, `text:`: one string) or a textproto file,
-    /// with its labels; `None` for other kinds. Textproto is decoded against the schema in
-    /// one step (Go's `cfg.Schema`), and the text carries no positions, as in Go.
+    /// Decode textproto against its schema. The generated text has no positions.
     #[allow(clippy::type_complexity)]
-    fn whole_document(
+    fn textproto_document(
         &mut self,
         kind: cuecue_load::FileKind,
         opts: &DataOptions,
         fi: usize,
         src: &str,
     ) -> Result<Option<(Option<Vec<crate::data::Label>>, crate::data::Text)>, Error> {
-        if kind == cuecue_load::FileKind::Text {
-            let mut t = crate::data::Text::default();
-            t.map.push((0, 0));
-            crate::data::quote(&mut t.text, crate::data::strip_bom(src));
-            return Ok(Some((opts.path.is_empty().then(Vec::new), t)));
-        }
         if kind != cuecue_load::FileKind::Textproto {
             return Ok(None);
         }
