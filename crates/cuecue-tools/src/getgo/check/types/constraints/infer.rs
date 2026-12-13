@@ -7,6 +7,7 @@ use bindings::explicit_arguments;
 mod target;
 mod values;
 
+use super::methods::{self, Selection};
 use super::{Context, Expr, FieldList, Token, Ty, application, parameters, token};
 use crate::getgo::check::components;
 use crate::go::ast::FuncType;
@@ -21,6 +22,15 @@ struct Actual<'a> {
     x: &'a Expr,
     ty: Ty<'a>,
     untyped: Option<&'static str>,
+    addressable: bool,
+}
+
+impl<'a> Actual<'a> {
+    fn select(&self, name: &str, pkg: &str) -> Option<Selection<'a>> {
+        methods::select(&self.ty, self.addressable, |n, path| {
+            name == n && (crate::getgo::exported(n) || path == pkg)
+        })
+    }
 }
 
 pub(in crate::getgo::check) fn selector_error(
@@ -42,7 +52,17 @@ pub(in crate::getgo::check) fn selector_error(
     {
         arg.ty.text()
     } else {
-        return None;
+        let name = &sel.name;
+        return match arg.select(name, &pkg.import_path) {
+            Some(Selection::Pointer) => Some(format!(
+                "cannot call pointer method {name} on {}",
+                arg.ty.text()
+            )),
+            Some(Selection::Ambiguous) => {
+                Some(format!("ambiguous selector {}.{name}", file.expression(x)))
+            }
+            _ => None,
+        };
     };
     Some(format!(
         "{}.{} undefined (type {typ} has no field or method {})",
@@ -56,10 +76,11 @@ impl Context<'_> {
     pub(super) fn call(&mut self, expr: &Expr) {
         let call = self.ty(expr);
         let Expr::Call { fun, .. } = expr else { return };
-        let Some((owner, sig)) = call.function(fun) else {
+        let mut seen = BTreeSet::new();
+        let Some((owner, sig)) = call.function(fun, &mut seen) else {
             return;
         };
-        if let Err((pos, msg)) = call.infer(owner, sig, &mut BTreeSet::new()) {
+        if let Err((pos, msg)) = call.infer(owner, sig, &mut seen) {
             self.error(pos, msg);
         }
     }

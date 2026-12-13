@@ -10,7 +10,7 @@ impl Context<'_> {
             Expr::Call { fun, .. } => fun.unparen(),
             x => x,
         };
-        let Some((mut owner, sig)) = v.function(fun) else {
+        let Some((mut owner, sig)) = v.function(fun, &mut BTreeSet::new()) else {
             return;
         };
         let dest = target.map(|x| self.ty(x));

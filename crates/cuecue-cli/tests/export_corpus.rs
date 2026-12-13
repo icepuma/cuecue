@@ -1200,6 +1200,7 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
+    const METHODS: &[(&str, bool)] = include!("getgo/methods.rs");
     const HIGHER: &[(&str, bool)] = include!("getgo/higher.rs");
     const INFERENCE: &[(&str, bool)] = include!("getgo/inference.rs");
     const CONSTRAINTS: &[(&str, bool)] = include!("getgo/constraints.rs");
@@ -1216,6 +1217,7 @@ fn get_go_declarations() -> std::io::Result<()> {
         .iter()
         .chain(CONSTRAINTS)
         .chain(INFERENCE)
+        .chain(METHODS)
         .chain(HIGHER)
     {
         fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;

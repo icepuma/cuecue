@@ -1,6 +1,8 @@
 //! Types of expressions supplied to a generic call. A variable initialized
 //! by a constant takes its default type, while a const preserves its kind.
-use super::{Actual, BTreeSet, Expr, FuncType, Token, Ty, application, components, token};
+use super::{
+    Actual, BTreeSet, Expr, FuncType, Selection, Token, Ty, application, components, token,
+};
 use crate::{
     getgo::{Package, check::types::function},
     go::ast::Ident,
@@ -74,22 +76,44 @@ impl<'a> Ty<'a> {
         }
     }
 
-    pub(super) fn function(&self, fun: &'a Expr) -> Option<(Self, &'a FuncType)> {
-        let (pkg, name) = self.symbol(application(fun.unparen()).0)?;
+    fn member(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::Selector {x, ..} if !self.file.imports.contains_key(self.file.text(x)))
+    }
+
+    fn callable(self) -> Option<(Self, &'a FuncType)> {
+        if let Some(sig) = self.signature {
+            return Some((self, sig));
+        }
+        let owner = self.underlying();
+        let Expr::FuncType(sig) = owner.x else {
+            return None;
+        };
+        Some((owner, sig))
+    }
+
+    pub(super) fn function(
+        &self,
+        fun: &'a Expr,
+        seen: &mut BTreeSet<*const Expr>,
+    ) -> Option<(Self, &'a FuncType)> {
+        let fun = fun.unparen();
+        if self.member(fun) {
+            return self.at(fun).single(seen)?.ty.callable();
+        }
+        let (pkg, name) = self.symbol(application(fun).0)?;
         if let Some((file, sig)) = function(pkg, name) {
             return Some((self.rebind(pkg, file, fun), sig));
         }
         // A variable may hold a previously instantiated generic function.
         let v = pkg.value_decl(name)?;
         if let Some(t) = v.typ {
-            let owner = self.rebind(pkg, v.file, t).underlying();
-            let Expr::FuncType(sig) = owner.x else {
-                return None;
-            };
-            return Some((owner, sig));
+            return self.rebind(pkg, v.file, t).callable();
         }
         let init = v.initializer?.unparen();
         let caller = self.rebind(pkg, v.file, init);
+        if caller.member(init) {
+            return caller.single(seen)?.ty.callable();
+        }
         let (base, args) = application(init);
         let (pkg, name) = caller.symbol(base)?;
         let (file, sig) = function(pkg, name)?;
@@ -126,6 +150,7 @@ impl<'a> Ty<'a> {
             x: self.x,
             ty,
             untyped: None,
+            addressable: false,
         };
         let literal = |kind| {
             Some(Actual {
@@ -136,10 +161,11 @@ impl<'a> Ty<'a> {
                     _ => kind,
                 })?),
                 untyped: Some(kind),
+                addressable: false,
             })
         };
         if matches!(self.x, Expr::Index { .. } | Expr::IndexList { .. })
-            && let Some((mut owner, sig)) = self.function(self.x)
+            && let Some((mut owner, sig)) = self.function(self.x, seen)
             && let Some(list) = &sig.type_params
         {
             let args = application(self.x).1;
@@ -166,38 +192,38 @@ impl<'a> Ty<'a> {
                 signature: Some(typ),
                 ..self.clone()
             }),
-            Expr::Selector { x, sel } if !self.file.imports.contains_key(self.file.text(x)) => {
-                let mut owner = self.at(x).single(seen)?.ty.underlying();
-                if let Expr::Star { x, .. } = owner.x {
-                    owner = owner.at(x).underlying();
+            Expr::Selector { x, sel } if self.member(self.x) => {
+                let base = self.at(x).single(seen)?;
+                match base.select(&sel.name, &self.pkg.import_path)? {
+                    Selection::Field(ty, addressable) => Actual {
+                        addressable,
+                        ..typed(ty)
+                    },
+                    Selection::Method(method) => typed(Self {
+                        signature: Some(method.sig?),
+                        ..method.owner
+                    }),
+                    Selection::Pointer | Selection::Ambiguous => return None,
                 }
-                let Expr::StructType { fields, .. } = owner.x else {
-                    return None;
-                };
-                let field = fields
-                    .list
-                    .iter()
-                    .find(|f| f.names.iter().any(|id| id.name == sel.name))?;
-                typed(owner.at(field.typ.as_ref()?))
             }
             Expr::Ident(_) | Expr::Selector { .. } => {
                 let (pkg, name) = self.symbol(self.x)?;
                 if let Some(v) = pkg.value_decl(name) {
-                    if let Some(t) = v.typ {
+                    let mut value = if let Some(t) = v.typ {
                         typed(self.rebind(pkg, v.file, t))
                     } else {
                         let init = self.rebind(pkg, v.file, v.initializer?);
-                        let mut val = init
-                            .values(seen)?
+                        init.values(seen)?
                             .into_iter()
-                            .nth(v.result_index.unwrap_or(0))?;
-                        if v.token == Token::Var {
-                            val.untyped = None;
-                        }
-                        val
+                            .nth(v.result_index.unwrap_or(0))?
+                    };
+                    value.addressable = v.token == Token::Var;
+                    if value.addressable {
+                        value.untyped = None;
                     }
+                    value
                 } else {
-                    if let Some((decl, sig)) = self.function(self.x) {
+                    if let Some((decl, sig)) = self.function(self.x, seen) {
                         return Some(vec![typed(Self {
                             signature: Some(sig),
                             ..decl
@@ -215,7 +241,7 @@ impl<'a> Ty<'a> {
                 typed(self.at(t))
             }
             Expr::Call { fun, args, .. } => {
-                if let Some((owner, sig)) = self.function(fun) {
+                if let Some((owner, sig)) = self.function(fun, seen) {
                     let decl = self.infer(owner, sig, seen).ok()??;
                     return Some(
                         components(sig.results.as_ref()?)
@@ -274,12 +300,32 @@ impl<'a> Ty<'a> {
                 ..
             }
             | Expr::Index { x, .. } => {
-                let u = self.at(x).single(seen)?.ty.underlying();
+                let base = self.at(x).single(seen)?;
+                let u = base.ty.underlying();
                 match u.x {
-                    Expr::ArrayType { elt: t, .. }
-                    | Expr::MapType { value: t, .. }
-                    | Expr::Star { x: t, .. }
-                    | Expr::ChanType { value: t, .. } => typed(u.at(t)),
+                    Expr::ArrayType { len, elt, .. } => Actual {
+                        addressable: len.is_none() || base.addressable,
+                        ..typed(u.at(elt))
+                    },
+                    Expr::Star { x: t, .. } => {
+                        let ty = u.at(t);
+                        let ty = if matches!(self.x, Expr::Index { .. }) {
+                            let array = ty.underlying();
+                            let Expr::ArrayType { elt, .. } = array.x else {
+                                return None;
+                            };
+                            array.at(elt)
+                        } else {
+                            ty
+                        };
+                        Actual {
+                            addressable: true,
+                            ..typed(ty)
+                        }
+                    }
+                    Expr::MapType { value: t, .. } | Expr::ChanType { value: t, .. } => {
+                        typed(u.at(t))
+                    }
                     Expr::Ident(n) if n.name == "string" => typed(self.at(basic("byte")?)),
                     _ => return None,
                 }
@@ -306,6 +352,12 @@ impl<'a> Ty<'a> {
             }
             _ => return None,
         };
+        if matches!(
+            self.x,
+            Expr::Unary { .. } | Expr::Binary { .. } | Expr::Call { .. }
+        ) {
+            arg.addressable = false;
+        }
         arg.x = self.x;
         Some(vec![arg])
     }

@@ -56,10 +56,10 @@ pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) 
     s
 }
 
-struct Method<'a> {
+pub(super) struct Method<'a> {
     name: &'a str,
-    owner: Ty<'a>,
-    sig: Option<&'a FuncType>,
+    pub(super) owner: Ty<'a>,
+    pub(super) sig: Option<&'a FuncType>,
 }
 
 impl<'a> Method<'a> {
@@ -122,8 +122,8 @@ pub(super) fn missing_in_set<'a>(
     })
 }
 
-enum Selection<'a> {
-    Field,
+pub(super) enum Selection<'a> {
+    Field(Ty<'a>, bool),
     Pointer,
     Ambiguous,
     Method(Method<'a>),
@@ -184,17 +184,25 @@ fn declared<'a>(
     None
 }
 
-// Search one embedding depth at a time. Two paths at the same depth
-// can make a selector ambiguous, even if they reach the same declaration.
 fn lookup<'a>(actual: &Ty<'a>, want: &Method<'a>, fold: bool) -> Option<Selection<'a>> {
-    let matches = |name: &str, pkg: &str| {
+    select(actual, false, |name, pkg| {
         if fold {
             name.eq_ignore_ascii_case(want.name)
         } else {
             name == want.name && (exported(name) || pkg == want.owner.pkg.import_path)
         }
-    };
-    let mut level = vec![(actual.clone(), false)];
+    })
+}
+
+// Search one embedding depth at a time. Two paths at the same depth
+// can make a selector ambiguous, even if they reach the same declaration.
+// An addressable receiver permits the same pointer methods as &receiver.
+pub(super) fn select<'a>(
+    actual: &Ty<'a>,
+    addressable: bool,
+    matches: impl Fn(&str, &str) -> bool + Copy,
+) -> Option<Selection<'a>> {
+    let mut level = vec![(actual.clone(), addressable)];
     let mut seen = BTreeSet::new();
     while !level.is_empty() {
         let mut next = Vec::new();
@@ -224,13 +232,14 @@ fn lookup<'a>(actual: &Ty<'a>, want: &Method<'a>, fold: bool) -> Option<Selectio
                 match base.x.unparen() {
                     Expr::StructType { fields, .. } => {
                         for f in &fields.list {
-                            let embed = f.typ.as_ref().filter(|_| f.names.is_empty());
+                            let Some(t) = &f.typ else { continue };
+                            let embed = f.names.is_empty().then_some(t);
                             if f.names
                                 .iter()
                                 .chain(embed.and_then(embedded))
                                 .any(|id| matches(&id.name, &base.pkg.import_path))
                             {
-                                hit = Some(Selection::Field);
+                                hit = Some(Selection::Field(base.at(t), indirect));
                                 break;
                             }
                             if let Some(x) = embed {
@@ -290,7 +299,7 @@ pub(super) fn missing<'a>(actual: &Ty<'a>, required: &Methods<'a>) -> Option<Str
             ));
         }
         match lookup(actual, &want, false) {
-            Some(Selection::Field) => Some(format!(
+            Some(Selection::Field(..)) => Some(format!(
                 "({}.{name} is a field, not a method)",
                 actual.text()
             )),
