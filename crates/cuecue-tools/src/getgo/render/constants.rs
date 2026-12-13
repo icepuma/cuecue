@@ -490,6 +490,7 @@ struct Binding<'a> {
     index: usize,
     typ: Option<&'a Expr>,
     initializer: Option<&'a Expr>,
+    result_index: Option<usize>,
 }
 
 impl crate::getgo::Package {
@@ -517,12 +518,16 @@ impl crate::getgo::Package {
                     }
                     if let Some(i) = names.iter().position(|n| n.name == name) {
                         let (typ, values) = last?;
+                        let result_index =
+                            (*tok == Token::Var && names.len() > 1 && values.len() == 1)
+                                .then_some(i);
                         return Some(Binding {
                             file,
                             token: *tok,
                             index,
                             typ: typ.as_ref(),
-                            initializer: values.get(i),
+                            initializer: values.get(if result_index.is_some() { 0 } else { i }),
+                            result_index,
                         });
                     }
                 }

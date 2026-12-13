@@ -952,6 +952,7 @@ fn get_go_target_layout() -> std::io::Result<()> {
         };
         for (pkg, valid) in [
             ("./layout", true),
+            ("./calls", true),
             ("./large", arch == "amd64"),
             ("./indirect", false),
             ("./nonconstant", false),

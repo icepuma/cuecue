@@ -1,6 +1,8 @@
 //! Go's unsafe builtins inspect the operand type without executing its initializer.
+mod calls;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Token, Writer, basic};
 use crate::getgo::{FieldList, target::Layout};
+use calls::{Function, Named};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -18,7 +20,11 @@ pub(super) fn operation<'a>(s: Scope<'_>, fun: &'a Expr) -> Option<&'a str> {
 // may refer to its enclosing type, so follow its element only on demand.
 type Names<'a> = BTreeSet<(&'a str, &'a str)>;
 
+#[derive(Clone)]
 struct Argument<'a> {
+    // Reuse a checked operand when substituting a result type. Re-evaluating
+    // both the argument and result at every nested call is exponential.
+    inferred: Option<Rc<Shape<'a>>>,
     operand: Operand<'a>,
     caller: Rc<Names<'a>>,
 }
@@ -52,15 +58,18 @@ enum Kind<'a> {
     Basic(&'a str),
     Untyped(Token),
     Pointer(Operand<'a>),
-    Indexed(Operand<'a>),
+    Slice(Operand<'a>),
+    Map(Operand<'a>, Operand<'a>),
+    Channel(Operand<'a>),
     Array(Operand<'a>, u64),
-    Function(Option<Operand<'a>>),
+    Function(Function<'a>),
     Struct(Rc<[Field<'a>]>, Operand<'a>),
     Other,
 }
 
 #[derive(Clone)]
 struct Shape<'a> {
+    named: Option<Rc<Named<'a>>>,
     layout: Layout,
     kind: Kind<'a>,
 }
@@ -104,6 +113,11 @@ fn declaration_mode(pkg: &crate::getgo::Package, name: &str) -> Mode {
     }
 }
 
+enum Selection<'a> {
+    Field(u64, Operand<'a>),
+    Method(Function<'a>),
+}
+
 struct Measure<'w, 'a> {
     writer: &'w mut Writer<'a>,
     iota: usize,
@@ -145,7 +159,10 @@ impl<'a> Writer<'a> {
                 let Expr::Selector { x, sel } = x else {
                     return None;
                 };
-                Some(m.field(&o.at(x), &sel.name, true)?.0)
+                let Selection::Field(offset, _) = m.select(&o.at(x), &sel.name, true)? else {
+                    return None;
+                };
+                Some(offset)
             }
             _ => None,
         }
@@ -159,6 +176,7 @@ impl<'a> Measure<'_, 'a> {
 
     fn scalar(&self, name: &'a str) -> Option<Shape<'a>> {
         Some(Shape {
+            named: None,
             layout: self.writer.e.target.basic(name)?,
             kind: Kind::Basic(name),
         })
@@ -177,10 +195,13 @@ impl<'a> Measure<'_, 'a> {
                 return self.array(o);
             }
             Expr::StructType { fields, .. } => return self.structure(o, fields),
-            Expr::FuncType(typ) | Expr::FuncLit { typ, .. } => Kind::Function(result_type(o, typ)),
-            Expr::MapType { value, .. } | Expr::ChanType { value, .. } => {
-                Kind::Indexed(o.typ(value))
-            }
+            Expr::FuncType(typ) | Expr::FuncLit { typ, .. } => Kind::Function(Function {
+                decl: o.clone(),
+                typ,
+            }),
+            Expr::MapType { key, value, .. } => Kind::Map(o.typ(key), o.typ(value)),
+            Expr::ChanType { value, .. } => Kind::Channel(o.typ(value)),
+            Expr::TypeAssert { typ: Some(t), .. } => return self.shape(&o.typ(t)),
             Expr::InterfaceType { .. } => return self.scalar("any"),
             Expr::Star { x, .. } if o.is_type => Kind::Pointer(o.typ(x)),
             Expr::Unary {
@@ -192,7 +213,7 @@ impl<'a> Measure<'_, 'a> {
                 op: Token::Arrow,
                 ..
             } => {
-                let (Kind::Pointer(t) | Kind::Indexed(t)) = self.shape(&o.at(x))?.kind else {
+                let (Kind::Pointer(t) | Kind::Channel(t)) = self.shape(&o.at(x))?.kind else {
                     return None;
                 };
                 return self.shape(&t);
@@ -204,13 +225,19 @@ impl<'a> Measure<'_, 'a> {
                 }
                 let slice = matches!(o.expr, Expr::Slice { .. });
                 match base.kind {
-                    Kind::Indexed(t) | Kind::Array(t, _) if slice => {
+                    Kind::Slice(t) | Kind::Array(t, _) if slice => {
                         return Some(Shape {
+                            named: None,
                             layout: word.array(3)?,
-                            kind: Kind::Indexed(t),
+                            kind: Kind::Slice(t),
                         });
                     }
-                    Kind::Indexed(t) | Kind::Array(t, _) => return self.shape(&t),
+                    Kind::Slice(t) | Kind::Array(t, _) | Kind::Map(_, t) => return self.shape(&t),
+                    Kind::Function(mut f) => {
+                        f.explicit(o, self.seen)?;
+                        base.kind = Kind::Function(f);
+                        return Some(base);
+                    }
                     Kind::Basic("string") | Kind::Untyped(Token::String) => {
                         return self.scalar(if slice { "string" } else { "byte" });
                     }
@@ -225,6 +252,8 @@ impl<'a> Measure<'_, 'a> {
             }
             Expr::Call { fun, .. } if operation(s, fun).is_some() => return self.scalar("uintptr"),
             Expr::Call { fun, args, .. } => match basic(fun) {
+                Some("min" | "max") => return self.common(o, args),
+                Some("append") => return self.shape(&o.at(args.first()?)),
                 Some("new") => Kind::Pointer(o.typ(args.first()?)),
                 Some("complex") => {
                     let narrow = args.iter().any(|arg| {
@@ -243,11 +272,17 @@ impl<'a> Measure<'_, 'a> {
                     return self.scalar(if narrow { "float32" } else { "float64" });
                 }
                 Some("make") => return self.shape(&o.typ(args.first()?)),
-                Some("len" | "cap") => return self.scalar("int"),
+                Some("len" | "cap" | "copy") => return self.scalar("int"),
                 _ => {
-                    let f = self.shape(&o.typ(fun))?;
-                    if let Kind::Function(Some(t)) = f.kind {
-                        return self.shape(&t);
+                    let f = self.callee(o, fun)?;
+                    if let Kind::Function(func) = &f.kind
+                        && !self.is_conversion(o, fun)
+                    {
+                        let mut results = self.results(o, func.clone())?;
+                        if results.len() != 1 {
+                            return None;
+                        }
+                        return self.shape(&results.pop()?);
                     }
                     return Some(f);
                 }
@@ -256,6 +291,9 @@ impl<'a> Measure<'_, 'a> {
                 // Resolve T in the caller's scope, before entering this
                 // declaration. Box[Box[int]] is not a recursive definition.
                 let arg = o.params.get(n.name.as_str())?;
+                if let Some(shape) = &arg.inferred {
+                    return Some((**shape).clone());
+                }
                 let saved = std::mem::replace(self.seen, (*arg.caller).clone());
                 let result = self.shape(&arg.operand);
                 *self.seen = saved;
@@ -263,6 +301,7 @@ impl<'a> Measure<'_, 'a> {
             }
             Expr::Ident(n) if n.name == "iota" => {
                 return Some(Shape {
+                    named: None,
                     layout: word,
                     kind: Kind::Untyped(Token::Int),
                 });
@@ -278,9 +317,12 @@ impl<'a> Measure<'_, 'a> {
                     return self.named(o, pkg, name);
                 }
                 match o.expr {
-                    Expr::Selector { x, sel } => {
-                        let (_, member) = self.field(&o.at(x), &sel.name, false)?;
-                        return self.shape(&member);
+                    Expr::Selector { x, sel } => match self.select(&o.at(x), &sel.name, false)? {
+                        Selection::Method(method) => Kind::Function(method),
+                        Selection::Field(_, member) => return self.shape(&member),
+                    },
+                    Expr::Index { x, .. } | Expr::IndexList { x, .. } if basic(x).is_some() => {
+                        return self.named(o, s.pkg, basic(x)?);
                     }
                     Expr::Ident(n) => {
                         return self
@@ -293,7 +335,11 @@ impl<'a> Measure<'_, 'a> {
             Expr::Binary { x, op, y, .. } => return self.binary(o, x, *op, y),
             _ => return None,
         };
-        Some(Shape { layout: word, kind })
+        Some(Shape {
+            named: None,
+            layout: word,
+            kind,
+        })
     }
 
     fn binary(
@@ -323,14 +369,7 @@ impl<'a> Measure<'_, 'a> {
         let right = self.shape(&o.at(y))?;
         // Untyped numbers take the type of the other operand, or the
         // widest untyped numeric kind if both operands are untyped.
-        let rank = |kind: &Kind<'_>| match kind {
-            Kind::Untyped(Token::Imag) => 3,
-            Kind::Untyped(Token::Float) => 2,
-            Kind::Untyped(Token::Char) => 1,
-            Kind::Untyped(_) => 0,
-            _ => 4,
-        };
-        Some(if rank(&left.kind) < rank(&right.kind) {
+        Some(if left.rank() < right.rank() {
             right
         } else {
             left
@@ -484,8 +523,9 @@ impl<'a> Measure<'_, 'a> {
         let elem = o.typ(elt);
         let Some(len) = len else {
             return Some(Shape {
+                named: None,
                 layout: self.writer.e.target.word().array(3)?,
-                kind: Kind::Indexed(elem),
+                kind: Kind::Slice(elem),
             });
         };
         let count = if matches!(len.as_ref(), Expr::Ellipsis { .. }) {
@@ -509,6 +549,7 @@ impl<'a> Measure<'_, 'a> {
                 .array_bound(o.scope, len, self.iota, self.seen, false)?
         };
         Some(Shape {
+            named: None,
             layout: self.shape(&elem)?.layout.array(count)?,
             kind: Kind::Array(elem, count),
         })
@@ -537,18 +578,14 @@ impl<'a> Measure<'_, 'a> {
             }
         }
         Some(Shape {
+            named: None,
             layout: layout.finish(last_zero)?,
             kind: Kind::Struct(members.into(), o.clone()),
         })
     }
 
     // Go looks for promoted fields one embedding level at a time.
-    fn field(
-        &mut self,
-        o: &Operand<'a>,
-        name: &str,
-        offset_only: bool,
-    ) -> Option<(u64, Operand<'a>)> {
+    fn select(&mut self, o: &Operand<'a>, name: &str, offset_only: bool) -> Option<Selection<'a>> {
         let mut level = vec![(0u64, o.clone(), false)];
         let mut root = None;
         let mut visited = BTreeSet::new();
@@ -564,6 +601,16 @@ impl<'a> Measure<'_, 'a> {
                 if !visited.insert(std::ptr::from_ref(owner.expr)) {
                     continue;
                 }
+                if !offset_only
+                    && let Some(named) = shape.named
+                    && let Some(method) = named.method(&owner, name)
+                {
+                    if result.is_some() {
+                        return None;
+                    }
+                    result = Some((Selection::Method(method), false));
+                    continue;
+                }
                 let Kind::Struct(fields, typ) = shape.kind else {
                     continue;
                 };
@@ -574,13 +621,13 @@ impl<'a> Measure<'_, 'a> {
                         if result.is_some() {
                             return None;
                         }
-                        result = Some((offset, f.operand.clone(), indirect));
+                        result = Some((Selection::Field(offset, f.operand.clone()), indirect));
                     } else if f.embedded {
                         next.push((offset, f.operand.clone(), indirect));
                     }
                 }
             }
-            if let Some((offset, member, indirect)) = result {
+            if let Some((member, indirect)) = result {
                 if offset_only && indirect {
                     let t = root?;
                     let base = crate::getgo::tags::expr_name(t.scope.file, t.expr, &mut |n| {
@@ -592,7 +639,7 @@ impl<'a> Measure<'_, 'a> {
                     ));
                     return None;
                 }
-                return Some((offset, member));
+                return Some(member);
             }
             level = next;
         }
@@ -615,6 +662,7 @@ impl<'a> Measure<'_, 'a> {
             )
         {
             return Some(Shape {
+                named: None,
                 layout: Layout { size: 0, align: 8 },
                 kind: Kind::Other,
             });
@@ -625,6 +673,7 @@ impl<'a> Measure<'_, 'a> {
         }
         let mut params = BTreeMap::new();
         let mut inferred_variable = false;
+        let mut result_index = None;
         let declaration = pkg.type_spec(name);
         let (file, expr, is_type) = if let Some((
             file,
@@ -634,28 +683,15 @@ impl<'a> Measure<'_, 'a> {
         )) = declaration
         {
             if let Some(list) = type_params {
-                let args = match o.expr {
-                    Expr::Index { index, .. } => std::slice::from_ref(index.as_ref()),
-                    Expr::IndexList { indices, .. } => indices.as_slice(),
-                    _ => return None,
-                };
+                let args = calls::indices(o.expr);
                 if list.num_fields() != args.len() {
                     return None;
                 }
-                let names = list.list.iter().flat_map(|f| &f.names);
-                let caller = Rc::new(self.seen.clone());
-                for (n, arg) in names.zip(args) {
-                    params.insert(
-                        n.name.as_str(),
-                        Argument {
-                            operand: o.typ(arg),
-                            caller: caller.clone(),
-                        },
-                    );
-                }
+                params = o.bindings(list, &Rc::new(self.seen.clone()));
             }
             (file, typ, true)
         } else if let Some(v) = pkg.value_decl(name) {
+            result_index = v.result_index;
             inferred_variable = v.token == Token::Var && v.typ.is_none();
             (v.file, v.typ.or(v.initializer)?, v.typ.is_some())
         } else {
@@ -674,9 +710,12 @@ impl<'a> Measure<'_, 'a> {
                             params: Rc::default(),
                             ..o.clone()
                         };
+                        let mut func = Function { decl: callee, typ };
+                        func.explicit(o, self.seen)?;
                         return Some(Shape {
+                            named: None,
                             layout: self.writer.e.target.word(),
-                            kind: Kind::Function(result_type(&callee, typ)),
+                            kind: Kind::Function(func),
                         });
                     }
                 }
@@ -687,21 +726,48 @@ impl<'a> Measure<'_, 'a> {
         if !self.seen.insert(key) {
             return None;
         }
-        let shape = self.shape(&Operand {
+        let operand = Operand {
             scope: Scope { pkg, file },
             expr,
             is_type,
             params: Rc::new(params),
-        });
+        };
+        let shape = if let Some(index) = result_index {
+            self.tuple(&operand)
+                .and_then(|values| self.shape(values.get(index)?))
+        } else {
+            self.shape(&operand)
+        };
         self.seen.remove(&key);
         let mut shape = shape?;
-        if inferred_variable && let Kind::Untyped(t) = shape.kind {
-            shape.kind = Kind::Basic(default_type(t)?);
+        if inferred_variable {
+            shape = shape.defaulted();
         }
         if declaration.is_some()
             && let Kind::Struct(_, typ) = &mut shape.kind
         {
             *typ = o.clone();
+        }
+        if let Some((
+            _,
+            Spec::Type {
+                assign,
+                type_params,
+                ..
+            },
+        )) = declaration
+            && *assign == crate::go::token::NO_POS
+        {
+            shape.named = Some(Rc::new(Named {
+                pkg,
+                name,
+                arguments: type_params
+                    .iter()
+                    .flat_map(|list| &list.list)
+                    .flat_map(|field| &field.names)
+                    .filter_map(|n| operand.params.get(n.name.as_str()).cloned())
+                    .collect(),
+            }));
         }
         if concrete {
             self.layouts.insert(key, shape.clone());
@@ -710,8 +776,24 @@ impl<'a> Measure<'_, 'a> {
     }
 }
 
-fn result_type<'a>(o: &Operand<'a>, typ: &'a crate::go::ast::FuncType) -> Option<Operand<'a>> {
-    Some(o.typ(typ.results.as_ref()?.list.first()?.typ.as_ref()?))
+impl Shape<'_> {
+    fn defaulted(mut self) -> Self {
+        if let Kind::Untyped(t) = self.kind
+            && let Some(name) = default_type(t)
+        {
+            self.kind = Kind::Basic(name);
+        }
+        self
+    }
+    fn rank(&self) -> u8 {
+        match self.kind {
+            Kind::Untyped(Token::Imag) => 3,
+            Kind::Untyped(Token::Float) => 2,
+            Kind::Untyped(Token::Char) => 1,
+            Kind::Untyped(_) => 0,
+            _ => 4,
+        }
+    }
 }
 
 fn default_type(t: Token) -> Option<&'static str> {

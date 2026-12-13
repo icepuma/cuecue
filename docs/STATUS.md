@@ -263,8 +263,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Count bytes in constant strings. Compute `len` and `cap` for arrays and array pointers.
       Check calls and channel receives in array expressions. Preserve inferred
       array elements when removing function bodies, as Go CUE does.
+- [x] Infer call results for Go layout constants. Compare 76 calls with Go CUE
+      on Linux 386, amd64, arm64 and js/wasm. Include generic methods, tuple
+      results, variadic calls, interface constraints and indexed functions.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
-      type inference for calls and Go diagnostics for invalid expressions.
+      constraint validation and Go diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
 - [x] Load CUE packages with editor overlays. Resolve definitions, references and rename edits across module imports. Refresh diagnostics after edits and file changes.
 - [x] Support immediate and deferred code actions. Add, remove and toggle struct braces. Organize imports with scope and comment tracking. Use the same bounded text diff for formatting and actions.

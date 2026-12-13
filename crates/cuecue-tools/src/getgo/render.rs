@@ -476,6 +476,49 @@ impl<'a> Writer<'a> {
             || self.e.exclusions.iter().any(|r| r.is_match(name))
     }
 
+    // go/types uses strict comparability for interface type sets. A union
+    // must contain only comparable terms. Embedded constraints intersect,
+    // so any comparable restriction makes the intersection comparable.
+    fn comparable(&self, s: Scope<'a>, x: &'a Expr, seen: &mut BTreeSet<*const Expr>) -> bool {
+        let (s, x) = s.underlying(self.e, x);
+        let x = x.unparen();
+        let key = std::ptr::from_ref(x);
+        if !seen.insert(key) {
+            return true;
+        }
+        let result = match x {
+            Expr::Ident(n) => self.params.get(n.name.as_str()).map_or_else(
+                || !matches!(n.name.as_str(), "any" | "error"),
+                |constraint| self.comparable(s, constraint, seen),
+            ),
+            Expr::Star { .. } | Expr::ChanType { .. } => true,
+            Expr::ArrayType {
+                elt, len: Some(_), ..
+            }
+            | Expr::Unary {
+                op: token::Token::Tilde,
+                x: elt,
+                ..
+            } => self.comparable(s, elt, seen),
+            Expr::StructType { fields, .. } => fields
+                .list
+                .iter()
+                .all(|f| f.typ.as_ref().is_some_and(|t| self.comparable(s, t, seen))),
+            Expr::Binary {
+                x,
+                op: token::Token::Or,
+                y,
+                ..
+            } => self.comparable(s, x, seen) && self.comparable(s, y, seen),
+            Expr::InterfaceType { methods, .. } => methods.list.iter().any(|f| {
+                f.names.is_empty() && f.typ.as_ref().is_some_and(|t| self.comparable(s, t, seen))
+            }),
+            _ => false,
+        };
+        seen.remove(&key);
+        result
+    }
+
     fn typ(&mut self, s: Scope<'a>, x: &'a Expr) -> Option<String> {
         if let Some((pkg, name)) = s.named(self.e, x) {
             if let Some((file, expr, true)) = pkg.decl(name) {
@@ -521,7 +564,11 @@ impl<'a> Writer<'a> {
         match x {
             Expr::Ident(n) if self.params.contains_key(n.name.as_str()) => {
                 let t = self.params.remove(n.name.as_str())?;
-                let v = self.typ(s, t);
+                let v = if self.comparable(s, t, &mut BTreeSet::new()) {
+                    self.typ(s, t)
+                } else {
+                    Some("_".into())
+                };
                 self.params.insert(&n.name, t);
                 v
             }
@@ -572,6 +619,9 @@ impl<'a> Writer<'a> {
                 Some(format!("{{[string]: {elem}}}"))
             }
             Expr::InterfaceType { methods, .. } => {
+                if !self.comparable(s, x, &mut BTreeSet::new()) {
+                    return Some("_".into());
+                }
                 let mut terms = Vec::new();
                 for f in &methods.list {
                     if f.names.is_empty()
