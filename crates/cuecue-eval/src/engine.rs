@@ -64,9 +64,9 @@ pub(crate) struct PkgEntry {
     pub(crate) scope: String,
     /// The package value, created on first use.
     pub(crate) root: Option<VertexId>,
-    /// The vertex the package's files are compiled in the scope of (Go's
-    /// `Instance.Build`): its environment encloses the package's.
-    pub(crate) outer: Option<VertexId>,
+    /// Enclosing environments, independent of the package's own fields.
+    pub(crate) outer: Option<EnvId>,
+    pub(crate) infer_builtins: bool,
     /// Values unified into the package value besides its files.
     pub(crate) values: Vec<VertexId>,
 }
@@ -321,18 +321,9 @@ impl Engine {
         let root = self.store.new_vertex(Label::index(0), None);
         self.store.vm(root).arc_type = crate::ir::ArcType::Member;
         if let Some(entry) = self.pkgs.get(idx).cloned() {
-            let up = entry.outer.map(|o| {
-                self.store.new_env(Env {
-                    up: None,
-                    vertex: o,
-                    label: None,
-                })
-            });
-            let env = self.store.new_env(Env {
-                up,
-                vertex: root,
-                label: None,
-            });
+            // The file struct creates the package frame when it is evaluated.
+            // Its input environment is the enclosing scope.
+            let env = entry.outer.unwrap_or_else(|| self.new_env(None, root));
             if let Some(b) = entry.builtin {
                 // Go evaluates a builtin package in an `OpContext` of its own.
                 self.stat_detached(root);

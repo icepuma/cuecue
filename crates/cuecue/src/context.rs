@@ -30,6 +30,23 @@ impl Value {
     }
 }
 
+/// Options for compiling an in-memory CUE file.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CompileOptions<'a> {
+    /// Resolve free names in this value and its ancestors, from this context.
+    pub scope: Option<Value>,
+    /// Package identity for hidden fields. Empty uses the file's package.
+    pub import_path: &'a str,
+    /// Resolve unbound identifiers to uniquely named builtin packages.
+    pub infer_builtins: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SourceMode<'a> {
+    Data(Option<&'a str>),
+    Cue(CompileOptions<'a>),
+}
+
 struct SrcFile {
     display: String,
     /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
@@ -810,7 +827,7 @@ impl Context {
             map: f.map.clone(),
             remap: t.map.clone(),
         });
-        self.compile_file(fi, &t.text, scope)
+        self.compile_file(fi, &t.text, SourceMode::Data(scope))
     }
 
     /// Compiles in-memory CUE source as its own anonymous package, such as CUE converted
@@ -819,7 +836,7 @@ impl Context {
     /// resolve; other imports do not.
     pub fn compile_source(&mut self, display: &str, src: &str) -> Result<Value, Error> {
         let fi = self.add_file(display.to_owned(), src, vec![(0, 0)]);
-        self.compile_file(fi, src, None)
+        self.compile_file(fi, src, SourceMode::Data(None))
     }
 
     /// [`Context::compile_source`] for CUE generated from `orig` (such as a JSON Schema):
@@ -836,11 +853,38 @@ impl Context {
             return self.compile_source(display, src);
         }
         let fi = self.add_file(display.to_owned(), orig, map.to_vec());
-        self.compile_file(fi, src, None)
+        self.compile_file(fi, src, SourceMode::Data(None))
     }
 
-    /// Parses and compiles `text`, registered as file `fi`, as an anonymous package.
-    fn compile_file(&mut self, fi: usize, text: &str, scope: Option<&str>) -> Result<Value, Error> {
+    /// Compile one CUE file with Go's `Scope`, `ImportPath` and `InferBuiltins`
+    /// options. The name is used verbatim in diagnostics. Imports resolve
+    /// against the context's builtin packages.
+    pub fn compile_str_with(
+        &mut self,
+        name: &str,
+        src: &str,
+        options: CompileOptions<'_>,
+    ) -> Result<Value, Error> {
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        self.compile_file(fi, src, SourceMode::Cue(options))
+    }
+
+    fn scope_chain(&self, mut current: Option<Value>) -> Vec<VertexId> {
+        let mut scopes = Vec::new();
+        while let Some(v) = current {
+            scopes.push(v.0);
+            current = self.parent(v);
+        }
+        scopes.reverse();
+        scopes
+    }
+
+    fn compile_file(
+        &mut self,
+        fi: usize,
+        text: &str,
+        mode: SourceMode<'_>,
+    ) -> Result<Value, Error> {
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
         let parsed = cuecue_syntax::parse_file_with(
             text,
@@ -873,16 +917,36 @@ impl Context {
         let ast = &parsed.ast;
         let mut map: HashMap<String, PkgId> = HashMap::new();
         for spec in &ast[ast.file.imports] {
-            let path = spec.path.text(text);
-            let path = path.trim_matches('"');
-            if let Some(p) = self.rt.builtin_package(path) {
-                map.insert(path.to_owned(), p);
+            if let Some(path) = cuecue_syntax::scope::go_unquote(spec.path.text(text))
+                && let Some(p) = self.rt.builtin_package(&path)
+            {
+                map.insert(path, p);
             }
         }
+        let package;
+        let scope = match mode {
+            SourceMode::Data(scope) => scope.unwrap_or(&key),
+            SourceMode::Cue(opts) => {
+                let scopes = self.scope_chain(opts.scope);
+                self.rt
+                    .set_package_context(id, &scopes, opts.infer_builtins);
+                if opts.import_path.is_empty() {
+                    package = match ast.file.package.map(|p| ast.name(p.name)) {
+                        None | Some("_") => "_".to_owned(),
+                        Some(name) => format!(":{name}"),
+                    };
+                    &package
+                } else {
+                    opts.import_path
+                }
+            }
+        };
+        // Standalone files use the current language version, independently
+        // of any module loaded earlier in this context.
         self.rt.set_data_mode(true);
         let errs = self
             .rt
-            .compile_package(id, scope.unwrap_or(&key), &srcs, &|p| map.get(p).copied());
+            .compile_package(id, scope, &srcs, &|p| map.get(p).copied());
         self.rt.set_data_mode(false);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
@@ -950,13 +1014,7 @@ impl Context {
                 ));
             }
         }
-        let mut scopes = Vec::new();
-        let mut current = Some(scope);
-        while let Some(v) = current {
-            scopes.push(v.0);
-            current = self.parent(v);
-        }
-        scopes.reverse();
+        let scopes = self.scope_chain(Some(scope));
         let source = SourceFile {
             file,
             ast: &p.ast,

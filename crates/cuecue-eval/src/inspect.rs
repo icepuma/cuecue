@@ -1,6 +1,7 @@
 //! Introspection of evaluated values, for schema export and code generation (Go's
 //! `cue.Value.Fields`, `Expr`, `Default`, `IncompleteKind`, `ReferencePath`, `Attribute`, ...).
 
+mod compare;
 mod dep;
 mod equal;
 mod expr;

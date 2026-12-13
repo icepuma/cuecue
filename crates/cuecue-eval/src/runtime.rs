@@ -115,6 +115,7 @@ impl Runtime {
             scope: String::new(),
             root: None,
             outer: None,
+            infer_builtins: false,
             values: Vec::new(),
         });
         PkgId(u32::try_from(self.eng.pkgs.len() - 1).unwrap_or(u32::MAX))
@@ -168,19 +169,19 @@ impl Runtime {
         imports: &dyn Fn(&str) -> Option<PkgId>,
         injections: &[Injection<'_>],
     ) -> Vec<CompileError> {
-        let mut outer = crate::hash::FxSet::default();
-        if let Some(o) = self.eng.pkgs.get(id.0 as usize).and_then(|p| p.outer) {
-            self.eng.expand(o);
-            let o = self.eng.store.deref(o);
-            outer = self
-                .eng
-                .store
-                .v(o)
-                .arcs
-                .iter()
-                .map(|&a| self.eng.store.v(a).label)
-                .collect();
+        let mut outer = crate::hash::FxMap::default();
+        let entry = self.eng.pkgs.get(id.0 as usize);
+        let mut env = entry.and_then(|p| p.outer);
+        let mut distance = 1;
+        while let Some(id) = env {
+            let frame = self.eng.store.env(id);
+            for &a in &self.eng.store.v(frame.vertex).arcs {
+                outer.entry(self.eng.store.v(a).label).or_insert(distance);
+            }
+            env = frame.up;
+            distance += 1;
         }
+        let inferred = self.infer_imports(files, entry.is_some_and(|p| p.infer_builtins));
         let registry = self.eng.registry.clone();
         let empty = Ast::default();
         let (exprs, errors) = {
@@ -195,6 +196,7 @@ impl Runtime {
             c.legacy_embed = self.legacy_embed;
             c.injections = injections;
             c.outer = outer;
+            c.inferred = inferred;
             let exprs = c.compile_files(files);
             (exprs, c.errors)
         };
@@ -209,10 +211,50 @@ impl Runtime {
     /// (Go's `Instance.Build`): identifiers its files do not declare may refer to the
     /// fields of `outer`. Call before compiling the package.
     pub fn set_package_scope(&mut self, id: PkgId, outer: VertexId) {
-        if let Some(p) = self.eng.pkgs.get_mut(id.0 as usize) {
-            p.outer = Some(outer);
-            p.values.push(outer);
+        if let Some(entry) = self.eng.pkgs.get_mut(id.0 as usize) {
+            entry.values.push(outer);
+            self.set_package_context(id, &[outer], false);
         }
+    }
+
+    /// Bind enclosing scopes from root to leaf, without unifying their fields.
+    pub fn set_package_context(&mut self, id: PkgId, scopes: &[VertexId], infer_builtins: bool) {
+        if id.0 as usize >= self.eng.pkgs.len() {
+            return;
+        }
+        let outer = self.scope_env(scopes);
+        let entry = &mut self.eng.pkgs[id.0 as usize];
+        entry.outer = outer;
+        entry.infer_builtins = infer_builtins;
+    }
+
+    fn scope_env(&mut self, scopes: &[VertexId]) -> Option<crate::store::EnvId> {
+        let mut up = None;
+        for &v in scopes {
+            let w = self.resolved(v);
+            up = Some(self.eng.new_env(up, w));
+        }
+        up
+    }
+
+    fn infer_imports(
+        &mut self,
+        files: &[SourceFile<'_>],
+        enabled: bool,
+    ) -> crate::hash::FxMap<String, PkgId> {
+        let mut inferred = crate::hash::FxMap::default();
+        if enabled {
+            let registry = self.eng.registry.clone();
+            for name in files.iter().flat_map(|f| f.ast.identifier_expressions()) {
+                if !inferred.contains_key(name)
+                    && let Some(path) = registry.builtin_path(name)
+                    && let Some(id) = self.builtin_package(path)
+                {
+                    inferred.insert(name.to_owned(), id);
+                }
+            }
+        }
+        inferred
     }
 
     /// The unification of the regular fields of `values` (Go's `cue.Merge`, which unifies
@@ -328,29 +370,16 @@ impl Runtime {
             }]);
         };
         let registry = self.eng.registry.clone();
-        let mut inferred = crate::hash::FxMap::default();
-        if infer_imports {
-            for name in source.ast.identifier_expressions() {
-                if !inferred.contains_key(name)
-                    && let Some(path) = registry.builtin_path(name)
-                    && let Some(id) = self.builtin_package(path)
-                {
-                    inferred.insert(name.to_owned(), id);
-                }
-            }
-        }
+        let inferred = self.infer_imports(std::slice::from_ref(&source), infer_imports);
         if let Some(&root) = scopes.first() {
             self.eng.finalize(root);
         }
         let pkg = scopes
             .first()
             .map_or_else(String::new, |&root| self.package_scope(root));
-        let mut up = None;
-        for &v in scopes {
-            let w = self.resolved(v);
-            up = Some(self.eng.new_env(up, w));
-        }
-        let env = up.unwrap_or_else(|| self.eng.root_env());
+        let env = self
+            .scope_env(scopes)
+            .unwrap_or_else(|| self.eng.root_env());
         let e = {
             let mut c = Compiler::new(
                 &mut self.eng.prog,

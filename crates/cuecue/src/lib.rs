@@ -23,7 +23,7 @@ mod print;
 mod textproto;
 
 pub use args::{ArgOptions, Built, Selected};
-pub use context::{Context, DataOptions, Value, registry, total_stats};
+pub use context::{CompileOptions, Context, DataOptions, Value, registry, total_stats};
 /// The builtin interface, for host packages (see [`Context::in_call`]).
 pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;

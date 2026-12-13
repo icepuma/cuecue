@@ -150,6 +150,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       and structs before applying patterns or an ellipsis.
 - [x] Represent a value supplied to `FillPath` directly in the evaluator.
       Keep its lexical scope, declaration order and value in diagnostics.
+- [x] Compile in-memory files with enclosing scopes, import paths and optional
+  builtin inference. Test shadowing, hidden names and escaped imports.
 - [x] Support `Value.Null` with `Context::value_null`. Compare its diagnostics
       and `is_null` with Go for 12 inputs, including defaults and conflicts.
 - [x] Support `Value.Len` on lists, strings and bytes. Open lists return

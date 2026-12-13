@@ -137,12 +137,10 @@ pub(crate) struct Compiler<'a> {
     /// The file being compiled has `@experiment(functions)`.
     pub(crate) functions: bool,
     try_owner: Option<Pos>,
-    /// Go's `compile.Config.Imports`, used only for expression evaluation.
+    /// Go's `compile.Config.Imports` for unresolved names.
     pub(crate) inferred: FxMap<String, PkgId>,
-    /// The labels of the vertex the package is compiled in the scope of (Go's
-    /// `compile.Config.Scope`): unresolved identifiers naming one refer to it, one
-    /// environment above the package.
-    pub(crate) outer: FxSet<Label>,
+    /// Distance to the nearest enclosing binding, beyond the package.
+    pub(crate) outer: FxMap<Label, u32>,
     frames: Vec<Frame>,
     /// Top-level identifier labels of all files.
     file_scope: FxSet<Box<str>>,
@@ -188,7 +186,7 @@ impl<'a> Compiler<'a> {
             functions: false,
             try_owner: None,
             inferred: FxMap::default(),
-            outer: FxSet::default(),
+            outer: FxMap::default(),
             frames: Vec::new(),
             file_scope: FxSet::default(),
             path: Vec::new(),
@@ -701,11 +699,12 @@ impl<'a> Compiler<'a> {
                 label: Label::ident(self.int, name, self.pkg),
             },
             None if !self.outer.is_empty()
-                && self.outer.contains(&Label::ident(self.int, name, self.pkg)) =>
+                && let label = Label::ident(self.int, name, self.pkg)
+                && let Some(&distance) = self.outer.get(&label) =>
             {
                 Ir::FieldRef {
-                    up: up + 1,
-                    label: Label::ident(self.int, name, self.pkg),
+                    up: up + distance,
+                    label,
                 }
             }
             None if let Some(&id) = self.inferred.get(name) => Ir::Import(id),
