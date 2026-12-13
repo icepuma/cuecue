@@ -266,7 +266,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       type inference for calls and Go diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
-- [ ] Complete language server support for packages, workspace changes, code actions and external validators.
+- [x] Load CUE packages with editor overlays. Resolve definitions, references and rename edits across module imports. Refresh diagnostics after edits and file changes.
+- [ ] Complete language server support for workspace folders, code actions, external validators, hover expressions, incomplete source and completion contexts.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 

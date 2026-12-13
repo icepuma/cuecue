@@ -1,4 +1,6 @@
 //! Editor sessions over standard I/O or a shared TCP or Unix listener.
+mod navigation;
+mod package;
 mod session;
 
 use crate::{Fail, Result};

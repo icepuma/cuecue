@@ -375,11 +375,30 @@ impl Runtime {
             return Vec::new();
         };
         let mut out = Vec::new();
-        self.references_in(vec![(e, c.c.env)], &mut out);
+        self.references_in(vec![(e, c.c.env)], &mut out, false);
         out
     }
 
-    fn references_in(&mut self, work: Vec<(ExprId, EnvId)>, out: &mut Vec<(Src, VertexId)>) {
+    /// Editor references are keyed by the exact token for each path
+    /// component. Trim instead needs the outer expression as a unit.
+    pub fn reference_tokens(&mut self, c: &Conjunct) -> Vec<(Src, VertexId)> {
+        let ConjExpr::Expr(e) = c.c.expr else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        self.references_in(vec![(e, c.c.env)], &mut out, true);
+        for (_, reads) in self.comprehension_reads(c, true) {
+            out.extend(reads);
+        }
+        out
+    }
+
+    fn references_in(
+        &mut self,
+        work: Vec<(ExprId, EnvId)>,
+        out: &mut Vec<(Src, VertexId)>,
+        tokens: bool,
+    ) {
         let mut work: Vec<(ExprId, EnvId, bool)> = work
             .into_iter()
             .rev()
@@ -453,6 +472,43 @@ impl Runtime {
                         out.push((s, t));
                     }
                 }
+                // Navigation needs the declared arc, even if it shares
+                // another value. Dereferencing it would rename the source.
+                Ir::FieldRef { up, label } if tokens => {
+                    let scope = self.eng.env_up(env, up);
+                    let parent = self.eng.store.env(scope).vertex;
+                    if let Some(src) = self.expr_src(e)
+                        && let Ok(t) =
+                            self.eng
+                                .lookup_arc(parent, label, self.eng.prog.pos(e), None)
+                    {
+                        out.push((src, self.rooted_arc(t)));
+                    }
+                }
+                Ir::Selector { x, label } if tokens => {
+                    kids.push(x);
+                    if let Some(&pos) = self.eng.prog.sel_pos.get(&x)
+                        && let Some(src) = Src::at(pos, SrcKind::Selector)
+                        && let Ok(parent) = self.eng.resolve_vertex(x, env)
+                        && let Ok(t) = self.eng.lookup_arc(parent, label, pos, None)
+                    {
+                        out.push((src, self.rooted_arc(t)));
+                    }
+                }
+                Ir::Index { x, index } if tokens => {
+                    kids.extend([x, index]);
+                    if let Ir::Str(name) = self.eng.prog.ir(index)
+                        && let Some(src) = self.expr_src(index)
+                    {
+                        let label = Label::string(&mut self.eng.int, name);
+                        let pos = self.eng.prog.pos(index);
+                        if let Ok(parent) = self.eng.resolve_vertex(x, env)
+                            && let Ok(t) = self.eng.lookup_arc(parent, label, pos, None)
+                        {
+                            out.push((src, self.rooted_arc(t)));
+                        }
+                    }
+                }
                 Ir::FieldRef { .. }
                 | Ir::ValueRef { .. }
                 | Ir::LetRef { .. }
@@ -518,19 +574,47 @@ impl Runtime {
     /// `linkStructComprehension`). Within the clauses, the names a `for` or `let` binds
     /// resolve to nothing.
     pub fn comprehensions(&mut self, c: &Conjunct) -> Vec<(Src, Vec<(Src, VertexId)>)> {
+        self.comprehension_reads(c, false)
+    }
+
+    fn comprehension_reads(
+        &mut self,
+        c: &Conjunct,
+        tokens: bool,
+    ) -> Vec<(Src, Vec<(Src, VertexId)>)> {
         let ConjExpr::Expr(e) = c.c.expr else {
             return Vec::new();
         };
-        let Ir::Struct(sid) = *self.eng.prog.ir(e) else {
-            return Vec::new();
+        let comps: Vec<_> = match self.eng.prog.ir(e) {
+            Ir::Struct(sid) => self
+                .eng
+                .prog
+                .strukt(*sid)
+                .decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Comprehension(comp) => Some(comp.clone()),
+                    _ => None,
+                })
+                .collect(),
+            // Trim links only struct comprehensions. Editors also need
+            // list clauses, even if the body yielded no elements.
+            Ir::List { elems, .. } if tokens => elems
+                .iter()
+                .filter_map(|el| match el {
+                    ListElem::Comprehension(comp) => Some(comp.as_ref().clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => return Vec::new(),
         };
-        let decls = self.eng.prog.strukt(sid).decls.clone();
+        if comps.is_empty() {
+            return Vec::new();
+        }
+        // Both literal kinds add one scope before the first clause.
         let child = self.eng.new_env(Some(c.c.env), c.owner);
-        let mut out = Vec::new();
-        for d in decls {
-            let Decl::Comprehension(comp) = d else {
-                continue;
-            };
+        let mut out = Vec::with_capacity(comps.len());
+        for comp in comps {
             let Some(src) = Src::at(self.eng.prog.pos(comp.body), SrcKind::Comprehension) else {
                 continue;
             };
@@ -547,10 +631,9 @@ impl Runtime {
                     | Clause::Let { expr, .. } => (*expr, true),
                     Clause::If(x, _) => (*x, false),
                 };
-                self.references_in(vec![(x, env)], &mut reads);
+                self.references_in(vec![(x, env)], &mut reads, tokens);
                 if scopes {
-                    let empty = self.empty_scope();
-                    env = self.eng.new_env(Some(env), empty);
+                    env = self.push_scope(env);
                 }
             }
             out.push((src, reads));

@@ -538,6 +538,16 @@ impl Context {
             .collect()
     }
 
+    /// Resolve each identifier in a selector separately, including reads
+    /// from comprehension clauses. Locations point to the source tokens.
+    pub fn reference_tokens(&mut self, c: &Conjunct) -> Vec<(Src, Value)> {
+        self.rt
+            .reference_tokens(c)
+            .into_iter()
+            .map(|(s, v)| (self.src(s), Value(v)))
+            .collect()
+    }
+
     /// The comprehensions of a struct literal conjunct, each with the values its clauses
     /// read (Go's trim `linkStructComprehension`). A comprehension's source is its body.
     pub fn comprehensions(&mut self, c: &Conjunct) -> Vec<(Src, Vec<(Src, Value)>)> {

@@ -2,7 +2,7 @@
 use cuecue_format::{Node, NodeId};
 use cuecue_tools::{SourceFile, astutil};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
 fn read(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
@@ -66,9 +66,19 @@ enum State {
 }
 
 #[derive(Default)]
-struct Session {
+pub(super) struct Document {
+    pub text: String,
+    pub version: i64,
+    diagnostics: Vec<Value>,
+}
+
+#[derive(Default)]
+pub(super) struct Session {
     state: State,
-    docs: HashMap<String, String>,
+    pub cache: std::sync::Arc<cuecue::ParseCache>,
+    pub docs: BTreeMap<String, Document>,
+    pub document_changes: bool,
+    notifications: Vec<Value>,
 }
 
 type Reply = Result<Value, (i32, &'static str)>;
@@ -77,7 +87,10 @@ const UNKNOWN: (i32, &str) = (-32601, "Method not found");
 
 pub(super) fn run(reader: impl Read, mut out: impl Write) -> io::Result<()> {
     let mut input = BufReader::new(reader);
-    let mut session = Session::default();
+    let mut session = Session {
+        cache: std::sync::Arc::new(cuecue::ParseCache::new(128)),
+        ..Session::default()
+    };
     while let Some(body) = read(&mut input)? {
         let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
             send(
@@ -107,9 +120,8 @@ pub(super) fn run(reader: impl Read, mut out: impl Write) -> io::Result<()> {
                 }
             };
             send(&mut out, &response)?;
-        } else if let Ok(notification) = reply
-            && !notification.is_null()
-        {
+        }
+        for notification in session.notifications.drain(..) {
             send(&mut out, &notification)?;
         }
     }
@@ -121,6 +133,9 @@ impl Session {
         match (&self.state, method) {
             (State::New, "initialize") => {
                 self.state = State::Starting;
+                self.document_changes = p
+                    .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
+                    == Some(&Value::Bool(true));
                 let rename = if p.pointer("/capabilities/textDocument/rename/prepareSupport")
                     == Some(&Value::Bool(true))
                 {
@@ -146,20 +161,31 @@ impl Session {
             (State::Ready, _) => (),
             _ => return Err((-32002, "Server not initialized")),
         }
+        if method == "workspace/didChangeWatchedFiles" {
+            self.refresh(None);
+            return Ok(Value::Null);
+        }
         if !method.starts_with("textDocument/") {
             return Err(UNKNOWN);
         }
         let doc = &p["textDocument"];
         let uri = doc["uri"].as_str().ok_or(INVALID)?;
-        let diagnostics = match method {
+        let version = doc["version"].as_i64().unwrap_or_default();
+        match method {
             "textDocument/didOpen" => {
                 let text = doc["text"].as_str().ok_or(INVALID)?;
-                self.docs.insert(uri.to_owned(), text.to_owned());
-                diagnostics(uri, text)
+                self.docs.insert(
+                    uri.to_owned(),
+                    Document {
+                        text: text.to_owned(),
+                        version,
+                        ..Document::default()
+                    },
+                );
             }
             "textDocument/didChange" => {
                 let text = self.docs.get_mut(uri).ok_or(INVALID)?;
-                let mut next = text.clone();
+                let mut next = text.text.clone();
                 for edit in p["contentChanges"].as_array().ok_or(INVALID)? {
                     let replacement = edit["text"].as_str().ok_or(INVALID)?;
                     if let Some(range) = edit.get("range") {
@@ -173,19 +199,36 @@ impl Session {
                         replacement.clone_into(&mut next);
                     }
                 }
-                *text = next;
-                diagnostics(uri, text)
+                text.text = next;
+                text.version = version;
             }
             "textDocument/didClose" => {
                 self.docs.remove(uri);
-                vec![]
+                self.notifications.push(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[]}}));
             }
-            "textDocument/didSave" => return Ok(Value::Null),
-            _ => return request(self.docs.get(uri).ok_or(INVALID)?, uri, method, p),
-        };
-        Ok(
-            json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":doc["version"],"diagnostics":diagnostics}}),
-        )
+            "textDocument/didSave" => (),
+            _ => return self.request(uri, method, p),
+        }
+        self.refresh(Some(uri));
+        Ok(Value::Null)
+    }
+
+    fn refresh(&mut self, changed: Option<&str>) {
+        let updates = self
+            .docs
+            .iter()
+            .filter_map(|(uri, doc)| {
+                let diagnostics = self.diagnostics(uri, &doc.text);
+                (changed == Some(uri.as_str()) || diagnostics != doc.diagnostics)
+                    .then(|| (uri.clone(), diagnostics))
+            })
+            .collect::<Vec<_>>();
+        for (uri, diagnostics) in updates {
+            if let Some(doc) = self.docs.get_mut(&uri) {
+                self.notifications.push(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":doc.version,"diagnostics":diagnostics}}));
+                doc.diagnostics = diagnostics;
+            }
+        }
     }
 }
 
@@ -213,38 +256,56 @@ fn position(src: &str, byte: usize) -> Value {
     let tail = before.rsplit('\n').next().unwrap_or_default();
     json!({"line":before.matches('\n').count(),"character":tail.trim_end_matches('\r').encode_utf16().count()})
 }
-fn range(src: &str, start: usize, end: usize) -> Value {
+pub(super) fn range(src: &str, start: usize, end: usize) -> Value {
     json!({"start":position(src,start),"end":position(src,end)})
 }
 
-fn diagnostics(uri: &str, src: &str) -> Vec<Value> {
-    let parsed = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
-    if !parsed.diagnostics.is_empty() {
-        return parsed.diagnostics.iter().map(|d|json!({"severity":1,"source":"cue","message":d.message,"range":range(src,d.span.start as usize,d.span.end as usize)})).collect();
-    }
-    let mut ctx = cuecue::Context::new();
-    let Err(err) = ctx
-        .compile_source(uri, src)
-        .and_then(|v| ctx.validate(v, false))
-    else {
-        return vec![];
-    };
-    err.diagnostics
-        .into_iter()
-        .map(|d| {
-            let at = d
-                .positions
-                .iter()
-                .find_map(|s| {
-                    let (line, col) = s.strip_prefix(uri)?.strip_prefix(':')?.split_once(':')?;
+impl Session {
+    fn diagnostics(&self, uri: &str, src: &str) -> Vec<Value> {
+        let parsed = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
+        if !parsed.diagnostics.is_empty() {
+            return parsed.diagnostics.iter().map(|d|json!({"severity":1,"source":"cue","message":d.message,"range":range(src,d.span.start as usize,d.span.end as usize)})).collect();
+        }
+        let mut ctx = cuecue::Context::new();
+        let package = match self.package(uri, src) {
+            Ok(p) => p,
+            Err(err) => {
+                return vec![
+                    json!({"severity":1,"source":"cue","message":err.message(),"range":range(src,0,0)}),
+                ];
+            }
+        };
+        let display = if package.instance.is_some() {
+            format!("./{}", package.key.rsplit('/').next().unwrap_or_default())
+        } else {
+            uri.to_owned()
+        };
+        let Err(err) = package
+            .build(&mut ctx, src)
+            .and_then(|v| ctx.validate(v, false))
+        else {
+            return vec![];
+        };
+        err.diagnostics
+            .into_iter()
+            .filter_map(|d| {
+                let at = d.positions.iter().find_map(|s| {
+                    let (line, col) = s
+                        .strip_prefix(&display)?
+                        .strip_prefix(':')?
+                        .split_once(':')?;
                     let line = line.parse::<usize>().ok()?.checked_sub(1)?;
                     let start = offset(src, &json!({"line":line,"character":0}))?;
                     start.checked_add(col.parse::<usize>().ok()?.checked_sub(1)?)
-                })
-                .unwrap_or(0);
-            json!({"severity":1,"source":"cue","message":d.msg,"range":range(src,at,at)})
-        })
-        .collect()
+                });
+                if at.is_none() && !d.positions.is_empty() {
+                    return None;
+                }
+                let at = at.unwrap_or(0).min(src.len());
+                Some(json!({"severity":1,"source":"cue","message":d.msg,"range":range(src,at,at)}))
+            })
+            .collect()
+    }
 }
 
 fn format(src: &str) -> Value {
@@ -290,122 +351,34 @@ fn symbols(file: &SourceFile<'_>, src: &str, decls: &[NodeId]) -> Vec<Value> {
     }).collect()
 }
 
-fn request(src: &str, uri: &str, method: &str, p: &Value) -> Reply {
-    if method == "textDocument/formatting" {
-        return Ok(format(src));
-    }
-    let (file, _, _) = SourceFile::parse_partial(src, None);
-    if method == "textDocument/documentSymbol" {
-        return Ok(Value::Array(symbols(&file, src, file.decls())));
-    }
-    let at = offset(src, &p["position"]).ok_or(INVALID)?;
-    if method == "textDocument/completion" {
-        return Ok(completion(src, at));
-    }
-    let mut identifiers = Vec::new();
-    let mut labels = HashMap::new();
-    file.tree.walk(
-        file.root,
-        &mut |tree, node| {
-            if let Node::Field(f) = tree.node(node)
-                && let (Some(label), Some(value)) = (f.label, f.value)
-            {
-                labels.insert(label, value);
+impl Session {
+    fn request(&self, uri: &str, method: &str, p: &Value) -> Reply {
+        let src = &self.docs.get(uri).ok_or(INVALID)?.text;
+        match method {
+            "textDocument/formatting" => return Ok(format(src)),
+            "textDocument/documentSymbol" => {
+                let (file, _, _) = SourceFile::parse_partial(src, None);
+                return Ok(Value::Array(symbols(&file, src, file.decls())));
             }
-            if let Some(name) = astutil::ident_name(tree, node)
-                && let Some(byte) = tree.pos(node).offset()
-            {
-                identifiers.push((node, byte as usize, name.len()));
-            }
-            true
-        },
-        &mut |_, _| {},
-    );
-    let target = |id| labels.get(&id).copied().or_else(|| file.refs.node(id));
-    let Some(&(id, start, len)) = identifiers
-        .iter()
-        .find(|(_, s, n)| (*s..=*s + *n).contains(&at))
-    else {
-        return Ok(Value::Null);
-    };
-    let Some(value) = target(id) else {
-        return Ok(Value::Null);
-    };
-    let Some((&label, _)) = labels.iter().find(|(_, v)| **v == value) else {
-        return Ok(Value::Null);
-    };
-    match method {
-        "textDocument/prepareRename" => Ok(range(src, start, start + len)),
-        "textDocument/hover" => {
-            let name = &src[start..start + len];
-            let mut ctx = cuecue::Context::new();
-            let Ok(root) = ctx.compile_source(uri, src) else {
-                return Ok(Value::Null);
-            };
-            let Some(v) = ctx.lookup_field(root, name) else {
-                return Ok(Value::Null);
-            };
-            let text = ctx.print(v, &cuecue::PrintOptions::default());
-            Ok(
-                json!({"contents":{"kind":"markdown","value":format!("```cue\n{name}: {}\n```",text.trim())},"range":range(src,start,start+len)}),
-            )
+            "textDocument/completion"
+            | "textDocument/definition"
+            | "textDocument/references"
+            | "textDocument/hover"
+            | "textDocument/prepareRename"
+            | "textDocument/rename" => (),
+            _ => return Err(UNKNOWN),
         }
-        "textDocument/definition" | "textDocument/references" | "textDocument/rename" => {
-            let rename = method == "textDocument/rename";
-            let name = p["newName"].as_str().unwrap_or_default();
-            if rename && !cuecue_syntax::literal::is_valid_ident(name) {
-                return Err(INVALID);
-            }
-            let mut edits = vec![];
-            for (node, s, n) in identifiers {
-                if target(node) != Some(value) {
-                    continue;
-                }
-                let r = range(src, s, s + n);
-                if rename {
-                    edits.push(json!({"range":r,"newText":name}));
-                } else if (method == "textDocument/definition" && node == label)
-                    || (method == "textDocument/references"
-                        && (node != label || p["context"]["includeDeclaration"] == true))
-                {
-                    edits.push(json!({"range":r,"uri":uri}));
-                }
-            }
-            if rename {
-                Ok(json!({"changes":{(uri):edits}}))
-            } else {
-                Ok(Value::Array(edits))
-            }
+        let at = offset(src, &p["position"]).ok_or(INVALID)?;
+        if method == "textDocument/completion" {
+            return Ok(self.completion(uri, src, at));
         }
-        _ => Err(UNKNOWN),
-    }
-}
-
-fn completion(src: &str, at: usize) -> Value {
-    let selector = src[..at]
-        .rsplit(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '#')))
-        .next()
-        .unwrap_or_default();
-    let mut ctx = cuecue::Context::new();
-    let mut text = src.to_owned();
-    if selector.ends_with('.') {
-        text.insert(at, '_');
-    }
-    let Ok(mut root) = ctx.compile_source("completion.cue", &text) else {
-        return json!([]);
-    };
-    if let Some((path, _)) = selector.rsplit_once('.') {
-        for name in path.split('.') {
-            let Some(next) = ctx.lookup_field(root, name) else {
-                return json!([]);
-            };
-            root = next;
+        if method == "textDocument/rename" && !p["newName"].is_string() {
+            return Err(INVALID);
         }
+        Ok(self
+            .package(uri, src)
+            .ok()
+            .and_then(|package| self.navigate(&package, src, at, method, p))
+            .unwrap_or(Value::Null))
     }
-    Value::Array(
-        ctx.fields(root)
-            .into_iter()
-            .map(|f| json!({"label":f.selector,"kind":5,"documentation":f.doc}))
-            .collect(),
-    )
 }
