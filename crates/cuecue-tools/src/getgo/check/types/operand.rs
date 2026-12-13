@@ -138,48 +138,37 @@ impl<'a> Checker<'a, '_> {
                 *ellipsis,
                 "invalid operation: invalid use of ... with built-in make",
             );
+            // go/types.use1 accepts values and types here and ignores blanks.
+            for arg in args {
+                if matches!(arg.unparen(), Expr::Ident(n) if n.name == "_") {
+                    self.checks.unused_args.insert(std::ptr::from_ref(arg));
+                } else {
+                    self.value_or_type(arg);
+                }
+            }
             return;
         }
         let Some((typ, sizes)) = args.split_first() else {
             self.error(
                 *rparen,
-                "invalid operation: not enough arguments for make() (expected 1, found 0)",
+                format!(
+                    "invalid operation: not enough arguments for {} (expected 1, found 0)",
+                    self.file.expression(call)
+                ),
             );
             return;
         };
-        if !is_type(self.e, self.pkg, self.file, typ) {
-            self.error(
-                typ.pos(),
-                format!("{} is not a type", self.file.expression(typ)),
-            );
-            return;
-        }
-        let before = self.errors.len();
-        self.type_operand(typ, false);
-        if self.errors.len() != before {
-            return;
-        }
-        let min = match super::constraints::underlying_expr(
-            self.e,
-            self.pkg,
-            self.file,
-            typ,
-            &BTreeSet::new(),
-        ) {
-            Expr::ArrayType { len: None, .. } => 2,
-            Expr::MapType { .. } | Expr::ChanType { .. } => 1,
-            _ => {
-                self.error(
-                    typ.pos(),
-                    format!(
-                        "invalid argument: cannot make {}: type must be slice, map, or channel",
-                        self.file.type_expression(typ)
-                    ),
-                );
+        if let Some(min) = self.make_type(typ) {
+            if (min..=min + 1).contains(&args.len()) {
+                let before = self.errors.len();
+                for size in sizes {
+                    self.initializer(size);
+                }
+                if self.errors.len() == before {
+                    self.defer(super::constraints::Check::MakeSizes(sizes));
+                }
                 return;
             }
-        };
-        if !(min..=min + 1).contains(&args.len()) {
             self.error(
                 call.pos(),
                 format!(
@@ -189,13 +178,77 @@ impl<'a> Checker<'a, '_> {
                     args.len()
                 ),
             );
-            return;
         }
-        for size in sizes {
-            self.initializer(size);
+        // go/types checks the sizes only after the type and arity succeed.
+        self.checks
+            .unused_args
+            .extend(sizes.iter().map(std::ptr::from_ref));
+    }
+
+    // go/types.builtin uses varType, so a name in this position is
+    // resolved as a type and does not create an initializer dependency.
+    fn make_type(&mut self, typ: &'a Expr) -> Option<usize> {
+        let t = typ.unparen();
+        let before = self.errors.len();
+        match t {
+            Expr::Ident(_)
+            | Expr::Selector { .. }
+            | Expr::Index { .. }
+            | Expr::IndexList { .. }
+            | Expr::Star { .. } => {
+                self.var_type(typ);
+                if self.errors.len() != before {
+                    self.checks.unused_args.insert(std::ptr::from_ref(typ));
+                    return None;
+                }
+            }
+            Expr::ArrayType {
+                len: Some(len),
+                elt,
+                ..
+            } if matches!(len.as_ref(), Expr::Ellipsis { .. }) => {
+                self.error(
+                    len.pos(),
+                    "invalid use of [...] array (outside a composite literal)",
+                );
+                self.var_type(elt);
+                return None;
+            }
+            // An invalid element type does not invalidate the entire composite.
+            Expr::ArrayType { .. }
+            | Expr::MapType { .. }
+            | Expr::ChanType { .. }
+            | Expr::FuncType(_)
+            | Expr::InterfaceType { .. }
+            | Expr::StructType { .. } => self.var_type(typ),
+            _ => {
+                self.error(
+                    t.pos(),
+                    format!("{} is not a type", self.file.expression(t)),
+                );
+                self.value_or_type(t);
+                return None;
+            }
         }
-        if self.errors.len() == before {
-            self.defer(super::constraints::Check::MakeSizes(sizes));
+        match super::constraints::underlying_expr(
+            self.e,
+            self.pkg,
+            self.file,
+            typ,
+            &BTreeSet::new(),
+        ) {
+            Expr::ArrayType { len: None, .. } => Some(2),
+            Expr::MapType { .. } | Expr::ChanType { .. } => Some(1),
+            _ => {
+                self.error(
+                    typ.pos(),
+                    format!(
+                        "invalid argument: cannot make {}: type must be slice, map, or channel",
+                        self.file.type_expression(typ)
+                    ),
+                );
+                None
+            }
         }
     }
 

@@ -456,8 +456,9 @@ impl<'a> Checker<'a, '_> {
                 (self.unqualified(&n.name), n)
             }
             Expr::Selector { x, sel } => {
-                let name = self.file.text(x);
-                let Some(path) = self.file.imports.get(name) else {
+                let Some(path) = self.file.imports.get(self.file.text(x)) else {
+                    let receiver = x.unparen();
+                    let name = self.file.text(receiver);
                     if name != "C" || self.pkg.cgo_files.is_empty() {
                         if self.bounds.contains_key(name)
                             || self.pkg.value_decl(name).is_some()
@@ -472,14 +473,20 @@ impl<'a> Checker<'a, '_> {
                         } else if super::initializers::is_builtin(name) {
                             self.error(
                                 sel.pos(),
-                                format!("invalid use of {name} (built-in) in selector expression"),
+                                format!(
+                                    "invalid use of {} (built-in) in selector expression",
+                                    self.file.expression(x)
+                                ),
                             );
                         } else if name == "_" {
-                            self.error(x.pos(), "cannot use _ as value or type");
+                            self.error(receiver.pos(), "cannot use _ as value or type");
                         } else if name == "iota" {
-                            self.error(x.pos(), "cannot use iota outside constant declaration");
+                            self.error(
+                                receiver.pos(),
+                                "cannot use iota outside constant declaration",
+                            );
                         } else {
-                            self.error(x.pos(), format!("undefined: {name}"));
+                            self.error(receiver.pos(), format!("undefined: {name}"));
                         }
                     }
                     return;
@@ -513,7 +520,11 @@ impl<'a> Checker<'a, '_> {
             return;
         }
         let local = std::ptr::eq(pkg, self.pkg);
-        if local && (n.name == "comparable" || self.e.target.basic(&n.name).is_some()) {
+        if local
+            && !self.names.contains_key(n.name.as_str())
+            && !self.file.imports.contains_key(&n.name)
+            && (n.name == "comparable" || self.e.target.basic(&n.name).is_some())
+        {
             self.arity(t, None);
             return;
         }
