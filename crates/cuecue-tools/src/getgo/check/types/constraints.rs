@@ -1,0 +1,625 @@
+//! Go type sets. A union adds alternatives. An interface intersects
+//! its embedded sets and collects their method requirements.
+mod methods;
+mod union;
+use super::{Checker, Expr, Extractor, FieldList, File, Package, Spec, Token, application, token};
+use crate::getgo::tags;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+pub(super) type Bounds<'a> = BTreeMap<&'a str, (&'a Package, &'a File, &'a Expr)>;
+
+// Go wraps concrete constraints in an implicit interface. A named
+// interface is already a constraint and keeps its name in the CUE output.
+pub(in crate::getgo) fn render_constraint(
+    e: &Extractor,
+    pkg: &Package,
+    file: &File,
+    x: &Expr,
+    params: &BTreeMap<&str, &Expr>,
+) -> bool {
+    let invalid = BTreeSet::new();
+    let ty = Ty {
+        e,
+        pkg,
+        file,
+        x: x.unparen(),
+        invalid: &invalid,
+        args: Rc::default(),
+        bounds: Rc::new(params.iter().map(|(&n, &t)| (n, (pkg, file, t))).collect()),
+    };
+    (ty.named().is_some() && ty.underlying().interface())
+        || ty.set().strictly_comparable(&mut BTreeSet::new())
+}
+
+#[derive(Clone)]
+struct Ty<'a> {
+    e: &'a Extractor<'a>,
+    pkg: &'a Package,
+    file: &'a File,
+    x: &'a Expr,
+    invalid: &'a BTreeSet<*const Expr>,
+    bounds: Rc<Bounds<'a>>,
+    args: Rc<BTreeMap<&'a str, Ty<'a>>>,
+}
+
+pub(super) fn parameters(list: &FieldList) -> impl Iterator<Item = (&str, &Expr)> {
+    list.list.iter().flat_map(|f| {
+        f.names
+            .iter()
+            .filter_map(|n| Some((n.name.as_str(), f.typ.as_ref()?)))
+    })
+}
+
+impl<'a> Ty<'a> {
+    fn at(&self, x: &'a Expr) -> Self {
+        if let Expr::Ident(n) = x.unparen()
+            && let Some(arg) = self.args.get(n.name.as_str())
+        {
+            return arg.clone();
+        }
+        Self {
+            x: x.unparen(),
+            ..self.clone()
+        }
+    }
+
+    fn rebind(&self, pkg: &'a Package, file: &'a File, x: &'a Expr) -> Self {
+        Self {
+            invalid: self.invalid,
+            e: self.e,
+            pkg,
+            file,
+            x: x.unparen(),
+            bounds: Rc::default(),
+            args: Rc::default(),
+        }
+    }
+
+    fn bound(&self) -> Option<Self> {
+        let Expr::Ident(n) = self.x else { return None };
+        let &(pkg, file, x) = self.bounds.get(n.name.as_str())?;
+        Some(Self {
+            pkg,
+            file,
+            x,
+            ..self.clone()
+        })
+    }
+
+    fn named(&self) -> Option<(&'a Package, &'a str)> {
+        match application(self.x).0 {
+            Expr::Ident(n) if !self.bounds.contains_key(n.name.as_str()) => {
+                if self.pkg.type_spec(&n.name).is_some() {
+                    return Some((self.pkg, &n.name));
+                }
+                if crate::getgo::exported(&n.name) {
+                    for p in self.file.dot_imports(self.e) {
+                        if p.type_spec(&n.name).is_some() {
+                            return Some((p, &n.name));
+                        }
+                    }
+                }
+                None
+            }
+            Expr::Selector { x, sel } => Some((
+                self.e
+                    .packages
+                    .get(self.file.imports.get(self.file.text(x))?)?,
+                &sel.name,
+            )),
+            _ => None,
+        }
+    }
+
+    fn expand(&self, aliases_only: bool) -> Self {
+        let mut t = self.clone();
+        let mut seen = BTreeSet::new();
+        while let Some((pkg, name)) = t.named() {
+            let Some((
+                file,
+                Spec::Type {
+                    typ,
+                    assign,
+                    type_params,
+                    ..
+                },
+            )) = pkg.type_spec(name)
+            else {
+                break;
+            };
+            if self.invalid.contains(&std::ptr::from_ref(typ))
+                || (aliases_only && *assign == token::NO_POS)
+                || !seen.insert((&pkg.import_path, name))
+            {
+                break;
+            }
+            let mut next = t.rebind(pkg, file, typ);
+            if let Some(params) = type_params {
+                let args = application(t.x).1;
+                for ((n, _), x) in parameters(params).zip(args) {
+                    Rc::make_mut(&mut next.args).insert(n, t.at(x));
+                }
+                next = next.at(typ);
+            }
+            t = next;
+        }
+        t
+    }
+
+    fn underlying(&self) -> Self {
+        self.expand(false)
+    }
+
+    // Preserve aliases in diagnostics. Identity resolves aliases, including
+    // the two predeclared aliases rune and byte, and scopes named types.
+    fn format(&self, full: bool, identity: bool) -> String {
+        match self.x {
+            Expr::FuncType(sig) if identity => {
+                return format!("func{}", methods::signature(self, sig, true));
+            }
+            Expr::Unary {
+                op: Token::Tilde,
+                x,
+                ..
+            } => return format!("~{}", self.at(x).format(full, identity)),
+            Expr::Binary {
+                x,
+                y,
+                op: Token::Or,
+                ..
+            } => {
+                return format!(
+                    "{} | {}",
+                    self.at(x).format(full, identity),
+                    self.at(y).format(full, identity)
+                );
+            }
+            _ => {}
+        }
+        tags::qualified_name(self.file, self.x, &mut |n| self.file.expression(n), &|x| {
+            let t = self.at(x);
+            if !std::ptr::eq(x, t.x) {
+                return Some(t.format(full, identity));
+            }
+            if let Some((pkg, name)) = t.named() {
+                if identity && pkg.decl(name).is_some_and(|(_, _, alias)| alias) {
+                    let base = t.expand(true);
+                    if !std::ptr::eq(base.x, t.x)
+                        && !base
+                            .named()
+                            .is_some_and(|(p, n)| p.decl(n).is_some_and(|(_, _, a)| a))
+                    {
+                        return Some(base.key());
+                    }
+                }
+                if full {
+                    return Some(format!("{}.{name}", pkg.import_path));
+                }
+                if !std::ptr::eq(pkg, self.pkg) {
+                    return Some(format!("{}.{name}", pkg.name));
+                }
+                return Some(name.to_string());
+            }
+            if identity
+                && let Expr::Ident(n) = x
+                && t.bound().is_none()
+            {
+                return Some(
+                    match n.name.as_str() {
+                        "byte" => "uint8",
+                        "rune" => "int32",
+                        "any" => "interface{}",
+                        name => name,
+                    }
+                    .into(),
+                );
+            }
+            None
+        })
+    }
+
+    fn key(&self) -> String {
+        self.format(true, true)
+    }
+    fn text(&self) -> String {
+        self.format(false, false)
+    }
+    fn invalid_type(&self) -> bool {
+        !self.invalid.is_empty()
+            && self
+                .named()
+                .and_then(|(p, n)| p.decl(n))
+                .is_some_and(|(_, x, _)| self.invalid.contains(&std::ptr::from_ref(x)))
+    }
+    fn interface(&self) -> bool {
+        matches!(self.x, Expr::InterfaceType { .. })
+            || matches!(self.x,Expr::Ident(n) if matches!(n.name.as_str(),"any"|"comparable"|"error") && self.named().is_none())
+    }
+
+    fn comparable(&self, strict: bool, seen: &mut BTreeSet<*const Expr>) -> bool {
+        if !seen.insert(self.x) {
+            return true;
+        }
+        let u = self.underlying();
+        let result = if let Some(b) = u.bound() {
+            b.type_set(seen).strictly_comparable(seen)
+        } else {
+            match u.x {
+                Expr::ArrayType { len, elt, .. } => {
+                    len.is_some() && u.at(elt).comparable(strict, seen)
+                }
+                Expr::StructType { fields, .. } => fields
+                    .list
+                    .iter()
+                    .filter_map(|f| f.typ.as_ref())
+                    .all(|x| u.at(x).comparable(strict, seen)),
+                Expr::MapType { .. } | Expr::FuncType(_) => false,
+                _ if u.interface() => !strict,
+                _ => true,
+            }
+        };
+        seen.remove(&std::ptr::from_ref(self.x));
+        result
+    }
+}
+
+#[derive(Clone)]
+struct Term<'a> {
+    ty: Ty<'a>,
+    tilde: bool,
+}
+impl Term<'_> {
+    fn text(&self) -> String {
+        format!(
+            "{}{}",
+            if self.tilde { "~" } else { "" },
+            self.ty.format(true, false)
+        )
+    }
+    fn includes(&self, other: &Self) -> bool {
+        if self.tilde {
+            self.ty.key() == other.ty.underlying().key()
+        } else {
+            !other.tilde && self.ty.key() == other.ty.key()
+        }
+    }
+    fn overlaps(&self, other: &Self) -> bool {
+        self.includes(other) || other.includes(self)
+    }
+}
+
+#[derive(Default)]
+struct Set<'a> {
+    // None is the universe. Some(empty) is the empty type set.
+    terms: Option<Vec<Term<'a>>>,
+    methods: BTreeMap<&'a str, Ty<'a>>,
+    comparable: bool,
+}
+
+impl Set<'_> {
+    fn strictly_comparable(&self, seen: &mut BTreeSet<*const Expr>) -> bool {
+        self.comparable
+            || self.terms.as_ref().is_some_and(|terms| {
+                !terms.is_empty() && terms.iter().all(|t| t.ty.comparable(true, seen))
+            })
+    }
+
+    fn intersect(&mut self, other: Self, seen: &mut BTreeSet<*const Expr>) {
+        self.comparable |= other.comparable;
+        self.methods.extend(other.methods);
+        if let Some(right) = other.terms {
+            self.terms = Some(if let Some(left) = self.terms.take() {
+                let mut terms = Vec::new();
+                for a in &left {
+                    for b in &right {
+                        if a.includes(b) {
+                            terms.push(b.clone());
+                        } else if b.includes(a) {
+                            terms.push(a.clone());
+                        }
+                    }
+                }
+                terms
+            } else {
+                right
+            });
+        }
+        if self.comparable
+            && let Some(terms) = &mut self.terms
+        {
+            terms.retain(|t| t.ty.comparable(true, seen));
+            self.comparable = false;
+        }
+    }
+}
+
+impl<'a> Ty<'a> {
+    fn set(&self) -> Set<'a> {
+        self.type_set(&mut BTreeSet::new())
+    }
+    fn type_set(&self, seen: &mut BTreeSet<*const Expr>) -> Set<'a> {
+        if !seen.insert(self.x) {
+            return Set::default();
+        }
+        let u = self.underlying();
+        let mut set = Set::default();
+        match u.x {
+            _ if u.invalid_type() => {}
+            Expr::InterfaceType { methods, .. } => {
+                for field in &methods.list {
+                    let Some(t) = &field.typ else { continue };
+                    if field.names.is_empty() {
+                        set.intersect(u.at(t).type_set(seen), seen);
+                    } else {
+                        for n in &field.names {
+                            set.methods.insert(&n.name, u.at(t));
+                        }
+                    }
+                }
+            }
+            Expr::Ident(n) if n.name == "comparable" => set.comparable = true,
+            Expr::Ident(n) if n.name == "any" => {}
+            Expr::Ident(n) if n.name == "error" => {
+                set.methods.insert("Error", u.clone());
+            }
+            Expr::Binary {
+                x,
+                y,
+                op: Token::Or,
+                ..
+            } => {
+                let a = u.at(x).type_set(seen);
+                let b = u.at(y).type_set(seen);
+                set.terms = a.terms.zip(b.terms).map(|(mut left, right)| {
+                    for t in right {
+                        if left.iter().any(|a| a.includes(&t)) {
+                            continue;
+                        }
+                        left.retain(|a| !t.includes(a));
+                        left.push(t);
+                    }
+                    left
+                });
+            }
+            Expr::Unary {
+                x,
+                op: Token::Tilde,
+                ..
+            } => {
+                set.terms = Some(vec![Term {
+                    ty: u.at(x),
+                    tilde: true,
+                }]);
+            }
+            _ => {
+                set.terms = Some(vec![Term {
+                    ty: self.clone(),
+                    tilde: false,
+                }]);
+            }
+        }
+        seen.remove(&std::ptr::from_ref(self.x));
+        set
+    }
+}
+
+pub(super) enum Check<'a> {
+    Value(&'a Expr),
+    Key(&'a Expr),
+    Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
+    Union(Vec<(token::Pos, &'a Expr, bool)>),
+    Error(String),
+}
+
+pub(super) struct Pending<'a> {
+    file: &'a File,
+    bounds: Rc<Bounds<'a>>,
+    check: Check<'a>,
+}
+
+impl<'a> Checker<'a, '_> {
+    pub(super) fn parameter(&self, t: &Expr) -> bool {
+        matches!(t.unparen(),Expr::Ident(n) if self.bounds.contains_key(n.name.as_str()))
+    }
+    pub(super) fn defer(&mut self, check: Check<'a>) {
+        self.delayed.push(Pending {
+            file: self.file,
+            bounds: self.bounds.clone(),
+            check,
+        });
+    }
+    pub(super) fn var_type(&mut self, t: &'a Expr) {
+        let before = self.errors.len();
+        self.typ(t);
+        if before == self.errors.len() {
+            self.defer(Check::Value(t));
+        }
+    }
+}
+
+struct Context<'a> {
+    e: &'a Extractor<'a>,
+    pkg: &'a Package,
+    file: &'a File,
+    bounds: Rc<Bounds<'a>>,
+    invalid: &'a BTreeSet<*const Expr>,
+    errors: &'a mut Vec<String>,
+}
+impl Pending<'_> {
+    pub(super) fn run(
+        self,
+        e: &Extractor,
+        pkg: &Package,
+        invalid: &BTreeSet<*const Expr>,
+        errors: &mut Vec<String>,
+    ) {
+        let mut c = Context {
+            e,
+            pkg,
+            file: self.file,
+            bounds: self.bounds,
+            invalid,
+            errors,
+        };
+        match self.check {
+            Check::Value(t) => c.value(t),
+            Check::Key(t) => c.map_key(t),
+            Check::Arguments(p, f, l, a) => c.verify(p, f, l, a),
+            Check::Union(terms) => c.validate_union(terms),
+            Check::Error(msg) => c.errors.push(msg),
+        }
+    }
+}
+
+impl Context<'_> {
+    fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
+        self.errors
+            .push(format!("{}: {msg}", self.file.positions.position(pos)));
+    }
+    fn ty<'s>(&'s self, x: &'s Expr) -> Ty<'s> {
+        Ty {
+            invalid: self.invalid,
+            e: self.e,
+            pkg: self.pkg,
+            file: self.file,
+            x: x.unparen(),
+            bounds: self.bounds.clone(),
+            args: Rc::default(),
+        }
+    }
+
+    fn value(&mut self, t: &Expr) {
+        let ty = self.ty(t);
+        if !ty.underlying().interface() {
+            return;
+        }
+        let set = ty.set();
+        let cause = if set.comparable {
+            "is (or embeds) comparable"
+        } else if set.terms.is_some() {
+            "contains type constraints"
+        } else {
+            return;
+        };
+        self.error(
+            t.pos(),
+            format!(
+                "cannot use type {} outside a type constraint: interface {cause}",
+                ty.text()
+            ),
+        );
+    }
+
+    fn map_key(&mut self, key: &Expr) {
+        let ty = self.ty(key);
+        if !ty.comparable(false, &mut BTreeSet::new()) {
+            let hint = if ty.bound().is_some() {
+                " (missing comparable constraint)"
+            } else {
+                ""
+            };
+            self.error(
+                key.pos(),
+                format!("invalid map key type {}{hint}", ty.text()),
+            );
+        }
+    }
+
+    fn verify(&mut self, pkg: &Package, file: &File, list: &FieldList, args: &[Expr]) {
+        // Substitute all arguments together. A constraint can refer to a
+        // parameter declared later in the same list.
+        let bindings = Rc::new(
+            parameters(list)
+                .zip(args)
+                .map(|((n, _), x)| (n, self.ty(x)))
+                .collect(),
+        );
+        for ((_, x), arg) in parameters(list).zip(args) {
+            let actual = self.ty(arg);
+            let mut required = actual.rebind(pkg, file, x);
+            required.args = Rc::clone(&bindings);
+            if actual.invalid_type() || required.invalid_type() {
+                continue;
+            }
+            if let Some(msg) = actual.failure(&required) {
+                self.error(arg.pos(), msg);
+                break;
+            }
+        }
+    }
+}
+
+impl Ty<'_> {
+    fn mentions(&self, actual: &Self) -> bool {
+        match self.x {
+            Expr::InterfaceType { methods, .. } => methods
+                .list
+                .iter()
+                .filter(|f| f.names.is_empty())
+                .filter_map(|f| f.typ.as_ref())
+                .any(|x| self.at(x).mentions(actual)),
+            Expr::Binary { x, y, .. } => self.at(x).mentions(actual) || self.at(y).mentions(actual),
+            Expr::Unary { x, .. } => self.at(x).mentions(actual),
+            _ => self.key() == actual.key(),
+        }
+    }
+
+    fn failure(&self, bound: &Self) -> Option<String> {
+        let required = bound.set();
+        if required.terms.is_none() && required.methods.is_empty() && !required.comparable {
+            return None;
+        }
+        let actual = self
+            .bound()
+            .map(|b| b.set())
+            .or_else(|| self.underlying().interface().then(|| self.set()));
+        if actual
+            .as_ref()
+            .is_some_and(|s| s.terms.as_ref().is_some_and(Vec::is_empty))
+        {
+            return None;
+        }
+        if required.terms.as_ref().is_some_and(Vec::is_empty) {
+            return Some(format!("cannot satisfy {} (empty type set)", bound.text()));
+        }
+        let message = || format!("{} does not satisfy {}", self.text(), bound.text());
+        if !required.methods.is_empty() {
+            let missing = match &actual {
+                Some(set) => methods::missing_in_set(&set.methods, &required.methods),
+                None => methods::missing(self, &required.methods),
+            };
+            if let Some(reason) = missing {
+                return Some(format!("{} {reason}", message()));
+            }
+        }
+        if let Some(terms) = &required.terms {
+            let accepts = |v: &Term| terms.iter().any(|t| t.includes(v));
+            if let Some(set) = actual {
+                if !set.terms.is_some_and(|ts| ts.iter().all(accepts)) {
+                    return Some(message());
+                }
+            } else if !accepts(&Term {
+                ty: self.clone(),
+                tilde: false,
+            }) {
+                let v = self.text();
+                let b = bound.text();
+                let underlying = self.underlying().key();
+                let detail = if let Some(alt) = terms.iter().find(|t| {
+                    !t.tilde && t.ty.key() == underlying && t.ty.underlying().key() == underlying
+                }) {
+                    format!("possibly missing ~ for {} in {b}", alt.ty.text())
+                } else if bound.underlying().interface() && bound.underlying().mentions(self) {
+                    format!("{b} mentions {v}, but {v} is not in the type set of {b}")
+                } else {
+                    let options = terms.iter().map(Term::text).collect::<Vec<_>>().join(" | ");
+                    format!("{v} missing in {options}")
+                };
+                return Some(format!("{} ({detail})", message()));
+            }
+        }
+        (required.comparable && !self.comparable(false, &mut BTreeSet::new()))
+            .then(|| format!("{} does not satisfy comparable", self.text()))
+    }
+}

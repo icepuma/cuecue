@@ -1,8 +1,11 @@
 //! Resolve names in Go type positions. An index in a value expression can
 //! be an ordinary subscript, and generic functions can infer omitted arguments.
+mod constraints;
 use super::application;
 use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, exported, token};
 use crate::go::ast::FuncType;
+pub(in crate::getgo) use constraints::render_constraint;
+use std::rc::Rc;
 use token::Token;
 
 // An index can denote a type application or a value subscript. Preserve
@@ -13,9 +16,9 @@ pub(super) fn check<'a>(
     e: &'a Extractor<'a>,
     pkg: &'a Package,
     errors: &mut Vec<String>,
-    delayed: &mut Vec<String>,
 ) -> Applications<'a> {
     let mut applications = Applications::new();
+    let mut delayed = Vec::new();
     for file in &pkg.files {
         let mut c = Checker {
             e,
@@ -23,9 +26,9 @@ pub(super) fn check<'a>(
             file,
             dots: file.dot_imports(e),
             applications: &mut applications,
-            params: Vec::new(),
+            bounds: Rc::default(),
             errors,
-            delayed,
+            delayed: &mut delayed,
         };
         for decl in &file.ast.decls {
             match decl {
@@ -35,7 +38,7 @@ pub(super) fn check<'a>(
                     }
                 }
                 Decl::Func { recv, typ, .. } => {
-                    c.params.clear();
+                    c.bounds = Rc::default();
                     if let Some(recv) = recv
                         && let Some(t) = recv.list.first().and_then(|f| f.typ.as_ref())
                     {
@@ -48,6 +51,11 @@ pub(super) fn check<'a>(
             }
         }
     }
+    // Resolve every type name before expanding aliases or type sets.
+    let invalid = super::cycles::check(pkg, &applications, errors);
+    for task in delayed {
+        task.run(e, pkg, &invalid, errors);
+    }
     applications
 }
 
@@ -56,10 +64,10 @@ struct Checker<'a, 'b> {
     pkg: &'a Package,
     file: &'a File,
     dots: Vec<&'a Package>,
-    params: Vec<&'a str>,
+    bounds: Rc<constraints::Bounds<'a>>,
     applications: &'b mut Applications<'a>,
     errors: &'b mut Vec<String>,
-    delayed: &'b mut Vec<String>,
+    delayed: &'b mut Vec<constraints::Pending<'a>>,
 }
 
 pub(super) fn function<'a>(pkg: &'a Package, name: &str) -> Option<(&'a File, &'a FuncType)> {
@@ -109,7 +117,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     fn spec(&mut self, spec: &'a Spec) {
-        self.params.clear();
+        self.bounds = Rc::default();
         match spec {
             Spec::Type {
                 type_params,
@@ -119,7 +127,7 @@ impl<'a> Checker<'a, '_> {
             } => {
                 self.parameters(type_params.as_ref());
                 if let Expr::Ident(n) = typ.unparen()
-                    && self.params.contains(&n.name.as_str())
+                    && self.bounds.contains_key(n.name.as_str())
                 {
                     let msg = if *assign == token::NO_POS {
                         "cannot use a type parameter as RHS in type declaration"
@@ -133,7 +141,7 @@ impl<'a> Checker<'a, '_> {
             }
             Spec::Value { typ, values, .. } => {
                 if let Some(t) = typ {
-                    self.typ(t);
+                    self.var_type(t);
                 }
                 for value in values {
                     self.initializer(value);
@@ -143,26 +151,31 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    fn fields(&mut self, list: &FieldList) {
+    fn fields(&mut self, list: &'a FieldList) {
         for f in &list.list {
             if let Some(t) = &f.typ {
-                self.typ(t);
+                self.var_type(t);
             }
         }
     }
 
     fn parameters(&mut self, list: Option<&'a FieldList>) {
         if let Some(list) = list {
-            self.params.extend(
-                list.list
-                    .iter()
-                    .flat_map(|f| f.names.iter().map(|n| n.name.as_str())),
-            );
-            self.fields(list);
+            Rc::make_mut(&mut self.bounds)
+                .extend(constraints::parameters(list).map(|(n, x)| (n, (self.pkg, self.file, x))));
+            for f in &list.list {
+                if let Some(t) = &f.typ {
+                    if self.parameter(t) {
+                        self.error(t.pos(), "cannot use a type parameter as constraint");
+                    } else {
+                        self.typ(t);
+                    }
+                }
+            }
         }
     }
 
-    fn signature(&mut self, typ: &FuncType) {
+    fn signature(&mut self, typ: &'a FuncType) {
         self.fields(&typ.params);
         if let Some(results) = &typ.results {
             self.fields(results);
@@ -176,15 +189,13 @@ impl<'a> Checker<'a, '_> {
         };
         let (base, args) = application(t);
         if args.is_empty() {
-            self.typ(t);
+            self.var_type(t);
             return;
         }
         // Receiver arguments declare new parameters. They do not refer to
         // types in the package, even when they have the same names.
         for arg in args {
-            if let Expr::Ident(n) = arg {
-                self.params.push(&n.name);
-            } else {
+            if !matches!(arg, Expr::Ident(_)) {
                 self.error(
                     arg.pos(),
                     format!(
@@ -195,10 +206,17 @@ impl<'a> Checker<'a, '_> {
             }
         }
         let Expr::Ident(n) = base else { return };
-        let Some((_, Spec::Type { type_params, .. })) = self.pkg.type_spec(&n.name) else {
+        let Some((owner, Spec::Type { type_params, .. })) = self.pkg.type_spec(&n.name) else {
             self.typ(base);
             return;
         };
+        if let Some(list) = type_params {
+            for ((_, bound), arg) in constraints::parameters(list).zip(args) {
+                if let Expr::Ident(n) = arg {
+                    Rc::make_mut(&mut self.bounds).insert(&n.name, (self.pkg, owner, bound));
+                }
+            }
+        }
         let want = type_params.as_ref().map_or(0, FieldList::num_fields);
         let got = args.len();
         if want == 0 {
@@ -212,7 +230,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    fn typ(&mut self, t: &Expr) {
+    fn typ(&mut self, t: &'a Expr) {
         match t {
             Expr::Ident(_)
             | Expr::Selector { .. }
@@ -225,28 +243,37 @@ impl<'a> Checker<'a, '_> {
                         .insert((&self.file.name, t.pos()), before == self.errors.len());
                 }
             }
+            Expr::Paren { x, .. } => self.typ(x),
+            Expr::Binary { .. } | Expr::Unary { .. } => self.union(t),
             Expr::Star { x, .. }
-            | Expr::Paren { x, .. }
-            | Expr::Unary { x, .. }
             | Expr::Ellipsis { elt: Some(x), .. }
-            | Expr::ChanType { value: x, .. } => self.typ(x),
+            | Expr::ChanType { value: x, .. } => self.var_type(x),
             Expr::ArrayType { elt, len, .. } => {
                 if let Some(len) = len {
                     self.initializer(len);
                 }
-                self.typ(elt);
+                self.var_type(elt);
             }
-            Expr::MapType {
-                key: x, value: y, ..
+            Expr::MapType { key, value, .. } => {
+                let before = self.errors.len();
+                self.var_type(key);
+                if self.errors.len() == before {
+                    self.defer(constraints::Check::Key(key));
+                }
+                self.var_type(value);
             }
-            | Expr::Binary { x, y, .. } => {
-                self.typ(x);
-                self.typ(y);
+            Expr::StructType { fields, .. } => self.fields(fields),
+            Expr::InterfaceType { methods, .. } => {
+                for field in &methods.list {
+                    if let Some(t) = &field.typ {
+                        if field.names.is_empty() {
+                            self.union(t);
+                        } else {
+                            self.typ(t);
+                        }
+                    }
+                }
             }
-            Expr::StructType { fields, .. }
-            | Expr::InterfaceType {
-                methods: fields, ..
-            } => self.fields(fields),
             Expr::FuncType(sig) => self.signature(sig),
             _ => self.error(
                 t.pos(),
@@ -268,7 +295,7 @@ impl<'a> Checker<'a, '_> {
         self.pkg
     }
 
-    fn named(&mut self, t: &Expr) {
+    fn named(&mut self, t: &'a Expr) {
         let (base, _) = application(t);
         let (pkg, n) = match base {
             Expr::Ident(n) => {
@@ -276,7 +303,7 @@ impl<'a> Checker<'a, '_> {
                     self.error(n.pos(), "cannot use _ as value or type");
                     return;
                 }
-                if self.params.contains(&n.name.as_str()) {
+                if self.bounds.contains_key(n.name.as_str()) {
                     self.arity(t, None);
                     return;
                 }
@@ -286,7 +313,7 @@ impl<'a> Checker<'a, '_> {
                 let name = self.file.text(x);
                 let Some(path) = self.file.imports.get(name) else {
                     if name != "C" || self.pkg.cgo_files.is_empty() {
-                        if self.pkg.type_spec(name).is_some() || self.params.contains(&name) {
+                        if self.pkg.type_spec(name).is_some() || self.bounds.contains_key(name) {
                             self.error(
                                 sel.pos(),
                                 format!("{} is not a type", self.file.text(base)),
@@ -361,7 +388,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    fn arity(&mut self, t: &Expr, params: Option<(&Package, &File, &FieldList)>) {
+    fn arity(&mut self, t: &'a Expr, params: Option<(&'a Package, &'a File, &'a FieldList)>) {
         let (base, args) = application(t);
         let source = self.file.text(base);
         let Some((pkg, owner, list)) = params else {
@@ -406,7 +433,7 @@ impl<'a> Checker<'a, '_> {
         }
         let before = self.errors.len();
         for arg in args {
-            self.typ(arg);
+            self.var_type(arg);
         }
         let want = list.num_fields();
         let got = args.len();
@@ -414,16 +441,18 @@ impl<'a> Checker<'a, '_> {
             let reason = if got < want { "not enough" } else { "too many" };
             let name = super::embedded(base).map_or(source, |n| n.name.as_str());
             // go/types checks instantiation arity after expanding the RHS.
-            self.delayed.push(format!(
+            self.defer(constraints::Check::Error(format!(
                 "{}: {reason} type arguments for type {name}: have {got}, want {want}",
                 self.file.positions.position(base.pos())
-            ));
+            )));
+        } else if before == self.errors.len() {
+            self.defer(constraints::Check::Arguments(pkg, owner, list, args));
         }
     }
 
     // A subscript is a type application only when the base denotes
     // a type or generic function. A value index can itself contain a call.
-    fn indexed(&mut self, expr: &Expr, called: bool) -> bool {
+    fn indexed(&mut self, expr: &'a Expr, called: bool) -> bool {
         let (base, args) = application(expr);
         if args.is_empty() {
             return false;
@@ -447,12 +476,14 @@ impl<'a> Checker<'a, '_> {
             self.typ(expr);
             return true;
         }
-        let Some(params) = function(pkg, &n.name).and_then(|(_, f)| f.type_params.as_ref()) else {
+        let Some((owner, params)) =
+            function(pkg, &n.name).and_then(|(file, f)| Some((file, f.type_params.as_ref()?)))
+        else {
             return false;
         };
         let before = self.errors.len();
         for arg in args {
-            self.typ(arg);
+            self.var_type(arg);
         }
         let got = args.len();
         let want = params.num_fields();
@@ -464,18 +495,20 @@ impl<'a> Checker<'a, '_> {
                 args[at].pos(),
                 format!("got {got} type arguments but want {want}"),
             );
+        } else if got == want && before == self.errors.len() {
+            self.defer(constraints::Check::Arguments(pkg, owner, params, args));
         }
         self.applications
             .insert((&self.file.name, expr.pos()), before == self.errors.len());
         true
     }
 
-    fn initializer(&mut self, x: &Expr) {
+    fn initializer(&mut self, x: &'a Expr) {
         crate::go::ast::inspect_exprs(x, &mut |expr| {
             match expr {
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {
-                        self.typ(t);
+                        self.var_type(t);
                     }
                     for elt in elts {
                         self.initializer(elt);
@@ -485,7 +518,7 @@ impl<'a> Checker<'a, '_> {
                 Expr::TypeAssert { x, typ, .. } => {
                     self.initializer(x);
                     if let Some(t) = typ {
-                        self.typ(t);
+                        self.var_type(t);
                     }
                 }
                 Expr::Call { fun, args, .. } if self.indexed(fun.unparen(), true) => {

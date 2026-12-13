@@ -41,7 +41,7 @@ pub(super) fn check(
     pkg: &Package,
     applications: &super::types::Applications<'_>,
     errors: &mut Vec<String>,
-) {
+) -> BTreeSet<*const Expr> {
     let mut defs = Vec::new();
     let mut names = BTreeMap::new();
     for file in &pkg.files {
@@ -93,6 +93,11 @@ pub(super) fn check(
             checker.visit(id, None, None, errors);
         }
     }
+    checker
+        .invalid
+        .iter()
+        .map(|&id| std::ptr::from_ref(checker.defs[id].rhs))
+        .collect()
 }
 
 impl<'a> Checker<'a> {

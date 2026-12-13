@@ -652,11 +652,11 @@ pub(crate) struct File {
 
 /// `ast.Inspect` restricted to expressions: calls `f` for `x` and, while `f` returns
 /// true, for every expression below it, through statements and declarations too.
-pub(crate) fn inspect_exprs(x: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
+pub(crate) fn inspect_exprs<'a>(x: &'a Expr, f: &mut dyn FnMut(&'a Expr) -> bool) {
     if !f(x) {
         return;
     }
-    let mut e = |x: &Expr| inspect_exprs(x, f);
+    let mut e = |x: &'a Expr| inspect_exprs(x, f);
     match x {
         Expr::Bad { .. } | Expr::Ident(_) | Expr::BasicLit(_) => {}
         Expr::Ellipsis { elt, .. } => elt.iter().for_each(|x| e(x)),
@@ -721,13 +721,13 @@ pub(crate) fn inspect_exprs(x: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
     }
 }
 
-fn field_list_exprs(l: &FieldList, e: &mut dyn FnMut(&Expr)) {
+fn field_list_exprs<'a>(l: &'a FieldList, e: &mut dyn FnMut(&'a Expr)) {
     for f in &l.list {
         f.typ.iter().for_each(&mut *e);
     }
 }
 
-fn func_type_exprs(t: &FuncType, e: &mut dyn FnMut(&Expr)) {
+fn func_type_exprs<'a>(t: &'a FuncType, e: &mut dyn FnMut(&'a Expr)) {
     let lists = t
         .type_params
         .iter()
@@ -738,25 +738,25 @@ fn func_type_exprs(t: &FuncType, e: &mut dyn FnMut(&Expr)) {
     }
 }
 
-fn block_exprs(b: &BlockStmt, e: &mut dyn FnMut(&Expr)) {
+fn block_exprs<'a>(b: &'a BlockStmt, e: &mut dyn FnMut(&'a Expr)) {
     for s in &b.list {
         stmt_exprs(s, e);
     }
 }
 
-fn stmts_exprs(list: &[Stmt], e: &mut dyn FnMut(&Expr)) {
+fn stmts_exprs<'a>(list: &'a [Stmt], e: &mut dyn FnMut(&'a Expr)) {
     for s in list {
         stmt_exprs(s, e);
     }
 }
 
-fn opt_stmt_exprs(s: Option<&Stmt>, e: &mut dyn FnMut(&Expr)) {
+fn opt_stmt_exprs<'a>(s: Option<&'a Stmt>, e: &mut dyn FnMut(&'a Expr)) {
     if let Some(s) = s {
         stmt_exprs(s, e);
     }
 }
 
-fn stmt_exprs(s: &Stmt, e: &mut dyn FnMut(&Expr)) {
+fn stmt_exprs<'a>(s: &'a Stmt, e: &mut dyn FnMut(&'a Expr)) {
     match s {
         Stmt::Bad { .. } | Stmt::Empty { .. } | Stmt::Branch { .. } => {}
         Stmt::Decl(d) => {

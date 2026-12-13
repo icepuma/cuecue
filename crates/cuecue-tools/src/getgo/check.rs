@@ -3,6 +3,7 @@
 mod cycles;
 mod initializers;
 mod types;
+pub(super) use types::render_constraint;
 
 use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, ast, exported, token,
@@ -155,10 +156,7 @@ impl Extractor<'_> {
             }
         }
         members(pkg, errors);
-        let mut delayed = Vec::new();
-        let applications = types::check(self, pkg, errors, &mut delayed);
-        cycles::check(pkg, &applications, errors);
-        errors.extend(delayed);
+        let applications = types::check(self, pkg, errors);
         initializers::check(self, pkg, &applications, errors);
     }
 }

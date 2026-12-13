@@ -1,0 +1,294 @@
+//! Method sets for Go constraint satisfaction.
+use super::Ty;
+use crate::getgo::{
+    Decl, Expr, FieldList,
+    check::{application, embedded},
+    exported,
+};
+use crate::go::ast::FuncType;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+type Methods<'a> = BTreeMap<&'a str, Ty<'a>>;
+
+// Parameter names and grouping do not participate in signature identity.
+pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) -> String {
+    let types = |list: &'a FieldList| {
+        let mut out = Vec::new();
+        for f in &list.list {
+            let Some(t) = &f.typ else { continue };
+            let (prefix, t) = match t {
+                Expr::Ellipsis { elt: Some(x), .. } => ("...", x.as_ref()),
+                _ => ("", t),
+            };
+            let ty = owner.at(t);
+            let name = match ty.x {
+                Expr::FuncType(nested) => format!("func{}", signature(&ty, nested, canonical)),
+                _ if canonical => ty.key(),
+                _ => ty.text(),
+            };
+            out.extend(std::iter::repeat_n(
+                format!("{prefix}{name}"),
+                f.names.len().max(1),
+            ));
+        }
+        out
+    };
+    let mut s = format!("({})", types(&sig.params).join(", "));
+    if let Some(results) = &sig.results {
+        match types(results).as_slice() {
+            [] => (),
+            [one] => {
+                s.push(' ');
+                s.push_str(one);
+            }
+            many => {
+                s.push_str(" (");
+                s.push_str(&many.join(", "));
+                s.push(')');
+            }
+        }
+    }
+    s
+}
+
+struct Method<'a> {
+    name: &'a str,
+    owner: Ty<'a>,
+    sig: Option<&'a FuncType>,
+}
+
+impl<'a> Method<'a> {
+    fn from_field(name: &'a str, field: &Ty<'a>) -> Option<Self> {
+        let sig = match field.x {
+            Expr::FuncType(sig) => Some(sig.as_ref()),
+            Expr::Ident(n) if n.name == "error" => None,
+            _ => return None,
+        };
+        Some(Self {
+            name,
+            owner: field.clone(),
+            sig,
+        })
+    }
+
+    fn signature(&self, canonical: bool) -> String {
+        // The predeclared error interface has no source declaration.
+        let Some(sig) = self.sig else {
+            return "() string".into();
+        };
+        signature(&self.owner, sig, canonical)
+    }
+
+    fn failure(&self, have: Option<Self>) -> Option<String> {
+        let name = self.name;
+        let missing = format!("(missing method {name})");
+        let Some(have) = have else {
+            return Some(missing);
+        };
+        let cause = if have.name != name {
+            missing
+        } else if !exported(name) && have.owner.pkg.import_path != self.owner.pkg.import_path {
+            return Some(format!("(unexported method {name})"));
+        } else if have.signature(true) != self.signature(true) {
+            format!("(wrong type for method {name})")
+        } else {
+            return None;
+        };
+        Some(format!(
+            "{cause}\n\t\thave {}{}\n\t\twant {name}{}",
+            have.name,
+            have.signature(false),
+            self.signature(false)
+        ))
+    }
+}
+
+pub(super) fn missing_in_set<'a>(
+    available: &Methods<'a>,
+    required: &Methods<'a>,
+) -> Option<String> {
+    required.iter().find_map(|(&name, field)| {
+        let want = Method::from_field(name, field)?;
+        want.failure(
+            available
+                .get(name)
+                .and_then(|ty| Method::from_field(name, ty)),
+        )
+    })
+}
+
+enum Selection<'a> {
+    Field,
+    Pointer,
+    Ambiguous,
+    Method(Method<'a>),
+}
+
+fn declared<'a>(
+    ty: &Ty<'a>,
+    indirect: bool,
+    matches: impl Fn(&str, &str) -> bool,
+) -> Option<Selection<'a>> {
+    let (pkg, base) = ty.named()?;
+    for file in &pkg.files {
+        for decl in &file.ast.decls {
+            let Decl::Func {
+                recv: Some(recv),
+                name,
+                typ,
+                ..
+            } = decl
+            else {
+                continue;
+            };
+            if !matches(&name.name, &pkg.import_path) {
+                continue;
+            }
+            let Some(rx) = recv.list.first().and_then(|f| f.typ.as_ref()) else {
+                continue;
+            };
+            let receiver = ty.rebind(pkg, file, rx).expand(true);
+            let pointer = matches!(receiver.x, Expr::Star { .. });
+            let receiver = match receiver.x {
+                Expr::Star { x, .. } => receiver.at(x).expand(true),
+                _ => receiver,
+            };
+            if !receiver
+                .named()
+                .is_some_and(|(p, n)| n == base && p.import_path == pkg.import_path)
+            {
+                continue;
+            }
+            if pointer && !indirect {
+                return Some(Selection::Pointer);
+            }
+            // A generic receiver can rename its type parameters.
+            let mut owner = ty.rebind(pkg, file, rx);
+            for (p, arg) in application(receiver.x).1.iter().zip(application(ty.x).1) {
+                if let Expr::Ident(id) = p {
+                    Rc::make_mut(&mut owner.args).insert(&id.name, ty.at(arg));
+                }
+            }
+            return Some(Selection::Method(Method {
+                name: &name.name,
+                owner,
+                sig: Some(typ),
+            }));
+        }
+    }
+    None
+}
+
+// Search one embedding depth at a time. Two paths at the same depth
+// can make a selector ambiguous, even if they reach the same declaration.
+fn lookup<'a>(actual: &Ty<'a>, want: &Method<'a>, fold: bool) -> Option<Selection<'a>> {
+    let matches = |name: &str, pkg: &str| {
+        if fold {
+            name.eq_ignore_ascii_case(want.name)
+        } else {
+            name == want.name && (exported(name) || pkg == want.owner.pkg.import_path)
+        }
+    };
+    let mut level = vec![(actual.clone(), false)];
+    let mut seen = BTreeSet::new();
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        let mut found = None;
+        let mut current = BTreeMap::new();
+        for (ty, mut indirect) in level {
+            let mut ty = ty.expand(true);
+            if let Expr::Star { x, .. } = ty.x.unparen() {
+                indirect = true;
+                ty = ty.at(x).expand(true);
+            }
+            if let Some((pkg, name)) = ty.named() {
+                let id = (pkg.import_path.as_str(), name);
+                if seen.contains(&id) {
+                    continue;
+                }
+                // More than two paths add no information about ambiguity.
+                let paths = current.entry(id).or_insert(0);
+                if *paths == 2 {
+                    continue;
+                }
+                *paths += 1;
+            }
+            let mut hit = declared(&ty, indirect, matches);
+            if hit.is_none() {
+                let base = ty.underlying();
+                match base.x.unparen() {
+                    Expr::StructType { fields, .. } => {
+                        for f in &fields.list {
+                            let embed = f.typ.as_ref().filter(|_| f.names.is_empty());
+                            if f.names
+                                .iter()
+                                .chain(embed.and_then(embedded))
+                                .any(|id| matches(&id.name, &base.pkg.import_path))
+                            {
+                                hit = Some(Selection::Field);
+                                break;
+                            }
+                            if let Some(x) = embed {
+                                next.push((base.at(x), indirect));
+                            }
+                        }
+                    }
+                    _ if base.interface() => {
+                        hit = base
+                            .set()
+                            .methods
+                            .into_iter()
+                            .find(|(name, field)| matches(name, &field.pkg.import_path))
+                            .and_then(|(name, field)| Method::from_field(name, &field))
+                            .map(Selection::Method);
+                    }
+                    _ => (),
+                }
+            }
+            if let Some(sel) = hit
+                && found.replace(sel).is_some()
+            {
+                return Some(Selection::Ambiguous);
+            }
+        }
+        if found.is_some() {
+            return found;
+        }
+        seen.extend(current.into_keys());
+        level = next;
+    }
+    None
+}
+
+pub(super) fn missing<'a>(actual: &Ty<'a>, required: &Methods<'a>) -> Option<String> {
+    required.iter().find_map(|(&name, field)| {
+        let want = Method::from_field(name, field)?;
+        let resolved = actual.expand(true);
+        if let Expr::Star { x, .. } = resolved.x
+            && resolved.at(x).underlying().interface()
+        {
+            return Some(format!(
+                "(type {} is pointer to interface, not interface)",
+                actual.text()
+            ));
+        }
+        match lookup(actual, &want, false) {
+            Some(Selection::Field) => Some(format!(
+                "({}.{name} is a field, not a method)",
+                actual.text()
+            )),
+            Some(Selection::Ambiguous) => {
+                Some(format!("(ambiguous selector {}.{name})", actual.text()))
+            }
+            Some(Selection::Pointer) => Some(format!("(method {name} has pointer receiver)")),
+            Some(Selection::Method(have)) => want.failure(Some(have)),
+            None => want.failure(match lookup(actual, &want, true) {
+                Some(Selection::Method(have)) => Some(have),
+                _ => None,
+            }),
+        }
+    })
+}
