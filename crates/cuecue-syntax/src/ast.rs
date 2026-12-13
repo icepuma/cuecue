@@ -421,6 +421,7 @@ pub struct Ast {
     pub file: File,
     pub(crate) file_start: u32,
     pub(crate) exprs: Vec<Expr>,
+    pub(crate) unclosed: Vec<ExprId>,
     pub(crate) decls: Vec<Decl>,
     pub(crate) ids: Vec<ExprId>,
     pub(crate) clauses: Vec<Clause>,
@@ -473,6 +474,12 @@ impl Ast {
             ExprKind::Ident(sym) => Some(self.name(sym)),
             _ => None,
         })
+    }
+
+    /// A recovered struct, list or parenthesized expression can have a
+    /// source span even when the parser did not find its closing delimiter.
+    pub fn is_unclosed(&self, id: ExprId) -> bool {
+        self.unclosed.contains(&id)
     }
 
     /// Number of expression nodes.

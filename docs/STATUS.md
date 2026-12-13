@@ -276,7 +276,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       including unsaved edits. The client removes credentials from repository
       URLs and rejects links to files outside the tracked set. A null profile
       returns an error. Go CUE v0.18.0 panics for that input.
-- [ ] Complete language server support for hover expressions, incomplete source and completion contexts.
+- [x] Find completion candidates in source scopes. Preserve incomplete field
+      values and selectors, lexical variables, repeated declarations, imports,
+      and the distinct edits for field and variable suggestions. Check standard
+      library signatures against Go CUE for all 387 members in 33 packages.
+- [ ] Complete source-level hover and navigation for incomplete files. Check
+      remaining completion contexts, including data files and function calls.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 

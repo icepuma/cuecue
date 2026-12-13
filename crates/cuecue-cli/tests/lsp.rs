@@ -188,6 +188,95 @@ fn request(id: &str, method: &str, uri: &str, line: u32, character: u32) -> Valu
 }
 
 #[test]
+fn completion_during_edits() {
+    let dir = std::env::temp_dir().join(format!("cuecue-completion-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let uri = &format!("file://{}/a.cue", dir.display());
+    let mut child = server().current_dir(&dir).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    send(
+        &mut input,
+        json!({"method":"initialize","params":{"capabilities":{}},"id":"init"}),
+    );
+    assert_eq!(receive(&mut output)["id"], "init");
+    send(&mut input, json!({"method":"initialized","params":{}}));
+    send(&mut input, open(uri, "x: 1\n", 1));
+
+    // The marker is the cursor. A field and a variable can have the same label
+    // but different edits when the identifier could also start a declaration.
+    let var = |name| (name, 6, name);
+    let field = |name| (name, 5, name);
+    let outer = vec![var("x"), var("y")];
+    let nested = vec![var("a"), var("x"), var("y"), var("z")];
+    let cases = [
+        ("y: |", 3, outer.clone()),
+        ("y: f|", 3, outer.clone()),
+        ("y: x + |", 7, outer),
+        ("y: [x, |", 7, vec![field("x"), field("y")]),
+        ("y: (|)", 4, vec![field("x"), field("y")]),
+        (
+            "y: {foo:1} & {f|}",
+            14,
+            vec![("foo", 5, "foo: "), var("x"), var("y")],
+        ),
+        ("y: {foo:1} & {f|: 2}", 14, vec![field("f"), field("foo")]),
+        (
+            "y: [for k,v in [x] {v|}]",
+            20,
+            vec![var("k"), var("v"), var("x"), var("y")],
+        ),
+        ("y: [{z:1}][0].|", 14, vec![var("z")]),
+        ("y: {foo:1, self.|}", 16, vec![var("foo")]),
+        ("y: x @foo(|)", 10, vec![]),
+        ("y: {z:2, a: |", 12, nested.clone()),
+        ("y: {z:2, a: | }", 12, nested.clone()),
+        ("y: {z:2, a: foo|bar}", 12, nested),
+        ("y: {z:2, a: |}", 12, vec![]),
+        ("y: {z:2, |}", 9, vec![var("x"), var("y"), field("z")]),
+        (
+            "y: {z:2, f|}",
+            9,
+            vec![var("x"), var("y"), ("z", 5, "z: "), var("z")],
+        ),
+        ("|", 0, vec![field("x")]),
+        ("// com|ment", 6, vec![field("x")]),
+        ("y: \"he|llo\"", 6, vec![]),
+        ("y: tr|ue", 5, vec![]),
+        ("y: 1|2", 4, vec![]),
+    ];
+    for (i, (source, start, expected)) in cases.into_iter().enumerate() {
+        let at = u32::try_from(source.find('|').unwrap()).unwrap();
+        let text = format!("x: 1\n{}", source.replace('|', ""));
+        send(
+            &mut input,
+            json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":i+2},"contentChanges":[{"text":text}]}}),
+        );
+        send(&mut input, request(source, "completion", uri, 1, at));
+        let reply = loop {
+            let msg = receive(&mut output);
+            if msg["method"] != "textDocument/publishDiagnostics" {
+                break msg;
+            }
+        };
+        assert_eq!(reply["id"], source);
+        let items: Vec<_> = expected.into_iter().map(|(label, kind, text)| {
+            json!({"label":label,"kind":kind,"textEdit":edit(1,start,at,text)})
+        }).collect();
+        assert_eq!(
+            reply["result"],
+            json!({"isIncomplete":false,"items":items}),
+            "{source}"
+        );
+    }
+    send(&mut input, json!({"method":"shutdown","id":"stop"}));
+    send(input, json!({"method":"exit"}));
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn empty_list_comprehension_references() {
     let dir = std::env::temp_dir().join(format!("cuecue-list-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
@@ -258,6 +347,9 @@ fn imported_field_navigation_and_overlays() {
             open(&a, library, 6),
             request("withtest", "references", &a, 1, 9),
             request("literal", "hover", &a, 1, 9),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":b,"version":8},
+            "contentChanges":[{"text":client.trim_end_matches("port\n")}]}}),
+            request("unfinished", "completion", &b, 2, 18),
         ],
     );
     fs::remove_dir_all(dir).unwrap();
@@ -280,6 +372,10 @@ fn imported_field_navigation_and_overlays() {
     assert_eq!(
         result("complete"),
         &json!({"isIncomplete":false,"items":[{"kind":6,"label":"port","textEdit":{"range":{"start":{"line":2,"character":18},"end":{"line":2,"character":20}},"newText":"port"}}]})
+    );
+    assert_eq!(
+        result("unfinished"),
+        &json!({"isIncomplete":false,"items":[{"kind":6,"label":"port","textEdit":edit(2,18,18,"port")}]})
     );
     assert_eq!(result("literal"), &Value::Null);
     let with_test = result("withtest").as_array().unwrap();

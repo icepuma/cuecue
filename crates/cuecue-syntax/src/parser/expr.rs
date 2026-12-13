@@ -71,9 +71,12 @@ impl Parser<'_> {
                 self.c_open_list();
                 let x = self.parse_rhs();
                 self.c_close_list();
-                self.expect(T::RParen);
+                let end = self.expect(T::RParen);
                 self.closers.pop();
                 let x = self.node(ExprKind::Paren(x), start);
+                if end.is_none() {
+                    self.ast.unclosed.push(x);
+                }
                 self.c_close_expr(c, x);
                 return x;
             }
@@ -232,23 +235,27 @@ impl Parser<'_> {
     fn parse_struct_inner(&mut self) -> ExprId {
         let start = self.pos();
         self.expect(T::LBrace);
-        let decls = traced!(self, "StructLit", self.parse_struct_body());
-        self.node(
+        let (decls, end) = traced!(self, "StructLit", self.parse_struct_body());
+        let id = self.node(
             ExprKind::Struct {
                 decls,
                 closed: false,
             },
             start,
-        )
+        );
+        if end.is_none() {
+            self.ast.unclosed.push(id);
+        }
+        id
     }
 
     /// The part of Go's `parseStruct` after the `{`, with its `parseStructBody`.
-    fn parse_struct_body(&mut self) -> Slice<Decl> {
+    fn parse_struct_body(&mut self) -> (Slice<Decl>, Option<u32>) {
         self.closers.push(T::RBrace);
         let decls = traced!(self, "StructBody", self.parse_struct_decls());
-        self.expect_closing(T::RBrace, "struct literal");
+        let end = self.expect_closing(T::RBrace, "struct literal");
         self.closers.pop();
-        decls
+        (decls, end)
     }
 
     fn parse_struct_decls(&mut self) -> Slice<Decl> {
@@ -309,18 +316,22 @@ impl Parser<'_> {
     pub(super) fn parse_list(&mut self) -> ExprId {
         let start = self.pos();
         self.expect(T::LBrack);
-        let elems = traced!(self, "ListLiteral", self.parse_list_body());
-        self.node(
+        let (elems, end) = traced!(self, "ListLiteral", self.parse_list_body());
+        let id = self.node(
             ExprKind::List {
                 elems,
                 closed: false,
             },
             start,
-        )
+        );
+        if end.is_none() {
+            self.ast.unclosed.push(id);
+        }
+        id
     }
 
     /// The part of Go's `parseList` after the `[`.
-    fn parse_list_body(&mut self) -> Slice<ExprId> {
+    fn parse_list_body(&mut self) -> (Slice<ExprId>, Option<u32>) {
         self.closers.push(T::RBrack);
         let base = self.scratch_ids.len();
         traced!(self, "ListElements", self.parse_list_elements());
@@ -334,9 +345,9 @@ impl Parser<'_> {
                 self.next();
             }
         }
-        self.expect_closing(T::RBrack, "list literal");
+        let end = self.expect_closing(T::RBrack, "list literal");
         self.closers.pop();
-        commit!(self, scratch_ids, ids, base)
+        (commit!(self, scratch_ids, ids, base), end)
     }
 
     /// Go's `parseListElements`; the elements go to `scratch_ids`.

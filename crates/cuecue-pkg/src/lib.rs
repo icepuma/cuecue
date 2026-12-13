@@ -78,44 +78,64 @@ pub fn packages() -> Vec<Package> {
     .collect()
 }
 
-/// The CUE source Go declares package `path` with (its `pkg.go`'s `CUE`), verbatim: function
-/// signatures and the package's other declarations.
-fn cue_text(path: &str) -> Option<&'static str> {
-    Some(match path {
-        "crypto/ed25519" => include_str!("cue/crypto/ed25519.cue"),
-        "crypto/hmac" => include_str!("cue/crypto/hmac.cue"),
-        "crypto/md5" => include_str!("cue/crypto/md5.cue"),
-        "crypto/sha1" => include_str!("cue/crypto/sha1.cue"),
-        "crypto/sha256" => include_str!("cue/crypto/sha256.cue"),
-        "crypto/sha512" => include_str!("cue/crypto/sha512.cue"),
-        "encoding/base64" => include_str!("cue/encoding/base64.cue"),
-        "encoding/csv" => include_str!("cue/encoding/csv.cue"),
-        "encoding/hex" => include_str!("cue/encoding/hex.cue"),
-        "encoding/json" => include_str!("cue/encoding/json.cue"),
-        "encoding/toml" => include_str!("cue/encoding/toml.cue"),
-        "encoding/yaml" => include_str!("cue/encoding/yaml.cue"),
-        "html" => include_str!("cue/html.cue"),
-        "list" => include_str!("cue/list.cue"),
-        "math" => include_str!("cue/math.cue"),
-        "math/bits" => include_str!("cue/math/bits.cue"),
-        "net" => include_str!("cue/net.cue"),
-        "path" => include_str!("cue/path.cue"),
-        "regexp" => include_str!("cue/regexp.cue"),
-        "strconv" => include_str!("cue/strconv.cue"),
-        "strings" => include_str!("cue/strings.cue"),
-        "struct" => include_str!("cue/struct.cue"),
-        "text/tabwriter" => include_str!("cue/text/tabwriter.cue"),
-        "text/template" => include_str!("cue/text/template.cue"),
-        "time" => include_str!("cue/time.cue"),
-        "tool/cli" => include_str!("cue/tool/cli.cue"),
-        "tool/exec" => include_str!("cue/tool/exec.cue"),
-        "tool/file" => include_str!("cue/tool/file.cue"),
-        "tool/http" => include_str!("cue/tool/http.cue"),
-        "tool/os" => include_str!("cue/tool/os.cue"),
-        "uuid" => include_str!("cue/uuid.cue"),
-        _ => return None,
-    })
+// The evaluator uses the CUE literal from each generated pkg.go. Editor
+// metadata comes from the same package's hand-authored pkg.cue, including
+// docs and the validator overloads that do not appear in the runtime types.
+macro_rules! package_sources {
+    ($($path:literal),+ $(,)?) => {
+        fn cue_text(path: &str) -> Option<&'static str> {
+            match path {
+                $($path => Some(include_str!(concat!("cue/", $path, ".cue"))),)+
+                _ => None,
+            }
+        }
+
+        /// Return the standard library definition file for editor tooling.
+        /// Like Go's `pkg.Source`, include packages with no runtime builtins.
+        pub fn builtin_source(path: &str) -> Option<&'static str> {
+            match path {
+                $($path => Some(include_str!(concat!("definitions/", $path, ".cue"))),)+
+                "encoding/openapi" => Some(include_str!("definitions/encoding/openapi.cue")),
+                "tool" => Some(include_str!("definitions/tool.cue")),
+                _ => None,
+            }
+        }
+    };
 }
+
+package_sources!(
+    "crypto/ed25519",
+    "crypto/hmac",
+    "crypto/md5",
+    "crypto/sha1",
+    "crypto/sha256",
+    "crypto/sha512",
+    "encoding/base64",
+    "encoding/csv",
+    "encoding/hex",
+    "encoding/json",
+    "encoding/toml",
+    "encoding/yaml",
+    "html",
+    "list",
+    "math",
+    "math/bits",
+    "net",
+    "path",
+    "regexp",
+    "strconv",
+    "strings",
+    "struct",
+    "text/tabwriter",
+    "text/template",
+    "time",
+    "tool/cli",
+    "tool/exec",
+    "tool/file",
+    "tool/http",
+    "tool/os",
+    "uuid",
+);
 
 /// Registers every builtin package.
 pub fn register_all(reg: &mut Registry) {

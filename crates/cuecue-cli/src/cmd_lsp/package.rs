@@ -35,6 +35,23 @@ impl Session {
     }
 
     pub(super) fn package(&self, uri: &str, text: &str) -> Result<Package, cuecue::LoadError> {
+        self.load_package(uri, text, false)
+    }
+
+    pub(super) fn source_package(
+        &self,
+        uri: &str,
+        text: &str,
+    ) -> Result<Package, cuecue::LoadError> {
+        self.load_package(uri, text, true)
+    }
+
+    fn load_package(
+        &self,
+        uri: &str,
+        text: &str,
+        partial: bool,
+    ) -> Result<Package, cuecue::LoadError> {
         let single = || Package {
             key: uri.to_owned(),
             instance: None,
@@ -73,10 +90,25 @@ impl Session {
         cfg.tools = key.ends_with("_tool.cue");
         cfg.overlay.insert(key.clone(), text.to_owned());
         let fs = OsFs::new(root);
-        let packages = self.loader(&fs, root, cfg).load_each(&[])?;
-        for (inst, err) in packages {
-            if inst.files.iter().any(|f| f.path == key) {
-                if let Some(err) = err
+        let loader = self.loader(&fs, root, cfg);
+        for (mut inst, err) in loader.load_each(&[])? {
+            if inst.files.iter().any(|f| f.path == key)
+                || (partial && inst.invalid_files.iter().any(|f| f.path == key))
+            {
+                // Batch loading stops before resolving imports on syntax errors.
+                // The editor can still use every complete import declaration.
+                if partial && err.is_some() {
+                    for f in inst.files.iter().chain(&inst.invalid_files) {
+                        for path in &f.imports {
+                            if !inst.imports.iter().any(|(k, _)| k == path)
+                                && cuecue::builtin_source(path).is_none()
+                                && let Ok(import) = loader.load_import(path)
+                            {
+                                inst.imports.push((path.clone(), import.into()));
+                            }
+                        }
+                    }
+                } else if let Some(err) = err
                     && inst.invalid_files.is_empty()
                 {
                     return Err(err);

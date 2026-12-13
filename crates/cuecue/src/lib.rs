@@ -32,6 +32,7 @@ pub use cuecue_load::{
     Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,
     Loader, MemFs, ModuleResolver, OsFs, ParseCache, SchemaTags,
 };
+pub use cuecue_pkg::builtin_source;
 pub use debug::DebugFlags;
 pub use error::{Diagnostic, Error};
 pub use inspect::{ConjunctInfo, Disjunction, Field, Src};
