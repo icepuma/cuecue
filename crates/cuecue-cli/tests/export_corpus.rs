@@ -1250,6 +1250,8 @@ fn get_go_declarations() -> std::io::Result<()> {
         include!("getgo/numeric.rs"),
         include!("getgo/builtins.rs"),
         include!("getgo/make.rs"),
+        include!("getgo/interfaces.rs"),
+        include!("getgo/builtin_values.rs"),
         include!("getgo/conversions.rs"),
         include!("getgo/typeexpr.rs"),
         include!("getgo/expressions.rs"),

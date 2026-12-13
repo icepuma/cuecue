@@ -138,16 +138,20 @@ pub(super) fn qualified_name<'a>(
         }
         Expr::InterfaceType { methods, .. } if methods.list.is_empty() => "interface{}".into(),
         Expr::InterfaceType { methods, .. } => {
+            if let Some(name) = qualify(x) {
+                return name;
+            }
             let mut rows = Vec::new();
             for f in &methods.list {
                 if let Some(t) = &f.typ {
                     if f.names.is_empty() {
                         rows.push(qualified_name(file, t, length, qualify));
                     } else {
+                        let sig = qualified_name(file, t, length, qualify);
                         rows.push(format!(
                             "{}{}",
                             f.names[0].name,
-                            qualified_name(file, t, length, qualify)
+                            sig.strip_prefix("func").unwrap_or(&sig)
                         ));
                     }
                 }
@@ -192,7 +196,7 @@ pub(super) fn qualified_name<'a>(
                 .join(", ");
             format!("{base}[{args}]")
         }
-        Expr::Ident(_) | Expr::Selector { .. } => {
+        Expr::Ident(_) | Expr::Selector { .. } | Expr::FuncType(_) | Expr::ChanType { .. } => {
             qualify(x).unwrap_or_else(|| file.text(x).to_owned())
         }
         _ => file.text(x).to_owned(),

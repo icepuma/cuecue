@@ -361,6 +361,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       before reading embedded files.
 - [x] Check the type of the first argument of `make` before the argument
       count. Report size errors in operand order. Add 92 regression cases.
+- [x] Check 65 uses of built-in functions as operands. Keep the order of
+      argument errors and the source spelling of parenthesized operands.
+- [x] Compare anonymous interfaces by method set. Check 20 `copy` cases,
+      including aliases, embedded interfaces and recursive signatures.
+- [x] Preserve Go's 512-bit rounding after a constant exceeds the exact
+      fraction limit. Check 19 large real and complex expressions.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

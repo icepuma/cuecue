@@ -240,7 +240,7 @@ pub(super) fn name_error(
             }
             return Some((
                 expr.pos(),
-                format!("{} (built-in) must be called", file.expression(expr)),
+                format!("{} (built-in) must be called", file.operand_text(expr)),
             ));
         }
         n if e.target.basic(n).is_some() || n == "comparable" => return None,

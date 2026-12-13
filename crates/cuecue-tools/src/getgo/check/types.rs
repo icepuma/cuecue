@@ -47,7 +47,7 @@ pub(super) fn check(
             errors,
             delayed: &mut delayed,
             iota: None,
-            in_make_size: false,
+            in_argument: false,
             inherited: None,
         };
         for decl in &file.ast.decls {
@@ -109,7 +109,7 @@ pub(super) fn check(
 }
 
 struct Checker<'a, 'b> {
-    in_make_size: bool,
+    in_argument: bool,
     iota: Option<usize>,
     inherited: Option<token::Pos>,
     e: &'a Extractor<'a>,
@@ -683,15 +683,23 @@ impl<'a> Checker<'a, '_> {
         self.initializer_usage(x, "value");
     }
 
+    fn builtin_operand(&self, x: &Expr) -> bool {
+        self.file.unsafe_builtin(x).is_some()
+            || self
+                .pkg
+                .builtin(x)
+                .is_some_and(|name| !self.file.imports.contains_key(name))
+    }
+
     fn initializer_usage(&mut self, x: &'a Expr, usage: &'static str) {
         crate::go::ast::inspect_exprs(x, &mut |expr| {
-            if self.in_make_size && self.size_name_error(expr, usage) {
+            if self.operand_name_error(expr, usage) {
                 return false;
             }
             if usage == "value" && self.file.unsafe_builtin(expr).is_some() {
                 self.error(
                     expr.pos(),
-                    format!("{} (built-in) must be called", self.file.expression(expr)),
+                    format!("{} (built-in) must be called", self.file.operand_text(expr)),
                 );
                 return false;
             }
@@ -734,6 +742,24 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
                 Expr::FuncLit { typ, .. } => self.signature(typ),
+                Expr::Selector { x, sel } if self.builtin_operand(x) => {
+                    self.error(
+                        sel.pos(),
+                        format!(
+                            "invalid use of {} (built-in) in selector expression",
+                            self.file.operand_text(x)
+                        ),
+                    );
+                }
+                Expr::Star { x, .. } if self.builtin_operand(x) => {
+                    self.error(
+                        x.pos(),
+                        format!(
+                            "invalid operation: cannot indirect {} (built-in)",
+                            self.file.operand_text(x)
+                        ),
+                    );
+                }
                 Expr::Selector { x, .. } => {
                     // A type before a selector denotes a method expression.
                     if !is_type(self.e, self.pkg, self.file, x) {
@@ -795,8 +821,8 @@ impl<'a> Checker<'a, '_> {
                         for arg in args {
                             self.value_or_type(arg);
                         }
-                        // Size operands already reported the unresolved callee.
-                        if !self.in_make_size && self.errors.len() > at {
+                        // The argument check already reported the unresolved callee.
+                        if !self.in_argument && self.errors.len() > at {
                             self.checks
                                 .argument_errors
                                 .insert(std::ptr::from_ref(root), self.errors.split_off(at));
@@ -844,6 +870,7 @@ impl<'a> Checker<'a, '_> {
                         self.defer(constraints::Check::Expression(expr));
                     }
                     let arg_start = self.delayed.len();
+                    let outer = std::mem::replace(&mut self.in_argument, true);
                     for (i, arg) in args.iter().enumerate() {
                         if invalid || i == 0 && builtin == Some("new") {
                             self.value_or_type(arg);
@@ -851,6 +878,7 @@ impl<'a> Checker<'a, '_> {
                             self.initializer(arg);
                         }
                     }
+                    self.in_argument = outer;
                     let valid_args = before == self.errors.len();
                     if check_callee {
                         for msg in self.errors.split_off(before) {
@@ -872,6 +900,13 @@ impl<'a> Checker<'a, '_> {
                 Expr::Index { .. } | Expr::IndexList { .. } => {
                     if !self.indexed(expr, false) {
                         let (base, indices) = application(expr);
+                        if self.builtin_operand(base) {
+                            self.error(
+                                base.pos(),
+                                format!("cannot index {} (built-in)", self.file.operand_text(base)),
+                            );
+                            return false;
+                        }
                         self.value_or_type(base);
                         if let Some(first) = indices.first() {
                             self.initializer(first);

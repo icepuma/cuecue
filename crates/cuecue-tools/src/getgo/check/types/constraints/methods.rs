@@ -19,6 +19,15 @@ type Methods<'a> = BTreeMap<&'a str, Ty<'a>>;
 
 // Parameter names and grouping do not participate in signature identity.
 pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) -> String {
+    format_signature(owner, sig, canonical, &[])
+}
+
+pub(super) fn format_signature<'a>(
+    owner: &Ty<'a>,
+    sig: &'a FuncType,
+    canonical: bool,
+    trail: &[*const Expr],
+) -> String {
     let types = |list: &'a FieldList| {
         let mut out = Vec::new();
         for f in &list.list {
@@ -28,11 +37,7 @@ pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) 
                 _ => ("", t),
             };
             let ty = owner.at(t);
-            let name = match ty.x {
-                Expr::FuncType(nested) => format!("func{}", signature(&ty, nested, canonical)),
-                _ if canonical => ty.key(),
-                _ => ty.text(),
-            };
+            let name = ty.format_type(canonical, canonical, trail);
             let text = format!("{prefix}{name}");
             if canonical || f.names.is_empty() {
                 out.extend(std::iter::repeat_n(text, f.names.len().max(1)));
@@ -70,6 +75,56 @@ pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) 
         }
     }
     s
+}
+
+/// Go identifies unnamed interfaces by their method sets. Type strings
+/// instead show the explicit methods in name order, then the embedded types.
+pub(super) fn interface<'a>(
+    ty: &Ty<'a>,
+    fields: &'a FieldList,
+    full: bool,
+    identity: bool,
+    trail: &[*const Expr],
+) -> Option<String> {
+    let mut rows = Vec::new();
+    if identity {
+        // An embedded interface may refer to this interface through a
+        // method parameter or result. Record the recursive edge once.
+        let id = std::ptr::from_ref(ty.x);
+        if let Some(i) = trail.iter().position(|&x| x == id) {
+            return Some(format!("@{i}"));
+        }
+        let set = ty.set();
+        if set.terms.is_some() || set.comparable {
+            // A constraint's type terms also participate in its identity.
+            return None;
+        }
+        let mut path = trail.to_vec();
+        path.push(id);
+        for (name, field) in set.methods {
+            let method = Method::from_field(name, &field)?;
+            let sig = format_signature(&method.owner, method.sig, true, &path);
+            if exported(name) {
+                rows.push(format!("{name}{sig}"));
+            } else {
+                rows.push(format!("{}.{name}{sig}", field.pkg.import_path));
+            }
+        }
+    } else {
+        let mut embedded = Vec::new();
+        for field in &fields.list {
+            let x = field.typ.as_ref()?;
+            if let Some(name) = field.names.first() {
+                let Expr::FuncType(sig) = x else { return None };
+                rows.push(format!("{}{}", name.name, signature(ty, sig, false)));
+            } else {
+                embedded.push(ty.at(x).format(full, false));
+            }
+        }
+        rows.sort();
+        rows.extend(embedded);
+    }
+    Some(format!("interface{{{}}}", rows.join("; ")))
 }
 
 pub(super) struct Method<'a> {

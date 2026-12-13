@@ -279,21 +279,29 @@ impl<'a> Ty<'a> {
     // Preserve aliases in diagnostics. Identity resolves aliases, including
     // the two predeclared aliases rune and byte, and scopes named types.
     fn format(&self, full: bool, identity: bool) -> String {
-        if let Some(sig) = self.signature {
-            return format!("func{}", methods::signature(self, sig, identity));
+        self.format_type(full, identity, &[])
+    }
+
+    fn format_type(&self, full: bool, identity: bool, trail: &[*const Expr]) -> String {
+        let signature = self.signature.or(match self.x {
+            Expr::FuncType(sig) => Some(sig),
+            _ => None,
+        });
+        if let Some(sig) = signature {
+            return format!(
+                "func{}",
+                methods::format_signature(self, sig, identity, trail)
+            );
         }
         match self.x {
             Expr::Ellipsis { elt: Some(x), .. } => {
-                return format!("[]{}", self.at(x).format(full, identity));
-            }
-            Expr::FuncType(sig) => {
-                return format!("func{}", methods::signature(self, sig, identity));
+                return format!("[]{}", self.at(x).format_type(full, identity, trail));
             }
             Expr::Unary {
                 op: Token::Tilde,
                 x,
                 ..
-            } => return format!("~{}", self.at(x).format(full, identity)),
+            } => return format!("~{}", self.at(x).format_type(full, identity, trail)),
             Expr::Binary {
                 x,
                 y,
@@ -302,8 +310,8 @@ impl<'a> Ty<'a> {
             } => {
                 return format!(
                     "{} | {}",
-                    self.at(x).format(full, identity),
-                    self.at(y).format(full, identity)
+                    self.at(x).format_type(full, identity, trail),
+                    self.at(y).format_type(full, identity, trail)
                 );
             }
             _ => {}
@@ -311,7 +319,23 @@ impl<'a> Ty<'a> {
         tags::qualified_name(self.file, self.x, &mut |n| self.array_length(n), &|x| {
             let t = self.at(x);
             if !std::ptr::eq(x, t.x) {
-                return Some(t.format(full, identity));
+                return Some(t.format_type(full, identity, trail));
+            }
+            match x {
+                Expr::InterfaceType { methods, .. } => {
+                    return methods::interface(&t, methods, full, identity, trail);
+                }
+                Expr::FuncType(_) => return Some(t.format_type(full, identity, trail)),
+                Expr::ChanType { dir, value, .. } => {
+                    let elem = t.at(value).format_type(full, identity, trail);
+                    return Some(match *dir {
+                        crate::go::ast::SEND => format!("chan<- {elem}"),
+                        crate::go::ast::RECV => format!("<-chan {elem}"),
+                        _ if elem.starts_with("<-chan ") => format!("chan ({elem})"),
+                        _ => format!("chan {elem}"),
+                    });
+                }
+                _ => {}
             }
             if let Some((pkg, name)) = t.named() {
                 if identity && pkg.decl(name).is_some_and(|(_, _, alias)| alias) {
@@ -321,7 +345,7 @@ impl<'a> Ty<'a> {
                             .named()
                             .is_some_and(|(p, n)| p.decl(n).is_some_and(|(_, _, a)| a))
                     {
-                        return Some(base.key());
+                        return Some(base.format_type(true, true, trail));
                     }
                 }
                 if full {

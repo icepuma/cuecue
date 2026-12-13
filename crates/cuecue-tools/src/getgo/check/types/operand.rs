@@ -102,7 +102,6 @@ impl<'a> Checker<'a, '_> {
     }
 
     pub(super) fn new_arg(&mut self, arg: &'a Expr, call: &'a Expr) {
-        use super::super::initializers::{declared, is_builtin};
         use super::constraints::Check;
         let before = self.errors.len();
         if is_type(self.e, self.pkg, self.file, arg) {
@@ -110,11 +109,6 @@ impl<'a> Checker<'a, '_> {
             if before == self.errors.len() {
                 self.defer(Check::Value(arg));
             }
-        } else if let Expr::Ident(id) = arg.unparen()
-            && is_builtin(&id.name)
-            && !declared(self.pkg, self.file, &self.dots, self.names, &id.name)
-        {
-            self.error(arg.pos(), format!("{} (built-in) must be called", id.name));
         } else {
             self.initializer(arg);
             if before == self.errors.len() {
@@ -183,7 +177,7 @@ impl<'a> Checker<'a, '_> {
     // next expression. A failed length does not prevent checking capacity.
     fn make_sizes(&mut self, sizes: &'a [Expr]) {
         use super::constraints::Check;
-        let outer = std::mem::replace(&mut self.in_make_size, true);
+        let outer = std::mem::replace(&mut self.in_argument, true);
         let mut length = None;
         for size in sizes {
             let before = self.errors.len();
@@ -197,17 +191,21 @@ impl<'a> Checker<'a, '_> {
                 }
             }
         }
-        self.in_make_size = outer;
+        self.in_argument = outer;
     }
 
-    // Report invalid names with the size operand instead of waiting for
-    // initialization order. Valid references still contribute dependencies.
-    pub(super) fn size_name_error(&mut self, expr: &Expr, usage: &str) -> bool {
-        use super::super::initializers::{declared, name_error};
+    // A built-in is valid as a callee but never as a value. Check it
+    // before inferring the containing expression. For arguments, check
+    // every name here to preserve the order of the operand diagnostics.
+    pub(super) fn operand_name_error(&mut self, expr: &Expr, usage: &str) -> bool {
+        use super::super::initializers::{declared, is_builtin, name_error};
         let Expr::Ident(id) = expr.unparen() else {
             return false;
         };
         let name = id.name.as_str();
+        if !(self.in_argument || usage == "value" && is_builtin(name)) {
+            return false;
+        }
         if self.file.imports.contains_key(name)
             || self.bounds.contains_key(name)
             || declared(self.pkg, self.file, &self.dots, self.names, name)
