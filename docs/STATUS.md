@@ -76,6 +76,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       it merges alternatives. It checks allowed fields after the final choice.
 - [x] `issue217` (`cue eval` prints only the surviving alternative of `#A`.
       `cue def` keeps the original expression.)
+- [x] Order exported fields after validation. Keep the selected value's path
+      for explicit errors in `eval -c`, `def` and `export`.
+- [x] Count inherited field restrictions and the reuse of temporary
+      `let` contexts. See [the report](PARITY.md) for open cases.
 - [x] Export checks shared fields in insertion order. It reports the same paths
       and positions as Go for `issue3571` and `selfold`. Output keeps field order.
 - [x] cuenv `services-api` preserves the first reference for field order.
