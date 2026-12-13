@@ -1641,9 +1641,26 @@ impl Engine {
 
     /// Go's `hasDisjunctConjunct`.
     pub(super) fn has_disjunct_conjunct(&self, w: VertexId) -> bool {
-        (self.store.v(w).conjuncts.iter()).any(|c| match c.expr {
-            ConjExpr::Expr(e) => matches!(self.prog.ir(e), Ir::Disjunction { .. }),
+        self.store.v(w).conjuncts.iter().any(|c| match c.expr {
+            ConjExpr::Expr(e) => self.expr_has_disjunct(e),
+            ConjExpr::Value(Value::Vertex(v), _) => self.store.v(v).is_disjunction,
             ConjExpr::Value(..) => false,
+        })
+    }
+
+    /// Follow only the expressions that scheduling flattens into the same node.
+    /// A disjunction in a field belongs to that field's own evaluation.
+    fn expr_has_disjunct(&self, e: ExprId) -> bool {
+        crate::engine::grow_stack(|| match self.prog.ir(e) {
+            Ir::Disjunction { .. } => true,
+            Ir::Unify(x, y) => self.expr_has_disjunct(*x) || self.expr_has_disjunct(*y),
+            Ir::Struct(id) => self
+                .prog
+                .strukt(*id)
+                .decls
+                .iter()
+                .any(|d| matches!(d, crate::ir::Decl::Embed(x) if self.expr_has_disjunct(*x))),
+            _ => false,
         })
     }
 

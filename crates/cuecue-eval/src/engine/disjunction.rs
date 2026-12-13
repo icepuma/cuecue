@@ -668,7 +668,7 @@ impl Engine {
         }
         // The alternatives have already collected their field errors.
         // Revisiting the original arcs must not add another alternative.
-        self.store.vm(v).extra().task_error_committed = true;
+        self.store.vm(v).extra().empty_disjunction = true;
         // Only failed branches reach this point. Their cycle errors remain
         // failures on the enclosing disjunction, even after deduplication.
         if b.code == ErrCode::Cycle {

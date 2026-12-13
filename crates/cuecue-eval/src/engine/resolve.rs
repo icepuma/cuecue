@@ -304,21 +304,23 @@ impl Engine {
         let wd = self.store.deref(w);
         let k = self.kind_of(&Value::Vertex(wd));
         let wx = self.store.v(wd);
-        // OpContext.node checks the operand before calling CompleteArcsShallow
-        // on a non-rooted value. During completeAllArcs this commits the
-        // pending task error for subsequent selectors, but the current
-        // selector can still read the field it resolved the operand for.
+        // Go's node checks the base value before CompleteArcsShallow.
+        // Only descendants of dynamic roots are non-rooted (fields.go).
         if wx.in_temp
             && wx.status == Status::Finalizing
             && (wx.is_struct || wx.is_list)
-            && let Some(err) = wx.err.as_ref().filter(|e| !e.is_incomplete())
+            && wx.extra.as_ref().is_none_or(|e| e.temp_of.is_none())
         {
-            if wx.extra.as_ref().is_some_and(|e| e.task_error_committed) {
+            if let Some(err) = wx.err.as_ref().filter(|e| !e.is_incomplete()) {
                 return Err(err.clone());
             }
-            self.store.vm(wd).extra().task_error_committed = true;
-            return Ok(());
+            let x = self.store.vm(wd);
+            if let Some(err) = x.extra.as_mut().and_then(|e| e.pending_error.take()) {
+                x.err = Some(err);
+                return Ok(());
+            }
         }
+        let wx = self.store.v(wd);
         // Go's node calls getDefault on the operand before selecting the
         // field. An ambiguous operand is reported at the whole expression.
         if wx.is_disjunction

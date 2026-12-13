@@ -317,9 +317,10 @@ pub(crate) struct Extra {
     pub inline_ancestor_cycle: bool,
     /// `CompleteArcsShallow` leaves the cycle check for subfield processing.
     pub pending_structural_cycle: bool,
-    /// A shallow completion or a failed disjunction has already
-    /// committed the task error before field evaluation finishes.
-    pub task_error_committed: bool,
+    /// Errors of tasks waiting for shallow or recursive completion.
+    pub pending_error: Option<Arc<Bottom>>,
+    /// No alternative survived. The disjunction already owns the field errors.
+    pub empty_disjunction: bool,
     /// The part of a function call this vertex is (Go's `atCallSite`): errors at or under
     /// the result take the path of the call site followed by their path within the
     /// result; errors at or under the arguments take the path of the call site.

@@ -75,7 +75,7 @@ impl Engine {
         let mut cur = Some(v);
         while let Some(c) = cur {
             let x = self.store.v(c);
-            if x.is_disjunct {
+            if x.has_choices() {
                 return true;
             }
             cur = x.parent;
@@ -219,6 +219,14 @@ impl Engine {
                     .collect(),
             )
         };
+        // Go keeps task errors on the node context until unify completes.
+        // A recursive selector can complete a non-rooted field before then.
+        let x = self.store.vm(v);
+        let empty = x.extra.as_ref().is_some_and(|e| e.empty_disjunction);
+        let defer_error = !empty && x.in_temp && !arcs.is_empty() && x.err.is_some();
+        if defer_error {
+            x.extra().pending_error = x.err.take();
+        }
         let outer = std::mem::replace(&mut self.field_start, self.parked.len());
         let mut lets = lets.into_iter().peekable();
         let mut mismatches = Vec::new();
@@ -254,6 +262,15 @@ impl Engine {
         for err in mismatches {
             self.add_err(v, err.arc());
         }
+        let x = self.store.vm(v);
+        let pending = x.extra.as_mut().and_then(|e| e.pending_error.take());
+        let published = empty || (defer_error && pending.is_none());
+        if let Some(err) = pending {
+            x.err = Some(match x.err.take() {
+                Some(own) => crate::error::combine(own, err),
+                None => err,
+            });
+        }
         // Go's completeAllArcs stops at the first fatal field in a disjunct.
         // A later field may already hold a custom error from an earlier read.
         let mut failures = arcs.iter().filter_map(|&a| self.fatal_child(a));
@@ -267,7 +284,7 @@ impl Engine {
             // task errors. A shallow read may already have committed them.
             let x = self.store.vm(v);
             match x.err.take() {
-                Some(mut own) if x.extra.as_ref().is_some_and(|e| e.task_error_committed) => {
+                Some(mut own) if published => {
                     if own.code > first.1.code {
                         std::sync::Arc::make_mut(&mut own).code = first.1.code;
                     }

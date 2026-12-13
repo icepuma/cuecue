@@ -29,7 +29,7 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 |---|---|---|---|
 | `cuecue-cli/src/cmd_lsp` | Editor requests use individual open files. Workspace edits, code actions and external validation are incomplete. | Load packages with editor overlays and use package references for navigation and edits. Implement the validator protocol. | cli |
 | `cuecue-eval/src/store.rs` `reset` / `Store::recycled` | a vertex is reset and its arcs recycled by label; an arc still evaluating when its parent re-adds the label gets a fresh vertex. Go never resets a vertex, so arc identity never changes | add conjuncts to a live evaluation in place of `reset()`, as Go does | evaluator |
-| `cuecue-eval` inline values | an inline struct's arcs are evaluated eagerly; Go only completes them shallowly (`CompleteArcsShallow`) and evaluates an arc when it is looked up. Rust tracks the first selector that commits a pending error during finalization | lazy arcs for inline values, as Go's scheduler does | evaluator |
+| `cuecue-eval` inline values | Conjunctions use the dynamic scope alone to decide when to evaluate all fields. | Track detached evaluation and validator calls as in Go’s `BinaryExpr.evaluate`. | evaluator |
 | `cuecue-eval` `current_disjunct` (resolve.rs, unify.rs) | a reference to a value whose disjunction is being expanded resolves to the disjunct in progress; Go resolves it to the value itself (`DerefNonDisjunct`) and leaves the inner disjunction pending under the outer one's attemptOnly mode (e.g. `cue/cycle/issue4373`) | port Go's semantics for references into a disjunct in progress | evaluator |
 
 Go CUE v0.18.0 overflows its stack for `x: {>3,a!:int}` during bound

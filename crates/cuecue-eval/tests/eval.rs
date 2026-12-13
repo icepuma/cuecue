@@ -308,6 +308,23 @@ fn references_into_own_disjunct() {
 }
 
 #[test]
+fn recursive_disjunction_through_conjunctions_and_embeddings() {
+    // Issue 4373. Distinct recursive references re-enter the same disjunction.
+    let branch = "{a: [_], out: (t & {a: a[0]}).out}";
+    let choices = format!("{{a: 0, out: 1}} | {branch} | {branch}");
+    for expr in [
+        format!("({choices}) & _"),
+        format!("_ & ({choices})"),
+        format!("{{{choices}}}"),
+    ] {
+        ok(
+            &format!("t: {expr}\nout: (t & {{a: 0}}).out"),
+            r#"{"t":{"a":0,"out":1},"out":1}"#,
+        );
+    }
+}
+
+#[test]
 fn invalid_pattern_regexp() {
     fails(
         "x: {[=~\"BAD)\" & =~\"x\"]: string, y: 123}",
@@ -1243,6 +1260,29 @@ fn later_selections_keep_all_nested_field_errors() {
     assert_eq!(paths, ["x.z", "x.z.a", "x.z.b"]);
     let earlier = "#D: {port?: int}\nx: #D & {port: z.b.E, z: {a:1, b: E:2}}";
     assert_eq!(export(earlier).unwrap_err(), "x.z: field not allowed");
+}
+
+#[test]
+fn inline_fields_publish_task_errors_on_shallow_completion() {
+    ok("x: {a:1, b:1/0}.a, y: [2, 1/0][0]", r#"{"x":1,"y":2}"#);
+    // A selector on a non-rooted field completes it shallowly. The
+    // dynamic root only publishes its task error after visiting all fields.
+    for fields in ["z: self.x, y: 1 & 2", "y: 1 & 2, z: self.x"] {
+        let value = format!(r#"{{x: 1, {fields}, error("bad")}}"#);
+        let root = format!("a: {{out: ({value} & {{}}).x}}.out");
+        let nested = format!("a: {{out: ({{m:{value}}} & {{}}).m.x}}.out");
+        let (mut rt, v) = compile(&root).unwrap();
+        let errors = rt.export_json(v).unwrap_err();
+        let err = &errors[0].err;
+        assert_eq!(err.msg, "conflicting values 2 and 1");
+        assert_eq!(err.children.len(), 1);
+        assert_eq!(err.children[0].msg, "bad");
+        let (mut rt, v) = compile(&nested).unwrap();
+        let errors = rt.export_json(v).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].err.msg, "bad");
+        assert!(errors[0].err.children.is_empty());
+    }
 }
 
 #[test]
