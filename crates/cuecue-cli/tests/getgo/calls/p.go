@@ -195,3 +195,19 @@ type Mixed[T ~int | ~[]byte] struct{ V T }
 type Comparable[T ~int | ~string] struct{ V T }
 type PlainArray[T any] interface{ ~[2]T }
 type ComparableArray[T comparable] interface{ ~[2]T }
+
+func floats() (float32, float32) { return 1, 2 }
+func small() (uint16, uint16)    { return 1, 2 }
+func more() ([]uint16, uint16)   { return nil, 1 }
+
+const (
+	ComplexTuple = unsafe.Sizeof(complex(floats()))
+	RealTuple    = unsafe.Sizeof(real(complex(floats())))
+	ImagTuple    = unsafe.Sizeof(imag(complex(floats())))
+	MaxTuple     = unsafe.Sizeof(max(small()))
+	MinTuple     = unsafe.Sizeof(min(small()))
+	AppendTuple  = unsafe.Sizeof(append(more())[0])
+	Recovered    = unsafe.Sizeof(recover())
+	MixedReal    = unsafe.Sizeof(real(1i) + float32(1))
+	MixedComplex = unsafe.Sizeof(complex(1, 2) + complex64(0))
+)

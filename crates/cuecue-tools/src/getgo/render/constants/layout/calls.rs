@@ -74,8 +74,26 @@ impl<'a> Function<'a> {
 }
 
 impl<'a> Measure<'_, 'a> {
+    /// Go expands multiple results only when the call is the sole argument.
+    fn argument_tuple(&mut self, o: &Operand<'a>, args: &'a [Expr]) -> Option<Vec<Operand<'a>>> {
+        let [arg] = args else { return None };
+        self.tuple(&o.at(arg))
+    }
+
+    pub(super) fn first_argument(
+        &mut self,
+        o: &Operand<'a>,
+        args: &'a [Expr],
+    ) -> Option<Shape<'a>> {
+        if let Some(tuple) = self.argument_tuple(o, args) {
+            return self.shape(tuple.first()?);
+        }
+        self.shape(&o.at(args.first()?))
+    }
+
     pub(super) fn common(&mut self, o: &Operand<'a>, args: &'a [Expr]) -> Option<Shape<'a>> {
-        let mut result = self.shape(&o.at(args.first()?))?;
+        // A tuple has no untyped operands. The builtin requires matching types.
+        let mut result = self.first_argument(o, args)?;
         for next in &args[1..] {
             let value = self.shape(&o.at(next))?;
             if value.rank() > result.rank() {
@@ -135,13 +153,9 @@ impl<'a> Measure<'_, 'a> {
                 defaults: BTreeMap::new(),
                 caller: Rc::new(self.seen.clone()),
             };
-            let actual = if let [arg] = args.as_slice()
-                && let Some(tuple) = self.tuple(&o.at(arg))
-            {
-                tuple
-            } else {
-                args.iter().map(|arg| o.at(arg)).collect()
-            };
+            let actual = self
+                .argument_tuple(o, args)
+                .unwrap_or_else(|| args.iter().map(|arg| o.at(arg)).collect());
             let mut formals = components(&f.typ.params);
             let mut variadic = None;
             for arg in actual {

@@ -403,6 +403,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `new` before its operands. Report invalid `...` before operand errors.
 - [x] Compare 63 calls with multiple invalid arguments. Check each operand
       in order, including calls with zero or multiple results.
+- [x] Compare 102 Go builtin calls and declarations. Expand calls with
+      multiple results in layout expressions. Preserve untyped complex
+      values and check generic function arguments before builtin diagnostics.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

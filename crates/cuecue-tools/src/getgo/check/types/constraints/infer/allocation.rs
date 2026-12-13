@@ -8,11 +8,13 @@ impl Context<'_> {
         };
         let arg = &args[0];
         let ty = self.ty(call);
-        let Some(value) = ty.at(arg).single(&mut BTreeSet::new()) else {
+        let Some(mut value) = ty.at(arg).single(&mut BTreeSet::new()) else {
             self.file.assignment(self.e, self.pkg, arg, 1, self.errors);
             return;
         };
-        if value.untyped == Some("nil") {
+        if let Err((pos, msg)) = value.instantiate_builtin_operand(self) {
+            self.error(pos, msg);
+        } else if value.untyped == Some("nil") {
             self.error(arg.pos(), "use of untyped nil in argument to new");
         } else if let Err((pos, msg)) = assign::check(&ty, &value, &value.ty) {
             self.error(pos, msg);

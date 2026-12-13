@@ -1266,6 +1266,22 @@ const GO125: &[&[(&str, bool)]] = &[
 fn check_builtin_arguments(
     check: impl Fn(&str, bool) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    for src in [
+        "func f[A,B any](A,B){}; var V=new(f[int])",
+        "func f[S ~[]E,E any](s S){}; var V=clear(f[[]int])",
+        "func f[A,B any](A,B){}; var V=clear(f[int])",
+    ] {
+        check(src, false)?;
+    }
+    for call in [
+        "new(f)",
+        "copy([]int{},f)",
+        "clear(f)",
+        "delete(map[any]int{},f)",
+        "clear(f[int])",
+    ] {
+        check(&format!("func f[T any](T){{}}; var V={call}"), false)?;
+    }
     let invalid_call = |name: &str, args: &str| {
         check(
             &format!("func f()(int,int);func g();var V={name}({args})"),

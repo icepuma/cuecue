@@ -3,7 +3,14 @@ use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, arity, assign, toke
 
 impl Context<'_> {
     pub(in super::super) fn builtin_argument_error(&self, x: &Expr) -> Option<String> {
-        self.checked_operand(x, "value").err()
+        match self.checked_operand(x, "value") {
+            Err(msg) => Some(msg),
+            Ok(None) => None,
+            Ok(Some(mut arg)) => arg
+                .instantiate_builtin_operand(self)
+                .err()
+                .map(|(pos, msg)| self.diagnostic(pos, msg)),
+        }
     }
 
     // An append with a valid slice still yields that slice type when
@@ -40,9 +47,15 @@ impl Context<'_> {
         if !special {
             let mut seen = BTreeSet::new();
             for x in args {
-                let Some(values) = site.at(x).values(&mut seen) else {
+                let Some(mut values) = site.at(x).values(&mut seen) else {
                     return false;
                 };
+                if let [arg] = values.as_mut_slice()
+                    && let Err((pos, msg)) = arg.instantiate_builtin_operand(self)
+                {
+                    self.error(pos, msg);
+                    return false;
+                }
                 if values.is_empty() {
                     self.error(
                         x.pos(),
@@ -281,6 +294,39 @@ impl<'a> Ty<'a> {
 }
 
 impl<'a> Actual<'a> {
+    // Go checks builtins with exprList, which supplies no target signature
+    // for a generic function. Only explicit type arguments and their
+    // constraints can determine missing type arguments here.
+    pub(super) fn instantiate_builtin_operand(
+        &mut self,
+        ctx: &Context<'_>,
+    ) -> Result<(), Diagnostic> {
+        let Some(params) = self.ty.signature.and_then(|sig| sig.type_params.as_ref()) else {
+            return Ok(());
+        };
+        if self.ty.args.len() >= params.num_fields() {
+            return Ok(());
+        }
+        let x = self.x.unparen();
+        if self.ty.args.is_empty() {
+            return Err((
+                x.pos(),
+                format!(
+                    "cannot use generic function {} without instantiation",
+                    ctx.file.expression(x)
+                ),
+            ));
+        }
+        let mut state = super::Inference::default();
+        state.register(&mut self.ty, params, 0);
+        state
+            .constrain(&[(&self.ty, params)])
+            .and_then(|()| state.finish(&mut self.ty, params))
+            .map_err(|msg| (x.pos(), msg))?;
+        self.ty
+            .verify_inferred(params, super::application(x).1, x.pos())
+    }
+
     fn is_string(&self) -> bool {
         matches!(self.ty.underlying().x, Expr::Ident(n) if n.name == "string")
     }

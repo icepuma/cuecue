@@ -177,6 +177,12 @@ impl<'a> Measure<'_, 'a> {
         })
     }
 
+    fn untyped(&self, token: Token) -> Option<Shape<'a>> {
+        let mut value = self.scalar(default_type(token)?)?;
+        value.kind = Kind::Untyped(token);
+        Some(value)
+    }
+
     fn slice(&self, elem: Operand<'a>) -> Shape<'a> {
         Shape {
             named: None,
@@ -245,11 +251,7 @@ impl<'a> Measure<'_, 'a> {
                 }
             }
             Expr::Paren { x, .. } | Expr::Unary { x, .. } => return self.shape(&o.at(x)),
-            Expr::BasicLit(lit) => {
-                let mut value = self.scalar(default_type(lit.kind)?)?;
-                value.kind = Kind::Untyped(lit.kind);
-                return Some(value);
-            }
+            Expr::BasicLit(lit) => return self.untyped(lit.kind),
             Expr::Call { fun, args, .. } => match builtin(fun) {
                 Some("Sizeof" | "Alignof" | "Offsetof") => return self.scalar("uintptr"),
                 Some("Add") => return self.scalar("unsafe.Pointer"),
@@ -264,37 +266,29 @@ impl<'a> Measure<'_, 'a> {
                     Kind::Pointer(elem)
                 }
                 Some("Slice") => {
-                    let ptr = match args.as_slice() {
-                        [call] => {
-                            let tuple = self.tuple(&o.at(call))?;
-                            self.shape(tuple.first()?)?
-                        }
-                        [ptr, _] => self.shape(&o.at(ptr))?,
-                        _ => return None,
-                    };
+                    let ptr = self.first_argument(o, args)?;
                     let Kind::Pointer(elem) = ptr.kind else {
                         return None;
                     };
                     return Some(self.slice(elem));
                 }
                 Some("min" | "max") => return self.common(o, args),
-                Some("append") => return self.shape(&o.at(args.first()?)),
+                Some("append") => return self.first_argument(o, args),
+                Some("recover") => return self.scalar("any"),
                 Some("new") => Kind::Pointer(o.typ(args.first()?)),
                 Some("complex") => {
-                    let narrow = args.iter().any(|arg| {
-                        matches!(
-                            self.shape(&o.at(arg)).map(|v| v.kind),
-                            Some(Kind::Basic("float32"))
-                        )
-                    });
-                    return self.scalar(if narrow { "complex64" } else { "complex128" });
+                    return match self.common(o, args)?.kind {
+                        Kind::Untyped(_) => self.untyped(Token::Imag),
+                        Kind::Basic("float32") => self.scalar("complex64"),
+                        _ => self.scalar("complex128"),
+                    };
                 }
                 Some("real" | "imag") => {
-                    let narrow = matches!(
-                        self.shape(&o.at(args.first()?))?.kind,
-                        Kind::Basic("complex64")
-                    );
-                    return self.scalar(if narrow { "float32" } else { "float64" });
+                    return match self.shape(&o.at(args.first()?))?.kind {
+                        Kind::Untyped(_) => self.untyped(Token::Float),
+                        Kind::Basic("complex64") => self.scalar("float32"),
+                        _ => self.scalar("float64"),
+                    };
                 }
                 Some("make") => return self.shape(&o.typ(args.first()?)),
                 Some("len" | "cap" | "copy") => return self.scalar("int"),
