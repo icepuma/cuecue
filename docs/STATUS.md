@@ -296,8 +296,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Use the source scopes for definition, references, and rename. Follow
       imports in unfinished files and include references from test and tool
       files. Go CUE v0.18.0 matched all 3,745 requests at 749 positions.
-- [ ] Check completion against schemas from other packages and YAML streams
-      that contain a syntax error before the active document.
+- [x] Parse YAML documents independently for completion. If only one
+      document produces syntax, keep its original offsets. Several documents
+      produce a list with no source position and a null completion response.
+      Checked 131 additional requests against Go CUE.
+- [ ] Check completion against schemas from other packages.
 - Go sometimes produces different edit ranges for the same completion
   request. At the end of `x` in `[for v in x {v}]`, Go replaced `x` in 55
   of 60 runs and inserted after it in five. Rust replaces the identifier.

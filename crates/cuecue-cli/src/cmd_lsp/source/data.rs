@@ -3,26 +3,94 @@
 use super::{Cursor, literal};
 use cuecue_encoding::{FileId, Kind, yaml::decode_stream};
 
-pub(super) fn yaml(src: &str, at: usize) -> Option<(Cursor, Vec<String>)> {
-    let input = src.trim_start_matches('\u{feff}');
-    let bom = src.len() - input.len();
-    let at = at.checked_sub(bom)?;
-    // Like Go's lenient YAML decoder, retry once up to the token
-    // that failed, so incomplete keys leave their siblings visible.
-    let stream = match decode_stream(input, FileId(0)) {
-        Ok(data) => data,
+// Each document must be parsed separately. A broken token in one
+// document must not hide valid declarations after the next header.
+fn segments(input: &str) -> Vec<(usize, &str)> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut pos = 0;
+    let mut occupied = false;
+    for line in input.split_inclusive('\n') {
+        let marker = |prefix| {
+            line.strip_prefix(prefix)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', '\t', '\r', '\n']))
+        };
+        if marker("---") && occupied {
+            parts.push((start, &input[start..pos]));
+            start = pos;
+        }
+        let trimmed = line.trim_start();
+        occupied |= !trimmed.is_empty() && !trimmed.starts_with(['#', '%']);
+        pos += line.len();
+        if marker("...") {
+            parts.push((start, &input[start..pos]));
+            start = pos;
+            occupied = false;
+        }
+    }
+    if occupied {
+        parts.push((start, &input[start..]));
+    }
+    parts
+}
+
+fn decode(input: &str) -> Option<cuecue_encoding::Data<'_>> {
+    // A header with a comment group alone contributes comments to the
+    // next document. A bare header represents an explicit null instead.
+    if input.strip_prefix("---").is_some_and(|body| {
+        body.trim_start().starts_with('#')
+            && body
+                .lines()
+                .all(|l| l.trim().is_empty() || l.trim_start().starts_with('#'))
+    }) {
+        return None;
+    }
+    match decode_stream(input, FileId(0)) {
+        Ok(data) => Some(data),
         Err(e) => {
             let start = e.span?.start as usize;
             if start >= input.len() {
                 return None;
             }
-            decode_stream(input.get(..start)?, FileId(0)).ok()?
+            let prefix = input.get(..start)?;
+            if prefix.trim().is_empty() {
+                return None;
+            }
+            decode_stream(prefix, FileId(0)).ok()
         }
-    };
-    let mut node = stream
-        .documents()
-        .filter(|n| n.span().start as usize <= at)
-        .last()?;
+    }
+}
+
+pub(super) fn yaml(src: &str, at: usize) -> Option<(Cursor, Vec<String>)> {
+    let input = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let mut result = None;
+    let mut count = 0;
+    for (pos, segment) in segments(input) {
+        let Some(stream) = decode(segment) else {
+            continue;
+        };
+        count += stream.documents().len();
+        // Go composes several documents as a synthetic list. That list
+        // has no source position, so the editor has no file evaluator.
+        if count > 1 {
+            return None;
+        }
+        let offset = src.len() - input.len() + pos;
+        if let Some(local) = at.checked_sub(offset) {
+            result = stream
+                .root()
+                .and_then(|doc| mapping(doc, segment, local, offset));
+        }
+    }
+    Some(result.unwrap_or_default())
+}
+
+fn mapping(
+    mut node: cuecue_encoding::NodeRef<'_, '_>,
+    input: &str,
+    at: usize,
+    offset: usize,
+) -> Option<(Cursor, Vec<String>)> {
     let mut root = true;
     loop {
         let span = node.span();
@@ -98,7 +166,7 @@ pub(super) fn yaml(src: &str, at: usize) -> Option<(Cursor, Vec<String>)> {
             root = false;
             continue;
         }
-        cursor.start += bom;
+        cursor.start += offset;
         let fields = node
             .entries()
             .filter_map(|(key, _)| key.as_str().map(str::to_owned))

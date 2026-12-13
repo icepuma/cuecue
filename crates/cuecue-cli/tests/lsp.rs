@@ -312,6 +312,8 @@ fn data_file_completion() {
         ("json", r#"{"alpha":1,"beta":‸2}"#, 18, &[]),
         ("json", r#"{"a":"ab‸cd","b":1}"#, 8, &[]),
         ("yaml", "one: 1\n‸", 0, &["one"]),
+        ("yaml", "[\n---\n‸b: 2", 0, &["b"]),
+        ("yaml", "a: 1\n---\n# another\n‸", 0, &["a"]),
         ("yaml", "a: 1\nb: ‸", 3, &[]),
         ("yaml", "a: 1\n‸b: [", 0, &["a", "b"]),
         ("yaml", "a: 1\nb:‸\nc: 3\n", 2, &[]),
@@ -361,6 +363,18 @@ fn data_file_completion() {
             .map(|name| json!({"label":name,"kind":5,"textEdit":edit(line,start,column,name)}))
             .collect();
         expected.push((id, marked, json!({"isIncomplete":false,"items":items})));
+    }
+    for (i, marked) in ["a: 1\n---\n‸b: 2", "a: [\n---\n‸b: 2", "---\n---\n‸b: 2"]
+        .iter()
+        .copied()
+        .enumerate()
+    {
+        let id = format!("stream{i}.yaml");
+        let uri = format!("{root}/{id}");
+        let (text, line, column) = marked_text(marked);
+        messages.push(open(&uri, &text, 1));
+        messages.push(request(&id, "completion", &uri, line, column));
+        expected.push((id, marked, Value::Null));
     }
     let replies = exchange(
         &dir,

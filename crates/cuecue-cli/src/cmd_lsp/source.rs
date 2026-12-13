@@ -279,12 +279,9 @@ impl<'a> Graph<'a> {
         source.decls(self, root, file, ast.file.decls);
     }
 
-    fn items(&self, src: &str, at: usize) -> Value {
+    fn items(&self, src: &str, at: usize, yaml_names: &[String]) -> Value {
         let mut items = BTreeMap::new();
-        let yaml = (self.encoding == Some(FileKind::Yaml))
-            .then(|| data::yaml(src, at))
-            .flatten();
-        let c = yaml.as_ref().map_or(&self.cursor, |(cursor, _)| cursor);
+        let c = &self.cursor;
         let edit = range(src, c.start, at);
         let mut add = |name: &str, kind: u8, suffix: bool, detail: &str| {
             if name.starts_with("__") {
@@ -308,10 +305,8 @@ impl<'a> Graph<'a> {
             }
             items.insert((label, kind), item);
         };
-        if let Some((_, names)) = &yaml {
-            for name in names {
-                add(name, 5, c.suffix, "");
-            }
+        for name in yaml_names {
+            add(name, 5, c.suffix, "");
         }
         // Data files cannot reference variables or select their members.
         let data = matches!(self.encoding, Some(FileKind::Json | FileKind::Yaml));
@@ -949,7 +944,11 @@ impl Session {
             ..Graph::default()
         };
         if completion && graph.encoding == Some(FileKind::Yaml) {
-            return graph.items(src, at);
+            let Some((cursor, names)) = data::yaml(src, at) else {
+                return Value::Null;
+            };
+            graph.cursor = cursor;
+            return graph.items(src, at, &names);
         }
         let package = self.source_package(uri, src).ok();
         // Prefer the complete workspace package over a narrower imported
@@ -988,7 +987,7 @@ impl Session {
             }
             return h.result(&graph, self, package.as_ref());
         }
-        graph.items(src, at)
+        graph.items(src, at, &[])
     }
 }
 
