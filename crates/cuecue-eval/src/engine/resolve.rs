@@ -12,37 +12,7 @@ impl Engine {
     /// Resolves a reference-like expression to the vertex it denotes. `Ok(None)` means the
     /// expression is not a reference and must be evaluated as a value.
     pub(crate) fn resolve(&mut self, e: ExprId, env: EnvId) -> EvalResult<Option<VertexId>> {
-        self.resolve_into(e, env, None)
-    }
-
-    /// A resolver task can receive a required arc and a diagnostic together.
-    /// Expression evaluation has no destination for a partial result.
-    pub(crate) fn resolve_into(
-        &mut self,
-        e: ExprId,
-        env: EnvId,
-        target: Option<VertexId>,
-    ) -> EvalResult<Option<VertexId>> {
-        let w = self.resolve_ref(e, env, target)?;
-        if self.disjunct_of.is_empty() {
-            return Ok(w);
-        }
-        // The resolver can be inside an alternative of the field it reads.
-        let site = self
-            .parked
-            .last()
-            .map_or(self.store.env(env).vertex, |c| c.v);
-        Ok(w.map(|w| {
-            // Let references must replay their binding in each overlay.
-            // Dereferencing a finished choice would lose the let label and
-            // allow the branch to share the winner instead.
-            let source = if self.let_vertices.contains(&w) {
-                w
-            } else {
-                self.store.deref(w)
-            };
-            self.current_disjunct(source, site)
-        }))
+        self.resolve_ref(e, env, None)
     }
 
     /// Go's LetReference.resolve. A failed binding may still have usable
@@ -54,7 +24,18 @@ impl Engine {
         // A let being finalized may have an active field that depends
         // on this reader. Resolve the reference in its own cached copy.
         let fault = self.fault(arc).map(|(_, b)| b.code);
-        if fault.is_none() && status != Status::Finalizing {
+        // getState schedules the raw arc. If it is still active, the
+        // reference evaluates its expression in the binding environment.
+        let raw = self.store.v(arc);
+        let placeholder = raw.extra.as_ref().is_some_and(|x| x.scheduled.is_some())
+            && raw.scalar.is_none()
+            && !raw.is_list
+            && !raw.is_struct;
+        // A shared binding completes with its target. A running target
+        // does not imply the binding itself is a cycle placeholder.
+        let finished = self.store.v(self.store.deref(arc)).status == Status::Final;
+        self.schedule_arc(arc);
+        if fault.is_none() && (finished || placeholder || status == Status::Expanding) {
             return arc;
         }
         // Go keeps the arc for a provisional cycle. Our expanding vertex
@@ -77,15 +58,11 @@ impl Engine {
         }
         let v = self.new_let_vertex(env, id);
         self.let_cache.insert(arc, (v, cached.is_some()));
-        // A reference to an ancestor is cyclic as a declaration but can
-        // supply fields to a selector. Keep its identity here. Copying its
-        // conjuncts would rebind self and create another copy of this let.
-        if fault == Some(ErrCode::StructuralCycle)
-            && let Ok(Some(target)) = self.resolve(self.prog.let_expr(id), env)
-            && self.is_ancestor(target, v)
-        {
-            self.let_cache.insert(arc, (target, cached.is_some()));
-            return target;
+        // A structural cycle in the declaration can still supply fields
+        // through a dynamic binding. Let process_ref evaluate the cached
+        // expression in its own scope, including the original cycle.
+        if fault == Some(ErrCode::StructuralCycle) {
+            self.store.vm(v).in_temp = true;
         }
         v
     }
@@ -110,9 +87,14 @@ impl Engine {
                 // `ValueBinding`). Any other let is its own vertex.
                 let x = self.prog.let_expr(id);
                 if matches!(self.prog.ir(x), Ir::SelfRef | Ir::ValueRef { .. }) {
-                    return self.resolve(x, env);
+                    return self.resolve_ref(x, env, target);
                 }
-                Ok(Some(self.let_reference(env, id)))
+                let binding = self.let_reference(env, id);
+                Ok(Some(if target.is_some() && !self.shares_opened(binding) {
+                    self.store.deref_non_disjunct(binding)
+                } else {
+                    binding
+                }))
             }
             Ir::ValueRef { up, .. } => {
                 let env = self.env_up(env, up);
@@ -377,10 +359,26 @@ impl Engine {
         Ok(())
     }
 
+    /// Selectors and for clauses read the fields of the enclosing overlay.
+    /// The reference itself and scalar waits stay on the original arc.
+    pub(super) fn field_source(&self, mut w: VertexId, env: EnvId) -> VertexId {
+        let site = self
+            .parked
+            .last()
+            .map_or(self.store.env(env).vertex, |c| c.v);
+        while let Some(&(active, _)) = self.disjunct_of.get(&w).and_then(|ds| ds.last())
+            && self.is_ancestor(active, site)
+        {
+            w = active;
+        }
+        w
+    }
+
     /// Resolves or evaluates `x` to a vertex (for selectors and indexing).
     pub(crate) fn resolve_vertex(&mut self, x: ExprId, env: EnvId) -> EvalResult<VertexId> {
         let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
         if let Some(w) = r? {
+            let w = self.field_source(w, env);
             // unifyNode keeps the operand source while it evaluates the reference.
             let outer = self
                 .operand_source

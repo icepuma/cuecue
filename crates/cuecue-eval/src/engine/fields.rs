@@ -422,7 +422,7 @@ impl Engine {
             }
             // Go creates the raw arc at declaration time. Cycle detection
             // can follow its conjunct before the first read evaluates it.
-            self.let_vertex(env, id);
+            let raw = self.let_vertex(env, id);
             let x = self.store.vm(parent);
             let n = x.arcs.len();
             let ex = x.extra();
@@ -436,6 +436,7 @@ impl Engine {
                     env: Some(env),
                     via: vec![via],
                 });
+                self.stat_alloc(raw);
             }
         }
     }

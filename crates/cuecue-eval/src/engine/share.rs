@@ -422,8 +422,8 @@ impl Engine {
                 }
                 Some(p) => {
                     if x.is_disjunct
-                        && !self.let_vertices.contains(&c)
-                        && !x.selected_disjunct()
+                        && (x.in_temp || !self.let_vertices.contains(&c))
+                        && !x.has_choices()
                         && self.store.deref(p) != self.store.deref(c)
                         && (x.in_temp || !reader.is_some_and(|v| self.is_ancestor(c, v)))
                     {

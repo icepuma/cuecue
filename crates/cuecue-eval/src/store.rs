@@ -310,10 +310,14 @@ pub(crate) struct Extra {
     pub scalar_waits: Vec<VertexId>,
     /// A stalled reader already observed this node's type or bounds.
     pub scalar_frozen: bool,
+    /// The first failed read after the scheduler froze an unresolved scalar.
+    pub frozen_cycle: Option<Arc<Bottom>>,
     /// For a vertex evaluating an inline expression (`(f & {n: 1}).out`): that expression.
     pub temp_of: Option<ExprId>,
     /// Original vertex shared by a close wrapper (Go's OpContext.Wrap).
     pub wrapped: Option<VertexId>,
+    /// Completed vertex expressions inherited by the disjunction's overlays.
+    pub completed: Vec<(ExprId, EnvId, VertexId)>,
     /// The inline expression reached an ancestor during expansion. A later
     /// selection can still encounter this cycle after its tasks have finished.
     pub inline_ancestor_cycle: bool,
@@ -656,7 +660,7 @@ impl Store {
     /// Go's `DerefNonDisjunct` keeps the reference that selected a disjunct.
     pub(crate) fn deref_non_disjunct(&self, mut id: VertexId) -> VertexId {
         while let Some(f) = self.v(id).forward
-            && !self.v(f).selected_disjunct()
+            && !self.v(f).has_choices()
         {
             id = f;
         }

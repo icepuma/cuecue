@@ -342,7 +342,11 @@ impl Exporter<'_> {
             self.incomplete(&Value::Vertex(w), Some(w));
             return Exported::Null;
         }
-        if let Some(reader) = &mut self.json {
+        // ConcreteDefault copies a selected alternative without its
+        // node state. Its children still belong to the original context.
+        if let Some(reader) = &mut self.json
+            && !(x.has_choices() && x.parent.is_some_and(|p| self.eng.store.v(p).is_disjunction))
+        {
             // appendJSON evaluates the selected value. structValData checks
             // the kind with a second evaluation of that same receiver.
             self.eng.stat_foreign_read(w, reader);

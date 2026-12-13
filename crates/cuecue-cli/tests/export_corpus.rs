@@ -337,8 +337,48 @@ fn command_stats(args: &[&str], source: &str) -> Result<serde_json::Value, Strin
 }
 
 #[test]
+fn references_during_disjunctions() -> Result<(), String> {
+    // A reference can start a disjunction or read an existing choice.
+    // Order affects both cycle diagnostics and the lifetime of the alternatives.
+    let cases: &[&[&str]] = &[
+        &[
+            "t:{a:0,out:1}|{a:[_],out:(t & {a:a[0]}).out}|{a:[_],out:(t & {a:a[0]}).out}",
+            "out:(t & {a:0}).out",
+        ],
+        &["a:(b & 8)|*(d & 9)", "b:c+2", "c:6 & a-2", "d:b+2"],
+        &["a:*(b+1)|c+5", "b:c+2", "c:a-3", "c:8"],
+        &[
+            "a:*(b & 8)|(d & 9)",
+            "b:c+2",
+            "c:*(6 & (a-2)) | (d & 9)",
+            "d:b+2",
+        ],
+        &["b:a.b", "a:*{b:1}|{b:2}"],
+        &["x:1|*{b:y}", "let z=x", "y:z & 1"],
+        &["let z=x", "x:1|*{b:y}", "y:z & 1"],
+        &["let z=x", "y:z & 1", "x:1|*{b:y}"],
+        &["let z=x", "x:1", "y:z+1"],
+        &["x:1", "let z=x", "y:z"],
+        &["x:{v:1|*{b:y}}", "y:x.v & 1"],
+        &["x:1|*{b:y}", "y:or([for v in [x] {v}]) & 1"],
+        &["x:1|*{b:y}", "y:x & 1"],
+        &["y:z+1", "let z=1"],
+        &["y:z.a", "let z={a:1}"],
+        &["d:e-1", "e:1+d", "e:*2|0"],
+    ];
+    for declarations in cases {
+        compare_export_stats(&declarations.join(", "))?;
+        let mut reversed = declarations.to_vec();
+        reversed.reverse();
+        compare_export_stats(&reversed.join(", "))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn live_field_refinements() -> Result<(), String> {
     for source in [
+        "x:{let y=x,a:1,b:y.a}",
         "x:{a,a:{x:1},a}",
         "x:{c,c:c:g:1}",
         "x:{#D,#D:{a:1}}.a",

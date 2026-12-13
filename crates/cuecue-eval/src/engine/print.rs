@@ -271,7 +271,7 @@ impl Engine {
         if self
             .parked
             .last()
-            .is_some_and(|c| self.current_disjunct(a, c.v) == c.v)
+            .is_some_and(|c| self.underlying(a) == self.underlying(c.v))
         {
             s.push_str("_|_");
             return;

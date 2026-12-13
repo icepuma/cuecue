@@ -34,6 +34,8 @@ const KNOWN: u8 = 16;
 const IN_DISJUNCT: u8 = 32;
 /// A comprehension binding can still read this inline value.
 const ESCAPES: u8 = 64;
+/// evalStateCI retained the owner while its concrete default completed.
+const RETAINED: u8 = 128;
 
 /// The statistics of an engine and the bookkeeping behind them.
 #[derive(Debug, Clone)]
@@ -44,7 +46,7 @@ pub(crate) struct Counter {
     /// Wrapper being completed by a different context in value.Make.
     foreign_wrapper: Option<VertexId>,
     /// Per vertex: [`STATE`], [`UNIFIED`], [`DISJUNCT`], [`DETACHED`], [`KNOWN`],
-    /// [`IN_DISJUNCT`], [`ESCAPES`].
+    /// [`IN_DISJUNCT`], [`ESCAPES`], [`RETAINED`].
     flags: Vec<u8>,
     /// Go's overlay copies reqDefIDs from the preceding cross product.
     resolvers: crate::hash::FxMap<VertexId, Vec<(VertexId, u32)>>,
@@ -590,6 +592,12 @@ impl Engine {
         r
     }
 
+    /// A concrete read completes a default before releasing its owner.
+    /// The guard in reclaimTempBuffers leaves the alternatives in place.
+    pub(super) fn stat_retain_choice(&mut self, v: VertexId) {
+        self.stats.set(v, RETAINED, true);
+    }
+
     /// Go's `reclaimTempBuffers`, run when `v` is finalized: frees the node contexts of
     /// `v`'s fields, the disjuncts `v` holds, and `v` itself if it is a root. Nothing
     /// within a disjunct is freed: the disjunct is freed as a whole.
@@ -605,7 +613,7 @@ impl Engine {
             }
             // `reclaimBaseValueBuffers`: the disjuncts of a disjunction.
             let x = self.store.v(v);
-            if x.is_disjunction {
+            if x.is_disjunction && !self.stats.has(v, RETAINED) {
                 let ds: Vec<VertexId> = x
                     .disjuncts()
                     .iter()

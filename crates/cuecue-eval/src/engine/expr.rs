@@ -156,6 +156,9 @@ impl Engine {
                 {
                     Value::Vertex(w)
                 }
+                Ok(Some(w)) if mode == ReadMode::ForSource => {
+                    self.read_operand(self.field_source(w, env), mode, pos)
+                }
                 Ok(Some(w)) => match self.read_operand(w, mode, pos) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to. So is one whose evaluation only
@@ -164,7 +167,6 @@ impl Engine {
                     Value::Bottom(b)
                         if b.code == crate::error::ErrCode::Cycle
                             && !b.is_unplaced_cycle()
-                            && mode != ReadMode::ForSource
                             && self.cycle_pending(w) =>
                     {
                         if matches!(
@@ -173,7 +175,7 @@ impl Engine {
                         ) && self.store.v(self.store.deref(w)).status == Status::Expanding
                             && let Some(reader) = self.parked.last_mut()
                         {
-                            reader.operand_waits.push((w, pos, mode));
+                            reader.operand_waits.push((self.store.deref(w), pos, mode));
                         }
                         let mut cycle = Bottom::new(
                             crate::error::ErrCode::Cycle,
@@ -185,7 +187,21 @@ impl Engine {
                         if self.store.v(self.store.deref(w)).failed_cycle() {
                             cycle.children.push(b);
                         }
-                        Value::bottom(cycle)
+                        let target = self.store.deref(w);
+                        if let Some(state) = self.store.vm(target).extra.as_mut()
+                            && state.scalar_frozen
+                        {
+                            // Further readers see the same frozen failure,
+                            // including the path of the original reader.
+                            Value::Bottom(
+                                state
+                                    .frozen_cycle
+                                    .get_or_insert_with(|| cycle.arc())
+                                    .clone(),
+                            )
+                        } else {
+                            Value::bottom(cycle)
+                        }
                     }
                     v => v,
                 },
@@ -741,6 +757,14 @@ impl Engine {
                 return scalar.clone();
             }
             if x.status == Status::Expanding && x.scalar.is_none() {
+                if x.extra.as_ref().is_some_and(|e| e.scalar_frozen)
+                    && x.kind == Kind::TOP
+                    && x.constraints().is_empty()
+                    && x.err.is_none()
+                    && self.parked.iter().any(|c| c.v == target && !c.has_top)
+                {
+                    return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
+                }
                 if x.err.as_ref().is_some_and(|b| !b.is_incomplete())
                     || x.extra.as_ref().is_some_and(|e| e.scalar_frozen)
                 {

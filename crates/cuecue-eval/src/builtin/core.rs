@@ -314,6 +314,11 @@ fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
         // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
         return Err(CallError::incomplete("empty list in call to or"));
     }
+    // Go returns the element itself for a singleton. Wrapping it in a
+    // disjunction would start a new alternative and lose its scope.
+    if let [value] = l.as_slice() {
+        return Ok(value.clone());
+    }
     Ok(c.disjunction(l))
 }
 

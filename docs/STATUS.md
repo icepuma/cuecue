@@ -41,7 +41,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `tools/trim` | 92 / 92 | All upstream v3 archives match. A second trim leaves each valid result unchanged. |
-| Open entries in `docs/SHORTCUTS.md` | 3 | plus the Go-limit table |
+| Open entries in `docs/SHORTCUTS.md` | 2 | plus the Go-limit table |
 
 ## Checklist
 
@@ -65,14 +65,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       ancestor cycle, a disjunction contributes its known kinds.
 - [x] `iferror` and `references/let` retain the positions of individual
       guards and the first declaration in each file.
-- [ ] Replace `current_disjunct` with Go's lookup in a disjunct in progress.
-      The evaluator now checks pending references before it evaluates
-      a shared target. Both declaration orders of `x:1|*{b:y}, y:x & 1`
-      have regression tests. Check allocation counts for references through
-      a let, selectors, and `or` over a recursive comprehension.
-      Check `issue4373` and cycle case 052 in both field orders. The earlier
-      branch `e2-disj-wip@b175890` lost case 052 when combined with
-      `e2-issue4430-v2@23557d2`. Check partial evaluation during each attempt.
+- [x] Keep the original reference while a disjunction is in progress.
+      Selectors and iterations read fields from the active alternative.
+      Blocked operands retain the first cycle error when evaluation resumes.
+      Checked issue4373 and all six groups of cycle case 052 in both orders.
+      `references_during_disjunctions` checks output, errors and counters
+      for direct references, selectors, let bindings and recursive `or`.
 - [x] `eval_ignore` cycle error naming `a` where Go names `b` (export, `eval -c`).
 - [x] `eval -i -c` prints non-concrete values as their errors (`eval_ignore` passes).
 - [x] `defaultsMulti` retains field declarations when equal partial alternatives

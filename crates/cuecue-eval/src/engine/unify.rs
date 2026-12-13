@@ -57,6 +57,8 @@ pub(crate) struct NodeCtx {
     waiting_scalars: Vec<NodeCtx>,
     /// An operand that yielded on a field still under evaluation.
     pub(super) operand_waits: Vec<(VertexId, Pos, ReadMode)>,
+    /// Waits created before the selected term belong to the outer scheduler.
+    inherited_waits: usize,
     /// Disjunction tasks waiting for this node's disjunction to start.
     pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos, ReadMode)>,
     /// The selector and reference history of a resolver evaluating its operand.
@@ -144,6 +146,7 @@ impl NodeCtx {
             waiting_scalars: Vec::new(),
             waiting_disjunctions: Vec::new(),
             operand_waits: Vec::new(),
+            inherited_waits: 0,
             resolver: None,
             expr_refs: crate::store::RefId(0),
             seen: Vec::new(),
@@ -247,7 +250,12 @@ impl Engine {
             Vec::new()
         };
         let start = self.blocked_reads.len();
+        let retain = matches!(mode, Some(ReadMode::Selector | ReadMode::Concrete))
+            && self.store.v(v).status == Status::Unprocessed;
         crate::engine::grow_stack(|| self.expand_inner(v, mode));
+        if retain && crate::store::Disjunct::unique_default(self.store.v(v).disjuncts()).is_some() {
+            self.stat_retain_choice(v);
+        }
         let target = self.store.deref(v);
         let x = self.store.v(target);
         if self.depth == 0 || x.err.as_ref().is_none_or(|e| e.code != ErrCode::Cycle) {
@@ -487,6 +495,7 @@ impl Engine {
         // errors are committed when the node finishes.
         let x = self.store.v(v);
         if x.extra.as_ref().is_some_and(|e| e.scalar_frozen)
+            && x.kind != Kind::TOP
             && mode.is_some()
             && let Some(reader) = self.parked.last_mut()
         {
@@ -665,6 +674,9 @@ impl Engine {
                 self.process_disjunctions(&mut ctx);
             }
         }
+        if let Some(ex) = &mut self.store.vm(v).extra {
+            ex.completed = Vec::new();
+        }
         for (waiting, ..) in std::mem::take(&mut ctx.waiting_disjunctions) {
             crate::engine::grow_stack(|| self.complete_tasks(waiting));
         }
@@ -781,6 +793,7 @@ impl Engine {
                     self.field_arc(ctx.v, self.store.v(a).label);
                 }
             }
+            ctx.inherited_waits = ctx.operand_waits.len();
             ctx.stat.counting = fresh;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
@@ -813,6 +826,30 @@ impl Engine {
         }
     }
 
+    /// Go's unblockTasks freezes the blocked condition before retrying
+    /// the task. An unfinished product can still gain another constraint.
+    fn freeze_operands(&mut self, ctx: &NodeCtx) -> bool {
+        let v = self.store.v(ctx.v);
+        if !v.has_choices() || v.extra.as_ref().is_some_and(|x| x.attempt_only) {
+            return false;
+        }
+        let mut changed = false;
+        let (outer, local) = ctx.operand_waits.split_at(ctx.inherited_waits);
+        for &(w, pos, mode) in local {
+            if mode != ReadMode::Concrete
+                || outer.contains(&(w, pos, mode))
+                || !self.task_running(w)
+            {
+                continue;
+            }
+            let target = self.store.vm(w);
+            if target.status == Status::Expanding && target.scalar.is_none() {
+                changed |= !std::mem::replace(&mut target.extra().scalar_frozen, true);
+            }
+        }
+        changed
+    }
+
     /// Retries pending work and runs comprehensions until nothing changes.
     pub(crate) fn settle(&mut self, ctx: &mut NodeCtx) {
         // A fixpoint: each round either makes progress or ends the loop.
@@ -820,6 +857,11 @@ impl Engine {
             let before = ctx.progress;
             for (w, close, pos) in std::mem::take(&mut ctx.released) {
                 self.add_vertex(ctx, w, close, pos);
+            }
+            // The retry records the reads that are still blocked. Keep
+            // the outer waits so a copied task cannot freeze its caller.
+            if self.store.v(ctx.v).has_choices() {
+                ctx.operand_waits.truncate(ctx.inherited_waits);
             }
             let pending = std::mem::take(&mut ctx.pending);
             for (p, err, failed) in pending {
@@ -839,6 +881,9 @@ impl Engine {
                 return;
             }
             if ctx.progress == before && !self.unblock(ctx) {
+                if self.freeze_operands(ctx) {
+                    continue;
+                }
                 break;
             }
         }
@@ -1214,7 +1259,7 @@ impl Engine {
             .last()
             .is_some_and(|&a| self.store.v(a).in_temp);
         let waits = self.waits.get();
-        let resolved = self.parked(ctx, |s| s.resolve_into(e, env, Some(target)));
+        let resolved = self.parked(ctx, |s| s.resolve_ref(e, env, Some(target)));
         self.attempt_only = outer_attempt;
         self.cycle_refs = outer;
         ctx.resolver = prior;
@@ -1258,7 +1303,23 @@ impl Engine {
         let waits = self.waits.get();
         let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
         let prior = std::mem::replace(&mut ctx.expr_refs, close.refs);
-        let val = self.parked(ctx, |s| s.eval_expr(e, env));
+        // The overlay inherits finished tasks. Re-evaluating the expression
+        // can create a second comprehension with different bindings.
+        let node = self.store.v(ctx.v);
+        let inherited = node
+            .parent
+            .filter(|_| node.has_choices())
+            .and_then(|p| self.store.v(p).extra.as_ref())
+            .and_then(|ex| {
+                ex.completed
+                    .iter()
+                    .find(|&&(x, scope, _)| x == e && scope == env)
+            });
+        let val = if let Some(&(_, _, w)) = inherited {
+            Value::Vertex(w)
+        } else {
+            self.parked(ctx, |s| s.eval_expr(e, env))
+        };
         ctx.expr_refs = prior;
         self.cycle_refs = outer;
         // A provisional cycle contributes no value when the node settles.
@@ -1295,6 +1356,9 @@ impl Engine {
         } else {
             self.prog.pos(e)
         };
+        if let Value::Vertex(w) = val {
+            self.store.vm(ctx.v).extra().completed.push((e, env, w));
+        }
         self.add_value_or_defer(ctx, val, e, env, close, pos);
     }
 
@@ -1536,8 +1600,6 @@ impl Engine {
                 }
             }
         }
-        // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
-        let w = self.current_disjunct(w, ctx.v);
         let Some(close) = self.detect_cycle(ctx, w, x, env, close, pos) else {
             // Go's linkCyclicResolver: a reference dropped as a cycle
             // still shares the declarations of the first resolver.
@@ -1582,7 +1644,7 @@ impl Engine {
         mut close: CloseCtx,
         pos: Pos,
     ) -> Option<CloseCtx> {
-        if w == ctx.v {
+        if self.underlying(w) == self.underlying(ctx.v) {
             return Some(close);
         }
         self.sync_lookups(ctx);
@@ -1600,15 +1662,15 @@ impl Engine {
         if ctx.noncyclic && close.cycle == CycleType::Maybe {
             return Some(close);
         }
-        let v = self.store.deref(ctx.v);
-        // The resolver keeps the wrapper for replay. Cycle detection
-        // compares the selected value at the time of resolution.
-        let identity = self
-            .store
-            .v(w)
-            .forward
-            .filter(|&f| self.store.v(f).selected_disjunct())
-            .unwrap_or(w);
+        let v = self.underlying(self.store.deref(ctx.v));
+        // A selected disjunct retains the original arc for replay.
+        let identity = self.underlying(
+            self.store
+                .v(w)
+                .forward
+                .filter(|&f| self.store.v(f).selected_disjunct())
+                .unwrap_or(w),
+        );
         let mut chain_step = false;
         let mut r = close.refs;
         while r.0 != 0 {
@@ -1631,7 +1693,7 @@ impl Engine {
                     self.add_err(ctx.v, err.arc());
                     return None;
                 }
-                if self.store.deref(n.node) == v {
+                if self.underlying(self.store.deref(n.node)) == v {
                     if chain_step {
                         continue;
                     }
@@ -1667,7 +1729,7 @@ impl Engine {
                 continue;
             }
             // The same reference on the same node is equality (`x: x`).
-            if self.store.deref(n.node) == v {
+            if self.underlying(self.store.deref(n.node)) == v {
                 return None;
             }
             // An optional conjunct may go round once more while the vertex has other
@@ -1718,9 +1780,6 @@ impl Engine {
     /// Go's `hasAncestor`: `w` is `v` or an ancestor of it, or its fields are being evaluated
     /// (`hasDepthCycle`: a lower evaluation depth).
     fn has_ancestor(&self, v: VertexId, w: VertexId) -> bool {
-        // An external task reads the owner while its alternative is
-        // evaluating. Inside that alternative the reference is already
-        // redirected to its local vertex.
         self.choice_depth_cycle(w)
             || (self.is_ancestor(w, v) && !self.inline_between(w, v))
             || (w != v && self.store.v(self.store.deref(w)).status == Status::Finalizing)
@@ -1761,12 +1820,11 @@ impl Engine {
 
     /// Unifies the conjuncts of `w` into the vertex being expanded.
     pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
-        // Inside a disjunct of `w`, `w` is that disjunct (`c: c & {y: 3} | {z: 3}`).
-        let w = self.current_disjunct(w, ctx.v);
         if close.open || self.groups.is_spread(close.group) {
             self.embed_closed(ctx.v, w, close.group);
         }
-        if w == ctx.v && !close.open && !close.group.is_none() {
+        let same = self.underlying(w) == self.underlying(ctx.v);
+        if same && !close.open && !close.group.is_none() {
             for c in &self.store.v(w).conjuncts {
                 let root = c.close.group;
                 if !root.is_none() && root != close.group {
@@ -1774,7 +1832,7 @@ impl Engine {
                 }
             }
         }
-        if w == ctx.v || ctx.seen.contains(&(w, close)) {
+        if same || ctx.seen.contains(&(w, close)) {
             ctx.progress += 1;
             return;
         }
@@ -1883,6 +1941,11 @@ impl Engine {
             placement.via = first.via;
         }
         ctx.seen.push((w, close));
+        if self.let_vertices.contains(&w)
+            && self.store.v(self.store.deref(w)).status != Status::Final
+        {
+            self.stat_alloc(w);
+        }
         if self.store.v(w).conjuncts.is_empty() {
             self.add_computed(ctx, w, close);
             return;

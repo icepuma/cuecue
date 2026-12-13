@@ -129,7 +129,7 @@ pub struct Engine {
     pub(crate) cycle_waits: FxMap<VertexId, Vec<(VertexId, Option<Label>)>>,
     pub(crate) blocked_reads: Vec<(VertexId, Option<Label>)>,
     /// The disjuncts being expanded, per vertex whose disjunction they belong to (innermost
-    /// last): references to the vertex from inside resolve to its current disjunct.
+    /// last). Each overlay retains its original vertex for reference identity.
     /// Each active alternative stores its owner’s evaluation depth.
     pub(crate) disjunct_of: FxMap<VertexId, Vec<(VertexId, usize)>>,
     /// Last comprehension firing id handed out.
@@ -398,7 +398,7 @@ impl Engine {
     }
 
     /// Starts expanding disjunct `d` of vertex `v`: until [`Engine::leave_disjunct`],
-    /// references to `v` denote `d` (`A: b: A.c, A: null | {c: 1}`).
+    /// selectors inside `d` can read its fields (`A: b: A.c, A: null | {c: 1}`).
     pub(crate) fn enter_disjunct(&mut self, v: VertexId, d: VertexId) {
         self.disjunct_of
             .entry(v)
@@ -416,18 +416,20 @@ impl Engine {
         }
     }
 
-    /// What a reference to `v` from inside `site` denotes: the innermost disjunct of `v`
-    /// being expanded that `site` belongs to, or `v`. Disjuncts not enclosing `site` are
-    /// still in progress and must not be read from outside.
-    pub(crate) fn current_disjunct(&self, v: VertexId, site: VertexId) -> VertexId {
-        let mut cur = v;
-        while let Some(&(d, _)) = self.disjunct_of.get(&cur).and_then(|s| s.last()) {
-            if d == cur || !self.is_ancestor(d, site) {
-                break;
-            }
-            cur = d;
+    /// Go's deref uses the underlying vertex of an active overlay for
+    /// identity comparisons. It does not expose a speculative value.
+    pub(crate) fn underlying(&self, mut v: VertexId) -> VertexId {
+        while self.store.v(v).is_disjunct
+            && let Some(parent) = self.store.v(v).parent
+            && self
+                .disjunct_of
+                .get(&parent)
+                .and_then(|ds| ds.last())
+                .is_some_and(|&(active, _)| active == v)
+        {
+            v = parent;
         }
-        cur
+        v
     }
 
     /// Walks `up` environments up from `env`.
