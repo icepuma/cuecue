@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 531 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 532 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -185,7 +185,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Match `cue/definitions/typocheck` and `cue/eval/closedness_old`.
       Keep field permissions in the scope of the original embedding.
       Apply field errors to the selected alternative of a disjunction.
-- [ ] Match the 2 remaining language diagnostics in `docs/PARITY.md`.
+- [x] Match `cue/cycle/structural`. Report a cycle on the reference that
+      points back to the active value. Keep the source of the enclosing
+      builtin when it evaluates a recursive expression.
+- [ ] Match the remaining `cue/cycle/inline` diagnostics in `docs/PARITY.md`.
+      Also check `X: {a: b.a, b: X & {}}`. Go reports a structural cycle at
+      `X.b.b` and an undefined field at `X.b.a`. Rust omits the second error.
 
 ### CLI
 

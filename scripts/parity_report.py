@@ -277,7 +277,7 @@ def main():
     cli = messages("export")
     common = {f"{key[:-4]} (msg)" for key in api if api[key] == cli.get(key)}
     if common:
-        print(f"\nThe API and CLI have {len(common)} identical diagnostic differences. The list below shows them once.")
+        print("\nThe report lists each diagnostic difference shared by the API and CLI only once.")
         suites = [
             ("Shared API and CLI diagnostics", ("", [r for r in suites[0][1][1] if r[0] in common])),
             *(("Other differences in " + title, (summary, [r for r in rows if r[0] not in common]))
