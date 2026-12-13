@@ -15,7 +15,7 @@ pub(super) fn rank(kind: &str) -> Option<usize> {
         .position(|&s| s == kind)
 }
 
-fn basic(name: &str) -> Option<&'static Expr> {
+pub(super) fn basic(name: &str) -> Option<&'static Expr> {
     static TYPES: LazyLock<[Expr; 10]> = LazyLock::new(|| {
         [
             "int",
@@ -307,7 +307,9 @@ impl<'a> Ty<'a> {
                 if let Some((owner, sig)) = self.function(fun, seen) {
                     let decl = self.infer(owner, sig, seen).ok()??;
                     return Some(
-                        components(sig.results.as_ref()?)
+                        sig.results
+                            .iter()
+                            .flat_map(components)
                             .map(|t| typed(decl.at(t)))
                             .collect(),
                     );
@@ -398,66 +400,33 @@ impl<'a> Ty<'a> {
                 op: Token::Add | Token::Sub | Token::Xor | Token::Not,
                 ..
             } => self.at(x).single(seen)?,
-            Expr::Star { x, .. }
-            | Expr::Unary {
+            Expr::Star { x, .. } => {
+                let u = self.at(x).single(seen)?.ty.underlying();
+                let Expr::Star { x, .. } = u.x else {
+                    return None;
+                };
+                Actual {
+                    mode: Mode::Variable,
+                    ..typed(u.at(x))
+                }
+            }
+            Expr::Unary {
                 x,
                 op: Token::Arrow,
                 ..
+            } => {
+                let u = self.at(x).single(seen)?.ty.underlying();
+                let Expr::ChanType { value, .. } = u.x else {
+                    return None;
+                };
+                Actual {
+                    mode: Mode::CommaOk,
+                    ..typed(u.at(value))
+                }
             }
-            | Expr::Index { x, .. } => {
+            Expr::Index { x, .. } | Expr::IndexList { x, .. } | Expr::Slice { x, .. } => {
                 let base = self.at(x).single(seen)?;
-                let u = base.ty.underlying();
-                match u.x {
-                    Expr::ArrayType { len, elt, .. } => Actual {
-                        mode: if len.is_none() || base.mode == Mode::Variable {
-                            Mode::Variable
-                        } else {
-                            Mode::Value
-                        },
-                        ..typed(u.at(elt))
-                    },
-                    Expr::Star { x: t, .. } => {
-                        let ty = u.at(t);
-                        let ty = if matches!(self.x, Expr::Index { .. }) {
-                            let array = ty.underlying();
-                            let Expr::ArrayType { elt, .. } = array.x else {
-                                return None;
-                            };
-                            array.at(elt)
-                        } else {
-                            ty
-                        };
-                        Actual {
-                            mode: Mode::Variable,
-                            ..typed(ty)
-                        }
-                    }
-                    Expr::MapType { value, .. } => Actual {
-                        mode: Mode::MapIndex,
-                        ..typed(u.at(value))
-                    },
-                    Expr::ChanType { value, .. } => Actual {
-                        mode: Mode::CommaOk,
-                        ..typed(u.at(value))
-                    },
-                    Expr::Ident(n) if n.name == "string" => typed(self.at(basic("byte")?)),
-                    _ => return None,
-                }
-            }
-            Expr::Slice { x, .. } => {
-                let base = self.at(x).single(seen)?.ty;
-                let mut u = base.underlying();
-                if let Expr::Star { x, .. } = u.x {
-                    u = u.at(x).underlying();
-                }
-                match u.x {
-                    Expr::ArrayType {
-                        len: Some(_), elt, ..
-                    } => typed(u.at(elt).slice()),
-                    Expr::ArrayType { len: None, .. } => typed(base),
-                    Expr::Ident(n) if n.name == "string" => typed(base),
-                    _ => return None,
-                }
+                self.subscript_type(&base).ok()?.0
             }
             Expr::Binary { x, y, op, .. } => {
                 if matches!(

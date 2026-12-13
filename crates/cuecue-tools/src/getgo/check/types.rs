@@ -11,27 +11,27 @@ use operand::is_type;
 use std::rc::Rc;
 use token::Token;
 
-// An index can denote a type application or a value subscript. Preserve
-// that distinction for the initializer and recursive type checks.
-pub(super) type Applications<'a> = super::BTreeMap<(&'a str, token::Pos), bool>;
+// F[T] and F[T]()[i] have the same start position. Only the inner
+// expression is a type application.
+pub(super) type Applications = super::BTreeMap<*const Expr, bool>;
 
 #[derive(Default)]
-pub(super) struct Checks<'a> {
+pub(super) struct Checks {
     pub(super) invalid_const: super::BTreeSet<*const Expr>,
     pub(super) invalid: super::BTreeSet<*const Expr>,
     pub(super) field_keys: super::BTreeSet<*const Expr>,
-    pub(super) applications: Applications<'a>,
+    pub(super) applications: Applications,
     // A reference may be evaluated again while resolving a cycle.
     // Report argument errors after its missing callee on each visit.
     pub(super) argument_errors: super::BTreeMap<*const Expr, Vec<String>>,
 }
 
-pub(super) fn check<'a>(
-    e: &'a Extractor<'a>,
-    pkg: &'a Package,
+pub(super) fn check(
+    e: &Extractor<'_>,
+    pkg: &Package,
     errors: &mut Vec<String>,
     names: &super::Names<'_>,
-) -> Checks<'a> {
+) -> Checks {
     let mut checks = Checks::default();
     let mut delayed = Vec::new();
     for file in &pkg.files {
@@ -114,7 +114,7 @@ struct Checker<'a, 'b> {
     file: &'a File,
     dots: Vec<&'a Package>,
     bounds: Rc<constraints::Bounds<'a>>,
-    checks: &'b mut Checks<'a>,
+    checks: &'b mut Checks,
     names: &'b super::Names<'b>,
     errors: &'b mut Vec<String>,
     delayed: &'b mut Vec<constraints::Pending<'a>>,
@@ -366,7 +366,7 @@ impl<'a> Checker<'a, '_> {
                 if matches!(t, Expr::Index { .. } | Expr::IndexList { .. }) {
                     self.checks
                         .applications
-                        .insert((&self.file.name, t.pos()), before == self.errors.len());
+                        .insert(std::ptr::from_ref(t), before == self.errors.len());
                 }
             }
             Expr::Paren { x, .. } => self.typ(x),
@@ -630,7 +630,7 @@ impl<'a> Checker<'a, '_> {
         }
         self.checks
             .applications
-            .insert((&self.file.name, expr.pos()), before == self.errors.len());
+            .insert(std::ptr::from_ref(expr), before == self.errors.len());
         true
     }
 
@@ -760,7 +760,25 @@ impl<'a> Checker<'a, '_> {
                         }
                     }
                 }
-                Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, false),
+                Expr::Index { .. } | Expr::IndexList { .. } => {
+                    if !self.indexed(expr, false) {
+                        let (base, indices) = application(expr);
+                        self.initializer(base);
+                        if let Some(first) = indices.first() {
+                            self.initializer(first);
+                        }
+                        self.defer(constraints::Check::Subscript(expr));
+                    }
+                }
+                Expr::Slice {
+                    x, low, high, max, ..
+                } => {
+                    self.initializer(x);
+                    for index in [low, high, max].into_iter().flatten() {
+                        self.initializer(index);
+                    }
+                    self.defer(constraints::Check::Subscript(expr));
+                }
                 _ => return true,
             }
             false

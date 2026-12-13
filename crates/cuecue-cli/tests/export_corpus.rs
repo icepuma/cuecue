@@ -1209,6 +1209,7 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 fn get_go_declarations() -> std::io::Result<()> {
     const GO120: &[(&str, bool)] = include!("getgo/go120.rs");
     const NEW_GO126: &[(&str, bool)] = include!("getgo/new_go126.rs");
+    const INDICES: &[(&str, bool)] = include!("getgo/indices.rs");
     const ASSIGNMENTS: &[(&str, bool)] = include!("getgo/assignments.rs");
     const NUMERIC: &[(&str, bool)] = include!("getgo/numeric.rs");
     const BUILTINS: &[(&str, bool)] = include!("getgo/builtins.rs");
@@ -1251,6 +1252,7 @@ fn get_go_declarations() -> std::io::Result<()> {
         .iter()
         .chain(CONSTRAINTS)
         .chain(INFERENCE)
+        .chain(INDICES)
         .chain(ASSIGNMENTS)
         .chain(NUMERIC)
         .chain(BUILTINS)

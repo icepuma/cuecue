@@ -6,6 +6,7 @@ mod assign;
 mod bindings;
 mod builtin;
 mod conversion;
+mod index;
 mod make;
 mod numeric;
 use bindings::explicit_arguments;

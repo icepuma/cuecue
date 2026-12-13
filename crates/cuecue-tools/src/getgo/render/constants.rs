@@ -866,6 +866,20 @@ impl super::Extractor<'_> {
             .is_some())
     }
 
+    pub(in crate::getgo) fn string_length(
+        &self,
+        pkg: &crate::getgo::Package,
+        iota: usize,
+        file: &crate::getgo::File,
+        x: &Expr,
+    ) -> Option<u64> {
+        let (Constant::Str(bytes), _) = self.optional_constant(pkg, iota, None, file, x).ok()??
+        else {
+            return None;
+        };
+        Some(bytes.len() as u64)
+    }
+
     pub(in crate::getgo) fn literal_length(
         &self,
         pkg: &crate::getgo::Package,
@@ -887,6 +901,7 @@ impl super::Extractor<'_> {
         &self,
         pkg: &crate::getgo::Package,
         iota: usize,
+        inherited: Option<token::Pos>,
         file: &crate::getgo::File,
         x: &Expr,
     ) -> Result<Option<u64>, String> {
@@ -894,11 +909,21 @@ impl super::Extractor<'_> {
         {
             return Err(format!(
                 "{}: cannot convert nil to type int",
-                file.positions.position(x.pos())
+                file.positions
+                    .position(inherited.unwrap_or_else(|| x.pos()))
             ));
         }
-        self.optional_constant(pkg, iota, None, file, x)?
-            .map(|(v, typ)| self.checked_bound(file, x, &v, typ, true, None))
+        self.optional_constant(pkg, iota, inherited, file, x)?
+            .map(|(v, typ)| {
+                self.checked_bound(
+                    file,
+                    x,
+                    &v,
+                    typ,
+                    true,
+                    inherited.map(|p| file.positions.position(p)).as_ref(),
+                )
+            })
             .transpose()
     }
 

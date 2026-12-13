@@ -532,19 +532,17 @@ impl File {
             if n == 1 {
                 return;
             }
-            // Map lookup, channel receive and type assertion allow a second
-            // result. Indexing an array or a slice never does.
-            if n == 2
-                && match value.unparen() {
-                    Expr::TypeAssert { .. }
-                    | Expr::Unary {
-                        op: Token::Arrow, ..
-                    } => true,
-                    Expr::Index { x, .. } => {
-                        !matches!(x.unparen(),Expr::CompositeLit{typ:Some(t),..} if matches!(t.unparen(),Expr::ArrayType{..}))
-                    }
-                    _ => false,
-                }
+            // The type checker distinguishes map lookups from array indices.
+            if matches!(value.unparen(), Expr::Index { .. } | Expr::IndexList { .. })
+                || n == 2
+                    && matches!(
+                        value.unparen(),
+                        Expr::TypeAssert { .. }
+                            | Expr::Unary {
+                                op: Token::Arrow,
+                                ..
+                            }
+                    )
             {
                 return;
             }

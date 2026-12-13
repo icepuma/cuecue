@@ -254,15 +254,19 @@ impl<'a> Ty<'a> {
     }
 
     fn array_length(&self, n: &Expr) -> String {
-        let value = if matches!(n, Expr::Ellipsis { .. }) {
+        self.array_bound(n)
+            .map_or_else(|| self.file.expression(n), |v| v.to_string())
+    }
+
+    fn array_bound(&self, n: &Expr) -> Option<u64> {
+        if matches!(n, Expr::Ellipsis { .. }) {
             self.inferred_length
         } else {
             self.e
-                .index_constant(self.pkg, self.iota, self.file, n)
+                .index_constant(self.pkg, self.iota, None, self.file, n)
                 .ok()
                 .flatten()
-        };
-        value.map_or_else(|| self.file.expression(n), |v| v.to_string())
+        }
     }
 
     // Preserve aliases in diagnostics. Identity resolves aliases, including
@@ -541,6 +545,7 @@ pub(super) enum Check<'a> {
     Conversion(&'a Expr),
     Builtin(&'a Expr),
     Init(&'a Expr, Option<&'a Expr>, Token, usize),
+    Subscript(&'a Expr),
     MakeSizes(&'a [Expr]),
     Value(&'a Expr),
     Key(&'a Expr),
@@ -638,6 +643,11 @@ impl Pending<'_> {
                     invalid.insert(std::ptr::from_ref(t));
                 }
             }
+            Check::Subscript(t) => {
+                if !c.subscript(t) {
+                    invalid.insert(std::ptr::from_ref(t));
+                }
+            }
             Check::MakeSizes(sizes) => c.make_sizes(sizes),
             Check::Value(t) => c.value(t),
             Check::Key(t) => c.map_key(t),
@@ -662,10 +672,14 @@ impl Context<'_> {
     }
 
     fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
-        self.errors.push(format!(
+        self.errors.push(self.diagnostic(pos, msg));
+    }
+
+    fn diagnostic(&self, pos: token::Pos, msg: impl std::fmt::Display) -> String {
+        format!(
             "{}: {msg}",
             self.file.positions.position(self.inherited.unwrap_or(pos))
-        ));
+        )
     }
     fn ty<'s>(&'s self, x: &'s Expr) -> Ty<'s> {
         Ty {

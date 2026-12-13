@@ -105,6 +105,14 @@ impl Context<'_> {
         };
         let constant = tok == Token::Const;
         if count > 1 {
+            if matches!(x.unparen(), Expr::Index { .. } | Expr::IndexList { .. })
+                && !(count == 2 && matches!(vals.as_slice(), [arg] if arg.mode == Mode::MapIndex))
+            {
+                return self.error(
+                    x.pos(),
+                    format!("assignment mismatch: {count} variables but 1 value"),
+                );
+            }
             if let Some(t) = typ {
                 let target = site.at(t);
                 for (pos, msg) in site.multi_assignment(&vals, &target, count) {

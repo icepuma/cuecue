@@ -28,7 +28,7 @@ struct Frame<'a> {
 }
 
 struct Checker<'a> {
-    applications: &'a super::types::Applications<'a>,
+    applications: &'a super::types::Applications,
     defs: Vec<Definition<'a>>,
     names: BTreeMap<&'a str, usize>,
     pass: Pass,
@@ -39,7 +39,7 @@ struct Checker<'a> {
 
 pub(super) fn check(
     pkg: &Package,
-    applications: &super::types::Applications<'_>,
+    applications: &super::types::Applications,
     errors: &mut Vec<String>,
 ) -> BTreeSet<*const Expr> {
     let mut defs = Vec::new();
@@ -168,8 +168,7 @@ impl<'a> Checker<'a> {
                     .is_none_or(|id| self.visit(id, Some(owner), None, errors))
             }
             Expr::Index { x, .. } | Expr::IndexList { x, .. } => {
-                let file = self.defs[self.path[owner].id].file;
-                if self.applications.get(&(file.name.as_str(), expr.pos())) == Some(&false) {
+                if self.applications.get(&std::ptr::from_ref(expr)) == Some(&false) {
                     return true;
                 }
                 if aliases {

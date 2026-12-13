@@ -16,7 +16,7 @@ struct Node<'a> {
 pub(super) fn check(
     e: &Extractor<'_>,
     pkg: &Package,
-    checks: &super::types::Checks<'_>,
+    checks: &super::types::Checks,
     names: &super::Names<'_>,
     errors: &mut Vec<String>,
 ) {
@@ -201,7 +201,7 @@ impl Package {
 fn references(
     e: &Extractor<'_>,
     pkg: &Package,
-    checks: &super::types::Checks<'_>,
+    checks: &super::types::Checks,
     node: &mut Node<'_>,
     ids: &BTreeMap<&str, usize>,
     names: &super::Names<'_>,
@@ -225,14 +225,8 @@ fn references(
             })
     };
     visit(node.expr, &mut |expr| {
-        if checks.field_keys.contains(&std::ptr::from_ref(expr)) {
-            return false;
-        }
-        if matches!(expr, Expr::Index { .. } | Expr::IndexList { .. })
-            && checks
-                .applications
-                .contains_key(&(file.name.as_str(), expr.pos()))
-        {
+        let key = std::ptr::from_ref(expr);
+        if checks.field_keys.contains(&key) || checks.applications.contains_key(&key) {
             return false;
         }
         if let Expr::Selector { x, sel } = expr

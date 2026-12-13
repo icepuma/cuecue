@@ -312,6 +312,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       assignments, multiple results, inherited expressions with iota,
       array lengths, shift counts and integer overflow. Compare the order
       and source positions of errors when one expression has two errors.
+- [x] Compare 173 index and slice cases in package initializers. Check
+      map key types, result counts, array bounds and string byte lengths.
+      Track generic applications by syntax node so a nested call cannot
+      hide an undefined name or an initialization cycle in the index.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
