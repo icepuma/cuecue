@@ -47,6 +47,7 @@ pub(super) fn check(
             errors,
             delayed: &mut delayed,
             iota: None,
+            in_make_size: false,
             inherited: None,
         };
         for decl in &file.ast.decls {
@@ -108,6 +109,7 @@ pub(super) fn check(
 }
 
 struct Checker<'a, 'b> {
+    in_make_size: bool,
     iota: Option<usize>,
     inherited: Option<token::Pos>,
     e: &'a Extractor<'a>,
@@ -683,6 +685,9 @@ impl<'a> Checker<'a, '_> {
 
     fn initializer_usage(&mut self, x: &'a Expr, usage: &'static str) {
         crate::go::ast::inspect_exprs(x, &mut |expr| {
+            if self.in_make_size && self.size_name_error(expr, usage) {
+                return false;
+            }
             if usage == "value" && self.file.unsafe_builtin(expr).is_some() {
                 self.error(
                     expr.pos(),
@@ -790,7 +795,8 @@ impl<'a> Checker<'a, '_> {
                         for arg in args {
                             self.value_or_type(arg);
                         }
-                        if self.errors.len() > at {
+                        // Size operands already reported the unresolved callee.
+                        if !self.in_make_size && self.errors.len() > at {
                             self.checks
                                 .argument_errors
                                 .insert(std::ptr::from_ref(root), self.errors.split_off(at));

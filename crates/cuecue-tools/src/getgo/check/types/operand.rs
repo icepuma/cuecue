@@ -160,13 +160,7 @@ impl<'a> Checker<'a, '_> {
         };
         if let Some(min) = self.make_type(typ) {
             if (min..=min + 1).contains(&args.len()) {
-                let before = self.errors.len();
-                for size in sizes {
-                    self.initializer(size);
-                }
-                if self.errors.len() == before {
-                    self.defer(super::constraints::Check::MakeSizes(sizes));
-                }
+                self.make_sizes(sizes);
                 return;
             }
             self.error(
@@ -183,6 +177,56 @@ impl<'a> Checker<'a, '_> {
         self.checks
             .unused_args
             .extend(sizes.iter().map(std::ptr::from_ref));
+    }
+
+    // go/types checks each expression and its index before starting the
+    // next expression. A failed length does not prevent checking capacity.
+    fn make_sizes(&mut self, sizes: &'a [Expr]) {
+        use super::constraints::Check;
+        let outer = std::mem::replace(&mut self.in_make_size, true);
+        let mut length = None;
+        for size in sizes {
+            let before = self.errors.len();
+            self.initializer(size);
+            if self.errors.len() == before {
+                self.defer(Check::MakeSize(size, length));
+                length = Some(size);
+            } else {
+                for msg in self.errors.split_off(before) {
+                    self.defer(Check::Error(msg));
+                }
+            }
+        }
+        self.in_make_size = outer;
+    }
+
+    // Report invalid names with the size operand instead of waiting for
+    // initialization order. Valid references still contribute dependencies.
+    pub(super) fn size_name_error(&mut self, expr: &Expr, usage: &str) -> bool {
+        use super::super::initializers::{declared, name_error};
+        let Expr::Ident(id) = expr.unparen() else {
+            return false;
+        };
+        let name = id.name.as_str();
+        if self.file.imports.contains_key(name)
+            || self.bounds.contains_key(name)
+            || declared(self.pkg, self.file, &self.dots, self.names, name)
+        {
+            return false;
+        }
+        let Some((at, message)) = name_error(
+            self.e,
+            self.file,
+            expr,
+            self.iota.is_some(),
+            usage == "value",
+        ) else {
+            return false;
+        };
+        self.error(at, message);
+        self.checks.unused_args.insert(std::ptr::from_ref(expr));
+        self.checks.invalid.insert(std::ptr::from_ref(expr));
+        true
     }
 
     // go/types.builtin uses varType, so a name in this position is

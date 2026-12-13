@@ -554,7 +554,7 @@ pub(super) enum Check<'a> {
     Init(&'a Expr, Option<&'a Expr>, Token, usize),
     Expression(&'a Expr),
     Assertion(&'a Expr, Vec<String>),
-    MakeSizes(&'a [Expr]),
+    MakeSize(&'a Expr, Option<&'a Expr>),
     Value(&'a Expr),
     Key(&'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
@@ -689,7 +689,7 @@ impl Pending<'_> {
                     invalid.insert(std::ptr::from_ref(t));
                 }
             }
-            Check::MakeSizes(sizes) => c.make_sizes(sizes),
+            Check::MakeSize(size, length) => c.make_size(size, length),
             Check::Value(t) => c.value(t),
             Check::Key(t) => c.map_key(t),
             Check::Arguments(p, f, l, a) => c.verify(p, f, l, a),

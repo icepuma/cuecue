@@ -218,6 +218,37 @@ impl Package {
     }
 }
 
+// Diagnose identifiers that are not declared in the file or package.
+pub(super) fn name_error(
+    e: &Extractor<'_>,
+    file: &File,
+    expr: &Expr,
+    constant: bool,
+    value: bool,
+) -> Option<(crate::go::token::Pos, String)> {
+    let Expr::Ident(id) = expr.unparen() else {
+        return None;
+    };
+    let name = id.name.as_str();
+    let message = match name {
+        "_" => "cannot use _ as value or type".to_owned(),
+        "iota" if !constant => "cannot use iota outside constant declaration".to_owned(),
+        "true" | "false" | "nil" | "iota" => return None,
+        n if is_builtin(n) => {
+            if !value {
+                return None;
+            }
+            return Some((
+                expr.pos(),
+                format!("{} (built-in) must be called", file.expression(expr)),
+            ));
+        }
+        n if e.target.basic(n).is_some() || n == "comparable" => return None,
+        _ => format!("undefined: {name}"),
+    };
+    Some((id.pos(), message))
+}
+
 fn references(
     e: &Extractor<'_>,
     pkg: &Package,
@@ -309,20 +340,10 @@ fn references(
         }
         let direct =
             node.expr.unparen().pos() == id.pos() && matches!(node.expr.unparen(), Expr::Ident(_));
-        let message = match name {
-            "_" => "cannot use _ as value or type".to_owned(),
-            "iota" if !node.constant => "cannot use iota outside constant declaration".to_owned(),
-            "true" | "false" | "nil" | "iota" => return false,
-            n if is_builtin(n) => {
-                if !direct {
-                    return false;
-                }
-                format!("{name} (built-in) must be called")
-            }
-            n if e.target.basic(n).is_some() || n == "comparable" => return false,
-            _ => format!("undefined: {name}"),
+        let Some((at, message)) = name_error(e, file, expr, node.constant, direct) else {
+            return false;
         };
-        errors.push(format!("{}: {message}", position(id.pos())));
+        errors.push(format!("{}: {message}", position(at)));
         if let Some(args) = checks.argument_errors.get(&std::ptr::from_ref(expr)) {
             errors.extend_from_slice(args);
         }

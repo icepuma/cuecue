@@ -2,18 +2,19 @@
 use super::{Actual, Context, Diagnostic, Expr, Ty};
 
 impl Context<'_> {
-    pub(in super::super) fn make_sizes(&mut self, sizes: &[Expr]) {
-        let mut length = None;
-        for size in sizes {
-            if let Some(n) = self.index_value(size, None) {
-                if length.is_some_and(|len| len > n) {
-                    self.error(
-                        sizes[0].pos(),
-                        "invalid argument: length and capacity swapped",
-                    );
-                }
-                length = Some(n);
-            }
+    pub(in super::super) fn make_size(&mut self, size: &Expr, length: Option<&Expr>) {
+        if let Some(cap) = self.index_value(size, None)
+            && let Some(length) = length
+            && !self.has_invalid_operand(length)
+            && let Ok(Some(len)) =
+                self.e
+                    .index_constant(self.pkg, self.iota, self.inherited, self.file, length)
+            && len > cap
+        {
+            self.error(
+                length.pos(),
+                "invalid argument: length and capacity swapped",
+            );
         }
     }
 
