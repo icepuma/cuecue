@@ -251,6 +251,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 - [ ] Vertex reset recycles arcs; Go never resets (add conjuncts to a live evaluation).
 - [ ] Inline struct arcs evaluated eagerly; Go completes them shallowly.
+- [x] Schedule fields before iteration. Preserve resolver IDs across disjunctions and reclaim inline values. See the [counter checks](PARITY.md#evaluation-statistics-cue_stats_file).
 - [x] Use shared quoting functions and Unicode tables.
 - [x] Keep `time.Parse` in UTC. Use the local zone for `time.FormatString` when the offset matches.
 - [x] Use Go’s sort order for trim sets of all sizes.
