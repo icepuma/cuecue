@@ -133,6 +133,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare traversal paths, kinds and concrete values with Go for 58
       inputs, including all 19 inputs in `TestWalk`. Keep the parent path
       through shared structs. Check callbacks when a caller omits a subtree.
+- [x] Build lists from existing values with `Context::new_list`. Keep defaults,
+      constraints and references. Return typed path selectors with `Context::path`.
+      Preserve package scopes and distinguish wildcards from literal fields.
+      Parse indices and quoted names for lookup and source positions.
 - [x] Support typed path lookup and filling with values or expressions.
       Bind each enclosing scope directly in the compiler. Test wildcard,
       hidden, optional, required and definition selectors, list elements,

@@ -744,6 +744,11 @@ impl Runtime {
         self.eng.path_of(v)
     }
 
+    /// Recover the selector without quoting field names or losing hidden scopes.
+    pub fn path_selector(&self, label: Label) -> crate::Selector<'_> {
+        label.path_selector(&self.eng.int)
+    }
+
     /// The label of a string field name (`"a-b"`, `$id`).
     pub fn string_label(&mut self, name: &str) -> Label {
         Label::string(&mut self.eng.int, name)

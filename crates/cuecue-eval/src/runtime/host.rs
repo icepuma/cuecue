@@ -53,6 +53,13 @@ impl Runtime {
         self.host(Ir::Bytes(Arc::from(b)))
     }
 
+    /// Construct a list from values in this runtime.
+    pub fn new_list(&mut self, values: impl IntoIterator<Item = VertexId>) -> VertexId {
+        let elems = values.into_iter().map(ListElem::Vertex).collect();
+        let env = self.eng.root_env();
+        self.eng.inline_list(elems, env, false)
+    }
+
     /// The closed list `[xs...]`.
     pub fn host_list(&mut self, xs: &[HostExpr]) -> HostExpr {
         let elems = xs.iter().map(|x| ListElem::Expr(x.0)).collect();

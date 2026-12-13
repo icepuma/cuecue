@@ -61,6 +61,9 @@ pub enum LabelKind {
     Hidden,
     /// `_#x`, package scoped.
     HiddenDefinition,
+    /// Wildcards used by path lookup, distinct from a literal "*" field.
+    AnyString,
+    AnyIndex,
 }
 
 /// A lookup can ask about one label or all labels of a given kind.
@@ -79,6 +82,9 @@ pub struct Label(u32);
 const KIND_BITS: u32 = 3;
 
 impl Label {
+    pub(crate) const ANY_STRING: Self = Self::new(Sym(0), LabelKind::AnyString);
+    pub(crate) const ANY_INDEX: Self = Self::new(Sym(0), LabelKind::AnyIndex);
+
     pub fn index(i: u32) -> Label {
         Label(i << KIND_BITS)
     }
@@ -87,13 +93,15 @@ impl Label {
         Label((s.0 << KIND_BITS) | 1)
     }
 
-    fn new(s: Sym, k: LabelKind) -> Label {
+    const fn new(s: Sym, k: LabelKind) -> Label {
         let tag = match k {
             LabelKind::Int => 0,
             LabelKind::Regular => 1,
             LabelKind::Definition => 2,
             LabelKind::Hidden => 3,
             LabelKind::HiddenDefinition => 4,
+            LabelKind::AnyString => 5,
+            LabelKind::AnyIndex => 6,
         };
         Label((s.0 << KIND_BITS) | tag)
     }
@@ -125,7 +133,10 @@ impl Label {
             1 => LabelKind::Regular,
             2 => LabelKind::Definition,
             3 => LabelKind::Hidden,
-            _ => LabelKind::HiddenDefinition,
+            4 => LabelKind::HiddenDefinition,
+            5 => LabelKind::AnyString,
+            6 => LabelKind::AnyIndex,
+            _ => unreachable!("invalid label tag"),
         }
     }
 
@@ -158,9 +169,29 @@ impl Label {
         matches!(self.kind(), LabelKind::Regular | LabelKind::Int)
     }
 
+    pub(crate) fn path_selector(self, int: &Interner) -> crate::Selector<'_> {
+        use crate::Selector;
+        match self.kind() {
+            LabelKind::AnyIndex => Selector::AnyIndex,
+            LabelKind::AnyString => Selector::AnyString,
+            LabelKind::Int => Selector::Index(self.0 >> KIND_BITS),
+            LabelKind::Regular => Selector::Field(int.str(self.sym())),
+            LabelKind::Definition => Selector::Definition(int.str(self.sym())),
+            LabelKind::Hidden | LabelKind::HiddenDefinition => {
+                let (name, scope) = int
+                    .str(self.sym())
+                    .split_once('\0')
+                    .expect("scoped hidden label");
+                Selector::Hidden(name, scope)
+            }
+        }
+    }
+
     /// The source text of the label (`a`, `#a`, `_a`, `3`), without the package scope.
     pub fn name(self, int: &Interner) -> String {
-        if self.kind() == LabelKind::Int {
+        if matches!(self, Self::ANY_STRING | Self::ANY_INDEX) {
+            "[_]".to_owned()
+        } else if self.kind() == LabelKind::Int {
             (self.0 >> KIND_BITS).to_string()
         } else if self.is_hidden() {
             // Hidden labels are interned as `name\0package`.

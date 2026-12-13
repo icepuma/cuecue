@@ -402,7 +402,7 @@ impl Runtime {
                 env: p.env,
                 close: p.close,
             }];
-            if let Some(val) = self.child_of(w, conj) {
+            if let Some(val) = self.child_of(w, conj, Label::ANY_STRING) {
                 out.push((f, val));
             }
         }
@@ -559,7 +559,7 @@ impl Runtime {
                 });
             }
         }
-        self.child_of(w, conj)
+        self.child_of(w, conj, Label::ANY_STRING)
     }
 
     /// The constraint for elements past the fixed ones of list `v` (`[...T]`, Go
@@ -587,14 +587,18 @@ impl Runtime {
                 close: crate::store::CloseCtx::default(),
             });
         }
-        self.child_of(w, conj)
+        self.child_of(w, conj, Label::ANY_INDEX)
     }
 
-    fn child_of(&mut self, parent: VertexId, conj: Vec<Conjunct>) -> Option<VertexId> {
+    fn child_of(
+        &mut self,
+        parent: VertexId,
+        conj: Vec<Conjunct>,
+        label: Label,
+    ) -> Option<VertexId> {
         if conj.is_empty() {
             return None;
         }
-        let label = Label::string(&mut self.eng.int, "*");
         let c = self.eng.store.new_vertex(label, Some(parent));
         let x = self.eng.store.vm(c);
         x.arc_type = ArcType::Member;

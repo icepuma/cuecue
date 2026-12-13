@@ -1048,6 +1048,12 @@ impl Context {
         }
     }
 
+    /// Construct a list from values in this context, as in Go's `Context.NewList`.
+    /// Elements retain their constraints, defaults and references.
+    pub fn new_list(&mut self, values: &[Value]) -> Value {
+        Value::new(self.rt.new_list(values.iter().map(|v| v.0)))
+    }
+
     /// Compiles a single file without imports of non-builtin packages.
     pub fn compile_str(&mut self, name: &str, src: &str) -> Result<Value, Error> {
         let fs: cuecue_load::MemFs = [(name.to_owned(), src.to_owned())].into_iter().collect();
@@ -1063,37 +1069,10 @@ impl Context {
         self.lookup_path(v, &[crate::Selector::Field(name)])
     }
 
-    /// Look up a path of typed selectors. Optional and required selectors
-    /// also match field constraints. An absent path returns `None`.
-    pub fn lookup_path(&mut self, mut v: Value, path: &[crate::Selector<'_>]) -> Option<Value> {
-        for &sel in path {
-            let id = self.rt.select(v.0, sel)?;
-            v = self.child(v, id);
-        }
-        Some(v)
-    }
-
-    /// Looks up a field path such as `a.b.#c`.
-    pub fn lookup(&mut self, mut v: Value, path: &str) -> Option<Value> {
-        let scope = self.rt.package_scope(self.root_of(v).0);
-        for name in path.split('.').filter(|s| !s.is_empty()) {
-            let sel = if name.starts_with('#') {
-                crate::Selector::Definition(name)
-            } else if name.starts_with('_') {
-                crate::Selector::Hidden(name, &scope)
-            } else {
-                crate::Selector::Field(name)
-            };
-            v = self.lookup_path(v, &[sel])?;
-        }
-        Some(v)
-    }
-
     /// Where the field at dotted `path` (`a.b`, `a.b[0]`) below `v` is declared, as `cue`
     /// prints positions (`./x.cue:2:9`); for encoders that report errors by path.
     pub fn position(&mut self, v: Value, path: &str) -> Option<String> {
-        let path = path.replace('[', ".").replace(']', "");
-        let x = self.lookup(v, &path)?;
+        let x = self.lookup(v, path)?;
         let p = self.rt.label_position(x.0)?;
         self.positions(&[p]).into_iter().next()
     }

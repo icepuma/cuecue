@@ -671,6 +671,21 @@ impl Engine {
             .map(crate::ir::ListElem::Vertex)
             .collect();
         let open_data = self.prog.open_lists.contains(&pos.file);
+        let v = self.inline_list(elems, env, open_data);
+        match self.fault(v) {
+            Some((_, err)) => Value::Bottom(err),
+            None => Value::Vertex(v),
+        }
+    }
+
+    /// Slicing and `Context.NewList` both retain the input vertices in a
+    /// positionless list literal. This preserves bindings and defaults.
+    pub(crate) fn inline_list(
+        &mut self,
+        elems: Vec<crate::ir::ListElem>,
+        env: EnvId,
+        open_data: bool,
+    ) -> VertexId {
         let lit = self.prog.add(
             crate::ir::Ir::List {
                 elems,
@@ -683,10 +698,7 @@ impl Engine {
         self.store.mark_temp(v, lit);
         self.stat_inline(v);
         self.finalize(v);
-        match self.fault(v) {
-            Some((_, err)) => Value::Bottom(err),
-            None => Value::Vertex(v),
-        }
+        v
     }
 }
 

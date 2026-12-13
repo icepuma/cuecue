@@ -225,7 +225,7 @@ impl Runtime {
                 });
             }
         }
-        self.child_of(w, conj)
+        self.child_of(w, conj, label)
     }
 
     /// Go's `subsumer.vertices` for two structs `x` and `y`.
