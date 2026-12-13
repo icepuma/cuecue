@@ -57,7 +57,7 @@ pub(super) fn check(
         .map(|arg| match arg.untyped {
             Some("int" | "rune" | "float" | "complex") => "number".to_owned(),
             Some(name) => name.to_owned(),
-            None => arg.ty.text(),
+            None => arg.diagnostic_type(),
         })
         .collect::<Vec<_>>()
         .join(", ");

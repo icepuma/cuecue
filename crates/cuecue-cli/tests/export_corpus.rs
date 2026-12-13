@@ -1200,6 +1200,7 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
+    const HIGHER: &[(&str, bool)] = include!("getgo/higher.rs");
     const INFERENCE: &[(&str, bool)] = include!("getgo/inference.rs");
     const CONSTRAINTS: &[(&str, bool)] = include!("getgo/constraints.rs");
     let dir = std::env::temp_dir().join(format!("cuecue-decls-{}", std::process::id()));
@@ -1211,7 +1212,12 @@ fn get_go_declarations() -> std::io::Result<()> {
             .args(["get", "go", "--outfile", "-", "."])
             .output()
     };
-    for &(decls, valid) in GO_DECLARATIONS.iter().chain(CONSTRAINTS).chain(INFERENCE) {
+    for &(decls, valid) in GO_DECLARATIONS
+        .iter()
+        .chain(CONSTRAINTS)
+        .chain(INFERENCE)
+        .chain(HIGHER)
+    {
         fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;
         let oracle = run("cue")?;
         let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
@@ -1228,6 +1234,33 @@ fn get_go_declarations() -> std::io::Result<()> {
         );
         assert_eq!(rust.status.code(), oracle.status.code(), "{decls}");
         assert_eq!(rust.stdout, oracle.stdout, "{decls}");
+    }
+    // go/types assigns defaults by iterating a map. A and B share one
+    // inferred type, so either of the two assignments can fail first.
+    let path = dir.join("p.go");
+    fs::write(
+        &path,
+        r#"package p
+func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{return f(x)};var V=F(G,G,1,"s")
+"#,
+    )?;
+    let source = path.canonicalize()?;
+    let errors = [
+        format!(
+            "{}:2:104: cannot use 1 (untyped int constant) as string value in argument to F\n",
+            source.display()
+        ),
+        format!(
+            "{}:2:106: cannot use \"s\" (untyped string constant) as int value in argument to F\n",
+            source.display()
+        ),
+    ];
+    for bin in ["cue", env!("CARGO_BIN_EXE_cuecue")] {
+        let out = run(bin)?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(out.stdout.as_slice(), b"");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(errors.iter().any(|e| e == &stderr), "{bin}: {stderr}");
     }
     fs::remove_dir_all(dir)
 }

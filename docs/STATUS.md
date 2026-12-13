@@ -285,8 +285,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check generic calls in package initializers. Compare 217 cases for
       inferred arguments, dependent constraints, assignment, variadic calls,
       selector errors, function values and parser recovery with Go CUE.
+- [x] Check 108 calls with generic function arguments. Infer the types of
+      the callee and its arguments together. Check both possible diagnostics
+      when Go assigns conflicting defaults in map iteration order.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
-      generic function arguments and diagnostics for invalid expressions.
+      method calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
 - [x] Load CUE packages with editor overlays. Resolve definitions, references and rename edits across module imports. Refresh diagnostics after edits and file changes.
 - [x] Support immediate and deferred code actions. Add, remove and toggle struct braces. Organize imports with scope and comment tracking. Use the same bounded text diff for formatting and actions.

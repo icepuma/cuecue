@@ -29,6 +29,8 @@ pub(in crate::getgo) fn render_constraint(
 
 #[derive(Clone)]
 struct Ty<'a> {
+    origin: &'a Package,
+    scope: Option<usize>,
     signature: Option<&'a crate::go::ast::FuncType>,
     e: &'a Extractor<'a>,
     pkg: &'a Package,
@@ -72,8 +74,10 @@ impl<'a> Ty<'a> {
             e,
             pkg,
             file,
+            origin: pkg,
             x: x.unparen(),
             invalid,
+            scope: None,
             signature: None,
             bounds: Rc::default(),
             args: Rc::default(),
@@ -81,7 +85,10 @@ impl<'a> Ty<'a> {
     }
 
     fn rebind(&self, pkg: &'a Package, file: &'a File, x: &'a Expr) -> Self {
-        Self::new(self.e, pkg, file, x, self.invalid)
+        Self {
+            origin: self.origin,
+            ..Self::new(self.e, pkg, file, x, self.invalid)
+        }
     }
 
     fn bound(&self) -> Option<Self> {
@@ -215,7 +222,7 @@ impl<'a> Ty<'a> {
                 if full {
                     return Some(format!("{}.{name}", pkg.import_path));
                 }
-                if !std::ptr::eq(pkg, self.pkg) {
+                if !std::ptr::eq(pkg, self.origin) {
                     return Some(format!("{}.{name}", pkg.name));
                 }
                 return Some(name.to_string());

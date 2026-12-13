@@ -1,7 +1,7 @@
 //! A function value can obtain its type arguments from the signature on
 //! the left of an assignment. A call cannot infer them from its result.
 use super::super::methods;
-use super::{BTreeSet, Context, Expr, Inference, Rc, Ty, application, assign, parameter_names};
+use super::{BTreeSet, Context, Expr, Inference, Ty, application, assign, parameter_names};
 
 impl Context<'_> {
     pub(in super::super) fn assignment(&mut self, name: &str, target: Option<&Expr>, value: &Expr) {
@@ -44,15 +44,16 @@ impl Context<'_> {
                 return;
             }
             owner.signature = Some(sig);
-            let mut state = Inference::new(&v, list, explicit);
-            owner.args = Rc::new(state.bound.clone());
+            let mut state = Inference::default();
+            owner.args = super::explicit_arguments(&v, list, explicit);
             if explicit.len() < list.num_fields() {
+                state.register(&mut owner, list, 0);
                 if let Some((dest, g)) = signature
                     && !state.signatures(&owner, sig, dest, g)
                 {
                     let before = owner.text();
                     let no_match = state.bound.is_empty();
-                    owner.args = Rc::new(state.bound);
+                    owner.args = state.bindings(0);
                     let after = owner.text();
                     let target =
                         format!("type func{} of {name}", methods::signature(dest, g, false));
@@ -68,7 +69,7 @@ impl Context<'_> {
                     return;
                 }
                 if let Err(msg) = state
-                    .constrain(&owner, list)
+                    .constrain(&[(&owner, list)])
                     .and_then(|()| state.finish(&mut owner, list))
                 {
                     self.error(v.x.pos(), msg);

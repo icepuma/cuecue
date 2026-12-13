@@ -111,6 +111,25 @@ pub(super) fn function<'a>(pkg: &'a Package, name: &str) -> Option<(&'a File, &'
     None
 }
 
+fn parameter_declarations(owner: &File, list: &FieldList) -> String {
+    list.list
+        .chunk_by(|x, y| {
+            x.typ.as_ref().map(|t| owner.text(t)) == y.typ.as_ref().map(|t| owner.text(t))
+        })
+        .filter_map(|fields| {
+            let typ = owner.expression(fields.first()?.typ.as_ref()?);
+            let names = fields
+                .iter()
+                .flat_map(|f| &f.names)
+                .map(|id| id.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!("{names} {typ}"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl<'a> Checker<'a, '_> {
     fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
         self.errors
@@ -426,23 +445,7 @@ impl<'a> Checker<'a, '_> {
             return;
         };
         if args.is_empty() {
-            let params = list
-                .list
-                .chunk_by(|x, y| {
-                    x.typ.as_ref().map(|t| owner.text(t)) == y.typ.as_ref().map(|t| owner.text(t))
-                })
-                .filter_map(|fields| {
-                    let typ = owner.expression(fields.first()?.typ.as_ref()?);
-                    let names = fields
-                        .iter()
-                        .flat_map(|f| &f.names)
-                        .map(|id| id.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    Some(format!("{names} {typ}"))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            let params = parameter_declarations(owner, list);
             let name = if std::ptr::eq(pkg, self.pkg) {
                 source.to_owned()
             } else {
@@ -476,7 +479,7 @@ impl<'a> Checker<'a, '_> {
 
     // A subscript is a type application only when the base denotes
     // a type or generic function. A value index can itself contain a call.
-    fn indexed(&mut self, expr: &'a Expr, call: Option<&'a Expr>) -> bool {
+    fn indexed(&mut self, expr: &'a Expr, called: bool) -> bool {
         let (base, args) = application(expr);
         if args.is_empty() {
             return false;
@@ -514,18 +517,13 @@ impl<'a> Checker<'a, '_> {
         // go/types checks a call at the first excess type argument, and
         // a function value at the last. Fewer arguments can be inferred.
         if got > want && self.errors.len() == before {
-            let at = if call.is_some() { want } else { got - 1 };
+            let at = if called { want } else { got - 1 };
             self.error(
                 args[at].pos(),
                 format!("got {got} type arguments but want {want}"),
             );
-        } else if before == self.errors.len() {
-            if let Some(call) = call {
-                self.defer(constraints::Check::Call(call));
-            }
-            if got == want {
-                self.defer(constraints::Check::Arguments(pkg, owner, params, args));
-            }
+        } else if before == self.errors.len() && got == want {
+            self.defer(constraints::Check::Arguments(pkg, owner, params, args));
         }
         self.applications
             .insert((&self.file.name, expr.pos()), before == self.errors.len());
@@ -551,17 +549,24 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
                 Expr::Call { fun, args, .. } => {
-                    if !self.indexed(fun.unparen(), Some(expr)) {
+                    let before = self.errors.len();
+                    let start = self.delayed.len();
+                    let indexed = self.indexed(fun.unparen(), true);
+                    if !indexed {
                         self.initializer(fun);
-                        if matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }) {
-                            self.defer(constraints::Check::Call(expr));
-                        }
                     }
                     for arg in args {
                         self.initializer(arg);
                     }
+                    if before == self.errors.len()
+                        && (indexed
+                            || matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }))
+                    {
+                        let check = self.pending(constraints::Check::Call(expr));
+                        self.delayed.insert(start, check);
+                    }
                 }
-                Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, None),
+                Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, false),
                 Expr::ArrayType { .. }
                 | Expr::MapType { .. }
                 | Expr::StructType { .. }

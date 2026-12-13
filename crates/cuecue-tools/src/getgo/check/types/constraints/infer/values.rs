@@ -98,7 +98,7 @@ impl<'a> Ty<'a> {
             if args.len() != list.num_fields() {
                 return None;
             }
-            decl.args = std::rc::Rc::new(super::Inference::new(&caller, list, args).bound);
+            decl.args = super::explicit_arguments(&caller, list, args);
         }
         Some((decl, sig))
     }
@@ -138,6 +138,18 @@ impl<'a> Ty<'a> {
                 untyped: Some(kind),
             })
         };
+        if matches!(self.x, Expr::Index { .. } | Expr::IndexList { .. })
+            && let Some((mut owner, sig)) = self.function(self.x)
+            && let Some(list) = &sig.type_params
+        {
+            let args = application(self.x).1;
+            if args.len() > list.num_fields() {
+                return None;
+            }
+            owner.signature = Some(sig);
+            owner.args = super::explicit_arguments(self, list, args);
+            return Some(vec![typed(owner)]);
+        }
         let mut arg = match self.x {
             Expr::BasicLit(lit) => literal(match lit.kind {
                 Token::Int => "int",

@@ -2,6 +2,8 @@
 //! unify typed operands first, then constraints, then untyped constants.
 mod arity;
 mod assign;
+mod bindings;
+use bindings::explicit_arguments;
 mod target;
 mod values;
 
@@ -64,8 +66,10 @@ impl Context<'_> {
 }
 
 fn parameter_names(list: &FieldList) -> String {
-    let names = parameters(list).map(|(n, _)| n).collect::<Vec<_>>();
-    match names.as_slice() {
+    names_string(&parameters(list).map(|(n, _)| n).collect::<Vec<_>>())
+}
+fn names_string(names: &[&str]) -> String {
+    match names {
         [] => String::new(),
         [one] => one.to_string(),
         [a, b] => format!("{a} and {b}"),
@@ -73,9 +77,13 @@ fn parameter_names(list: &FieldList) -> String {
     }
 }
 
+type TypeSite = (Option<usize>, *const Expr);
+
+#[derive(Default)]
 struct Inference<'a> {
-    parameters: BTreeSet<&'a str>,
-    bound: BTreeMap<&'a str, Ty<'a>>,
+    comparing: BTreeSet<(TypeSite, TypeSite)>,
+    slots: BTreeMap<(usize, &'a str), usize>,
+    bound: BTreeMap<usize, Ty<'a>>,
 }
 
 impl<'a> Ty<'a> {
@@ -99,11 +107,13 @@ impl<'a> Ty<'a> {
         if explicit.len() > list.map_or(0, FieldList::num_fields) {
             return Ok(None);
         }
-        let inference = list.map(|list| {
-            let state = Inference::new(self, list, explicit);
-            owner.args = Rc::new(state.bound.clone());
-            (list, state)
-        });
+        let mut state = Inference::default();
+        if let Some(list) = list {
+            owner.args = explicit_arguments(self, list, explicit);
+            if explicit.len() < list.num_fields() {
+                state.register(&mut owner, list, 0);
+            }
+        }
         let mut actual = Vec::new();
         for x in args {
             let Some(values) = self.at(x).values(seen) else {
@@ -112,6 +122,26 @@ impl<'a> Ty<'a> {
             actual.extend(values);
         }
         let mut formals: Vec<_> = components(&sig.params).collect();
+        let mut generic = Vec::new();
+        for (i, arg) in actual.iter_mut().enumerate() {
+            let Some(params) = arg.ty.signature.and_then(|s| s.type_params.as_ref()) else {
+                continue;
+            };
+            if arg.ty.args.len() >= params.num_fields() {
+                continue;
+            }
+            if matches!(args.get(i), Some(Expr::Paren { .. })) {
+                return Err((
+                    arg.x.pos(),
+                    format!(
+                        "cannot use generic function {} without instantiation",
+                        self.file.expression(arg.x)
+                    ),
+                ));
+            }
+            state.register(&mut arg.ty, params, i + 1);
+            generic.push((i, params));
+        }
         arity::check(self, &owner, &formals, &actual)?;
         // A spread passes the entire slice. Only ordinary variadic
         // calls expand the last formal into individual element types.
@@ -121,9 +151,8 @@ impl<'a> Ty<'a> {
             formals.pop();
             formals.resize(actual.len(), elt);
         }
-        if let Some((list, mut state)) = inference
-            && explicit.len() < list.num_fields()
-        {
+        let callee = list.filter(|_| owner.scope.is_some());
+        if !state.slots.is_empty() {
             let name = self.at(fun).text();
             let error = |msg: String| (self.x.pos(), format!("in call to {name}, {msg}"));
             for (&formal, arg) in formals.iter().zip(&actual) {
@@ -131,16 +160,24 @@ impl<'a> Ty<'a> {
                     continue;
                 }
                 let ty = owner.at(formal);
-                if !ty.uses(&state.parameters) {
+                if !ty.uses_parameters() && arg.ty.scope.is_none() {
                     continue;
                 }
                 if !state.unify(&ty, &arg.ty) {
                     let mut inferred = owner.clone();
-                    inferred.args = Rc::new(state.bound.clone());
+                    if owner.scope.is_some() {
+                        inferred.args = state.partial(0);
+                    }
                     let found = inferred.at(formal).text();
                     let expected = ty.text();
                     let tail = if state.bound.is_empty() {
-                        format!("{expected} (cannot infer {})", parameter_names(list))
+                        let names = callee
+                            .into_iter()
+                            .chain(generic.iter().map(|&(_, l)| l))
+                            .flat_map(parameters)
+                            .map(|(n, _)| n)
+                            .collect::<Vec<_>>();
+                        format!("{expected} (cannot infer {})", names_string(&names))
                     } else if found == expected {
                         expected
                     } else {
@@ -150,13 +187,20 @@ impl<'a> Ty<'a> {
                         arg.x.pos(),
                         format!(
                             "in call to {name}, type {} of {} does not match {tail}",
-                            arg.ty.text(),
+                            arg.diagnostic_type(),
                             self.file.expression(arg.x)
                         ),
                     ));
                 }
             }
-            state.constrain(&owner, list).map_err(&error)?;
+            let groups = callee
+                .into_iter()
+                .map(|list| (&owner, list))
+                .chain(generic.iter().map(|&(i, list)| (&actual[i].ty, list)))
+                .collect::<Vec<_>>();
+            state.constrain(&groups).map_err(&error)?;
+            // Compute the maximum untyped kind for each declared parameter
+            // before applying defaults to slots shared by multiple parameters.
             let mut defaults: BTreeMap<&str, &Actual<'a>> = BTreeMap::new();
             for (&formal, arg) in formals.iter().zip(&actual) {
                 let Some(kind) = arg.untyped else { continue };
@@ -164,7 +208,10 @@ impl<'a> Ty<'a> {
                     continue;
                 };
                 let n = id.name.as_str();
-                if kind == "nil" || !state.parameters.contains(n) || state.bound.contains_key(n) {
+                let Some(slot) = state.slot(&owner.at(formal)) else {
+                    continue;
+                };
+                if kind == "nil" || state.bound.contains_key(&slot) {
                     continue;
                 }
                 if let Some(prev) = defaults.get(n)
@@ -187,16 +234,26 @@ impl<'a> Ty<'a> {
                 }
                 defaults.insert(n, arg);
             }
-            state
-                .bound
-                .extend(defaults.into_iter().map(|(n, arg)| (n, arg.ty.clone())));
-            state.finish(&mut owner, list).map_err(error)?;
+            if let Some(list) = callee {
+                for (n, _) in parameters(list) {
+                    if let Some(arg) = defaults.get(n) {
+                        state.bound.insert(state.slots[&(0, n)], arg.ty.clone());
+                    }
+                }
+                state.finish(&mut owner, list).map_err(&error)?;
+            }
+            for &(i, params) in &generic {
+                state.finish(&mut actual[i].ty, params).map_err(&error)?;
+            }
         }
         for (&formal, arg) in formals.iter().zip(&actual) {
             assign::check(self, arg, &owner.at(formal))?;
         }
         if let Some(list) = list {
             owner.verify_inferred(list, explicit, self.x.pos())?;
+        }
+        for (i, params) in generic {
+            actual[i].ty.verify_inferred(params, &[], self.x.pos())?;
         }
         Ok(Some(owner))
     }
@@ -217,67 +274,73 @@ impl<'a> Ty<'a> {
         }
         Ok(())
     }
+}
 
-    fn uses(&self, names: &BTreeSet<&str>) -> bool {
-        let mut found = false;
-        crate::go::ast::inspect_exprs(self.x, &mut |x| {
-            found |= matches!(x,Expr::Ident(n) if n.name_pos!=token::NO_POS && names.contains(n.name.as_str()) && !self.args.contains_key(n.name.as_str()));
-            !found
-        });
-        found
+impl Actual<'_> {
+    fn diagnostic_type(&self) -> String {
+        if self.ty.scope.is_some()
+            && let Some(sig) = self.ty.signature
+            && let Some(list) = &sig.type_params
+        {
+            let params = super::super::parameter_declarations(self.ty.file, list);
+            let mut original = self.ty.clone();
+            original.args = Rc::default();
+            return format!(
+                "func[{params}]{}",
+                super::methods::signature(&original, sig, false)
+            );
+        }
+        self.ty.text()
     }
 }
 
 impl<'a> Inference<'a> {
-    fn new(caller: &Ty<'a>, list: &'a FieldList, explicit: &'a [Expr]) -> Self {
-        Self {
-            parameters: parameters(list).map(|(n, _)| n).collect(),
-            bound: parameters(list)
-                .zip(explicit)
-                .map(|((n, _), x)| (n, caller.at(x)))
-                .collect(),
-        }
-    }
-    fn constrain(&mut self, owner: &Ty<'a>, list: &'a FieldList) -> Result<(), String> {
+    fn constrain(&mut self, groups: &[(&Ty<'a>, &'a FieldList)]) -> Result<(), String> {
         loop {
             let count = self.bound.len();
-            for (n, t) in parameters(list) {
-                let constraint = owner.at(t);
-                let set = constraint.set();
-                if !set.methods.is_empty()
-                    && let Some(arg) = self.bound.get(n).cloned()
-                {
-                    for (&method, want) in &set.methods {
-                        if let Expr::FuncType(sig) = want.x
-                            && let Some((have, other)) =
-                                super::methods::implementation(&arg, method, want)
-                        {
-                            self.signatures(want, sig, &have, other);
-                        }
-                    }
-                    let mut check = constraint.clone();
-                    check.args = Rc::new(self.bound.clone());
-                    if let Some(reason) = super::methods::missing(&arg, &check.set().methods) {
-                        return Err(format!(
-                            "{n} (type {}) does not satisfy {} {reason}",
-                            arg.text(),
-                            constraint.text()
-                        ));
-                    }
-                }
-                let Some([term]) = set.terms.as_deref() else {
+            for &(owner, list) in groups {
+                let Some(scope) = owner.scope else {
                     continue;
                 };
-                if let Some(arg) = self.bound.get(n).cloned() {
-                    if !self.unify(&term.ty.underlying(), &arg.underlying()) {
-                        return Err(format!(
-                            "{n} (type {}) does not satisfy {}",
-                            arg.text(),
-                            constraint.text()
-                        ));
+                for (n, t) in parameters(list) {
+                    let slot = self.slots[&(scope, n)];
+                    let constraint = owner.at(t);
+                    let set = constraint.set();
+                    if !set.methods.is_empty()
+                        && let Some(arg) = self.bound.get(&slot).cloned()
+                    {
+                        for (&method, want) in &set.methods {
+                            if let Expr::FuncType(sig) = want.x
+                                && let Some((have, other)) =
+                                    super::methods::implementation(&arg, method, want)
+                            {
+                                self.signatures(want, sig, &have, other);
+                            }
+                        }
+                        let mut check = constraint.clone();
+                        check.args = self.bindings(scope);
+                        if let Some(reason) = super::methods::missing(&arg, &check.set().methods) {
+                            return Err(format!(
+                                "{n} (type {}) does not satisfy {} {reason}",
+                                arg.text(),
+                                constraint.text()
+                            ));
+                        }
                     }
-                } else if !term.tilde {
-                    self.bound.insert(n, term.ty.clone());
+                    let Some([term]) = set.terms.as_deref() else {
+                        continue;
+                    };
+                    if let Some(arg) = self.bound.get(&slot).cloned() {
+                        if !self.unify(&term.ty.underlying(), &arg.underlying()) {
+                            return Err(format!(
+                                "{n} (type {}) does not satisfy {}",
+                                arg.text(),
+                                constraint.text()
+                            ));
+                        }
+                    } else if !term.tilde {
+                        self.bound.insert(slot, term.ty.clone());
+                    }
                 }
             }
             if self.bound.len() == count {
@@ -285,19 +348,6 @@ impl<'a> Inference<'a> {
             }
         }
 
-        Ok(())
-    }
-    fn finish(self, owner: &mut Ty<'a>, list: &'a FieldList) -> Result<(), String> {
-        for id in list.list.iter().flat_map(|f| &f.names) {
-            if !self.bound.contains_key(id.name.as_str()) {
-                return Err(format!(
-                    "cannot infer {} (declared at {})",
-                    id.name,
-                    owner.file.positions.position(id.pos())
-                ));
-            }
-        }
-        owner.args = Rc::new(self.bound);
         Ok(())
     }
     fn signatures(&mut self, l: &Ty<'a>, f: &'a FuncType, r: &Ty<'a>, g: &'a FuncType) -> bool {
@@ -326,17 +376,31 @@ impl<'a> Inference<'a> {
         }
     }
     fn unify(&mut self, left: &Ty<'a>, right: &Ty<'a>) -> bool {
-        if let Expr::Ident(n) = left.x
-            && self.parameters.contains(n.name.as_str())
-            && n.name_pos != token::NO_POS
-        {
-            if let Some(prev) = self.bound.get(n.name.as_str()) {
-                return prev.key() == right.key();
-            }
-            self.bound.insert(&n.name, right.clone());
+        // A recursive binding can lead back to the same pair of expressions.
+        // Leave the cycle check to resolve, which sees the complete solution.
+        let pair = (
+            (left.scope, std::ptr::from_ref(left.x)),
+            (right.scope, std::ptr::from_ref(right.x)),
+        );
+        if !self.comparing.insert(pair) {
             return true;
         }
-        if left.key() == right.key() {
+        let result = self.unify_inner(left, right);
+        self.comparing.remove(&pair);
+        result
+    }
+
+    fn unify_inner(&mut self, left: &Ty<'a>, right: &Ty<'a>) -> bool {
+        if let Some(slot) = self.slot(left) {
+            return self.bind(slot, right);
+        }
+        if let Some(slot) = self.slot(right) {
+            return self.bind(slot, left);
+        }
+        if left.key() == right.key() && !left.uses_parameters() && !right.uses_parameters() {
+            return true;
+        }
+        if left.underlying().interface() && right.signature.is_some() {
             return true;
         }
         if let (Some(a), Some(b)) = (left.named(), right.named()) {
@@ -353,6 +417,15 @@ impl<'a> Inference<'a> {
         }
         let l = left.underlying();
         let r = right.underlying();
+        let signature = |ty: &Ty<'a>| {
+            ty.signature.or(match ty.x {
+                Expr::FuncType(sig) => Some(sig.as_ref()),
+                _ => None,
+            })
+        };
+        if let (Some(f), Some(g)) = (signature(&l), signature(&r)) {
+            return self.signatures(&l, f, &r, g);
+        }
         match (l.x, r.x) {
             (
                 Expr::Ellipsis { elt: Some(x), .. },
@@ -377,10 +450,6 @@ impl<'a> Inference<'a> {
                     key: x, value: y, ..
                 },
             ) => self.unify(&l.at(a), &r.at(x)) && self.unify(&l.at(b), &r.at(y)),
-            (Expr::FuncType(f), Expr::FuncType(g)) => self.signatures(&l, f, &r, g),
-            (Expr::FuncType(f), _) if r.signature.is_some() => {
-                r.signature.is_some_and(|g| self.signatures(&l, f, &r, g))
-            }
             (Expr::StructType { fields: a, .. }, Expr::StructType { fields: b, .. }) => {
                 let names = |list: &'a super::FieldList| {
                     list.list.iter().flat_map(|f| &f.names).map(|id| &id.name)
