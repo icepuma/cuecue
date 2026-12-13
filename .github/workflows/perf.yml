@@ -3,8 +3,7 @@ name: perf
 # Instruction-count gate: gungraun (callgrind) counts for the bench corpus,
 # compared with the PR's base. Fails when any benchmark's instruction count
 # grows by more than 5%. Wall time is too noisy on shared runners; it is
-# reported nightly instead (nightly.yml). Runs no benchmarks while
-# `cuecue_bench::runner()` is None.
+# reported nightly instead (nightly.yml).
 
 on:
   pull_request:

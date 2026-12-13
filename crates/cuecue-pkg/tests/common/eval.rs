@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 
 use cuecue_eval::Bottom;
-use cuecue_eval::builtin::Registry;
 use cuecue_eval::{PkgId, Runtime, SourceFile};
 use cuecue_syntax::{FileId, parse_file};
 
@@ -13,9 +12,7 @@ pub(crate) fn export(src: &str) -> Result<String, String> {
     if !p.diagnostics.is_empty() {
         return Err(format!("parse: {:?}", p.diagnostics));
     }
-    let mut reg = Registry::with_core();
-    cuecue_pkg::register_all(&mut reg);
-    let mut rt = Runtime::new(reg);
+    let mut rt = Runtime::new(cuecue_schema::registry());
     let mut imports: HashMap<String, PkgId> = HashMap::new();
     for spec in &p.ast[p.ast.file.imports] {
         let raw = spec.path.text(src);
@@ -24,13 +21,18 @@ pub(crate) fn export(src: &str) -> Result<String, String> {
             imports.insert(path, id);
         }
     }
-    let id = rt.declare_package("main");
+    // An input file outside a module has the package ID "_" or ":name".
+    let scope = p.ast.file.package.map_or_else(
+        || "_".to_owned(),
+        |pkg| format!(":{}", p.ast.name(pkg.name)),
+    );
+    let id = rt.declare_package(&scope);
     let files = [SourceFile {
         file: 0,
         ast: &p.ast,
         src,
     }];
-    let errs = rt.compile_package(id, "main", &files, &|p| imports.get(p).copied());
+    let errs = rt.compile_package(id, &scope, &files, &|p| imports.get(p).copied());
     if let Some(e) = errs.first() {
         return Err(format!("{}: {}", e.path, e.msg));
     }
@@ -47,7 +49,9 @@ pub(crate) fn export(src: &str) -> Result<String, String> {
 
 /// An error and the errors folded into it, one `path: message` line each.
 fn lines(out: &mut Vec<String>, path: &str, b: &Bottom) {
-    out.push(format!("{path}: {}", b.msg));
+    // The diagnostic formatter adds a colon before a list of positions.
+    let suffix = if b.pos.is_empty() { "" } else { ":" };
+    out.push(format!("{path}: {}{suffix}", b.msg));
     for c in &b.children {
         lines(out, path, c);
     }

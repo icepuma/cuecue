@@ -9,7 +9,7 @@
 # `-- in/PATH --` files (plus a vendored module for `vendor: PATH`, mounted at
 # cue.mod/pkg/PATH). Success records stdout as `expect/export.json`; failure
 # records stderr, with the work directory stripped, as `expect/error`. A run
-# over the time limit records `expect/skip`.
+# that times out or crashes fails without changing the case.
 set -euo pipefail
 
 PINNED="v0.18.0"
@@ -55,9 +55,10 @@ one() {
 	local section body
 	if [[ "$status" -eq 0 ]]; then
 		section="expect/export.json" body="$work/stdout"
-	elif [[ "$status" -eq 124 ]]; then
-		section="expect/skip" body="$work/stderr"
-		echo "oracle timed out after ${TIME_LIMIT}s" >"$body"
+	elif [[ "$status" -ne 1 ]]; then
+		echo "oracle.sh: $case: cue failed with status $status" >&2
+		cat "$work/stderr" >&2
+		return 1
 	else
 		section="expect/error" body="$work/stderr"
 		# Strip the work directory (macOS reports it both with and without /private).
@@ -92,5 +93,4 @@ else
 fi | xargs -P "${ORACLE_JOBS:-8}" -n 1 "$0" --one
 
 echo "oracle.sh: $(grep -rl '^-- expect/export.json --$' "$root/tests/conformance/cases" | wc -l | tr -d ' ') export," \
-	"$(grep -rl '^-- expect/error --$' "$root/tests/conformance/cases" | wc -l | tr -d ' ') error," \
-	"$(grep -rl '^-- expect/skip --$' "$root/tests/conformance/cases" | wc -l | tr -d ' ') skip"
+	"$(grep -rl '^-- expect/error --$' "$root/tests/conformance/cases" | wc -l | tr -d ' ') error"

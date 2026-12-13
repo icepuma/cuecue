@@ -15,6 +15,7 @@ cuecue-stdlib = { path = "../cuecue-stdlib" }
 dashu-int = { workspace = true }
 
 [dev-dependencies]
+cuecue-schema = { path = "../cuecue-schema" }
 cuecue-conformance = { path = "../cuecue-conformance" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 serde_json = { workspace = true }

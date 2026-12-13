@@ -124,7 +124,6 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
             let w = want("expect/error");
             e.miss(&case.id, "exit", &format!("(failed)\n{w}"), &stdout);
         }
-        Expect::Skip(why) => e.miss(&case.id, "exit", "oracle expectation", why),
     }
     e
 }
@@ -161,10 +160,6 @@ fn export_corpus() -> Result<(), String> {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_cuecue"));
     let dir = corpus_dir();
     let cases = load_corpus(&dir)?;
-    assert!(
-        cases.iter().all(|c| !matches!(c.expect, Expect::Skip(_))),
-        "missing oracle expectations"
-    );
     let oracle =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/export-yaml.oracle"))
             .map_err(|e| e.to_string())?;

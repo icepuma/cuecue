@@ -10,10 +10,8 @@ publish = false
 
 [dependencies]
 serde_json.workspace = true
+cuecue = { path = "../cuecue" }
+cuecue-schema = { path = "../cuecue-schema" }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-cuecue = { path = "../cuecue" }
-cuecue-schema = { path = "../cuecue-schema" }

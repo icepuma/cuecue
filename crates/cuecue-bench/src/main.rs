@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use cuecue_bench::{bench_dir, load_bench, oracle_timings, runner};
+use cuecue_bench::{bench_dir, export, load_bench, oracle_timings};
 
 const RUNS: u32 = 3;
 
@@ -31,9 +31,6 @@ fn run() -> Result<String, String> {
         .nth(1)
         .map_or_else(|| bench_dir().join("oracle-timings.json"), PathBuf::from);
     let oracle = oracle_timings(&path)?;
-    let Some(runner) = runner() else {
-        return Ok("No cuecue runner yet: nothing to compare.\n".into());
-    };
     let mut out =
         String::from("| case | cue | cue RSS MiB | cuecue | speedup |\n|---|---|---|---|---|\n");
     for case in load_bench()? {
@@ -41,7 +38,7 @@ fn run() -> Result<String, String> {
         let mut failed = false;
         for _ in 0..RUNS {
             let start = Instant::now();
-            failed |= runner.export(&case).is_err();
+            failed |= export(&case).is_err();
             best = best.min(start.elapsed());
         }
         let ours = best.as_secs_f64();

@@ -4,8 +4,8 @@
 //! A case is a txtar file. Its header holds `arg: ARG` lines (arguments to
 //! `cue export --out json`) and an optional `vendor: PATH` line (the tree
 //! `tests/conformance/vendor/PATH` mounted at `cue.mod/pkg/PATH`). Sections
-//! `in/PATH` are input files; exactly one of `expect/export.json`,
-//! `expect/error` (normalized stderr) or `expect/skip` is the expectation.
+//! `in/PATH` are input files; either `expect/export.json` or
+//! `expect/error` (normalized stderr) is the expectation.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -14,24 +14,18 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-/// Something that can export a case like `cue export --out json ARGS`.
-///
-/// `Sync` because [`run_corpus`] runs cases on several threads.
-pub trait Runner: Sync {
-    /// Evaluates `case.files` with `case.args` and returns the exported JSON
-    /// documents (one per instance), or the error message.
-    fn export(&self, case: &Case) -> Result<Vec<Value>, String>;
-}
+mod export;
+pub use export::export;
 
 #[derive(Debug, Clone)]
-pub struct Case {
+pub struct Case<E = Expect> {
     /// Path under `cases/` without `.txtar`, e.g. `cue/eval/closedness`.
     pub id: String,
     /// Arguments after `cue export --out json`.
     pub args: Vec<String>,
     /// Input files (relative path, content), vendored files included.
     pub files: Vec<(String, String)>,
-    pub expect: Expect,
+    pub expect: E,
 }
 
 impl Case {
@@ -46,15 +40,12 @@ pub enum Expect {
     Export(Vec<Value>),
     /// The oracle failed with this (normalized) stderr.
     Error(String),
-    /// No usable expectation (e.g. the oracle timed out).
-    Skip(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Pass,
     Fail(String),
-    Skip(String),
 }
 
 /// `tests/conformance` of this workspace.
@@ -93,6 +84,22 @@ pub fn parse_json_stream(text: &str) -> Result<Vec<Value>, String> {
 
 /// Loads one case file. `id` is its path under `cases/` without `.txtar`.
 pub fn load_case(corpus: &Path, id: &str, text: &str) -> Result<Case, String> {
+    let (input, expect) = load_input(corpus, id, text)?;
+    let expect = expect.ok_or_else(|| format!("{id}: no expectation; run scripts/oracle.sh"))?;
+    Ok(Case {
+        id: input.id,
+        args: input.args,
+        files: input.files,
+        expect,
+    })
+}
+
+/// Read a benchmark or conformance input and its optional oracle result.
+pub fn load_input(
+    corpus: &Path,
+    id: &str,
+    text: &str,
+) -> Result<(Case<()>, Option<Expect>), String> {
     let (comment, sections) = parse_txtar(text);
     let mut args = Vec::new();
     let mut files = Vec::new();
@@ -118,20 +125,21 @@ pub fn load_case(corpus: &Path, id: &str, text: &str) -> Result<Case, String> {
                 Expect::Export(parse_json_stream(&body).map_err(|e| format!("{id}: {e}"))?)
             }
             "expect/error" => Expect::Error(body),
-            "expect/skip" => Expect::Skip(body.trim().to_owned()),
             other => return Err(format!("{id}: unknown section {other}")),
         };
         if expect.replace(e).is_some() {
             return Err(format!("{id}: more than one expectation"));
         }
     }
-    let expect = expect.ok_or_else(|| format!("{id}: no expectation; run scripts/oracle.sh"))?;
-    Ok(Case {
-        id: id.to_owned(),
-        args,
-        files,
+    Ok((
+        Case {
+            id: id.to_owned(),
+            args,
+            files,
+            expect: (),
+        },
         expect,
-    })
+    ))
 }
 
 /// Loads every case under `corpus/cases`, sorted by id.
@@ -181,18 +189,10 @@ pub fn same_json(a: &[Value], b: &[Value]) -> bool {
             .all(|(x, y)| serde_json::to_string(x).ok() == serde_json::to_string(y).ok())
 }
 
-/// Runs one case. For error cases, the second value says whether the
+/// Compare one result. For error cases, the second value says whether the
 /// messages agree exactly (after trimming); it is `None` for other cases.
-pub fn run_case(runner: Option<&dyn Runner>, case: &Case) -> (Outcome, Option<bool>) {
-    let Some(runner) = runner else {
-        return (Outcome::Skip("no runner".into()), None);
-    };
-    compare(case, runner.export(case))
-}
-
-fn compare(case: &Case, result: Result<Vec<Value>, String>) -> (Outcome, Option<bool>) {
+pub fn compare(case: &Case, result: Result<Vec<Value>, String>) -> (Outcome, Option<bool>) {
     match (&case.expect, result) {
-        (Expect::Skip(why), _) => (Outcome::Skip(why.clone()), None),
         (Expect::Export(want), Ok(got)) if same_json(want, &got) => (Outcome::Pass, None),
         (Expect::Export(want), Ok(got)) => (
             Outcome::Fail(format!(
@@ -227,7 +227,6 @@ pub struct SuiteStats {
     pub total: usize,
     pub pass: usize,
     pub fail: usize,
-    pub skip: usize,
     /// Error cases that passed, and how many of those match the message.
     pub errors_passed: usize,
     pub messages_agree: usize,
@@ -247,8 +246,8 @@ pub struct Report {
 ///
 /// # Panics
 ///
-/// If the runner or a worker thread panics.
-pub fn run_corpus(runner: &dyn Runner, cases: &[Case]) -> Report {
+/// If a worker thread panics.
+pub fn run_corpus(cases: &[Case]) -> Report {
     // Cases are independent: run them on a few threads, keep the report in corpus order.
     // `CUECUE_JOBS` overrides the thread count (capped at 4 by default to bound memory).
     let jobs = std::env::var("CUECUE_JOBS")
@@ -265,7 +264,7 @@ pub fn run_corpus(runner: &dyn Runner, cases: &[Case]) -> Report {
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(case) = cases.get(i) else { break };
-                        let result = runner.export(case);
+                        let result = export(case);
                         let diff = match (&case.expect, &result) {
                             (Expect::Error(want), Err(got)) if want.trim() != got.trim() => {
                                 Some((want.clone(), got.clone()))
@@ -303,7 +302,6 @@ pub fn run_corpus(runner: &dyn Runner, cases: &[Case]) -> Report {
                 row.fail += 1;
                 r.failures.push((case.id.clone(), why));
             }
-            Outcome::Skip(_) => row.skip += 1,
         }
         if let Some(agree) = agree {
             if agree {
@@ -319,17 +317,16 @@ pub fn run_corpus(runner: &dyn Runner, cases: &[Case]) -> Report {
 impl Report {
     pub fn table(&self) -> String {
         let mut s = format!(
-            "{:<8} {:>6} {:>6} {:>6} {:>6} {:>12}\n",
-            "suite", "total", "pass", "fail", "skip", "msg-agree"
+            "{:<8} {:>6} {:>6} {:>6} {:>12}\n",
+            "suite", "total", "pass", "fail", "msg-agree"
         );
         for (suite, st) in &self.suites {
             let _ = writeln!(
                 s,
-                "{suite:<8} {:>6} {:>6} {:>6} {:>6} {:>12}",
+                "{suite:<8} {:>6} {:>6} {:>6} {:>12}",
                 st.total,
                 st.pass,
                 st.fail,
-                st.skip,
                 format!("{}/{}", st.messages_agree, st.errors_passed)
             );
         }
@@ -340,6 +337,14 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conformance_requires_an_oracle_result() {
+        let input = "-- in/in.cue --\na: 2\n";
+        assert!(load_case(Path::new(""), "missing", input).is_err());
+        let skipped = format!("{input}-- expect/skip --\ntimeout\n");
+        assert!(load_case(Path::new(""), "skipped", &skipped).is_err());
+    }
 
     #[test]
     fn txtar_sections() {

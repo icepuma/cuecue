@@ -310,7 +310,6 @@ dependencies = [
 name = "cuecue-bench"
 version = "0.1.0"
 dependencies = [
- "cuecue",
  "cuecue-conformance",
  "divan",
  "gungraun",
@@ -443,6 +442,7 @@ dependencies = [
  "cuecue-encoding",
  "cuecue-eval",
  "cuecue-num",
+ "cuecue-schema",
  "cuecue-stdlib",
  "cuecue-syntax",
  "dashu-int",

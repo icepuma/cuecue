@@ -2,60 +2,17 @@
 //! and the oracle's timings for it in `tests/bench/oracle-timings.json`
 //! (written by `scripts/bench-oracle.sh`).
 //!
-//! Bench cases use the conformance txtar format without an expectation, so
-//! they load as [`Expect::Skip`]. `vendor:` lines resolve under
-//! `tests/conformance/vendor`.
+//! Bench cases use the conformance txtar format without an expectation, and
+//! `vendor:` lines resolve under `tests/conformance/vendor`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use cuecue_conformance::{Case, Expect, Runner};
+pub use cuecue_conformance::export;
 use serde_json::Value;
 
-/// The implementation under test: cuecue through its embedding API.
-pub fn runner() -> Option<Box<dyn Runner>> {
-    Some(Box::new(Cuecue))
-}
-
-/// Exports a case like `cue export --out json ARGS` (only `-e` among the flags).
-struct Cuecue;
-
-impl Runner for Cuecue {
-    fn export(&self, case: &Case) -> Result<Vec<Value>, String> {
-        let mut positional = Vec::new();
-        let mut exprs = Vec::new();
-        let mut args = case.args.iter();
-        while let Some(a) = args.next() {
-            if a == "-e" || a == "--expression" {
-                exprs.push(args.next().cloned().unwrap_or_default());
-            } else if a.starts_with('-') {
-                return Err(format!("unsupported flag {a}"));
-            } else {
-                positional.push(a.clone());
-            }
-        }
-        let fs: cuecue::MemFs = case.files.iter().cloned().collect();
-        let mut ctx = cuecue::Context::new();
-        let insts = ctx.load(&fs, "", &positional).map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        for v in insts {
-            let vals = if exprs.is_empty() {
-                vec![v]
-            } else {
-                exprs
-                    .iter()
-                    .map(|e| ctx.lookup(v, e).ok_or_else(|| format!("{e} not found")))
-                    .collect::<Result<Vec<_>, _>>()?
-            };
-            for v in vals {
-                let json = ctx.export_json(v).map_err(|e| e.to_string())?;
-                out.push(serde_json::from_str(&json).map_err(|e| e.to_string())?);
-            }
-        }
-        Ok(out)
-    }
-}
+pub type Case = cuecue_conformance::Case<()>;
 
 /// `tests/bench` of this workspace.
 pub fn bench_dir() -> PathBuf {
@@ -73,9 +30,11 @@ pub fn load_bench() -> Result<Vec<Case>, String> {
         let rel = path.strip_prefix(&cases).unwrap_or(&path);
         let id = rel.with_extension("").to_string_lossy().replace('\\', "/");
         let text = fs::read_to_string(&path).map_err(|e| format!("{id}: {e}"))?;
-        // Bench cases carry no expectation; the conformance loader wants one.
-        let text = format!("{text}-- expect/skip --\nbench input\n");
-        out.push(cuecue_conformance::load_case(&vendor_root, &id, &text)?);
+        let (input, expect) = cuecue_conformance::load_input(&vendor_root, &id, &text)?;
+        if expect.is_some() {
+            return Err(format!("{id}: unexpected benchmark expectation"));
+        }
+        out.push(input);
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
@@ -91,12 +50,6 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Whether a case belongs to the instruction-count gate run in PR CI.
-// ponytail: drops only the `.large` variants; narrow further if callgrind runs get slow.
-pub fn in_gate(case: &Case) -> bool {
-    case.id.rsplit('.').next() != Some("large")
 }
 
 /// The oracle's result for one case.
@@ -135,6 +88,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn export_evaluates_expressions() -> Result<(), String> {
+        let input = "arg: -t\narg: n=2\narg: -e\narg: a + 1\narg: in.cue\n-- in/in.cue --\na: int @tag(n,type=int)\n";
+        let (case, _) = cuecue_conformance::load_input(Path::new(""), "expr", input)?;
+        assert_eq!(export(&case)?, vec![Value::from(3)]);
+        Ok(())
+    }
+
+    #[test]
     fn corpus_loads() -> Result<(), String> {
         let cases = load_bench()?;
         assert!(cases.len() > 80, "only {} bench cases", cases.len());
@@ -149,7 +110,10 @@ mod tests {
                     .any(|(p, _)| p.starts_with("cue.mod/pkg/github.com/cuenv/cuenv/schema/"))
             );
         }
-        assert!(cases.iter().any(|c| !in_gate(c)));
+        assert!(cases.iter().any(|c| {
+            c.id.rsplit_once('.')
+                .is_some_and(|(_, size)| size == "large")
+        }));
         Ok(())
     }
 
