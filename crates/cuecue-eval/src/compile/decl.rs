@@ -481,7 +481,7 @@ impl Compiler<'_> {
             }
             AstLabel::Dynamic(e) => {
                 let key = self.dynamic_label(e);
-                self.path.push("?".into());
+                self.path.push("<unknown>".into());
                 let value = self.dynamic_value(f);
                 self.path.pop();
                 self.prog.label_pos.insert(value, pos);

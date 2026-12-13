@@ -772,6 +772,20 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_field_error_paths() {
+        for (src, path) in [
+            (r#"k: "s", (k): missing"#, "<unknown>"),
+            (r#"k: "s", "\(k)": missing"#, "?"),
+            (r#"for k in ["s"] {(k): missing}"#, "for[].<unknown>"),
+        ] {
+            let (_, errs) = compile(src);
+            assert_eq!(errs.len(), 1, "{src}");
+            assert_eq!(errs[0].path, path, "{src}");
+            assert_eq!(errs[0].msg, r#"reference "missing" not found"#);
+        }
+    }
+
+    #[test]
     fn names_for_printing() {
         let (prog, errs) =
             compile("a: {\n\tb: 1\n\tlet x = b\n\tc: x\n}\ne: [string]~(K,V): {k: K, v: V}");
