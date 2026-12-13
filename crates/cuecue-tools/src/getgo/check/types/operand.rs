@@ -271,7 +271,7 @@ impl<'a> Checker<'a, '_> {
 
 impl File {
     // go/types.WriteExpr keeps parentheses, groups field names and omits tags.
-    fn type_expression(&self, x: &Expr) -> String {
+    pub(in crate::getgo::check) fn type_expression(&self, x: &Expr) -> String {
         let ty = |x: &Expr| self.type_expression(x);
         match x {
             Expr::Paren { x, .. } => format!("({})", ty(x)),

@@ -399,7 +399,7 @@ impl<'a> Measure<'_, 'a> {
                         }
                         _ => "variable of type string".into(),
                     };
-                    let pos = s.file.positions.position(x.pos());
+                    let pos = self.writer.constant_position(s, x.pos());
                     self.writer.constant_error = Some(format!(
                         "{pos}: invalid argument: {arg} ({desc}) for built-in cap"
                     ));
@@ -414,7 +414,7 @@ impl<'a> Measure<'_, 'a> {
         if !self.writer.require_constant {
             return None;
         }
-        let pos = s.file.positions.position(call.pos());
+        let pos = self.writer.constant_position(s, call.pos());
         self.writer.constant_error = Some(format!(
             "{pos}: {op}({}) (value of type int) is not constant",
             source()
@@ -528,18 +528,8 @@ impl<'a> Measure<'_, 'a> {
             let Expr::CompositeLit { elts, .. } = o.expr else {
                 return None;
             };
-            let mut next = 0u64;
-            let mut count = 0;
-            for e in elts {
-                if let Expr::KeyValue { key, .. } = e {
-                    next = self
-                        .writer
-                        .array_bound(o.scope, key, self.iota, self.seen, true)?;
-                }
-                next = next.checked_add(1)?;
-                count = count.max(next);
-            }
-            count
+            self.writer
+                .inferred_length(o.scope, elts, self.iota, self.seen)?
         } else {
             self.writer
                 .array_bound(o.scope, len, self.iota, self.seen, false)?
@@ -629,7 +619,7 @@ impl<'a> Measure<'_, 'a> {
                     let base = crate::getgo::tags::expr_name(t.scope.file, t.expr, &mut |n| {
                         t.scope.file.expression(n)
                     });
-                    let pos = o.scope.file.positions.position(o.expr.pos());
+                    let pos = self.writer.constant_position(o.scope, o.expr.pos());
                     self.writer.constant_error = Some(format!(
                         "{pos}: invalid argument: field {name} is embedded via a pointer in {base}"
                     ));

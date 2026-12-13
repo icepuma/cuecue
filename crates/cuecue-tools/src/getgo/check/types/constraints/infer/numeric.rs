@@ -1,40 +1,7 @@
 //! go/types built-ins that preserve untyped constants. Use the same exact
 //! constant arithmetic as the schema writer for implicit conversions.
-use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Token, Ty, assign, values};
+use super::{Actual, Diagnostic, Expr, Ty, assign, values};
 use crate::getgo::render::numeric;
-
-impl Context<'_> {
-    pub(in super::super) fn numeric_init(&mut self, x: &Expr, typ: Option<&Expr>, tok: Token) {
-        if self.has_invalid_operand(x) {
-            return;
-        }
-        let site = self.ty(x);
-        let Some(arg) = site.single(&mut BTreeSet::new()) else {
-            return;
-        };
-        let constant = tok == Token::Const;
-        if constant {
-            match self.e.is_constant(self.pkg, self.file, x) {
-                Ok(true) if typ.is_some() => {}
-                Ok(true) => return,
-                Ok(false) => {
-                    return self.error(x.pos(), format!("{} is not constant", arg.operand(&site)));
-                }
-                Err(msg) => return self.errors.push(msg),
-            }
-        }
-        let target = typ.map_or_else(|| arg.ty.clone(), |t| site.at(t));
-        if let Err((pos, msg)) = assign::check_value(&site, &arg, &target, || {
-            if constant {
-                "constant declaration".into()
-            } else {
-                "variable declaration".into()
-            }
-        }) {
-            self.error(pos, msg);
-        }
-    }
-}
 
 impl Actual<'_> {
     fn type_name(&self) -> String {
@@ -53,7 +20,7 @@ impl Actual<'_> {
         {
             let (text, reason) =
                 site.e
-                    .argument_constant(site.pkg, site.file, self.x, Some(target))?;
+                    .argument_constant(site.pkg, site.iota, site.file, self.x, Some(target))?;
             reason?;
             let reason = if matches!(kind, "float" | "complex")
                 && numeric(target)
@@ -111,7 +78,7 @@ impl Ty<'_> {
                 for (arg, t) in [(x, &mut a), (y, &mut b)] {
                     if arg.untyped.and_then(values::rank).is_some()
                         && (arg.untyped != Some("complex")
-                            || self.e.real_constant(self.pkg, self.file, arg.x))
+                            || self.e.real_constant(self.pkg, self.iota, self.file, arg.x))
                     {
                         *t = "untyped float".into();
                     }
@@ -171,15 +138,9 @@ impl Ty<'_> {
             matches!(self.x, Expr::Call { args: xs, .. } if xs.len() == 1 && args.len() > 1);
         for (i, arg) in args.iter().enumerate() {
             let base = arg.ty.underlying().text();
-            let result = || match i {
-                0 => "1st".into(),
-                1 => "2nd".into(),
-                2 => "3rd".into(),
-                _ => format!("{}th", i + 1),
-            };
             if base != "string" && !numeric(&base) {
                 let desc = if tuple {
-                    format!("{} function result ({})", result(), arg.description())
+                    format!("{} ({})", super::function_result(i), arg.description())
                 } else {
                     arg.operand(self)
                 };
@@ -197,7 +158,7 @@ impl Ty<'_> {
                     && current.ty.key() != arg.ty.key())
             {
                 let source = if tuple {
-                    format!("{} function result", result())
+                    super::function_result(i)
                 } else {
                     self.file.expression(arg.x)
                 };
@@ -228,10 +189,14 @@ impl Ty<'_> {
                 if arg.untyped.and_then(values::rank) > current.untyped.and_then(values::rank) {
                     current = arg;
                 }
-                if self
-                    .e
-                    .preferred_constant(self.pkg, self.file, name, args[winner].x, arg.x)
-                {
+                if self.e.preferred_constant(
+                    self.pkg,
+                    self.iota,
+                    self.file,
+                    name,
+                    args[winner].x,
+                    arg.x,
+                ) {
                     winner = i;
                 }
             }

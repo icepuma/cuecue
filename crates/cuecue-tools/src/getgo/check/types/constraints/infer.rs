@@ -24,12 +24,20 @@ use std::{
 
 type Diagnostic = (token::Pos, String);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Value,
+    Variable,
+    MapIndex,
+    CommaOk,
+}
+
 #[derive(Clone)]
 struct Actual<'a> {
     x: &'a Expr,
     ty: Ty<'a>,
     untyped: Option<&'static str>,
-    addressable: bool,
+    mode: Mode,
 }
 
 mod selector;
@@ -439,7 +447,7 @@ impl<'a> Inference<'a> {
                 self.unify(&l.at(x), &r.at(y))
             }
             (Expr::ArrayType { len: a, elt: x, .. }, Expr::ArrayType { len: b, elt: y, .. }) => {
-                a.as_ref().map(|n| l.file.expression(n)) == b.as_ref().map(|n| r.file.expression(n))
+                a.as_ref().map(|n| l.array_length(n)) == b.as_ref().map(|n| r.array_length(n))
                     && self.unify(&l.at(x), &r.at(y))
             }
             (
@@ -463,4 +471,14 @@ impl<'a> Inference<'a> {
             _ => l.key() == r.key(),
         }
     }
+}
+
+fn function_result(i: usize) -> String {
+    let suffix = match i {
+        0 => "st",
+        1 => "nd",
+        2 => "rd",
+        _ => "th",
+    };
+    format!("{}{suffix} function result", i + 1)
 }

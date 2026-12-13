@@ -8,7 +8,7 @@ impl Context<'_> {
             if self.has_invalid_operand(size) {
                 continue;
             }
-            match self.e.index_constant(self.pkg, self.file, size) {
+            match self.e.index_constant(self.pkg, self.iota, self.file, size) {
                 Err(msg) => self.errors.push(msg),
                 Ok(Some(n)) => {
                     if length.is_some_and(|len| len > n) {

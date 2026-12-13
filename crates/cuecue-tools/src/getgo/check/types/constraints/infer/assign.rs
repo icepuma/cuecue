@@ -1,6 +1,6 @@
 //! Assignment follows inference. A typed argument may determine T while a
 //! later untyped constant must still fit the chosen type.
-use super::{Actual, Diagnostic, Expr, Ty};
+use super::{Actual, Diagnostic, Expr, Mode, Ty};
 
 pub(super) fn nilable(ty: &Ty<'_>) -> bool {
     ty.interface()
@@ -56,21 +56,7 @@ fn assignable(actual: &Ty<'_>, want: &Ty<'_>) -> bool {
 }
 
 pub(super) fn source(call: &Ty<'_>, x: &Expr) -> String {
-    if let Expr::Call { fun, .. } = x
-        && call.pkg.builtin(fun).is_some_and(super::numeric_builtin)
-    {
-        return call.at(x).call_text();
-    }
-    if let Expr::CompositeLit { typ: Some(t), .. } = x {
-        return format!("{}{{}}", call.file.expression(t));
-    }
-    if let Expr::FuncLit { typ, .. } = x {
-        return format!(
-            "({} literal)",
-            call.file.expression(&Expr::FuncType(typ.clone()))
-        );
-    }
-    call.file.expression(x)
+    call.file.operand_text(x)
 }
 
 pub(super) fn check(call: &Ty<'_>, arg: &Actual<'_>, want: &Ty<'_>) -> Result<(), Diagnostic> {
@@ -148,7 +134,7 @@ pub(super) fn check_value(
             {
                 if let Some((text, reason)) =
                     call.e
-                        .argument_constant(call.pkg, call.file, arg.x, Some(name))
+                        .argument_constant(call.pkg, call.iota, call.file, arg.x, Some(name))
                 {
                     if let Some(reason) = reason {
                         let s = source(call, arg.x);
@@ -172,7 +158,7 @@ pub(super) fn check_value(
     let kind = if u.interface() { None } else { arg.untyped };
     let desc = if let Some(text) = value.or_else(|| {
         call.e
-            .argument_constant(call.pkg, call.file, arg.x, None)
+            .argument_constant(call.pkg, call.iota, call.file, arg.x, None)
             .map(|p| p.0)
     }) {
         constant(&s, &text, kind, actual)
@@ -184,10 +170,11 @@ pub(super) fn check_value(
 
 impl Actual<'_> {
     pub(super) fn description(&self) -> String {
-        let mode = if self.addressable {
-            "variable"
-        } else {
-            "value"
+        let mode = match self.mode {
+            Mode::Variable => "variable",
+            Mode::Value => "value",
+            Mode::MapIndex => "map index expression",
+            Mode::CommaOk => "comma, ok expression",
         };
         format!("{mode} of {}", self.ty.described_type())
     }

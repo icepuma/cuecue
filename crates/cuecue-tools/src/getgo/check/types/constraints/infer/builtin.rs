@@ -2,7 +2,9 @@
 use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, arity, assign, token};
 
 impl Context<'_> {
-    pub(in super::super) fn builtin(&mut self, call: &Expr) {
+    // An append with a valid slice still yields that slice type when
+    // the remaining arguments fail assignment or arity checks.
+    pub(in super::super) fn builtin(&mut self, call: &Expr) -> bool {
         let Expr::Call {
             fun,
             args,
@@ -11,10 +13,10 @@ impl Context<'_> {
             ..
         } = call
         else {
-            return;
+            return false;
         };
         let Some(name) = self.pkg.builtin(fun) else {
-            return;
+            return false;
         };
         let spread = *ellipsis != token::NO_POS;
         if spread && name != "append" {
@@ -22,18 +24,20 @@ impl Context<'_> {
                 *ellipsis,
                 format!("invalid operation: invalid use of ... with built-in {name}"),
             );
-            return;
+            return false;
         }
         let before = self.errors.len();
         for arg in args {
             if matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
-                && let Err(msg) = self.e.is_constant(self.pkg, self.file, arg)
+                && let Err(msg) =
+                    self.e
+                        .is_constant(self.pkg, self.iota, self.inherited, self.file, arg)
             {
                 self.errors.push(msg);
             }
         }
         if self.errors.len() != before {
-            return;
+            return false;
         }
         let site = self.ty(call);
         let mut actual = Vec::new();
@@ -41,11 +45,11 @@ impl Context<'_> {
             let mut seen = BTreeSet::new();
             for x in args {
                 let Some(values) = site.at(x).values(&mut seen) else {
-                    return;
+                    return false;
                 };
                 if args.len() > 1 && values.len() > 1 {
                     self.error(x.pos(), site.multiple_values(x, &values));
-                    return;
+                    return false;
                 }
                 actual.extend(values.into_iter().map(|arg| Actual { x, ..arg }));
             }
@@ -72,7 +76,7 @@ impl Context<'_> {
                 *rparen,
                 format!("invalid operation: {reason} arguments for {text} (expected {expected}, found {found})"),
             );
-            return;
+            return false;
         }
         if super::numeric_builtin(name) {
             let errors = site.numeric_call(name, &actual);
@@ -86,14 +90,14 @@ impl Context<'_> {
             for (pos, msg) in errors {
                 self.error(pos, msg);
             }
-            return;
+            return false;
         }
         if name == "new" {
             self.new_value(call);
-            return;
+            return false;
         }
         if name == "recover" {
-            return;
+            return false;
         }
         if matches!(
             name,
@@ -109,7 +113,7 @@ impl Context<'_> {
                 self.error(fun.pos(), "clear requires go1.21 or later");
             }
             self.error(pos, msg);
-            return;
+            return false;
         }
         let dst = &actual[0];
         if matches!(name, "len" | "cap") {
@@ -120,28 +124,26 @@ impl Context<'_> {
                     format!("invalid argument: {operand} for built-in {name}"),
                 );
             }
-            return;
+            return false;
         }
-        let diagnostics = site
-            .slice_call(name, &actual, spread)
-            .unwrap_or_else(|e| vec![e]);
-        for (pos, msg) in diagnostics {
-            self.error(pos, msg);
+        match site.slice_call(name, &actual, spread) {
+            Ok(diagnostics) => {
+                for (pos, msg) in diagnostics {
+                    self.error(pos, msg);
+                }
+                true
+            }
+            Err((pos, msg)) => {
+                self.error(pos, msg);
+                false
+            }
         }
     }
 }
 
 impl<'a> Ty<'a> {
     pub(super) fn call_text(&self) -> String {
-        let Expr::Call { fun, args, .. } = self.x else {
-            unreachable!("builtin requires a call")
-        };
-        let args = args
-            .iter()
-            .map(|x| assign::source(self, x))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("{}({args})", self.file.expression(fun))
+        self.file.operand_text(self.x)
     }
 
     // Package initializers require a value. Diagnose invalid operands
@@ -234,12 +236,16 @@ impl<'a> Ty<'a> {
             ));
         }
         if spread {
-            arity::check(self, &[dst.ty.clone(), elem.clone().variadic()], args)?;
+            if let Err(e) = arity::check(self, &[dst.ty.clone(), elem.clone().variadic()], args) {
+                return Ok(vec![e]);
+            }
             if elem.key() == "uint8" && args[1].is_string() {
                 return Ok(Vec::new());
             }
-            assign::check(self, &args[1], &elem.slice())?;
-            return Ok(Vec::new());
+            return Ok(assign::check(self, &args[1], &elem.slice())
+                .err()
+                .into_iter()
+                .collect());
         }
         Ok(args[1..]
             .iter()
@@ -274,7 +280,10 @@ impl<'a> Actual<'a> {
             return "nil".into();
         }
         let s = assign::source(site, self.x);
-        if let Some((text, _)) = site.e.argument_constant(site.pkg, site.file, self.x, None) {
+        if let Some((text, _)) = site
+            .e
+            .argument_constant(site.pkg, site.iota, site.file, self.x, None)
+        {
             return assign::constant(&s, &text, self.untyped, &self.ty);
         }
         format!("{s} ({})", self.description())

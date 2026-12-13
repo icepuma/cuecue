@@ -1,7 +1,7 @@
 //! A selector on a type produces a method expression. A selector on a
 //! value binds its receiver and may take the address of a variable.
 use super::super::{Extractor, File, Package, Spec, application};
-use super::{Actual, BTreeSet, Diagnostic, Expr, Selection, Ty, methods};
+use super::{Actual, BTreeSet, Diagnostic, Expr, Mode, Selection, Ty, methods};
 use crate::getgo::exported;
 
 impl<'a> Ty<'a> {
@@ -28,7 +28,7 @@ impl<'a> Ty<'a> {
                     x: self.x,
                     ty: self.clone(),
                     untyped: None,
-                    addressable: false,
+                    mode: Mode::Value,
                 },
                 true,
             ))
@@ -40,7 +40,7 @@ impl<'a> Ty<'a> {
 
 impl<'a> Actual<'a> {
     pub(super) fn select(&self, name: &str, pkg: &str) -> Option<Selection<'a>> {
-        methods::select(&self.ty, self.addressable, |n, path| {
+        methods::select(&self.ty, self.mode == Mode::Variable, |n, path| {
             name == n && (exported(n) || path == pkg)
         })
     }
@@ -56,7 +56,7 @@ impl<'a> Actual<'a> {
             return format!("type {typ} is pointer to interface, not interface");
         }
         let missing = format!("type {typ} has no field or method {name}");
-        let similar = methods::select(&self.ty, self.addressable, |n, _| {
+        let similar = methods::select(&self.ty, self.mode == Mode::Variable, |n, _| {
             n.eq_ignore_ascii_case(name)
         });
         let (kind, alt, path) = match similar {

@@ -1,7 +1,7 @@
 //! Types of expressions supplied to a generic call. A variable initialized
 //! by a constant takes its default type, while a const preserves its kind.
 use super::{
-    Actual, BTreeSet, Expr, FuncType, Selection, Token, Ty, application, components, token,
+    Actual, BTreeSet, Expr, FuncType, Mode, Selection, Token, Ty, application, components, token,
 };
 use crate::{
     getgo::{Package, check::types::function},
@@ -136,6 +136,9 @@ impl<'a> Ty<'a> {
         seen: &mut BTreeSet<*const Expr>,
     ) -> Option<(Self, &'a FuncType)> {
         let fun = fun.unparen();
+        if let Expr::FuncLit { typ, .. } = fun {
+            return Some((self.at(fun), typ));
+        }
         if self.member(fun) {
             return self.at(fun).single(seen)?.ty.callable();
         }
@@ -189,7 +192,7 @@ impl<'a> Ty<'a> {
             x: self.x,
             ty,
             untyped: None,
-            addressable: false,
+            mode: Mode::Value,
         };
         let literal = |kind| {
             Some(Actual {
@@ -200,7 +203,7 @@ impl<'a> Ty<'a> {
                     _ => kind,
                 })?),
                 untyped: Some(kind),
-                addressable: false,
+                mode: Mode::Value,
             })
         };
         if matches!(self.x, Expr::Index { .. } | Expr::IndexList { .. })
@@ -235,7 +238,11 @@ impl<'a> Ty<'a> {
                 let (base, type_expr) = self.at(x).receiver(seen)?;
                 match base.select(&sel.name, &self.pkg.import_path)? {
                     Selection::Field(_, ty, addressable) if !type_expr => Actual {
-                        addressable,
+                        mode: if addressable {
+                            Mode::Variable
+                        } else {
+                            Mode::Value
+                        },
                         ..typed(ty)
                     },
                     Selection::Method(method) => typed(Self {
@@ -260,8 +267,8 @@ impl<'a> Ty<'a> {
                             .into_iter()
                             .nth(v.result_index.unwrap_or(0))?
                     };
-                    value.addressable = v.token == Token::Var;
-                    if value.addressable {
+                    if v.token == Token::Var {
+                        value.mode = Mode::Variable;
                         value.untyped = None;
                     }
                     value
@@ -280,9 +287,22 @@ impl<'a> Ty<'a> {
                     })?
                 }
             }
-            Expr::CompositeLit { typ: Some(t), .. } | Expr::TypeAssert { typ: Some(t), .. } => {
-                typed(self.at(t))
+            Expr::CompositeLit {
+                typ: Some(t), elts, ..
+            } => {
+                let mut ty = self.at(t);
+                if let Expr::ArrayType { len: Some(n), .. } = ty.x
+                    && matches!(n.as_ref(), Expr::Ellipsis { .. })
+                {
+                    ty.inferred_length =
+                        self.e.literal_length(self.pkg, self.iota, self.file, elts);
+                }
+                typed(ty)
             }
+            Expr::TypeAssert { typ: Some(t), .. } => Actual {
+                mode: Mode::CommaOk,
+                ..typed(self.at(t))
+            },
             Expr::Call { fun, args, .. } => {
                 if let Some((owner, sig)) = self.function(fun, seen) {
                     let decl = self.infer(owner, sig, seen).ok()??;
@@ -389,7 +409,11 @@ impl<'a> Ty<'a> {
                 let u = base.ty.underlying();
                 match u.x {
                     Expr::ArrayType { len, elt, .. } => Actual {
-                        addressable: len.is_none() || base.addressable,
+                        mode: if len.is_none() || base.mode == Mode::Variable {
+                            Mode::Variable
+                        } else {
+                            Mode::Value
+                        },
                         ..typed(u.at(elt))
                     },
                     Expr::Star { x: t, .. } => {
@@ -404,13 +428,18 @@ impl<'a> Ty<'a> {
                             ty
                         };
                         Actual {
-                            addressable: true,
+                            mode: Mode::Variable,
                             ..typed(ty)
                         }
                     }
-                    Expr::MapType { value: t, .. } | Expr::ChanType { value: t, .. } => {
-                        typed(u.at(t))
-                    }
+                    Expr::MapType { value, .. } => Actual {
+                        mode: Mode::MapIndex,
+                        ..typed(u.at(value))
+                    },
+                    Expr::ChanType { value, .. } => Actual {
+                        mode: Mode::CommaOk,
+                        ..typed(u.at(value))
+                    },
                     Expr::Ident(n) if n.name == "string" => typed(self.at(basic("byte")?)),
                     _ => return None,
                 }
@@ -454,9 +483,13 @@ impl<'a> Ty<'a> {
         };
         if matches!(
             self.x,
-            Expr::Unary { .. } | Expr::Binary { .. } | Expr::Call { .. }
+            Expr::Unary {
+                op: Token::Add | Token::Sub | Token::Xor | Token::Not,
+                ..
+            } | Expr::Binary { .. }
+                | Expr::Call { .. }
         ) {
-            arg.addressable = false;
+            arg.mode = Mode::Value;
         }
         arg.x = self.x;
         Some(vec![arg])

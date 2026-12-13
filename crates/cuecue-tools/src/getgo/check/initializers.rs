@@ -9,7 +9,6 @@ struct Node<'a> {
     file: &'a File,
     name: &'a Ident,
     constant: bool,
-    inferred: bool,
     expr: &'a Expr,
     deps: BTreeSet<usize>,
 }
@@ -52,7 +51,6 @@ pub(super) fn check(
                         file,
                         name,
                         constant,
-                        inferred: typ.is_none(),
                         expr,
                         deps: BTreeSet::new(),
                     });
@@ -209,6 +207,12 @@ fn references(
     names: &super::Names<'_>,
     errors: &mut Vec<String>,
 ) {
+    if checks
+        .invalid_const
+        .contains(&std::ptr::from_ref(node.expr))
+    {
+        return;
+    }
     let file = node.file;
     let dots = file.dot_imports(e);
     // Go reports inherited initializer errors at the new identifier.
@@ -286,10 +290,6 @@ fn references(
         let message = match name {
             "_" => "cannot use _ as value or type".to_owned(),
             "iota" if !node.constant => "cannot use iota outside constant declaration".to_owned(),
-            "nil" if direct && node.constant => "nil is not constant".to_owned(),
-            "nil" if direct && node.inferred => {
-                "use of untyped nil in variable declaration".to_owned()
-            }
             "true" | "false" | "nil" | "iota" => return false,
             n if is_builtin(n) => {
                 if !direct {

@@ -17,6 +17,7 @@ pub(super) type Applications<'a> = super::BTreeMap<(&'a str, token::Pos), bool>;
 
 #[derive(Default)]
 pub(super) struct Checks<'a> {
+    pub(super) invalid_const: super::BTreeSet<*const Expr>,
     pub(super) invalid: super::BTreeSet<*const Expr>,
     pub(super) field_keys: super::BTreeSet<*const Expr>,
     pub(super) applications: Applications<'a>,
@@ -44,30 +45,28 @@ pub(super) fn check<'a>(
             bounds: Rc::default(),
             errors,
             delayed: &mut delayed,
+            iota: None,
             inherited: None,
         };
         for decl in &file.ast.decls {
             match decl {
                 Decl::Gen { tok, specs, .. } => {
-                    let mut last = &[][..];
-                    for spec in specs {
-                        c.spec(spec, *tok);
-                        if *tok == Token::Const
-                            && let Spec::Value {
-                                names, values, typ, ..
-                            } = spec
+                    let mut last = (None, &[][..]);
+                    for (i, spec) in specs.iter().enumerate() {
+                        c.iota = (*tok == Token::Const).then_some(i);
+                        if let Spec::Value {
+                            names, typ, values, ..
+                        } = spec
                         {
-                            if values.is_empty() && typ.is_none() {
-                                for (name, value) in names.iter().zip(last) {
-                                    c.inherited = Some(name.pos());
-                                    c.initializer(value);
-                                }
-                                c.inherited = None;
-                            } else {
-                                last = values.as_slice();
+                            if *tok != Token::Const || typ.is_some() || !values.is_empty() {
+                                last = (typ.as_ref(), values.as_slice());
                             }
+                            c.declaration(names, last.0, last.1, *tok);
+                        } else {
+                            c.spec(spec);
                         }
                     }
+                    c.iota = None;
                 }
                 Decl::Func { recv, typ, .. } => {
                     c.bounds = Rc::default();
@@ -83,15 +82,32 @@ pub(super) fn check<'a>(
             }
         }
     }
+    // Keep go/types deferred checks in registration order after declarations.
+    delayed.sort_by_key(constraints::Pending::deferred);
     // Resolve every type name before expanding aliases or type sets.
-    checks.invalid = super::cycles::check(pkg, &checks.applications, errors);
+    let cycles = super::cycles::check(pkg, &checks.applications, errors);
+    checks.invalid.extend(&cycles);
+    // Inherited constants reuse the same expression nodes. A failed
+    // conversion at one iota must not invalidate a later declaration.
+    let mut previous = None;
+    let mut inherited_invalid = super::BTreeSet::new();
     for task in delayed {
-        task.run(e, pkg, &mut checks.invalid, errors);
+        let invalid = if task.inherited.is_some() {
+            if previous != task.inherited {
+                inherited_invalid.clone_from(&cycles);
+            }
+            &mut inherited_invalid
+        } else {
+            &mut checks.invalid
+        };
+        previous = task.inherited;
+        task.run(e, pkg, invalid, errors);
     }
     checks
 }
 
 struct Checker<'a, 'b> {
+    iota: Option<usize>,
     inherited: Option<token::Pos>,
     e: &'a Extractor<'a>,
     pkg: &'a Package,
@@ -174,7 +190,7 @@ impl<'a> Checker<'a, '_> {
             .push(format!("{}: {msg}", self.file.positions.position(pos)));
     }
 
-    fn spec(&mut self, spec: &'a Spec, tok: Token) {
+    fn spec(&mut self, spec: &'a Spec) {
         self.bounds = Rc::default();
         match spec {
             Spec::Type {
@@ -197,44 +213,66 @@ impl<'a> Checker<'a, '_> {
                     self.typ(typ);
                 }
             }
-            Spec::Value {
-                names, typ, values, ..
-            } => {
-                if let Some(t) = typ {
-                    self.var_type(t);
+            Spec::Value { .. } | Spec::Import { .. } => {}
+        }
+    }
+
+    fn declaration(
+        &mut self,
+        names: &'a [super::Ident],
+        typ: Option<&'a Expr>,
+        values: &'a [Expr],
+        tok: Token,
+    ) {
+        use constraints::Check;
+        self.bounds = Rc::default();
+        let before_type = self.errors.len();
+        if let Some(t) = typ {
+            if tok == Token::Const {
+                self.typ(t);
+                if self.errors.len() == before_type
+                    && !constraints::constant_type(self.e, self.pkg, self.file, t)
+                {
+                    self.error(
+                        t.pos(),
+                        format!("invalid constant type {}", self.file.type_expression(t)),
+                    );
+                    self.checks
+                        .invalid_const
+                        .extend(values.iter().map(std::ptr::from_ref));
+                    return;
                 }
-                for (i, value) in values.iter().enumerate() {
-                    let before = self.errors.len();
-                    let start = self.delayed.len();
-                    self.initializer(value);
-                    if let Expr::Call { fun, .. } = value.unparen()
-                        && self.pkg.builtin(fun).is_some_and(numeric_builtin)
-                    {
-                        if self.errors.len() == before {
-                            self.defer(constraints::Check::NumericInit(value, typ.as_ref(), tok));
-                        }
-                    } else if let Some(name) = names.get(i)
-                        && before == self.errors.len()
-                        && (matches!(
-                            value.unparen(),
-                            Expr::Ident(_)
-                                | Expr::Selector { .. }
-                                | Expr::Index { .. }
-                                | Expr::IndexList { .. }
-                        ) || typ.is_some() && matches!(value.unparen(), Expr::Call { .. }))
-                    {
-                        // Assignment inference needs resolved names and precedes
-                        // delayed checks on the instantiated constraints.
-                        let assignment = self.pending(constraints::Check::Assignment(
-                            &name.name,
-                            typ.as_ref(),
-                            value,
-                        ));
-                        self.delayed.insert(start, assignment);
-                    }
-                }
+            } else {
+                self.var_type(t);
             }
-            Spec::Import { .. } => {}
+        }
+        let valid_type = self.errors.len() == before_type;
+        let count = if tok == Token::Var && values.len() == 1 {
+            names.len()
+        } else {
+            1
+        };
+        for (i, value) in values.iter().enumerate() {
+            let Some(name) = names.get(i) else { break };
+            self.inherited = (value.pos() < name.pos()).then(|| name.pos());
+            let start = self.delayed.len();
+            let before = self.errors.len();
+            self.initializer(value);
+            if self.errors.len() == before && valid_type {
+                if matches!(
+                    value.unparen(),
+                    Expr::Ident(_)
+                        | Expr::Selector { .. }
+                        | Expr::Index { .. }
+                        | Expr::IndexList { .. }
+                ) {
+                    // Reverse inference precedes checks on the instantiated constraints.
+                    let assignment = self.pending(Check::Assignment(&name.name, typ, value));
+                    self.delayed.insert(start, assignment);
+                }
+                self.defer(Check::Init(value, typ, tok, count));
+            }
+            self.inherited = None;
         }
     }
 
@@ -471,6 +509,12 @@ impl<'a> Checker<'a, '_> {
                     _ => "package-level variable",
                 })
         };
+        let kind = kind.or_else(|| match n.name.as_str() {
+            "nil" if local => Some("untyped nil"),
+            "iota" | "true" | "false" if local => Some("constant"),
+            name if local && super::initializers::is_builtin(name) => Some("built-in function"),
+            _ => None,
+        });
         if let Some(kind) = kind {
             self.error(base.pos(), format!("{source} ({kind}) is not a type"));
         } else if !local
@@ -597,6 +641,14 @@ impl<'a> Checker<'a, '_> {
                 return false;
             }
             match expr {
+                // Reference resolution reports the invalid use of iota.
+                Expr::Ident(id)
+                    if id.name == "iota"
+                        && self.iota.is_none()
+                        && !self.names.contains_key("iota") =>
+                {
+                    self.checks.invalid.insert(std::ptr::from_ref(expr));
+                }
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {
                         self.composite_type(t);

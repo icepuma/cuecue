@@ -308,6 +308,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       expressions, extreme exponents and the Go 1.21 version check.
       Test two more direct complex outputs separately. Go CUE panics on
       these inputs. Check the Rust error and compare the extracted parts.
+- [x] Compare 249 more Go declarations. Check variable and constant
+      assignments, multiple results, inherited expressions with iota,
+      array lengths, shift counts and integer overflow. Compare the order
+      and source positions of errors when one expression has two errors.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

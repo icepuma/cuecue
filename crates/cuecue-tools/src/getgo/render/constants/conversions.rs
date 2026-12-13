@@ -121,7 +121,7 @@ impl<'a> Writer<'a> {
         }
         let source = s.file.expression(x);
         let desc = v.description(from, &source);
-        let pos = s.file.positions.position(x.pos());
+        let pos = self.constant_position(s, x.pos());
         let name = to.name();
         self.constant_error = Some(
             if mode == Conversion::Explicit

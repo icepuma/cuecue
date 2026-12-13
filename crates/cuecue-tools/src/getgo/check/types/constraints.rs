@@ -29,6 +29,8 @@ pub(in crate::getgo) fn render_constraint(
 
 #[derive(Clone)]
 struct Ty<'a> {
+    inferred_length: Option<u64>,
+    iota: usize,
     origin: &'a Package,
     scope: Option<usize>,
     signature: Option<&'a crate::go::ast::FuncType>,
@@ -41,6 +43,18 @@ struct Ty<'a> {
     invalid: &'a BTreeSet<*const Expr>,
     bounds: Rc<Bounds<'a>>,
     args: Rc<BTreeMap<&'a str, Ty<'a>>>,
+}
+
+pub(super) fn constant_type(e: &Extractor, pkg: &Package, file: &File, t: &Expr) -> bool {
+    let bounds = BTreeSet::new();
+    let Expr::Ident(n) = underlying_expr(e, pkg, file, t, &bounds) else {
+        return false;
+    };
+    crate::getgo::render::numeric(&n.name)
+        || matches!(
+            n.name.as_str(),
+            "string" | "bool" | "complex64" | "complex128"
+        )
 }
 
 pub(super) fn underlying_expr<'a>(
@@ -120,6 +134,9 @@ impl<'a> Ty<'a> {
         Self {
             signature: None,
             receiver: None,
+            inferred_length: self
+                .inferred_length
+                .filter(|_| std::ptr::eq(x.unparen(), self.x)),
             x: x.unparen(),
             ..self.clone()
         }
@@ -137,6 +154,8 @@ impl<'a> Ty<'a> {
             pkg,
             file,
             origin: pkg,
+            inferred_length: None,
+            iota: 0,
             x: x.unparen(),
             invalid,
             scope: None,
@@ -234,6 +253,18 @@ impl<'a> Ty<'a> {
         self.expand(false)
     }
 
+    fn array_length(&self, n: &Expr) -> String {
+        let value = if matches!(n, Expr::Ellipsis { .. }) {
+            self.inferred_length
+        } else {
+            self.e
+                .index_constant(self.pkg, self.iota, self.file, n)
+                .ok()
+                .flatten()
+        };
+        value.map_or_else(|| self.file.expression(n), |v| v.to_string())
+    }
+
     // Preserve aliases in diagnostics. Identity resolves aliases, including
     // the two predeclared aliases rune and byte, and scopes named types.
     fn format(&self, full: bool, identity: bool) -> String {
@@ -266,7 +297,7 @@ impl<'a> Ty<'a> {
             }
             _ => {}
         }
-        tags::qualified_name(self.file, self.x, &mut |n| self.file.expression(n), &|x| {
+        tags::qualified_name(self.file, self.x, &mut |n| self.array_length(n), &|x| {
             let t = self.at(x);
             if !std::ptr::eq(x, t.x) {
                 return Some(t.format(full, identity));
@@ -509,7 +540,7 @@ pub(super) enum Check<'a> {
     Call(&'a Expr),
     Conversion(&'a Expr),
     Builtin(&'a Expr),
-    NumericInit(&'a Expr, Option<&'a Expr>, Token),
+    Init(&'a Expr, Option<&'a Expr>, Token, usize),
     MakeSizes(&'a [Expr]),
     Value(&'a Expr),
     Key(&'a Expr),
@@ -519,6 +550,8 @@ pub(super) enum Check<'a> {
 }
 
 pub(super) struct Pending<'a> {
+    iota: usize,
+    pub(super) inherited: Option<token::Pos>,
     file: &'a File,
     bounds: Rc<Bounds<'a>>,
     check: Check<'a>,
@@ -533,6 +566,8 @@ impl<'a> Checker<'a, '_> {
     }
     pub(super) fn pending(&self, check: Check<'a>) -> Pending<'a> {
         Pending {
+            iota: self.iota.unwrap_or_default(),
+            inherited: self.inherited,
             file: self.file,
             bounds: self.bounds.clone(),
             check,
@@ -548,6 +583,8 @@ impl<'a> Checker<'a, '_> {
 }
 
 struct Context<'a> {
+    iota: usize,
+    inherited: Option<token::Pos>,
     e: &'a Extractor<'a>,
     pkg: &'a Package,
     file: &'a File,
@@ -556,6 +593,13 @@ struct Context<'a> {
     errors: &'a mut Vec<String>,
 }
 impl Pending<'_> {
+    pub(super) fn deferred(&self) -> bool {
+        matches!(
+            self.check,
+            Check::Value(_) | Check::Key(_) | Check::Arguments(..) | Check::Union(_)
+        )
+    }
+
     pub(super) fn run(
         self,
         e: &Extractor,
@@ -565,6 +609,8 @@ impl Pending<'_> {
     ) {
         let before = errors.len();
         let mut c = Context {
+            iota: self.iota,
+            inherited: self.inherited,
             e,
             pkg,
             file: self.file,
@@ -575,14 +621,16 @@ impl Pending<'_> {
         match self.check {
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => c.call(t),
-            Check::NumericInit(t, target, tok) => c.numeric_init(t, target, tok),
+            Check::Init(t, target, tok, count) => c.init(t, target, tok, count),
             Check::Conversion(t) | Check::Builtin(t) => {
                 if c.has_invalid_operand(t) {
                     invalid.insert(std::ptr::from_ref(t));
                     return;
                 }
                 if matches!(self.check, Check::Builtin(_)) {
-                    c.builtin(t);
+                    if c.builtin(t) {
+                        return;
+                    }
                 } else {
                     c.conversion(t);
                 }
@@ -614,12 +662,15 @@ impl Context<'_> {
     }
 
     fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
-        self.errors
-            .push(format!("{}: {msg}", self.file.positions.position(pos)));
+        self.errors.push(format!(
+            "{}: {msg}",
+            self.file.positions.position(self.inherited.unwrap_or(pos))
+        ));
     }
     fn ty<'s>(&'s self, x: &'s Expr) -> Ty<'s> {
         Ty {
             bounds: self.bounds.clone(),
+            iota: self.iota,
             ..Ty::new(self.e, self.pkg, self.file, x, self.invalid)
         }
     }

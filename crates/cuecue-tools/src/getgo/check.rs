@@ -73,7 +73,23 @@ fn special(pkg: &Package, name: &str) -> bool {
 }
 
 impl Extractor<'_> {
-    pub(super) fn check_scopes(&self, pkg: &Package, errors: &mut Vec<String>) {
+    pub(super) fn check_declarations(&self) -> Result<(), String> {
+        let mut errors = Vec::new();
+        for pkg in self
+            .packages
+            .values()
+            .filter(|p| !p.standard || !p.dep_only)
+        {
+            self.check_scopes(pkg, &mut errors);
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n"))
+        }
+    }
+
+    fn check_scopes(&self, pkg: &Package, errors: &mut Vec<String>) {
         let mut package = Names::new();
         let mut imports = Vec::new();
         for file in &pkg.files {
@@ -177,6 +193,55 @@ impl File {
             .filter_map(|(_, _, path)| e.packages.get(path))
             .collect()
     }
+    // go/types.WriteExpr abbreviates composite and function literals.
+    pub(super) fn operand_text(&self, x: &Expr) -> String {
+        let text = |x: &Expr| self.operand_text(x);
+        match x {
+            Expr::Call {
+                fun,
+                args,
+                ellipsis,
+                ..
+            } => {
+                let args = args.iter().map(text).collect::<Vec<_>>().join(", ");
+                let dots = if *ellipsis == token::NO_POS {
+                    ""
+                } else {
+                    "..."
+                };
+                format!("{}({args}{dots})", text(fun))
+            }
+            Expr::StructType { .. } | Expr::InterfaceType { .. } | Expr::FuncType(_) => {
+                self.type_expression(x)
+            }
+            Expr::CompositeLit {
+                typ: Some(t), elts, ..
+            } => {
+                let body = if elts.is_empty() { "" } else { "…" };
+                format!("{}{{{body}}}", self.type_expression(t))
+            }
+            Expr::FuncLit { typ, .. } => format!(
+                "({} literal)",
+                self.expression(&Expr::FuncType(typ.clone()))
+            ),
+            Expr::Paren { x, .. } => format!("({})", text(x)),
+            Expr::Unary { op, x, .. } => format!("{}{}", op.as_str(), text(x)),
+            Expr::Star { x, .. } => format!("*{}", text(x)),
+            Expr::Index { x, index, .. } => format!("{}[{}]", text(x), text(index)),
+            Expr::Slice {
+                x, low, high, max, ..
+            } => {
+                let low = low.as_deref().map_or_else(String::new, text);
+                let high = high.as_deref().map_or_else(String::new, text);
+                let max = max
+                    .as_deref()
+                    .map_or_else(String::new, |m| format!(":{}", text(m)));
+                format!("{}[{low}:{high}{max}]", text(x))
+            }
+            _ => self.expression(x),
+        }
+    }
+
     pub(super) fn expression(&self, x: &Expr) -> String {
         use crate::go::printer;
         let bytes = printer::fprint(
@@ -520,7 +585,7 @@ impl File {
         if actual == 0 {
             errors.push(format!(
                 "{pos}: {} (no value) used as value",
-                self.expression(value)
+                self.operand_text(value)
             ));
         } else if n == 1 {
             if let Some((owner, typ)) = sig

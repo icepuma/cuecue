@@ -40,7 +40,10 @@ impl Context<'_> {
         if target.invalid_type() {
             return;
         }
-        match self.e.is_constant(self.pkg, self.file, call) {
+        match self
+            .e
+            .is_constant(self.pkg, self.iota, self.inherited, self.file, call)
+        {
             Ok(true) => return,
             Err(msg) => {
                 self.errors.push(msg);
@@ -63,9 +66,13 @@ impl Context<'_> {
                 return;
             }
             if let Some(kind) = value.untyped
-                && let Some((text, Some(_))) =
-                    self.e
-                        .argument_constant(self.pkg, self.file, arg, Some(&value.ty.key()))
+                && let Some((text, Some(_))) = self.e.argument_constant(
+                    self.pkg,
+                    self.iota,
+                    self.file,
+                    arg,
+                    Some(&value.ty.key()),
+                )
             {
                 let desc =
                     assign::constant(&self.file.expression(arg), &text, Some(kind), &value.ty);
@@ -88,7 +95,10 @@ impl Context<'_> {
                 return;
             }
             let source = assign::source(&target, arg);
-            if let Some((text, _)) = self.e.argument_constant(self.pkg, self.file, arg, None) {
+            if let Some((text, _)) = self
+                .e
+                .argument_constant(self.pkg, self.iota, self.file, arg, None)
+            {
                 assign::constant(&source, &text, value.untyped, actual)
             } else {
                 cause = reason;
