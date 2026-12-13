@@ -269,6 +269,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Evaluate ordered constants and infer enum membership from initializers.
       Round typed binary floats at each operation, including subnormal results.
       Check `min`, `max`, typed declarations and diagnostics against Go CUE.
+- [x] Evaluate complex arithmetic, comparisons, conversions and real and imaginary
+      parts. Check component precision and errors against Go CUE. Direct complex
+      output returns an error because CUE has no imaginary literal. Go CUE
+      v0.18.0 panics on this input.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       constraint validation and Go diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

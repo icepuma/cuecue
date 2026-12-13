@@ -1,4 +1,7 @@
 //! Evaluate Go constants before writing their exact values into the schema.
+mod complex;
+mod conversions;
+use conversions::Conversion;
 mod extrema;
 mod layout;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Writer, basic, def, exported, quote, token::Token};
@@ -11,12 +14,26 @@ fn go_float(x: f64, precision: i64) -> String {
         .expect("valid Go float format")
 }
 
+#[derive(Clone)]
 struct Number {
     n: IBig,
     d: IBig,
     float: bool,
 }
 
+struct Operand<'a> {
+    expr: &'a Expr,
+    typ: Option<ConstantType<'a>>,
+    value: Option<Constant>,
+    kind: &'static str,
+}
+
+impl Operand<'_> {
+    fn type_name(&self) -> String {
+        self.typ
+            .map_or_else(|| format!("untyped {}", self.kind), |t| t.name().to_owned())
+    }
+}
 impl Number {
     fn int(n: impl Into<IBig>) -> Self {
         Self {
@@ -192,7 +209,9 @@ impl Number {
     }
 }
 
+#[derive(Clone)]
 enum Constant {
+    Complex(Number, Number),
     Num(Number),
     Str(Vec<u8>),
     Bool(bool),
@@ -263,38 +282,75 @@ fn compare<T: Ord>(x: &T, op: Token, y: &T) -> Option<Constant> {
     }))
 }
 
-impl Constant {
-    // Typed floats round at each conversion and operation. Untyped
-    // constants keep their exact rational values until then.
-    fn converted(self, base: Option<&str>) -> Option<Self> {
-        let Self::Num(mut n) = self else {
-            return Some(self);
-        };
+impl Number {
+    fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        let order = (&self.n * &other.d).cmp(&(&other.n * &self.d));
+        if (self.d < IBig::ZERO) == (other.d < IBig::ZERO) {
+            order
+        } else {
+            order.reverse()
+        }
+    }
+}
+
+impl Number {
+    fn converted(mut self, base: Option<&str>) -> Option<Self> {
         match base {
             Some("float32" | "float64") => {
-                let negative = (n.n < IBig::ZERO) != (n.d < IBig::ZERO);
+                let negative = (self.n < IBig::ZERO) != (self.d < IBig::ZERO);
                 let width = if base == Some("float32") { 32 } else { 64 };
-                let f = n.rounded(width)?;
-                n.n = IBig::from(f.m);
+                let f = self.rounded(width)?;
+                self.n = IBig::from(f.m);
                 if negative {
-                    n.n = -n.n;
+                    self.n = -self.n;
                 }
-                n.d = IBig::ONE;
+                self.d = IBig::ONE;
                 let shift = usize::try_from(f.e.unsigned_abs()).ok()?;
                 if f.e < 0 {
-                    n.d <<= shift;
+                    self.d <<= shift;
                 } else {
-                    n.n <<= shift;
+                    self.n <<= shift;
                 }
-                n.float = true;
+                self.float = true;
             }
-            Some(name) if super::numeric(name) && n.float => n = Number::int(n.into_integer()?),
+            Some(name) if super::numeric(name) && self.float => {
+                self = Number::int(self.into_integer()?);
+            }
             _ => {}
         }
-        Some(Self::Num(n))
+        Some(self)
+    }
+}
+
+impl Constant {
+    // Each component rounds separately after a typed operation.
+    fn converted(self, base: Option<&str>) -> Option<Self> {
+        if let Some("complex64" | "complex128") = base {
+            let width = if base == Some("complex64") {
+                "float32"
+            } else {
+                "float64"
+            };
+            let (re, im) = self.parts()?;
+            return Some(Self::Complex(
+                re.converted(Some(width))?,
+                im.converted(Some(width))?,
+            ));
+        }
+        match self {
+            Self::Num(n) => Some(Self::Num(n.converted(base)?)),
+            Self::Complex(re, im) if base.is_some_and(super::numeric) => {
+                if im.n != IBig::ZERO {
+                    return None;
+                }
+                Some(Self::Num(re.converted(base)?))
+            }
+            other => Some(other),
+        }
     }
     fn binary(self, op: Token, y: Self) -> Option<Self> {
         match (self, y) {
+            (x @ Self::Complex(..), y) | (x, y @ Self::Complex(..)) => x.complex_binary(op, y),
             (Self::Num(x), Self::Num(y)) => {
                 if matches!(
                     op,
@@ -459,6 +515,16 @@ impl<'a> Writer<'a> {
                 return Ok((value, typ));
             }
             Constant::Num(num) => num.show(),
+            Constant::Complex(re, im) => {
+                // CUE has no imaginary literal. Report the failed conversion
+                // without the panic in get_go.reportDecl.
+                return Err(format!(
+                    "{}: cannot represent complex constant ({} + {}i) in CUE",
+                    s.file.positions.position(x.pos()),
+                    re.show(),
+                    im.show()
+                ));
+            }
         };
         if let Expr::BasicLit(lit) = x
             && !value.contains('/')
@@ -488,6 +554,57 @@ impl<'a> Writer<'a> {
         Some(Number::int(((IBig::ONE << bits) - IBig::ONE) ^ value))
     }
 
+    fn argument(
+        &mut self,
+        s: Scope<'a>,
+        x: &'a Expr,
+        i: usize,
+        seen: &mut BTreeSet<(&'a str, &'a str)>,
+    ) -> Option<Operand<'a>> {
+        let (value, typ) = if let Some((value, t)) = self.evaluate(s, x, i, seen) {
+            (Some(value), t)
+        } else {
+            let typ = match x.unparen() {
+                Expr::Ident(n) => {
+                    let v = s.pkg.value_decl(&n.name)?;
+                    Some(ConstantType::Declared(
+                        Scope {
+                            pkg: s.pkg,
+                            file: v.file,
+                        },
+                        v.typ?,
+                    ))
+                }
+                Expr::CompositeLit { typ: Some(t), .. } => Some(ConstantType::Declared(s, t)),
+                _ => return None,
+            };
+            (None, typ)
+        };
+        let kind = match &value {
+            Some(Constant::Bool(_)) => "bool",
+            Some(Constant::Str(_)) => "string",
+            Some(Constant::Num(n)) if n.float => "float",
+            Some(Constant::Num(_)) if matches!(x.unparen(),Expr::BasicLit(l) if l.kind==Token::Char) => {
+                "rune"
+            }
+            Some(Constant::Num(_)) => "int",
+            Some(Constant::Complex(..)) => "complex",
+            None => match typ?.basic(self.e) {
+                Some("complex64" | "complex128") => "complex",
+                Some("string") => "string",
+                Some("float32" | "float64") => "float",
+                Some(n) if super::numeric(n) => "int",
+                _ => "other",
+            },
+        };
+        Some(Operand {
+            expr: x,
+            typ,
+            value,
+            kind,
+        })
+    }
+
     fn evaluate(
         &mut self,
         s: Scope<'a>,
@@ -501,6 +618,8 @@ impl<'a> Writer<'a> {
                 let val = match lit.kind {
                     Token::String => Str(strconv::unquote(lit.value.as_bytes())?),
                     Token::Char => Num(Number::rune(&lit.value)?),
+                    Token::Imag => Constant::imaginary(&lit.value)?,
+
                     _ => Num(Number::literal(&lit.value, lit.kind == Token::Float)?),
                 };
                 Some((val, None))
@@ -514,6 +633,12 @@ impl<'a> Writer<'a> {
                 let (v, t) = self.evaluate(s, x, i, seen)?;
                 let val = match (v, op) {
                     (Bool(b), Token::Not) => Bool(!b),
+                    (v @ Constant::Complex(..), Token::Add) => v,
+                    (Constant::Complex(mut re, mut im), Token::Sub) => {
+                        re.n = -re.n;
+                        im.n = -im.n;
+                        Constant::Complex(re, im)
+                    }
                     (Num(n), Token::Xor) => Num(self.complement(n, t)?),
                     (Num(mut n), op) => {
                         n.n = match op {
@@ -527,24 +652,71 @@ impl<'a> Writer<'a> {
                 };
                 Some((val, t))
             }
-            Expr::Binary { x, op, y, .. } => {
-                let (left, t) = self.evaluate(s, x, i, seen)?;
-                let (right, u) = self.evaluate(s, y, i, seen)?;
-                let base = t.or(u).and_then(|typ| typ.basic(self.e));
-                let val = if matches!(op, Token::Shl | Token::Shr) {
-                    left.binary(*op, right)?
-                } else {
-                    left.converted(base)?
-                        .binary(*op, right.converted(base)?)?
-                        .converted(base)?
-                };
-                let typ = match op {
-                    Token::Shl | Token::Shr => t,
-                    Token::Eql | Token::Neq | Token::Lss | Token::Gtr | Token::Leq | Token::Geq => {
-                        None
+            call @ Expr::Binary { x, op, y, .. } => {
+                let (mut left, t) = self.evaluate(s, x, i, seen)?;
+                let (mut right, u) = self.evaluate(s, y, i, seen)?;
+                let shift = matches!(op, Token::Shl | Token::Shr);
+                let mut typ = if shift { t } else { t.or(u) };
+                if shift {
+                    if !left.integer() {
+                        let source = go_expression(s, x);
+                        self.constant_error = Some(format!(
+                            "{}: invalid operation: shifted operand {source} ({}) must be integer",
+                            s.file.positions.position(x.pos()),
+                            left.description(t, &source)
+                        ));
+                        return None;
                     }
-                    _ => t.or(u),
-                };
+                    if t.is_none() {
+                        left = left.converted(Some("int"))?;
+                    }
+                    if u.is_none() {
+                        right = self.convert(
+                            s,
+                            y,
+                            right,
+                            None,
+                            ConstantType::Builtin("uint"),
+                            Conversion::Implicit,
+                        )?;
+                    }
+                } else if let Some(target) = typ {
+                    if let (Some(a), Some(b)) = (t, u)
+                        && a.identity(self.e) != b.identity(self.e)
+                    {
+                        self.constant_error = Some(format!(
+                            "{}: invalid operation: {} (mismatched types {} and {})",
+                            s.file.positions.position(x.pos()),
+                            go_expression(s, call),
+                            a.name(),
+                            b.name()
+                        ));
+                        return None;
+                    }
+                    if t.is_none() {
+                        left = self.convert(s, x, left, None, target, Conversion::Implicit)?;
+                    }
+                    if u.is_none() {
+                        right = self.convert(s, y, right, None, target, Conversion::Implicit)?;
+                    }
+                }
+                if matches!(op, Token::Quo | Token::Rem) && right.is_zero() {
+                    self.constant_error = Some(format!(
+                        "{}: invalid operation: division by zero",
+                        s.file.positions.position(y.pos())
+                    ));
+                    return None;
+                }
+                if matches!(
+                    op,
+                    Token::Eql | Token::Neq | Token::Lss | Token::Gtr | Token::Leq | Token::Geq
+                ) {
+                    typ = None;
+                }
+                let mut val = left.binary(*op, right)?;
+                if let Some(target) = typ {
+                    val = self.convert(s, call, val, typ, target, Conversion::Implicit)?;
+                }
                 Some((val, typ))
             }
             Expr::Ident(_) | Expr::Selector { .. } => {
@@ -567,6 +739,11 @@ impl<'a> Writer<'a> {
                 let typ = decl.typ.map(|x| ConstantType::Declared(owner, x)).or(t);
                 Some((v.converted(typ.and_then(|t| t.basic(self.e)))?, typ))
             }
+            Expr::Call { fun, .. }
+                if matches!(s.pkg.builtin(fun), Some("complex" | "real" | "imag")) =>
+            {
+                self.complex_call(s, x, i, seen)
+            }
             Expr::Call { fun, .. } if matches!(s.pkg.builtin(fun), Some("min" | "max")) => {
                 self.extremum(s, x, i, seen)
             }
@@ -588,7 +765,7 @@ impl<'a> Writer<'a> {
                 if matches!(name, "any" | "error") || self.e.target.basic(name).is_none() {
                     return None;
                 }
-                let (v, _) = self.evaluate(s, &args[0], i, seen)?;
+                let (v, from) = self.evaluate(s, &args[0], i, seen)?;
                 let value = match v {
                     Num(n) if name == "string" => {
                         let c = u32::try_from(n.into_integer()?)
@@ -599,7 +776,10 @@ impl<'a> Writer<'a> {
                     }
                     other => other,
                 };
-                Some((value.converted(Some(name))?, Some(typ)))
+                Some((
+                    self.convert(s, &args[0], value, from, typ, Conversion::Explicit)?,
+                    Some(typ),
+                ))
             }
             _ => None,
         }
@@ -741,6 +921,11 @@ impl<'a> Writer<'a> {
                 let value = n.diagnostic();
                 (if n.float { "float" } else { "int" }, value, integer)
             }
+            Constant::Complex(re, im) => (
+                "complex",
+                format!("({} + {}i)", re.diagnostic(), im.diagnostic()),
+                false,
+            ),
             Constant::Bool(b) => ("bool", b.to_string(), false),
             Constant::Str(v) => ("string", quote(&String::from_utf8_lossy(&v)), false),
         };

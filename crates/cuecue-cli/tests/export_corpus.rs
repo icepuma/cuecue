@@ -960,6 +960,28 @@ fn get_go_constant_errors() -> std::io::Result<()> {
         "const C byte = 0xfff",
         "var C float32 = 1e40",
         "const C float64 = 1e1000",
+        "const C = real(true)",
+        "const C = imag(float32(1))",
+        "const C = real(n)",
+        "const C = real(1,2)",
+        "const C = complex(1)",
+        "const C = complex(float32(1),float64(2))",
+        "const C = complex(1,2i)",
+        "const C = complex(float32(1),true)",
+        "const C = complex(float32(1),2i)",
+        "const C = complex(1e40,float32(0))",
+        "const C = complex(int(1),int(2))",
+        "const C = int(2+1i)",
+        "const C = complex64(1+1e40i)",
+        "const C = complex64(1e38)*10",
+        "const C = complex64(1)*complex128(2)",
+        "const C = min(1+2i,2)",
+        "const C = 1i/0i",
+        "const C = 1i+float32(1)",
+        "const C = 2i<<1",
+        "const C = 1<<1i",
+        "const C = int8(256)",
+        "const C = uint8(1)+256",
         "const C int = 0x1p-1",
     ] {
         fs::write(dir.join("p.go"), format!("package p\nvar n int\n{expr}\n"))?;
@@ -984,6 +1006,41 @@ fn get_go_constant_errors() -> std::io::Result<()> {
 }
 
 #[test]
+fn get_go_complex_dependencies() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("cuecue-complex-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.25\n")?;
+    fs::write(
+        dir.join("p.go"),
+        "package p\nconst Z complex64 = 3+4i\nconst X = real(Z*Z)\nconst Y = imag(Z/2)\n",
+    )?;
+    let run = |bin: &str, opts: &[&str]| {
+        Command::new(bin)
+            .current_dir(&dir)
+            .args(["get", "go", "--outfile", "-"])
+            .args(opts)
+            .arg(".")
+            .output()
+    };
+    let opts = ["--exclude=^Z$"];
+    let oracle = run("cue", &opts)?;
+    let rust = run(env!("CARGO_BIN_EXE_cuecue"), &opts)?;
+    assert!(oracle.status.success() && rust.status.success());
+    assert_eq!(rust.stdout, oracle.stdout);
+    assert_eq!(rust.stderr, oracle.stderr);
+    // Go CUE panics on direct complex output. Return a normal CLI error
+    // and identify the unrepresentable value at its declaration.
+    let direct = run(env!("CARGO_BIN_EXE_cuecue"), &[])?;
+    assert_eq!(direct.status.code(), Some(1));
+    assert_eq!(direct.stdout, b"");
+    assert!(
+        String::from_utf8_lossy(&direct.stderr)
+            .ends_with("p.go:2:21: cannot represent complex constant (3 + 4i) in CUE\n")
+    );
+    fs::remove_dir_all(dir)
+}
+
+#[test]
 fn get_go_target_layout() -> std::io::Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
     for arch in ["386", "amd64"] {
@@ -1001,6 +1058,7 @@ fn get_go_target_layout() -> std::io::Result<()> {
             ("./calls", true),
             ("./extrema", true),
             ("./shadow", true),
+            ("./complex", true),
             ("./large", arch == "amd64"),
             ("./indirect", false),
             ("./nonconstant", false),

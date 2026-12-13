@@ -1,0 +1,155 @@
+//! Type identity and representability checks shared by Go constant operations.
+use super::super::{Extractor, numeric, quote};
+use super::{
+    BTreeSet, Constant, ConstantType, Expr, IBig, Operand, Scope, Writer, basic,
+    constant_description, go_expression,
+};
+
+impl<'a> ConstantType<'a> {
+    // Follow aliases but stop at a defined type. Two packages can declare
+    // different types with the same spelling and underlying representation.
+    pub(super) fn identity(self, e: &'a Extractor<'_>) -> (&'a str, &'a str) {
+        let name = match self {
+            Self::Builtin(name) => name,
+            Self::Declared(mut s, mut x) => {
+                let mut seen = BTreeSet::new();
+                while let Some((pkg, name)) = s.named(e, x) {
+                    let key = (pkg.import_path.as_str(), name);
+                    let Some((file, typ, true)) = pkg.decl(name) else {
+                        return key;
+                    };
+                    if !seen.insert(key) {
+                        return key;
+                    }
+                    s = Scope { pkg, file };
+                    x = typ;
+                }
+                basic(x.unparen()).unwrap_or_else(|| s.file.text(x))
+            }
+        };
+        (
+            "",
+            match name {
+                "byte" => "uint8",
+                "rune" => "int32",
+                _ => name,
+            },
+        )
+    }
+}
+
+impl Constant {
+    pub(super) fn description(&self, typ: Option<ConstantType<'_>>, source: &str) -> String {
+        let (kind, text) = match self {
+            Self::Num(n) => (if n.float { "float" } else { "int" }, n.diagnostic()),
+            Self::Complex(re, im) => (
+                "complex",
+                format!("({} + {}i)", re.diagnostic(), im.diagnostic()),
+            ),
+            Self::Bool(b) => ("bool", b.to_string()),
+            Self::Str(b) => ("string", quote(&String::from_utf8_lossy(b))),
+        };
+        constant_description(typ, kind, &text, source)
+    }
+
+    pub(super) fn is_zero(&self) -> bool {
+        match self {
+            Self::Num(n) => n.n == IBig::ZERO,
+            Self::Complex(re, im) => re.n == IBig::ZERO && im.n == IBig::ZERO,
+            _ => false,
+        }
+    }
+
+    pub(super) fn integer(&self) -> bool {
+        match self {
+            Self::Num(n) => &n.n % &n.d == IBig::ZERO,
+            Self::Complex(re, im) => im.n == IBig::ZERO && &re.n % &re.d == IBig::ZERO,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Conversion {
+    Explicit,
+    Implicit,
+}
+
+impl<'a> Writer<'a> {
+    pub(super) fn coerce(
+        &mut self,
+        s: Scope<'a>,
+        a: &mut Operand<'a>,
+        t: ConstantType<'a>,
+    ) -> Option<()> {
+        if a.typ.is_none() {
+            if let Some(value) = a.value.take() {
+                a.value = Some(self.convert(s, a.expr, value, None, t, Conversion::Implicit)?);
+            }
+            a.typ = Some(t);
+        }
+        Some(())
+    }
+
+    pub(super) fn convert(
+        &mut self,
+        s: Scope<'a>,
+        x: &'a Expr,
+        v: Constant,
+        from: Option<ConstantType<'a>>,
+        to: ConstantType<'a>,
+        mode: Conversion,
+    ) -> Option<Constant> {
+        let target = to.basic(self.e)?;
+        let number = matches!(v, Constant::Num(_) | Constant::Complex(..));
+        let numeric_target = numeric(target) || matches!(target, "complex64" | "complex128");
+        let floating = matches!(target, "float32" | "float64" | "complex64" | "complex128");
+        let mut reason = "overflows";
+        if number && numeric_target {
+            if floating {
+                if let Some(value) = v.clone().converted(Some(target)) {
+                    return Some(value);
+                }
+            } else {
+                let bits = self.e.target.basic(target)?.size * 8;
+                let signed = target.starts_with("int") || target == "rune";
+                let check = match &v {
+                    Constant::Num(n) => n.representable(bits, signed),
+                    Constant::Complex(re, im) if im.n == IBig::ZERO => {
+                        re.representable(bits, signed)
+                    }
+                    _ => Err("truncated to"),
+                };
+                match check {
+                    Ok(()) => return v.converted(Some(target)),
+                    Err(err) => reason = err,
+                }
+            }
+        } else if matches!(
+            (&v, target),
+            (Constant::Str(_), "string") | (Constant::Bool(_), "bool")
+        ) {
+            return Some(v);
+        }
+        let source = go_expression(s, x);
+        let desc = v.description(from, &source);
+        let pos = s.file.positions.position(x.pos());
+        let name = to.name();
+        self.constant_error = Some(
+            if mode == Conversion::Explicit
+                && reason == "overflows"
+                && numeric_target
+                && let Constant::Num(n) = &v
+                && !n.float
+                && !floating
+            {
+                format!("{pos}: constant {} overflows {name}", n.show())
+            } else if mode == Conversion::Explicit || !number || !numeric_target {
+                format!("{pos}: cannot convert {source} ({desc}) to type {name}")
+            } else {
+                format!("{pos}: {source} ({desc}) {reason} {name}")
+            },
+        );
+        None
+    }
+}
