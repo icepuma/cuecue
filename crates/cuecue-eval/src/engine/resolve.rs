@@ -379,6 +379,7 @@ impl Engine {
         let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
         if let Some(w) = r? {
             let w = self.field_source(w, env);
+            self.run_parent_tasks(w);
             // unifyNode keeps the operand source while it evaluates the reference.
             let outer = self
                 .operand_source

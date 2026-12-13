@@ -178,6 +178,37 @@ impl Engine {
         ctx.progress != before
     }
 
+    /// Go's pushDownDeps attaches the producers of a field to its
+    /// scheduler. A selector needs their declarations before it can
+    /// follow a shared value or choose a disjunct.
+    pub(super) fn run_parent_tasks(&mut self, w: VertexId) {
+        let field = self.store.v(w);
+        let Some(p) = field.parent else { return };
+        let label = field.label;
+        let Some(i) = self.parked.iter().rposition(|c| c.v == p) else {
+            return;
+        };
+        if self.parked[i].comps.is_empty() {
+            return;
+        }
+        let (ready, waiting): (Vec<_>, _) = std::mem::take(&mut self.parked[i].comps)
+            .into_iter()
+            .partition(|task| {
+                let Pending::Comp { comp, .. } = task else {
+                    return false;
+                };
+                std::iter::once(comp.body)
+                    .chain(comp.fallback)
+                    .any(|b| self.declared_fields(b).any(|(l, _)| l == label))
+            });
+        self.parked[i].comps = waiting;
+        if !ready.is_empty() {
+            let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(p));
+            crate::engine::grow_stack(|| self.run_comps(&mut ctx, ready));
+            self.parked[i] = ctx;
+        }
+    }
+
     fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
         self.store
             .v(v)

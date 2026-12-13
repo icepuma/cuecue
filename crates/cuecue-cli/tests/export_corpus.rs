@@ -376,6 +376,48 @@ fn references_during_disjunctions() -> Result<(), String> {
 }
 
 #[test]
+fn nested_embedding_updates() -> Result<(), String> {
+    // The label may already exist when a later task contributes a field.
+    // Keep the receiver subscribed through dynamic keys, list indices,
+    // a shared parent, and a disjunction that rejects one alternative.
+    for source in [
+        "x:{a.b,a:b:{a:b:g:1}}",
+        "x:{a.b,a:b:{g:1}}",
+        "x:{a.b,a:b:{a:c:1}}",
+        "x:{a.b,a:b:{a:b:{a:b:g:1}}}",
+        "x:{a.b,a:b:{a:b:g:1},out:g}",
+        "x:{a.b,a:b:{a:{if true {b:g:1}}}}",
+        "x:{a.b,a:b:{a:b:g:1},a:b:h:2}",
+        "x:{a.b,a:{if true {b:a:b:g:1}}}",
+        "x:{a.b,a:b:{a:b:g:1},a:b:g:int}",
+        "x:{a.b,a:b:{if true {a:b:g:1}}}",
+        "x:{a.b.c,a:b:c:a:b:c:g:1}",
+        "x:{a.b,a:b:{a:b:g:1},if true {a:b:h:2}}",
+        "x:{c.d,c:d:c:(\"d\"):g:1}",
+        "x:{c.d,c:d:c:{if true {d:g:1}}}",
+        "x:{c.d,c:d:{}, if true {c:(\"d\"):g:1}}",
+        "x:{c[0],c:[{}],if true {c:[{g:1}]}}",
+        "x:{c.d.f,c:d:f:c:(\"d\"):f:g:1}",
+        "x:{c.d,c:other,other:d:{}, if true {c:d:g:1}}",
+        "x:{c.d,c:other,other:d:{}, if true {other:d:g:1}}",
+        "x:{c.d,c:other & {},other:d:{}, if true {c:d:g:1}}",
+        "x:{c.d,c:({d:{}}|null) & {}, if true {c:d:g:1}}",
+        "x:{c:({d:{}}|null) & {},c:d:g:1}",
+        "x:{c:({d:{}}|null),c:d:g:1}",
+        "x:{c:({d:{}}|null),c:d:{}}",
+        "x:{c:({d:{}}|null),c:{a:1}}",
+        "x:{c:({d:{}}|null),c:d:1}",
+        "x:{c:({d:{}}|null),c:{d:{g:1}},c.d}",
+        "x:{c:({d:{}}|null),c:{d:{g:1}},f:c.d}",
+        "x:{c:({d:{}}|null),c:{d:{g:{z:2}}}}",
+        "x:{c:({d:{}}|null),c:{d:{g:1,f:2}}}",
+    ] {
+        compare_export_stats(source)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn live_field_refinements() -> Result<(), String> {
     for source in [
         "x:{let y=x,a:1,b:y.a}",

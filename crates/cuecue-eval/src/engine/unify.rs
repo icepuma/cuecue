@@ -101,9 +101,8 @@ pub(crate) struct NodeCtx {
     /// (Go evaluates the disjuncts after the rest of the node).
     /// Keep the source expression and whether the term is new to this overlay.
     terms: std::collections::VecDeque<(ExprId, EnvId, CloseCtx, ExprId, bool)>,
-    /// Own fields (or fields below them) embedded here (`t: {c, c: c: g: 1}`) with how many of their conjuncts were
-    /// unified; what the embedding adds to them is embedded too (`reembed`).
-    pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
+    /// Live source, number of conjuncts copied, placement and intervening parents.
+    pub(crate) embeds: Vec<(VertexId, usize, CloseCtx, Vec<VertexId>)>,
     /// A `_` (or a validator of any kind) was unified in (Go's `nodeContext.hasTop`).
     pub(super) has_top: bool,
     /// validateValue has already selected the base value for a field-set read.
@@ -789,8 +788,14 @@ impl Engine {
             // The overlay inherits fields created by tasks before the
             // disjunction starts, including computed labels.
             if let Some(parent) = self.store.v(ctx.v).parent {
-                for a in self.store.v(parent).arcs.clone() {
-                    self.field_arc(ctx.v, self.store.v(a).label);
+                let mut pending = vec![(parent, ctx.v)];
+                while let Some((from, to)) = pending.pop() {
+                    for a in self.store.v(from).arcs.clone() {
+                        let child = self.field_arc(to, self.store.v(a).label);
+                        if !self.store.v(a).arcs.is_empty() {
+                            pending.push((a, child));
+                        }
+                    }
                 }
             }
             ctx.inherited_waits = ctx.operand_waits.len();
@@ -2028,20 +2033,17 @@ impl Engine {
         }
         ctx.queue.append(&mut scheduled);
         self.copying.pop();
-        // A descendant can still receive declarations while this
+        // A source can still receive declarations while this
         // receiver is running. Register it once (Go's addNotify2).
         let receiver = self.store.v(ctx.v);
         let dynamic = receiver.extra.as_ref().is_some_and(|x| x.temp_of.is_some());
         if (!receiver.in_temp || dynamic)
             && self.store.v(w).status != Status::Final
-            && let Some(path) = self.path_below(ctx.v, w)
-            && !ctx
-                .embeds
-                .iter()
-                .any(|(registered, ..)| *registered == path)
+            && !ctx.embeds.iter().any(|(registered, ..)| *registered == w)
+            && let Some(parents) = self.embedding_parents(ctx.v, w)
         {
             self.stats.counts.notifications += 1;
-            ctx.embeds.push((path, copied, placement));
+            ctx.embeds.push((w, copied, placement, parents));
         }
     }
 

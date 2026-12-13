@@ -273,7 +273,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Add constraints to live fields during comprehension and selector reads.
       Preserve loop bindings, pattern and list constraints, and legacy embedding
       permissions. Compare output and evaluation counts with Go CUE.
-- [ ] Remove the remaining resets for speculative reads, cycles, re-embedding,
+- [x] Preserve source fields during re-embedding. Run parent tasks before
+      selecting shared values. `nested_embedding_updates` compares 30 cases
+      with Go, including dynamic keys, list items and nested alternatives.
+- [ ] Remove the remaining resets for speculative reads, cycles,
       and changes to fields without a live evaluation context.
 - [x] Complete inline literals shallowly. Publish pending task errors when a selector completes a nested field.
 - [x] Complete inline conjunctions during comparisons with `_|_`. Keep loop sources shallow unless a comparison requires all fields.
