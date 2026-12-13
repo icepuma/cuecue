@@ -55,6 +55,8 @@ struct Package {
 struct Module {
     #[serde(rename = "Main", default)]
     main: bool,
+    #[serde(rename = "GoVersion", default)]
+    go_version: String,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +75,27 @@ struct File {
 }
 
 impl File {
+    // go/types uses the module language version unless a build constraint
+    // implies a version. File versions have a lower bound of Go 1.21.
+    fn go_minor(&self, pkg: &Package) -> Option<u32> {
+        use crate::go::constraint;
+        let build = self
+            .ast
+            .comments
+            .iter()
+            .flat_map(|group| &group.list)
+            .take_while(|c| c.pos() < self.ast.package)
+            .find(|c| constraint::is_go_build(&c.text));
+        if let Some(line) = build
+            && let Ok(expr) = constraint::parse(&line.text)
+            && let Some(minor) = constraint::go_minor(&expr)
+        {
+            return Some(minor.max(21));
+        }
+        let version = &pkg.module.as_ref()?.go_version;
+        version.strip_prefix("1.")?.split('.').next()?.parse().ok()
+    }
+
     fn text(&self, x: &Expr) -> &str {
         &self.src[self.positions.offset(x.pos())..self.positions.offset(x.end())]
     }

@@ -1,4 +1,4 @@
-//! Go's `go/build/constraint`: the parts go/printer uses to rewrite build lines.
+//! Go's `go/build/constraint`: build lines and their minimum language version.
 
 use std::fmt;
 
@@ -15,6 +15,29 @@ pub(crate) enum Expr {
     Not(Box<Expr>),
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
+}
+
+// go/build/constraint.GoVersion. A negation exchanges conjunction and
+// disjunction. A negated tag by itself implies no minimum version.
+pub(crate) fn go_minor(expr: &Expr) -> Option<u32> {
+    fn minimum(expr: &Expr, negated: bool) -> Option<u32> {
+        match expr {
+            Expr::Tag(_) if negated => None,
+            Expr::Tag(tag) if tag == "go1" => Some(0),
+            Expr::Tag(tag) => tag.strip_prefix("go1.")?.parse().ok(),
+            Expr::Not(x) => minimum(x, !negated),
+            Expr::And(x, y) | Expr::Or(x, y) => {
+                let left = minimum(x, negated);
+                let right = minimum(y, negated);
+                if matches!(expr, Expr::And(..)) == negated {
+                    left.min(right)
+                } else {
+                    left.max(right)
+                }
+            }
+        }
+    }
+    minimum(expr, false)
 }
 
 impl fmt::Display for Expr {
@@ -379,6 +402,21 @@ fn split_or(x: &Expr) -> Vec<Expr> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn minimum_go_version() {
+        for (tags, expected) in [
+            ("linux && go1.26", Some(26)),
+            ("go1.25 || (linux && go1.26)", Some(25)),
+            ("linux || go1.26", None),
+            ("!(linux || !go1.26)", Some(26)),
+            ("!go1.26", None),
+            ("go1", Some(0)),
+        ] {
+            let expr = super::parse(&format!("//go:build {tags}")).expect("build constraint");
+            assert_eq!(super::go_minor(&expr), expected, "{tags}");
+        }
+    }
+
     #[test]
     fn rewrites_plus_build_like_go() {
         let x = super::parse("// +build linux,386 darwin,!cgo").expect("parses");

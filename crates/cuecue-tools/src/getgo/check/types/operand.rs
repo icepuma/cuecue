@@ -109,6 +109,28 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    pub(super) fn new_arg(&mut self, arg: &'a Expr, call: &'a Expr) {
+        use super::super::initializers::{declared, is_builtin};
+        use super::constraints::Check;
+        let before = self.errors.len();
+        if is_type(self.e, self.pkg, self.file, arg) {
+            self.type_operand(arg, false);
+            if before == self.errors.len() {
+                self.defer(Check::Value(arg));
+            }
+        } else if let Expr::Ident(id) = arg.unparen()
+            && is_builtin(&id.name)
+            && !declared(self.pkg, self.file, &self.dots, self.names, &id.name)
+        {
+            self.error(arg.pos(), format!("{} (built-in) must be called", id.name));
+        } else {
+            self.initializer(arg);
+            if before == self.errors.len() {
+                self.defer(Check::Builtin(call));
+            }
+        }
+    }
+
     pub(super) fn make(&mut self, call: &'a Expr) {
         let Expr::Call {
             args,

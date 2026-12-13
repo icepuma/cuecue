@@ -1207,6 +1207,7 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
+    const BUILTINS: &[(&str, bool)] = include!("getgo/builtins.rs");
     const CONVERSIONS: &[(&str, bool)] = include!("getgo/conversions.rs");
     const TYPE_EXPR: &[(&str, bool)] = include!("getgo/typeexpr.rs");
     const EXPRESSIONS: &[(&str, bool)] = include!("getgo/expressions.rs");
@@ -1223,16 +1224,7 @@ fn get_go_declarations() -> std::io::Result<()> {
             .args(["get", "go", "--outfile", "-", "."])
             .output()
     };
-    for &(decls, valid) in GO_DECLARATIONS
-        .iter()
-        .chain(CONSTRAINTS)
-        .chain(INFERENCE)
-        .chain(CONVERSIONS)
-        .chain(TYPE_EXPR)
-        .chain(EXPRESSIONS)
-        .chain(METHODS)
-        .chain(HIGHER)
-    {
+    let check = |decls: &str, valid: bool| -> std::io::Result<()> {
         fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;
         let oracle = run("cue")?;
         let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
@@ -1249,6 +1241,20 @@ fn get_go_declarations() -> std::io::Result<()> {
         );
         assert_eq!(rust.status.code(), oracle.status.code(), "{decls}");
         assert_eq!(rust.stdout, oracle.stdout, "{decls}");
+        Ok(())
+    };
+    for &(decls, valid) in GO_DECLARATIONS
+        .iter()
+        .chain(CONSTRAINTS)
+        .chain(INFERENCE)
+        .chain(BUILTINS)
+        .chain(CONVERSIONS)
+        .chain(TYPE_EXPR)
+        .chain(EXPRESSIONS)
+        .chain(METHODS)
+        .chain(HIGHER)
+    {
+        check(decls, valid)?;
     }
     // go/types assigns defaults by iterating a map. A and B share one
     // inferred type, so either of the two assignments can fail first.
@@ -1276,6 +1282,28 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
         assert_eq!(out.stdout.as_slice(), b"");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(errors.iter().any(|e| e == &stderr), "{bin}: {stderr}");
+    }
+    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.26\n")?;
+    for (decls, valid) in [
+        ("var V=new(1)", true),
+        ("var V=new(nil)", false),
+        ("var V=new(\"a\")", true),
+        ("var V=new([]int{1})", true),
+        ("var V=len(new([2]int{}))", true),
+        ("var V=cap(new([]int{}))", false),
+        ("var V=new(1<<80)", false),
+        ("var V=append([]*int{},new(2))", true),
+        ("var V=append([]*string{},new(2))", false),
+        ("var V=len(*new(\"str\"))", true),
+        ("var V=cap(*new(\"str\"))", false),
+        ("var V=cap(new(1))", false),
+        ("var V=cap(new(\"a\"))", false),
+        ("var V=new(new(1))", true),
+        ("var V=new(func(){})", true),
+        ("var V=new(1.0)", true),
+        ("type T string;var V=new(T(\"x\"))", true),
+    ] {
+        check(decls, valid)?;
     }
     fs::remove_dir_all(dir)
 }

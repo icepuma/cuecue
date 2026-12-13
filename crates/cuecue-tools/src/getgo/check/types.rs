@@ -668,6 +668,16 @@ impl<'a> Checker<'a, '_> {
                         self.make(expr);
                         return false;
                     }
+                    if builtin == Some("new")
+                        && let Expr::Call {
+                            ellipsis: token::NO_POS,
+                            ..
+                        } = expr
+                        && let [arg] = args.as_slice()
+                    {
+                        self.new_arg(arg, expr);
+                        return false;
+                    }
                     let invalid = self.errors.len() != before;
                     for (i, arg) in args.iter().enumerate() {
                         if invalid || i == 0 && builtin == Some("new") {
@@ -680,8 +690,12 @@ impl<'a> Checker<'a, '_> {
                         && (indexed
                             || matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }))
                     {
-                        let check = self.pending(constraints::Check::Call(expr));
-                        self.delayed.insert(start, check);
+                        if matches!(builtin, Some("len" | "cap" | "copy" | "append" | "new")) {
+                            self.defer(constraints::Check::Builtin(expr));
+                        } else {
+                            let check = self.pending(constraints::Check::Call(expr));
+                            self.delayed.insert(start, check);
+                        }
                     }
                 }
                 Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, false),

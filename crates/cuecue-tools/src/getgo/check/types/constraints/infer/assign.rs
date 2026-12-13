@@ -53,6 +53,12 @@ pub(super) fn source(call: &Ty<'_>, x: &Expr) -> String {
     if let Expr::CompositeLit { typ: Some(t), .. } = x {
         return format!("{}{{}}", call.file.expression(t));
     }
+    if let Expr::FuncLit { typ, .. } = x {
+        return format!(
+            "({} literal)",
+            call.file.expression(&Expr::FuncType(typ.clone()))
+        );
+    }
     call.file.expression(x)
 }
 
@@ -157,7 +163,13 @@ impl Actual<'_> {
         } else {
             "value"
         };
-        let ty = &self.ty;
+        format!("{mode} of {}", self.ty.described_type())
+    }
+}
+
+impl Ty<'_> {
+    fn described_type(&self) -> String {
+        let ty = self;
         let kind = if ty.named().is_some() {
             let base = ty.underlying();
             let what = match base.x {
@@ -176,7 +188,7 @@ impl Actual<'_> {
         } else {
             String::new()
         };
-        format!("{mode} of {kind}type {}", ty.text())
+        format!("{kind}type {}", ty.text())
     }
 }
 
@@ -184,8 +196,8 @@ pub(super) fn constant(s: &str, text: &str, kind: Option<&str>, ty: &Ty<'_>) -> 
     let desc = match kind {
         Some(k) if s == text => format!("untyped {k} constant"),
         Some(k) => format!("untyped {k} constant {text}"),
-        None if s == text => format!("constant of type {}", ty.text()),
-        None => format!("constant {text} of type {}", ty.text()),
+        None if s == text => format!("constant of {}", ty.described_type()),
+        None => format!("constant {text} of {}", ty.described_type()),
     };
     format!("{s} ({desc})")
 }

@@ -297,6 +297,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 107 conversions and runtime size expressions. Check numeric
       bounds, pointer and slice conversions, interface constraints, nested
       errors and dynamic sizes from len, cap, min and max.
+- [x] Compare 168 built-in calls with Go CUE. Check len, cap, append,
+      copy and new. Include Go 1.25 and 1.26 module versions, variadic
+      arguments, slice element types and calls with multiple results.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

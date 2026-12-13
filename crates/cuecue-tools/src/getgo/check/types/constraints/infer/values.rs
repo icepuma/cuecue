@@ -40,16 +40,41 @@ fn basic(name: &str) -> Option<&'static Expr> {
 }
 
 impl<'a> Ty<'a> {
-    // Instantiate *E with the type of the operand of & or new.
+    fn element() -> Expr {
+        Expr::Ident(Ident {
+            name_pos: token::NO_POS,
+            name: "E".into(),
+        })
+    }
+
+    pub(super) fn variadic(self) -> Self {
+        static VARIADIC: LazyLock<Expr> = LazyLock::new(|| Expr::Ellipsis {
+            ellipsis: token::NO_POS,
+            elt: Some(Box::new(Ty::element())),
+        });
+        self.wrap(&VARIADIC)
+    }
+
     fn pointer(self) -> Self {
         static POINTER: LazyLock<Expr> = LazyLock::new(|| Expr::Star {
             star: token::NO_POS,
-            x: Box::new(Expr::Ident(Ident {
-                name_pos: token::NO_POS,
-                name: "E".into(),
-            })),
+            x: Box::new(Ty::element()),
         });
-        let mut ty = self.rebind(self.pkg, self.file, &POINTER);
+        self.wrap(&POINTER)
+    }
+
+    pub(super) fn slice(self) -> Self {
+        static SLICE: LazyLock<Expr> = LazyLock::new(|| Expr::ArrayType {
+            lbrack: token::NO_POS,
+            len: None,
+            elt: Box::new(Ty::element()),
+        });
+        self.wrap(&SLICE)
+    }
+
+    // Instantiate *E or []E with the operand or element type.
+    fn wrap(self, template: &'static Expr) -> Self {
+        let mut ty = self.rebind(self.pkg, self.file, template);
         std::rc::Rc::make_mut(&mut ty.args).insert("E", self);
         ty
     }
@@ -254,7 +279,17 @@ impl<'a> Ty<'a> {
                     );
                 }
                 match self.pkg.builtin(fun) {
-                    Some("new") => typed(self.at(args.first()?).pointer()),
+                    Some("new") => {
+                        let x = args.first()?;
+                        let ty = if super::super::super::operand::is_type(
+                            self.e, self.pkg, self.file, x,
+                        ) {
+                            self.at(x)
+                        } else {
+                            self.at(x).single(seen)?.ty
+                        };
+                        typed(ty.pointer())
+                    }
                     Some("min" | "max") => {
                         let mut best = self.at(args.first()?).single(seen)?;
                         for x in &args[1..] {
@@ -269,7 +304,9 @@ impl<'a> Ty<'a> {
                         best
                     }
                     Some("make") => typed(self.at(args.first()?)),
-                    Some("append") => self.at(args.first()?).single(seen)?,
+                    Some("append") => {
+                        typed(self.at(args.first()?).values(seen)?.into_iter().next()?.ty)
+                    }
                     Some("len" | "cap" | "copy") => typed(self.at(basic("int")?)),
                     Some(_) => return None,
                     _ => {
@@ -331,6 +368,21 @@ impl<'a> Ty<'a> {
                         typed(u.at(t))
                     }
                     Expr::Ident(n) if n.name == "string" => typed(self.at(basic("byte")?)),
+                    _ => return None,
+                }
+            }
+            Expr::Slice { x, .. } => {
+                let base = self.at(x).single(seen)?.ty;
+                let mut u = base.underlying();
+                if let Expr::Star { x, .. } = u.x {
+                    u = u.at(x).underlying();
+                }
+                match u.x {
+                    Expr::ArrayType {
+                        len: Some(_), elt, ..
+                    } => typed(u.at(elt).slice()),
+                    Expr::ArrayType { len: None, .. } => typed(base),
+                    Expr::Ident(n) if n.name == "string" => typed(base),
                     _ => return None,
                 }
             }

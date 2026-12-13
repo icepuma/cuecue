@@ -1,8 +1,10 @@
 //! Infer type arguments for calls in package initializers. Like go/types,
 //! unify typed operands first, then constraints, then untyped constants.
+mod allocation;
 mod arity;
 mod assign;
 mod bindings;
+mod builtin;
 mod conversion;
 mod make;
 use bindings::explicit_arguments;

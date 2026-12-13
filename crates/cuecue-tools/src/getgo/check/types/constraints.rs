@@ -503,6 +503,7 @@ pub(super) enum Check<'a> {
     Assignment(&'a str, Option<&'a Expr>, &'a Expr),
     Call(&'a Expr),
     Conversion(&'a Expr),
+    Builtin(&'a Expr),
     MakeSizes(&'a [Expr]),
     Value(&'a Expr),
     Key(&'a Expr),
@@ -568,12 +569,16 @@ impl Pending<'_> {
         match self.check {
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => c.call(t),
-            Check::Conversion(t) => {
+            Check::Conversion(t) | Check::Builtin(t) => {
                 if c.has_invalid_operand(t) {
                     invalid.insert(std::ptr::from_ref(t));
                     return;
                 }
-                c.conversion(t);
+                if matches!(self.check, Check::Builtin(_)) {
+                    c.builtin(t);
+                } else {
+                    c.conversion(t);
+                }
                 if errors.len() > before {
                     invalid.insert(std::ptr::from_ref(t));
                 }
