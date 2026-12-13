@@ -52,7 +52,7 @@ struct Actual<'a> {
 mod selector;
 pub(in crate::getgo::check) use selector::selector_error;
 
-impl Context<'_> {
+impl<'ctx> Context<'ctx> {
     fn single_operand<'a>(
         &'a self,
         x: &'a Expr,
@@ -62,11 +62,14 @@ impl Context<'_> {
     }
 
     fn single_operand_in<'a>(
-        &'a self,
+        &self,
         x: &'a Expr,
         usage: &str,
         seen: &mut BTreeSet<*const Expr>,
-    ) -> Result<Option<Actual<'a>>, String> {
+    ) -> Result<Option<Actual<'a>>, String>
+    where
+        'ctx: 'a,
+    {
         if self.has_invalid_operand(x) {
             return Ok(None);
         }

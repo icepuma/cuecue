@@ -1,7 +1,7 @@
 //! The parts of Go's `strconv` the Go tooling here needs.
 
+pub(crate) use cuecue_stdlib::text::strconv::quote;
 pub(crate) use cuecue_syntax::go::unquote;
-use std::fmt::Write as _;
 
 /// `strconv.IsPrint`.
 pub(crate) fn is_print(r: char) -> bool {
@@ -10,52 +10,7 @@ pub(crate) fn is_print(r: char) -> bool {
 
 /// `strconv.QuoteRune`.
 pub(crate) fn quote_rune(r: char) -> String {
-    let mut out = String::from("'");
-    append_escaped_rune(&mut out, r, '\'');
-    out.push('\'');
-    out
-}
-
-/// `strconv.Quote`.
-pub(crate) fn quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for r in s.chars() {
-        append_escaped_rune(&mut out, r, '"');
-    }
-    out.push('"');
-    out
-}
-
-/// Go's `appendEscapedRune` (neither ASCII-only nor graphic-only).
-fn append_escaped_rune(out: &mut String, r: char, quote: char) {
-    if r == quote || r == '\\' {
-        out.push('\\');
-        out.push(r);
-        return;
-    }
-    if is_print(r) {
-        out.push(r);
-        return;
-    }
-    match r {
-        '\x07' => out.push_str(r"\a"),
-        '\x08' => out.push_str(r"\b"),
-        '\x0c' => out.push_str(r"\f"),
-        '\n' => out.push_str(r"\n"),
-        '\r' => out.push_str(r"\r"),
-        '\t' => out.push_str(r"\t"),
-        '\x0b' => out.push_str(r"\v"),
-        _ => {
-            let u = u32::from(r);
-            if u < 0x20 || u == 0x7f {
-                let _ = write!(out, r"\x{u:02x}");
-            } else if u < 0x10000 {
-                let _ = write!(out, r"\u{u:04x}");
-            } else {
-                let _ = write!(out, r"\U{u:08x}");
-            }
-        }
-    }
+    cuecue_stdlib::text::strconv::quote_rune(i64::from(u32::from(r)))
 }
 
 #[cfg(test)]

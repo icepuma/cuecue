@@ -270,11 +270,17 @@ fn escape_rune(out: &mut String, c: char, quote: char, mode: Mode) {
     }
 }
 
-fn quote_with(s: &str, mode: Mode) -> String {
+fn quote_with(s: &[u8], mode: Mode) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
-    for c in s.chars() {
-        escape_rune(&mut out, c, '"', mode);
+    for chunk in s.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            escape_rune(&mut out, c, '"', mode);
+        }
+        for b in chunk.invalid() {
+            let _ = write!(out, r"\x{b:02x}");
+        }
     }
     out.push('"');
     out
@@ -282,17 +288,22 @@ fn quote_with(s: &str, mode: Mode) -> String {
 
 /// `strconv.Quote`: a double-quoted Go string literal.
 pub fn quote(s: &str) -> String {
+    quote_bytes(s.as_bytes())
+}
+
+/// Go strings can contain arbitrary bytes. Escape malformed UTF-8 byte by byte.
+pub fn quote_bytes(s: &[u8]) -> String {
     quote_with(s, Mode::Plain)
 }
 
 /// `strconv.QuoteToASCII`.
 pub fn quote_to_ascii(s: &str) -> String {
-    quote_with(s, Mode::Ascii)
+    quote_with(s.as_bytes(), Mode::Ascii)
 }
 
 /// `strconv.QuoteToGraphic`.
 pub fn quote_to_graphic(s: &str) -> String {
-    quote_with(s, Mode::Graphic)
+    quote_with(s.as_bytes(), Mode::Graphic)
 }
 
 fn quote_rune_with(r: i64, mode: Mode) -> String {
@@ -348,6 +359,10 @@ mod tests {
 
     #[test]
     fn quoting() {
+        assert_eq!(
+            quote_bytes(b"a\xff\xc2\x80\xe2\x82"),
+            r#""a\xff\u0080\xe2\x82""#
+        );
         assert_eq!(quote("a\"\n\u{7f}é\u{2028}"), r#""a\"\n\x7fé\u2028""#);
         assert_eq!(quote_to_ascii("\u{e9}\u{1f600}"), "\"\\u00e9\\U0001f600\"");
         assert_eq!(quote_rune(-1), "'�'");

@@ -1,8 +1,9 @@
-//! Array and slice literal indices follow go/types.indexedElts.
+//! Composite literal checks follow go/types.compositeLit and indexedElts.
+use super::super::Literal;
 use super::{BTreeSet, Context, Expr, Ty, assign};
 use crate::getgo::render::Bound;
 
-impl Context<'_> {
+impl<'ctx> Context<'ctx> {
     pub(in super::super) fn array_length(&mut self, length: &Expr) {
         if self.has_invalid_operand(length) {
             return;
@@ -24,25 +25,41 @@ impl Context<'_> {
         }
     }
 
-    pub(in super::super) fn indexed_elements(
+    pub(in super::super) fn literal_elements(
         &mut self,
-        literal: &Expr,
+        literal: &mut Literal<'_, '_>,
         ty: &Ty<'_>,
         elts: &[Expr],
     ) {
-        let array = ty.underlying();
-        let Expr::ArrayType { len, elt, .. } = array.x else {
-            return;
-        };
-        let limit = len.as_ref().and_then(|n| array.array_bound(n));
-        let element = array.at(elt);
+        let base = ty.underlying();
+        match base.x {
+            Expr::ArrayType { len, elt, .. } => {
+                let limit = len.as_ref().and_then(|n| base.array_bound(n));
+                self.indexed_elements(literal, &base.at(elt), limit, elts);
+            }
+            Expr::MapType { key, value, .. } => {
+                self.map_elements(literal, &base.at(key), &base.at(value), elts);
+            }
+            _ => {}
+        }
+    }
+
+    fn indexed_elements(
+        &mut self,
+        literal: &mut Literal<'_, '_>,
+        element: &Ty<'_>,
+        limit: Option<u64>,
+        elts: &[Expr],
+    ) {
         let mut visited = BTreeSet::new();
-        // The type of a variable inferred from this literal is still unresolved.
-        let mut seen = BTreeSet::from([std::ptr::from_ref(literal)]);
         let mut index = 0;
         for entry in elts {
             let (value, valid) = if let Expr::KeyValue { key, value, .. } = entry {
-                let explicit = self.index_value_in(key, limit, Some(literal));
+                let explicit = if literal.check(self, key) {
+                    self.index_value_in(key, limit, Some(literal.root))
+                } else {
+                    None
+                };
                 if let Some(n) = explicit {
                     index = n;
                 }
@@ -65,30 +82,93 @@ impl Context<'_> {
                 );
             }
             index += 1;
-            if let Expr::CompositeLit {
-                typ: None, elts, ..
-            } = value
+            self.element(literal, element, value, "array or slice literal");
+        }
+    }
+
+    fn map_elements(
+        &mut self,
+        literal: &mut Literal<'_, '_>,
+        key_type: &Ty<'_>,
+        value_type: &Ty<'_>,
+        elts: &[Expr],
+    ) {
+        let mut visited = BTreeSet::new();
+        let interface = key_type.underlying().interface() && key_type.bound().is_none();
+        for entry in elts {
+            let Expr::KeyValue { key, value, .. } = entry else {
+                literal.unused.insert(std::ptr::from_ref(entry));
+                self.error(entry.pos(), "missing key in map literal");
+                continue;
+            };
+            let Some(actual) = self.element(literal, key_type, key, "map literal") else {
+                literal.unused.insert(std::ptr::from_ref(value.as_ref()));
+                continue;
+            };
+            // Concrete keys convert to the declared type. Interface keys
+            // retain the defaulted dynamic type as part of their identity.
+            let target = if interface { &actual } else { key_type };
+            if let Expr::Ident(n) = target.underlying().x
+                && let Some((id, text)) =
+                    self.e.map_key(self.pkg, self.iota, self.file, key, &n.name)
+                && !visited.insert((interface.then(|| actual.key()), id))
             {
-                let mut nested = element.underlying();
-                if let Expr::Star { x, .. } = nested.x {
-                    nested = nested.at(x);
-                }
-                self.indexed_elements(literal, &nested, elts);
+                literal.unused.insert(std::ptr::from_ref(value.as_ref()));
+                self.error(key.pos(), format!("duplicate key {text} in map literal"));
                 continue;
             }
-            match self.single_operand_in(value, "value", &mut seen) {
-                Ok(Some(arg)) => {
-                    if let Err((pos, msg)) =
-                        assign::check_value(&self.ty(value), &arg, &element, || {
-                            "array or slice literal".into()
-                        })
-                    {
-                        self.error(pos, msg);
-                    }
-                }
-                Err(msg) => self.errors.push(msg),
-                Ok(None) => {}
-            }
+            self.element(literal, value_type, value, "map literal");
         }
+    }
+
+    fn element<'a>(
+        &mut self,
+        literal: &mut Literal<'_, '_>,
+        want: &Ty<'a>,
+        value: &'a Expr,
+        context: &str,
+    ) -> Option<Ty<'a>>
+    where
+        'ctx: 'a,
+    {
+        if let Expr::CompositeLit {
+            typ: None, elts, ..
+        } = value
+        {
+            let mut nested = want.underlying();
+            if let Expr::Star { x, .. } = nested.x {
+                nested = nested.at(x).underlying();
+            }
+            if !matches!(
+                nested.x,
+                Expr::ArrayType { .. } | Expr::MapType { .. } | Expr::StructType { .. }
+            ) {
+                self.error(
+                    value.pos(),
+                    format!("invalid composite literal element type {}", want.text()),
+                );
+                return None;
+            }
+            self.literal_elements(literal, &nested, elts);
+            return Some(want.clone());
+        }
+        if !literal.check(self, value) {
+            return None;
+        }
+        // The type of a variable inferred from this literal is still unresolved.
+        let mut seen = BTreeSet::from([std::ptr::from_ref(literal.root)]);
+        let arg = match self.single_operand_in(value, "value", &mut seen) {
+            Ok(arg) => arg?,
+            Err(msg) => {
+                self.errors.push(msg);
+                return None;
+            }
+        };
+        if let Err((pos, msg)) = assign::check_value(&self.ty(value), &arg, want, || context.into())
+        {
+            self.error(pos, msg);
+            return None;
+        }
+        Some(arg.ty)
     }
 }

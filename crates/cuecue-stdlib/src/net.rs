@@ -14,46 +14,8 @@ pub use ip::{Addr, Prefix, parse_addr, parse_prefix};
 pub use url::{abs_url, path_escape, path_unescape, query_escape, query_unescape, url};
 
 use crate::StdError;
+pub(crate) use crate::text::strconv::quote_bytes as quote;
 use dashu_int::{IBig, UBig};
-use std::fmt::Write as _;
-
-/// Go's `strconv.Quote` of possibly invalid UTF-8.
-pub(crate) fn quote(s: &[u8]) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for chunk in s.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            match c {
-                '"' | '\\' => {
-                    out.push('\\');
-                    out.push(c);
-                }
-                '\x07' => out.push_str("\\a"),
-                '\x08' => out.push_str("\\b"),
-                '\x0c' => out.push_str("\\f"),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                '\x0b' => out.push_str("\\v"),
-                c if c < ' ' || c == '\x7f' => {
-                    let _ = write!(out, "\\x{:02x}", u32::from(c));
-                }
-                c if !cuecue_syntax::literal::is_print(c) => {
-                    let _ = match u32::from(c) {
-                        n @ ..0x10000 => write!(out, "\\u{n:04x}"),
-                        n => write!(out, "\\U{n:08x}"),
-                    };
-                }
-                c => out.push(c),
-            }
-        }
-        for b in chunk.invalid() {
-            let _ = write!(out, "\\x{b:02x}");
-        }
-    }
-    out.push('"');
-    out
-}
 
 /// A CUE `#IP` argument.
 #[derive(Clone, Copy, Debug)]

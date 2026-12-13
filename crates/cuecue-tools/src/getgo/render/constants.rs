@@ -245,14 +245,17 @@ impl Number {
         }
     }
 
-    fn show(&self) -> String {
+    fn reduced_fraction(&self) -> (IBig, IBig) {
         if self.binary_exp.is_some() {
-            return self.clone().into_fraction().show();
+            return self.clone().into_fraction().reduced_fraction();
         }
         let gcd = IBig::from((&self.n).gcd(&self.d));
         let gcd = if self.d < IBig::ZERO { -gcd } else { gcd };
-        let n = &self.n / &gcd;
-        let d = &self.d / gcd;
+        (&self.n / &gcd, &self.d / gcd)
+    }
+
+    fn show(&self) -> String {
+        let (n, d) = self.reduced_fraction();
         if d == IBig::ONE {
             n.to_string()
         } else {
@@ -379,6 +382,17 @@ impl Number {
 }
 
 impl Constant {
+    // go/constant.stringVal.String quotes arbitrary bytes and limits the
+    // diagnostic to 72 runes, including the trailing ellipsis.
+    fn string_diagnostic(bytes: &[u8]) -> String {
+        let mut text = cuecue_stdlib::text::strconv::quote_bytes(bytes);
+        if text.chars().count() > 72 {
+            text = text.chars().take(69).collect();
+            text.push_str("...");
+        }
+        text
+    }
+
     // Each component rounds separately after a typed operation.
     fn converted(self, base: Option<&str>) -> Option<Self> {
         if let Some("complex64" | "complex128") = base {
@@ -867,6 +881,54 @@ impl super::Extractor<'_> {
         writer.inherited = inherited.map(|pos| file.positions.position(pos));
         let value = writer.evaluate(Scope { pkg, file }, x, iota, &mut BTreeSet::new());
         writer.constant_error.map_or(Ok(value), Err)
+    }
+
+    /// go/types.keyVal after assignment to the map key type. The caller
+    /// supplies the defaulted basic type for interface keys and checks
+    /// dynamic type identity separately.
+    pub(in crate::getgo) fn map_key(
+        &self,
+        pkg: &crate::getgo::Package,
+        iota: usize,
+        file: &crate::getgo::File,
+        x: &Expr,
+        target: &str,
+    ) -> Option<(impl Ord + use<>, String)> {
+        #[derive(Eq, Ord, PartialEq, PartialOrd)]
+        enum Key {
+            Bool(bool),
+            String(Vec<u8>),
+            Real((IBig, IBig)),
+            Complex((IBig, IBig), (IBig, IBig)),
+        }
+
+        let (value, _) = self.optional_constant(pkg, iota, None, file, x).ok()??;
+        match value.converted(Some(target))? {
+            Constant::Bool(b) if target == "bool" => Some((Key::Bool(b), b.to_string())),
+            Constant::Str(bytes) if target == "string" => {
+                let text = Constant::string_diagnostic(&bytes);
+                Some((Key::String(bytes), text))
+            }
+            Constant::Num(n) if super::numeric(target) => {
+                if !matches!(target, "float32" | "float64") {
+                    let bits = self.target.basic(target)?.size? * 8;
+                    n.representable(bits, target.starts_with("int") || target == "rune")
+                        .ok()?;
+                }
+                Some((Key::Real(n.reduced_fraction()), n.diagnostic()))
+            }
+            v @ Constant::Complex(..) if matches!(target, "complex64" | "complex128") => {
+                let text = v.diagnostic().1;
+                let (re, im) = v.parts()?;
+                let key = if im.n == IBig::ZERO {
+                    Key::Real(re.reduced_fraction())
+                } else {
+                    Key::Complex(re.reduced_fraction(), im.reduced_fraction())
+                };
+                Some((key, text))
+            }
+            _ => None,
+        }
     }
 
     pub(in crate::getgo) fn negative_shift_count(

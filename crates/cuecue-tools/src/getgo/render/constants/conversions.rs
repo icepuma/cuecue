@@ -1,5 +1,5 @@
 //! Type identity and representability checks shared by Go constant operations.
-use super::super::{Extractor, numeric, quote};
+use super::super::{Extractor, numeric};
 use super::{
     BTreeSet, Constant, ConstantType, Expr, IBig, Scope, Writer, basic, constant_description,
 };
@@ -51,7 +51,7 @@ impl Constant {
                 format!("({} + {}i)", re.diagnostic(), im.diagnostic()),
             ),
             Self::Bool(b) => ("bool", b.to_string()),
-            Self::Str(b) => ("string", quote(&String::from_utf8_lossy(b))),
+            Self::Str(b) => ("string", Self::string_diagnostic(b)),
         }
     }
 

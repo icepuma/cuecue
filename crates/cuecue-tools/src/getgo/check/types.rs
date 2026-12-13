@@ -731,29 +731,9 @@ impl<'a> Checker<'a, '_> {
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {
                         self.composite_type(t);
-                        constraints::field_keys(
-                            self.e,
-                            self.pkg,
-                            self.file,
-                            t,
-                            elts,
-                            &mut self.checks.field_keys,
-                        );
-                    }
-                    for elt in elts {
-                        if let Expr::KeyValue { key, value, .. } = elt
-                            && self
-                                .checks
-                                .field_keys
-                                .contains(&std::ptr::from_ref(key.as_ref()))
-                        {
-                            self.initializer(value);
-                        } else {
-                            self.initializer(elt);
-                        }
-                    }
-                    if typ.is_some() {
-                        self.defer(constraints::Check::Literal(expr));
+                        self.literal(expr, t, elts);
+                    } else {
+                        self.error(expr.pos(), "missing type in composite literal");
                     }
                 }
                 Expr::FuncLit { typ, .. } => self.signature(typ),

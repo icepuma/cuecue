@@ -68,53 +68,99 @@ pub(super) fn underlying_expr<'a>(
     Ty::new(e, pkg, file, t, invalid).underlying().x
 }
 
-// A nested map or array element can omit its literal type. Carry its
-// element type down so struct labels never enter name resolution.
-pub(super) fn field_keys(
-    e: &Extractor,
-    pkg: &Package,
-    file: &File,
-    t: &Expr,
-    elts: &[Expr],
-    keys: &mut BTreeSet<*const Expr>,
-) {
-    fn walk(ty: &Ty<'_>, elts: &[Expr], keys: &mut BTreeSet<*const Expr>) {
-        let mut ty = ty.underlying();
-        if let Expr::Star { x, .. } = ty.x {
-            ty = ty.at(x).underlying();
+// A map key must succeed before the checker visits its value. Keep
+// expression checks with their operands, including in elided literals.
+type Operands<'a> = BTreeMap<*const Expr, Vec<Pending<'a>>>;
+
+impl<'a> Checker<'a, '_> {
+    pub(super) fn literal(&mut self, root: &'a Expr, typ: &'a Expr, elts: &'a [Expr]) {
+        if elts.is_empty() {
+            return;
         }
-        let nested = |t, value: &Expr, keys: &mut BTreeSet<_>| {
-            if let Expr::CompositeLit {
-                typ: None, elts, ..
-            } = value
-            {
-                walk(&ty.at(t), elts, keys);
-            }
-        };
+        let mut operands = Operands::new();
+        let invalid = BTreeSet::new();
+        let ty = Ty::new(self.e, self.pkg, self.file, typ, &invalid);
+        self.literal_inputs(&ty, elts, &mut operands);
+        self.defer(Check::Literal(root, operands));
+    }
+
+    fn literal_inputs(&mut self, ty: &Ty<'_>, elts: &'a [Expr], checks: &mut Operands<'a>) {
+        let mut base = ty.underlying();
+        if let Expr::Star { x, .. } = base.x {
+            base = base.at(x).underlying();
+        }
         for elt in elts {
             let (key, value) = match elt {
                 Expr::KeyValue { key, value, .. } => (Some(key.as_ref()), value.as_ref()),
                 _ => (None, elt),
             };
-            match ty.x {
-                Expr::ArrayType { elt, .. } => nested(elt, value, keys),
+            match base.x {
+                Expr::ArrayType { elt, .. } => {
+                    if let Some(k) = key {
+                        self.literal_input(k, None, checks);
+                    }
+                    self.literal_input(value, Some(base.at(elt)), checks);
+                }
                 Expr::MapType {
                     key: k, value: v, ..
                 } => {
                     if let Some(key) = key {
-                        nested(k, key, keys);
+                        self.literal_input(key, Some(base.at(k)), checks);
+                        self.literal_input(value, Some(base.at(v)), checks);
                     }
-                    nested(v, value, keys);
                 }
                 _ => {
-                    if let Some(key) = key {
-                        keys.insert(std::ptr::from_ref(key));
+                    if let Some(k) = key {
+                        self.checks.field_keys.insert(std::ptr::from_ref(k));
                     }
+                    self.initializer(value);
                 }
             }
         }
     }
-    walk(&Ty::new(e, pkg, file, t, &BTreeSet::new()), elts, keys);
+
+    fn literal_input(&mut self, x: &'a Expr, hint: Option<Ty<'_>>, checks: &mut Operands<'a>) {
+        if let (
+            Some(ty),
+            Expr::CompositeLit {
+                typ: None, elts, ..
+            },
+        ) = (hint, x)
+        {
+            self.literal_inputs(&ty, elts, checks);
+            return;
+        }
+        let start = self.delayed.len();
+        let before = self.errors.len();
+        let outer = std::mem::replace(&mut self.in_argument, true);
+        self.initializer(x);
+        self.in_argument = outer;
+        self.defer_operand_errors(before);
+        if self.delayed.len() > start {
+            checks.insert(std::ptr::from_ref(x), self.delayed.split_off(start));
+        }
+    }
+}
+
+struct Literal<'a, 'b> {
+    root: &'a Expr,
+    operands: Operands<'a>,
+    unused: &'b mut BTreeSet<*const Expr>,
+}
+
+impl Literal<'_, '_> {
+    fn check(&mut self, c: &mut Context<'_>, x: &Expr) -> bool {
+        let Some(tasks) = self.operands.remove(&std::ptr::from_ref(x)) else {
+            return !c.has_invalid_operand(x);
+        };
+        // A bad element does not invalidate the enclosing literal's type.
+        let mut invalid = c.invalid.clone();
+        let before = c.errors.len();
+        for task in tasks {
+            task.run(c.e, c.pkg, &mut invalid, self.unused, c.errors);
+        }
+        before == c.errors.len()
+    }
 }
 
 pub(super) fn parameters(list: &FieldList) -> impl Iterator<Item = (&str, &Expr)> {
@@ -583,7 +629,7 @@ pub(super) enum Check<'a> {
     Assertion(&'a Expr, Vec<String>),
     MakeSize(&'a Expr, Option<&'a Expr>),
     ArrayLength(&'a Expr),
-    Literal(&'a Expr),
+    Literal(&'a Expr, Operands<'a>),
     Value(&'a Expr),
     Key(&'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
@@ -679,14 +725,19 @@ impl Pending<'_> {
                     invalid.insert(std::ptr::from_ref(len));
                 }
             }
-            Check::Literal(literal) => {
+            Check::Literal(literal, operands) => {
                 let Expr::CompositeLit {
                     typ: Some(t), elts, ..
                 } = literal
                 else {
                     unreachable!()
                 };
-                c.indexed_elements(literal, &c.ty(t), elts);
+                let mut state = Literal {
+                    root: literal,
+                    operands,
+                    unused: unused_args,
+                };
+                c.literal_elements(&mut state, &c.ty(t), elts);
             }
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => {
