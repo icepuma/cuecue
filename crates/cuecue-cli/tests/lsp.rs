@@ -32,14 +32,17 @@ fn edit(line: u32, start: u32, end: u32, text: &str) -> Value {
         "end":{"line":line,"character":end}},"newText":text})
 }
 
-fn editor(args: &[&str]) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_cuecue"))
+fn server() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cuecue"));
+    command
         .arg("lsp")
-        .args(args)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(Stdio::piped());
+    command
+}
+
+fn editor(args: &[&str]) {
+    let mut child = server().args(args).spawn().unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
     send(
@@ -134,20 +137,22 @@ fn module_session(dir: &std::path::Path, messages: &[Value]) -> Vec<Value> {
 }
 
 fn session(dir: &std::path::Path, messages: &[Value], action_support: &Value) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_cuecue"))
-        .arg("lsp")
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    exchange(
+        dir,
+        messages,
+        &json!({"capabilities":{
+            "workspace":{"workspaceEdit":{"documentChanges":true}},
+            "textDocument":{"rename":{"prepareSupport":true},"codeAction":action_support}
+        }}),
+    )
+}
+
+fn exchange(dir: &std::path::Path, messages: &[Value], initialize: &Value) -> Vec<Value> {
+    let mut child = server().current_dir(dir).spawn().unwrap();
     let mut input = child.stdin.take().unwrap();
     send(
         &mut input,
-        json!({"method":"initialize","id":"init","params":{"capabilities":{
-            "workspace":{"workspaceEdit":{"documentChanges":true}},
-            "textDocument":{"rename":{"prepareSupport":true},"codeAction":action_support}
-        }}}),
+        json!({"method":"initialize","id":"init","params":initialize}),
     );
     send(&mut input, json!({"method":"initialized","params":{}}));
     for message in messages {
@@ -383,4 +388,269 @@ fn code_actions_and_versioned_resolution() {
     toggle["edit"] = workspace_edit(5, vec![edit(3, 6, 7, ""), edit(3, 35, 36, "")]);
     assert_eq!(replies[2]["id"], "resolved");
     assert_eq!(replies[2]["result"], toggle);
+}
+
+#[test]
+fn workspace_folder_watch_registration() {
+    let dir = std::env::temp_dir().join(format!("cuecue workspace {}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let uri = format!("file://{}", dir.display()).replace(' ', "%20");
+    let folder = json!({"name":"workspace","uri":uri});
+    let virtual_folder = json!({"name":"virtual","uri":"untitled:project"});
+    let change = |added: &[Value], removed: &[Value]| {
+        json!({
+            "method":"workspace/didChangeWorkspaceFolders",
+            "params":{"event":{"added":added,"removed":removed}}
+        })
+    };
+    let real = std::slice::from_ref(&folder);
+    let add = change(real, &[]);
+    let remove = change(&[], real);
+    let ack = |id: i32| json!({"id":id,"result":null});
+    let replies = exchange(
+        &dir,
+        &[
+            ack(1),
+            add.clone(),
+            change(&[virtual_folder], &[]),
+            remove.clone(),
+            ack(2),
+            ack(3),
+            remove,
+            add,
+            ack(4),
+            ack(5),
+        ],
+        &json!({"rootUri":uri,"capabilities":{"workspace":{
+        "didChangeWatchedFiles":{"dynamicRegistration":true}}}}),
+    );
+    let passive = exchange(
+        &dir,
+        &[],
+        &json!({"workspaceFolders":[folder],"capabilities":{}}),
+    );
+    std::fs::remove_dir(dir).unwrap();
+    assert_eq!(
+        replies[0]["result"]["capabilities"]["workspace"]["workspaceFolders"],
+        json!({"supported":true,"changeNotifications":"workspace/didChangeWorkspaceFolders"})
+    );
+    assert!(replies.iter().any(|m| m["method"] == "window/logMessage"
+        && m["params"]
+            == json!({
+        "type":2,"message":"skip adding virtual folder \"untitled:project\""})));
+
+    let requests = |messages: &[Value]| {
+        messages
+            .iter()
+            .filter(|m| m.get("id").is_some() && m.get("method").is_some())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(requests(&passive), Vec::<Value>::new());
+    let method = "workspace/didChangeWatchedFiles";
+    let watch = json!([{"globPattern":"**/*.{cue,json,yaml,yml}","kind":7}]);
+    let register = |id: i32, generation: i32, watchers: &Value| {
+        json!({
+            "jsonrpc":"2.0","id":id,"method":"client/registerCapability",
+            "params":{"registrations":[{"id":format!("{method}-{generation}"),"method":method,
+                "registerOptions":{"watchers":watchers}}]}
+        })
+    };
+    let unregister = |id: i32, generation: i32| {
+        json!({
+            "jsonrpc":"2.0","id":id,"method":"client/unregisterCapability",
+            "params":{"unregisterations":[{"id":format!("{method}-{generation}"),"method":method}]}
+        })
+    };
+    // The replacement is active before the old registration is dropped.
+    // Repeated additions and removals must not alter the current generation.
+    assert_eq!(
+        requests(&replies),
+        vec![
+            register(1, 1, &watch),
+            register(2, 2, &json!([])),
+            unregister(3, 1),
+            register(4, 3, &watch),
+            unregister(5, 2)
+        ]
+    );
+}
+
+#[test]
+fn configured_watches_follow_module_dependencies() {
+    use std::collections::BTreeSet;
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("cuecue watches {}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for sub in ["cue.mod", "app/x", "lib/q"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    fs::write(
+        dir.join("cue.mod/module.cue"),
+        "module: \"ex.test/p@v0\"\nlanguage:version:\"v0.18.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("lib/q/a.cue"), "package q\nport:42\n").unwrap();
+    let source = "package x\nimport \"ex.test/p/lib/q\"\nvalue:q.port\n";
+    fs::write(dir.join("app/x/a.cue"), source).unwrap();
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let file = format!("{root}/app/x/a.cue");
+    let caps = json!({"workspaceFolders":[{"name":"m","uri":root}],
+        "capabilities":{"workspace":{"configuration":true,
+        "didChangeConfiguration":{"dynamicRegistration":true},
+        "didChangeWatchedFiles":{"dynamicRegistration":true}}}});
+    let replies = exchange(
+        &dir,
+        &[
+            json!({"id":1,"result":null}),
+            json!({"id":2,"result":[{"subdirWatchPatterns":"on"}]}),
+            open(&file, source, 1),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":file}}}),
+            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":format!("{root}/app"),"type":3}]}}),
+            json!({"method":"workspace/didChangeConfiguration","params":{"settings":{}}}),
+            json!({"id":8,"result":[{"subdirWatchPatterns":"off"}]}),
+            json!({"id":9,"result":[{}]}),
+        ],
+        &caps,
+    );
+    fs::remove_dir_all(&dir).unwrap();
+    let request = |id: u64| replies.iter().find(|r| r["id"] == id).unwrap();
+    assert_eq!(
+        request(1)["params"]["registrations"][0]["method"],
+        "workspace/didChangeConfiguration"
+    );
+    let scoped = json!({"items":[{"section":"cuelsp","scopeUri":root}]});
+    assert_eq!(request(2)["params"], scoped);
+    assert_eq!(
+        request(8)["params"],
+        json!({"items":[{"section":"cuelsp"}]})
+    );
+    assert_eq!(request(9)["params"], scoped);
+    let patterns = |id| {
+        request(id)["params"]["registrations"][0]["registerOptions"]["watchers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["globPattern"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let mut expected = BTreeSet::from(["**/*.{cue,json,yaml,yml}".to_owned()]);
+    assert_eq!(patterns(3), expected);
+    assert_eq!(patterns(10), expected);
+    expected.insert(dir.display().to_string());
+    for name in ["cue.mod", "lib", "lib/q"] {
+        expected.insert(dir.join(name).display().to_string());
+    }
+    assert_eq!(patterns(6), expected);
+    for name in ["app", "app/x"] {
+        expected.insert(dir.join(name).display().to_string());
+    }
+    assert_eq!(patterns(4), expected);
+}
+
+#[test]
+fn edit_cancels_pending_errors() {
+    let dir = std::env::temp_dir();
+    let uri = "untitled:changes";
+    let replies = exchange(
+        &dir,
+        &[
+            open(uri, "invalid: {", 1),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"valid: 1"}]}}),
+            request("check", "hover", uri, 0, 1),
+        ],
+        &json!({"initializationOptions":{"diagnosticsDelay":"1s"}}),
+    );
+    assert_eq!(replies[1]["id"], "check");
+}
+
+#[test]
+fn workspace_progress_and_invalid_settings() {
+    let dir = std::env::temp_dir();
+    let replies = exchange(
+        &dir,
+        &[
+            json!({"id":1,"result":null}),
+            json!({"method":"workspace/didChangeConfiguration","params":{}}),
+            json!({"id":2,"error":{"code":-32601,"message":"progress unavailable"}}),
+        ],
+        &json!({"initializationOptions":{"verboseWorkDoneProgress":true,"subdirWatchPatterns":"bad","foo":true},
+        "capabilities":{"window":{"workDoneProgress":true}}}),
+    );
+    assert_eq!(
+        replies[1]["params"],
+        json!({"type":1,"message":"Invalid settings: parsing setting \"subdirWatchPatterns\": invalid option \"bad\" for enum; unexpected setting \"foo\""})
+    );
+    assert_eq!(replies[2]["method"], "window/workDoneProgress/create");
+    let token = &replies[2]["params"]["token"];
+    assert_eq!(
+        replies[3]["params"],
+        json!({"token":token,"value":{"kind":"begin","title":"diagnosing initial workspace load","message":"Calculating diagnostics for initial workspace load..."}})
+    );
+    assert_eq!(
+        replies[4]["params"],
+        json!({"token":token,"value":{"kind":"end","message":"Done."}})
+    );
+    assert_eq!(replies[5]["method"], "window/workDoneProgress/create");
+    assert_eq!(replies[6]["id"], "stop");
+}
+
+#[test]
+fn watched_changes_invalidate_siblings_and_keep_unsaved_values() {
+    let dir = std::env::temp_dir().join(format!("cuecue-refresh-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let disk = dir.join("a.cue");
+    std::fs::write(&disk, "package p\nx:1\n").unwrap();
+    let a = format!("file://{}", disk.display());
+    let b = format!("file://{}/b.cue", dir.display());
+    let mut child = server().current_dir(&dir).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    send(
+        &mut input,
+        json!({"method":"initialize","params":{"initializationOptions":{"diagnosticsDelay":"0s"}},"id":"init"}),
+    );
+    assert_eq!(receive(&mut output)["id"], "init");
+    send(&mut input, json!({"method":"initialized","params":{}}));
+    send(&mut input, open(&b, "package p\ny:x\n", 7));
+    assert_eq!(receive(&mut output)["params"]["diagnostics"], json!([]));
+    let change = json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":a,"type":2}]}});
+    std::fs::write(&disk, "package p\nz:3\n").unwrap();
+    send(&mut input, change.clone());
+    send(&mut input, request("missing", "hover", &b, 1, 2));
+    let diagnostic = receive(&mut output);
+    assert_eq!(diagnostic["params"]["uri"], b);
+    assert_eq!(diagnostic["params"]["version"], 7);
+    assert!(
+        diagnostic["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not found")
+    );
+    assert_eq!(receive(&mut output)["id"], "missing");
+    send(&mut input, open(&a, "package p\nx:2\n", 1));
+    for _ in 0..2 {
+        assert_eq!(receive(&mut output)["params"]["diagnostics"], json!([]));
+    }
+    std::fs::write(&disk, "package p\nx:4\n").unwrap();
+    send(&mut input, change);
+    send(&mut input, request("overlay", "hover", &b, 1, 2));
+    assert_eq!(
+        receive(&mut output)["result"]["contents"]["value"],
+        "Unified with: `2`"
+    );
+    send(
+        &mut input,
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":a}}}),
+    );
+    assert_eq!(receive(&mut output)["params"]["uri"], a);
+    send(&mut input, request("disk", "hover", &b, 1, 2));
+    assert_eq!(
+        receive(&mut output)["result"]["contents"]["value"],
+        "Unified with: `4`"
+    );
+    send(&mut input, json!({"method":"shutdown","id":9}));
+    send(input, json!({"method":"exit"}));
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
 }

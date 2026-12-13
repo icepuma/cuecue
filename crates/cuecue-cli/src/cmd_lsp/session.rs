@@ -1,9 +1,13 @@
 //! JSON-RPC framing and per-editor document overlays.
+use super::{package::path, workspace::Workspace};
 use cuecue_format::{Node, NodeId};
 use cuecue_tools::{SourceFile, astutil};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::sync::mpsc;
+use std::time::Instant;
+use std::{borrow::Cow, path::PathBuf};
 
 fn read(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut length = None;
@@ -70,6 +74,7 @@ pub(super) struct Document {
     pub text: String,
     pub version: i64,
     diagnostics: Vec<Value>,
+    pending: bool,
 }
 
 #[derive(Default)]
@@ -79,50 +84,134 @@ pub(super) struct Session {
     pub docs: BTreeMap<String, Document>,
     pub document_changes: bool,
     pub delay_actions: bool,
-    notifications: Vec<Value>,
+    workspace: Workspace,
+    deadline: Option<Instant>,
 }
 
-type Reply = Result<Value, (i32, &'static str)>;
-const INVALID: (i32, &str) = (-32602, "Invalid params");
-const UNKNOWN: (i32, &str) = (-32601, "Method not found");
+type Error = (i32, Cow<'static, str>);
+type Reply = Result<Value, Error>;
+const INVALID: Error = (-32602, Cow::Borrowed("Invalid params"));
+const UNKNOWN: Error = (-32601, Cow::Borrowed("Method not found"));
 
-pub(super) fn run(reader: impl Read, mut out: impl Write) -> io::Result<()> {
-    let mut input = BufReader::new(reader);
+// Keep at most one incoming frame queued. The session can publish
+// diagnostics after a quiet period even when the editor stops sending.
+type Frame = io::Result<serde_json::Result<Value>>;
+fn incoming(reader: impl Read + Send + 'static) -> io::Result<mpsc::Receiver<Frame>> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("lsp-input".into())
+        .spawn(move || {
+            let mut input = BufReader::new(reader);
+            loop {
+                let frame = match read(&mut input) {
+                    Ok(Some(body)) => serde_json::from_slice::<Value>(&body),
+                    Ok(None) => break,
+                    Err(err) => {
+                        let _ = tx.send(Err(err));
+                        break;
+                    }
+                };
+                let exit = frame.as_ref().is_ok_and(|msg| msg["method"] == "exit");
+                if tx.send(Ok(frame)).is_err() || exit {
+                    break;
+                }
+            }
+        })?;
+    Ok(rx)
+}
+
+// Wait for the editor to create the progress token. Preserve concurrent
+// messages in arrival order. Reporting is optional if the client stalls.
+fn acknowledge(id: u64, input: &mpsc::Receiver<Frame>, queued: &mut VecDeque<Frame>) -> bool {
+    let until = Instant::now() + std::time::Duration::from_secs(2);
+    while queued.len() < 16 && Instant::now() < until {
+        let Ok(frame) = input.recv_timeout(until.saturating_duration_since(Instant::now())) else {
+            break;
+        };
+        if let Ok(Ok(reply)) = &frame
+            && reply.get("method").is_none()
+            && reply["id"] == id
+        {
+            return reply.get("result").is_some();
+        }
+        queued.push_back(frame);
+    }
+    false
+}
+
+pub(super) fn run(reader: impl Read + Send + 'static, mut out: impl Write) -> io::Result<()> {
+    let input = incoming(reader)?;
+    let mut queued = VecDeque::new();
     let mut session = Session {
         cache: std::sync::Arc::new(cuecue::ParseCache::new(128)),
         ..Session::default()
     };
-    while let Some(body) = read(&mut input)? {
-        let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
+    loop {
+        let frame = if let Some(frame) = queued.pop_front() {
+            frame
+        } else if let Some(deadline) = session.deadline {
+            match input.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(frame) => frame,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    session.deadline = None;
+                    for (uri, doc) in &mut session.docs {
+                        if std::mem::take(&mut doc.pending) {
+                            send(&mut out, &doc.publish(uri))?;
+                        }
+                    }
+                    continue;
+                }
+            }
+        } else if let Ok(frame) = input.recv() {
+            frame
+        } else {
+            break;
+        };
+        let Ok(msg) = frame? else {
             send(
                 &mut out,
                 &json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
             )?;
             continue;
         };
-        let Some(method) = msg["method"].as_str() else {
-            if msg.get("result").is_none() && msg.get("error").is_none() {
-                send(
-                    &mut out,
-                    &json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}),
-                )?;
+        if let Some(method) = msg["method"].as_str() {
+            if method == "exit" {
+                break;
             }
-            continue;
-        };
-        if method == "exit" {
-            break;
+            if method == "initialized" && session.state == State::Starting {
+                session.workspace.register_configuration();
+            }
+            let progress = session.workspace.progress(method);
+            for notification in session.workspace.outbox.drain(..) {
+                send(&mut out, &notification)?;
+            }
+            let progress =
+                progress.filter(|p| p.id.is_none_or(|id| acknowledge(id, &input, &mut queued)));
+            if let Some(p) = &progress {
+                send(&mut out, &p.begin)?;
+            }
+            let reply = session.handle(method, &msg["params"]);
+            session.workspace.finish(progress, method);
+            if let Some(id) = msg.get("id") {
+                let response = match reply {
+                    Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                    Err((code, message)) => {
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+                    }
+                };
+                send(&mut out, &response)?;
+            }
+        } else if msg.get("result").is_some() || msg.get("error").is_some() {
+            session.workspace.response(&msg);
+            session.workspace.finish(None, "");
+        } else {
+            send(
+                &mut out,
+                &json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}),
+            )?;
         }
-        let reply = session.handle(method, &msg["params"]);
-        if let Some(id) = msg.get("id") {
-            let response = match reply {
-                Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-                Err((code, message)) => {
-                    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
-                }
-            };
-            send(&mut out, &response)?;
-        }
-        for notification in session.notifications.drain(..) {
+        for notification in session.workspace.outbox.drain(..) {
             send(&mut out, &notification)?;
         }
     }
@@ -133,6 +222,7 @@ impl Session {
     fn handle(&mut self, method: &str, p: &Value) -> Reply {
         match (&self.state, method) {
             (State::New, "initialize") => {
+                self.workspace.initialize(p).map_err(|e| (0, e.into()))?;
                 self.state = State::Starting;
                 self.document_changes = p
                     .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
@@ -147,24 +237,38 @@ impl Session {
                     json!(true)
                 };
                 return Ok(json!({"serverInfo":{"name":"cuelsp","version":"v0.18.0"},
-                    "capabilities":{"textDocumentSync":{"change":2,"openClose":true,"save":{"includeText":false}},
+                    "capabilities":{"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":"workspace/didChangeWorkspaceFolders"}},
+                    "textDocumentSync":{"change":2,"openClose":true,"save":{"includeText":false}},
                     "codeActionProvider":actions,"documentFormattingProvider":true,"documentSymbolProvider":true,
                     "definitionProvider":true,"referencesProvider":true,"renameProvider":rename,
                     "hoverProvider":true,"completionProvider":{"triggerCharacters":["."]}}}));
             }
             (State::Starting, "initialized") => {
                 self.state = State::Ready;
+                self.workspace.initialized();
                 return Ok(Value::Null);
             }
             (State::Ready | State::Starting, "shutdown") => {
                 self.state = State::Shutdown;
+                self.deadline = None;
                 return Ok(Value::Null);
             }
-            (State::Shutdown, _) | (_, "initialize") => return Err((-32600, "Invalid Request")),
+            (State::Shutdown, _) | (_, "initialize") => {
+                return Err((-32600, "Invalid Request".into()));
+            }
             (State::Ready, _) => (),
-            _ => return Err((-32002, "Server not initialized")),
+            _ => return Err((-32002, "Server not initialized".into())),
+        }
+        if method == "workspace/didChangeWorkspaceFolders" {
+            self.workspace.change(&p["event"]);
+            return Ok(Value::Null);
+        }
+        if method == "workspace/didChangeConfiguration" {
+            self.workspace.configure();
+            return Ok(Value::Null);
         }
         if method == "workspace/didChangeWatchedFiles" {
+            self.workspace.disk_changes(&p["changes"]);
             self.refresh(None);
             return Ok(Value::Null);
         }
@@ -210,7 +314,8 @@ impl Session {
             }
             "textDocument/didClose" => {
                 self.docs.remove(uri);
-                self.notifications.push(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[]}}));
+                self.workspace.close(uri);
+                self.workspace.outbox.push(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[]}}));
             }
             "textDocument/didSave" => (),
             _ => return self.request(uri, method, p),
@@ -220,21 +325,38 @@ impl Session {
     }
 
     fn refresh(&mut self, changed: Option<&str>) {
+        let mut files = Vec::new();
         let updates = self
             .docs
             .iter()
             .filter_map(|(uri, doc)| {
-                let diagnostics = self.diagnostics(uri, &doc.text);
+                let diagnostics = self.diagnostics(uri, &doc.text, &mut files);
                 (changed == Some(uri.as_str()) || diagnostics != doc.diagnostics)
                     .then(|| (uri.clone(), diagnostics))
             })
             .collect::<Vec<_>>();
+        self.workspace.track(files);
         for (uri, diagnostics) in updates {
             if let Some(doc) = self.docs.get_mut(&uri) {
-                self.notifications.push(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":doc.version,"diagnostics":diagnostics}}));
                 doc.diagnostics = diagnostics;
+                doc.pending =
+                    !doc.diagnostics.is_empty() && !self.workspace.settings.delay.is_zero();
+                if !doc.pending {
+                    self.workspace.outbox.push(doc.publish(&uri));
+                }
             }
         }
+        self.deadline = self
+            .docs
+            .values()
+            .any(|d| d.pending)
+            .then(|| Instant::now() + self.workspace.settings.delay);
+    }
+}
+
+impl Document {
+    fn publish(&self, uri: &str) -> Value {
+        json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":self.version,"diagnostics":self.diagnostics}})
     }
 }
 
@@ -267,7 +389,10 @@ pub(super) fn range(src: &str, start: usize, end: usize) -> Value {
 }
 
 impl Session {
-    fn diagnostics(&self, uri: &str, src: &str) -> Vec<Value> {
+    fn diagnostics(&self, uri: &str, src: &str, files: &mut Vec<PathBuf>) -> Vec<Value> {
+        if self.workspace.dynamic {
+            files.extend(path(uri));
+        }
         let parsed = cuecue_syntax::parse_file(src, cuecue_syntax::FileId(0));
         if !parsed.diagnostics.is_empty() {
             return parsed.diagnostics.iter().map(|d|json!({"severity":1,"source":"cue","message":d.message,"range":range(src,d.span.start as usize,d.span.end as usize)})).collect();
@@ -281,6 +406,17 @@ impl Session {
                 ];
             }
         };
+        if self.workspace.dynamic
+            && let Some(inst) = &package.instance
+        {
+            let deps = inst.dependencies();
+            files.extend(
+                deps.files
+                    .iter()
+                    .chain(&deps.embedded)
+                    .map(|p| package.root.join(p)),
+            );
+        }
         let display = if package.instance.is_some() {
             format!("./{}", package.key.rsplit('/').next().unwrap_or_default())
         } else {

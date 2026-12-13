@@ -5,6 +5,8 @@ mod navigation;
 mod organize;
 mod package;
 mod session;
+mod settings;
+mod workspace;
 
 use crate::{Fail, Result};
 use std::io::{self, Read, Write};
@@ -170,7 +172,7 @@ fn sessions<R: Read + Send + 'static, W: Write + Send + 'static>(
 }
 
 fn connect(
-    reader: impl Read,
+    reader: impl Read + Send + 'static,
     writer: impl Write + Send + 'static,
     remote: &str,
     timeout: Duration,

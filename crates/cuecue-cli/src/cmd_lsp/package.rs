@@ -5,7 +5,7 @@ use cuecue::{Context, Instance, LoadConfig, Loader, OsFs};
 use cuecue_stdlib::net::{path_escape, path_unescape};
 use std::path::{Path, PathBuf};
 
-fn path(uri: &str) -> Option<PathBuf> {
+pub(super) fn path(uri: &str) -> Option<PathBuf> {
     let path = uri.strip_prefix("file://")?;
     let path = path
         .strip_prefix("localhost/")
@@ -17,7 +17,7 @@ fn path(uri: &str) -> Option<PathBuf> {
 pub(super) struct Package {
     pub key: String,
     pub instance: Option<Instance>,
-    root: PathBuf,
+    pub root: PathBuf,
 }
 
 impl Session {

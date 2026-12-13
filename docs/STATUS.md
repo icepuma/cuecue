@@ -269,7 +269,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Load CUE packages with editor overlays. Resolve definitions, references and rename edits across module imports. Refresh diagnostics after edits and file changes.
 - [x] Support immediate and deferred code actions. Add, remove and toggle struct braces. Organize imports with scope and comment tracking. Use the same bounded text diff for formatting and actions.
       As in Go CUE v0.18.0, removing braces keeps the field span. It can remove comments between that span and the braces.
-- [ ] Complete language server support for workspace folders, external validators, hover expressions, incomplete source and completion contexts.
+- [x] Handle workspace folders and configuration changes, dynamic file watches, active module and import directories, progress messages and delayed error reports. Keep unsaved buffers when files change on disk.
+- [ ] Complete language server support for external validators, hover expressions, incomplete source and completion contexts.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 
