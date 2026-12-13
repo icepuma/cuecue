@@ -316,6 +316,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       map key types, result counts, array bounds and string byte lengths.
       Track generic applications by syntax node so a nested call cannot
       hide an undefined name or an initialization cycle in the index.
+- [x] Compare 373 more package declarations. Check unary and binary
+      operators, comparisons, shifts, typed constant overflow, channel
+      receives, type assertions and calls on non-functions. Check the
+      source positions and order of errors in nested expressions.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

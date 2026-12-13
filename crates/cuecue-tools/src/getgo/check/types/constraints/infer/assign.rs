@@ -170,6 +170,9 @@ pub(super) fn check_value(
 
 impl Actual<'_> {
     pub(super) fn description(&self) -> String {
+        if let Some(kind) = self.untyped {
+            return format!("untyped {kind} value");
+        }
         let mode = match self.mode {
             Mode::Variable => "variable",
             Mode::Value => "value",
@@ -185,18 +188,10 @@ impl Ty<'_> {
         let ty = self;
         let kind = if ty.named().is_some() || matches!(ty.x, Expr::Ident(_)) && ty.interface() {
             let base = ty.underlying();
-            let what = match base.x {
-                Expr::ArrayType { len: None, .. } => "slice",
-                Expr::ArrayType { .. } => "array",
-                Expr::StructType { .. } => "struct",
-                Expr::Star { .. } => "pointer",
-                Expr::FuncType(_) => "func",
-                Expr::MapType { .. } => "map",
-                Expr::ChanType { .. } => "chan",
-                _ if base.interface() => "interface",
+            let what = base.composite_kind().unwrap_or_else(|| match base.x {
                 Expr::Ident(n) => &n.name,
                 _ => "",
-            };
+            });
             format!("{what} ")
         } else {
             String::new()

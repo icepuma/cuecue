@@ -4,7 +4,7 @@ use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, arity, assign, toke
 impl Context<'_> {
     // An append with a valid slice still yields that slice type when
     // the remaining arguments fail assignment or arity checks.
-    pub(in super::super) fn builtin(&mut self, call: &Expr) -> bool {
+    pub(in super::super) fn builtin(&mut self, call: &Expr, usage: &str) -> bool {
         let Expr::Call {
             fun,
             args,
@@ -106,7 +106,7 @@ impl Context<'_> {
             let (pos, msg) = site.statement(name, &actual).err().unwrap_or_else(|| {
                 (
                     call.pos(),
-                    format!("{} (no value) used as value", site.call_text()),
+                    format!("{} (no value) used as {usage}", site.call_text()),
                 )
             });
             if name == "clear" && self.file.go_minor(self.pkg).is_some_and(|v| v < 21) {

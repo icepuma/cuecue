@@ -2,13 +2,17 @@
 //! unify typed operands first, then constraints, then untyped constants.
 mod allocation;
 mod arity;
+mod assertion;
 mod assign;
+mod binary;
 mod bindings;
 mod builtin;
+mod callee;
 mod conversion;
 mod index;
 mod make;
 mod numeric;
+mod unary;
 use bindings::explicit_arguments;
 mod target;
 mod values;
@@ -45,6 +49,48 @@ mod selector;
 pub(in crate::getgo::check) use selector::selector_error;
 
 impl Context<'_> {
+    fn single_operand<'a>(
+        &'a self,
+        x: &'a Expr,
+        usage: &str,
+    ) -> Result<Option<Actual<'a>>, String> {
+        if self.has_invalid_operand(x) {
+            return Ok(None);
+        }
+        let site = self.ty(x);
+        let Some(mut vals) = site.values(&mut BTreeSet::new()) else {
+            return Ok(None);
+        };
+        if let [arg] = vals.as_mut_slice() {
+            arg.x = x;
+            return Ok(vals.pop());
+        }
+        let msg = if vals.is_empty() {
+            format!("{} (no value) used as {usage}", self.file.operand_text(x))
+        } else {
+            site.multiple_values(x, &vals)
+        };
+        Err(self.diagnostic(x.pos(), msg))
+    }
+
+    fn checked_operand<'a>(
+        &'a self,
+        x: &'a Expr,
+        usage: &str,
+    ) -> Result<Option<Actual<'a>>, String> {
+        let arg = self.single_operand(x, usage)?;
+        if arg.is_some()
+            && matches!(
+                x.unparen(),
+                Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_)
+            )
+        {
+            self.e
+                .is_constant(self.pkg, self.iota, self.inherited, self.file, x)?;
+        }
+        Ok(arg)
+    }
+
     pub(super) fn call(&mut self, expr: &Expr) {
         let Expr::Call { fun, .. } = expr else { return };
         let call = self.ty(expr);

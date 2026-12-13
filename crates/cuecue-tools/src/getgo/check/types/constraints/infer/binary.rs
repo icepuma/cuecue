@@ -1,0 +1,309 @@
+//! go/types/expr.go matches untyped operands before applying operator rules.
+use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Token, Ty, assign, values};
+use crate::getgo::render::numeric;
+
+pub(super) fn number(kind: &str) -> bool {
+    numeric(kind) || matches!(kind, "complex64" | "complex128")
+}
+
+pub(super) fn integer(kind: &str) -> bool {
+    numeric(kind) && !matches!(kind, "float32" | "float64")
+}
+
+impl Context<'_> {
+    pub(in super::super) fn binary(&mut self, expr: &Expr) -> bool {
+        let Expr::Binary { x, op, y, .. } = expr else {
+            return false;
+        };
+        let site = self.ty(expr);
+        let operands = (
+            self.checked_operand(x, "value"),
+            self.checked_operand(y, "value"),
+        );
+        let (mut a, mut b) = match operands {
+            (Ok(Some(a)), Ok(Some(b))) => (a, b),
+            (x, y) => {
+                let errors = [x.err(), y.err()];
+                self.errors.extend(errors.into_iter().flatten());
+                return false;
+            }
+        };
+        if a.ty.invalid_type() || b.ty.invalid_type() {
+            return false;
+        }
+        let error = if matches!(op, Token::Shl | Token::Shr) {
+            site.shift_error(&a, &b)
+        } else {
+            site.match_operands(&mut a, &mut b)
+                .or_else(|| site.binary_error(&a, *op, &b))
+        };
+        if let Some((pos, msg)) = error {
+            self.error(pos, msg);
+            return false;
+        }
+        true
+    }
+}
+
+impl Ty<'_> {
+    fn match_operands<'a>(&self, a: &mut Actual<'a>, b: &mut Actual<'a>) -> Option<Diagnostic> {
+        let (val, other) = match (a.untyped, b.untyped) {
+            (None, None) => return None,
+            (Some(x), Some(y)) => {
+                if let (Some(i), Some(j)) = (values::rank(x), values::rank(y)) {
+                    if i < j {
+                        a.ty = b.ty.clone();
+                        a.untyped = Some(y);
+                    } else {
+                        b.ty = a.ty.clone();
+                        b.untyped = Some(x);
+                    }
+                }
+                return None;
+            }
+            (Some(_), None) => (a, b),
+            (None, Some(_)) => (b, a),
+        };
+        let kind = val.untyped?;
+        if kind == "nil" {
+            return None;
+        }
+        let u = other.ty.underlying();
+        let target = u.text();
+        let is_number = values::rank(kind).is_some();
+        if is_number != number(&target) {
+            return None;
+        }
+        if u.interface() {
+            val.untyped = None;
+        } else if is_number || target == kind {
+            if let Some(error) = val
+                .implicit_error(self, &target)
+                .or_else(|| self.shift_context(val.x, &other.ty))
+            {
+                return Some(error);
+            }
+            val.ty = other.ty.clone();
+            val.untyped = None;
+        }
+        None
+    }
+
+    fn binary_error(&self, a: &Actual<'_>, op: Token, b: &Actual<'_>) -> Option<Diagnostic> {
+        let compare = matches!(
+            op,
+            Token::Eql | Token::Neq | Token::Lss | Token::Leq | Token::Gtr | Token::Geq
+        );
+        let same = a.untyped == b.untyped && a.ty.key() == b.ty.key();
+        let op_text = op.as_str();
+        let error = |arg: &Actual<'_>, cause: String| {
+            let text = self.file.operand_text(self.x);
+            (arg.x.pos(), format!("invalid operation: {text} ({cause})"))
+        };
+        if !(same || compare && (a.assignable_for_comparison(b) || b.assignable_for_comparison(a)))
+        {
+            return Some(error(
+                if compare { b } else { a },
+                format!("mismatched types {} and {}", a.type_name(), b.type_name()),
+            ));
+        }
+        if compare {
+            if matches!(op, Token::Eql | Token::Neq) {
+                if a.untyped == Some("nil") && b.untyped == Some("nil") {
+                    return Some(error(
+                        b,
+                        format!("operator {op_text} not defined on untyped nil"),
+                    ));
+                }
+                if a.untyped != Some("nil") && b.untyped != Some("nil") {
+                    for arg in [a, b] {
+                        if let Some(reason) = arg.ty.incomparable_cause() {
+                            return Some(error(arg, reason));
+                        }
+                    }
+                }
+            } else {
+                for arg in [a, b] {
+                    let u = arg.ty.underlying();
+                    let kind = u.text();
+                    if !numeric(&kind) && kind != "string" {
+                        let what = u
+                            .composite_kind()
+                            .map_or_else(|| arg.type_name(), str::to_owned);
+                        return Some(error(
+                            arg,
+                            format!("operator {op_text} not defined on {what}"),
+                        ));
+                    }
+                }
+            }
+            return [a, b]
+                .into_iter()
+                .filter(|v| v.untyped.and_then(values::rank).is_some())
+                .find_map(|v| self.shift_context(v.x, &v.ty));
+        }
+        let kind = a.ty.underlying().text();
+        let valid = match op {
+            Token::Add => number(&kind) || kind == "string",
+            Token::Sub | Token::Mul | Token::Quo => number(&kind),
+            Token::Land | Token::Lor => kind == "bool",
+            _ => integer(&kind),
+        };
+        if !valid {
+            return Some((
+                a.x.pos(),
+                format!(
+                    "invalid operation: operator {op_text} not defined on {}",
+                    a.operand(self)
+                ),
+            ));
+        }
+        if matches!(op, Token::Quo | Token::Rem)
+            && integer(&kind)
+            && self.e.zero_constant(self.pkg, self.iota, self.file, b.x)
+        {
+            return Some((b.x.pos(), "invalid operation: division by zero".into()));
+        }
+        None
+    }
+
+    fn shift_error(&self, a: &Actual<'_>, b: &Actual<'_>) -> Option<Diagnostic> {
+        if !(integer(&a.ty.underlying().text())
+            || a.untyped.is_some() && self.e.integer_constant(self.pkg, self.iota, self.file, a.x))
+        {
+            return Some((
+                a.x.pos(),
+                format!(
+                    "invalid operation: shifted operand {} must be integer",
+                    a.operand(self)
+                ),
+            ));
+        }
+        // A constant count only has to fit uint for a non-constant shift.
+        // Constant evaluation also enforces Go's precision limit.
+        let negative = self
+            .e
+            .negative_shift_count(self.pkg, self.iota, self.file, b.x);
+        if negative == Some(true) {
+            return Some((
+                b.x.pos(),
+                format!(
+                    "invalid operation: negative shift count {}",
+                    b.operand(self)
+                ),
+            ));
+        }
+        if b.untyped.is_some() {
+            return b.implicit_error(self, "uint");
+        }
+        if negative.is_none() && !integer(&b.ty.underlying().text()) {
+            return Some((
+                b.x.pos(),
+                format!(
+                    "invalid operation: shift count {} must be integer",
+                    b.operand(self)
+                ),
+            ));
+        }
+        None
+    }
+
+    // A non-constant shift materializes an untyped left operand at the
+    // final type of the surrounding arithmetic expression (go/types.updateExprType).
+    pub(super) fn shift_context(&self, x: &Expr, target: &Ty<'_>) -> Option<Diagnostic> {
+        let mut pending = vec![x];
+        while let Some(expr) = pending.pop() {
+            match expr.unparen() {
+                Expr::Binary {
+                    x,
+                    op: Token::Shl | Token::Shr,
+                    y,
+                    ..
+                } => {
+                    if matches!(
+                        self.e.is_constant(self.pkg, self.iota, None, self.file, y),
+                        Ok(true)
+                    ) {
+                        pending.push(x);
+                        continue;
+                    }
+                    let mut lhs = self.at(x).single(&mut BTreeSet::new())?;
+                    if lhs.untyped.is_none() {
+                        continue;
+                    }
+                    lhs.x = x;
+                    let kind = target.underlying().text();
+                    if number(&kind) && !integer(&kind) {
+                        return Some((
+                            x.pos(),
+                            format!(
+                                "invalid operation: shifted operand {} (type {}) must be integer",
+                                self.file.operand_text(x),
+                                target.text()
+                            ),
+                        ));
+                    }
+                    if integer(&kind)
+                        && let Some(err) = lhs.implicit_error(self, &kind)
+                    {
+                        return Some(err);
+                    }
+                    pending.push(x);
+                }
+                Expr::Binary { x, y, .. } => {
+                    pending.push(y);
+                    pending.push(x);
+                }
+                Expr::Unary { x, .. } => pending.push(x),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    pub(super) fn composite_kind(&self) -> Option<&'static str> {
+        match self.x {
+            _ if self.signature.is_some() => Some("func"),
+            Expr::ArrayType { len: None, .. } => Some("slice"),
+            Expr::ArrayType { .. } => Some("array"),
+            Expr::StructType { .. } => Some("struct"),
+            Expr::Star { .. } => Some("pointer"),
+            Expr::MapType { .. } => Some("map"),
+            Expr::FuncType(_) => Some("func"),
+            Expr::ChanType { .. } => Some("chan"),
+            _ if self.interface() => Some("interface"),
+            _ => None,
+        }
+    }
+
+    fn incomparable_cause(&self) -> Option<String> {
+        if self.comparable(false, &mut BTreeSet::new()) {
+            return None;
+        }
+        let u = self.underlying();
+        if let Some(kind @ ("func" | "map" | "slice")) = u.composite_kind() {
+            return Some(format!("{kind} can only be compared to nil"));
+        }
+        if let Expr::StructType { fields, .. } = u.x {
+            for field in &fields.list {
+                let ty = u.at(field.typ.as_ref()?);
+                if !ty.comparable(false, &mut BTreeSet::new()) {
+                    return Some(format!(
+                        "struct containing {} cannot be compared",
+                        ty.text()
+                    ));
+                }
+            }
+        }
+        Some(format!("{} cannot be compared", self.text()))
+    }
+}
+
+impl Actual<'_> {
+    fn assignable_for_comparison(&self, other: &Self) -> bool {
+        if self.untyped == Some("nil") {
+            return assign::nilable(&other.ty.underlying()) || other.ty.signature.is_some();
+        }
+        other.untyped != Some("nil") && assign::failure(&self.ty, &other.ty).is_none()
+    }
+}

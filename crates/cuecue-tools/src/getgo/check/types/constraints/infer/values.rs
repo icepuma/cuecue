@@ -397,7 +397,7 @@ impl<'a> Ty<'a> {
             }
             Expr::Unary {
                 x,
-                op: Token::Add | Token::Sub | Token::Xor | Token::Not,
+                op: Token::Add | Token::Sub | Token::Xor | Token::Tilde | Token::Not,
                 ..
             } => self.at(x).single(seen)?,
             Expr::Star { x, .. } => {
@@ -453,7 +453,7 @@ impl<'a> Ty<'a> {
         if matches!(
             self.x,
             Expr::Unary {
-                op: Token::Add | Token::Sub | Token::Xor | Token::Not,
+                op: Token::Add | Token::Sub | Token::Xor | Token::Tilde | Token::Not,
                 ..
             } | Expr::Binary { .. }
                 | Expr::Call { .. }

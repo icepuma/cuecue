@@ -17,6 +17,7 @@ pub(super) type Applications = super::BTreeMap<*const Expr, bool>;
 
 #[derive(Default)]
 pub(super) struct Checks {
+    pub(super) unused_args: super::BTreeSet<*const Expr>,
     pub(super) invalid_const: super::BTreeSet<*const Expr>,
     pub(super) invalid: super::BTreeSet<*const Expr>,
     pub(super) field_keys: super::BTreeSet<*const Expr>,
@@ -101,7 +102,7 @@ pub(super) fn check(
             &mut checks.invalid
         };
         previous = task.inherited;
-        task.run(e, pkg, invalid, errors);
+        task.run(e, pkg, invalid, &mut checks.unused_args, errors);
     }
     checks
 }
@@ -634,7 +635,19 @@ impl<'a> Checker<'a, '_> {
         true
     }
 
+    // A non-function has no call arguments. A non-interface has no
+    // asserted type. Only check these operands after the base succeeds.
+    fn guard_checks(&mut self, start: usize, base: &'a Expr) {
+        for task in &mut self.delayed[start..] {
+            task.guard.get_or_insert(base);
+        }
+    }
+
     fn initializer(&mut self, x: &'a Expr) {
+        self.initializer_usage(x, "value");
+    }
+
+    fn initializer_usage(&mut self, x: &'a Expr, usage: &'static str) {
         crate::go::ast::inspect_exprs(x, &mut |expr| {
             if is_type(self.e, self.pkg, self.file, expr) {
                 self.type_operand(expr, true);
@@ -682,15 +695,33 @@ impl<'a> Checker<'a, '_> {
                     }
                     self.type_operand(x, false);
                 }
+                Expr::Star { x, .. } | Expr::Unary { x, .. } => {
+                    if matches!(expr, Expr::Star { .. }) {
+                        self.value_or_type(x);
+                    } else {
+                        self.initializer(x);
+                    }
+                    self.defer(constraints::Check::Expression(expr));
+                }
+                Expr::Binary { x, y, .. } => {
+                    self.initializer(x);
+                    self.initializer(y);
+                    self.defer(constraints::Check::Expression(expr));
+                }
                 Expr::TypeAssert { x, typ, .. } => {
                     self.initializer(x);
+                    let before = self.errors.len();
+                    let start = self.delayed.len();
                     if let Some(t) = typ {
                         self.var_type(t);
                     }
+                    self.guard_checks(start, expr);
+                    let errors = self.errors.split_off(before);
+                    let check = self.pending(constraints::Check::Assertion(expr, errors));
+                    self.delayed.insert(start, check);
                 }
                 Expr::Call { fun, args, .. } => {
                     let before = self.errors.len();
-                    let start = self.delayed.len();
                     if is_type(self.e, self.pkg, self.file, fun) {
                         self.type_operand(fun, false);
                         if self.errors.len() == before {
@@ -741,6 +772,11 @@ impl<'a> Checker<'a, '_> {
                         return false;
                     }
                     let invalid = self.errors.len() != before;
+                    let check_callee = builtin.is_none() && !indexed && !invalid;
+                    if check_callee {
+                        self.defer(constraints::Check::Expression(expr));
+                    }
+                    let arg_start = self.delayed.len();
                     for (i, arg) in args.iter().enumerate() {
                         if invalid || i == 0 && builtin == Some("new") {
                             self.value_or_type(arg);
@@ -748,26 +784,32 @@ impl<'a> Checker<'a, '_> {
                             self.initializer(arg);
                         }
                     }
-                    if before == self.errors.len()
+                    let valid_args = before == self.errors.len();
+                    if check_callee {
+                        for msg in self.errors.split_off(before) {
+                            self.defer(constraints::Check::Error(msg));
+                        }
+                        self.guard_checks(arg_start, expr);
+                    }
+                    if valid_args
                         && (indexed
                             || matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }))
                     {
                         if builtin.is_some() {
-                            self.defer(constraints::Check::Builtin(expr));
+                            self.defer(constraints::Check::Builtin(expr, usage));
                         } else {
-                            let check = self.pending(constraints::Check::Call(expr));
-                            self.delayed.insert(start, check);
+                            self.defer(constraints::Check::Call(expr));
                         }
                     }
                 }
                 Expr::Index { .. } | Expr::IndexList { .. } => {
                     if !self.indexed(expr, false) {
                         let (base, indices) = application(expr);
-                        self.initializer(base);
+                        self.value_or_type(base);
                         if let Some(first) = indices.first() {
                             self.initializer(first);
                         }
-                        self.defer(constraints::Check::Subscript(expr));
+                        self.defer(constraints::Check::Expression(expr));
                     }
                 }
                 Expr::Slice {
@@ -777,7 +819,7 @@ impl<'a> Checker<'a, '_> {
                     for index in [low, high, max].into_iter().flatten() {
                         self.initializer(index);
                     }
-                    self.defer(constraints::Check::Subscript(expr));
+                    self.defer(constraints::Check::Expression(expr));
                 }
                 _ => return true,
             }

@@ -543,9 +543,10 @@ pub(super) enum Check<'a> {
     Assignment(&'a str, Option<&'a Expr>, &'a Expr),
     Call(&'a Expr),
     Conversion(&'a Expr),
-    Builtin(&'a Expr),
+    Builtin(&'a Expr, &'static str),
     Init(&'a Expr, Option<&'a Expr>, Token, usize),
-    Subscript(&'a Expr),
+    Expression(&'a Expr),
+    Assertion(&'a Expr, Vec<String>),
     MakeSizes(&'a [Expr]),
     Value(&'a Expr),
     Key(&'a Expr),
@@ -555,6 +556,7 @@ pub(super) enum Check<'a> {
 }
 
 pub(super) struct Pending<'a> {
+    pub(super) guard: Option<&'a Expr>,
     iota: usize,
     pub(super) inherited: Option<token::Pos>,
     file: &'a File,
@@ -571,6 +573,7 @@ impl<'a> Checker<'a, '_> {
     }
     pub(super) fn pending(&self, check: Check<'a>) -> Pending<'a> {
         Pending {
+            guard: None,
             iota: self.iota.unwrap_or_default(),
             inherited: self.inherited,
             file: self.file,
@@ -610,8 +613,18 @@ impl Pending<'_> {
         e: &Extractor,
         pkg: &Package,
         invalid: &mut BTreeSet<*const Expr>,
+        unused_args: &mut BTreeSet<*const Expr>,
         errors: &mut Vec<String>,
     ) {
+        if self
+            .guard
+            .is_some_and(|x| invalid.contains(&std::ptr::from_ref(x)))
+        {
+            if let Check::Expression(x) | Check::Assertion(x, _) = self.check {
+                invalid.insert(std::ptr::from_ref(x));
+            }
+            return;
+        }
         let before = errors.len();
         let mut c = Context {
             iota: self.iota,
@@ -625,15 +638,19 @@ impl Pending<'_> {
         };
         match self.check {
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
-            Check::Call(t) => c.call(t),
+            Check::Call(t) => {
+                if !c.has_invalid_operand(t) {
+                    c.call(t);
+                }
+            }
             Check::Init(t, target, tok, count) => c.init(t, target, tok, count),
-            Check::Conversion(t) | Check::Builtin(t) => {
+            Check::Conversion(t) | Check::Builtin(t, _) => {
                 if c.has_invalid_operand(t) {
                     invalid.insert(std::ptr::from_ref(t));
                     return;
                 }
-                if matches!(self.check, Check::Builtin(_)) {
-                    if c.builtin(t) {
+                if let Check::Builtin(_, usage) = self.check {
+                    if c.builtin(t, usage) {
                         return;
                     }
                 } else {
@@ -643,8 +660,25 @@ impl Pending<'_> {
                     invalid.insert(std::ptr::from_ref(t));
                 }
             }
-            Check::Subscript(t) => {
-                if !c.subscript(t) {
+            Check::Expression(t) => {
+                let valid = match t {
+                    Expr::Binary { .. } => c.binary(t),
+                    Expr::Unary { .. } | Expr::Star { .. } => c.unary(t),
+                    Expr::Call { args, .. } => {
+                        let callable = c.callee(t);
+                        if !callable {
+                            unused_args.extend(args.iter().map(std::ptr::from_ref));
+                        }
+                        callable
+                    }
+                    _ => c.subscript(t),
+                };
+                if !valid {
+                    invalid.insert(std::ptr::from_ref(t));
+                }
+            }
+            Check::Assertion(t, type_errors) => {
+                if !c.assertion(t, type_errors) {
                     invalid.insert(std::ptr::from_ref(t));
                 }
             }
@@ -666,7 +700,13 @@ impl Context<'_> {
         let mut found = false;
         crate::go::ast::inspect_exprs(x, &mut |v| {
             found |= self.invalid.contains(&std::ptr::from_ref(v));
+            // The result type of a subscript survives errors in its indices.
+            // A bad base already invalidated the subscript itself.
             !found
+                && !matches!(
+                    v,
+                    Expr::Index { .. } | Expr::IndexList { .. } | Expr::Slice { .. }
+                )
         });
         found
     }

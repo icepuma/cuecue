@@ -225,6 +225,11 @@ impl File {
                 self.expression(&Expr::FuncType(typ.clone()))
             ),
             Expr::Paren { x, .. } => format!("({})", text(x)),
+            Expr::Selector { x, sel } => format!("{}.{}", text(x), sel.name),
+            Expr::TypeAssert {
+                x, typ: Some(t), ..
+            } => format!("{}.({})", text(x), self.type_expression(t)),
+            Expr::Binary { x, op, y, .. } => format!("{} {} {}", text(x), op.as_str(), text(y)),
             Expr::Unary { op, x, .. } => format!("{}{}", op.as_str(), text(x)),
             Expr::Star { x, .. } => format!("*{}", text(x)),
             Expr::Index { x, index, .. } => format!("{}[{}]", text(x), text(index)),

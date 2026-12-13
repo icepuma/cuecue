@@ -44,13 +44,12 @@ impl Context<'_> {
     }
 
     fn check_size_type(&mut self, size: &Expr) {
-        let arg = match self.index_operand(size, "value") {
+        let arg = match self.single_operand(size, "value") {
             Ok(Some(arg)) => arg,
             Ok(None) => return,
             Err(msg) => return self.errors.push(msg),
         };
-        if matches!(arg.ty.underlying().x, Expr::Ident(n) if crate::getgo::render::numeric(&n.name) && !matches!(n.name.as_str(),"float32"|"float64"))
-        {
+        if matches!(arg.ty.underlying().x, Expr::Ident(n) if super::binary::integer(&n.name)) {
             return;
         }
         self.error(

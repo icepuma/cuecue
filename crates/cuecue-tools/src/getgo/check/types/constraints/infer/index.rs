@@ -1,6 +1,6 @@
 //! go/types/index.go. Resolve the container before checking its indices.
 //! A bad index still leaves the result type available for assignment.
-use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Mode, Ty, application, assign, values};
+use super::{Actual, Context, Diagnostic, Expr, Mode, Ty, application, assign, values};
 
 impl<'a> Ty<'a> {
     // Return the result and the underlying container used for bounds or key checks.
@@ -70,48 +70,6 @@ impl<'a> Ty<'a> {
 }
 
 impl Context<'_> {
-    pub(super) fn index_operand<'a>(
-        &'a self,
-        x: &'a Expr,
-        usage: &str,
-    ) -> Result<Option<Actual<'a>>, String> {
-        if self.has_invalid_operand(x) {
-            return Ok(None);
-        }
-        let site = self.ty(x);
-        let Some(mut vals) = site.values(&mut BTreeSet::new()) else {
-            return Ok(None);
-        };
-        if let [arg] = vals.as_mut_slice() {
-            arg.x = x;
-            return Ok(vals.pop());
-        }
-        let msg = if vals.is_empty() {
-            format!("{} (no value) used as {usage}", self.file.operand_text(x))
-        } else {
-            site.multiple_values(x, &vals)
-        };
-        Err(self.diagnostic(x.pos(), msg))
-    }
-
-    fn checked_operand<'a>(
-        &'a self,
-        x: &'a Expr,
-        usage: &str,
-    ) -> Result<Option<Actual<'a>>, String> {
-        let arg = self.index_operand(x, usage)?;
-        if arg.is_some()
-            && matches!(
-                x.unparen(),
-                Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_)
-            )
-        {
-            self.e
-                .is_constant(self.pkg, self.iota, self.inherited, self.file, x)?;
-        }
-        Ok(arg)
-    }
-
     fn map_index(&self, site: &Ty<'_>, index: &Expr, key: &Ty<'_>) -> Result<(), String> {
         if let Some(arg) = self.checked_operand(index, "value")? {
             assign::check_value(site, &arg, key, || "map index".into())

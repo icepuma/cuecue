@@ -4,12 +4,12 @@ use super::{Actual, Diagnostic, Expr, Ty, assign, values};
 use crate::getgo::render::numeric;
 
 impl Actual<'_> {
-    fn type_name(&self) -> String {
+    pub(super) fn type_name(&self) -> String {
         self.untyped
             .map_or_else(|| self.ty.text(), |k| format!("untyped {k}"))
     }
 
-    fn implicit_error(&self, site: &Ty<'_>, target: &str) -> Option<Diagnostic> {
+    pub(super) fn implicit_error(&self, site: &Ty<'_>, target: &str) -> Option<Diagnostic> {
         let kind = self.untyped?;
         if kind == target && matches!(kind, "string" | "bool") {
             return None;

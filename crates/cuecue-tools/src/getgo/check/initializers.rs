@@ -101,11 +101,12 @@ pub(super) fn check(
 
 // Type positions are checked separately in types.rs. The outer array
 // keeps its keys, but a keyed struct field is not a value reference.
-fn visit(expr: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
+fn visit(expr: &Expr, checks: &super::types::Checks, f: &mut dyn FnMut(&Expr) -> bool) {
     ast::inspect_exprs(expr, &mut |x| match x {
+        _ if checks.unused_args.contains(&std::ptr::from_ref(x)) => false,
         Expr::CompositeLit { elts, .. } => {
             for elt in elts {
-                visit(elt, f);
+                visit(elt, checks, f);
             }
             false
         }
@@ -116,12 +117,12 @@ fn visit(expr: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
         | Expr::MapType { .. }
         | Expr::ChanType { .. } => false,
         Expr::TypeAssert { x, .. } => {
-            visit(x, f);
+            visit(x, checks, f);
             false
         }
         Expr::ArrayType { len, .. } => {
             if let Some(len) = len {
-                visit(len, f);
+                visit(len, checks, f);
             }
             false
         }
@@ -224,7 +225,7 @@ fn references(
                 p
             })
     };
-    visit(node.expr, &mut |expr| {
+    visit(node.expr, checks, &mut |expr| {
         let key = std::ptr::from_ref(expr);
         if checks.field_keys.contains(&key) || checks.applications.contains_key(&key) {
             return false;

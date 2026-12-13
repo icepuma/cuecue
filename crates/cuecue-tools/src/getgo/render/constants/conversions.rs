@@ -120,9 +120,21 @@ impl<'a> Writer<'a> {
             return Some(v);
         }
         let source = s.file.expression(x);
-        let desc = v.description(from, &source);
+        let desc = if let Some(t) = from
+            && let Some(base) = t.basic(self.e)
+            && base != t.name()
+        {
+            format!("constant {} of {base} type {}", v.diagnostic().1, t.name())
+        } else {
+            v.description(from, &source)
+        };
         let pos = self.constant_position(s, x.pos());
-        let name = to.name();
+        // go/types checks arithmetic results against their underlying basic type.
+        let name = if mode == Conversion::Implicit {
+            target
+        } else {
+            to.name()
+        };
         self.constant_error = Some(
             if mode == Conversion::Explicit
                 && reason == "overflows"

@@ -160,6 +160,16 @@ impl Context<'_> {
         if target.invalid_type() || arg.ty.invalid_type() {
             return;
         }
+        if arg.untyped.and_then(super::values::rank).is_some() {
+            let materialized = if target.underlying().interface() {
+                &arg.ty
+            } else {
+                &target
+            };
+            if let Some((pos, msg)) = site.shift_context(x, materialized) {
+                return self.error(pos, msg);
+            }
+        }
         if let Err((pos, msg)) = assign::check_value(&site, arg, &target, || {
             if constant {
                 "constant declaration".into()

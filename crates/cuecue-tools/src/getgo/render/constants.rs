@@ -607,7 +607,7 @@ impl<'a> Writer<'a> {
                         im.n = -im.n;
                         Constant::Complex(re, im)
                     }
-                    (Num(n), Token::Xor) => Num(self.complement(n, t)?),
+                    (Num(n), Token::Xor | Token::Tilde) => Num(self.complement(n, t)?),
                     (Num(mut n), op) => {
                         n.n = match op {
                             Token::Sub => -n.n,
@@ -618,9 +618,12 @@ impl<'a> Writer<'a> {
                     }
                     _ => return None,
                 };
-                if t.is_none() {
+                let val = if let Some(target) = t {
+                    self.convert(s, unary, val, t, target, Conversion::Implicit)?
+                } else {
                     self.check_precision(s, unary, &val)?;
-                }
+                    val
+                };
                 Some((val, t))
             }
             Expr::Binary { .. } => self.binary_chain(s, x, i, seen),
@@ -821,6 +824,40 @@ impl super::Extractor<'_> {
         writer.inherited = inherited.map(|pos| file.positions.position(pos));
         let value = writer.evaluate(Scope { pkg, file }, x, iota, &mut BTreeSet::new());
         writer.constant_error.map_or(Ok(value), Err)
+    }
+
+    pub(in crate::getgo) fn negative_shift_count(
+        &self,
+        pkg: &crate::getgo::Package,
+        iota: usize,
+        file: &crate::getgo::File,
+        x: &Expr,
+    ) -> Option<bool> {
+        let (v, _) = self.optional_constant(pkg, iota, None, file, x).ok()??;
+        Some(
+            v.integer()
+                && matches!(v, Constant::Num(n) | Constant::Complex(n, _) if n.n < IBig::ZERO),
+        )
+    }
+
+    pub(in crate::getgo) fn integer_constant(
+        &self,
+        pkg: &crate::getgo::Package,
+        iota: usize,
+        file: &crate::getgo::File,
+        x: &Expr,
+    ) -> bool {
+        matches!(self.optional_constant(pkg, iota, None, file, x), Ok(Some((v, _))) if v.integer())
+    }
+
+    pub(in crate::getgo) fn zero_constant(
+        &self,
+        pkg: &crate::getgo::Package,
+        iota: usize,
+        file: &crate::getgo::File,
+        x: &Expr,
+    ) -> bool {
+        matches!(self.optional_constant(pkg, iota, None, file, x), Ok(Some((v, _))) if v.is_zero())
     }
 
     pub(in crate::getgo) fn real_constant(

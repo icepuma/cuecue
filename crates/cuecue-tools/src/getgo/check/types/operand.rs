@@ -126,7 +126,7 @@ impl<'a> Checker<'a, '_> {
         } else {
             self.initializer(arg);
             if before == self.errors.len() {
-                self.defer(Check::Builtin(call));
+                self.defer(Check::Builtin(call, "value"));
             }
         }
     }
@@ -211,7 +211,7 @@ impl<'a> Checker<'a, '_> {
         if is_type(self.e, self.pkg, self.file, expr) {
             self.type_operand(expr, false);
         } else {
-            self.initializer(expr);
+            self.initializer_usage(expr, "value or type");
         }
     }
 
