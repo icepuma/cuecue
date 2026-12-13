@@ -73,6 +73,13 @@ fn not_found(path: &str) -> io::Error {
 }
 
 impl FileSystem for MemFs {
+    fn stat(&self, path: &str) -> io::Result<()> {
+        self.files
+            .contains_key(path)
+            .then_some(())
+            .ok_or_else(|| not_found(path))
+    }
+
     fn read_file(&self, path: &str) -> io::Result<String> {
         self.files.get(path).cloned().ok_or_else(|| not_found(path))
     }

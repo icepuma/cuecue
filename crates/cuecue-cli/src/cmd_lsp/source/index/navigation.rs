@@ -5,6 +5,7 @@ use super::super::super::{
     session::{Session, range},
 };
 use super::{Graph, Id, Index, Span};
+use cuecue_load::EmbedValue;
 use cuecue_syntax::literal;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -45,13 +46,107 @@ impl Site {
     }
 }
 
-impl Index<'_> {
-    fn targets(&self, g: &Graph, site: &Site) -> Vec<Id> {
-        if site.role == Role::Reference {
-            self.resolve(g, site.node)
-        } else {
-            self.unified(g, site.node)
+pub(super) struct EmbedSite<'a> {
+    file: usize,
+    span: Span,
+    paths: Vec<&'a str>,
+}
+
+impl<'a> Index<'a> {
+    pub(in super::super) fn embed(&mut self, file: usize, span: Span, value: &'a EmbedValue) {
+        if self.navigating() {
+            let paths = match value {
+                EmbedValue::File(data) => vec![data.path.as_str()],
+                EmbedValue::Glob(files) => files.iter().map(|(_, f)| f.path.as_str()).collect(),
+            };
+            self.embeds.push(EmbedSite { file, span, paths });
         }
+    }
+
+    fn embed_locations(
+        &self,
+        g: &Graph,
+        active: &EmbedSite<'_>,
+        uri: impl Fn(&str) -> String,
+        method: &str,
+        declarations: bool,
+    ) -> Option<Value> {
+        let paths: HashSet<_> = active
+            .paths
+            .iter()
+            .copied()
+            .filter(|p| g.data.contains_key(*p))
+            .collect();
+        let definition = method == "textDocument/definition";
+        // Go treats a single remote package as an import for usage queries.
+        // An embed has no import name, so only definition can return a result.
+        if paths.is_empty() || (!definition && paths.len() == 1) || method == "textDocument/rename"
+        {
+            return None;
+        }
+        let source = &self.files[active.file];
+        let attr_range = |site: &EmbedSite<'_>| {
+            range(
+                self.files[site.file].src,
+                site.span.start as usize,
+                site.span.end as usize,
+            )
+        };
+        if method == "textDocument/prepareRename" {
+            return Some(json!({"range":attr_range(active),"placeholder":""}));
+        }
+        let mut locations = BTreeMap::new();
+        if !definition {
+            for site in &self.embeds {
+                if site.paths.iter().any(|path| paths.contains(path)) {
+                    let path = &self.files[site.file].path;
+                    locations.insert(
+                        (path != &source.path, uri(path), site.span.start),
+                        attr_range(site),
+                    );
+                }
+            }
+        }
+        if definition || declarations {
+            for path in paths {
+                locations.insert((true, uri(path), 0), range("", 0, 0));
+            }
+        }
+        Some(Value::Array(
+            locations
+                .into_iter()
+                .map(|((_, uri, _), r)| json!({"uri":uri,"range":r}))
+                .collect(),
+        ))
+    }
+
+    fn targets(g: &Graph, site: &Site) -> Vec<Id> {
+        if site.role == Role::Reference {
+            g.resolve(site.node)
+        } else {
+            g.unified(site.node)
+        }
+    }
+
+    fn active_site(&self, method: &str) -> Option<&Site> {
+        self.sites.as_ref()?.iter().find(|s| {
+            if s.role == Role::Element {
+                return false;
+            }
+            let Some(at) = self.files[s.file].at else {
+                return false;
+            };
+            let on_token = (s.span.start as usize..=s.span.end as usize).contains(&at);
+            if s.role == Role::Reference {
+                return self.reference == Some(s.node)
+                    && (on_token
+                        || matches!(
+                            method,
+                            "textDocument/definition" | "textDocument/references"
+                        ));
+            }
+            on_token
+        })
     }
 
     pub(in super::super) fn navigate(
@@ -65,22 +160,19 @@ impl Index<'_> {
         let sites = self.sites.as_ref()?;
         let definition = method == "textDocument/definition";
         let rename = method == "textDocument/rename";
-        let active = sites.iter().find(|s| {
-            if s.role == Role::Element {
-                return false;
-            }
-            let Some(at) = self.files[s.file].at else {
-                return false;
-            };
-            let on_token = (s.span.start as usize..=s.span.end as usize).contains(&at);
-            if s.role == Role::Reference {
-                return self.reference == Some(s.node)
-                    && (on_token || definition || method == "textDocument/references");
-            }
-            on_token
-        })?;
+        let uri =
+            |path: &str| package.map_or_else(|| path.to_owned(), |pkg| pkg.uri(path, session));
+        let include_declarations = p["context"]["includeDeclaration"] == true;
+        if let Some(active) = self.embeds.iter().find(|s| {
+            self.files[s.file]
+                .at
+                .is_some_and(|at| (s.span.start as usize..=s.span.end as usize).contains(&at))
+        }) {
+            return self.embed_locations(g, active, uri, method, include_declarations);
+        }
+        let active = self.active_site(method)?;
         let source = &self.files[active.file];
-        let mut targets = self.targets(g, active);
+        let mut targets = Self::targets(g, active);
         if definition && let Role::Import(pkg) = active.role {
             targets = vec![pkg];
         }
@@ -93,7 +185,7 @@ impl Index<'_> {
                 json!({"range":active.range(source.src),"placeholder":token.map_or_else(String::new,|t|t.0)}),
             );
         }
-        let declarations = definition || rename || p["context"]["includeDeclaration"] == true;
+        let declarations = definition || rename || include_declarations;
         let mut edits: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut locations = Vec::new();
         let mut unmapped = false;
@@ -104,7 +196,7 @@ impl Index<'_> {
                     continue;
                 }
             } else if (site.declaration() && !declarations)
-                || !self.targets(g, site).iter().any(|id| targets.contains(id))
+                || !Self::targets(g, site).iter().any(|id| targets.contains(id))
             {
                 continue;
             }
@@ -119,7 +211,7 @@ impl Index<'_> {
             if !seen.insert((&file.path, site.span.start, site.span.end)) {
                 continue;
             }
-            let uri = package.map_or_else(|| file.path.clone(), |pkg| pkg.uri(&file.path, session));
+            let uri = uri(&file.path);
             let r = site.range(file.src);
             if rename {
                 let Some((other, quoted)) = site.name(file.src) else {

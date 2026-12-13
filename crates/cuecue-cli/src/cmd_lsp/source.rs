@@ -1,6 +1,7 @@
 //! Source scopes used by the editor. An incomplete value still binds its label.
 //! Lexical lookup sees enclosing scopes, while selectors follow only members.
 mod data;
+mod embed;
 mod index;
 use super::session::{Session, range};
 use cuecue_load::FileKind;
@@ -55,6 +56,12 @@ struct Graph<'a> {
     labels: HashMap<Id, Vec<(String, Id)>>,
     signatures: HashMap<Id, String>,
     packages: HashMap<String, Id>,
+    parents: HashMap<Id, (Id, String)>,
+    targets: HashMap<(Id, u32), Id>,
+    data: HashMap<String, Id>,
+    embedders: HashMap<Id, Vec<Id>>,
+    documents: Vec<cuecue_encoding::Data<'a>>,
+    values: HashMap<Id, (usize, cuecue_encoding::NodeId)>,
 }
 
 impl<'a> Graph<'a> {
@@ -213,7 +220,14 @@ impl<'a> Graph<'a> {
     ) {
         let ast = &parsed.ast;
         let index = self.index.as_mut().map_or(0, |h| {
-            h.file(path, src, parsed, at, root, pkg.is_none() && at.is_none())
+            h.file(
+                path,
+                src,
+                Some(parsed),
+                at,
+                root,
+                pkg.is_none() && at.is_none() && !self.data.contains_key(path),
+            )
         });
         let file = self.new_node(Some(root));
         for spec in &ast[ast.file.imports] {
@@ -256,6 +270,7 @@ impl<'a> Graph<'a> {
             self.nodes[file].vars.insert(name, binding);
         }
         let source = Source {
+            file,
             index,
             ast,
             src,
@@ -277,9 +292,22 @@ impl<'a> Graph<'a> {
             }
         }
         source.decls(self, root, file, ast.file.decls);
+        if let Some(pkg) = pkg {
+            for embed in &pkg.embeds {
+                if pkg.files[embed.file].path == path
+                    && let Ok(value) = &embed.value
+                {
+                    let target = self
+                        .targets
+                        .remove(&(file, embed.attr.start))
+                        .unwrap_or(root);
+                    self.attach(target, index, embed.attr, value, at);
+                }
+            }
+        }
     }
 
-    fn items(&self, src: &str, at: usize, yaml_names: &[String]) -> Value {
+    fn items(&self, src: &str, at: usize) -> Value {
         let mut items = BTreeMap::new();
         let c = &self.cursor;
         let edit = range(src, c.start, at);
@@ -305,9 +333,6 @@ impl<'a> Graph<'a> {
             }
             items.insert((label, kind), item);
         };
-        for name in yaml_names {
-            add(name, 5, c.suffix, "");
-        }
         // Data files cannot reference variables or select their members.
         let data = matches!(self.encoding, Some(FileKind::Json | FileKind::Yaml));
         let mut scope = if data { None } else { c.vars };
@@ -332,8 +357,10 @@ impl<'a> Graph<'a> {
         }
         for (root, kind) in [(c.fields, 5), (if data { None } else { c.receiver }, 6)] {
             if let Some(id) = root {
-                for (name, detail) in self.members(id) {
-                    add(&name, kind, c.suffix, &detail);
+                for owner in self.unified(id).into_iter().chain(self.schemas(id)) {
+                    for (name, detail) in self.members(owner) {
+                        add(&name, kind, c.suffix, &detail);
+                    }
                 }
             }
         }
@@ -342,6 +369,7 @@ impl<'a> Graph<'a> {
 }
 
 struct Source<'a> {
+    file: Id,
     index: usize,
     ast: &'a Ast,
     src: &'a str,
@@ -400,16 +428,7 @@ impl Source<'_> {
                     let data_ident = graph.encoding == Some(FileKind::Json)
                         && label.as_deref().is_some_and(literal::is_valid_ident);
                     let node = if let Some(name) = label {
-                        let id = if let Some(&id) = graph.nodes[target].fields.get(&name) {
-                            id
-                        } else {
-                            let id = graph.new_node(None);
-                            graph.nodes[target].fields.insert(name.clone(), id);
-                            id
-                        };
-                        if let Some(h) = &mut graph.index {
-                            h.parents.insert(id, (target, name.clone()));
-                        }
+                        let id = graph.child(target, &name);
                         // File-level identifiers are visible throughout the package.
                         // A quoted field supports selection but has no lexical binding.
                         let package = graph.nodes[scope].parent == Some(target);
@@ -541,6 +560,9 @@ impl Source<'_> {
                     .expr(graph, scope, f.value, Some(node));
                     graph.nodes[node].links.push(e);
                     for attr in &ast[f.attrs] {
+                        if attr.name(self.src) == "embed" {
+                            graph.targets.insert((self.file, attr.span.start), node);
+                        }
                         if self.contains(attr.span) {
                             graph.cursor = if inside == Some(attr.span.end as usize) {
                                 Cursor {
@@ -569,6 +591,21 @@ impl Source<'_> {
                     }
                     let e = self.expr(graph, scope, expr, None);
                     graph.nodes[node].links.push(e);
+                }
+                Decl::Attribute(attr) if attr.name(self.src) == "embed" => {
+                    graph.targets.insert((self.file, attr.span.start), target);
+                    if self.contains(attr.span) {
+                        graph.cursor = if self.at == Some(attr.span.end as usize) {
+                            Cursor {
+                                start: attr.span.end as usize,
+                                fields: Some(target),
+                                vars: graph.nodes[scope].parent,
+                                ..Cursor::default()
+                            }
+                        } else {
+                            Cursor::default()
+                        };
+                    }
                 }
                 Decl::Attribute(attr) if self.contains(attr.span) => {
                     graph.cursor = Cursor::default();
@@ -708,7 +745,8 @@ impl Source<'_> {
                     if let Some(h) = &mut graph.index
                         && !matches!(ast[e].kind, E::Ellipsis(_))
                     {
-                        h.parents
+                        graph
+                            .parents
                             .insert(slot, (field.unwrap_or(node), name.clone()));
                         // Go represents a list slot with the synthetic identifier __N.
                         let start = ast[e].span.start;
@@ -867,8 +905,9 @@ impl Source<'_> {
                 graph.nodes[node]
                     .fields
                     .insert("__params".to_owned(), local);
-                if let Some(h) = &mut graph.index {
-                    h.parents
+                if graph.index.is_some() {
+                    graph
+                        .parents
                         .insert(local, (field.unwrap_or(node), "__params".to_owned()));
                 }
                 for p in &ast[f.params] {
@@ -876,7 +915,8 @@ impl Source<'_> {
                     if let Some(h) = &mut graph.index
                         && let Some(label) = p.label
                     {
-                        h.parents
+                        graph
+                            .parents
                             .insert(value, (local, ast.name(label.name).to_owned()));
                         h.site(self.index, label.span, value, Role::Declaration);
                         if let Some(alias) = p.alias {
@@ -943,17 +983,12 @@ impl Session {
             index: (!completion).then(|| index::Index::new(navigation)),
             ..Graph::default()
         };
-        if completion && graph.encoding == Some(FileKind::Yaml) {
-            let Some((cursor, names)) = data::yaml(src, at) else {
-                return Value::Null;
-            };
-            graph.cursor = cursor;
-            return graph.items(src, at, &names);
-        }
+        let data = matches!(graph.encoding, Some(FileKind::Yaml | FileKind::Json));
         let package = self.source_package(uri, src).ok();
         // Prefer the complete workspace package over a narrower imported
         // instance. The latter can omit test and tool files.
-        let workspace = if matches!(method, "textDocument/references" | "textDocument/rename")
+        let workspace = if (data
+            || matches!(method, "textDocument/references" | "textDocument/rename"))
             && let Some(pkg) = &package
         {
             let Ok(instances) = pkg.workspace(self) else {
@@ -969,9 +1004,28 @@ impl Session {
         {
             graph.package(instance, &pkg.key, at);
         } else {
-            let parsed = self.parse_document(uri, src);
             let root = graph.new_node(None);
-            graph.file(root, None, &Arc::new(parsed), src, Some(at), uri);
+            let path = package.as_ref().map_or(uri, |pkg| pkg.key.as_str());
+            if data {
+                graph.data.insert(path.to_owned(), root);
+            }
+            if graph.encoding == Some(FileKind::Yaml) {
+                if data::yaml(&mut graph, root, path, src, at).is_none() {
+                    return Value::Null;
+                }
+            } else if data
+                && !completion
+                && let Ok(doc) = cuecue_encoding::json::decode(src, FileId(0))
+            {
+                let file = graph
+                    .index
+                    .as_mut()
+                    .map_or(0, |h| h.file(path, src, None, Some(at), root, false));
+                graph.add_data(root, file, FileKind::Json, doc, 0, (Some(at), None));
+            } else {
+                let parsed = self.parse_document(uri, src);
+                graph.file(root, None, &Arc::new(parsed), src, Some(at), path);
+            }
         }
         for pkg in &workspace {
             graph.package(pkg, "", 0);
@@ -987,7 +1041,7 @@ impl Session {
             }
             return h.result(&graph, self, package.as_ref());
         }
-        graph.items(src, at, &[])
+        graph.items(src, at)
     }
 }
 

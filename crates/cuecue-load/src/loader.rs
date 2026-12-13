@@ -85,6 +85,7 @@ pub struct Loader<'a> {
     pub(crate) files: RefCell<HashMap<String, Arc<File>>>,
     pub(crate) used_tags: RefCell<BTreeSet<String>>,
     pub(crate) source_only: bool,
+    embed_sources: RefCell<embed::SourceCache>,
     imports: RefCell<HashMap<String, Result<Arc<Instance>, FailedImport>>>,
     pub(crate) loading: RefCell<Vec<String>>,
     pub(crate) skipped: RefCell<Vec<SkippedDir>>,
@@ -148,6 +149,7 @@ impl<'a> Loader<'a> {
             files: RefCell::default(),
             used_tags: RefCell::default(),
             source_only: false,
+            embed_sources: RefCell::default(),
             imports: RefCell::default(),
             loading: RefCell::default(),
             skipped: RefCell::default(),
@@ -282,8 +284,9 @@ impl<'a> Loader<'a> {
 
     /// Loads source trees for editor navigation, including files with syntax
     /// errors in [`Instance::files`]. Resolves every available import even when
-    /// another fails. These instances omit tag injection and embedded data and
-    /// are unsuitable for evaluation.
+    /// another fails. Embedded JSON and YAML retain their original text. Other
+    /// embedded files have [`crate::Content::Unread`]. These instances omit
+    /// injections and are unsuitable for evaluation.
     ///
     /// # Errors
     /// Returns errors that prevent package selection or reading the requested sources.
@@ -1006,14 +1009,16 @@ impl<'a> Loader<'a> {
     }
 
     fn finish_with(&self, loc: &Loc<'_>, inst: &mut Instance) -> Result<(), LoadError> {
-        if self.source_only {
+        if self.source_only && loc.module.is_none() {
             return self.finish_imports(loc, inst);
         }
-        // Embeds.
         let mut embeds = Vec::new();
         for (i, f) in inst.files.iter().enumerate() {
-            let sites = embed::find(&f.parsed.ast, &f.src)
-                .map_err(|(m, off)| LoadError::at(m, self.pos(loc, f, off)))?;
+            let sites = match embed::find(&f.parsed.ast, &f.src) {
+                Ok(sites) => sites,
+                Err(_) if self.source_only => continue,
+                Err((m, off)) => return Err(LoadError::at(m, self.pos(loc, f, off))),
+            };
             for (attr, spec, target) in sites {
                 let fs_path = match loc.display_root {
                     Some(r) => f
@@ -1035,7 +1040,16 @@ impl<'a> Loader<'a> {
                             "cannot embed files from a file outside of the current module",
                         ));
                     }
-                    embed::resolve(loc.fs, dir, &s, self.cfg.embed_decoder.as_ref())
+                    if self.source_only {
+                        self.embed_sources.borrow_mut().resolve(
+                            loc.fs,
+                            loc.display_root.unwrap_or_default(),
+                            dir,
+                            &s,
+                        )
+                    } else {
+                        embed::resolve(loc.fs, dir, &s, self.cfg.embed_decoder.as_ref())
+                    }
                 });
                 // The attribute's position, then those of the error (a decoder's).
                 let value = value.map_err(|e| {
@@ -1043,21 +1057,23 @@ impl<'a> Loader<'a> {
                     ps.extend(e.1);
                     LoadError(e.0, ps, e.2)
                 });
-                embeds.push((
-                    Embed {
-                        file: i,
-                        attr,
-                        pattern: spec.ok().map(|s| s.pattern),
-                        value,
-                    },
+                embeds.push(Embed {
+                    file: i,
+                    attr,
                     target,
-                ));
+                    pattern: spec.ok().map(|s| s.pattern),
+                    value,
+                });
             }
         }
-        Self::inject_embeds(inst, &embeds)?;
-        inst.embeds = embeds.into_iter().map(|(e, _)| e).collect();
+        if !self.source_only {
+            Self::inject_embeds(inst, &embeds)?;
+        }
+        inst.embeds = embeds;
         self.finish_imports(loc, inst)?;
-        inst.compute_fingerprint();
+        if !self.source_only {
+            inst.compute_fingerprint();
+        }
         Ok(())
     }
 
@@ -1154,13 +1170,10 @@ impl Loader<'_> {
     /// Records each embedded value as an [`Injection`] of its file: unified with the field
     /// value, or, for a declaration attribute, embedded in the enclosing struct. Failed embeds
     /// are reported together, like `cue` reports them.
-    fn inject_embeds(
-        inst: &mut Instance,
-        embeds: &[(Embed, Option<cuecue_syntax::Span>)],
-    ) -> Result<(), LoadError> {
+    fn inject_embeds(inst: &mut Instance, embeds: &[Embed]) -> Result<(), LoadError> {
         let mut errs = Vec::new();
-        for (e, target) in embeds {
-            let (at, decl) = target.map_or((e.attr.start, true), |t| (t.start, false));
+        for e in embeds {
+            let (at, decl) = e.target.map_or((e.attr.start, true), |t| (t.start, false));
             let files: Vec<(Vec<String>, DataFile)> = match &e.value {
                 Err(err) => {
                     errs.push(LoadError(

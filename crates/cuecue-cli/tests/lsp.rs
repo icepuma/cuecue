@@ -837,6 +837,244 @@ fn navigation_in_unfinished_files() {
     }
 }
 
+fn open_json(uri: &str, text: &str) -> Value {
+    let mut doc = open(uri, text, 1);
+    doc["params"]["textDocument"]["languageId"] = json!("json");
+    doc
+}
+
+fn embedded_session(dir: &std::path::Path, root: &str, messages: &[Value]) -> Vec<Value> {
+    let replies = exchange(
+        dir,
+        messages,
+        &json!({
+            "rootUri":root, "workspaceFolders":[{"uri":root,"name":"m"}],
+            "capabilities":{}, "initializationOptions":{"diagnosticsDelay":"1m"}
+        }),
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+    replies
+}
+
+#[test]
+fn shared_embed_tracks_unsaved_source_and_data() {
+    use std::fs;
+    let dir = editor_workspace("shared embed", "v0.16.0");
+    let source =
+        "@extern(embed)\npackage a\n\nout: _ @embed(file=data/data.json)\n\nax: out.field\n";
+    let other = source
+        .replace("package a", "package b")
+        .replace("ax:", "bx:");
+    let data = "{\"field\": true}\n";
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(dir.join("a.cue"), source).unwrap();
+    fs::write(dir.join("b.cue"), &other).unwrap();
+    fs::write(dir.join("data/data.json"), data).unwrap();
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let a = format!("{root}/a.cue");
+    let b = format!("{root}/b.cue");
+    let file = format!("{root}/data/data.json");
+    let replies = embedded_session(
+        &dir,
+        &root,
+        &[
+            open(&a, source, 1),
+            open(&b, &other, 1),
+            open_json(&file, data),
+            request("from-b", "references", &b, 5, 8),
+            // Moving the use in package a must preserve references in package b.
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":a,"version":2},
+            "contentChanges":[{"text":source.replace("ax:", "new: 1\nay:")}]}}),
+            request("source-edit", "references", &file, 0, 3),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":file,"version":2},
+            "contentChanges":[{"text":"{\n    \"field\": false\n}\n"}]}}),
+            request("moved", "definition", &b, 5, 8),
+            request("unsaved", "hover", &b, 5, 8),
+            request("data-edit", "references", &file, 1, 5),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":file}}}),
+            request("restored", "definition", &b, 5, 8),
+            request("saved", "hover", &b, 5, 8),
+        ],
+    );
+    let result = |id: &str| response(&replies, id);
+    let saved = location(&file, 0, 2, 7);
+    let moved = location(&file, 1, 5, 10);
+    let from_b = location(&b, 5, 8, 13);
+    let from_a = location(&a, 6, 8, 13);
+    assert_eq!(
+        result("from-b"),
+        &json!([from_b, location(&a, 5, 8, 13), saved])
+    );
+    assert_eq!(result("source-edit"), &json!([saved, from_a, from_b]));
+    assert_eq!(result("data-edit"), &json!([moved, from_a, from_b]));
+    assert_eq!(result("moved"), &json!([moved]));
+    assert_eq!(result("restored"), &json!([saved]));
+    assert_eq!(
+        result("unsaved")["contents"]["value"],
+        "Unified with: `false`"
+    );
+    assert_eq!(result("saved")["contents"]["value"], "Unified with: `true`");
+}
+
+#[test]
+fn overlapping_yaml_globs_share_source_locations() {
+    use std::fs;
+    let dir = editor_workspace("yaml glob", "v0.16.0");
+    let source = r#"@extern(embed)
+package a
+
+files: _ @embed(glob=data/*.yaml)
+all: _ @embed(glob=data/d*.yaml)
+files: "data/d1.yaml": {
+    // Bird count.
+    birds: int
+    cows: int
+}
+n: files."data/d1.yaml".birds
+"#;
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(dir.join("a.cue"), source).unwrap();
+    fs::write(dir.join("data/d1.yaml"), "birds: 3\n").unwrap();
+    fs::write(dir.join("data/d2.yaml"), "cats: 4\n").unwrap();
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let a = format!("{root}/a.cue");
+    let first = format!("{root}/data/d1.yaml");
+    let second = format!("{root}/data/d2.yaml");
+    let replies = embedded_session(
+        &dir,
+        &root,
+        &[
+            open(&a, source, 1),
+            request("glob", "references", &a, 3, 9),
+            request("names", "hover", &a, 4, 7),
+            request("value", "definition", &a, 10, 24),
+        ],
+    );
+    assert_eq!(
+        response(&replies, "glob"),
+        &json!([
+            location(&a, 3, 9, 33),
+            location(&a, 4, 7, 32),
+            location(&first, 0, 0, 0),
+            location(&second, 0, 0, 0)
+        ])
+    );
+    assert_eq!(
+        response(&replies, "names")["contents"]["value"],
+        "Unified with: `data/d1.yaml & data/d2.yaml`"
+    );
+    assert_eq!(
+        response(&replies, "value"),
+        &json!([location(&a, 7, 4, 9), location(&first, 0, 0, 5)])
+    );
+}
+
+fn json_key_completion(line: u32, start: u32, end: u32, labels: &[&str]) -> Value {
+    let items: Vec<_> = labels
+        .iter()
+        .map(|name| {
+            let label = format!("\"{name}\"");
+            json!({"label":label,"kind":5,"textEdit":edit(line,start,end,&label)})
+        })
+        .collect();
+    json!({"isIncomplete":false,"items":items})
+}
+
+#[test]
+fn embedded_json_uses_file_and_glob_schemas() {
+    use std::fs;
+    let dir = editor_workspace("schema embed", "v0.16.0");
+    let source = r#"@extern(embed)
+package a
+
+out: s @embed(file=data/file.json)
+
+out: field: {
+  // does the field contain cows?
+  cows: bool
+}
+
+glob: {"data/d1.json": s, "data/d3.json": s} @embed(glob=data/d*.json)
+"#;
+    let schema = "package a\n\ns: {\n  // how many fields do we have?\n  fieldCount: int\n}\n\ns: field: {\n  // does the field contain sheep?\n  sheep: bool\n  horses: bool\n}\n";
+    let data = "{\n  \"field\": {\n    \"sheep\": true,\n    \"cows\": false\n  },\n  \"fieldCount\": \"wrong\"\n}\n";
+    let batch = data.replace("\"wrong\"", "6");
+    let empty = "{\n}\n";
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(dir.join("a.cue"), source).unwrap();
+    fs::write(dir.join("b.cue"), schema).unwrap();
+    fs::write(dir.join("data/file.json"), data).unwrap();
+    fs::write(dir.join("data/d1.json"), &batch).unwrap();
+    fs::write(dir.join("data/d3.json"), empty).unwrap();
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let file = format!("{root}/data/file.json");
+    let glob = format!("{root}/data/d1.json");
+    let blank = format!("{root}/data/d3.json");
+    let b = format!("{root}/b.cue");
+    let updated = schema
+        .replace("does the field contain sheep?", "Animals in the field.")
+        .replace("horses", "pigs");
+    let replies = embedded_session(
+        &dir,
+        &root,
+        &[
+            open_json(&file, data),
+            open_json(&glob, &batch),
+            open_json(&blank, empty),
+            request("direct", "hover", &file, 3, 5),
+            request("refs", "references", &file, 3, 5),
+            request("quote", "definition", &file, 3, 4),
+            request("glob", "hover", &glob, 2, 5),
+            request("nested", "completion", &glob, 2, 5),
+            request("insert", "completion", &blank, 1, 0),
+            open(&b, schema, 1),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":b,"version":2},
+            "contentChanges":[{"text":updated}]}}),
+            request("doc-edit", "hover", &glob, 2, 5),
+            request("schema-edit", "completion", &file, 2, 5),
+        ],
+    );
+    let result = |id: &str| response(&replies, id);
+    assert_eq!(result("quote"), &Value::Null);
+    assert_eq!(
+        result("refs"),
+        &json!([
+            location(&file, 3, 5, 9),
+            location(&format!("{root}/a.cue"), 7, 2, 6)
+        ])
+    );
+    for (id, value) in [
+        (
+            "direct",
+            format!("does the field contain cows?\n([a.cue line 8]({root}/a.cue#L8))"),
+        ),
+        (
+            "glob",
+            format!("does the field contain sheep?\n([b.cue line 10]({root}/b.cue#L10))"),
+        ),
+        (
+            "doc-edit",
+            format!("Animals in the field.\n([b.cue line 10]({root}/b.cue#L10))"),
+        ),
+    ] {
+        assert_eq!(
+            result(id)["contents"],
+            json!({"kind":"markdown","value":value})
+        );
+    }
+    for (id, line, start, end, labels) in [
+        ("nested", 2, 4, 5, &["cows", "horses", "sheep"][..]),
+        ("insert", 1, 0, 0, &["field", "fieldCount"]),
+        ("schema-edit", 2, 4, 5, &["cows", "pigs", "sheep"]),
+    ] {
+        assert_eq!(
+            result(id),
+            &json_key_completion(line, start, end, labels),
+            "{id}"
+        );
+    }
+}
+
 #[test]
 fn imported_field_navigation_and_overlays() {
     use std::fs;

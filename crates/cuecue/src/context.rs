@@ -1407,6 +1407,12 @@ impl Context {
         let src = match &file.content {
             Content::Text(s) => s.as_str(),
             Content::Bytes(_) => "",
+            Content::Unread => {
+                return Err(Error::msg(format!(
+                    "embedded file {} has no loaded content",
+                    file.path
+                )));
+            }
         };
         match (&file.content, file.kind) {
             (Content::Bytes(b), _) => {

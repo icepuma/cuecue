@@ -100,6 +100,25 @@ impl Session {
         let Some(dir) = file.parent() else {
             return Ok(single());
         };
+        if partial
+            && matches!(
+                cuecue_load::FileKind::of_path(uri),
+                Some(cuecue_load::FileKind::Json | cuecue_load::FileKind::Yaml)
+            )
+        {
+            let Some(root) = module_dir(&file) else {
+                return Ok(single());
+            };
+            return Ok(Package {
+                root: root.to_owned(),
+                key: file
+                    .strip_prefix(root)
+                    .unwrap_or(&file)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                instance: None,
+            });
+        }
         let parsed = cuecue_syntax::parse_file(text, cuecue_syntax::FileId(0));
         let Some(name) = parsed
             .ast
@@ -157,12 +176,7 @@ impl Package {
     // Include the active package too. Unopened test and tool files can refer
     // to the same declarations as any other importer in this module.
     pub(super) fn workspace(&self, session: &Session) -> Result<Vec<Instance>, cuecue::LoadError> {
-        if self
-            .instance
-            .as_ref()
-            .and_then(|i| i.module.as_ref())
-            .is_none()
-        {
+        if self.root.as_os_str().is_empty() || !self.root.join("cue.mod").exists() {
             return Ok(Vec::new());
         }
         let fs = OsFs::new(&self.root);
@@ -189,7 +203,7 @@ impl Package {
     }
 
     pub(super) fn uri(&self, file: &str, session: &Session) -> String {
-        if self.instance.is_none() {
+        if self.root.as_os_str().is_empty() {
             return self.key.clone();
         }
         // Dependency paths are absolute. Path::join preserves their cache root.

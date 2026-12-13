@@ -100,6 +100,8 @@ pub enum Injected {
 /// File contents: text or raw bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Content {
+    /// Only the path and kind are available from [`crate::Loader::load_sources`].
+    Unread,
     Text(String),
     Bytes(Vec<u8>),
 }
@@ -193,7 +195,7 @@ impl DataFile {
     pub fn text(&self) -> Option<&str> {
         match &self.content {
             Content::Text(s) => Some(s),
-            Content::Bytes(_) => None,
+            Content::Bytes(_) | Content::Unread => None,
         }
     }
 
@@ -264,6 +266,8 @@ pub struct Embed {
     pub file: usize,
     /// The span of the `@embed(...)` attribute.
     pub attr: Span,
+    /// Span of the field value, or None for a declaration attribute.
+    pub target: Option<Span>,
     pub pattern: Option<EmbedPattern>,
     pub value: Result<EmbedValue, LoadError>,
 }

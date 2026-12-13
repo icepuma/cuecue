@@ -292,6 +292,106 @@ fn stdin() {
 }
 
 #[test]
+fn source_embeds_retain_spans_overlays_and_module_boundaries() {
+    let src = r#"@extern(embed)
+package x
+@embed(file="data/raw.yaml")
+docs: _ @embed(glob="data/*.json")
+other: _ @embed(file="data/info.txt")
+blocked: _ @embed(file="nested/no.json")
+blockedGlob: _ @embed(glob="nested/*.json")
+"#;
+    let m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("x/main.cue", src),
+        ("x/data/raw.yaml", "key: ["),
+        ("x/data/old.json", "{}"),
+        ("x/data/info.txt", "unread"),
+        ("x/nested/no.json", "{}"),
+    ]);
+    let cfg = LoadConfig::new("x")
+        .with_overlay("x/data/old.json", "{")
+        .with_overlay("x/data/new.json", "[")
+        .with_overlay("x/nested/cue.mod/module.cue", MODULE);
+    let instances = Loader::with_config(&m, cfg).load_sources(&[]).unwrap();
+    let inst = &instances[0];
+    assert_eq!(inst.files[0].injections, [] as [cuecue_load::Injection; 0]);
+    let sites = &inst.embeds;
+    assert_eq!(sites.len(), 5);
+    assert_eq!(sites[0].target, None);
+    let Ok(EmbedValue::File(raw)) = &sites[0].value else {
+        panic!("{sites:?}")
+    };
+    assert_eq!(raw.text(), Some("key: ["));
+    assert_eq!(raw.path, "x/data/raw.yaml");
+    assert_eq!(sites[1].attr.text(src), r#"@embed(glob="data/*.json")"#);
+    assert_eq!(sites[1].target.unwrap().text(src), "_");
+    let Ok(EmbedValue::Glob(files)) = &sites[1].value else {
+        panic!("{sites:?}")
+    };
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(key, data)| (key.as_str(), data.path.as_str(), data.text()))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("data/new.json", "x/data/new.json", Some("[")),
+            ("data/old.json", "x/data/old.json", Some("{")),
+        ]
+    );
+    let Ok(EmbedValue::File(info)) = &sites[2].value else {
+        panic!("{sites:?}")
+    };
+    assert_eq!(info.path, "x/data/info.txt");
+    assert_eq!(info.content, cuecue_load::Content::Unread);
+    for site in &sites[3..] {
+        assert!(
+            site.value
+                .as_ref()
+                .unwrap_err()
+                .0
+                .contains("in different module")
+        );
+    }
+}
+
+#[test]
+fn source_embeds_read_overlapping_inputs_once() {
+    use cuecue_load::{DirEntry, FileSystem};
+    use std::{cell::Cell, io};
+
+    struct CountReads(MemFs, Cell<usize>);
+    impl FileSystem for CountReads {
+        fn read_file(&self, path: &str) -> io::Result<String> {
+            if path == "data.json" {
+                self.1.set(self.1.get() + 1);
+            }
+            self.0.read_file(path)
+        }
+
+        fn read_dir(&self, path: &str) -> io::Result<Vec<DirEntry>> {
+            self.0.read_dir(path)
+        }
+    }
+
+    let m = CountReads(
+        fs(&[
+            ("cue.mod/module.cue", MODULE),
+            (
+                "main.cue",
+                "@extern(embed)\npackage x\na: _ @embed(file=data.json)\nb: _ @embed(glob=\"*.json\")\n",
+            ),
+            ("data.json", "{}"),
+        ]),
+        Cell::new(0),
+    );
+    let instances = Loader::new(&m, "").load_sources(&[]).unwrap();
+    assert_eq!(instances[0].embeds.len(), 2);
+    assert_eq!(m.1.get(), 1);
+}
+
+#[test]
 fn embeds_are_injected() {
     let m = fs(&[
         ("cue.mod/module.cue", MODULE),

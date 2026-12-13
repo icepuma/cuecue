@@ -61,9 +61,14 @@ fn decode(input: &str) -> Option<cuecue_encoding::Data<'_>> {
     }
 }
 
-pub(super) fn yaml(src: &str, at: usize) -> Option<(Cursor, Vec<String>)> {
+pub(super) fn yaml<'a>(
+    graph: &mut super::Graph<'a>,
+    root: super::Id,
+    path: &str,
+    src: &'a str,
+    at: usize,
+) -> Option<()> {
     let input = src.strip_prefix('\u{feff}').unwrap_or(src);
-    let mut result = None;
     let mut count = 0;
     for (pos, segment) in segments(input) {
         let Some(stream) = decode(segment) else {
@@ -76,13 +81,27 @@ pub(super) fn yaml(src: &str, at: usize) -> Option<(Cursor, Vec<String>)> {
             return None;
         }
         let offset = src.len() - input.len() + pos;
-        if let Some(local) = at.checked_sub(offset) {
-            result = stream
-                .root()
-                .and_then(|doc| mapping(doc, segment, local, offset));
-        }
+        let focus = at
+            .checked_sub(offset)
+            .and_then(|local| mapping(stream.root()?, segment, local, offset));
+        let file = graph
+            .index
+            .as_mut()
+            .map_or(0, |h| h.file(path, src, None, Some(at), root, false));
+        let id = focus.map(|(cursor, id)| {
+            graph.cursor = cursor;
+            id
+        });
+        graph.add_data(
+            root,
+            file,
+            super::FileKind::Yaml,
+            stream,
+            offset,
+            (Some(at), id),
+        );
     }
-    Some(result.unwrap_or_default())
+    Some(())
 }
 
 fn mapping(
@@ -90,7 +109,7 @@ fn mapping(
     input: &str,
     at: usize,
     offset: usize,
-) -> Option<(Cursor, Vec<String>)> {
+) -> Option<(Cursor, cuecue_encoding::NodeId)> {
     let mut root = true;
     loop {
         let span = node.span();
@@ -167,10 +186,6 @@ fn mapping(
             continue;
         }
         cursor.start += offset;
-        let fields = node
-            .entries()
-            .filter_map(|(key, _)| key.as_str().map(str::to_owned))
-            .collect();
-        return Some((cursor, fields));
+        return Some((cursor, node.id()));
     }
 }

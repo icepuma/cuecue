@@ -300,7 +300,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       document produces syntax, keep its original offsets. Several documents
       produce a list with no source position and a null completion response.
       Checked 131 additional requests against Go CUE.
-- [ ] Check completion against schemas from other packages.
+- [x] Link embedded JSON and YAML to the CUE packages that constrain them.
+      Resolve file and glob attributes, including shared files and unsaved edits.
+      Go CUE v0.18.0 matched all 2,163 requests in 26 embedding fixtures and
+      all 70 checks for overlapping YAML globs.
+- [ ] Check completion against schemas from other packages outside of embedding.
 - Go sometimes produces different edit ranges for the same completion
   request. At the end of `x` in `[for v in x {v}]`, Go replaced `x` in 55
   of 60 runs and inserted after it in five. Rust replaces the identifier.

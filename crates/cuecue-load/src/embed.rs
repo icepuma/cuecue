@@ -1,6 +1,8 @@
 //! `@extern(embed)` and `@embed(file=..., glob=..., type=...)`, after Go's `cue/inject/embed`.
 //! The loader reads embedded files through the [`FileSystem`], so evaluation stays pure.
 
+use std::collections::HashMap;
+
 use cuecue_syntax::{Ast, Attribute, Field, Span};
 
 use crate::attr::{parse_body, preamble_attrs};
@@ -203,6 +205,60 @@ pub(crate) fn resolve(
     spec: &Spec,
     decoder: Option<&EmbedDecoder>,
 ) -> Result<EmbedValue, LoadError> {
+    resolve_with(fs, dir, spec, |file| {
+        read(fs, dir, file, spec.typ.as_deref(), decoder)
+    })
+}
+
+/// A file can match multiple attributes or be inherited by several packages.
+/// Cache the original text, independent of the encoding on the attribute.
+#[derive(Default)]
+pub(crate) struct SourceCache(HashMap<String, Result<String, LoadError>>);
+
+impl SourceCache {
+    pub(crate) fn resolve(
+        &mut self,
+        fs: &dyn FileSystem,
+        root: &str,
+        dir: &str,
+        spec: &Spec,
+    ) -> Result<EmbedValue, LoadError> {
+        resolve_with(fs, dir, spec, |file| {
+            let kind = file_kind(file, spec.typ.as_deref()).map_err(LoadError::new)?;
+            let local = join(dir, file);
+            let path = join(root, &local);
+            let content = if matches!(kind, FileKind::Json | FileKind::Yaml) {
+                let text = self.0.entry(path.clone()).or_insert_with(|| {
+                    fs.read_file(&local)
+                        .map_err(|e| LoadError::new(format!("open {file}: {e}")))
+                });
+                Content::Text(text.clone()?)
+            } else {
+                if matches!(spec.pattern, EmbedPattern::File(_)) && fs.is_dir(&local) {
+                    return Err(LoadError::new("cannot embed directories"));
+                }
+                fs.stat(&local)
+                    .map_err(|e| LoadError::new(format!("open {file}: {e}")))?;
+                Content::Unread
+            };
+            Ok(DataFile {
+                path,
+                kind,
+                content,
+                protobuf: false,
+                interpretation: None,
+                tags: SchemaTags::default(),
+            })
+        })
+    }
+}
+
+fn resolve_with(
+    fs: &dyn FileSystem,
+    dir: &str,
+    spec: &Spec,
+    mut read_file: impl FnMut(&str) -> Result<DataFile, LoadError>,
+) -> Result<EmbedValue, LoadError> {
     let in_other_module = |rel: &str| {
         rel_dirs(rel).any(|d| {
             let m = join(&join(dir, d), "cue.mod");
@@ -216,7 +272,7 @@ pub(crate) fn resolve(
                     "cannot embed file {file:?}: in different module"
                 )));
             }
-            read(fs, dir, file, spec.typ.as_deref(), decoder).map(EmbedValue::File)
+            read_file(file).map(EmbedValue::File)
         }
         EmbedPattern::Glob(glob) => {
             let matches = glob_fs(fs, dir, glob).map_err(LoadError::new)?;
@@ -235,7 +291,7 @@ pub(crate) fn resolve(
                         "cannot embed file {m:?}: in different module"
                     )));
                 }
-                let d = read(fs, dir, &m, spec.typ.as_deref(), decoder)?;
+                let d = read_file(&m)?;
                 out.push((m, d));
             }
             Ok(EmbedValue::Glob(out))
@@ -273,14 +329,9 @@ fn read(
     read_known(fs, &path, file, typ).map_err(LoadError::new)
 }
 
-fn read_known(
-    fs: &dyn FileSystem,
-    path: &str,
-    file: &str,
-    typ: Option<&str>,
-) -> Result<DataFile, String> {
-    let kind = if let Some(t) = typ {
-        FileKind::from_qualifier(t).ok_or_else(|| format!("unknown file type {t:?}"))?
+fn file_kind(file: &str, typ: Option<&str>) -> Result<FileKind, String> {
+    if let Some(t) = typ {
+        FileKind::from_qualifier(t).ok_or_else(|| format!("unknown file type {t:?}"))
     } else {
         let ext = extension(file);
         FileKind::from_extension(&ext).ok_or_else(|| {
@@ -289,8 +340,17 @@ fn read_known(
             } else {
                 format!("unknown file extension {ext}")
             }
-        })?
-    };
+        })
+    }
+}
+
+fn read_known(
+    fs: &dyn FileSystem,
+    path: &str,
+    file: &str,
+    typ: Option<&str>,
+) -> Result<DataFile, String> {
+    let kind = file_kind(file, typ)?;
     if fs.is_dir(path) {
         return Err("cannot embed directories".into());
     }
@@ -360,8 +420,7 @@ fn glob_fs(fs: &dyn FileSystem, dir: &str, pattern: &str) -> Result<Vec<String>,
             if !meta {
                 let p = join(base, el);
                 let full = join(dir, &p);
-                if (last && (fs.is_file(&full) || fs.is_dir(&full))) || (!last && fs.is_dir(&full))
-                {
+                if (last && fs.stat(&full).is_ok()) || fs.is_dir(&full) {
                     next.push(p);
                 }
                 continue;
