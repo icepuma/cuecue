@@ -65,6 +65,9 @@ impl Engine {
             let Some((first, _)) = d.terms.first() else {
                 continue;
             };
+            // Go's addResolver registered this requirement before runTask
+            // skipped the alternatives. None of their fields supply evidence.
+            self.ensure_groups(ctx.v, first.close.group);
             let mut k = Kind::BOTTOM;
             for (term, _) in &d.terms {
                 k = k | match &term.expr {

@@ -1,0 +1,62 @@
+//! An ancestor cycle blocks a union's alternatives. A reference to a closed
+//! definition still requires evidence for each field.
+use cuecue::{Context, Error};
+
+fn export(constraint: &str, value: &str) -> Result<String, Error> {
+    let source = format!(
+        r#"#A: {{path: string}}
+#B: {{url: string}}
+#N: #A | #B
+x: #A | #B
+x: {{path: out[0].path{value}}}
+out: [x] & [...{constraint}]"#
+    );
+    let mut ctx = Context::new();
+    let root = ctx.compile_str("in.cue", &source)?;
+    ctx.export_json(root).map_err(|mut err| {
+        // Compare in CLI order. The API reports x before out.
+        let count = err.diagnostics.len();
+        err.sanitize(std::path::Path::new("."));
+        assert_eq!(err.diagnostics.len(), count, "duplicate diagnostics");
+        err
+    })
+}
+
+#[test]
+fn closed_reference_retains_its_requirement_during_a_cycle() {
+    for value in ["", r#" & "ok""#] {
+        let err = export("#N", value).expect_err("no branch declared out.0.path");
+        let diagnostics = &err.diagnostics;
+        assert_eq!(
+            diagnostics.len(),
+            if value.is_empty() { 2 } else { 1 },
+            "{err}"
+        );
+        assert_eq!(diagnostics[0].path, "out.0.path");
+        assert_eq!(diagnostics[0].msg, "field not allowed");
+        assert_eq!(diagnostics[0].positions, ["./in.cue:5:5"]);
+        if value.is_empty() {
+            assert_eq!(diagnostics[1].path, "x.path");
+            assert_eq!(diagnostics[1].msg, "incomplete value string");
+            assert_eq!(diagnostics[1].positions, ["./in.cue:1:12", "./in.cue:5:11"]);
+        }
+    }
+}
+
+#[test]
+fn opened_or_satisfied_requirements_permit_the_field() -> Result<(), Error> {
+    for (constraint, kind) in [("(#N)...", "_"), ("(#A | #B)", "_"), ("#A", "string")] {
+        let err = export(constraint, "").expect_err("no concrete value");
+        assert_eq!(err.diagnostics.len(), 2, "{err}");
+        assert_eq!(err.diagnostics[0].path, "out.0.path");
+        assert_eq!(err.diagnostics[0].msg, format!("incomplete value {kind}"));
+        assert_eq!(err.diagnostics[1].path, "x.path");
+        assert_eq!(err.diagnostics[1].msg, "incomplete value string");
+        assert_eq!(
+            export(constraint, r#" & "ok""#)?,
+            r#"{"x":{"path":"ok"},"out":[{"path":"ok"}]}"#,
+            "{constraint}",
+        );
+    }
+    Ok(())
+}
