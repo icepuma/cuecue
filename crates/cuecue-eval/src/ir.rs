@@ -177,6 +177,8 @@ pub(crate) enum Ir {
         /// `...` or `...T`: the list is open; `Some(Some(t))` constrains further elements.
         rest: Option<Option<ExprId>>,
     },
+    /// An existing host value with its own lexical environment.
+    Vertex(crate::store::VertexId),
     /// A field in the `up`-th enclosing scope.
     FieldRef {
         up: u32,

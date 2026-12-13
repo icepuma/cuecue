@@ -144,6 +144,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Bind each enclosing scope directly in the compiler. Test wildcard,
       hidden, optional, required and definition selectors, list elements,
       conflicts, shared references and all six expression cases in `TestFillPath`.
+- [x] Preserve missing fields, scope hints and source positions with
+      `Context::lookup_path_value` and `Context::exists`. Resolve optional
+      and required indices without adding list elements. Check closed lists
+      and structs before applying patterns or an ellipsis.
+- [x] Represent a value supplied to `FillPath` directly in the evaluator.
+      Keep its lexical scope, declaration order and value in diagnostics.
 - [x] Support `Value.Null` with `Context::value_null`. Compare its diagnostics
       and `is_null` with Go for 12 inputs, including defaults and conflicts.
 - [x] Support `Value.Len` on lists, strings and bytes. Open lists return

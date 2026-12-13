@@ -31,6 +31,9 @@ pub enum Selector<'a> {
     /// A required regular field (`a!:`).
     Required(&'a str),
     Index(u32),
+    /// Look up a list constraint even beyond the fixed prefix.
+    OptionalIndex(u32),
+    RequiredIndex(u32),
     AnyString,
     AnyIndex,
     /// A definition name, with or without the leading `#`.
@@ -398,7 +401,7 @@ impl Runtime {
             let f = self.eng.eval_expr(p.filter, p.env);
             let f = self.eng.value_vertex(f);
             let conj = vec![Conjunct {
-                expr: ConjExpr::Expr(p.value),
+                expr: self.eng.literal_expr(p.value),
                 env: p.env,
                 close: p.close,
             }];
@@ -535,7 +538,9 @@ impl Runtime {
             Selector::Field(name) | Selector::Optional(name) | Selector::Required(name) => {
                 Feature::Field(self.string_label(name))
             }
-            Selector::Index(i) => Feature::Index(i),
+            Selector::Index(i) | Selector::OptionalIndex(i) | Selector::RequiredIndex(i) => {
+                Feature::Index(i)
+            }
             Selector::AnyIndex => Feature::AnyIndex,
             Selector::AnyString => Feature::AnyString,
             Selector::Definition(_) | Selector::Hidden(_, _) | Selector::Pattern => return true,
@@ -544,22 +549,52 @@ impl Runtime {
         self.eng.accepts_feature(w, feature)
     }
 
-    /// The constraint for any regular field of struct `v` (Go `LookupPath(AnyString)`): the
-    /// unified values of the patterns that match every string.
+    /// The constraints that match every string, or top for a bare ellipsis.
     pub fn any_field(&mut self, v: VertexId) -> Option<VertexId> {
         let w = self.resolved(v);
-        let ps = self.eng.store.v(w).patterns().to_vec();
-        let mut conj = Vec::new();
-        for p in ps {
-            if self.eng.matches_all_strings(p.filter, p.env) {
-                conj.push(Conjunct {
-                    expr: ConjExpr::Expr(p.value),
-                    env: p.env,
-                    close: p.close,
-                });
-            }
+        self.constraint_field(w, Label::ANY_STRING)
+    }
+
+    /// Go's `Vertex.MatchAndInsert` checks admission before instantiating
+    /// patterns. Only a specific label binds the dynamic name.
+    pub(crate) fn constraint_field(&mut self, w: VertexId, label: Label) -> Option<VertexId> {
+        let any = label == Label::ANY_STRING;
+        let feature = if any {
+            Feature::AnyString
+        } else {
+            Feature::Field(label)
+        };
+        if !self.eng.accepts_feature(w, feature) {
+            return None;
         }
-        self.child_of(w, conj, Label::ANY_STRING)
+        let mut conj = Vec::new();
+        for i in 0..self.eng.store.v(w).patterns().len() {
+            let p = self.eng.store.v(w).patterns()[i].clone();
+            let (env, close) = if any {
+                if !self.eng.matches_all_strings(p.filter, p.env) {
+                    continue;
+                }
+                (p.env, p.close)
+            } else {
+                if !self.eng.pattern_matches(w, i, label) {
+                    continue;
+                }
+                let env = self.eng.store.new_env(crate::store::Env {
+                    label: Some(label),
+                    ..*self.eng.store.env(p.env)
+                });
+                (env, self.eng.child_ctx(p.close, label, u32::MAX))
+            };
+            conj.push(Conjunct {
+                expr: self.eng.literal_expr(p.value),
+                env,
+                close,
+            });
+        }
+        if conj.is_empty() && self.is_explicitly_open(w) {
+            conj.push(self.ellipsis_top(w));
+        }
+        self.child_of(w, conj, label)
     }
 
     /// The constraint for elements past the fixed ones of list `v` (`[...T]`, Go
@@ -567,27 +602,36 @@ impl Runtime {
     /// that is open data under `@experiment(openlists)`).
     pub fn any_element(&mut self, v: VertexId) -> Option<VertexId> {
         let w = self.resolved(v);
+        self.constraint_element(w, Label::ANY_INDEX)
+    }
+
+    pub(crate) fn constraint_element(&mut self, w: VertexId, label: Label) -> Option<VertexId> {
         let x = self.eng.store.v(w);
-        let ellipsis = x.is_list && x.list_open;
-        let rest = x
-            .checks()
-            .map_or_else(Default::default, |e| e.list_rest.clone());
-        let mut conj: Vec<Conjunct> = rest
-            .into_iter()
-            .map(|(e, env, close)| Conjunct {
-                expr: ConjExpr::Expr(e),
-                env,
-                close,
-            })
-            .collect();
-        if conj.is_empty() && ellipsis {
-            conj.push(Conjunct {
-                expr: ConjExpr::value(Value::Top),
-                env: self.eng.new_env(None, w),
-                close: crate::store::CloseCtx::default(),
-            });
+        if !x.is_list || crate::Engine::fixed_length_list(x) {
+            return None;
         }
-        self.child_of(w, conj, Label::ANY_INDEX)
+        let mut conj = Vec::new();
+        if let Some(checks) = x.checks() {
+            for &(e, env, close) in &checks.list_rest {
+                conj.push(Conjunct {
+                    expr: self.eng.literal_expr(e),
+                    env,
+                    close,
+                });
+            }
+        }
+        if conj.is_empty() {
+            conj.push(self.ellipsis_top(w));
+        }
+        self.child_of(w, conj, label)
+    }
+
+    fn ellipsis_top(&mut self, parent: VertexId) -> Conjunct {
+        Conjunct {
+            expr: ConjExpr::value(Value::Top),
+            env: self.eng.new_env(None, parent),
+            close: crate::store::CloseCtx::default(),
+        }
     }
 
     fn child_of(
@@ -602,7 +646,6 @@ impl Runtime {
         let c = self.eng.store.new_vertex(label, Some(parent));
         let x = self.eng.store.vm(c);
         x.arc_type = ArcType::Member;
-        x.is_disjunct = true;
         x.conjuncts = conj;
         Some(c)
     }
@@ -611,7 +654,7 @@ impl Runtime {
     pub fn list_info(&mut self, v: VertexId) -> Option<bool> {
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
-        x.is_list.then_some(x.list_open)
+        x.is_list.then_some(!crate::Engine::fixed_length_list(x))
     }
 
     /// Whether struct `v` is closed (by a definition, `close()` or `#{}`).

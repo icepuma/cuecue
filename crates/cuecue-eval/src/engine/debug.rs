@@ -21,7 +21,7 @@ impl Engine {
     }
 
     /// Go's `printer.node` of an expression, not compact.
-    pub(crate) fn write_debug_expr(&self, s: &mut String, e: ExprId) {
+    pub(crate) fn write_debug_expr(&mut self, s: &mut String, e: ExprId) {
         let ind = |s: &mut String, n: usize| {
             s.push('\n');
             for _ in 0..n {
@@ -31,11 +31,16 @@ impl Engine {
         self.debug_expr(s, e, 0, &ind);
     }
 
-    fn debug_expr(&self, s: &mut String, e: ExprId, lvl: usize, ind: &dyn Fn(&mut String, usize)) {
-        let node = |s: &mut String, x: ExprId| self.debug_expr(s, x, lvl, ind);
-        match self.prog.ir(e) {
+    fn debug_expr(
+        &mut self,
+        s: &mut String,
+        e: ExprId,
+        lvl: usize,
+        ind: &dyn Fn(&mut String, usize),
+    ) {
+        match &self.prog.ir(e).clone() {
             Ir::Struct(id) => {
-                let decls = &self.prog.strukt(*id).decls;
+                let decls = &self.prog.strukt(*id).decls.clone();
                 if decls.is_empty() {
                     s.push_str("{}");
                     return;
@@ -103,7 +108,7 @@ impl Engine {
                 s.push(OPEN);
                 s.push_str(&up.to_string());
                 s.push_str(";(");
-                node(s, *x);
+                self.debug_expr(s, *x, lvl, ind);
                 s.push(')');
                 s.push(CLOSE);
             }
@@ -114,25 +119,25 @@ impl Engine {
                 s.push(CLOSE);
             }
             Ir::Selector { x, label } => {
-                node(s, *x);
+                self.debug_expr(s, *x, lvl, ind);
                 s.push('.');
                 s.push_str(&self.debug_label(*label));
             }
             Ir::Index { x, index } => {
-                node(s, *x);
+                self.debug_expr(s, *x, lvl, ind);
                 s.push('[');
-                node(s, *index);
+                self.debug_expr(s, *index, lvl, ind);
                 s.push(']');
             }
             Ir::Slice { x, lo, hi } => {
-                node(s, *x);
+                self.debug_expr(s, *x, lvl, ind);
                 s.push('[');
                 if let Some(lo) = lo {
-                    node(s, *lo);
+                    self.debug_expr(s, *lo, lvl, ind);
                 }
                 s.push(':');
                 if let Some(hi) = hi {
-                    node(s, *hi);
+                    self.debug_expr(s, *hi, lvl, ind);
                 }
                 s.push(']');
             }
@@ -147,7 +152,7 @@ impl Engine {
                     s.push_str(p);
                     if let Some(&x) = exprs.get(i) {
                         s.push_str("\\(");
-                        node(s, x);
+                        self.debug_expr(s, x, lvl, ind);
                         s.push(')');
                     }
                 }
@@ -159,16 +164,16 @@ impl Engine {
                     UnOp::Pos => "+",
                     UnOp::Not => "!",
                 });
-                node(s, *x);
+                self.debug_expr(s, *x, lvl, ind);
             }
             Ir::Bound { op, x } => {
                 s.push_str(op.token());
-                node(s, *x);
+                self.debug_expr(s, *x, lvl, ind);
             }
             Ir::Binary { op, x, y } => self.debug_binary(s, op.token(), *x, *y, lvl, ind),
             Ir::Unify(x, y) => self.debug_binary(s, "&", *x, *y, lvl, ind),
             Ir::Open(x) => {
-                node(s, *x);
+                self.debug_expr(s, *x, lvl, ind);
                 s.push_str("...");
             }
             Ir::Disjunction { elems, .. } => {
@@ -180,14 +185,14 @@ impl Engine {
                     if *default {
                         s.push('*');
                     }
-                    node(s, *x);
+                    self.debug_expr(s, *x, lvl, ind);
                 }
                 s.push(')');
             }
             Ir::Call {
                 func, args, labels, ..
             } => {
-                node(s, *func);
+                self.debug_expr(s, *func, lvl, ind);
                 s.push('(');
                 for (i, a) in args.iter().enumerate() {
                     if i > 0 {
@@ -197,7 +202,7 @@ impl Engine {
                         s.push_str(&l.selector(&self.int));
                         s.push_str(": ");
                     }
-                    node(s, *a);
+                    self.debug_expr(s, *a, lvl, ind);
                 }
                 s.push(')');
             }
@@ -215,7 +220,7 @@ impl Engine {
     }
 
     fn debug_binary(
-        &self,
+        &mut self,
         s: &mut String,
         op: &str,
         x: ExprId,
@@ -232,7 +237,13 @@ impl Engine {
         s.push(')');
     }
 
-    fn debug_decl(&self, s: &mut String, d: &Decl, lvl: usize, ind: &dyn Fn(&mut String, usize)) {
+    fn debug_decl(
+        &mut self,
+        s: &mut String,
+        d: &Decl,
+        lvl: usize,
+        ind: &dyn Fn(&mut String, usize),
+    ) {
         let suffix = |a: &ArcType| match a {
             ArcType::Optional => "?",
             ArcType::Required => "!",
@@ -264,7 +275,7 @@ impl Engine {
     }
 
     fn debug_comprehension(
-        &self,
+        &mut self,
         s: &mut String,
         c: &Comprehension,
         lvl: usize,

@@ -102,7 +102,9 @@ impl Runtime {
             Ir::Call { .. } => SrcKind::Call,
             Ir::Unary { .. } | Ir::Bound { .. } => SrcKind::Unary,
             Ir::Binary { .. } | Ir::Unify(..) | Ir::Disjunction { .. } => SrcKind::Binary,
-            Ir::NoShare | Ir::Bottom(_) | Ir::Open(_) | Ir::Func(_) => SrcKind::Other,
+            Ir::Vertex(_) | Ir::NoShare | Ir::Bottom(_) | Ir::Open(_) | Ir::Func(_) => {
+                SrcKind::Other
+            }
         }
     }
 
@@ -253,7 +255,7 @@ impl Runtime {
             let f = self.eng.temp_vertex(ConjExpr::Expr(p.filter), p.env);
             self.eng.finalize(f);
             let c = Conj {
-                expr: ConjExpr::Expr(p.value),
+                expr: self.eng.literal_expr(p.value),
                 env: p.env,
                 close: p.close,
             };

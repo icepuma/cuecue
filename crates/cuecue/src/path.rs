@@ -13,12 +13,36 @@ impl Context {
 
     /// Look up a path of typed selectors. Optional and required selectors
     /// also match field constraints. An absent path returns `None`.
-    pub fn lookup_path(&mut self, mut v: Value, path: &[Selector<'_>]) -> Option<Value> {
+    pub fn lookup_path(&mut self, v: Value, path: &[Selector<'_>]) -> Option<Value> {
+        self.follow_path(v, path).ok()
+    }
+
+    fn follow_path<'a>(
+        &mut self,
+        mut v: Value,
+        path: &[Selector<'a>],
+    ) -> Result<Value, (Value, Selector<'a>)> {
         for &sel in path {
-            let id = self.rt.select(v.0, sel)?;
+            let id = self.rt.select(v.0, sel).ok_or((v, sel))?;
             v = self.child(v, id);
         }
-        Some(v)
+        Ok(v)
+    }
+
+    /// Go's `Value.LookupPath`. Preserve the error at the last successful
+    /// step. Use [`Self::exists`] to distinguish absence from an invalid value.
+    pub fn lookup_path_value(&mut self, v: Value, path: &[Selector<'_>]) -> Value {
+        self.follow_path(v, path).unwrap_or_else(|(parent, sel)| {
+            let err = self
+                .rt
+                .selection_error(parent.0, sel, self.path_labels(parent));
+            Value(err, parent.1)
+        })
+    }
+
+    /// Whether a lookup found a value, even if the value has an error.
+    pub fn exists(&mut self, v: Value) -> bool {
+        !self.rt.bottom(v.0).is_some_and(|b| b.not_exists)
     }
 
     /// Look up a CUE path such as `a.b.#c` or `items[1]."a.b"`.

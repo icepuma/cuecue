@@ -41,12 +41,7 @@ impl Runtime {
         } else {
             self.eng.value_vertex(value)
         };
-        let input = self.eng.store.v(v);
-        let (label, parent) = (input.label, input.parent);
-        let result = self.eng.store.vm(out);
-        result.label = label;
-        result.parent = parent;
-        out
+        self.place_result(v, out)
     }
 }
 

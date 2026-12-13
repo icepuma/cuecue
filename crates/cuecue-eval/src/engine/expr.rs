@@ -92,6 +92,7 @@ impl Engine {
             Ir::Num(n) => Value::Num(n.clone()),
             Ir::Str(s) => Value::Str(s.clone()),
             Ir::Bytes(b) => Value::Bytes(b.clone()),
+            Ir::Vertex(v) => Value::Vertex(*v),
             Ir::Basic(k) => Value::Basic(*k),
             Ir::Builtin(f) => Value::Func(*f, None),
             Ir::Outer { up, x } => {
@@ -1378,7 +1379,7 @@ impl Engine {
             Kind::BYTES,
         ];
         let unordered = [Kind::NULL, Kind::STRUCT, Kind::LIST, Kind::BOOL];
-        let non_concrete = |this: &Self| {
+        let non_concrete = |this: &mut Self| {
             let s = this.fmt_expr(x);
             Value::bottom(
                 Bottom::incomplete(format!("non-concrete value {s} for bound {}", op.token()))

@@ -30,7 +30,7 @@ impl Engine {
                     close,
                 }),
                 ListElem::Expr(x) => items.push(Conjunct {
-                    expr: ConjExpr::Expr(*x),
+                    expr: self.literal_expr(*x),
                     env: env2,
                     close,
                 }),
@@ -154,7 +154,7 @@ impl Engine {
                     self.add_arc_conjunct(
                         a,
                         Conjunct {
-                            expr: ConjExpr::Expr(t),
+                            expr: self.literal_expr(t),
                             env,
                             close: cc,
                         },

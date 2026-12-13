@@ -120,7 +120,7 @@ impl Engine {
     }
 
     /// Go's `constraintString`.
-    pub(crate) fn constraint_string(&self, x: Option<ExprId>) -> String {
+    pub(crate) fn constraint_string(&mut self, x: Option<ExprId>) -> String {
         x.map_or_else(|| "_".to_owned(), |x| self.fmt_expr(x))
     }
 
@@ -251,6 +251,7 @@ impl Engine {
     /// escaping it resolve; a comprehension in a literal counts as pending.
     fn pending_at(&mut self, env: EnvId, x: ExprId, seen: &mut FxSet<VertexId>) -> bool {
         match self.prog.ir(x).clone() {
+            Ir::Vertex(w) => self.unsettled(w, seen),
             Ir::LetRef { up, id } => {
                 // Go resolves the let to its vertex and inspects its conjunct: the let's
                 // expression in its scope.

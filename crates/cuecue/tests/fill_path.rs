@@ -257,3 +257,66 @@ fn selector_kinds_and_shared_parents() -> Result<(), Error> {
     assert_eq!(ctx.export_json(x)?, "1");
     Ok(())
 }
+
+#[test]
+fn constrained_indices_are_fields_in_fill_path() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let value = ctx.compile_str("value.cue", "3")?;
+    for (sel, suffix) in [
+        (Selector::OptionalIndex(2), "?"),
+        (Selector::RequiredIndex(2), "!"),
+    ] {
+        for source in ["_", "{}"] {
+            let base = ctx.compile_str("base.cue", source)?;
+            let out = ctx.fill_path(base, &[sel], value)?;
+            assert_eq!(ctx.incomplete_kind(out), cuecue::Kind::STRUCT);
+            let field = ctx.lookup_path_value(out, &[sel]);
+            assert_eq!(ctx.int64(field)?, 3);
+            assert!(ctx.lookup_path(out, &[Index(2)]).is_none());
+        }
+        for source in ["[...]", "[1]", "[1,2,3]"] {
+            let base = ctx.compile_str("base.cue", source)?;
+            let out = ctx.fill_path(base, &[sel], value)?;
+            let err = ctx.value_err(out).expect("list/struct conflict");
+            assert_eq!(
+                ctx.task_error(&err).diagnostics[0].msg,
+                format!(
+                    "conflicting values {source} and {{2{suffix}:3}} (mismatched types list and struct)"
+                )
+            );
+            let field = ctx.lookup_path_value(out, &[sel]);
+            assert_eq!(ctx.int64(field)?, 3);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn fill_conflicts_show_the_supplied_value() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let base = ctx.compile_str("base.cue", "[...]")?;
+    for (src, expected) in [
+        ("3", "3"),
+        ("1+2", "3"),
+        ("[1,2]", "[1,2]"),
+        ("{a:1+2}", "{a:3}"),
+        ("string | int", "string | int"),
+        ("1|*2", "*2 | 1"),
+        ("{a:1,b:a}", "{a:1,b:1}"),
+        ("int & >0", ">0 & int"),
+    ] {
+        let v = ctx.compile_str("value.cue", src)?;
+        for (sel, label) in [(Field("z"), "z"), (Selector::OptionalIndex(2), "2?")] {
+            let out = ctx.fill_path(base, &[sel], v)?;
+            let err = ctx.value_err(out).expect("list/struct conflict");
+            assert_eq!(
+                ctx.task_error(&err).diagnostics[0].msg,
+                format!(
+                    "conflicting values [...] and {{{label}:{expected}}} (mismatched types list and struct)"
+                ),
+                "{src}"
+            );
+        }
+    }
+    Ok(())
+}

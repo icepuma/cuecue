@@ -101,7 +101,9 @@ impl Runtime {
     }
 
     fn fill_at(&mut self, label: Label, arc: ArcType, value: HostExpr) -> HostExpr {
-        if let Some(i) = label.as_index() {
+        if arc == ArcType::Member
+            && let Some(i) = label.as_index()
+        {
             return self.fill_index(i, value);
         }
         self.struct_of(vec![Decl::Field {
@@ -123,23 +125,16 @@ impl Runtime {
     }
 
     fn selector_label(&mut self, sel: Selector<'_>) -> Result<(Label, ArcType), String> {
-        match sel {
+        let label = match sel {
             Selector::Field(name) | Selector::Optional(name) | Selector::Required(name) => {
-                let label = self.string_label(name);
-                let arc = match sel {
-                    Selector::Optional(_) => ArcType::Optional,
-                    Selector::Required(_) => ArcType::Required,
-                    _ => ArcType::Member,
-                };
-                Ok((label, arc))
+                self.string_label(name)
             }
             Selector::Definition(name) => {
                 let name = format!("#{}", name.strip_prefix('#').unwrap_or(name));
                 if !cuecue_syntax::literal::is_valid_ident(&name) {
                     return Err(format!("invalid definition {name}"));
                 }
-                let label = Label::ident(&mut self.eng.int, &name, "");
-                Ok((label, ArcType::Member))
+                Label::ident(&mut self.eng.int, &name, "")
             }
             Selector::Hidden(name, pkg) => {
                 if !cuecue_syntax::literal::is_valid_ident(name)
@@ -148,21 +143,26 @@ impl Runtime {
                 {
                     return Err(format!("invalid hidden field {name} in package {pkg}"));
                 }
-                let label = Label::ident(&mut self.eng.int, name, pkg);
-                Ok((label, ArcType::Member))
+                Label::ident(&mut self.eng.int, name, pkg)
             }
-            Selector::Index(i) => {
+            Selector::Index(i) | Selector::OptionalIndex(i) | Selector::RequiredIndex(i) => {
                 // Go's adt.Feature reserves four tag bits and the wildcard.
                 const LAST: u32 = (1 << 28) - 2;
                 if i > LAST {
                     return Err(format!(
-                        "invalid path: int label out of range ({i} not >=0 and <= {LAST})"
+                        "int label out of range ({i} not >=0 and <= {LAST})"
                     ));
                 }
-                Ok((Label::index(i), ArcType::Member))
+                Label::index(i)
             }
-            _ => Err("expected a field or index".into()),
-        }
+            _ => return Err("expected a field or index".into()),
+        };
+        let arc = match sel {
+            Selector::Optional(_) | Selector::OptionalIndex(_) => ArcType::Optional,
+            Selector::Required(_) | Selector::RequiredIndex(_) => ArcType::Required,
+            _ => ArcType::Member,
+        };
+        Ok((label, arc))
     }
 
     /// Select a member or constraint without evaluating a selector expression.
@@ -185,9 +185,91 @@ impl Runtime {
             }
         }
         match sel {
-            Selector::Optional(name) | Selector::Required(name) => self.template_field(v, name),
+            Selector::Optional(_) | Selector::Required(_) => self.constraint_field(w, label),
+            Selector::OptionalIndex(_) | Selector::RequiredIndex(_) => {
+                self.constraint_element(w, label)
+            }
             _ => None,
         }
+    }
+
+    pub(super) fn place_result(&mut self, v: VertexId, out: VertexId) -> VertexId {
+        let input = self.eng.store.v(v);
+        let (label, parent) = (input.label, input.parent);
+        self.eng.store.vm(out).label = label;
+        self.eng.store.set_parent(out, parent);
+        out
+    }
+
+    /// Build the error value for a failed selector at the last successful path.
+    pub fn selection_error(
+        &mut self,
+        v: VertexId,
+        sel: Selector<'_>,
+        path: Vec<Label>,
+    ) -> VertexId {
+        let mut err = self.missing_selector(v, sel);
+        err.path = Some(path);
+        let out = self.eng.value_vertex(crate::value::Value::bottom(err));
+        self.place_result(v, out)
+    }
+
+    fn missing_selector(&mut self, v: VertexId, sel: Selector<'_>) -> crate::Bottom {
+        use crate::{Bottom, ErrCode};
+        let w = self.resolved(v);
+        let mut name = match sel {
+            Selector::Pattern => {
+                return Bottom::new(
+                    ErrCode::Eval,
+                    "cannot look up pattern constraints other than AnyString or AnyIndex",
+                );
+            }
+            Selector::AnyIndex | Selector::AnyString => "[_]".to_owned(),
+            _ => match self.selector_label(sel) {
+                Ok((label, arc)) => {
+                    let mut text = label.selector(&self.eng.int);
+                    match arc {
+                        ArcType::Optional => text.push('?'),
+                        ArcType::Required => text.push('!'),
+                        _ => {}
+                    }
+                    text
+                }
+                Err(msg) => return Bottom::new(ErrCode::Eval, msg),
+            },
+        };
+        if let Selector::Hidden(field, scope) = sel {
+            let mut packages = Vec::new();
+            for &a in &self.eng.store.v(w).arcs {
+                if let Selector::Hidden(n, pkg) = self.path_selector(self.label(a))
+                    && n == field
+                    && pkg != scope
+                {
+                    packages.push(format!("package {}", crate::label::quote(pkg)));
+                }
+            }
+            if !packages.is_empty() {
+                use std::fmt::Write as _;
+                let _ = write!(
+                    name,
+                    " in package {}; hidden fields are scoped by package, and this value has {field} in {}",
+                    crate::label::quote(scope),
+                    packages.join(" and ")
+                );
+            }
+        }
+        let code = if self.allows(v, sel) {
+            ErrCode::Incomplete
+        } else {
+            ErrCode::Eval
+        };
+        let mut err = Bottom::new(code, format!("field not found: {name}"));
+        err.not_exists = true;
+        let x = self.eng.store.v(w);
+        if x.err.is_none() && !x.is_list && !x.kind.overlaps(Kind::STRUCT) {
+            err = err.at_all(&self.eng.value_pos(w)).primary_if_placed();
+        }
+        err
     }
 
     /// Construct a constraint for `value` at `path`, then unify at the
@@ -205,14 +287,7 @@ impl Runtime {
         if path.is_empty() {
             return Ok(self.unify_at(base, value));
         }
-        // Every enclosing struct or list introduces one scope. Bind the
-        // reference outside those scopes so the original vertex retains
-        // its lexical bindings, even beneath a pattern or list ellipsis.
-        let up = u32::try_from(path.len()).map_err(|_| "invalid path: too many selectors")?;
-        let mut x = self.host(Ir::ValueRef {
-            up,
-            field_alias: false,
-        });
+        let mut x = self.host(Ir::Vertex(value));
         for &sel in path.iter().rev() {
             x = match sel {
                 Selector::AnyIndex => self.host(Ir::List {
@@ -226,12 +301,14 @@ impl Runtime {
                 }
                 Selector::Pattern => return Err("cannot use pattern selector in FillPath".into()),
                 _ => {
-                    let (label, arc) = self.selector_label(sel)?;
+                    let (label, arc) = self
+                        .selector_label(sel)
+                        .map_err(|msg| format!("invalid path: {msg}"))?;
                     self.fill_at(label, arc, x)
                 }
             };
         }
-        let env = self.eng.new_env(None, value);
+        let env = self.eng.root_env();
         let constraint = self.host_vertex(x, env);
         self.eng.finalize(constraint);
         Ok(self.unify_at(base, constraint))

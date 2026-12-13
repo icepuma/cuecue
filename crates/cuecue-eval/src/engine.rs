@@ -518,9 +518,7 @@ impl Engine {
         let mut cur = Some(v);
         while let Some(c) = cur {
             let vx = self.store.v(c);
-            if vx.parent.is_some()
-                && (!vx.is_disjunct || matches!(vx.label, Label::ANY_STRING | Label::ANY_INDEX))
-            {
+            if vx.parent.is_some() && !vx.is_disjunct {
                 out.push(vx.label);
             }
             cur = vx.parent;

@@ -688,7 +688,8 @@ fn walk_escapes(
                 && walk_opt(prog, f.body, depth + 1, out)
         }
         Ir::Outer { .. } | Ir::SelfRef => false,
-        Ir::Top
+        Ir::Vertex(_)
+        | Ir::Top
         | Ir::NoShare
         | Ir::Bottom(_)
         | Ir::Null

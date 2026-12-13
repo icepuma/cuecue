@@ -5,9 +5,8 @@ use std::collections::HashSet;
 
 use crate::inspect::{Constraint, Literal};
 use crate::kind::Kind;
-use crate::label::Label;
 use crate::runtime::Runtime;
-use crate::store::{ConjExpr, Conjunct, VertexId};
+use crate::store::VertexId;
 
 /// The state of one subsumption check (Go's `subsumer`).
 struct Sub {
@@ -210,24 +209,6 @@ impl Runtime {
         Some(ds.into_iter().map(|d| self.eng.value_vertex(d)).collect())
     }
 
-    /// The value pattern constraints of `v` give a field `label` it does not declare (Go's
-    /// `MatchAndInsert`), if any match.
-    fn pattern_value(&mut self, v: VertexId, label: Label) -> Option<VertexId> {
-        let w = self.resolved(v);
-        let ps = self.eng.store.v(w).patterns().to_vec();
-        let mut conj = Vec::new();
-        for (i, p) in ps.iter().enumerate() {
-            if self.eng.pattern_matches(w, i, label) {
-                conj.push(Conjunct {
-                    expr: ConjExpr::Expr(p.value),
-                    env: p.env,
-                    close: p.close,
-                });
-            }
-        }
-        self.child_of(w, conj, label)
-    }
-
     /// Go's `subsumer.vertices` for two structs `x` and `y`.
     fn struct_subsumes(&mut self, x: VertexId, y: VertexId, s: &mut Sub) -> bool {
         // Go: `y` counts as closed with defaults taken (`Defaults`, set for
@@ -261,7 +242,8 @@ impl Runtime {
                     // (`Vertex.Accept`: a closed struct accepts only what its patterns
                     // match, an open one anything).
                     let closed = self.closed_struct(y);
-                    match self.pattern_value(y, a.label) {
+                    let wy = self.resolved(y);
+                    match self.constraint_field(wy, a.label) {
                         Some(b) => b,
                         None if closed => continue,
                         // No value: `y` allows any, which `x`'s field does not.
@@ -284,7 +266,7 @@ impl Runtime {
                 }
                 return false;
             }
-            if let Some(a) = self.pattern_value(x, b.label)
+            if let Some(a) = self.constraint_field(wx, b.label)
                 && !self.subsumes_at(a, b.value, s)
             {
                 return false;

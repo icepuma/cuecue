@@ -346,12 +346,8 @@ impl SchemaValue for CueValue<'_> {
 
     fn any_field(&self) -> Option<Self> {
         let v = self.value()?;
-        let mut ctx = self.ctx.borrow_mut();
-        match ctx.any_field(v) {
-            Some(a) => Some(self.child(N::Value(a), "[_]")),
-            // `...` is Go's `LookupPath(AnyString)` giving `_`.
-            None => ctx.is_explicitly_open(v).then(|| self.child(N::Top, "[_]")),
-        }
+        let a = self.ctx.borrow_mut().any_field(v)?;
+        Some(self.child(N::Value(a), "[_]"))
     }
 
     fn list(&self) -> (Vec<Self>, Option<Self>) {

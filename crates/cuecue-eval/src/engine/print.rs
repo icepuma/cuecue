@@ -96,7 +96,7 @@ impl Engine {
     /// Go's `printer.funcValue`: the function and the types it was unified with, as a
     /// conjunction. `compact` elides bodies (Go's message form).
     pub(crate) fn write_func_value(
-        &self,
+        &mut self,
         s: &mut String,
         f: &crate::value::FuncValue,
         compact: bool,
@@ -109,12 +109,12 @@ impl Engine {
     }
 
     /// Go's `printer.fn`.
-    pub(crate) fn write_fn(&self, s: &mut String, e: ExprId, compact: bool) {
-        let Ir::Func(lit) = self.prog.ir(e) else {
+    pub(crate) fn write_fn(&mut self, s: &mut String, e: ExprId, compact: bool) {
+        let Ir::Func(lit) = self.prog.ir(e).clone() else {
             s.push_str("func");
             return;
         };
-        let node = |this: &Engine, s: &mut String, x: ExprId| {
+        let node = |this: &mut Engine, s: &mut String, x: ExprId| {
             if compact {
                 this.write_expr(s, x, 1);
             } else {
@@ -504,15 +504,15 @@ impl Engine {
     /// An expression in compact source form, as Go prints a conjunct in messages
     /// (`conflicting values {a:1} and number`): struct and list literals with their
     /// declarations, references by name, binary expressions parenthesized.
-    pub(crate) fn fmt_expr(&self, e: ExprId) -> String {
+    pub(crate) fn fmt_expr(&mut self, e: ExprId) -> String {
         let mut s = String::new();
         self.write_expr(&mut s, e, 0);
         s
     }
 
-    fn write_expr(&self, s: &mut String, e: ExprId, depth: u32) {
+    fn write_expr(&mut self, s: &mut String, e: ExprId, depth: u32) {
         let d = depth + 1;
-        match self.prog.ir(e) {
+        match &self.prog.ir(e).clone() {
             Ir::Top => s.push('_'),
             // Go's compact printer adds the error of the `adt.Bottom` the literal compiles to.
             Ir::NoShare => s.push_str("_|_(no sharing)"),
@@ -549,8 +549,9 @@ impl Engine {
             }
             Ir::Struct(id) => {
                 s.push('{');
-                let decls = &self.prog.strukt(*id).decls;
-                let mut lets = self.prog.struct_lets(*id).iter().peekable();
+                let decls = &self.prog.strukt(*id).decls.clone();
+                let lets = self.prog.struct_lets(*id).to_vec();
+                let mut lets = lets.iter().peekable();
                 let start = s.len();
                 for i in 0..=decls.len() {
                     while let Some(&(_, id)) = lets.next_if(|l| l.0 as usize <= i) {
@@ -596,6 +597,7 @@ impl Engine {
                 s.push_str(self.prog.ref_names.get(&e).map_or("_", |n| &**n));
             }
             Ir::LetRef { id, .. } => s.push_str(self.prog.let_name(*id)),
+            Ir::Vertex(v) => self.write_vertex(s, *v, d),
             Ir::SelfRef => s.push_str("self"),
             Ir::Outer { x, .. } => self.write_expr(s, *x, d),
             Ir::Import(p) => self.write_import_ref(s, e, *p),
@@ -678,7 +680,7 @@ impl Engine {
         }
     }
 
-    fn write_binary(&self, s: &mut String, op: &str, x: ExprId, y: ExprId, depth: u32) {
+    fn write_binary(&mut self, s: &mut String, op: &str, x: ExprId, y: ExprId, depth: u32) {
         s.push('(');
         self.write_expr(s, x, depth);
         s.push(' ');
@@ -688,7 +690,7 @@ impl Engine {
         s.push(')');
     }
 
-    fn write_decl(&self, s: &mut String, decl: &Decl, depth: u32) {
+    fn write_decl(&mut self, s: &mut String, decl: &Decl, depth: u32) {
         let suffix = |a: &ArcType| match a {
             ArcType::Optional => "?",
             ArcType::Required => "!",
@@ -721,7 +723,7 @@ impl Engine {
         }
     }
 
-    fn write_comprehension(&self, s: &mut String, c: &Comprehension, depth: u32) {
+    fn write_comprehension(&mut self, s: &mut String, c: &Comprehension, depth: u32) {
         for clause in &c.clauses {
             match clause {
                 Clause::For {

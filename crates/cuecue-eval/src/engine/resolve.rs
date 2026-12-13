@@ -780,9 +780,9 @@ impl Engine {
             Feature::Index(_) | Feature::AnyIndex if !x.is_list => {
                 return self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST);
             }
-            Feature::AnyIndex => return x.list_open,
+            Feature::AnyIndex => return !Self::fixed_length_list(x),
             Feature::Index(i) => {
-                return x.list_open
+                return !Self::fixed_length_list(x)
                     || (i as usize)
                         < x.arcs
                             .iter()

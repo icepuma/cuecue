@@ -633,58 +633,21 @@ impl Runtime {
                 // Go newErrValue keeps the original path, and the bottom as
                 // a conjunct so that another unification sees the same error.
                 let node = self.eng.value_vertex(crate::value::Value::Bottom(b));
-                self.eng.store.vm(node).label = self.eng.store.v(v).label;
-                self.eng.store.set_parent(node, self.eng.store.v(v).parent);
+                self.place_result(v, node);
                 self.eng.finalize(node);
                 Some(node)
             }
         }
     }
 
-    /// Go's `Value.LookupPath(MakePath(Str(label).Optional()))` on struct `v`, as
-    /// `Value.Template` uses it: the field `label` of any arc type, else a value of the
-    /// pattern constraints of `v` that match `label`. `None` if `v` has no pattern
-    /// constraints or none of them match.
+    /// Go's `Value.Template` only exposes a lookup function for structs
+    /// with pattern constraints. That function uses an optional selector.
     pub fn template_field(&mut self, v: VertexId, label: &str) -> Option<VertexId> {
-        self.eng.expand(v);
-        let w = self.eng.store.deref(v);
-        let n = self.eng.store.v(w).patterns().len();
-        if n == 0 {
+        let w = self.resolved(v);
+        if self.eng.store.v(w).patterns().is_empty() {
             return None;
         }
-        let l = Label::string(&mut self.eng.int, label);
-        for a in self.eng.field_order(w) {
-            let x = self.eng.store.v(a);
-            if x.label == l && x.arc_type != crate::ir::ArcType::NotPresent {
-                return Some(a);
-            }
-        }
-        let mut conj = Vec::new();
-        for i in 0..n {
-            if self.eng.pattern_matches(w, i, l) {
-                let p = self.eng.store.v(w).patterns()[i].clone();
-                let env = self.eng.store.new_env(crate::store::Env {
-                    label: Some(l),
-                    ..*self.eng.store.env(p.env)
-                });
-                let close = self.eng.child_ctx(p.close, l, u32::MAX);
-                conj.push(crate::store::Conjunct {
-                    expr: crate::store::ConjExpr::Expr(p.value),
-                    env,
-                    close,
-                });
-            }
-        }
-        if conj.is_empty() {
-            return None;
-        }
-        let x = self.eng.store.new_vertex(l, Some(w));
-        let vx = self.eng.store.vm(x);
-        vx.arc_type = crate::ir::ArcType::Member;
-        // Not an arc of `w`: a value of its own, as Go's lookup makes it.
-        vx.is_disjunct = true;
-        vx.conjuncts = conj;
-        Some(x)
+        self.select(w, crate::Selector::Optional(label))
     }
 
     /// Register the name used to order source positions in diagnostics.

@@ -56,6 +56,14 @@ impl NodeCtx {
 }
 
 impl Engine {
+    /// A host value retains its own environment in a generated literal.
+    pub(crate) fn literal_expr(&self, id: ExprId) -> ConjExpr {
+        match self.prog.ir(id) {
+            Ir::Vertex(w) => ConjExpr::value(Value::Vertex(*w)),
+            _ => ConjExpr::Expr(id),
+        }
+    }
+
     pub(super) fn has_ellipsis(&self, expr: &ConjExpr) -> bool {
         let ConjExpr::Expr(e) = expr else {
             return false;
@@ -371,7 +379,7 @@ impl Engine {
                         label,
                         arc,
                         Conjunct {
-                            expr: ConjExpr::Expr(value),
+                            expr: self.literal_expr(value),
                             env: env2,
                             close: cc,
                         },
@@ -742,7 +750,7 @@ impl Engine {
                     self.add_arc_conjunct(
                         a,
                         Conjunct {
-                            expr: ConjExpr::Expr(p.value),
+                            expr: self.literal_expr(p.value),
                             env,
                             close: cc,
                         },

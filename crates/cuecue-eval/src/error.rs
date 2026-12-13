@@ -51,6 +51,8 @@ pub struct Bottom {
     pub primary_is_input: bool,
     /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
     pub close_check: bool,
+    /// The requested path was absent. An existing field can also be bottom.
+    pub not_exists: bool,
     /// Information that needs an enclosing call or a completed value.
     pub(crate) deferred: Option<Box<Deferred>>,
     /// For an error wrapping another (Go's `errors.Wrapf`): the length of its own text,
@@ -138,6 +140,7 @@ impl Bottom {
             primary: false,
             primary_is_input: false,
             close_check: false,
+            not_exists: false,
             deferred: None,
             wrap: 0,
         }
