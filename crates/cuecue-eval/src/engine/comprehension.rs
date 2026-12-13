@@ -378,10 +378,8 @@ impl Engine {
                 || self.unblocking.as_ref().is_some_and(|u| {
                     u.freeze && (u.v == w || self.active_bodies(w).next().is_some())
                 });
-        (x.status == Status::Expanding
-            && x.err.is_none()
-            && (frozen || x.extra.as_ref().is_some_and(|e| e.fields_known)))
-        .then_some(Value::Vertex(w))
+        (x.status == Status::Expanding && x.err.is_none() && (frozen || x.fields_known))
+            .then_some(Value::Vertex(w))
     }
 
     /// The labels from `v` down to `p`, if `p` is a regular descendant of `v`.

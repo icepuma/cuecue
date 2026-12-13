@@ -588,25 +588,29 @@ impl Engine {
 
     /// Whether `v` is a disjunct or lies within one, known once for each vertex.
     fn stat_in_disjunct(&mut self, v: VertexId) -> bool {
-        let mut path = Vec::new();
-        let mut cur = Some(v);
+        let mut end = Some(v);
         let mut r = false;
-        while let Some(c) = cur {
+        while let Some(c) = end {
             if self.stats.has(c, KNOWN) {
                 r = self.stats.has(c, IN_DISJUNCT);
                 break;
             }
-            path.push(c);
             let x = self.store.v(c);
+            end = x.parent;
             if x.has_choices() {
                 r = true;
                 break;
             }
-            cur = x.parent;
         }
-        for c in path {
+        // The parent links already hold the path. Stop at the first cached
+        // ancestor or just above the disjunct that supplies the answer.
+        let mut cur = Some(v);
+        while let Some(c) = cur
+            && cur != end
+        {
             self.stats.set(c, KNOWN, true);
             self.stats.set(c, IN_DISJUNCT, r);
+            cur = self.store.v(c).parent;
         }
         r
     }

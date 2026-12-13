@@ -339,8 +339,6 @@ pub(crate) struct Extra {
     /// the result take the path of the call site followed by their path within the
     /// result; errors at or under the arguments take the path of the call site.
     pub call_part: Option<CallPart>,
-    /// All arcs exist although the vertex is still being evaluated (patterns pending).
-    pub fields_known: bool,
     /// Base kind published by evalArcTypes before a pending field's resolvers ran.
     pub arc_base: Option<Kind>,
     /// Internal scalars whose remaining constraints this reader must check.
@@ -453,6 +451,8 @@ pub(crate) struct Vertex {
     pub dynamic_binding: bool,
     pub arc_type: ArcType,
     pub status: Status,
+    /// All arcs exist although the vertex is still being evaluated (patterns pending).
+    pub fields_known: bool,
     pub conjuncts: Vec<Conjunct>,
     pub arcs: Vec<VertexId>,
     /// Basic kinds still possible.
@@ -502,6 +502,7 @@ impl Vertex {
             parent,
             arc_type: ArcType::NotPresent,
             status: Status::Unprocessed,
+            fields_known: false,
             conjuncts: Vec::new(),
             arcs: Vec::new(),
             kind: Kind::TOP,

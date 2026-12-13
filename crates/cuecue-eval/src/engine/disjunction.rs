@@ -626,9 +626,13 @@ impl Engine {
     pub(crate) fn init_arcs(&mut self, v: VertexId) -> bool {
         let mut pending = self.store.v(v).arcs.clone();
         pending.reverse();
+        let mut scheduled = Vec::new();
         while let Some(a) = pending.pop() {
             self.schedule_arc(a);
             let x = self.store.v(a);
+            if x.extra.as_ref().is_some_and(|e| e.scheduled.is_some()) {
+                scheduled.push(a);
+            }
             if x.err.as_ref().is_some_and(|e| !e.is_incomplete()) {
                 if x.arc_type == ArcType::Member {
                     return false;
@@ -636,6 +640,11 @@ impl Engine {
             } else {
                 pending.extend(x.arcs.iter().rev().copied());
             }
+        }
+        // Only a successful initArcs leads to cloneScheduler. The overlays
+        // replay the conjuncts, so their original tasks are now defunct.
+        for a in scheduled {
+            self.retire_arc_tasks(a);
         }
         true
     }

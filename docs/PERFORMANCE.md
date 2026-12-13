@@ -49,3 +49,41 @@ Holos).
   #4527, #4475, #4377.
 - Larger, linked: #3654, #4421, #4422, #3185; API: #899 (FillPath repeated).
 - Correctness regressions around sharing and defaults: #4526, #4528, #4529, #4530, #4532, #4595.
+
+### Allocation check for issue 4531
+
+Use the same build profile and machine for both revisions. Set `CUECUE` to the CLI path.
+Run this probe before and after the change. It uses up to 16 attributes at depth 6.
+The full benchmark uses 2,000 attributes at that depth.
+
+```sh
+python3 - <<'PY'
+import hashlib, json, os, runpy, subprocess
+
+generate = runpy.run_path("scripts/bench-corpus.py")["g4531"]
+for count in (1, 8, 16):
+    result = subprocess.run(
+        [os.environ["CUECUE"], "export", "-"],
+        input=generate((count, 6)).encode(), capture_output=True, check=True,
+        env={**os.environ, "CUE_STATS_FILE": "-"},
+    )
+    stats = json.loads(result.stderr)
+    digest = hashlib.sha256(json.dumps(stats["CUE"]).encode() + result.stdout)
+    print(count, stats["Go"]["AllocBytes"], digest.hexdigest()[:16])
+PY
+```
+
+Check that each digest stays the same. It covers the exported JSON and all CUE evaluation counters.
+Compare `AllocBytes` for each input. This measures cumulative allocation. Use a separate process
+memory measurement for peak usage.
+
+On macOS arm64, the debug CLI gave these results for the second allocation change.
+The first measurement includes the scheduler correction and the smaller initial queues.
+The second measurement also reserves a second conjunct separately, keeps the first pending
+conjunct on the stack, and uses parent links to record disjunction membership.
+
+| Attributes | Bytes before | Bytes after | Digest in both runs |
+| ---: | ---: | ---: | --- |
+| 1 | 5,144,496 | 4,970,288 | `9c113dd02aa19ba9` |
+| 8 | 28,668,608 | 27,359,392 | `f52c5ffbcef15cfa` |
+| 16 | 55,635,096 | 53,028,728 | `90ea606fe9269ffd` |

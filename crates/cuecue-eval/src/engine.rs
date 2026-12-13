@@ -459,11 +459,11 @@ impl Engine {
         let vx = self.store.vm(v);
         vx.arc_type = crate::ir::ArcType::Member;
         vx.is_disjunct = true;
-        vx.conjuncts.push(Conjunct {
+        vx.conjuncts = vec![Conjunct {
             expr: ConjExpr::Expr(self.prog.let_expr(id)),
             env,
             close: crate::store::CloseCtx::default(),
-        });
+        }];
         self.let_vertices.insert(v);
         v
     }
@@ -473,11 +473,11 @@ impl Engine {
         let v = self.store.new_vertex(Label::index(0), None);
         let vx = self.store.vm(v);
         vx.arc_type = crate::ir::ArcType::Member;
-        vx.conjuncts.push(Conjunct {
+        vx.conjuncts = vec![Conjunct {
             expr,
             env,
             close: crate::store::CloseCtx::default(),
-        });
+        }];
         v
     }
 

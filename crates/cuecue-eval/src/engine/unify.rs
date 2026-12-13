@@ -143,9 +143,18 @@ pub(crate) struct NodeCtx {
 }
 
 impl NodeCtx {
+    /// A single resolver or disjunction is the common case. Allocate space
+    /// for the first task on demand and let larger queues grow normally.
+    pub(super) fn queue_task(&mut self, task: Task) {
+        if self.queue.is_empty() {
+            self.queue.reserve_exact(1);
+        }
+        self.queue.push_back(task);
+    }
+
     fn schedule_disjunction(&mut self, d: Disj) {
         if self.disjunctions.is_empty() {
-            self.queue.push_back(Task::Disjunctions);
+            self.queue_task(Task::Disjunctions);
         }
         self.disjunctions.push(d);
     }
@@ -382,8 +391,13 @@ impl Engine {
         };
         let inherited = self.stat_inherited(v);
         let counting = ctx.stat.counting;
-        let conjuncts = self.store.v(v).conjuncts[start..].to_vec();
-        for (i, mut c) in conjuncts.into_iter().enumerate() {
+        // Snapshot the pending conjuncts before scheduling can add more.
+        // A single declaration fits on the stack.
+        let Some((first, rest)) = self.store.v(v).conjuncts[start..].split_first() else {
+            return ctx;
+        };
+        let conjuncts = std::iter::once(first.clone()).chain(rest.to_vec());
+        for (i, mut c) in conjuncts.enumerate() {
             ctx.stat.counting = counting && start + i >= inherited;
             // Go's combineCycleInfo applies the reader's cycle to the
             // initial conjuncts only, before they schedule their own tasks.
@@ -693,7 +707,7 @@ impl Engine {
             self.allow_own_fields(v, scope);
         }
         if ctx.disjunctions.is_empty() && ctx.pending.is_empty() {
-            self.store.vm(v).extra().fields_known = true;
+            self.store.vm(v).fields_known = true;
         }
         let (arcs, rest) = ctx.applied_list;
         self.apply_patterns(v, &mut ctx.applied_patterns);
@@ -863,6 +877,19 @@ impl Engine {
         if retain {
             self.store.vm(v).extra().scheduled = Some((n, Box::new(ctx)));
         }
+    }
+
+    /// Go's cloneScheduler transfers ready and waiting tasks to the
+    /// alternatives. Keep the initialized fields, but do not run the same
+    /// tasks again on the original arc if every alternative fails.
+    pub(super) fn retire_arc_tasks(&mut self, a: VertexId) {
+        let Some((n, mut ctx)) = self.store.vm(a).extra().scheduled.take() else {
+            return;
+        };
+        ctx.queue.clear();
+        ctx.disjunctions.clear();
+        self.drop_comps(&mut ctx);
+        self.store.vm(a).extra().scheduled = Some((n, ctx));
     }
 
     /// The comprehension tasks of `ctx` that never ran, dropped with it.
@@ -1228,7 +1255,7 @@ impl Engine {
             ctx.ancestor_cycle = true;
             ctx.cyclic_calls.push(task);
         } else {
-            ctx.queue.push_back(task);
+            ctx.queue_task(task);
         }
     }
 
@@ -1335,6 +1362,9 @@ impl Engine {
                 if let Some((i, fresh)) = self.choice(ctx.v, key) {
                     if let Some(&(x, _)) = elems.get(i) {
                         ctx.progress += 1;
+                        if ctx.terms.is_empty() {
+                            ctx.terms.reserve_exact(1);
+                        }
                         ctx.terms.push_back((x, env, close, e, fresh));
                     }
                     return;
@@ -2369,7 +2399,7 @@ impl Engine {
                         ctx.update_cyclic_status(close);
                     }
                     if self.store.v(w).is_list {
-                        ctx.queue.push_back(Task::ListVertex(w, close));
+                        ctx.queue_task(Task::ListVertex(w, close));
                     } else {
                         self.add_computed(ctx, w, close);
                     }

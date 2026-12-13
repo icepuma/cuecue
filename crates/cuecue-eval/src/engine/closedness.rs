@@ -377,6 +377,9 @@ impl Engine {
         let i = if let Some(i) = ex.allowed.iter().position(|a| a.group == g) {
             i
         } else {
+            if ex.allowed.is_empty() {
+                ex.allowed.reserve_exact(1);
+            }
             ex.allowed.push(Allowed {
                 group: g,
                 ..Allowed::default()

@@ -203,7 +203,7 @@ impl Engine {
             x.opened_shared = false;
             x.closed_recursive = ctx.closed_before_share;
         }
-        ex.fields_known = false;
+        x.fields_known = false;
         x.status = Status::Unprocessed;
     }
 
@@ -214,6 +214,11 @@ impl Engine {
 
     fn append_arc_conjunct(&mut self, a: VertexId, c: Conjunct) {
         let arc = self.store.vm(a);
+        // Most fields have one or two declarations. Vec otherwise starts with four
+        // full conjuncts, including their environments and closedness state.
+        if arc.conjuncts.len() < 2 {
+            arc.conjuncts.reserve_exact(1);
+        }
         arc.conjuncts.push(c);
         if arc.status == Status::Unprocessed
             && arc.extra.as_ref().is_some_and(|ex| ex.scheduled.is_some())
@@ -375,7 +380,7 @@ impl Engine {
                     );
                 }
                 // Go's `scheduleStruct`: a dynamic field is a task (`handleDynamic`).
-                Decl::Dynamic { .. } => ctx.queue.push_back(crate::engine::sched::Task::Dynamic {
+                Decl::Dynamic { .. } => ctx.queue_task(crate::engine::sched::Task::Dynamic {
                     sid,
                     idx,
                     env: env2,

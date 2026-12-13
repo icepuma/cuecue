@@ -440,8 +440,8 @@ as `in.cue`. It checks the exit code, standard output and standard error.
 A timeout or a crash fails the check. No input has a size exclusion.
 
 The first full comparison after the loader fix matched 2,349 of 2,363
-inputs. The eight output differences below now match in direct comparisons
-with Go CUE v0.18.0. The remaining cases need time and memory measurements.
+inputs. The full comparison at `fcc592ea` matched 2,357 of 2,363. All eight
+output differences below now match Go CUE v0.18.0. Six inputs timed out.
 
 - [x] Preserve the type of a pending field when a loop first reads a
       comprehension (issue 4595). Allow incomplete lookups in embedded
