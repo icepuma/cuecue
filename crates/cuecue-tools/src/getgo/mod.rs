@@ -243,33 +243,41 @@ fn load(args: &[String]) -> Result<Packages, String> {
                     }
                 }
             }
-            // Constants and aliases can refer to packages beyond the
-            // direct imports of the requested package (e.g. runtime.GOOS).
-            for d in &ast.decls {
-                let Decl::Gen { tok, specs, .. } = d else {
-                    continue;
-                };
-                for spec in specs {
-                    let exprs = match spec {
-                        Spec::Type { assign, typ, .. } if *assign != token::NO_POS => {
-                            std::slice::from_ref(typ)
-                        }
-                        Spec::Value { values, .. } if *tok == token::Token::Const => {
-                            values.as_slice()
-                        }
-                        _ => continue,
-                    };
-                    for expr in exprs {
-                        ast::inspect_exprs(expr, &mut |node| {
-                            if let Expr::Selector { x, .. } = node
-                                && let Expr::Ident(n) = x.as_ref()
-                                && let Some(dep) = imports.get(&n.name)
-                            {
-                                direct.insert(dep.clone());
-                            }
-                            true
-                        });
+            // Follow types across package boundaries. For example, hash.Hash
+            // embeds io.Writer even when the caller does not import io.
+            let mut visit = |expr: &Expr| {
+                ast::inspect_exprs(expr, &mut |node| {
+                    if let Expr::Selector { x, .. } = node
+                        && let Expr::Ident(n) = x.as_ref()
+                        && let Some(dep) = imports.get(&n.name)
+                    {
+                        direct.insert(dep.clone());
                     }
+                    true
+                });
+            };
+            for d in &ast.decls {
+                match d {
+                    Decl::Gen { tok, specs, .. } => {
+                        for spec in specs {
+                            match spec {
+                                Spec::Type {
+                                    typ, type_params, ..
+                                } => {
+                                    if let Some(list) = type_params {
+                                        ast::field_list_exprs(list, &mut visit);
+                                    }
+                                    visit(typ);
+                                }
+                                Spec::Value { values, .. } if *tok == token::Token::Const => {
+                                    values.iter().for_each(&mut visit);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Decl::Func { typ, .. } => ast::func_type_exprs(typ, &mut visit),
+                    Decl::Bad { .. } => {}
                 }
             }
             pkg.files.push(File {

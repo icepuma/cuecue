@@ -721,13 +721,13 @@ pub(crate) fn inspect_exprs<'a>(x: &'a Expr, f: &mut dyn FnMut(&'a Expr) -> bool
     }
 }
 
-fn field_list_exprs<'a>(l: &'a FieldList, e: &mut dyn FnMut(&'a Expr)) {
+pub(crate) fn field_list_exprs<'a>(l: &'a FieldList, e: &mut dyn FnMut(&'a Expr)) {
     for f in &l.list {
         f.typ.iter().for_each(&mut *e);
     }
 }
 
-fn func_type_exprs<'a>(t: &'a FuncType, e: &mut dyn FnMut(&'a Expr)) {
+pub(crate) fn func_type_exprs<'a>(t: &'a FuncType, e: &mut dyn FnMut(&'a Expr)) {
     let lists = t
         .type_params
         .iter()
