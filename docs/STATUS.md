@@ -266,6 +266,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Infer call results for Go layout constants. Compare 76 calls with Go CUE
       on Linux 386, amd64, arm64 and js/wasm. Include generic methods, tuple
       results, variadic calls, interface constraints and indexed functions.
+- [x] Evaluate ordered constants and infer enum membership from initializers.
+      Round typed binary floats at each operation, including subnormal results.
+      Check `min`, `max`, typed declarations and diagnostics against Go CUE.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       constraint validation and Go diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

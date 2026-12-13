@@ -1,9 +1,15 @@
 //! Evaluate Go constants before writing their exact values into the schema.
+mod extrema;
 mod layout;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Writer, basic, def, exported, quote, token::Token};
 use crate::go::strconv;
 use dashu_int::{IBig, ops::Gcd};
 use std::fmt::Write as _;
+
+fn go_float(x: f64, precision: i64) -> String {
+    cuecue_stdlib::text::strconv::format_float(x, b'g', precision, 64)
+        .expect("valid Go float format")
+}
 
 struct Number {
     n: IBig,
@@ -19,18 +25,20 @@ impl Number {
             float: false,
         }
     }
-    fn literal(raw: &str, float: bool) -> Option<Self> {
-        const PREC: u32 = 512;
-        const MAX_EXP: i64 = 4 << 10;
-        let text = raw.replace('_', "").to_ascii_lowercase();
-        if !float {
-            let radix = if text.starts_with('0') { 8 } else { 10 };
-            return Some(Self::int(
-                IBig::from_str_with_radix_default(&text, radix).ok()?.0,
-            ));
-        }
+    fn rune(source: &str) -> Option<Self> {
+        let b = strconv::unquote(source.as_bytes())?;
+        Some(Self::int(if b.len() == 1 {
+            u32::from(b[0])
+        } else {
+            u32::from(std::str::from_utf8(&b).ok()?.chars().next()?)
+        }))
+    }
+
+    fn float_parts(
+        text: &str,
+    ) -> Option<(dashu_int::UBig, i32, bool, cuecue_num::binary::BigFloat)> {
         let hex = text.starts_with("0x");
-        let text = text.strip_prefix("0x").unwrap_or(&text);
+        let text = text.strip_prefix("0x").unwrap_or(text);
         let (mantissa, exp) = text
             .split_once(if hex { 'p' } else { 'e' })
             .unwrap_or((text, "0"));
@@ -44,7 +52,29 @@ impl Number {
             .checked_sub(i32::try_from(places).ok()? * if hex { 4 } else { 1 })?;
         // go/constant.makeFloatFromLiteral keeps exact fractions when
         // smallFloat holds, and otherwise retains the 512-bit binary value.
-        let f = cuecue_num::binary::BigFloat::scaled(coefficient.clone(), scale, hex, PREC);
+        let f = cuecue_num::binary::BigFloat::scaled(coefficient.clone(), scale, hex, 512);
+        Some((coefficient, scale, hex, f))
+    }
+
+    fn literal(raw: &str, float: bool) -> Option<Self> {
+        let text = raw.replace('_', "").to_ascii_lowercase();
+        if !float {
+            let radix = if text.starts_with('0') { 8 } else { 10 };
+            return Some(Self::int(
+                IBig::from_str_with_radix_default(&text, radix).ok()?.0,
+            ));
+        }
+        let (coefficient, scale, hex, f) = Self::float_parts(&text)?;
+        Self::from_parts(coefficient, scale, hex, f)
+    }
+    fn from_parts(
+        coefficient: dashu_int::UBig,
+        scale: i32,
+        hex: bool,
+        f: cuecue_num::binary::BigFloat,
+    ) -> Option<Self> {
+        const PREC: u32 = 512;
+        const MAX_EXP: i64 = 4 << 10;
         let exp = f.e + i64::from(PREC);
         if exp < i64::from(i32::MIN) || f.m == dashu_int::UBig::ZERO {
             return Some(Self {
@@ -112,6 +142,43 @@ impl Number {
         };
         Some(Self { n, d, float })
     }
+    fn representable(&self, bits: u64, signed: bool) -> Result<(), &'static str> {
+        if &self.n % &self.d != IBig::ZERO {
+            return Err("truncated to");
+        }
+        let n = &self.n / &self.d;
+        let limit =
+            IBig::ONE << usize::try_from(bits - u64::from(signed)).expect("Go integer width");
+        if n >= limit || if signed { n < -limit } else { n < IBig::ZERO } {
+            return Err("overflows");
+        }
+        Ok(())
+    }
+
+    fn rounded(&self, width: u32) -> Option<cuecue_num::binary::BigFloat> {
+        use dashu_int::ops::UnsignedAbs;
+        cuecue_num::binary::BigFloat::ieee_ratio(
+            (&self.n).unsigned_abs(),
+            (&self.d).unsigned_abs(),
+            width,
+        )
+    }
+
+    fn diagnostic(&self) -> String {
+        if !self.float {
+            return self.show();
+        }
+        let x = self.n.to_f64().value() / self.d.to_f64().value();
+        // go/constant.floatVal.String uses six digits unless rounding
+        // would hide a fractional part.
+        let text = go_float(x, 6);
+        if !text.contains('.') && &self.n % &self.d != IBig::ZERO {
+            go_float(x, -1)
+        } else {
+            text
+        }
+    }
+
     fn show(&self) -> String {
         let gcd = IBig::from((&self.n).gcd(&self.d));
         let gcd = if self.d < IBig::ZERO { -gcd } else { gcd };
@@ -134,26 +201,33 @@ enum Constant {
 /// Keep the Go type until arithmetic is complete. A named type may render
 /// as a definition, and uintptr renders as uint64 even on a 32-bit target.
 #[derive(Clone, Copy)]
-enum ConstantType<'a> {
+pub(super) enum ConstantType<'a> {
     Builtin(&'static str),
     Declared(Scope<'a>, &'a Expr),
 }
 
 impl<'a> ConstantType<'a> {
-    fn basic(self, e: &'a super::Extractor<'_>) -> Option<&'a str> {
+    fn name(self) -> &'a str {
         match self {
-            Self::Builtin(name) => Some(name),
-            Self::Declared(scope, expr) => basic(unparen(scope.underlying(e, expr).1)),
+            Self::Declared(scope, x) => scope.file.text(x),
+            Self::Builtin(name) => name,
         }
     }
 
-    fn render(self, writer: &mut Writer<'a>) -> Option<String> {
+    fn basic(self, e: &'a super::Extractor<'_>) -> Option<&'a str> {
+        match self {
+            Self::Builtin(name) => Some(name),
+            Self::Declared(scope, expr) => basic(scope.underlying(e, expr).1.unparen()),
+        }
+    }
+
+    pub(super) fn render(self, writer: &mut Writer<'a>) -> Option<String> {
         match self {
             Self::Builtin("uintptr") => Some("uint64".into()),
             Self::Builtin(name) => Some(name.into()),
             Self::Declared(scope, expr) => {
                 // get_go omits the type constraint for the predeclared byte type.
-                if basic(unparen(expr)) == Some("byte") && scope.pkg.decl("byte").is_none() {
+                if basic(expr.unparen()) == Some("byte") && scope.pkg.decl("byte").is_none() {
                     return None;
                 }
                 writer.typ(scope, expr)
@@ -169,23 +243,12 @@ fn constant_description(
     source: &str,
 ) -> String {
     if let Some(t) = typ {
-        let name = match t {
-            ConstantType::Declared(scope, x) => scope.file.text(x),
-            ConstantType::Builtin(name) => name,
-        };
-        format!("constant {value} of type {name}")
+        format!("constant {value} of type {}", t.name())
     } else if value == source {
         format!("untyped {kind} constant")
     } else {
         format!("untyped {kind} constant {value}")
     }
-}
-
-fn unparen(mut x: &Expr) -> &Expr {
-    while let Expr::Paren { x: inner, .. } = x {
-        x = inner;
-    }
-    x
 }
 
 fn compare<T: Ord>(x: &T, op: Token, y: &T) -> Option<Constant> {
@@ -201,6 +264,35 @@ fn compare<T: Ord>(x: &T, op: Token, y: &T) -> Option<Constant> {
 }
 
 impl Constant {
+    // Typed floats round at each conversion and operation. Untyped
+    // constants keep their exact rational values until then.
+    fn converted(self, base: Option<&str>) -> Option<Self> {
+        let Self::Num(mut n) = self else {
+            return Some(self);
+        };
+        match base {
+            Some("float32" | "float64") => {
+                let negative = (n.n < IBig::ZERO) != (n.d < IBig::ZERO);
+                let width = if base == Some("float32") { 32 } else { 64 };
+                let f = n.rounded(width)?;
+                n.n = IBig::from(f.m);
+                if negative {
+                    n.n = -n.n;
+                }
+                n.d = IBig::ONE;
+                let shift = usize::try_from(f.e.unsigned_abs()).ok()?;
+                if f.e < 0 {
+                    n.d <<= shift;
+                } else {
+                    n.n <<= shift;
+                }
+                n.float = true;
+            }
+            Some(name) if super::numeric(name) && n.float => n = Number::int(n.into_integer()?),
+            _ => {}
+        }
+        Some(Self::Num(n))
+    }
     fn binary(self, op: Token, y: Self) -> Option<Self> {
         match (self, y) {
             (Self::Num(x), Self::Num(y)) => {
@@ -208,8 +300,7 @@ impl Constant {
                     op,
                     Token::Eql | Token::Neq | Token::Lss | Token::Gtr | Token::Leq | Token::Geq
                 ) {
-                    let diff = x.binary(Token::Sub, y)?;
-                    return compare(&(diff.n * diff.d), op, &IBig::ZERO);
+                    return compare(&x.compare(&y), op, &std::cmp::Ordering::Equal);
                 }
                 x.binary(op, y).map(Self::Num)
             }
@@ -232,13 +323,15 @@ impl Constant {
 }
 
 impl<'a> Writer<'a> {
-    pub(super) fn enums(&mut self, scope: Scope<'a>, name: &str, typ: &'a Expr) {
-        if !exported(name) {
-            return;
-        }
-        let mut members = Vec::new();
-        for f in &self.pkg.files {
-            for d in &f.ast.decls {
+    // get_go.go groups constants by their checked type. An initializer
+    // can supply the type even without an explicit declaration.
+    pub(super) fn collect_constants(&mut self) -> Result<(), String> {
+        for file in &self.pkg.files {
+            let scope = Scope {
+                pkg: self.pkg,
+                file,
+            };
+            for d in &file.ast.decls {
                 let Decl::Gen {
                     tok: Token::Const,
                     specs,
@@ -247,8 +340,8 @@ impl<'a> Writer<'a> {
                 else {
                     continue;
                 };
-                let mut belongs = false;
-                for spec in specs {
+                let mut last = None;
+                for (i, spec) in specs.iter().enumerate() {
                     let Spec::Value {
                         names, typ, values, ..
                     } = spec
@@ -256,22 +349,42 @@ impl<'a> Writer<'a> {
                         continue;
                     };
                     if !values.is_empty() {
-                        belongs = typ.as_ref().and_then(basic) == Some(name);
+                        last = Some((typ, values));
                     }
-                    if belongs {
-                        members.extend(
-                            names
-                                .iter()
-                                .map(|n| n.name.as_str())
-                                .filter(|n| *n != "_" && !self.excluded(self.pkg, n)),
-                        );
+                    let (typ, values) = last.ok_or("missing constant value")?;
+                    for (j, n) in names.iter().enumerate() {
+                        if n.name == "_" || self.excluded(self.pkg, &n.name) {
+                            continue;
+                        }
+                        let x = values.get(j).ok_or("missing constant value")?;
+                        let declared = typ.as_ref().map(|t| ConstantType::Declared(scope, t));
+                        let (value, ty) = self.constant(scope, x, i, declared)?;
+                        if let Expr::BasicLit(lit) = x
+                            && lit.kind == Token::Float
+                            && !value.contains('/')
+                            && value != lit.value
+                        {
+                            self.literal_spellings.insert(def(&n.name), &lit.value);
+                        }
+                        self.constants.insert(&n.name, (value, ty));
+                        if let Some(ConstantType::Declared(owner, t)) = ty
+                            && owner.pkg.import_path == self.pkg.import_path
+                            && let Some(key) = basic(t.unparen())
+                            && exported(key)
+                        {
+                            self.enum_members.entry(key).or_default().push(&n.name);
+                        }
                     }
                 }
             }
         }
-        if members.is_empty() {
+        Ok(())
+    }
+
+    pub(super) fn enums(&mut self, scope: Scope<'a>, name: &str, typ: &'a Expr) {
+        let Some(members) = self.enum_members.get(name) else {
             return;
-        }
+        };
         self.body.pop();
         let _ = writeln!(
             self.body,
@@ -291,13 +404,13 @@ impl<'a> Writer<'a> {
         }
     }
 
-    pub(super) fn constant(
+    fn constant(
         &mut self,
         s: Scope<'a>,
         x: &'a Expr,
         i: usize,
-        seen: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> Result<(String, Option<String>), String> {
+        declared: Option<ConstantType<'a>>,
+    ) -> Result<(String, Option<ConstantType<'a>>), String> {
         // A whole decimal literal keeps its spelling. Avoid materializing
         // all the decimal digits when a large exponent only adds zeros.
         if let Expr::BasicLit(lit) = x
@@ -311,20 +424,27 @@ impl<'a> Writer<'a> {
                 .split_once('.')
                 .map_or(0, |(_, f)| f.trim_end_matches('0').len());
             if e.parse::<usize>().is_ok_and(|n| n >= places) {
-                return Ok((lit.value.clone(), None));
+                return Ok((lit.value.clone(), declared));
             }
         }
-        let (v, typ) = self.evaluate(s, x, i, seen).ok_or_else(|| {
-            if let Some(err) = self.layout_error.take() {
-                return err;
-            }
-            format!(
-                "{}: cannot evaluate Go constant {}",
-                s.file.positions.position(x.pos()),
-                s.file.text(x)
-            )
-        })?;
-        let typ = typ.and_then(|t| t.render(self));
+        let (v, typ) = self
+            .evaluate(s, x, i, &mut BTreeSet::new())
+            .and_then(|(v, t)| {
+                Some((
+                    v.converted(declared.and_then(|t| t.basic(self.e)))?,
+                    declared.or(t),
+                ))
+            })
+            .ok_or_else(|| {
+                if let Some(err) = self.constant_error.take() {
+                    return err;
+                }
+                format!(
+                    "{}: cannot evaluate Go constant {}",
+                    s.file.positions.position(x.pos()),
+                    s.file.text(x)
+                )
+            })?;
         let mut value = match v {
             Constant::Bool(b) => return Ok((b.to_string(), typ)),
             Constant::Str(b) => {
@@ -350,7 +470,7 @@ impl<'a> Writer<'a> {
                 && lit.value.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
             {
                 value = format!("0o{}", &lit.value[1..]);
-            } else if !lit.value.starts_with("0x") || lit.kind == Token::Int {
+            } else if lit.kind == Token::Int {
                 value.clone_from(&lit.value);
             }
         }
@@ -380,14 +500,7 @@ impl<'a> Writer<'a> {
             Expr::BasicLit(lit) => {
                 let val = match lit.kind {
                     Token::String => Str(strconv::unquote(lit.value.as_bytes())?),
-                    Token::Char => {
-                        let b = strconv::unquote(lit.value.as_bytes())?;
-                        Num(Number::int(if b.len() == 1 {
-                            u32::from(b[0])
-                        } else {
-                            u32::from(std::str::from_utf8(&b).ok()?.chars().next()?)
-                        }))
-                    }
+                    Token::Char => Num(Number::rune(&lit.value)?),
                     _ => Num(Number::literal(&lit.value, lit.kind == Token::Float)?),
                 };
                 Some((val, None))
@@ -417,7 +530,14 @@ impl<'a> Writer<'a> {
             Expr::Binary { x, op, y, .. } => {
                 let (left, t) = self.evaluate(s, x, i, seen)?;
                 let (right, u) = self.evaluate(s, y, i, seen)?;
-                let val = left.binary(*op, right)?;
+                let base = t.or(u).and_then(|typ| typ.basic(self.e));
+                let val = if matches!(op, Token::Shl | Token::Shr) {
+                    left.binary(*op, right)?
+                } else {
+                    left.converted(base)?
+                        .binary(*op, right.converted(base)?)?
+                        .converted(base)?
+                };
                 let typ = match op {
                     Token::Shl | Token::Shr => t,
                     Token::Eql | Token::Neq | Token::Lss | Token::Gtr | Token::Leq | Token::Geq => {
@@ -444,7 +564,11 @@ impl<'a> Writer<'a> {
                 let value = self.evaluate(owner, decl.initializer?, decl.index, seen);
                 seen.remove(&key);
                 let (v, t) = value?;
-                Some((v, decl.typ.map(|x| ConstantType::Declared(owner, x)).or(t)))
+                let typ = decl.typ.map(|x| ConstantType::Declared(owner, x)).or(t);
+                Some((v.converted(typ.and_then(|t| t.basic(self.e)))?, typ))
+            }
+            Expr::Call { fun, .. } if matches!(basic(fun), Some("min" | "max")) => {
+                self.extremum(s, x, i, seen)
             }
             Expr::Call { fun, args, .. } if args.len() == 1 => {
                 if matches!(basic(fun), Some("len" | "cap")) {
@@ -475,7 +599,7 @@ impl<'a> Writer<'a> {
                     }
                     other => other,
                 };
-                Some((value, Some(typ)))
+                Some((value.converted(Some(name))?, Some(typ)))
             }
             _ => None,
         }
@@ -549,7 +673,7 @@ impl<'a> Writer<'a> {
         keyed: bool,
     ) -> Option<u64> {
         let Some((constant, typ)) = self.evaluate(s, x, i, seen) else {
-            self.layout_error.get_or_insert_with(|| {
+            self.constant_error.get_or_insert_with(|| {
                 format!(
                     "{}: invalid array length {}",
                     s.file.positions.position(x.pos()),
@@ -573,11 +697,7 @@ impl<'a> Writer<'a> {
                 {
                     return Some(value);
                 }
-                let value = if fraction {
-                    (n.n.to_f64().value() / n.d.to_f64().value()).to_string()
-                } else {
-                    v.to_string()
-                };
+                let value = n.diagnostic();
                 (if n.float { "float" } else { "int" }, value, integer)
             }
             Constant::Bool(b) => ("bool", b.to_string(), false),
@@ -586,7 +706,7 @@ impl<'a> Writer<'a> {
         let source = go_expression(s, x);
         let desc = constant_description(typ, kind, &value, &source);
         let pos = s.file.positions.position(x.pos());
-        self.layout_error = Some(if keyed && !integer && typ.is_none() && kind == "float" {
+        self.constant_error = Some(if keyed && !integer && typ.is_none() && kind == "float" {
             format!("{pos}: {source} ({desc}) truncated to int")
         } else if keyed && !integer {
             format!("{pos}: invalid argument: index {source} ({desc}) must be integer")
@@ -611,6 +731,60 @@ impl<'a> Writer<'a> {
 }
 
 impl super::Extractor<'_> {
+    fn numeric_assignment_error(
+        &self,
+        target: &str,
+        kind: &str,
+        source: &str,
+    ) -> Option<(String, &'static str)> {
+        let bits = self.target.basic(target)?.size * 8;
+        let floating = matches!(target, "float32" | "float64");
+        let reason = if !floating && kind == "float" {
+            " (truncated)"
+        } else {
+            " (overflows)"
+        };
+        let n = match kind {
+            "rune" => Number::rune(source)?,
+            "float" => {
+                let text = source.replace('_', "").to_ascii_lowercase();
+                let (coeff, scale, hex, f) = Number::float_parts(&text)?;
+                let exp = f.e + 512;
+                // Check extreme exponents without constructing a huge power.
+                if f.m != dashu_int::UBig::ZERO && !(-1074..=1024).contains(&exp) {
+                    if exp < i64::from(i32::MIN) || (exp < 0 && floating) {
+                        return None;
+                    }
+                    // go/constant.floatVal.String outside the float64 range.
+                    let decimal = f64::from(i32::try_from(exp).ok()?) * std::f64::consts::LOG10_2;
+                    let mut e = decimal.trunc();
+                    let mut m = f.m.to_f64().value() * 2f64.powi(-512) * 10f64.powf(decimal - e);
+                    if m < 1.0 - 0.5e-6 {
+                        m *= 10.0;
+                        e -= 1.0;
+                    } else if m >= 10.0 {
+                        m /= 10.0;
+                        e += 1.0;
+                    }
+                    return Some((format!("{}e{e:+.0}", go_float(m, 6)), reason));
+                }
+                Number::from_parts(coeff, scale, hex, f)?
+            }
+            _ => Number::literal(source, false)?,
+        };
+        if floating {
+            if n.rounded(u32::try_from(bits).ok()?).is_some() {
+                return None;
+            }
+        } else if n
+            .representable(bits, target.starts_with("int") || target == "rune")
+            .is_ok()
+        {
+            return None;
+        }
+        Some((n.diagnostic(), reason))
+    }
+
     /// Only package-level initializers participate in get go's type checking.
     pub(in crate::getgo) fn check_declarations(&self) -> Result<(), String> {
         let mut errors = Vec::new();
@@ -666,10 +840,29 @@ impl super::Extractor<'_> {
                                 }
                                 _ => continue,
                             };
-                            if target == kind || super::numeric(target) && super::numeric(kind) {
+                            if target == kind {
                                 continue;
                             }
-                            errors.push(format!("{}: cannot use {} (untyped {kind} constant) as {} value in variable declaration",file.positions.position(x.pos()),file.text(x),file.text(typ)));
+                            let source = file.text(x);
+                            let (value, reason) = if super::numeric(target)
+                                && matches!(kind, "int" | "float" | "rune")
+                            {
+                                let Some(error) =
+                                    self.numeric_assignment_error(target, kind, source)
+                                else {
+                                    continue;
+                                };
+                                error
+                            } else {
+                                (source.to_owned(), "")
+                            };
+                            let desc = constant_description(None, kind, &value, source);
+                            let decl = if *tok == Token::Const {
+                                "constant"
+                            } else {
+                                "variable"
+                            };
+                            errors.push(format!("{}: cannot use {source} ({desc}) as {} value in {decl} declaration{reason}",file.positions.position(x.pos()),file.text(typ)));
                         }
                     }
                 }

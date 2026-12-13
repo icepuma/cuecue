@@ -407,7 +407,7 @@ impl<'a> Measure<'_, 'a> {
                         _ => "variable of type string".into(),
                     };
                     let pos = s.file.positions.position(x.pos());
-                    self.writer.layout_error = Some(format!(
+                    self.writer.constant_error = Some(format!(
                         "{pos}: invalid argument: {arg} ({desc}) for built-in cap"
                     ));
                     return None;
@@ -419,7 +419,7 @@ impl<'a> Measure<'_, 'a> {
             _ => {}
         }
         let pos = s.file.positions.position(call.pos());
-        self.writer.layout_error = Some(format!(
+        self.writer.constant_error = Some(format!(
             "{pos}: {op}({}) (value of type int) is not constant",
             source()
         ));
@@ -466,9 +466,9 @@ impl<'a> Measure<'_, 'a> {
             Expr::Call { fun, args, .. } => {
                 // Checking a nested len or cap already visits its operand.
                 if matches!(basic(fun), Some("len" | "cap")) {
-                    let saved = self.writer.layout_error.take();
+                    let saved = self.writer.constant_error.take();
                     let value = self.writer.evaluate(s, o.expr, self.iota, self.seen);
-                    self.writer.layout_error = saved;
+                    self.writer.constant_error = saved;
                     return if value.is_some() {
                         Constant
                     } else {
@@ -634,7 +634,7 @@ impl<'a> Measure<'_, 'a> {
                         super::go_expression(t.scope, n)
                     });
                     let pos = o.scope.file.positions.position(o.expr.pos());
-                    self.writer.layout_error = Some(format!(
+                    self.writer.constant_error = Some(format!(
                         "{pos}: invalid argument: field {name} is embedded via a pointer in {base}"
                     ));
                     return None;

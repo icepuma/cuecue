@@ -3,7 +3,7 @@ use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, def, exported,
     quote, tags, token,
 };
-use cuecue_format::FormatOptions;
+use cuecue_format::{FormatOptions, Node, RelPos};
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy)]
@@ -57,7 +57,10 @@ pub(super) struct Writer<'a> {
     aliases: BTreeSet<(&'a str, &'a str)>,
     params: BTreeMap<&'a str, &'a Expr>,
     source: Option<&'a File>,
-    layout_error: Option<String>,
+    constants: BTreeMap<&'a str, (String, Option<constants::ConstantType<'a>>)>,
+    literal_spellings: BTreeMap<String, &'a str>,
+    enum_members: BTreeMap<&'a str, Vec<&'a str>>,
+    constant_error: Option<String>,
 }
 
 fn basic(x: &Expr) -> Option<&str> {
@@ -246,7 +249,7 @@ impl Extractor<'_> {
 }
 
 impl<'a> Writer<'a> {
-    pub(super) fn new(e: &'a Extractor<'a>, pkg: &'a Package) -> Self {
+    pub(super) fn new(e: &'a Extractor<'a>, pkg: &'a Package) -> Result<Self, String> {
         let kubernetes = pkg.files.iter().any(|f| {
             f.ast.comments.iter().any(|g| {
                 g.list
@@ -260,7 +263,7 @@ impl<'a> Writer<'a> {
                 pkg.import_path
             );
         }
-        Self {
+        let mut writer = Self {
             e,
             pkg,
             imports: BTreeMap::new(),
@@ -270,8 +273,13 @@ impl<'a> Writer<'a> {
             params: BTreeMap::new(),
             aliases: BTreeSet::new(),
             source: None,
-            layout_error: None,
-        }
+            constants: BTreeMap::new(),
+            literal_spellings: BTreeMap::new(),
+            enum_members: BTreeMap::new(),
+            constant_error: None,
+        };
+        writer.collect_constants()?;
+        Ok(writer)
     }
 
     pub(super) fn empty(&self) -> bool {
@@ -333,6 +341,39 @@ impl<'a> Writer<'a> {
                     .collect::<Vec<_>>()
                     .join("\n")
             })?;
+        // Like get_go.reportDecl, parse the exact numeric value first.
+        // Go literal spelling can include an exponent that CUE cannot parse.
+        let Node::File { decls } = file.tree.node(file.root) else {
+            unreachable!()
+        };
+        for id in decls.clone() {
+            let Node::Field(field) = file.tree.node(id) else {
+                continue;
+            };
+            let (Some(label), Some(mut value)) = (field.label, field.value) else {
+                continue;
+            };
+            if let Node::Binary {
+                x,
+                op: cuecue_syntax::lexer::TokenKind::And,
+                y,
+                ..
+            } = *file.tree.node(value)
+            {
+                // The generated conjunction has no authored line breaks.
+                file.tree.set_rel(x, RelPos::None);
+                file.tree.set_rel(y, RelPos::None);
+                value = y;
+            }
+            if let Some(name) = crate::astutil::ident_name(&file.tree, label)
+                && let Some(spelling) = self.literal_spellings.remove(name)
+            {
+                let text = file.tree.intern(spelling);
+                if let Node::BasicLit { value, .. } = file.tree.node_mut(value) {
+                    *value = text;
+                }
+            }
+        }
         // ast.NewPredeclared binds these references to the builtin even if
         // a JSON label has the same spelling. Let Sanitize choose the spelling.
         let refs = &mut file.refs;
@@ -373,7 +414,6 @@ impl<'a> Writer<'a> {
             else {
                 continue;
             };
-            let mut last = None;
             for (i, spec) in specs.iter().enumerate() {
                 match spec {
                     Spec::Type {
@@ -422,34 +462,14 @@ impl<'a> Writer<'a> {
                         );
                         self.enums(scope, &name.name, typ);
                     }
-                    Spec::Value {
-                        doc,
-                        names,
-                        typ,
-                        values,
-                        ..
-                    } if *tok == token::Token::Const => {
-                        if !values.is_empty() {
-                            last = Some((typ, values));
-                        }
-                        let Some((typ, values)) = last else {
-                            return Err("missing constant value".into());
-                        };
-                        for (j, name) in names.iter().enumerate() {
-                            if name.name == "_" || self.excluded(self.pkg, &name.name) {
+                    Spec::Value { doc, names, .. } if *tok == token::Token::Const => {
+                        for name in names {
+                            let Some((mut value, typ)) = self.constants.remove(name.name.as_str())
+                            else {
                                 continue;
-                            }
-                            let x = values.get(j).ok_or("missing constant value")?;
-                            let (mut value, inferred) =
-                                self.constant(scope, x, i, &mut BTreeSet::new())?;
-                            let ty = if let Some(t) = typ {
-                                self.typ(scope, t)
-                            } else {
-                                inferred
                             };
-                            if let Some(t) = ty
+                            if let Some(t) = typ.and_then(|t| t.render(self))
                                 && !matches!(t.as_str(), "string" | "error")
-                                && typ.as_ref().is_none_or(|t| basic(t) != Some("byte"))
                             {
                                 value = format!("{t} & {value}");
                             }
@@ -468,7 +488,7 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        self.layout_error.take().map_or(Ok(()), Err)
+        self.constant_error.take().map_or(Ok(()), Err)
     }
 
     fn excluded(&self, pkg: &Package, name: &str) -> bool {

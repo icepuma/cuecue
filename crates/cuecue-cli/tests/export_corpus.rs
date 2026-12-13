@@ -938,6 +938,52 @@ fn get_go_constants_and_recursive_types() -> std::io::Result<()> {
 }
 
 #[test]
+fn get_go_constant_errors() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("cuecue-ordered-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.25\n")?;
+    for expr in [
+        "const C = min()",
+        "const C = max(true,false)",
+        r#"const C = max(1,"x")"#,
+        "const C = min(uint16(2),int32(1))",
+        "const C = max(1i,1i)",
+        "const C = min(1,true)",
+        "const C = min(uint8(2),-1)",
+        "const C = max(n,0)",
+        "const C = min(1.5,int(3))",
+        r#"const C = max(1.0,"x")"#,
+        "const C = max([]int{1},[]int{2})",
+        "const C int = 1.5",
+        "const C uint8 = 256.0",
+        "var C int = 1.2e-5",
+        "const C byte = 0xfff",
+        "var C float32 = 1e40",
+        "const C float64 = 1e1000",
+        "const C int = 0x1p-1",
+    ] {
+        fs::write(dir.join("p.go"), format!("package p\nvar n int\n{expr}\n"))?;
+        let run = |bin: &str| {
+            Command::new(bin)
+                .current_dir(&dir)
+                .args(["get", "go", "--outfile", "-", "."])
+                .output()
+        };
+        let oracle = run("cue")?;
+        let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
+        assert!(!oracle.status.success(), "{expr}");
+        assert_eq!(rust.status.code(), oracle.status.code(), "{expr}");
+        assert_eq!(rust.stdout, oracle.stdout, "{expr}");
+        assert_eq!(
+            String::from_utf8_lossy(&rust.stderr),
+            String::from_utf8_lossy(&oracle.stderr),
+            "{expr}"
+        );
+    }
+    fs::remove_dir_all(dir)
+}
+
+#[test]
 fn get_go_target_layout() -> std::io::Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
     for arch in ["386", "amd64"] {
@@ -953,6 +999,7 @@ fn get_go_target_layout() -> std::io::Result<()> {
         for (pkg, valid) in [
             ("./layout", true),
             ("./calls", true),
+            ("./extrema", true),
             ("./large", arch == "amd64"),
             ("./indirect", false),
             ("./nonconstant", false),

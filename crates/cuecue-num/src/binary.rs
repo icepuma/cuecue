@@ -79,6 +79,40 @@ fn pow5(mut n: u64, prec: i64) -> BigFloat {
 }
 
 impl BigFloat {
+    /// Round a nonnegative rational to an IEEE binary32 or binary64 value.
+    /// Return None for overflow, a zero denominator, or an unknown width.
+    pub fn ieee_ratio(n: UBig, d: UBig, width: u32) -> Option<Self> {
+        let (precision, minimum, maximum) = match width {
+            32 => (24_i64, -149_i64, 127_i64),
+            64 => (53, -1074, 1023),
+            _ => return None,
+        };
+        if d == UBig::ZERO {
+            return None;
+        }
+        let num = Self { m: n, e: 0 };
+        let den = Self { m: d, e: 0 };
+        // One guard bit plus the sticky remainder distinguish exact ties.
+        // Subnormals use the fixed spacing 2^minimum, without first
+        // rounding to the normal significand precision.
+        let shift = precision + 2 + bits(&den.m) - bits(&num.m);
+        if shift > -minimum {
+            let scaled = &num.m << usize::try_from(1 - minimum).ok()?;
+            let q = &scaled / &den.m;
+            if bits(&q) <= precision {
+                let odd = q.bit(1);
+                let up = q.bit(0) && (odd || &scaled % &den.m != UBig::ZERO);
+                let mut m = q >> 1;
+                if up {
+                    m += UBig::ONE;
+                }
+                return Some(Self { m, e: minimum });
+            }
+        }
+        let value = quo(&num, &den, precision);
+        (value.e + precision - 1 <= maximum).then_some(value)
+    }
+
     /// Round a positive coefficient multiplied by 10^exp (or 2^exp for hex).
     /// Go adds one word of working precision for powers of five.
     pub fn scaled(coeff: UBig, exp: i32, hex: bool, precision: u32) -> Self {
