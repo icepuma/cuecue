@@ -36,14 +36,22 @@ pub(super) struct LegacyScope {
 }
 
 impl NodeCtx {
-    pub(super) fn note_embedding(&mut self, close: CloseCtx) {
-        if close.def.embedding != 0 && !close.group.is_none() {
+    pub(super) fn note_embedding(&mut self, eng: &Engine, mut close: CloseCtx) -> CloseCtx {
+        if (close.def.embedding != 0 || (close.def.outer != 0 && close.from_def))
+            && !close.group.is_none()
+        {
             let groups = &mut self.legacy.entry(close.def.outer).or_default().groups;
-            let pair = (close.group, close.def.embedding);
-            if !groups.contains(&pair) {
-                groups.push(pair);
+            // Nested literals and comprehensions can repeat a requirement.
+            // Its fields inherit the embedding that introduced the group.
+            for &(group, embed) in groups.iter() {
+                if group == close.group && eng.within_embedding(embed, close.def.embedding) {
+                    close.def.embedding = embed;
+                    return close;
+                }
             }
+            groups.push((close.group, close.def.embedding));
         }
+        close
     }
 }
 
@@ -290,7 +298,7 @@ impl Engine {
             c
         };
         self.ensure_groups(v, close.group);
-        ctx.note_embedding(close);
+        let close = ctx.note_embedding(self, close);
         for idx in 0..n {
             self.note_let_arcs(env2, sid, idx, close.via);
             let decl = self.prog.strukt(sid).decls[idx].clone();
@@ -413,6 +421,17 @@ impl Engine {
         }
     }
 
+    /// Go's containsDefID follows the parent scopes of an embedding.
+    fn within_embedding(&self, parent: u32, mut child: u32) -> bool {
+        if parent == 0 {
+            return child == 0;
+        }
+        while child != 0 && child != parent {
+            child = self.defs[child as usize].0;
+        }
+        child == parent
+    }
+
     /// Before v0.18, a struct embedding a definition stays open to its own fields: declare
     /// them in every group the embeddings brought in.
     pub(super) fn allow_own_fields(&mut self, v: VertexId, scope: &LegacyScope) {
@@ -423,16 +442,26 @@ impl Engine {
         }
         let allowed = self.store.v(v).allowed().to_vec();
         for &(g, embed) in &scope.groups {
+            // An ellipsis already permits sibling fields. Assigning them to
+            // this group would incorrectly close their children (filterTop).
+            if allowed.iter().any(|a| a.group == g && a.open) {
+                continue;
+            }
+            // An unembedded definition can supply evidence to its siblings,
+            // but still checks all its own requirements.
+            if embed == 0 {
+                continue;
+            }
             for &(h, sibling) in &scope.groups {
                 if g != h
-                    && embed != sibling
+                    && !self.within_embedding(embed, sibling)
                     && let Some(a) = allowed.iter().find(|a| a.group == h)
                 {
                     self.add_allowed(v, g, a);
                 }
             }
             for &(sid, env, embedding) in &scope.literals {
-                if embedding != embed {
+                if !self.within_embedding(embed, embedding) {
                     self.allow_literal_fields(v, sid, g, env);
                 }
             }
@@ -449,7 +478,19 @@ impl Engine {
                     // group too, so its fields are allowed recursively.
                     let child = self.groups.child(g, *label);
                     if let Some(a) = self.store.arc(v, *label) {
-                        for c in &mut self.store.vm(a).conjuncts {
+                        // In a struct scope an embedded declaration carries
+                        // the requirement into the child. Keep its siblings
+                        // separate so a nested ellipsis can open the scope.
+                        // Files have no enclosing struct to supply that evidence.
+                        let conjuncts = &mut self.store.vm(a).conjuncts;
+                        if conjuncts.iter().any(|c| {
+                            c.close.group == child
+                                && c.close.def.outer != 0
+                                && c.close.def.embedding != 0
+                        }) {
+                            continue;
+                        }
+                        for c in conjuncts {
                             if matches!(c.expr, ConjExpr::Expr(e) if e == *value)
                                 && c.env == env
                                 && self.groups.includes(child, c.close.group)

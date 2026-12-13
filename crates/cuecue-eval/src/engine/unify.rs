@@ -1672,10 +1672,13 @@ impl Engine {
                 if usable {
                     ctx.progress += 1;
                     for p in pairs {
-                        ctx.note_embedding(CloseCtx {
-                            group: p.0,
-                            ..if close.def.embedding == 0 { old } else { close }
-                        });
+                        ctx.note_embedding(
+                            self,
+                            CloseCtx {
+                                group: p.0,
+                                ..if close.def.embedding == 0 { old } else { close }
+                            },
+                        );
                         if !ctx.aliases.contains(&p) {
                             ctx.aliases.push(p);
                         }

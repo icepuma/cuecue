@@ -277,16 +277,8 @@ impl Engine {
         CloseCtx {
             scope: crate::store::RefScope::Local,
             group,
-            from_def: ctx.from_def,
-            open: ctx.open,
-            via: ctx.via,
-            cycle: ctx.cycle,
-            refs: ctx.refs,
-            // Go's `subField`.
-            def: DefId {
-                embedding: 0,
-                ..ctx.def
-            },
+            // Go's subField keeps the enclosing embedding.
+            ..ctx
         }
     }
 
@@ -349,11 +341,18 @@ impl Engine {
             // Go's `scheduleVertexConjuncts`: the conjuncts take the reference's cycle info.
             cycle: outer.cycle,
             refs: outer.refs,
-            // Go: a conjunct reached through a resolver takes its `defID`.
-            def: if outer.def.id != 0 {
-                outer.def
-            } else {
+            // Keep the relationship between sibling embeddings when a
+            // selection copies their fields to a new reference site.
+            def: if outer.def.id == 0 {
                 inner.def
+            } else if inner.def.embedding != 0 && outer.def.embedding == 0 && !inner.group.is_none()
+            {
+                DefId {
+                    id: outer.def.id,
+                    ..inner.def
+                }
+            } else {
+                outer.def
             },
         }
     }
@@ -635,11 +634,12 @@ impl Engine {
                 }
                 b.close_check = true;
                 let b = self.at_node(a, b.arc());
-                self.unshare(a);
-                let ax = self.store.vm(a);
-                ax.err = Some(b.clone());
-                // Go: `a.ArcType <= ArcRequired`.
-                if ax.arc_type <= crate::ir::ArcType::Required {
+                // Go's DerefDisjunct: report the error on the selected value,
+                // without changing a field it happens to share.
+                let target = self.store.deref_unshared(a);
+                self.unshare(target);
+                self.store.vm(target).err = Some(b.clone());
+                if self.store.v(a).arc_type <= crate::ir::ArcType::Required {
                     errs.push((a, b));
                 }
             }

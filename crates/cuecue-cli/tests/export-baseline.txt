@@ -1176,6 +1176,7 @@ cue/definitions/root9 yaml
 cue/definitions/selectclosed
 cue/definitions/selectclosed msg
 cue/definitions/typocheck
+cue/definitions/typocheck msg
 cue/definitions/visibility
 cue/definitions/visibility msg
 cue/disjunctions/019_ips
@@ -1239,6 +1240,7 @@ cue/eval/closed_disjunction msg
 cue/eval/closedness
 cue/eval/closedness msg
 cue/eval/closedness_old
+cue/eval/closedness_old msg
 cue/eval/comprehensions
 cue/eval/comprehensions msg
 cue/eval/conflicts

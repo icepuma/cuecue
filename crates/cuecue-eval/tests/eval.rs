@@ -1174,6 +1174,50 @@ fn legacy_embedding_evidence_stays_in_its_scope() {
 }
 
 #[test]
+fn nested_embeddings_do_not_supply_evidence_inside_their_conjunction() {
+    for def in ["{{a:1}}", "{if true {a:1}}"] {
+        let src = format!("@version(v0.17.0)\n#F:{def}");
+        for sibling in ["{b:2}", "{{b:2}}"] {
+            fails(
+                &format!("{src}\nx:{{#F & {sibling}}}"),
+                "x.b: field not allowed",
+            );
+        }
+        ok(&format!("{src}\nx:{{#F, b:2}}"), r#"{"x":{"a":1,"b":2}}"#);
+    }
+}
+
+#[test]
+fn legacy_embedding_keeps_child_requirements_at_their_declared_scope() {
+    for def in ["{...}", "{a:{...}}", "{a?:#B}"] {
+        let src = format!("@version(v0.17.0)\n#B:c?:string\n#A:{def}\nx:{{#A,a:b:1}}");
+        ok(&src, r#"{"x":{"a":{"b":1}}}"#);
+    }
+    let src = "@version(v0.17.0)\n#A:{a:{b:1},...}\nx:{#A,a:b:1}\nx:a:c:2";
+    fails(src, "x.a.c: field not allowed");
+}
+
+#[test]
+fn nested_fields_keep_the_scope_of_the_embedded_conjunction() {
+    let src = "@version(v0.17.0)\n#D:a:d:2\n#A:{{a:{b:1}}}";
+    for expr in ["#A & #D", "#A & {#D}"] {
+        fails(&format!("{src}\nx:{{{expr}}}"), "x.a.d: field not allowed");
+    }
+    ok(
+        &format!("{src}\nx:{{#A,#D}}"),
+        r#"{"x":{"a":{"b":1,"d":2}}}"#,
+    );
+}
+
+#[test]
+fn selected_disjunct_retains_a_field_permission_error() {
+    fails(
+        "c:a:\"bar\"\nc:#B & {a:string | *\"foo\"}\n#B:b?:string",
+        "c.a: field not allowed",
+    );
+}
+
+#[test]
 fn cyclic_definitions_share_declarations_and_reject_extra_fields() {
     let source = "#A:{#B, fieldA:string}\n#B:{#A}\n#C:#A & {}\nx:#C & #B & {fieldA:\"valid\"}";
     ok(source, r#"{"x":{"fieldA":"valid"}}"#);
