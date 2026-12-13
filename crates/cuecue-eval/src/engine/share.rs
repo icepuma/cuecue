@@ -46,7 +46,8 @@ impl Engine {
             return false;
         }
         // Go: sharing a let is not supported.
-        !self.let_vertices.contains(&t)
+        !self.let_vertices.contains(&w)
+            && !self.let_vertices.contains(&t)
             && (!self.store.v(w).conjuncts.is_empty() || self.store.v(w).selected_disjunct())
             && t != v
             // An expanding ancestor can still acquire fields through

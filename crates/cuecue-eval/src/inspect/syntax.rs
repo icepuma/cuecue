@@ -2309,7 +2309,10 @@ impl Syn<'_> {
         // Go's `pushFrame(empty)` for the clauses.
         let saved = (self.links.node, self.links.spliced);
         (self.links.node, self.links.spliced) = (None, false);
-        let body = self.ir_syntax(c.body, inner, d);
+        let body = match self.ir_syntax(c.body, inner, d) {
+            s @ Expr::Struct(_) => s,
+            value => Expr::Struct(vec![Decl::Embed(value)]),
+        };
         let fallback = c.fallback.map(|fb| self.ir_syntax(fb, env, d));
         (self.links.node, self.links.spliced) = saved;
         Decl::Comprehension {
@@ -2331,6 +2334,22 @@ impl Syn<'_> {
     /// An IR expression evaluated in `env` as syntax.
     #[allow(clippy::too_many_lines)] // one arm per kind of expression
     fn ir_syntax(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
+        // Go's exporter.expr sends struct literals through mergeValues even
+        // inside expressions, with no evaluated source vertex. Complex
+        // literals need the original declarations and go directly to adt.
+        if let Ir::Struct(sid) = self.rt.eng.prog.ir(e)
+            && !self.complex(*sid)
+        {
+            return self.merge(
+                vec![Conjunct {
+                    expr: ConjExpr::Expr(e),
+                    env,
+                    close: CloseCtx::default(),
+                }],
+                None,
+                depth,
+            );
+        }
         let d = depth + 1;
         let b = |s: &mut Self, x: ExprId| Box::new(s.inner(x, env, d));
         let result = match self.rt.eng.prog.ir(e).clone() {

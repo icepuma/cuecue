@@ -95,8 +95,8 @@ pub(crate) struct NodeCtx {
     pub(crate) queue: std::collections::VecDeque<Task>,
     /// The terms of disjunctions this disjunct chose, added once the other conjuncts are in
     /// (Go evaluates the disjuncts after the rest of the node).
-    /// With each, the disjunction it came from.
-    terms: std::collections::VecDeque<(ExprId, EnvId, CloseCtx, ExprId)>,
+    /// Keep the source expression and whether the term is new to this overlay.
+    terms: std::collections::VecDeque<(ExprId, EnvId, CloseCtx, ExprId, bool)>,
     /// Own fields (or fields below them) embedded here (`t: {c, c: c: g: 1}`) with how many of their conjuncts were
     /// unified; what the embedding adds to them is embedded too (`reembed`).
     pub(crate) embeds: Vec<(Vec<crate::label::Label>, usize, CloseCtx)>,
@@ -315,6 +315,56 @@ impl Engine {
         self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
     }
 
+    /// ForClause.yield and initArcs both need the initial state of an arc.
+    /// Keep the queue for the first reader that actually needs its value.
+    pub(super) fn schedule_arc(&mut self, a: VertexId) {
+        let x = self.store.v(a);
+        if x.status == Status::Unprocessed
+            && x.forward.is_none()
+            && x.extra
+                .as_ref()
+                .and_then(|e| e.scheduled.as_ref())
+                .is_none_or(|(n, _)| *n != x.conjuncts.len())
+        {
+            self.expand_to(a, Some(ReadMode::ArcType));
+        }
+    }
+
+    fn schedule_conjuncts(&mut self, v: VertexId) -> NodeCtx {
+        let saved = self
+            .store
+            .vm(v)
+            .extra
+            .as_mut()
+            .and_then(|e| e.scheduled.take());
+        let (start, mut ctx) = match saved {
+            Some((n, ctx)) => (n, *ctx),
+            None => {
+                self.stat_unify(v);
+                let mut ctx = NodeCtx::new(v);
+                self.sync_lookups(&mut ctx);
+                ctx.depth = self.depth(v);
+                ctx.stat = crate::engine::stats::NodeStats::new(self.stat_counting(v));
+                (0, ctx)
+            }
+        };
+        let inherited = self.stat_inherited(v);
+        let counting = ctx.stat.counting;
+        let conjuncts = self.store.v(v).conjuncts[start..].to_vec();
+        for (i, mut c) in conjuncts.into_iter().enumerate() {
+            ctx.stat.counting = counting && start + i >= inherited;
+            // Go's combineCycleInfo applies the reader's cycle to the
+            // initial conjuncts only, before they schedule their own tasks.
+            if let Some(refs) = self.cycle_refs {
+                c.close.cycle = CycleType::Cyclic;
+                c.close.refs = refs;
+            }
+            self.add_conjunct(&mut ctx, c);
+        }
+        ctx.stat.counting = counting;
+        ctx
+    }
+
     fn expand_inner(&mut self, v: VertexId, mode: Option<ReadMode>) {
         let v = self.store.deref(v);
         let x = self.store.v(v);
@@ -357,20 +407,13 @@ impl Engine {
         }
         self.cycle_waits.remove(&v);
         self.store.vm(v).status = Status::Expanding;
-        self.stat_unify(v);
-        let mut ctx = NodeCtx::new(v);
-        self.sync_lookups(&mut ctx);
-        ctx.depth = self.depth(v);
-        ctx.stat = crate::engine::stats::NodeStats::new(self.stat_counting(v));
-        let conjuncts = self.store.v(v).conjuncts.clone();
-        for mut c in conjuncts {
-            // Go's combineCycleInfo applies the reader's cycle to the
-            // initial conjuncts only, before they schedule their own tasks.
-            if let Some(refs) = self.cycle_refs {
-                c.close.cycle = CycleType::Cyclic;
-                c.close.refs = refs;
-            }
-            self.add_conjunct(&mut ctx, c);
+        let mut ctx = self.schedule_conjuncts(v);
+        if mode == Some(ReadMode::ArcType) {
+            let x = self.store.vm(v);
+            x.status = Status::Unprocessed;
+            x.extra().scheduled = Some((x.conjuncts.len(), Box::new(ctx)));
+            self.leave();
+            return;
         }
         // Go's updateScalar can satisfy scalarKnown before the scheduler
         // runs constraints. Those tasks still need the reader's final result.
@@ -670,7 +713,7 @@ impl Engine {
                 }
                 ctx.embeds.clear();
             }
-            let Some((x, env, close, d)) = ctx.terms.pop_front() else {
+            let Some((x, env, close, d, fresh)) = ctx.terms.pop_front() else {
                 return;
             };
             // The overlay inherits fields created by tasks before the
@@ -680,7 +723,7 @@ impl Engine {
                     self.field_arc(ctx.v, self.store.v(a).label);
                 }
             }
-            ctx.stat.counting = true;
+            ctx.stat.counting = fresh;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
             if !self.keep_disjunct_share(ctx, d, close) {
@@ -995,10 +1038,10 @@ impl Engine {
                     self.unshare_ctx(ctx);
                 }
                 let key = Self::disj_key(ctx, e);
-                if let Some(i) = self.choice(ctx.v, key) {
+                if let Some((i, fresh)) = self.choice(ctx.v, key) {
                     if let Some(&(x, _)) = elems.get(i) {
                         ctx.progress += 1;
-                        ctx.terms.push_back((x, env, close, e));
+                        ctx.terms.push_back((x, env, close, e, fresh));
                     }
                     return;
                 }
@@ -1215,12 +1258,16 @@ impl Engine {
     }
 
     /// The disjunct chosen for `key` in `v` or one of its disjunct ancestors.
-    fn choice(&self, v: VertexId, key: DisjKey) -> Option<usize> {
-        let x = self.store.v(v);
-        x.extra
-            .as_ref()
-            .and_then(|e| e.choices.iter().find(|(k, _)| *k == key))
-            .map(|&(_, i)| i as usize)
+    fn choice(&self, v: VertexId, key: DisjKey) -> Option<(usize, bool)> {
+        let choices = &self.store.v(v).extra.as_ref()?.choices;
+        let (&(last, index), inherited) = choices.split_last()?;
+        if last == key {
+            return Some((index as usize, true));
+        }
+        inherited
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|&(_, i)| (i as usize, false))
     }
 
     /// The number of ancestors of `v` (Go's `nodeContext.depth`).
@@ -1879,9 +1926,11 @@ impl Engine {
                         .collect();
                     let has_defaults = terms.iter().any(|t| t.1);
                     let key = origin.map_or(DisjKey::Value(w), |e| Self::disj_key(ctx, e));
-                    if let Some(i) = self.choice(ctx.v, key) {
+                    if let Some((i, fresh)) = self.choice(ctx.v, key) {
                         if let Some((c, _)) = terms.into_iter().nth(i) {
+                            let counting = std::mem::replace(&mut ctx.stat.counting, fresh);
                             self.add_conjunct(ctx, c);
+                            ctx.stat.counting = counting;
                         }
                         return;
                     }

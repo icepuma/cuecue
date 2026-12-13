@@ -675,6 +675,14 @@ impl Engine {
                             pr.read(w, None, Some(w));
                         }
                         self.freeze_fields(w, FieldRead::Iteration(*at));
+                        // Go's ForClause.yield requests arcTypeKnown even when
+                        // the body never reads the value.
+                        for i in 0..self.store.v(w).arcs.len() {
+                            let a = self.store.v(w).arcs[i];
+                            if self.store.v(a).label.is_data() {
+                                self.schedule_arc(a);
+                            }
+                        }
                         let items = self.known_data_arcs(w);
                         // Go's ForClause.yield: a required field not present is an error.
                         if let Some(b) = self.required_in_for(w, *at, pos) {

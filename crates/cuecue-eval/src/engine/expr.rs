@@ -26,6 +26,8 @@ pub(super) enum ReadMode {
     Selector,
     FieldSet,
     ForSource,
+    /// Schedule the arc without running its value tasks.
+    ArcType,
     DynamicKey,
 }
 

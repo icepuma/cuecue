@@ -287,9 +287,14 @@ fn selected_value_supplies_missing_error_path() -> Result<(), String> {
 }
 
 fn export_stats(source: &str) -> Result<serde_json::Value, String> {
+    command_stats(&["export"], source)
+}
+
+fn command_stats(args: &[&str], source: &str) -> Result<serde_json::Value, String> {
     let output = timeout::output(
         Command::new(env!("CARGO_BIN_EXE_cuecue"))
-            .args(["export", "-"])
+            .args(args)
+            .arg("-")
             .env("CUE_STATS_FILE", "-"),
         Some(source),
     )?;
@@ -299,6 +304,60 @@ fn export_stats(source: &str) -> Result<serde_json::Value, String> {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stderr).map_err(|e| e.to_string())
+}
+
+#[test]
+fn scheduled_arcs_and_disjunctions() -> Result<(), String> {
+    // Measured with Go CUE v0.18.0. Include the same source with different
+    // encoders to distinguish validation from reads by MarshalJSON.
+    let keys = [
+        "Unifications",
+        "Conjuncts",
+        "ConjunctInfos",
+        "Freed",
+        "NumCloseIDs",
+        "GenerationMismatch",
+    ];
+    for (command, source, expected) in [
+        ("export", "1|1", [1, 4, 1, 2, 0, 1]),
+        ("export", "a:{x:1}|{x:2},a:x:1", [3, 8, 3, 5, 0, 3]),
+        ("def", "a:{x:1}|{x:2},a:x:1", [6, 11, 6, 8, 0, 0]),
+        ("export", "a: [1,2]|[1,2]", [6, 8, 6, 5, 0, 5]),
+        ("export", "a:{x:1}|{x:1},b:a", [5, 7, 5, 5, 0, 6]),
+        ("export", "a:1|1,b:a & 1", [3, 9, 4, 5, 1, 2]),
+        ("export", "a:*1|2, b:a|a", [3, 13, 7, 9, 2, 0]),
+        ("export", "let A=1 | 1, a:A", [3, 8, 3, 5, 1, 1]),
+        ("export", "a: *{x:1}|{x:2}", [4, 6, 4, 6, 0, 0]),
+        (
+            "export",
+            "x: {for k, v in {p: 1, q: 2} {(k): v}}",
+            [7, 11, 7, 4, 2, 0],
+        ),
+        (
+            "def",
+            "x: {for k, v in {p: 1, q: 2} {(k): v}}",
+            [9, 13, 9, 6, 2, 0],
+        ),
+        ("export", "x: [for v in [1,2] {1}]", [7, 9, 7, 4, 0, 0]),
+        (
+            "export",
+            "x: [for v in [1,2] if v>0 {v}]",
+            [7, 11, 9, 4, 2, 0],
+        ),
+        (
+            "def",
+            "let X = {a: 1}, b: X.a, c: [for v in [1,2] {v * 2}]",
+            [11, 13, 11, 8, 0, 0],
+        ),
+    ] {
+        let stats = command_stats(&[command], source)?;
+        for (k, n) in keys.into_iter().zip(expected) {
+            assert_eq!(stats["CUE"][k], n, "{command} {source} {k}");
+        }
+    }
+    let yaml = command_stats(&["export", "--out", "yaml"], "a: [1,2]|[1,2]")?;
+    assert_eq!(yaml["CUE"]["GenerationMismatch"], 0);
+    Ok(())
 }
 
 #[test]

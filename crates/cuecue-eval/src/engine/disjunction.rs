@@ -109,6 +109,7 @@ impl Engine {
             Some((target, pos)) if source.is_none() && self.is_ancestor(target, v) => pos,
             _ => source,
         };
+        self.stat_save_resolvers(ctx);
         let disjs = ctx.disjunctions.clone();
         let ex = self.store.v(v).extra.as_ref();
         let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
@@ -618,38 +619,21 @@ impl Engine {
             .all(|(a, b)| self.same_value(a, b))
     }
 
-    /// Go's `initArcs`: false if a regular field at or below `v` failed already, in which
-    /// case the disjunctions of `v` are not processed (the field's error is the result).
-    /// A field not evaluated yet has failed if the literal values Go would have inserted
-    /// into it conflict.
+    /// Initialize arcs before making overlays. A failed member prevents the
+    /// disjunction from running. Optional fields can still be absent.
     pub(crate) fn init_arcs(&mut self, v: VertexId) -> bool {
-        let mut pending = Vec::new();
-        for a in self.store.v(v).arcs.clone() {
+        let mut pending = self.store.v(v).arcs.clone();
+        pending.reverse();
+        while let Some(a) = pending.pop() {
+            self.schedule_arc(a);
             let x = self.store.v(a);
-            if x.status == Status::Unprocessed {
-                pending.push((x.arc_type, x.conjuncts.clone()));
-            } else if x.err.as_ref().is_some_and(|e| !e.is_incomplete()) {
+            if x.err.as_ref().is_some_and(|e| !e.is_incomplete()) {
                 if x.arc_type == ArcType::Member {
                     return false;
                 }
-            } else if !self.init_arcs(a) {
-                return false;
+            } else {
+                pending.extend(x.arcs.iter().rev().copied());
             }
-        }
-        // Go initializes nested literal fields before running any resolver.
-        while let Some((arc, conjuncts)) = pending.pop() {
-            let r = self.inserted(conjuncts);
-            if r.kind.is_bottom()
-                || r.scalars
-                    .split_first()
-                    .is_some_and(|(p, rest)| rest.iter().any(|q| !self.same_value(p, q)))
-            {
-                if arc == ArcType::Member {
-                    return false;
-                }
-                continue;
-            }
-            pending.extend(r.fields.into_values());
         }
         true
     }

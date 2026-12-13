@@ -328,6 +328,8 @@ pub(crate) struct Extra {
     pub fields_known: bool,
     /// Internal scalars whose remaining constraints this reader must check.
     pub deferred_reads: Vec<VertexId>,
+    /// Number of conjuncts already scheduled, and their work queue. No tasks have run yet.
+    pub scheduled: Option<(usize, Box<crate::engine::NodeCtx>)>,
     /// Work deferred after a reader obtained the field set or a concrete scalar.
     pub deferred_tasks: Option<Box<crate::engine::NodeCtx>>,
     /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running

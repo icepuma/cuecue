@@ -42,6 +42,10 @@ pub(crate) struct Counter {
     /// Per vertex: [`STATE`], [`UNIFIED`], [`DISJUNCT`], [`DETACHED`], [`KNOWN`],
     /// [`IN_DISJUNCT`].
     flags: Vec<u8>,
+    /// Go's overlay copies reqDefIDs from the preceding cross product.
+    resolvers: crate::hash::FxMap<VertexId, Vec<(VertexId, u32)>>,
+    /// Original arcs whose already scheduled conjuncts are replayed in an overlay.
+    inherited: crate::hash::FxMap<VertexId, VertexId>,
     /// Local requirement sets before inheritance in Go's getReqSets.
     requirements: crate::hash::FxMap<VertexId, Vec<u32>>,
     /// Parent of each typo-check `defID`. Zero denotes the root.
@@ -89,6 +93,8 @@ impl Default for Counter {
             },
             free: 0,
             flags: Vec::new(),
+            resolvers: crate::hash::FxMap::default(),
+            inherited: crate::hash::FxMap::default(),
             def_parents: vec![0],
             requirements: crate::hash::FxMap::default(),
             infos: crate::hash::FxMap::default(),
@@ -118,6 +124,14 @@ impl Engine {
     /// The statistics counted so far.
     pub fn stats(&self) -> Stats {
         self.stats.counts
+    }
+
+    /// A reader in a fresh `OpContext` encounters a generation mismatch only
+    /// if the original node still owns its state. This precedes the finality check.
+    pub(crate) fn stat_foreign_read(&self, v: VertexId, reader: &mut Stats) {
+        if self.stats.has(v, STATE) {
+            reader.generation_mismatch += 1;
+        }
     }
 
     /// Starts counting for a new Go `OpContext`: its free list starts empty.
@@ -177,6 +191,13 @@ impl Engine {
         self.stats.counts.freed += 1;
     }
 
+    pub(super) fn stat_inherited(&self, v: VertexId) -> usize {
+        self.stats
+            .inherited
+            .get(&v)
+            .map_or(0, |&origin| self.store.v(origin).conjuncts.len())
+    }
+
     /// Go's `scheduleConjuncts`: `v` is evaluated for the first time.
     pub(crate) fn stat_unify(&mut self, v: VertexId) {
         self.stat_alloc(v);
@@ -184,6 +205,19 @@ impl Engine {
             return;
         }
         self.stats.set(v, UNIFIED, true);
+        if let Some(parent) = self.store.v(v).parent {
+            let origin = if self.stats.has(parent, DISJUNCT) {
+                self.store.v(parent).parent
+            } else {
+                self.stats.inherited.get(&parent).copied()
+            };
+            if let Some(w) = origin.and_then(|p| self.store.arc(p, self.store.v(v).label))
+                && self.stats.has(w, UNIFIED)
+            {
+                self.stats.inherited.insert(v, w);
+                return;
+            }
+        }
         self.stats.counts.unifications += 1;
     }
 
@@ -220,6 +254,12 @@ impl Engine {
         id
     }
 
+    pub(super) fn stat_save_resolvers(&mut self, ctx: &NodeCtx) {
+        if !ctx.stat.reqs.is_empty() {
+            self.stats.resolvers.insert(ctx.v, ctx.stat.reqs.clone());
+        }
+    }
+
     /// Go's addResolver reuses a reference ID. A later closed reference
     /// can activate a requirement ignored for an earlier open reference.
     pub(super) fn stat_resolver(
@@ -232,7 +272,14 @@ impl Engine {
         let id = if let Some(&(_, id)) = ctx.stat.reqs.iter().find(|(x, _)| *x == w) {
             id
         } else {
-            let id = self.stat_next_def(ctx, parent);
+            let x = self.store.v(ctx.v);
+            let origin = x.extra.as_ref().and_then(|e| e.previous).or(x.parent);
+            let inherited = origin
+                .filter(|_| self.stats.has(ctx.v, DISJUNCT))
+                .and_then(|v| self.stats.resolvers.get(&v))
+                .and_then(|ids| ids.iter().find(|(target, _)| *target == w))
+                .map(|&(_, id)| id);
+            let id = inherited.unwrap_or_else(|| self.stat_next_def(ctx, parent));
             ctx.stat.reqs.push((w, id));
             id
         };
@@ -314,6 +361,9 @@ impl Engine {
 
     /// Keeps the `conjunctInfo` of a vertex within a disjunct for [`Engine::stat_merge_infos`].
     pub(crate) fn stat_keep_infos(&mut self, ctx: &mut NodeCtx) {
+        if self.stats.has(ctx.v, DISJUNCT) {
+            self.stat_save_resolvers(ctx);
+        }
         if self.stat_in_disjunct(ctx.v) {
             let infos = std::mem::take(&mut ctx.stat.infos);
             self.stats.infos.insert(ctx.v, infos);
@@ -405,7 +455,7 @@ impl Engine {
                 }
             }
             if self.store.v(v).parent.is_none() || self.let_vertices.contains(&v) {
-                self.stat_free(v);
+                self.stat_free_node(v);
             }
         }
         for i in 0..self.store.v(v).arcs.len() {
@@ -413,12 +463,18 @@ impl Engine {
             if !self.stats.has(a, STATE) || self.stat_in_disjunct(a) {
                 continue;
             }
-            // An arc that resolved to one of its disjuncts: the fields added before the
-            // disjunction.
-            if self.store.v(a).forward.is_some() && !self.store.v(a).shared {
-                self.stat_free_tree(a);
-            }
-            self.stat_free(a);
+            self.stat_free_node(a);
+        }
+    }
+
+    /// Reclaim the original fields of a resolved disjunction. Its surviving
+    /// alternative is a forward target, never a member of this arc tree.
+    fn stat_free_node(&mut self, v: VertexId) {
+        let x = self.store.v(v);
+        if x.forward.is_some() && !x.shared {
+            self.stat_free_tree(v);
+        } else {
+            self.stat_free(v);
         }
     }
 }

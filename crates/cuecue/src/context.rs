@@ -971,6 +971,14 @@ impl Context {
         self.positions(&[p]).into_iter().next()
     }
 
+    /// Export data for a JSON encoder that supplies its own formatting.
+    pub fn export_json_data(&mut self, v: Value) -> Result<Exported, Error> {
+        self.rt
+            .engine()
+            .export_json_data(v.0)
+            .map_err(|errs| self.error(errs))
+    }
+
     /// Exports a value as data (bytes stay bytes), for encoders other than JSON.
     pub fn export(&mut self, v: Value) -> Result<Exported, Error> {
         self.rt

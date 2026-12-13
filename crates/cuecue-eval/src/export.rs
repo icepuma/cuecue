@@ -103,6 +103,8 @@ impl Exported {
 
 struct Exporter<'a> {
     eng: &'a mut Engine,
+    /// `MarshalJSON` runs in a fresh context, only after validation succeeds.
+    json: Option<crate::Stats>,
     errs: Vec<ExportError>,
     /// Hidden fields and definitions already checked, including shared failures.
     checked: crate::hash::FxSet<VertexId>,
@@ -126,15 +128,29 @@ struct Exporter<'a> {
 impl Engine {
     /// Exports `v` as compact JSON, or returns every error found.
     pub fn export_json(&mut self, v: VertexId) -> Result<String, Vec<ExportError>> {
-        self.export(v).map(|x| x.to_json())
+        self.export_json_data(v).map(|x| x.to_json())
+    }
+
+    /// Build the data tree for a JSON encoder with its own formatting options.
+    pub fn export_json_data(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
+        self.export_inner(v, Some(crate::Stats::default()))
     }
 
     /// Exports `v` as data, or returns every error found.
     pub fn export(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
+        self.export_inner(v, None)
+    }
+
+    fn export_inner(
+        &mut self,
+        v: VertexId,
+        json: Option<crate::Stats>,
+    ) -> Result<Exported, Vec<ExportError>> {
         self.finalize(v);
         let path = self.path_of(v);
         let mut x = Exporter {
             eng: self,
+            json,
             errs: Vec::new(),
             checked: crate::hash::FxSet::default(),
             shared: Vec::new(),
@@ -145,6 +161,11 @@ impl Engine {
             path,
         };
         let mut out = x.vertex(v);
+        if x.errs.is_empty()
+            && let Some(reader) = x.json
+        {
+            x.eng.stats.counts.add(&reader);
+        }
         if let (true, Some(e)) = (x.errs.is_empty(), x.unconvertible.take()) {
             return Err(vec![e]);
         }
@@ -321,6 +342,14 @@ impl Exporter<'_> {
             self.incomplete(&Value::Vertex(w), Some(w));
             return Exported::Null;
         }
+        if let Some(reader) = &mut self.json {
+            // appendJSON evaluates the selected value. structValData checks
+            // the kind with a second evaluation of that same receiver.
+            self.eng.stat_foreign_read(w, reader);
+            if x.is_struct {
+                self.eng.stat_foreign_read(w, reader);
+            }
+        }
         if x.is_list {
             let arcs = x.arcs.clone();
             let mut out = Vec::with_capacity(arcs.len());
@@ -329,6 +358,11 @@ impl Exporter<'_> {
                 if label.as_index().is_none() {
                     self.other_arc(a);
                     continue;
+                }
+                // Iterator.Next finalizes the original arc before Default
+                // selects the value that appendJSON will read.
+                if let Some(reader) = &mut self.json {
+                    self.eng.stat_foreign_read(a, reader);
                 }
                 out.push(self.at(label, |x| x.vertex(a)));
             }

@@ -32,7 +32,17 @@ impl Engine {
             .parked
             .last()
             .map_or(self.store.env(env).vertex, |c| c.v);
-        Ok(w.map(|w| self.current_disjunct(self.store.deref(w), site)))
+        Ok(w.map(|w| {
+            // Let references must replay their binding in each overlay.
+            // Dereferencing a finished choice would lose the let label and
+            // allow the branch to share the winner instead.
+            let source = if self.let_vertices.contains(&w) {
+                w
+            } else {
+                self.store.deref(w)
+            };
+            self.current_disjunct(source, site)
+        }))
     }
 
     /// Go's LetReference.resolve. A failed binding may still have usable
