@@ -2,7 +2,7 @@
 use super::super::{Extractor, numeric, quote};
 use super::{
     BTreeSet, Constant, ConstantType, Expr, IBig, Operand, Scope, Writer, basic,
-    constant_description, go_expression,
+    constant_description,
 };
 
 impl<'a> ConstantType<'a> {
@@ -131,7 +131,7 @@ impl<'a> Writer<'a> {
         ) {
             return Some(v);
         }
-        let source = go_expression(s, x);
+        let source = s.file.expression(x);
         let desc = v.description(from, &source);
         let pos = s.file.positions.position(x.pos());
         let name = to.name();

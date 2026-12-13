@@ -1,0 +1,542 @@
+//! Package and file scopes, matching go/types.collectObjects. Collect names
+//! before checking references so later declarations are visible in every file.
+mod cycles;
+mod initializers;
+mod types;
+
+use super::{
+    BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, ast, exported, token,
+};
+use ast::{FuncType, Ident};
+use token::{Position, Token};
+
+pub(super) fn package_names(decl: &Decl) -> impl Iterator<Item = &Ident> {
+    let (function, specs) = match decl {
+        Decl::Func {
+            recv: None, name, ..
+        } if name.name != "init" => (Some(name), &[][..]),
+        Decl::Gen { specs, .. } => (None, specs.as_slice()),
+        _ => (None, &[][..]),
+    };
+    function
+        .into_iter()
+        .chain(specs.iter().flat_map(|spec| match spec {
+            Spec::Type { name, .. } => std::slice::from_ref(name),
+            Spec::Value { names, .. } => names.as_slice(),
+            Spec::Import { .. } => &[],
+        }))
+        .filter(|n| n.name != "_")
+}
+
+pub(super) fn application(x: &Expr) -> (&Expr, &[Expr]) {
+    match x {
+        Expr::Index { x, index, .. } => (x, std::slice::from_ref(index.as_ref())),
+        Expr::IndexList { x, indices, .. } => (x, indices),
+        _ => (x, &[]),
+    }
+}
+
+pub(super) fn embedded(x: &Expr) -> Option<&Ident> {
+    match x.unparen() {
+        Expr::Star { x, .. } | Expr::Index { x, .. } | Expr::IndexList { x, .. } => embedded(x),
+        Expr::Ident(n) | Expr::Selector { sel: n, .. } => Some(n),
+        _ => None,
+    }
+}
+
+type Names<'a> = BTreeMap<&'a str, Position>;
+
+fn declare<'a>(names: &mut Names<'a>, name: &'a str, pos: Position, errors: &mut Vec<String>) {
+    if name == "_" {
+        return;
+    }
+    if let Some(old) = names.get(name) {
+        errors.push(format!(
+            "{pos}: {name} redeclared in this block\n{old}: \tother declaration of {name}"
+        ));
+    } else {
+        names.insert(name, pos);
+    }
+}
+
+fn special(pkg: &Package, name: &str) -> bool {
+    name == "init" || (pkg.name == "main" && name == "main")
+}
+
+impl Extractor<'_> {
+    pub(super) fn check_scopes(&self, pkg: &Package, errors: &mut Vec<String>) {
+        let mut package = Names::new();
+        let mut imports = Vec::new();
+        for file in &pkg.files {
+            let mut local = Names::new();
+            for (p, alias, path) in &file.import_specs {
+                let Some(dep) = self.packages.get(path) else {
+                    continue;
+                };
+                let pos = file.positions.position(*p);
+                let alias = alias.as_str();
+                match alias {
+                    "init" => errors.push(format!(
+                        "{pos}: cannot import package as init - init must be a func"
+                    )),
+                    "_" => {}
+                    "." => {
+                        for src in &dep.files {
+                            for n in src
+                                .ast
+                                .decls
+                                .iter()
+                                .flat_map(package_names)
+                                .filter(|n| exported(&n.name))
+                            {
+                                let location = src.positions.position(n.pos());
+                                if local.contains_key(n.name.as_str()) {
+                                    declare(&mut local, &n.name, pos.clone(), errors);
+                                } else {
+                                    local.insert(&n.name, location.clone());
+                                    imports.push((n.name.as_str(), location, dep, "dot-import"));
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        declare(&mut local, alias, pos.clone(), errors);
+                        imports.push((alias, pos, dep, "import"));
+                    }
+                }
+            }
+            for decl in &file.ast.decls {
+                for n in package_names(decl) {
+                    let pos = file.positions.position(n.pos());
+                    if special(pkg, &n.name) && !matches!(decl, Decl::Func { .. }) {
+                        errors.push(format!("{pos}: cannot declare {} - must be func", n.name));
+                    } else {
+                        declare(&mut package, &n.name, pos, errors);
+                    }
+                }
+                match decl {
+                    Decl::Gen {
+                        tok: tok @ (Token::Const | Token::Var),
+                        specs,
+                        ..
+                    } => file.arity(self, pkg, *tok, specs, errors),
+                    Decl::Func {
+                        recv: None,
+                        name,
+                        typ,
+                        body,
+                        ..
+                    } if special(pkg, &name.name) => {
+                        let pos = file.positions.position(name.pos());
+                        if let Some(param) = typ.type_params.as_ref().and_then(|p| p.list.first()) {
+                            errors.push(format!(
+                                "{}: func {} must have no type parameters",
+                                file.positions.position(param.pos()),
+                                name.name
+                            ));
+                        }
+                        if typ.params.num_fields() != 0 || typ.results.is_some() {
+                            errors.push(format!(
+                                "{pos}: func {} must have no arguments and no return values",
+                                name.name
+                            ));
+                        }
+                        if name.name == "init" && body.is_none() {
+                            errors.push(format!("{pos}: func init must have a body"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (alias, old, dep, kind) in imports {
+            if let Some(pos) = package.get(alias) {
+                errors.push(format!("{pos}: {alias} already declared through {kind} of package {} (\"{}\")\n{old}: \tother declaration of {alias}",dep.name,dep.import_path));
+            }
+        }
+        members(pkg, errors);
+        let mut delayed = Vec::new();
+        let applications = types::check(self, pkg, errors, &mut delayed);
+        cycles::check(pkg, &applications, errors);
+        errors.extend(delayed);
+        initializers::check(self, pkg, &applications, errors);
+    }
+}
+
+impl File {
+    fn dot_imports<'a>(&self, e: &'a Extractor<'_>) -> Vec<&'a Package> {
+        self.import_specs
+            .iter()
+            .filter(|(_, name, _)| name == ".")
+            .filter_map(|(_, _, path)| e.packages.get(path))
+            .collect()
+    }
+    pub(super) fn expression(&self, x: &Expr) -> String {
+        use crate::go::printer;
+        let bytes = printer::fprint(
+            printer::Config {
+                mode: printer::USE_SPACES,
+                tabwidth: 8,
+                indent: 0,
+            },
+            &self.positions,
+            &self.ast.comments,
+            printer::Node::Expr(x),
+        );
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn arity(
+        &self,
+        e: &Extractor<'_>,
+        pkg: &Package,
+        tok: Token,
+        specs: &[Spec],
+        errors: &mut Vec<String>,
+    ) {
+        let mut last = None;
+        for spec in specs {
+            let Spec::Value {
+                names, typ, values, ..
+            } = spec
+            else {
+                continue;
+            };
+            let pos = self.positions.position(spec.pos());
+            let n = names.len();
+            if tok == Token::Var && values.is_empty() {
+                if typ.is_none() {
+                    errors.push(format!("{pos}: missing type or init expr"));
+                }
+                continue;
+            }
+            if tok == Token::Var || typ.is_some() || !values.is_empty() {
+                last = Some((values.len(), pos.clone()));
+            }
+            let (r, origin) = last.as_ref().map_or((0, &pos), |(r, p)| (*r, p));
+            if let Some(x) = values.get(n) {
+                errors.push(format!(
+                    "{}: extra init expr {}",
+                    self.positions.position(x.pos()),
+                    self.expression(x)
+                ));
+            } else if n < r {
+                errors.push(format!("{pos}: extra init expr at {origin}"));
+            } else if n > r && (tok == Token::Const || r != 1) {
+                let missing = &names[r];
+                errors.push(format!(
+                    "{}: missing init expr for {}",
+                    self.positions.position(missing.pos()),
+                    missing.name
+                ));
+            } else if tok == Token::Var {
+                for value in values {
+                    self.assignment(e, pkg, value, if r == 1 { n } else { 1 }, errors);
+                }
+            }
+        }
+    }
+}
+
+fn field_names(fields: &FieldList, interface: bool) -> impl Iterator<Item = &Ident> {
+    fields.list.iter().flat_map(move |f| {
+        let embedded = if !interface && f.names.is_empty() {
+            f.typ.as_ref().and_then(embedded)
+        } else {
+            None
+        };
+        f.names.iter().chain(embedded)
+    })
+}
+
+fn parameters(file: &File, recv: Option<&FieldList>, typ: &FuncType, errors: &mut Vec<String>) {
+    let mut names = Names::new();
+    if let Some(fields) = recv {
+        if fields.list.is_empty() {
+            errors.push(format!(
+                "{}: method has no receiver",
+                file.positions.position(fields.pos())
+            ));
+        }
+        if let Some(second) = fields
+            .list
+            .first()
+            .and_then(|f| f.names.get(1))
+            .map(Ident::pos)
+            .or_else(|| fields.list.get(1).map(ast::Field::pos))
+        {
+            errors.push(format!(
+                "{}: method has multiple receivers",
+                file.positions.position(second)
+            ));
+        }
+        if let Some(t) = fields.list.first().and_then(|f| f.typ.as_ref()) {
+            let t = match t.unparen() {
+                Expr::Star { x, .. } => x.unparen(),
+                other => other,
+            };
+            let (_, args) = application(t);
+            for arg in args {
+                if let Expr::Ident(n) = arg {
+                    declare(
+                        &mut names,
+                        &n.name,
+                        file.positions.position(n.pos()),
+                        errors,
+                    );
+                }
+            }
+        }
+    }
+    for list in typ
+        .type_params
+        .iter()
+        .chain(recv)
+        .chain([&typ.params])
+        .chain(&typ.results)
+    {
+        for n in list.list.iter().flat_map(|f| &f.names) {
+            declare(
+                &mut names,
+                &n.name,
+                file.positions.position(n.pos()),
+                errors,
+            );
+        }
+    }
+}
+
+fn nested(file: &File, x: &Expr, errors: &mut Vec<String>) {
+    ast::inspect_exprs(x, &mut |expr| {
+        let fields = match expr {
+            Expr::StructType { fields, .. } => fields,
+            Expr::InterfaceType { methods, .. } => methods,
+            Expr::FuncType(typ) | Expr::FuncLit { typ, .. } => {
+                parameters(file, None, typ, errors);
+                return true;
+            }
+            _ => return true,
+        };
+        let interface = matches!(expr, Expr::InterfaceType { .. });
+        let mut names = Names::new();
+        for id in field_names(fields, interface) {
+            let name = id.name.as_str();
+            let pos = file.positions.position(id.pos());
+            if name == "_" {
+                if interface {
+                    errors.push(format!("{pos}: methods must have a unique non-blank name"));
+                }
+            } else if let Some(old) = names.get(name) {
+                if interface {
+                    errors.push(format!("{pos}: duplicate method {name}\n{old}: \tother declaration of method {name}"));
+                } else {
+                    errors.push(format!(
+                        "{pos}: {name} redeclared\n{old}: \tother declaration of {name}"
+                    ));
+                }
+            } else {
+                names.insert(name, pos);
+            }
+        }
+        true
+    });
+}
+
+// A method belongs to the defined receiver type, even through a pointer
+// or an alias. Its underlying struct's fields share the method namespace.
+fn members(pkg: &Package, errors: &mut Vec<String>) {
+    let mut methods = BTreeMap::new();
+    for file in &pkg.files {
+        for decl in &file.ast.decls {
+            match decl {
+                Decl::Gen { specs, .. } => {
+                    for spec in specs {
+                        match spec {
+                            Spec::Type {
+                                type_params, typ, ..
+                            } => {
+                                if let Some(params) = type_params {
+                                    let mut names = Names::new();
+                                    for n in params.list.iter().flat_map(|f| &f.names) {
+                                        declare(
+                                            &mut names,
+                                            &n.name,
+                                            file.positions.position(n.pos()),
+                                            errors,
+                                        );
+                                    }
+                                }
+                                nested(file, typ, errors);
+                            }
+                            Spec::Value { typ, values, .. } => {
+                                for x in typ.iter().chain(values) {
+                                    nested(file, x, errors);
+                                }
+                            }
+                            Spec::Import { .. } => {}
+                        }
+                    }
+                }
+                Decl::Func {
+                    recv, name, typ, ..
+                } => {
+                    parameters(file, recv.as_ref(), typ, errors);
+                    for f in typ
+                        .params
+                        .list
+                        .iter()
+                        .chain(typ.results.iter().flat_map(|l| &l.list))
+                    {
+                        if let Some(t) = &f.typ {
+                            nested(file, t, errors);
+                        }
+                    }
+                    if name.name == "_" {
+                        continue;
+                    }
+                    let Some(mut base) = recv
+                        .as_ref()
+                        .and_then(|r| r.list.first())
+                        .and_then(|f| f.typ.as_ref())
+                        .and_then(embedded)
+                    else {
+                        continue;
+                    };
+                    let mut seen = BTreeSet::new();
+                    while let Some((_, rhs, true)) = pkg.decl(&base.name) {
+                        if !seen.insert(&base.name) {
+                            break;
+                        }
+                        let Some(next) = embedded(rhs) else { break };
+                        base = next;
+                    }
+                    let key = (&base.name, &name.name);
+                    let pos = file.positions.position(name.pos());
+                    if let Some(old) = methods.get(&key) {
+                        errors.push(format!(
+                            "{pos}: method {}.{} already declared at {old}",
+                            base.name, name.name
+                        ));
+                    } else {
+                        methods.insert(key, pos);
+                    }
+                }
+                Decl::Bad { .. } => {}
+            }
+        }
+    }
+    for ((base, name), pos) in methods {
+        let mut seen = BTreeSet::new();
+        let mut target = base;
+        while seen.insert(target) {
+            let Some((file, rhs, _)) = pkg.decl(target) else {
+                break;
+            };
+            match rhs.unparen() {
+                Expr::Ident(n) => target = &n.name,
+                Expr::StructType { fields, .. } => {
+                    if let Some(n) = field_names(fields, false).find(|n| &n.name == name) {
+                        errors.push(format!("{pos}: field and method with the same name {name}\n{}: \tother declaration of {name}",file.positions.position(n.pos())));
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
+impl File {
+    fn assignment(
+        &self,
+        e: &Extractor<'_>,
+        pkg: &Package,
+        value: &Expr,
+        n: usize,
+        errors: &mut Vec<String>,
+    ) {
+        let pos = self.positions.position(value.pos());
+        let mismatch = |rhs: &str| format!("{pos}: assignment mismatch: {n} variables but {rhs}");
+        let Expr::Call { fun, .. } = value.unparen() else {
+            if n == 1 {
+                return;
+            }
+            // Map lookup, channel receive and type assertion allow a second
+            // result. Indexing an array or a slice never does.
+            if n == 2
+                && match value.unparen() {
+                    Expr::TypeAssert { .. }
+                    | Expr::Unary {
+                        op: Token::Arrow, ..
+                    } => true,
+                    Expr::Index { x, .. } => {
+                        !matches!(x.unparen(),Expr::CompositeLit{typ:Some(t),..} if matches!(t.unparen(),Expr::ArrayType{..}))
+                    }
+                    _ => false,
+                }
+            {
+                return;
+            }
+            errors.push(mismatch("1 value"));
+            return;
+        };
+        let base = application(fun.unparen()).0.unparen();
+        let sig = match base {
+            Expr::FuncLit { typ, .. } => Some((self, typ.as_ref())),
+            Expr::Ident(id) => types::function(pkg, &id.name),
+            Expr::Selector { x, sel } => self
+                .imports
+                .get(self.text(x))
+                .and_then(|path| e.packages.get(path))
+                .and_then(|dep| types::function(dep, &sel.name)),
+            _ => None,
+        };
+        let actual = if let Some((_, typ)) = sig {
+            typ.results.as_ref().map_or(0, FieldList::num_fields)
+        } else if let Expr::Ident(id) = base
+            && (pkg.decl(&id.name).is_some()
+                || (e.target.basic(&id.name).is_some()
+                    && !pkg
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.ast.decls)
+                        .flat_map(package_names)
+                        .any(|n| n.name == id.name))
+                || pkg.builtin(fun).is_some())
+        {
+            1
+        } else {
+            return;
+        };
+        if n == actual {
+            return;
+        }
+        if actual == 0 {
+            errors.push(format!(
+                "{pos}: {} (no value) used as value",
+                self.expression(value)
+            ));
+        } else if n == 1 {
+            if let Some((owner, typ)) = sig
+                && let Some(results) = &typ.results
+            {
+                let types = super::render::method_types(owner, results).join(", ");
+                errors.push(format!(
+                    "{pos}: multiple-value {} (value of type ({types})) in single-value context",
+                    self.expression(value)
+                ));
+            }
+        } else {
+            let name = if let Expr::FuncLit { typ, .. } = base {
+                format!(
+                    "({} literal)",
+                    self.expression(&Expr::FuncType(typ.clone()))
+                )
+            } else {
+                self.expression(fun)
+            };
+            let suffix = if actual == 1 { "" } else { "s" };
+            errors.push(mismatch(&format!("{name} returns {actual} value{suffix}")));
+        }
+    }
+}

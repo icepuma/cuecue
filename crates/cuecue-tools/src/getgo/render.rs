@@ -6,6 +6,15 @@ use super::{
 use cuecue_format::{FormatOptions, Node, RelPos};
 use std::fmt::Write as _;
 
+impl File {
+    // The last named import of a path determines its qualifier in get_go.
+    fn import_alias(&self, path: &str) -> Option<&str> {
+        self.import_specs.iter().rev().find_map(|(_, name, p)| {
+            (p == path && !matches!(name.as_str(), "." | "_")).then_some(name.as_str())
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Scope<'a> {
     pkg: &'a Package,
@@ -58,7 +67,7 @@ pub(super) struct Writer<'a> {
     params: BTreeMap<&'a str, &'a Expr>,
     source: Option<&'a File>,
     constants: BTreeMap<&'a str, (String, Option<constants::ConstantType<'a>>)>,
-    literal_spellings: BTreeMap<String, &'a str>,
+    literal_spellings: BTreeMap<String, &'a crate::go::ast::BasicLit>,
     enum_members: BTreeMap<&'a str, Vec<&'a str>>,
     constant_error: Option<String>,
 }
@@ -79,7 +88,7 @@ fn deref(x: &Expr) -> (&Expr, bool) {
     }
 }
 
-fn method_types(file: &File, list: &FieldList) -> Vec<String> {
+pub(super) fn method_types(file: &File, list: &FieldList) -> Vec<String> {
     list.list
         .iter()
         .flat_map(|f| {
@@ -360,26 +369,60 @@ impl<'a> Writer<'a> {
                 ..
             } = *file.tree.node(value)
             {
-                // The generated conjunction has no authored line breaks.
+                // get_go creates the type and string literals directly,
+                // but parses numeric constants as standalone expressions.
                 file.tree.set_rel(x, RelPos::None);
-                file.tree.set_rel(y, RelPos::None);
+                let rel = if matches!(
+                    file.tree.node(y),
+                    Node::BasicLit {
+                        kind: cuecue_syntax::lexer::TokenKind::String,
+                        ..
+                    }
+                ) {
+                    RelPos::None
+                } else {
+                    RelPos::NoSpace
+                };
+                file.tree.set_rel(y, rel);
                 value = y;
             }
             if let Some(name) = crate::astutil::ident_name(&file.tree, label)
-                && let Some(spelling) = self.literal_spellings.remove(name)
+                && let Some(lit) = self.literal_spellings.remove(name)
             {
-                let text = file.tree.intern(spelling);
-                if let Node::BasicLit { value, .. } = file.tree.node_mut(value) {
-                    *value = text;
+                if lit.kind == token::Token::Float {
+                    let text = file.tree.intern(&lit.value);
+                    if let Node::BasicLit { value, .. } = file.tree.node_mut(value) {
+                        *value = text;
+                    }
+                } else if let Some(group) = file.tree.new_comment(false, &lit.value) {
+                    // Keep the entire spelling on this literal. Re-parsing
+                    // continuation lines would attach them to the next field.
+                    file.tree.add_comment(value, group);
                 }
             }
         }
         // ast.NewPredeclared binds these references to the builtin even if
         // a JSON label has the same spelling. Let Sanitize choose the spelling.
         let refs = &mut file.refs;
+        let mut generated = Vec::new();
         file.tree.walk(
             file.root,
             &mut |t, id| {
+                // Programmatic unions carry no spacing hints. Keep the
+                // explicit newlines in enumerations.
+                if let Node::Binary {
+                    x,
+                    y,
+                    op: cuecue_syntax::lexer::TokenKind::Or,
+                    ..
+                } = *t.node(id)
+                {
+                    for operand in [x, y] {
+                        if t.pos(operand).rel() == RelPos::Blank {
+                            generated.push(operand);
+                        }
+                    }
+                }
                 if let Some(n) = crate::astutil::ident_name(t, id)
                     && (numeric(n) || matches!(n, "bool" | "bytes" | "string"))
                     && refs.node(id).is_some()
@@ -390,6 +433,9 @@ impl<'a> Writer<'a> {
             },
             &mut |_, _| {},
         );
+        for operand in generated {
+            file.tree.set_rel(operand, RelPos::None);
+        }
         crate::astutil::sanitize_files(&mut [&mut file]).map_err(|errors| {
             errors
                 .into_iter()
@@ -402,7 +448,11 @@ impl<'a> Writer<'a> {
 
     pub(super) fn add_file(&mut self, file: &'a File) -> Result<(), String> {
         self.source = Some(file);
-        self.docs.push_str(&file.doc(file.ast.doc));
+        let doc = file.doc(file.ast.doc);
+        if !self.docs.is_empty() && !doc.is_empty() {
+            self.docs.push('\n');
+        }
+        self.docs.push_str(&doc);
         let scope = Scope {
             pkg: self.pkg,
             file,
@@ -420,6 +470,7 @@ impl<'a> Writer<'a> {
                         name,
                         typ,
                         type_params,
+                        assign,
                         ..
                     } => {
                         self.params.clear();
@@ -437,9 +488,11 @@ impl<'a> Writer<'a> {
                         }
                         let value = if let Some(alt) = self.e.encoding(self.pkg, &name.name) {
                             alt.to_owned()
-                        } else if !self.supported(
+                        } else if !self.supported_decl(
                             scope,
+                            &name.name,
                             typ,
+                            *assign != token::NO_POS,
                             self.e.codecs[0],
                             &mut BTreeSet::new(),
                         ) {
@@ -568,14 +621,12 @@ impl<'a> Writer<'a> {
             let alias = self
                 .source
                 .unwrap_or(s.file)
-                .imports
-                .iter()
-                .find(|(k, p)| **p == pkg.import_path && !matches!(k.as_str(), "." | "_"))
-                .map_or(&pkg.name, |(k, _)| k);
+                .import_alias(&pkg.import_path)
+                .unwrap_or(&pkg.name);
             let alias = self
                 .imports
                 .entry(pkg.import_path.clone())
-                .or_insert_with(|| alias.clone());
+                .or_insert_with(|| alias.to_owned());
             return Some(format!(
                 "{alias}.{}{name}",
                 if pkg.standard { "" } else { "#" }
@@ -683,11 +734,19 @@ impl<'a> Writer<'a> {
     ) -> Option<String> {
         let codec = self.codec(fields);
         let mut rows = Vec::new();
-        self.collect(s, fields, codec, &mut Vec::new(), false, &mut rows);
+        // A named embed is a declaration even when it promotes zero
+        // fields. Retain the source order and the range each field contributes.
+        let mut groups = Vec::new();
+        let mut parents = vec![fields];
+        for f in &fields.list {
+            let start = rows.len();
+            let embed = self.collect(s, f, codec, &mut parents, false, &mut rows);
+            groups.push((embed, start..rows.len()));
+        }
         // Select the shallowest fields of each name, preferring a single tagged field.
         let mut winners = BTreeMap::new();
         for (i, row) in rows.iter().enumerate() {
-            let rank = (row.path.len(), !row.tagged);
+            let rank = (row.depth, !row.tagged);
             winners
                 .entry(row.name.clone())
                 .and_modify(|(prev, winner)| {
@@ -718,83 +777,66 @@ impl<'a> Writer<'a> {
             }
         }
         let own = own_methods.values().any(|v| *v);
-        for f in &fields.list {
-            if own
-                && f.names.is_empty()
-                && let Some(base) = &f.typ
-                && let Some((p, n)) = s.named(self.e, base)
-                && self.e.encoding(p, n).is_some()
-                && !rows
-                    .iter()
-                    .any(|r| r.path.iter().any(|path| std::ptr::eq(path.expr, base)))
-                && let Some(reference) = self.typ(s, base)
-            {
-                out.push(reference);
-            }
-        }
-        let mut embedded = BTreeSet::new();
-        for (i, row) in rows.iter().enumerate() {
-            if winners[&row.name].1 != Some(i)
-                || !self.supported(row.scope, row.expr, codec, &mut BTreeSet::new())
-            {
-                continue;
-            }
-            if let Some(first) = row.path.first()
-                && !first.pointer
-                && first.codec == codec
-                && let Some((pkg, name)) = s.named(self.e, first.expr)
+        let mut embedded = false;
+        for (embed, indices) in groups {
+            if let Some(expr) = embed
+                && let Some((pkg, name)) = s.named(self.e, expr)
                 && !self.excluded(pkg, name)
                 && (pkg.import_path == self.pkg.import_path || exported(name))
                 && (own || self.e.encoding(pkg, name).is_none())
-                && rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| {
-                        r.path
-                            .first()
-                            .is_some_and(|p| std::ptr::eq(p.expr, first.expr))
-                    })
-                    .all(|(j, r)| !r.name.is_empty() && winners[&r.name].1 == Some(j))
+                && self.supported(s, expr, codec, &mut BTreeSet::new())
+                && indices.clone().all(|i| {
+                    let name = &rows[i].name;
+                    !name.is_empty() && winners[name].1 == Some(i)
+                })
             {
-                if embedded.insert(first.expr.pos()) {
-                    let mut reference = self.typ(s, first.expr)?;
-                    if cuecue_syntax::version::is_stable("explicitopen", self.e.cfg.version) {
-                        reference.push_str("...");
-                    }
-                    if !out.is_empty() {
-                        reference.insert(0, '\n');
-                    }
-                    out.push(reference);
+                let mut reference = self.typ(s, expr)?;
+                if cuecue_syntax::version::is_stable("explicitopen", self.e.cfg.version)
+                    && reference
+                        .rsplit('.')
+                        .next()
+                        .is_some_and(crate::astutil::is_def)
+                {
+                    reference.push_str("...");
                 }
+                if !out.is_empty() {
+                    reference.insert(0, '\n');
+                }
+                out.push(reference);
+                embedded = true;
                 continue;
             }
-            if row.name.is_empty() {
-                let (scope, t) = row.scope.underlying(self.e, deref(row.expr).0);
-                if let Expr::MapType { value, .. } = t {
-                    let mut names = winners
-                        .iter()
-                        .filter(|(k, (_, j))| !k.is_empty() && j.is_some())
-                        .map(|(k, _)| format!("!={}", quote(k)))
-                        .collect::<Vec<_>>()
-                        .join(" & ");
-                    if names.is_empty() {
-                        names = "string".into();
-                    }
-                    out.push(format!("[{names}]: {}", self.typ(scope, value)?));
-                } else {
-                    out.push("...".into());
+            for i in indices {
+                let row = &rows[i];
+                if winners[&row.name].1 != Some(i)
+                    || !self.supported(row.scope, row.expr, codec, &mut BTreeSet::new())
+                {
+                    continue;
                 }
-                continue;
-            }
-            if let Some(field) = self.field(row, codec) {
-                out.push(field);
+                if row.name.is_empty() {
+                    let (scope, t) = row.scope.underlying(self.e, deref(row.expr).0);
+                    if let Expr::MapType { value, .. } = t {
+                        let mut names = winners
+                            .iter()
+                            .filter(|(k, (_, j))| !k.is_empty() && j.is_some())
+                            .map(|(k, _)| format!("!={}", quote(k)))
+                            .collect::<Vec<_>>()
+                            .join(" & ");
+                        if names.is_empty() {
+                            names = "string".into();
+                        }
+                        out.push(format!("[{names}]: {}", self.typ(scope, value)?));
+                    } else {
+                        out.push("...".into());
+                    }
+                    continue;
+                }
+                if let Some(field) = self.field(row, codec) {
+                    out.push(field);
+                }
             }
         }
-        if definition
-            && out.len() == 1
-            && embedded.is_empty()
-            && !out[0].starts_with('\n')
-            && out[0] != "..."
+        if definition && out.len() == 1 && !embedded && !out[0].starts_with('\n') && out[0] != "..."
         {
             return out.pop();
         }
@@ -808,78 +850,73 @@ impl<'a> Writer<'a> {
     fn collect(
         &self,
         s: Scope<'a>,
-        fields: &'a FieldList,
+        f: &'a crate::go::ast::Field,
         codec: &'a str,
-        path: &mut Vec<Embedding<'a>>,
+        parents: &mut Vec<&'a FieldList>,
         nilable: bool,
         rows: &mut Vec<Row<'a>>,
-    ) {
-        for f in &fields.list {
-            let Some(expr) = f.typ.as_ref() else { continue };
-            let tags = tags::parse(f);
-            let opts = tags.get(tags::key(codec)).map_or("", String::as_str);
-            let label = opts.split(',').next().unwrap_or_default();
-            if label == "-" {
-                continue;
-            }
-            let (base, pointer) = deref(expr);
-            let (scope, typ) = s.underlying(self.e, base);
-            let anonymous = f.names.is_empty();
-            let embedded = if codec == "yaml" {
-                anonymous && option(opts, "inline")
-            } else {
-                label.is_empty() && (anonymous || option(opts, "embed"))
-            };
-            if embedded && let Expr::StructType { fields: inner, .. } = typ {
-                if std::ptr::eq(inner, fields) || path.iter().any(|p| std::ptr::eq(p.parent, inner))
-                {
-                    continue;
-                }
-                path.push(Embedding {
-                    expr: base,
-                    parent: fields,
-                    pointer,
-                    codec: self.codec(inner),
-                });
-                self.collect(scope, inner, codec, path, nilable || pointer, rows);
-                path.pop();
-                continue;
-            }
-            let fallback = embedded
-                && (codec == "yaml" || option(opts, "embed"))
-                && (matches!(typ, Expr::MapType { .. }) || is_jsontext(s, self.e, base));
-            for i in 0..f.names.len().max(1) {
-                let original = f.names.get(i).map_or_else(
-                    || s.file.text(base).rsplit('.').next().unwrap_or_default(),
-                    |n| &n.name,
-                );
-                if !exported(original) {
-                    continue;
-                }
-                let name = if fallback {
-                    ""
-                } else if label.is_empty() {
-                    original
-                } else {
-                    label
-                };
-                rows.push(Row {
-                    scope: s,
-                    path: path.clone(),
-                    nilable,
-                    expr,
-                    original,
-                    name: name.to_owned(),
-                    tagged: !label.is_empty(),
-                    tags: tags.clone(),
-                    doc: if s.pkg.import_path == self.pkg.import_path {
-                        s.file.doc(f.doc)
-                    } else {
-                        String::new()
-                    },
-                });
-            }
+    ) -> Option<&'a Expr> {
+        let expr = f.typ.as_ref()?;
+        let tags = tags::parse(f);
+        let opts = tags.get(tags::key(codec)).map_or("", String::as_str);
+        let label = opts.split(',').next().unwrap_or_default();
+        if label == "-" {
+            return None;
         }
+        let (base, pointer) = deref(expr);
+        let (scope, typ) = s.underlying(self.e, base);
+        let anonymous = f.names.is_empty();
+        let embedded = if codec == "yaml" {
+            anonymous && option(opts, "inline")
+        } else {
+            label.is_empty() && (anonymous || option(opts, "embed"))
+        };
+        if embedded && let Expr::StructType { fields: inner, .. } = typ {
+            if parents.iter().any(|p| std::ptr::eq(*p, inner)) {
+                return None;
+            }
+            parents.push(inner);
+            for child in &inner.list {
+                self.collect(scope, child, codec, parents, nilable || pointer, rows);
+            }
+            parents.pop();
+            return (!pointer && self.codec(inner) == codec).then_some(base);
+        }
+        let fallback = embedded
+            && (codec == "yaml" || option(opts, "embed"))
+            && (matches!(typ, Expr::MapType { .. }) || is_jsontext(s, self.e, base));
+        for i in 0..f.names.len().max(1) {
+            let original = f.names.get(i).map_or_else(
+                || s.file.text(base).rsplit('.').next().unwrap_or_default(),
+                |n| &n.name,
+            );
+            if !exported(original) {
+                continue;
+            }
+            let name = if fallback {
+                ""
+            } else if label.is_empty() {
+                original
+            } else {
+                label
+            };
+            rows.push(Row {
+                scope: s,
+                depth: parents.len() - 1,
+                nilable,
+                expr,
+                original,
+                name: name.to_owned(),
+                tagged: !label.is_empty(),
+                tags: tags.clone(),
+                doc: if s.pkg.import_path == self.pkg.import_path {
+                    s.file.doc(f.doc)
+                } else {
+                    String::new()
+                },
+            });
+        }
+        None
     }
 
     fn field(&mut self, r: &Row<'a>, codec: &str) -> Option<String> {
@@ -951,25 +988,36 @@ impl<'a> Writer<'a> {
                 let _ = write!(out, " & {cue}");
             }
         }
-        let mut go_name = tags::expr_name(r.scope.file, r.expr, &mut |n| {
-            self.array_bound(r.scope, n, 0, &mut BTreeSet::new(), false)
-                .map_or_else(String::new, |v| v.to_string())
-        });
-        if let Some((p, n)) = r.scope.named(self.e, base)
-            && p.import_path != self.pkg.import_path
-            && !matches!(base, Expr::Index { .. } | Expr::IndexList { .. })
-        {
-            let path = &p.import_path;
-            let source = self.source.unwrap_or(r.scope.file);
-            let prefix = source
-                .imports
-                .iter()
-                .find_map(|(alias, v)| {
-                    (v == path && !matches!(alias.as_str(), "." | "_")).then_some(alias)
-                })
-                .unwrap_or(path);
-            go_name = format!("{}{prefix}.{n}", if pointer { "*" } else { "" });
-        }
+        let source = self.source.unwrap_or(r.scope.file);
+        let pkg = self.pkg;
+        let e = self.e;
+        let go_name = tags::qualified_name(
+            r.scope.file,
+            r.expr,
+            &mut |n| {
+                self.array_bound(r.scope, n, 0, &mut BTreeSet::new(), false)
+                    .map_or_else(String::new, |v| v.to_string())
+            },
+            &|x| {
+                let (owner, n) = r.scope.named(e, x)?;
+                if owner.import_path == pkg.import_path {
+                    return Some(n.to_owned());
+                }
+                let path = &owner.import_path;
+                // go/types uses resolved package paths, whereas get_go builds
+                // the qualifier table from import literals before vendoring.
+                let prefix = if pkg
+                    .import_map
+                    .iter()
+                    .any(|(raw, p)| raw != path && p == path)
+                {
+                    path.as_str()
+                } else {
+                    source.import_alias(path).unwrap_or(path)
+                };
+                Some(format!("{prefix}.{n}"))
+            },
+        );
         tags::attributes(&mut out, &r.tags, &r.name, r.original, &go_name, &value);
         Some(out)
     }
@@ -979,18 +1027,10 @@ fn option(tag: &str, name: &str) -> bool {
     tag.split(',').skip(1).any(|s| s == name)
 }
 
-#[derive(Clone, Copy)]
-struct Embedding<'a> {
-    parent: &'a FieldList,
-    expr: &'a Expr,
-    pointer: bool,
-    codec: &'a str,
-}
-
 struct Row<'a> {
     scope: Scope<'a>,
     expr: &'a Expr,
-    path: Vec<Embedding<'a>>,
+    depth: usize,
     nilable: bool,
     original: &'a str,
     name: String,
@@ -1024,7 +1064,53 @@ fn is_jsontext<'a>(s: Scope<'a>, e: &'a Extractor<'_>, base: &'a Expr) -> bool {
         .is_some_and(|(p, n)| p.import_path == "encoding/json/jsontext" && n == "Value")
 }
 
+// go/types tests the declaration's named type before looking at its RHS.
+fn standard_support(pkg: &Package, name: &str, codec: &str) -> Option<bool> {
+    match (pkg.import_path.as_str(), name) {
+        ("unsafe", "Pointer")
+        | ("math/big", "Int" | "Float")
+        | ("time", "Time" | "Location" | "Month" | "Weekday") => Some(true),
+        ("time", "Duration") => Some(codec != "jsonv2"),
+        ("time", _) => Some(false),
+        _ => None,
+    }
+}
+
 impl<'a> Writer<'a> {
+    // An interface used as a map key must have the empty method set and
+    // no type restrictions. Embedded empty interfaces preserve that property.
+    fn empty_interface(&self, s: Scope<'a>, x: &'a Expr) -> bool {
+        match x.unparen() {
+            Expr::Ident(n) => n.name == "any",
+            Expr::InterfaceType { methods, .. } => methods.list.iter().all(|f| {
+                f.names.is_empty()
+                    && f.typ.as_ref().is_some_and(|typ| {
+                        let (owner, k) = s.underlying(self.e, typ);
+                        self.empty_interface(owner, k)
+                    })
+            }),
+            _ => false,
+        }
+    }
+
+    fn supported_decl(
+        &self,
+        s: Scope<'a>,
+        name: &str,
+        typ: &'a Expr,
+        alias: bool,
+        codec: &str,
+        stack: &mut BTreeSet<(&'a str, &'a str)>,
+    ) -> bool {
+        // A definition inherits the underlying representation, not the
+        // encoding methods or standard-library policy of the RHS name.
+        if !alias && let Some(supported) = standard_support(s.pkg, name, codec) {
+            return supported;
+        }
+        let (owner, body) = s.underlying(self.e, typ);
+        self.supported(owner, body, codec, stack)
+    }
+
     fn supported(
         &self,
         s: Scope<'a>,
@@ -1033,29 +1119,17 @@ impl<'a> Writer<'a> {
         stack: &mut BTreeSet<(&'a str, &'a str)>,
     ) -> bool {
         if let Some((pkg, n)) = s.named(self.e, x) {
-            if pkg.import_path == "unsafe" && n == "Pointer" {
-                return true;
-            }
             if self.e.encoding(pkg, n).is_some() {
                 return true;
             }
-            if pkg.import_path == "time" {
-                return match n {
-                    "Duration" => codec != "jsonv2",
-                    "Time" | "Location" | "Month" | "Weekday" => true,
-                    _ => false,
-                };
-            }
-            if pkg.import_path == "math/big" && matches!(n, "Int" | "Float") {
-                return true;
-            }
+            let Some((file, expr, alias)) = pkg.decl(n) else {
+                return standard_support(pkg, n, codec).unwrap_or(false);
+            };
             let key = (pkg.import_path.as_str(), n);
             if !stack.insert(key) {
                 return true;
             }
-            let valid = pkg.decl(n).is_some_and(|(file, expr, _)| {
-                self.supported(Scope { pkg, file }, expr, codec, stack)
-            });
+            let valid = self.supported_decl(Scope { pkg, file }, n, expr, alias, codec, stack);
             stack.remove(&key);
             return valid;
         }
@@ -1087,9 +1161,9 @@ impl<'a> Writer<'a> {
                     })
             }
             Expr::MapType { key, value, .. } => {
-                let (_, k) = s.underlying(self.e, key);
-                let admissible = matches!(k, Expr::InterfaceType { .. })
-                    || basic(k).is_some_and(|n| numeric(n) || matches!(n, "string" | "any"))
+                let (owner, k) = s.underlying(self.e, key);
+                let admissible = self.empty_interface(owner, k)
+                    || basic(k.unparen()).is_some_and(|n| numeric(n) || n == "string")
                     || s.named(self.e, key).is_some_and(|(p, n)| {
                         self.e.methods(p, n).iter().any(|m| m.ends_with("Text"))
                     });

@@ -83,14 +83,7 @@ struct Field<'a> {
 }
 
 fn embedded_name(x: &Expr) -> Option<&str> {
-    match x {
-        Expr::Star { x, .. }
-        | Expr::Index { x, .. }
-        | Expr::IndexList { x, .. }
-        | Expr::Paren { x, .. } => embedded_name(x),
-        Expr::Selector { sel, .. } => Some(&sel.name),
-        _ => basic(x),
-    }
+    Some(&crate::getgo::check::embedded(x)?.name)
 }
 
 // A variable is enough to make min or complex nonconstant. Array
@@ -388,10 +381,10 @@ impl<'a> Measure<'_, 'a> {
                 typ: Some(t), elts, ..
             } => format!(
                 "{}{{{}}}",
-                super::go_expression(s, t),
+                s.file.expression(t),
                 if elts.is_empty() { "" } else { "…" }
             ),
-            _ => super::go_expression(s, x),
+            _ => s.file.expression(x),
         };
         match shape.kind {
             Kind::Array(_, count) if self.mode(o) != Mode::CallOrReceive => return Some(count),
@@ -631,7 +624,7 @@ impl<'a> Measure<'_, 'a> {
                 if offset_only && indirect {
                     let t = root?;
                     let base = crate::getgo::tags::expr_name(t.scope.file, t.expr, &mut |n| {
-                        super::go_expression(t.scope, n)
+                        t.scope.file.expression(n)
                     });
                     let pos = o.scope.file.positions.position(o.expr.pos());
                     self.writer.constant_error = Some(format!(

@@ -37,11 +37,7 @@ fn components(list: &FieldList) -> impl Iterator<Item = &Expr> {
 }
 
 pub(super) fn indices(x: &Expr) -> &[Expr] {
-    match x.unparen() {
-        Expr::Index { index, .. } => std::slice::from_ref(index.as_ref()),
-        Expr::IndexList { indices, .. } => indices,
-        _ => &[],
-    }
+    crate::getgo::check::application(x.unparen()).1
 }
 
 impl<'a> Operand<'a> {

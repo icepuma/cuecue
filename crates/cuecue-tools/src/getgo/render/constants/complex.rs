@@ -1,9 +1,6 @@
 //! Go's complex constants use two rational components. Arithmetic stays
 //! exact until a typed expression rounds the components to its precision.
-use super::{
-    BTreeSet, Constant, ConstantType, Expr, IBig, Number, Scope, Token, Writer, basic,
-    go_expression,
-};
+use super::{BTreeSet, Constant, ConstantType, Expr, IBig, Number, Scope, Token, Writer, basic};
 
 impl Constant {
     pub(super) fn imaginary(raw: &str) -> Option<Self> {
@@ -92,7 +89,7 @@ impl<'a> Writer<'a> {
             self.constant_error = Some(format!(
                 "{}: invalid operation: {count} arguments for {} (expected {expected}, found {})",
                 s.file.positions.position(*rparen),
-                go_expression(s, call),
+                s.file.expression(call),
                 args.len()
             ));
             return None;
@@ -136,7 +133,7 @@ impl<'a> Writer<'a> {
         {
             self.constant_error = Some(format!(
                 "{pos}: invalid operation: {} (mismatched types {} and {})",
-                go_expression(s, call),
+                s.file.expression(call),
                 x.type_name(),
                 y.type_name()
             ));

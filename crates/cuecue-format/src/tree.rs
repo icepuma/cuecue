@@ -583,6 +583,56 @@ impl<'a> Tree<'a> {
         &mut self.comment_lists[*i as usize]
     }
 
+    /// Go's `internal.NewComment`. A generated comment is either a leading
+    /// doc group or a trailing line group, even when it spans several lines.
+    pub fn new_comment(&mut self, doc: bool, text: &str) -> Option<NodeId> {
+        if text.is_empty() {
+            return None;
+        }
+        let mut list = Vec::new();
+        let mut buf = String::new();
+        for line in text.split_inclusive('\n') {
+            let words = line.split_whitespace();
+            // Count Unicode characters after normalizing spaces. Only lines
+            // over 100 columns are wrapped, and then to 80 columns.
+            let wrap = line.len() > 97
+                && 2 + words.clone().map(|w| w.chars().count() + 1).sum::<usize>() > 100;
+            buf.clear();
+            buf.push_str("//");
+            let mut width = 2;
+            for word in words {
+                if wrap {
+                    let n = 1 + word.chars().count();
+                    if width + n > 80 && width > 3 {
+                        list.push(Comment {
+                            slash: Pos::NONE,
+                            text: self.intern(&buf),
+                        });
+                        buf.truncate(2);
+                        // Go counts the space after // on continuation lines.
+                        width = 3;
+                    }
+                    width += n;
+                }
+                buf.push(' ');
+                buf.push_str(word);
+            }
+            list.push(Comment {
+                slash: Pos::NONE,
+                text: self.intern(&buf),
+            });
+        }
+        if list.last().is_some_and(|c| self.text(c.text) == "//") {
+            list.pop();
+        }
+        Some(self.push(Node::CommentGroup {
+            doc,
+            line: !doc,
+            position: if doc { 0 } else { 10 },
+            list,
+        }))
+    }
+
     /// Attaches a comment group, keeping the list sorted by `position` (Go's `AddComment`).
     pub fn add_comment(&mut self, id: NodeId, cg: NodeId) {
         let p = self.cg_position(cg);

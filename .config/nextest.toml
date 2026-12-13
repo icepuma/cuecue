@@ -14,5 +14,5 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 corpora = { max-threads = 1 }
 
 [[profile.ci.overrides]]
-filter = "binary_id(cuecue-conformance::corpus) | (binary_id(cuecue-cli::export_corpus) & test(=export_corpus)) | binary_id(cuecue-cli::script)"
+filter = "binary_id(cuecue-conformance::corpus) | (binary_id(cuecue-cli::export_corpus) & (test(=export_corpus) | test(=get_go_standard_library))) | binary_id(cuecue-cli::script)"
 test-group = "corpora"

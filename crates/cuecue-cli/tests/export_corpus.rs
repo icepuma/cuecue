@@ -932,9 +932,302 @@ fn get_go_constants_and_recursive_types() -> std::io::Result<()> {
                 assert!(stderr.contains("invalid recursive type"), "{stderr}");
             }
         }
+        assert_eq!(rust.stderr, oracle.stderr);
         assert_eq!(rust.stdout, oracle.stdout);
     }
     Ok(())
+}
+
+/// Compare every package selected by the host Go toolchain. Run sequentially
+/// because both extractors load the import graph for each package.
+#[test]
+fn get_go_standard_library() -> std::io::Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
+    let command = |bin: &str| {
+        let mut cmd = Command::new(bin);
+        cmd.current_dir(&dir)
+            .env("CGO_ENABLED", "0")
+            .env("GOWORK", "off")
+            .env("GOPROXY", "off")
+            .env("GOMAXPROCS", "2");
+        cmd
+    };
+    let list = command("go").args(["list", "std"]).output()?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let packages = String::from_utf8(list.stdout).expect("Go package paths");
+    let mut failures = Vec::new();
+    let mut count = 0;
+    for pkg in packages.lines() {
+        let run = |bin: &str| {
+            command(bin)
+                .args(["get", "go", "--outfile", "-", pkg])
+                .output()
+        };
+        let oracle = run("cue")?;
+        let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
+        count += 1;
+        if !oracle.status.success()
+            || rust.status != oracle.status
+            || rust.stderr != oracle.stderr
+            || rust.stdout != oracle.stdout
+        {
+            let at = rust
+                .stdout
+                .iter()
+                .zip(&oracle.stdout)
+                .position(|(a, b)| a != b)
+                .unwrap_or(rust.stdout.len().min(oracle.stdout.len()));
+            failures.push(format!(
+                "{pkg}: stdout first difference or end at byte {at}, cue {} {}, cuecue {} {}",
+                oracle.status,
+                String::from_utf8_lossy(&oracle.stderr),
+                rust.status,
+                String::from_utf8_lossy(&rust.stderr)
+            ));
+        }
+    }
+    assert!(count > 0);
+    eprintln!(
+        "get go: {}/{} standard packages match",
+        count - failures.len(),
+        count
+    );
+    assert_eq!(failures.len(), 0, "{}", failures.join("\n"));
+    Ok(())
+}
+
+const GO_DECLARATIONS: &[(&str, bool)] = &[
+    (
+        "type F func(bool)(bool,bool)\nvar int F\nvar X,Y=int(true)",
+        true,
+    ),
+    (
+        "func f()(bool,bool){return true,false}\nvar int=f\nvar A,B=int()",
+        true,
+    ),
+    (
+        "const ( A = `  hey    you\nworld\n\n third line!\n`; B = ' '; C = `a   b`; D )",
+        true,
+    ),
+    ("type X int\ntype X string", false),
+    ("var A int\nfunc A(){}", false),
+    ("var A,A int", false),
+    ("type T struct{Y int;Y bool}", false),
+    ("type T struct{A;A}\ntype A int", false),
+    ("type T struct{X int}\nfunc (T) X(){}", false),
+    ("type T int\nfunc (T) X(){}\nfunc (*T) X(){}", false),
+    ("type T interface{M();M()}", false),
+    ("func F(a int,a float64){}", false),
+    ("func F(a int)(a int){return}", false),
+    ("type T int\nfunc (t T) F(t int){}", false),
+    ("type T[T,T any] int", false),
+    ("type T struct{X Nope}", false),
+    ("const A=Missing", false),
+    ("var A Missing", false),
+    ("type T Missing", false),
+    ("type T = Missing", false),
+    ("type A int\nfunc init(a int){}", false),
+    ("var init int", false),
+    ("type init int", false),
+    ("type T int\nfunc (T) init(){}", true),
+    ("type A []A", true),
+    ("type A struct{X A}", false),
+    ("type A A", false),
+    ("type A B\ntype B A", false),
+    ("var X,Y=1", false),
+    ("const X,Y=1", false),
+    ("const X=1,2", false),
+    ("const (A=1;B,C)", false),
+    ("const A", false),
+    ("const A int", false),
+    ("const A=A", false),
+    ("const A=B\nconst B=A", false),
+    ("type T struct{ X int }\nvar X = T{X:1}", true),
+    ("import \"fmt\"\nvar fmt int", false),
+    ("import \"fmt\"", true),
+    ("import f \"fmt\"\nimport f \"io\"", false),
+    ("type T struct{_ int; _ bool}", true),
+    ("func F(x int, y ...int){}", true),
+    ("const (A,B=1,2;C)", false),
+    ("import f \"fmt\"\nvar f int", false),
+    ("import . \"fmt\"\ntype Stringer int", false),
+    ("import init \"fmt\"", false),
+    ("import _ \"fmt\"\nimport _ \"fmt\"", true),
+    ("func init()", false),
+    ("func init[T any](t T){}", false),
+    ("func init(){}\nfunc init(){}", true),
+    ("func () F(){}", false),
+    ("type T int\nfunc (t,r T) F(){}", false),
+    ("type T[A any] int\nfunc (t T[A]) M(A int){}", false),
+    ("type A int\ntype T struct{ *A; A }", false),
+    ("type T struct{X struct{Y int;Y bool}}", false),
+    ("type T interface{M(int);M(string)}", false),
+    ("type T interface{_()}", false),
+    ("type T func(a int,a float64)", false),
+    ("type T struct{ F func(a int,a float64)}", false),
+    ("var A,B,C=1,2", false),
+    ("var A,B=1,2,3", false),
+    ("var A,B=func()(int,int){return 1,2}()", true),
+    ("var A,B = f()\nfunc f()int{return 0}", false),
+    ("const A,B", false),
+    ("const (A int=1;B int)", false),
+    ("const A,B int=1", false),
+    ("const (A=1;B,C;D,E)", false),
+    ("const A=1+2,3+4", false),
+    ("const X=1\nvar X bool\nfunc X(){}", false),
+    ("type T struct{X int;X int;X int}", false),
+    (
+        "type T int\ntype Alias=T\nfunc (T) X(){}\nfunc (Alias) X(){}",
+        false,
+    ),
+    ("type T interface{ M(a int,a int) }", false),
+    ("type T struct{A int;A int}\nvar Q int=\"x\"", false),
+    ("type A B; type B A", false),
+    ("type A struct { B B }; type B struct { A A }", false),
+    ("type A = *A", false),
+    ("type A = *B; type B = A", false),
+    ("type A B; type B = A", false),
+    ("type A[T any] struct{ V A[T] }", false),
+    ("type Box[T any] struct{ V T }; type T Box[T]", false),
+    ("type A = B; type B = A", false),
+    ("type A struct{*A}", true),
+    ("type A = struct {A *A}", false),
+    ("type A = *B; type B A", true),
+    ("type T interface{T}", false),
+    ("type T [1]T", false),
+    ("type Pair[X,Y any] struct{}; type T Pair[int]", false),
+    (
+        "type Pair[X,Y any] struct{}; type T Pair[int,bool,string]",
+        false,
+    ),
+    ("type Pair[X,Y any] struct{}; type T Pair", false),
+    (
+        "type Pair[X,Y any] struct{}; func (p *Pair[X]) M(){}",
+        false,
+    ),
+    ("type X int; type T X[string]", false),
+    ("type T struct{F map[Missing]Bad}", false),
+    ("type T[X any] X", false),
+    ("type T[V any] struct{F V}; var _ = T[int,int]{}", false),
+    ("type T struct{F und.NotThere}", false),
+    ("type A = []A", false),
+    ("type A [0]B; type B struct{ Field A }", false),
+    (
+        "type T struct{ Next *T; Children []T; Map map[string]T; Fn func() T; C chan T }",
+        true,
+    ),
+    (
+        "type Box[T any] struct{ V T }; type Nested Box[Box[int]]",
+        true,
+    ),
+    ("type I interface{Next() I}", true),
+    ("type T struct{ F map[string][]*Unknown }", false),
+    ("type T struct {F []struct{A int;A string}}", false),
+    ("type T[A any] struct{V A};func (t T[V]) M(v V){}", true),
+    ("type T = struct{A int}", true),
+    ("var A=B;var B=A", false),
+    ("const (A=B;B)", false),
+    ("const A=A+B;const B=A", false),
+    ("var A=F(B)", false),
+    ("var A=iota", false),
+    ("const A=nil", false),
+    ("var A=[...]int{1:A}", false),
+    ("var A=[...]struct{Q int}{{Q:1}}", true),
+    ("var A=func()int{return A}()", true),
+    ("const A=len([1]int{A})", true),
+    ("var A,B = (1+2)", false),
+    ("var A,B,C = 3", false),
+    ("var A,B=1+2", false),
+    ("var A=f()\nfunc f()(int,bool){return 1,true}", false),
+    ("var A,B,C=f()\nfunc f()(int,bool){return 1,true}", false),
+    ("var A,B=f()\nfunc f(){}", false),
+    ("var A,B=int(1)", false),
+    ("var A,B=len(\"a\")", false),
+    ("var A,B=func()int{return 0}()", false),
+    ("var A,B = []int{1}[0]", false),
+    ("var m map[string]int\nvar A,B,C=m[\"a\"]", false),
+    ("var c chan int\nvar A,B,C=<-c", false),
+    ("var A,B= (f())\nfunc f()int{return 0}", false),
+    ("var A,B= F[int](1)\nfunc F[T any](v T)T{return v}", false),
+    ("var A=1+2,3+4", false),
+    ("var A,B=unknown()", false),
+    ("var A,B = 1==1", false),
+    ("var A,B= true", false),
+    ("var a,b = foo\nvar foo int", false),
+    ("var A,B= [1]int{}", false),
+    ("var A,B = f()\nvar f func() int", false),
+    ("var A = f()\nfunc f(){}", false),
+    ("var A,B=f(),1\nfunc f()(int,bool){return 1,true}", false),
+    ("import \"fmt\";var A=fmt.Missing", false),
+    ("import f \"fmt\";var A=f.XYZ", false),
+    ("var A=copy", false),
+    ("var A=_", false),
+    ("const (A=Missing;B)", false),
+    (
+        "func F[X any](x X) X{return x}; var _ = F[int,int](1)",
+        false,
+    ),
+    ("func F[X,Y any](x X,y Y){}; var _ = F[int](1,2)", false),
+    ("type T[X any] struct{Y T[X,Z]}", false),
+    ("var _=Missing{}", false),
+    ("var A,B=F()", false),
+    ("var A,B=F(B)", false),
+    ("type T struct{F map[string]T}", true),
+    ("type T struct{A []T}", true),
+    ("var A int = 1", true),
+    ("func F(x int, y string)(r int,err error){return}", true),
+    ("var x int; var X = x", true),
+    ("type T struct{Field *struct{T}}", true),
+    ("type T struct{T *T}", true),
+    (
+        "func F[X any](x X) X{return x}; var _ = F[Bad,int](1)",
+        false,
+    ),
+    (
+        "func F[X any](x X) X{return x}; var _ = F[int,Bad](1)",
+        false,
+    ),
+    ("type T[A any] struct{ V T[Missing] }", false),
+    ("type T[X any] struct{ V T[X,X] }", false),
+    ("type T[X any] struct{ V *T[X] }", true),
+    ("type T[A any] struct{ A A }", true),
+    ("type T[A any] struct{};var _ = T[int]{}", true),
+];
+
+#[test]
+fn get_go_declarations() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("cuecue-decls-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.25\n")?;
+    let run = |bin: &str| {
+        Command::new(bin)
+            .current_dir(&dir)
+            .args(["get", "go", "--outfile", "-", "."])
+            .output()
+    };
+    for &(decls, valid) in GO_DECLARATIONS {
+        fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;
+        let oracle = run("cue")?;
+        let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
+        assert_eq!(
+            oracle.status.success(),
+            valid,
+            "{decls}: {}",
+            String::from_utf8_lossy(&oracle.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&rust.stderr),
+            String::from_utf8_lossy(&oracle.stderr),
+            "{decls}"
+        );
+        assert_eq!(rust.status.code(), oracle.status.code(), "{decls}");
+        assert_eq!(rust.stdout, oracle.stdout, "{decls}");
+    }
+    fs::remove_dir_all(dir)
 }
 
 #[test]

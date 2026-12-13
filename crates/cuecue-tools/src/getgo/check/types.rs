@@ -1,0 +1,508 @@
+//! Resolve names in Go type positions. An index in a value expression can
+//! be an ordinary subscript, and generic functions can infer omitted arguments.
+use super::application;
+use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, exported, token};
+use crate::go::ast::FuncType;
+use token::Token;
+
+// An index can denote a type application or a value subscript. Preserve
+// that distinction for the initializer and recursive type checks.
+pub(super) type Applications<'a> = super::BTreeMap<(&'a str, token::Pos), bool>;
+
+pub(super) fn check<'a>(
+    e: &'a Extractor<'a>,
+    pkg: &'a Package,
+    errors: &mut Vec<String>,
+    delayed: &mut Vec<String>,
+) -> Applications<'a> {
+    let mut applications = Applications::new();
+    for file in &pkg.files {
+        let mut c = Checker {
+            e,
+            pkg,
+            file,
+            dots: file.dot_imports(e),
+            applications: &mut applications,
+            params: Vec::new(),
+            errors,
+            delayed,
+        };
+        for decl in &file.ast.decls {
+            match decl {
+                Decl::Gen { specs, .. } => {
+                    for spec in specs {
+                        c.spec(spec);
+                    }
+                }
+                Decl::Func { recv, typ, .. } => {
+                    c.params.clear();
+                    if let Some(recv) = recv
+                        && let Some(t) = recv.list.first().and_then(|f| f.typ.as_ref())
+                    {
+                        c.receiver(t);
+                    }
+                    c.parameters(typ.type_params.as_ref());
+                    c.signature(typ);
+                }
+                Decl::Bad { .. } => {}
+            }
+        }
+    }
+    applications
+}
+
+struct Checker<'a, 'b> {
+    e: &'a Extractor<'a>,
+    pkg: &'a Package,
+    file: &'a File,
+    dots: Vec<&'a Package>,
+    params: Vec<&'a str>,
+    applications: &'b mut Applications<'a>,
+    errors: &'b mut Vec<String>,
+    delayed: &'b mut Vec<String>,
+}
+
+pub(super) fn function<'a>(pkg: &'a Package, name: &str) -> Option<(&'a File, &'a FuncType)> {
+    for file in &pkg.files {
+        for d in &file.ast.decls {
+            match d {
+                Decl::Func {
+                    recv: None,
+                    name: n,
+                    typ,
+                    ..
+                } if n.name == name => return Some((file, typ)),
+                Decl::Gen {
+                    tok: Token::Var,
+                    specs,
+                    ..
+                } => {
+                    for spec in specs {
+                        let Spec::Value {
+                            names, typ, values, ..
+                        } = spec
+                        else {
+                            continue;
+                        };
+                        let Some(i) = names.iter().position(|id| id.name == name) else {
+                            continue;
+                        };
+                        return match typ.as_ref().or_else(|| values.get(i)).map(Expr::unparen) {
+                            Some(Expr::FuncType(sig) | Expr::FuncLit { typ: sig, .. }) => {
+                                Some((file, sig))
+                            }
+                            _ => None,
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+impl<'a> Checker<'a, '_> {
+    fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
+        self.errors
+            .push(format!("{}: {msg}", self.file.positions.position(pos)));
+    }
+
+    fn spec(&mut self, spec: &'a Spec) {
+        self.params.clear();
+        match spec {
+            Spec::Type {
+                type_params,
+                typ,
+                assign,
+                ..
+            } => {
+                self.parameters(type_params.as_ref());
+                if let Expr::Ident(n) = typ.unparen()
+                    && self.params.contains(&n.name.as_str())
+                {
+                    let msg = if *assign == token::NO_POS {
+                        "cannot use a type parameter as RHS in type declaration"
+                    } else {
+                        "cannot use type parameter declared in alias declaration as RHS"
+                    };
+                    self.error(n.pos(), msg);
+                } else {
+                    self.typ(typ);
+                }
+            }
+            Spec::Value { typ, values, .. } => {
+                if let Some(t) = typ {
+                    self.typ(t);
+                }
+                for value in values {
+                    self.initializer(value);
+                }
+            }
+            Spec::Import { .. } => {}
+        }
+    }
+
+    fn fields(&mut self, list: &FieldList) {
+        for f in &list.list {
+            if let Some(t) = &f.typ {
+                self.typ(t);
+            }
+        }
+    }
+
+    fn parameters(&mut self, list: Option<&'a FieldList>) {
+        if let Some(list) = list {
+            self.params.extend(
+                list.list
+                    .iter()
+                    .flat_map(|f| f.names.iter().map(|n| n.name.as_str())),
+            );
+            self.fields(list);
+        }
+    }
+
+    fn signature(&mut self, typ: &FuncType) {
+        self.fields(&typ.params);
+        if let Some(results) = &typ.results {
+            self.fields(results);
+        }
+    }
+
+    fn receiver(&mut self, typ: &'a Expr) {
+        let t = match typ.unparen() {
+            Expr::Star { x, .. } => x.unparen(),
+            t => t,
+        };
+        let (base, args) = application(t);
+        if args.is_empty() {
+            self.typ(t);
+            return;
+        }
+        // Receiver arguments declare new parameters. They do not refer to
+        // types in the package, even when they have the same names.
+        for arg in args {
+            if let Expr::Ident(n) = arg {
+                self.params.push(&n.name);
+            } else {
+                self.error(
+                    arg.pos(),
+                    format!(
+                        "receiver type parameter {} must be an identifier",
+                        self.file.expression(arg)
+                    ),
+                );
+            }
+        }
+        let Expr::Ident(n) = base else { return };
+        let Some((_, Spec::Type { type_params, .. })) = self.pkg.type_spec(&n.name) else {
+            self.typ(base);
+            return;
+        };
+        let want = type_params.as_ref().map_or(0, FieldList::num_fields);
+        let got = args.len();
+        if want == 0 {
+            self.error(n.pos(), format!("{} is not a generic type", n.name));
+        } else if want != got {
+            let suffix = if got == 1 { "" } else { "s" };
+            let msg = format!(
+                "receiver declares {got} type parameter{suffix}, but receiver base type declares {want}"
+            );
+            self.error(n.pos(), msg);
+        }
+    }
+
+    fn typ(&mut self, t: &Expr) {
+        match t {
+            Expr::Ident(_)
+            | Expr::Selector { .. }
+            | Expr::Index { .. }
+            | Expr::IndexList { .. } => {
+                let before = self.errors.len();
+                self.named(t);
+                if matches!(t, Expr::Index { .. } | Expr::IndexList { .. }) {
+                    self.applications
+                        .insert((&self.file.name, t.pos()), before == self.errors.len());
+                }
+            }
+            Expr::Star { x, .. }
+            | Expr::Paren { x, .. }
+            | Expr::Unary { x, .. }
+            | Expr::Ellipsis { elt: Some(x), .. }
+            | Expr::ChanType { value: x, .. } => self.typ(x),
+            Expr::ArrayType { elt, len, .. } => {
+                if let Some(len) = len {
+                    self.initializer(len);
+                }
+                self.typ(elt);
+            }
+            Expr::MapType {
+                key: x, value: y, ..
+            }
+            | Expr::Binary { x, y, .. } => {
+                self.typ(x);
+                self.typ(y);
+            }
+            Expr::StructType { fields, .. }
+            | Expr::InterfaceType {
+                methods: fields, ..
+            } => self.fields(fields),
+            Expr::FuncType(sig) => self.signature(sig),
+            _ => self.error(
+                t.pos(),
+                format!("expected type, found {}", self.file.text(t)),
+            ),
+        }
+    }
+
+    fn unqualified(&self, name: &str) -> &'a Package {
+        if exported(name)
+            && let Some(pkg) = self
+                .dots
+                .iter()
+                .copied()
+                .find(|p| p.type_spec(name).is_some() || function(p, name).is_some())
+        {
+            return pkg;
+        }
+        self.pkg
+    }
+
+    fn named(&mut self, t: &Expr) {
+        let (base, _) = application(t);
+        let (pkg, n) = match base {
+            Expr::Ident(n) => {
+                if n.name == "_" {
+                    self.error(n.pos(), "cannot use _ as value or type");
+                    return;
+                }
+                if self.params.contains(&n.name.as_str()) {
+                    self.arity(t, None);
+                    return;
+                }
+                (self.unqualified(&n.name), n)
+            }
+            Expr::Selector { x, sel } => {
+                let name = self.file.text(x);
+                let Some(path) = self.file.imports.get(name) else {
+                    if name != "C" || self.pkg.cgo_files.is_empty() {
+                        if self.pkg.type_spec(name).is_some() || self.params.contains(&name) {
+                            self.error(
+                                sel.pos(),
+                                format!("{} is not a type", self.file.text(base)),
+                            );
+                        } else {
+                            self.error(x.pos(), format!("undefined: {name}"));
+                        }
+                    }
+                    return;
+                };
+                let Some(pkg) = self.e.packages.get(path) else {
+                    return;
+                };
+                if pkg.files.is_empty() || path == "unsafe" && sel.name == "Pointer" {
+                    return;
+                }
+                (pkg, sel)
+            }
+            _ => {
+                self.typ(base);
+                return;
+            }
+        };
+        if let Some((file, Spec::Type { type_params, .. })) = pkg.type_spec(&n.name) {
+            if !std::ptr::eq(pkg, self.pkg) && !exported(&n.name) {
+                self.error(
+                    n.pos(),
+                    format!("name {} not exported by package {}", n.name, pkg.name),
+                );
+            } else {
+                self.arity(t, type_params.as_ref().map(|p| (pkg, file, p)));
+            }
+            return;
+        }
+        let local = std::ptr::eq(pkg, self.pkg);
+        if local && (n.name == "comparable" || self.e.target.basic(&n.name).is_some()) {
+            self.arity(t, None);
+            return;
+        }
+        let source = self.file.text(base);
+        let kind = if local && self.file.imports.contains_key(&n.name) {
+            Some("package name")
+        } else {
+            pkg.files
+                .iter()
+                .flat_map(|f| &f.ast.decls)
+                .find(|d| super::package_names(d).any(|id| id.name == n.name))
+                .map(|d| match d {
+                    Decl::Func { .. } => "function",
+                    Decl::Gen {
+                        tok: Token::Const, ..
+                    } => "constant",
+                    _ => "package-level variable",
+                })
+        };
+        if let Some(kind) = kind {
+            self.error(base.pos(), format!("{source} ({kind}) is not a type"));
+        } else if !local
+            && let Some(other) = pkg
+                .files
+                .iter()
+                .flat_map(|f| &f.ast.decls)
+                .flat_map(super::package_names)
+                .find(|other| other.name.eq_ignore_ascii_case(&n.name))
+        {
+            self.error(
+                n.pos(),
+                format!("undefined: {source} (but have {})", other.name),
+            );
+        } else {
+            self.error(n.pos(), format!("undefined: {source}"));
+        }
+    }
+
+    fn arity(&mut self, t: &Expr, params: Option<(&Package, &File, &FieldList)>) {
+        let (base, args) = application(t);
+        let source = self.file.text(base);
+        let Some((pkg, owner, list)) = params else {
+            if !args.is_empty() {
+                let expr = self.file.expression(t);
+                self.error(
+                    base.pos(),
+                    format!("invalid operation: {expr} ({source} is not a generic type)"),
+                );
+            }
+            return;
+        };
+        if args.is_empty() {
+            let params = list
+                .list
+                .chunk_by(|x, y| {
+                    x.typ.as_ref().map(|t| owner.text(t)) == y.typ.as_ref().map(|t| owner.text(t))
+                })
+                .filter_map(|fields| {
+                    let typ = owner.expression(fields.first()?.typ.as_ref()?);
+                    let names = fields
+                        .iter()
+                        .flat_map(|f| &f.names)
+                        .map(|id| id.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Some(format!("{names} {typ}"))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let name = if std::ptr::eq(pkg, self.pkg) {
+                source.to_owned()
+            } else {
+                let local = super::embedded(base).map_or(source, |n| n.name.as_str());
+                format!("{}.{local}", pkg.name)
+            };
+            self.error(
+                base.pos(),
+                format!("cannot use generic type {name}[{params}] without instantiation"),
+            );
+            return;
+        }
+        let before = self.errors.len();
+        for arg in args {
+            self.typ(arg);
+        }
+        let want = list.num_fields();
+        let got = args.len();
+        if before == self.errors.len() && want != got {
+            let reason = if got < want { "not enough" } else { "too many" };
+            let name = super::embedded(base).map_or(source, |n| n.name.as_str());
+            // go/types checks instantiation arity after expanding the RHS.
+            self.delayed.push(format!(
+                "{}: {reason} type arguments for type {name}: have {got}, want {want}",
+                self.file.positions.position(base.pos())
+            ));
+        }
+    }
+
+    // A subscript is a type application only when the base denotes
+    // a type or generic function. A value index can itself contain a call.
+    fn indexed(&mut self, expr: &Expr, called: bool) -> bool {
+        let (base, args) = application(expr);
+        if args.is_empty() {
+            return false;
+        }
+        let (pkg, n) = match base {
+            Expr::Ident(n) => (self.unqualified(&n.name), n),
+            Expr::Selector { x, sel } => {
+                let Some(pkg) = self
+                    .file
+                    .imports
+                    .get(self.file.text(x))
+                    .and_then(|path| self.e.packages.get(path))
+                else {
+                    return false;
+                };
+                (pkg, sel)
+            }
+            _ => return false,
+        };
+        if pkg.type_spec(&n.name).is_some() {
+            self.typ(expr);
+            return true;
+        }
+        let Some(params) = function(pkg, &n.name).and_then(|(_, f)| f.type_params.as_ref()) else {
+            return false;
+        };
+        let before = self.errors.len();
+        for arg in args {
+            self.typ(arg);
+        }
+        let got = args.len();
+        let want = params.num_fields();
+        // go/types checks a call at the first excess type argument, and
+        // a function value at the last. Fewer arguments can be inferred.
+        if got > want && self.errors.len() == before {
+            let at = if called { want } else { got - 1 };
+            self.error(
+                args[at].pos(),
+                format!("got {got} type arguments but want {want}"),
+            );
+        }
+        self.applications
+            .insert((&self.file.name, expr.pos()), before == self.errors.len());
+        true
+    }
+
+    fn initializer(&mut self, x: &Expr) {
+        crate::go::ast::inspect_exprs(x, &mut |expr| {
+            match expr {
+                Expr::CompositeLit { typ, elts, .. } => {
+                    if let Some(t) = typ {
+                        self.typ(t);
+                    }
+                    for elt in elts {
+                        self.initializer(elt);
+                    }
+                }
+                Expr::FuncLit { typ, .. } => self.signature(typ),
+                Expr::TypeAssert { x, typ, .. } => {
+                    self.initializer(x);
+                    if let Some(t) = typ {
+                        self.typ(t);
+                    }
+                }
+                Expr::Call { fun, args, .. } if self.indexed(fun.unparen(), true) => {
+                    for arg in args {
+                        self.initializer(arg);
+                    }
+                }
+                Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, false),
+                Expr::ArrayType { .. }
+                | Expr::MapType { .. }
+                | Expr::StructType { .. }
+                | Expr::ChanType { .. }
+                | Expr::FuncType(_)
+                | Expr::InterfaceType { .. } => self.typ(expr),
+                _ => return true,
+            }
+            false
+        });
+    }
+}

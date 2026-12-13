@@ -1,6 +1,6 @@
 //! Constant min and max follow go/types' ordered argument matching. The
 //! chosen operand supplies the value, but all operands determine its type.
-use super::{BTreeSet, Constant, ConstantType, Expr, Operand, Scope, Writer, basic, go_expression};
+use super::{BTreeSet, Constant, ConstantType, Expr, Operand, Scope, Writer, basic};
 use std::cmp::Ordering;
 
 impl Operand<'_> {
@@ -25,7 +25,7 @@ impl<'a> Writer<'a> {
         let kind = arg.kind;
         let typ = arg.typ;
         if !matches!(kind, "string" | "int" | "rune" | "float") {
-            let source = go_expression(s, x);
+            let source = s.file.expression(x);
             let desc = match &arg.value {
                 Some(v) => v.description(typ, &source),
                 None => format!("value of type {}", typ?.name()),
@@ -55,7 +55,7 @@ impl<'a> Writer<'a> {
             self.constant_error = Some(format!(
                 "{}: invalid operation: not enough arguments for {} (expected 1, found 0)",
                 s.file.positions.position(*rparen),
-                go_expression(s, call)
+                s.file.expression(call)
             ));
             return None;
         };
@@ -75,7 +75,7 @@ impl<'a> Writer<'a> {
                     s.file.positions.position(expr.pos()),
                     current.type_name(),
                     next.type_name(),
-                    go_expression(s, expr)
+                    s.file.expression(expr)
                 ));
                 return None;
             }
@@ -109,7 +109,7 @@ impl<'a> Writer<'a> {
             self.constant_error = Some(format!(
                 "{}: {} (value of type {}) is not constant",
                 s.file.positions.position(call.pos()),
-                go_expression(s, call),
+                s.file.expression(call),
                 current.type_name()
             ));
         }

@@ -407,20 +407,22 @@ impl<'a> Writer<'a> {
                     if !values.is_empty() {
                         last = Some((typ, values));
                     }
-                    let (typ, values) = last.ok_or("missing constant value")?;
+                    let (typ, initializers) = last.ok_or("missing constant value")?;
                     for (j, n) in names.iter().enumerate() {
                         if n.name == "_" || self.excluded(self.pkg, &n.name) {
                             continue;
                         }
-                        let x = values.get(j).ok_or("missing constant value")?;
+                        let x = initializers.get(j).ok_or("missing constant value")?;
                         let declared = typ.as_ref().map(|t| ConstantType::Declared(scope, t));
                         let (value, ty) = self.constant(scope, x, i, declared)?;
-                        if let Expr::BasicLit(lit) = x
-                            && lit.kind == Token::Float
-                            && !value.contains('/')
+                        // Only an explicit initializer has a source spelling.
+                        // A repeated const inherits the expression, not its comment.
+                        if let Some(Expr::BasicLit(lit)) = values.get(j)
                             && value != lit.value
+                            && (matches!(lit.kind, Token::String | Token::Char)
+                                || lit.kind == Token::Float && !value.contains('/'))
                         {
-                            self.literal_spellings.insert(def(&n.name), &lit.value);
+                            self.literal_spellings.insert(def(&n.name), lit);
                         }
                         self.constants.insert(&n.name, (value, ty));
                         if let Some(ConstantType::Declared(owner, t)) = ty
@@ -504,14 +506,8 @@ impl<'a> Writer<'a> {
         let mut value = match v {
             Constant::Bool(b) => return Ok((b.to_string(), typ)),
             Constant::Str(b) => {
-                let mut value = std::str::from_utf8(&b)
+                let value = std::str::from_utf8(&b)
                     .map_or_else(|_| cuecue_syntax::literal::quote_bytes(&b, None), quote);
-                if let Expr::BasicLit(lit) = x
-                    && value != lit.value
-                    && !lit.value.contains('\n')
-                {
-                    let _ = write!(value, " // {}", lit.value);
-                }
                 return Ok((value, typ));
             }
             Constant::Num(num) => num.show(),
@@ -527,16 +523,14 @@ impl<'a> Writer<'a> {
             }
         };
         if let Expr::BasicLit(lit) = x
+            && lit.kind == Token::Int
             && !value.contains('/')
         {
-            if lit.kind == Token::Char {
-                let _ = write!(value, " // {}", lit.value);
-            } else if lit.kind == Token::Int
-                && lit.value.starts_with('0')
+            if lit.value.starts_with('0')
                 && lit.value.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
             {
                 value = format!("0o{}", &lit.value[1..]);
-            } else if lit.kind == Token::Int {
+            } else {
                 value.clone_from(&lit.value);
             }
         }
@@ -652,73 +646,7 @@ impl<'a> Writer<'a> {
                 };
                 Some((val, t))
             }
-            call @ Expr::Binary { x, op, y, .. } => {
-                let (mut left, t) = self.evaluate(s, x, i, seen)?;
-                let (mut right, u) = self.evaluate(s, y, i, seen)?;
-                let shift = matches!(op, Token::Shl | Token::Shr);
-                let mut typ = if shift { t } else { t.or(u) };
-                if shift {
-                    if !left.integer() {
-                        let source = go_expression(s, x);
-                        self.constant_error = Some(format!(
-                            "{}: invalid operation: shifted operand {source} ({}) must be integer",
-                            s.file.positions.position(x.pos()),
-                            left.description(t, &source)
-                        ));
-                        return None;
-                    }
-                    if t.is_none() {
-                        left = left.converted(Some("int"))?;
-                    }
-                    if u.is_none() {
-                        right = self.convert(
-                            s,
-                            y,
-                            right,
-                            None,
-                            ConstantType::Builtin("uint"),
-                            Conversion::Implicit,
-                        )?;
-                    }
-                } else if let Some(target) = typ {
-                    if let (Some(a), Some(b)) = (t, u)
-                        && a.identity(self.e) != b.identity(self.e)
-                    {
-                        self.constant_error = Some(format!(
-                            "{}: invalid operation: {} (mismatched types {} and {})",
-                            s.file.positions.position(x.pos()),
-                            go_expression(s, call),
-                            a.name(),
-                            b.name()
-                        ));
-                        return None;
-                    }
-                    if t.is_none() {
-                        left = self.convert(s, x, left, None, target, Conversion::Implicit)?;
-                    }
-                    if u.is_none() {
-                        right = self.convert(s, y, right, None, target, Conversion::Implicit)?;
-                    }
-                }
-                if matches!(op, Token::Quo | Token::Rem) && right.is_zero() {
-                    self.constant_error = Some(format!(
-                        "{}: invalid operation: division by zero",
-                        s.file.positions.position(y.pos())
-                    ));
-                    return None;
-                }
-                if matches!(
-                    op,
-                    Token::Eql | Token::Neq | Token::Lss | Token::Gtr | Token::Leq | Token::Geq
-                ) {
-                    typ = None;
-                }
-                let mut val = left.binary(*op, right)?;
-                if let Some(target) = typ {
-                    val = self.convert(s, call, val, typ, target, Conversion::Implicit)?;
-                }
-                Some((val, typ))
-            }
+            Expr::Binary { .. } => self.binary_chain(s, x, i, seen),
             Expr::Ident(_) | Expr::Selector { .. } => {
                 let (p, name) = match x {
                     Expr::Ident(n) => (s.pkg, n.name.as_str()),
@@ -800,7 +728,7 @@ struct Binding<'a> {
 impl crate::getgo::Package {
     // A package declaration takes precedence over the universe block.
     // Methods have their own namespace and cannot shadow a builtin here.
-    fn builtin<'b>(&self, fun: &'b Expr) -> Option<&'b str> {
+    pub(in crate::getgo) fn builtin<'b>(&self, fun: &'b Expr) -> Option<&'b str> {
         let name = basic(fun.unparen())?;
         if !matches!(
             name,
@@ -818,23 +746,14 @@ impl crate::getgo::Package {
         ) {
             return None;
         }
-        for decl in self.files.iter().flat_map(|f| &f.ast.decls) {
-            let shadows = match decl {
-                Decl::Func {
-                    recv: None,
-                    name: n,
-                    ..
-                } => n.name == name,
-                Decl::Gen { specs, .. } => specs.iter().any(|spec| match spec {
-                    Spec::Type { name: n, .. } => n.name == name,
-                    Spec::Value { names, .. } => names.iter().any(|n| n.name == name),
-                    Spec::Import { .. } => false,
-                }),
-                _ => false,
-            };
-            if shadows {
-                return None;
-            }
+        if self
+            .files
+            .iter()
+            .flat_map(|f| &f.ast.decls)
+            .flat_map(crate::getgo::check::package_names)
+            .any(|n| n.name == name)
+        {
+            return None;
         }
         Some(name)
     }
@@ -898,7 +817,7 @@ impl<'a> Writer<'a> {
                 format!(
                     "{}: invalid array length {}",
                     s.file.positions.position(x.pos()),
-                    go_expression(s, x)
+                    s.file.expression(x)
                 )
             });
             return None;
@@ -929,7 +848,7 @@ impl<'a> Writer<'a> {
             Constant::Bool(b) => ("bool", b.to_string(), false),
             Constant::Str(v) => ("string", quote(&String::from_utf8_lossy(&v)), false),
         };
-        let source = go_expression(s, x);
+        let source = s.file.expression(x);
         let desc = constant_description(typ, kind, &value, &source);
         let pos = s.file.positions.position(x.pos());
         self.constant_error = Some(if keyed && !integer && typ.is_none() && kind == "float" {
@@ -1019,6 +938,7 @@ impl super::Extractor<'_> {
             .values()
             .filter(|p| !p.standard || !p.dep_only)
         {
+            self.check_scopes(pkg, &mut errors);
             for file in &pkg.files {
                 let scope = Scope { pkg, file };
                 for d in &file.ast.decls {
@@ -1026,15 +946,6 @@ impl super::Extractor<'_> {
                         continue;
                     };
                     for spec in specs {
-                        if let Spec::Type {
-                            name, typ, assign, ..
-                        } = spec
-                        {
-                            if *assign != crate::go::token::NO_POS {
-                                check_alias(scope, self, &name.name, typ, &mut BTreeSet::new())?;
-                            }
-                            continue;
-                        }
                         if !matches!(tok, Token::Var | Token::Const) {
                             continue;
                         }
@@ -1102,61 +1013,90 @@ impl super::Extractor<'_> {
     }
 }
 
-// Go aliases cannot refer back to themselves, even through a pointer.
-// A named type ends the expansion and may be recursive.
-fn check_alias<'a>(
-    s: Scope<'a>,
-    e: &'a super::Extractor<'_>,
-    name: &'a str,
-    t: &'a Expr,
-    active: &mut BTreeSet<(&'a str, &'a str)>,
-) -> Result<(), String> {
-    let key = (s.pkg.import_path.as_str(), name);
-    if !active.insert(key) {
-        return Err(format!(
-            "{}: invalid recursive type {name}",
-            s.file.positions.position(t.pos())
-        ));
-    }
-    let mut pending = vec![t];
-    while let Some(x) = pending.pop() {
-        if let Some((pkg, n)) = s.named(e, x) {
-            if let Some((file, expr, true)) = pkg.decl(n) {
-                check_alias(Scope { pkg, file }, e, n, expr, active)?;
-            }
-            continue;
+impl<'a> Writer<'a> {
+    // Go associates binary chains to the left. Fold from the first
+    // operand so long generated strings need no recursion per addition.
+    fn binary_chain(
+        &mut self,
+        s: Scope<'a>,
+        mut expr: &'a Expr,
+        i: usize,
+        seen: &mut BTreeSet<(&'a str, &'a str)>,
+    ) -> Option<(Constant, Option<ConstantType<'a>>)> {
+        let mut chain = Vec::new();
+        while let Expr::Binary { x, op, y, .. } = expr {
+            chain.push((expr, x, op, y));
+            expr = x;
         }
-        match x {
-            Expr::Star { x, .. }
-            | Expr::Paren { x, .. }
-            | Expr::ArrayType { elt: x, .. }
-            | Expr::ChanType { value: x, .. } => pending.push(x),
-            Expr::MapType { key, value, .. } => {
-                pending.push(key);
-                pending.push(value);
-            }
-            Expr::StructType { fields, .. }
-            | Expr::InterfaceType {
-                methods: fields, ..
-            } => pending.extend(fields.list.iter().filter_map(|f| f.typ.as_ref())),
-            _ => {}
-        }
+        let first = self.evaluate(s, expr, i, seen)?;
+        chain
+            .into_iter()
+            .rev()
+            .try_fold(first, |(mut left, t), (call, x, op, y)| {
+                let (mut right, u) = self.evaluate(s, y, i, seen)?;
+                let shift = matches!(op, Token::Shl | Token::Shr);
+                let mut typ = if shift { t } else { t.or(u) };
+                if shift {
+                    if !left.integer() {
+                        let source = s.file.expression(x);
+                        self.constant_error = Some(format!(
+                            "{}: invalid operation: shifted operand {source} ({}) must be integer",
+                            s.file.positions.position(x.pos()),
+                            left.description(t, &source)
+                        ));
+                        return None;
+                    }
+                    if t.is_none() {
+                        left = left.converted(Some("int"))?;
+                    }
+                    if u.is_none() {
+                        right = self.convert(
+                            s,
+                            y,
+                            right,
+                            None,
+                            ConstantType::Builtin("uint"),
+                            Conversion::Implicit,
+                        )?;
+                    }
+                } else if let Some(target) = typ {
+                    if let (Some(a), Some(b)) = (t, u)
+                        && a.identity(self.e) != b.identity(self.e)
+                    {
+                        self.constant_error = Some(format!(
+                            "{}: invalid operation: {} (mismatched types {} and {})",
+                            s.file.positions.position(x.pos()),
+                            s.file.expression(call),
+                            a.name(),
+                            b.name()
+                        ));
+                        return None;
+                    }
+                    if t.is_none() {
+                        left = self.convert(s, x, left, None, target, Conversion::Implicit)?;
+                    }
+                    if u.is_none() {
+                        right = self.convert(s, y, right, None, target, Conversion::Implicit)?;
+                    }
+                }
+                if matches!(op, Token::Quo | Token::Rem) && right.is_zero() {
+                    self.constant_error = Some(format!(
+                        "{}: invalid operation: division by zero",
+                        s.file.positions.position(y.pos())
+                    ));
+                    return None;
+                }
+                if matches!(
+                    op,
+                    Token::Eql | Token::Neq | Token::Lss | Token::Gtr | Token::Leq | Token::Geq
+                ) {
+                    typ = None;
+                }
+                let mut val = left.binary(*op, right)?;
+                if let Some(target) = typ {
+                    val = self.convert(s, call, val, typ, target, Conversion::Implicit)?;
+                }
+                Some((val, typ))
+            })
     }
-    active.remove(&key);
-    Ok(())
-}
-
-fn go_expression(s: Scope<'_>, x: &Expr) -> String {
-    use crate::go::printer;
-    let bytes = printer::fprint(
-        printer::Config {
-            mode: printer::USE_SPACES,
-            tabwidth: 8,
-            indent: 0,
-        },
-        &s.file.positions,
-        &s.file.ast.comments,
-        printer::Node::Expr(x),
-    );
-    String::from_utf8_lossy(&bytes).into_owned()
 }

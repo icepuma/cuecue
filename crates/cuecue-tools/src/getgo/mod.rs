@@ -1,5 +1,6 @@
 //! Go package extraction for `cue get go`. The Go tool selects source files and
 //! resolves modules. The parser and the CUE translation run in Rust.
+mod check;
 mod omit;
 mod render;
 mod tags;
@@ -41,6 +42,7 @@ struct Package {
     dep_only: bool,
     standard: bool,
     imports: Vec<String>,
+    import_map: BTreeMap<String, String>,
     go_files: Vec<String>,
     cgo_files: Vec<String>,
     module: Option<Module>,
@@ -67,6 +69,7 @@ struct File {
     positions: token::File,
     ast: ast::File,
     imports: BTreeMap<String, String>,
+    import_specs: Vec<(token::Pos, String, String)>,
 }
 
 impl File {
@@ -83,16 +86,22 @@ impl File {
                         let _ = writeln!(out, "{}", c.text);
                     }
                 } else {
-                    let text = c.text.trim_start_matches("/*").trim_end_matches("*/");
+                    let text = &c.text[2..c.text.len() - 2];
                     let text = text.strip_prefix('\n').unwrap_or(text);
-                    let first = text.lines().next().unwrap_or_default();
+                    let first = text.split('\n').next().unwrap_or_default();
                     let mut common = first.len() - first.trim_start_matches([' ', '\t']).len();
-                    for line in text.lines() {
+                    for line in text.split('\n') {
                         if let Some(i) = line.bytes().zip(first.bytes()).position(|(a, b)| a != b) {
                             common = common.min(i);
                         }
                     }
-                    for line in text.lines() {
+                    // makeDoc preserves an empty final line between adjacent
+                    // comment blocks unless it is shorter than the indent.
+                    let mut lines = text.split('\n').peekable();
+                    while let Some(line) = lines.next() {
+                        if lines.peek().is_none() && line.len() < common {
+                            break;
+                        }
                         if line.len() <= common {
                             out.push_str("//\n");
                         } else {
@@ -157,7 +166,7 @@ fn load(args: &[String]) -> Result<Packages, String> {
             "list",
             "-e",
             "-deps",
-            "-json=Dir,ImportPath,Name,DepOnly,Standard,Imports,GoFiles,CgoFiles,Module,Error",
+            "-json=Dir,ImportPath,Name,DepOnly,Standard,Imports,ImportMap,GoFiles,CgoFiles,Module,Error",
             "--",
         ])
         .args(args)
@@ -199,6 +208,11 @@ fn load(args: &[String]) -> Result<Packages, String> {
         let Some(pkg) = packages.get_mut(&path) else {
             continue;
         };
+        // go/packages loads unsafe from the compiler universe. unsafe.go
+        // documents its builtins and is not part of the compiled syntax.
+        if pkg.import_path == "unsafe" {
+            continue;
+        }
         for name in pkg.go_files.iter().chain(&pkg.cgo_files) {
             let path = pkg.dir.join(name);
             let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -212,36 +226,49 @@ fn load(args: &[String]) -> Result<Packages, String> {
             }
             let ast = ast.ok_or_else(|| format!("{}: missing package", path.display()))?;
             let mut imports = BTreeMap::new();
+            let mut import_specs = Vec::new();
             for decl in &ast.decls {
                 if let Decl::Gen { specs, .. } = decl {
                     for spec in specs {
                         if let Spec::Import { name, path, .. } = spec {
                             let path = unquote(&path.value).ok_or("invalid Go import")?;
+                            let path = pkg.import_map.get(&path).cloned().unwrap_or(path);
                             if let Some(alias) =
                                 name.as_ref().map(|n| &n.name).or_else(|| names.get(&path))
                             {
+                                import_specs.push((spec.pos(), alias.clone(), path.clone()));
                                 imports.insert(alias.clone(), path);
                             }
                         }
                     }
                 }
             }
-            // Follow aliases into their defining packages, even when the import
-            // appears only in a dependency of the Go standard library.
+            // Constants and aliases can refer to packages beyond the
+            // direct imports of the requested package (e.g. runtime.GOOS).
             for d in &ast.decls {
-                if let Decl::Gen { specs, .. } = d {
-                    for spec in specs {
-                        if let Spec::Type {
-                            assign,
-                            typ: Expr::Selector { x, .. },
-                            ..
-                        } = spec
-                            && *assign != token::NO_POS
-                            && let Expr::Ident(n) = x.as_ref()
-                            && let Some(dep) = imports.get(&n.name)
-                        {
-                            direct.insert(dep.clone());
+                let Decl::Gen { tok, specs, .. } = d else {
+                    continue;
+                };
+                for spec in specs {
+                    let exprs = match spec {
+                        Spec::Type { assign, typ, .. } if *assign != token::NO_POS => {
+                            std::slice::from_ref(typ)
                         }
+                        Spec::Value { values, .. } if *tok == token::Token::Const => {
+                            values.as_slice()
+                        }
+                        _ => continue,
+                    };
+                    for expr in exprs {
+                        ast::inspect_exprs(expr, &mut |node| {
+                            if let Expr::Selector { x, .. } = node
+                                && let Expr::Ident(n) = x.as_ref()
+                                && let Some(dep) = imports.get(&n.name)
+                            {
+                                direct.insert(dep.clone());
+                            }
+                            true
+                        });
                     }
                 }
             }
@@ -251,6 +278,7 @@ fn load(args: &[String]) -> Result<Packages, String> {
                 positions,
                 ast,
                 imports,
+                import_specs,
             });
         }
     }

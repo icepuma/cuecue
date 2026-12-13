@@ -112,19 +112,28 @@ pub(super) fn expr_name<'a>(
     x: &'a Expr,
     length: &mut impl FnMut(&'a Expr) -> String,
 ) -> String {
+    qualified_name(file, x, length, &|_| None)
+}
+
+pub(super) fn qualified_name<'a>(
+    file: &File,
+    x: &'a Expr,
+    length: &mut impl FnMut(&'a Expr) -> String,
+    qualify: &impl Fn(&'a Expr) -> Option<String>,
+) -> String {
     match x {
-        Expr::Star { x, .. } => format!("*{}", expr_name(file, x, length)),
-        Expr::Paren { x, .. } => expr_name(file, x, length),
+        Expr::Star { x, .. } => format!("*{}", qualified_name(file, x, length, qualify)),
+        Expr::Paren { x, .. } => qualified_name(file, x, length, qualify),
         Expr::ArrayType { len, elt, .. } => format!(
             "[{}]{}",
             len.as_deref().map_or_else(String::new, &mut *length),
-            expr_name(file, elt, length)
+            qualified_name(file, elt, length, qualify)
         ),
         Expr::MapType { key, value, .. } => {
             format!(
                 "map[{}]{}",
-                expr_name(file, key, length),
-                expr_name(file, value, length)
+                qualified_name(file, key, length, qualify),
+                qualified_name(file, value, length, qualify)
             )
         }
         Expr::InterfaceType { methods, .. } if methods.list.is_empty() => "interface{}".into(),
@@ -133,9 +142,13 @@ pub(super) fn expr_name<'a>(
             for f in &methods.list {
                 if let Some(t) = &f.typ {
                     if f.names.is_empty() {
-                        rows.push(expr_name(file, t, length));
+                        rows.push(qualified_name(file, t, length, qualify));
                     } else {
-                        rows.push(format!("{}{}", f.names[0].name, expr_name(file, t, length)));
+                        rows.push(format!(
+                            "{}{}",
+                            f.names[0].name,
+                            qualified_name(file, t, length, qualify)
+                        ));
                     }
                 }
             }
@@ -153,13 +166,34 @@ pub(super) fn expr_name<'a>(
                         format!(" {}", cuecue_syntax::literal::go_quote(&v))
                     });
                 if f.names.is_empty() {
-                    rows.push(format!("{}{tag}", expr_name(file, t, length)));
+                    rows.push(format!("{}{tag}", qualified_name(file, t, length, qualify)));
                 }
                 for n in &f.names {
-                    rows.push(format!("{} {}{tag}", n.name, expr_name(file, t, length)));
+                    rows.push(format!(
+                        "{} {}{tag}",
+                        n.name,
+                        qualified_name(file, t, length, qualify)
+                    ));
                 }
             }
             format!("struct{{{}}}", rows.join("; "))
+        }
+        Expr::Index { x, index, .. } => format!(
+            "{}[{}]",
+            qualified_name(file, x, length, qualify),
+            qualified_name(file, index, length, qualify)
+        ),
+        Expr::IndexList { x, indices, .. } => {
+            let base = qualified_name(file, x, length, qualify);
+            let args = indices
+                .iter()
+                .map(|arg| qualified_name(file, arg, length, qualify))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{base}[{args}]")
+        }
+        Expr::Ident(_) | Expr::Selector { .. } => {
+            qualify(x).unwrap_or_else(|| file.text(x).to_owned())
         }
         _ => file.text(x).to_owned(),
     }

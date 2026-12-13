@@ -30,5 +30,9 @@ Go CUE v0.18.0 overflows its stack for `x: {>3,a!:int}` during bound
 validation. Rust reports the required field conflict. Compare the diagnostic
 again when the reference version can evaluate this input.
 
+Go CUE v0.18.0 panics when it converts a complex constant directly to
+CUE. Rust reports the source position and the value. CUE has no imaginary
+literal. The real and imaginary parts are valid outputs.
+
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
 allocations) are not correctness shortcuts and stay until a benchmark says otherwise.

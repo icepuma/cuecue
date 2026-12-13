@@ -41,7 +41,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `tools/trim` | 92 / 92 | All upstream v3 archives match. A second trim leaves each valid result unchanged. |
-| Open entries in `docs/SHORTCUTS.md` | 1 | plus the Go-limit table |
+| `get go` on the Go standard library | 379/379 | Go 1.27.4, darwin/arm64, CGO disabled. Compare status, stdout and stderr. |
+| Open entries in `docs/SHORTCUTS.md` | 2 | plus the Go-limit table |
 
 ## Checklist
 
@@ -273,6 +274,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       parts. Check component precision and errors against Go CUE. Direct complex
       output returns an error because CUE has no imaginary literal. Go CUE
       v0.18.0 panics on this input.
+- [x] Check package and import names, field and method names, parameter
+      scopes, generic type arguments, initializer counts and recursive types.
+      Compare both locations for duplicate declarations and each step of a cycle.
+- [x] Compare `get go --outfile -` with Go CUE for each package from
+      `go list std` with CGO disabled. Include vendor imports, compiler
+      builtins, long string expressions and original literal comments.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       constraint validation and Go diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

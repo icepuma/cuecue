@@ -1,0 +1,294 @@
+//! Package initializer dependencies. Function bodies are already purged by
+//! get go, so only references in the declaration syntax participate here.
+use super::{
+    BTreeMap, BTreeSet, Decl, Expr, Extractor, File, Ident, Package, Spec, Token, ast, exported,
+    package_names,
+};
+
+struct Node<'a> {
+    file: &'a File,
+    name: &'a Ident,
+    constant: bool,
+    inferred: bool,
+    expr: &'a Expr,
+    deps: BTreeSet<usize>,
+}
+
+pub(super) fn check(
+    e: &Extractor<'_>,
+    pkg: &Package,
+    applications: &super::types::Applications<'_>,
+    errors: &mut Vec<String>,
+) {
+    let mut nodes = Vec::new();
+    let mut ids = BTreeMap::new();
+    let mut names = BTreeSet::new();
+    for file in &pkg.files {
+        for d in &file.ast.decls {
+            names.extend(package_names(d).map(|id| id.name.as_str()));
+            let Decl::Gen { tok, specs, .. } = d else {
+                continue;
+            };
+            let constant = *tok == Token::Const;
+            let mut last = &[][..];
+            for spec in specs {
+                let Spec::Value {
+                    names, typ, values, ..
+                } = spec
+                else {
+                    continue;
+                };
+                if !constant || !values.is_empty() || typ.is_some() {
+                    last = values;
+                }
+                for (i, name) in names.iter().enumerate() {
+                    let Some(expr) = last.get(if !constant && last.len() == 1 { 0 } else { i })
+                    else {
+                        continue;
+                    };
+                    if name.name != "_" {
+                        ids.entry(name.name.as_str()).or_insert(nodes.len());
+                    }
+                    nodes.push(Node {
+                        file,
+                        name,
+                        constant,
+                        inferred: typ.is_none(),
+                        expr,
+                        deps: BTreeSet::new(),
+                    });
+                }
+            }
+        }
+    }
+    let mut users = vec![Vec::new(); nodes.len()];
+    for i in 0..nodes.len() {
+        let (prior, rest) = nodes.split_at_mut(i);
+        let node = &mut rest[0];
+        // var a,b = f() checks one expression for both names. A reference
+        // to b while checking a triggers a separate, recursive check of b.
+        if !node.constant
+            && let Some(prev) = prior.last()
+            && std::ptr::eq(prev.expr, node.expr)
+            && !prev.deps.contains(&i)
+        {
+            node.deps.clone_from(&prev.deps);
+        } else {
+            references(e, pkg, applications, node, &ids, &names, errors);
+        }
+        for &j in &node.deps {
+            users[j].push(i);
+        }
+    }
+    // go/types.initOrder prioritizes constants, then the fewest unresolved
+    // dependencies, then source order. Keep the original edges for traces.
+    let mut queue: BTreeSet<_> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (!n.constant, n.deps.len(), i))
+        .collect();
+    let mut pending: Vec<_> = nodes.iter().map(|n| n.deps.len()).collect();
+    while let Some((_, count, i)) = queue.pop_first() {
+        if count > 0 {
+            report_cycle(&nodes, i, errors);
+        }
+        for &j in &users[i] {
+            let var = !nodes[j].constant;
+            if queue.remove(&(var, pending[j], j)) {
+                pending[j] -= 1;
+                queue.insert((var, pending[j], j));
+            }
+        }
+    }
+}
+
+// Type positions are checked separately in types.rs. The outer array
+// keeps its keys, but a keyed struct field is not a value reference.
+fn visit(expr: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
+    ast::inspect_exprs(expr, &mut |x| match x {
+        Expr::CompositeLit { typ, elts, .. } => {
+            let indexed = matches!(
+                typ.as_deref(),
+                Some(Expr::ArrayType { .. } | Expr::MapType { .. })
+            );
+            for elt in elts {
+                if !indexed && let Expr::KeyValue { value, .. } = elt {
+                    visit(value, f);
+                } else {
+                    visit(elt, f);
+                }
+            }
+            false
+        }
+        Expr::FuncLit { .. }
+        | Expr::FuncType(_)
+        | Expr::InterfaceType { .. }
+        | Expr::StructType { .. }
+        | Expr::MapType { .. }
+        | Expr::ChanType { .. } => false,
+        Expr::TypeAssert { x, .. } => {
+            visit(x, f);
+            false
+        }
+        Expr::ArrayType { len, .. } => {
+            if let Some(len) = len {
+                visit(len, f);
+            }
+            false
+        }
+        _ => f(x),
+    });
+}
+
+fn exports(pkg: &Package) -> impl Iterator<Item = &str> {
+    pkg.files
+        .iter()
+        .flat_map(|f| &f.ast.decls)
+        .flat_map(package_names)
+        .map(|id| id.name.as_str())
+        .filter(|name| exported(name))
+}
+
+fn references(
+    e: &Extractor<'_>,
+    pkg: &Package,
+    applications: &super::types::Applications<'_>,
+    node: &mut Node<'_>,
+    ids: &BTreeMap<&str, usize>,
+    names: &BTreeSet<&str>,
+    errors: &mut Vec<String>,
+) {
+    let file = node.file;
+    let dots = file.dot_imports(e);
+    // Go reports inherited initializer errors at the new identifier.
+    let position = |p| {
+        file.positions
+            .position(if node.expr.pos() < node.name.pos() {
+                node.name.pos()
+            } else {
+                p
+            })
+    };
+    visit(node.expr, &mut |expr| {
+        if matches!(expr, Expr::Index { .. } | Expr::IndexList { .. })
+            && applications.contains_key(&(file.name.as_str(), expr.pos()))
+        {
+            return false;
+        }
+        if let Expr::Selector { x, sel } = expr
+            && let Expr::Ident(id) = x.as_ref()
+            && let Some(path) = file.imports.get(&id.name)
+        {
+            let Some(dep) = e.packages.get(path) else {
+                return false;
+            };
+            if dep.files.is_empty() || path == "C" {
+                return false;
+            }
+            let mut hint = String::new();
+            for n in exports(dep) {
+                if n == sel.name {
+                    return false;
+                }
+                if n.eq_ignore_ascii_case(&sel.name) {
+                    hint = format!(" (but have {n})");
+                }
+            }
+            errors.push(format!(
+                "{}: undefined: {}.{}{hint}",
+                position(sel.pos()),
+                id.name,
+                sel.name
+            ));
+            return false;
+        }
+        let Expr::Ident(id) = expr else {
+            return true;
+        };
+        let name = id.name.as_str();
+        if let Some(&j) = ids.get(name) {
+            node.deps.insert(j);
+            return false;
+        }
+        if name != "_" && file.imports.contains_key(name) {
+            errors.push(format!(
+                "{}: use of package {name} not in selector",
+                position(id.pos())
+            ));
+            return false;
+        }
+        if names.contains(name)
+            || (name == "C" && pkg.cgo_files.contains(&file.name))
+            || (exported(name) && dots.iter().any(|dep| exports(dep).any(|n| n == name)))
+        {
+            return false;
+        }
+        let direct =
+            node.expr.unparen().pos() == id.pos() && matches!(node.expr.unparen(), Expr::Ident(_));
+        let message = match name {
+            "_" => "cannot use _ as value or type".to_owned(),
+            "iota" if !node.constant => "cannot use iota outside constant declaration".to_owned(),
+            "nil" if direct && node.constant => "nil is not constant".to_owned(),
+            "nil" if direct && node.inferred => {
+                "use of untyped nil in variable declaration".to_owned()
+            }
+            "true" | "false" | "nil" | "iota" => return false,
+            "append" | "cap" | "clear" | "close" | "complex" | "copy" | "delete" | "imag"
+            | "len" | "make" | "max" | "min" | "new" | "panic" | "print" | "println" | "real"
+            | "recover" => {
+                if !direct {
+                    return false;
+                }
+                format!("{name} (built-in) must be called")
+            }
+            n if e.target.basic(n).is_some() || n == "comparable" => {
+                if !direct {
+                    return false;
+                }
+                format!("{n} (type) is not an expression")
+            }
+            _ => format!("undefined: {name}"),
+        };
+        errors.push(format!("{}: {message}", position(id.pos())));
+        false
+    });
+}
+
+fn report_cycle(nodes: &[Node<'_>], start: usize, errors: &mut Vec<String>) {
+    // A dependent may be removed before its cycle. Only diagnose paths
+    // returning to the removed declaration, in dependency source order.
+    let mut seen = BTreeSet::from([start]);
+    let mut path = vec![(start, nodes[start].deps.iter())];
+    while let Some((_, edges)) = path.last_mut() {
+        let Some(&next) = edges.next() else {
+            path.pop();
+            continue;
+        };
+        if next == start {
+            let first = &nodes[start];
+            let name = &first.name.name;
+            let pos = first.file.positions.position(first.name.pos());
+            if path.len() == 1 {
+                errors.push(format!(
+                    "{pos}: initialization cycle: {name} refers to itself"
+                ));
+            } else {
+                errors.push(format!("{pos}: initialization cycle for {name}"));
+                for (i, (idx, _)) in path.iter().enumerate() {
+                    let node = &nodes[*idx];
+                    let next = &nodes[path[(i + 1) % path.len()].0];
+                    errors.push(format!(
+                        "{}: \t{} refers to {}",
+                        node.file.positions.position(node.name.pos()),
+                        node.name.name,
+                        next.name.name
+                    ));
+                }
+            }
+            return;
+        }
+        if seen.insert(next) {
+            path.push((next, nodes[next].deps.iter()));
+        }
+    }
+}

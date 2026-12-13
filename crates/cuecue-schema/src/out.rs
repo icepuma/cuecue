@@ -4,9 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cuecue_format::{
-    Comment, Constraint, FieldData, FormatOptions, Node, NodeId, Pos, RelPos, Tree,
-};
+use cuecue_format::{Constraint, FieldData, FormatOptions, Node, NodeId, Pos, RelPos, Tree};
 use cuecue_syntax::lexer::TokenKind as T;
 
 use crate::lit;
@@ -220,51 +218,8 @@ impl Out {
         })
     }
 
-    /// Go's `internal.NewComment(true, s)`: a doc comment, wrapping lines past 100 columns.
     pub(crate) fn doc_comment(&mut self, s: &str) -> Option<NodeId> {
-        if s.is_empty() {
-            return None;
-        }
-        let mut lines: Vec<String> = Vec::new();
-        for line in s.split_inclusive('\n') {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            let joined = words.join(" ");
-            if words.is_empty() {
-                lines.push("//".into());
-            } else if joined.chars().count() + 3 <= 100 {
-                lines.push(format!("// {joined}"));
-            } else {
-                let mut count = 2;
-                let mut buf = String::from("//");
-                for w in words {
-                    let n = w.chars().count() + 1;
-                    if count + n > 80 && count > 3 {
-                        lines.push(std::mem::replace(&mut buf, "//".into()));
-                        count = 3;
-                    }
-                    buf.push(' ');
-                    buf.push_str(w);
-                    count += n;
-                }
-                lines.push(buf);
-            }
-        }
-        if lines.last().is_some_and(|l| l == "//") {
-            lines.pop();
-        }
-        let list = lines
-            .iter()
-            .map(|l| Comment {
-                slash: Pos::NONE,
-                text: self.t.intern(l),
-            })
-            .collect();
-        Some(self.push(Node::CommentGroup {
-            doc: true,
-            line: false,
-            position: 0,
-            list,
-        }))
+        self.t.new_comment(true, s)
     }
 
     pub(crate) fn set_comments(&mut self, n: NodeId, cgs: Vec<NodeId>) {
