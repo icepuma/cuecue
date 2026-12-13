@@ -228,6 +228,7 @@ impl Engine {
         if defer_error {
             x.extra().pending_error = x.err.take();
         }
+        self.field_depth += 1;
         let outer = std::mem::replace(&mut self.field_start, self.parked.len());
         let mut lets = lets.into_iter().peekable();
         let mut mismatches = Vec::new();
@@ -259,6 +260,7 @@ impl Engine {
                 }
             }
         }
+        self.field_depth -= 1;
         self.field_start = outer;
         for err in mismatches {
             self.add_err(v, err.arc());

@@ -431,7 +431,7 @@ impl Engine {
             } else if self
                 .disjunct_of
                 .values()
-                .any(|ds| ds.last().is_some_and(|&d| !self.is_ancestor(d, v)))
+                .any(|ds| ds.last().is_some_and(|&(d, _)| !self.is_ancestor(d, v)))
             {
                 self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
             } else if let Some(reader) = self.parked.last_mut() {
@@ -1190,7 +1190,8 @@ impl Engine {
                 });
                 // A queued sibling can still supply fields to the operand,
                 // even if the lookup itself did not suspend (issue 2052).
-                let failed = b.code == ErrCode::Incomplete
+                let failed = (b.code == ErrCode::Incomplete
+                    || b.deferred.as_ref().is_some_and(|d| d.disjunction.is_some()))
                     && self.waits.get() == waits
                     && ctx.queue.is_empty()
                     && ctx.comps.is_empty()
@@ -1665,7 +1666,11 @@ impl Engine {
     /// Go's `hasAncestor`: `w` is `v` or an ancestor of it, or its fields are being evaluated
     /// (`hasDepthCycle`: a lower evaluation depth).
     fn has_ancestor(&self, v: VertexId, w: VertexId) -> bool {
-        (self.is_ancestor(w, v) && !self.inline_between(w, v))
+        // An external task reads the owner while its alternative is
+        // evaluating. Inside that alternative the reference is already
+        // redirected to its local vertex.
+        self.choice_depth_cycle(w)
+            || (self.is_ancestor(w, v) && !self.inline_between(w, v))
             || (w != v && self.store.v(self.store.deref(w)).status == Status::Finalizing)
     }
 
@@ -1976,6 +1981,10 @@ impl Engine {
                 let w = self.store.deref(w);
                 if self.store.v(w).is_disjunction {
                     ctx.update_cyclic_status(close);
+                    // Go's insertValueConjunct marks computed alternatives
+                    // optional, just as scheduleConjunct does for source.
+                    let mut close = close;
+                    close.set_optional();
                     let terms: Vec<(Conjunct, bool)> = self
                         .store
                         .v(w)

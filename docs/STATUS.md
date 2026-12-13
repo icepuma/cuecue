@@ -66,8 +66,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] `iferror` and `references/let` retain the positions of individual
       guards and the first declaration in each file.
 - [ ] Replace `current_disjunct` with Go's lookup in a disjunct in progress.
-      Check `x:1|*{b:y}, y:x & 1` in both declaration orders. Go checks
-      pending references before it evaluates a shared target.
+      The evaluator now checks pending references before it evaluates
+      a shared target. Both declaration orders of `x:1|*{b:y}, y:x & 1`
+      have regression tests. Check allocation counts for references through
+      a let, selectors, and `or` over a recursive comprehension.
       Check `issue4373` and cycle case 052 in both field orders. The earlier
       branch `e2-disj-wip@b175890` lost case 052 when combined with
       `e2-issue4430-v2@23557d2`. Check partial evaluation during each attempt.

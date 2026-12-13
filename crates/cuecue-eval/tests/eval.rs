@@ -810,6 +810,39 @@ fn a_label_alias_of_a_pattern_names_the_field_it_applies_to() {
 }
 
 #[test]
+fn shared_resolvers_do_not_commit_a_speculative_cycle() {
+    // A reference back to the choice rejects only the branch that needs it.
+    for src in [
+        "x:1|{b:y}, y:x & 1",
+        "x:1|*{b:y}, y:x & 1",
+        "x:*{b:y}|1, y:1 & x",
+    ] {
+        ok(src, r#"{"x":1,"y":1}"#);
+    }
+    for selector in ["a.x", r#"a["x"]"#] {
+        ok(
+            &format!("a:x:1|*{{b:y}}, y:{selector} & 1"),
+            r#"{"a":{"x":1},"y":1}"#,
+        );
+    }
+    ok("a:[1|*{b:y}], y:a[0] & 1", r#"{"a":[1],"y":1}"#);
+    fails(
+        "x:1|*{b:y}, y:x+0",
+        "x: ambiguous default elimination by referencing y",
+    );
+    fails(
+        "x:1|*{b:y.a}, y:x+0",
+        "x: ambiguous default elimination by referencing y",
+    );
+    fails("x:{}|{}, x:b:y, y:x", "y: structural cycle");
+    fails("x:{b:y}|{b:y}, y:x", "x.b: structural cycle");
+    ok("x:*1|{b:y}, y:len(x)", r#"{"x":1,"y":1}"#);
+    // An earlier resolver or one behind a separate alias can supply a scalar.
+    ok("y:x & 1, x:1|*{b:y}", r#"{"y":1,"x":{"b":1}}"#);
+    ok("x:1|*{b:y}, y:z, z:x & 1", r#"{"x":{"b":1},"y":1,"z":1}"#);
+}
+
+#[test]
 fn a_failing_field_fails_the_disjunct_before_the_others_are_evaluated() {
     // cue/eval/issue4512: each level would otherwise finalize every candidate's `deps`.
     let mut src = String::from(

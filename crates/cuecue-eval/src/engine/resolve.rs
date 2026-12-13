@@ -90,7 +90,7 @@ impl Engine {
         v
     }
 
-    fn resolve_ref(
+    pub(super) fn resolve_ref(
         &mut self,
         e: ExprId,
         env: EnvId,
@@ -321,6 +321,14 @@ impl Engine {
             }
         }
         let wx = self.store.v(wd);
+        // A failed read of the active choice is the operand error. A
+        // missing-field diagnostic would hide the cycle from the choice.
+        if let Some(err) = &wx.err
+            && let Some(owner) = err.deferred.as_ref().and_then(|d| d.disjunction)
+            && self.disjunct_of.contains_key(&owner)
+        {
+            return Err(err.clone());
+        }
         // Go's node calls getDefault on the operand before selecting the
         // field. An ambiguous operand is reported at the whole expression.
         if wx.is_disjunction

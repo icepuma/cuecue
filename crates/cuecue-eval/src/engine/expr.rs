@@ -131,6 +131,17 @@ impl Engine {
                         })
                         && self.store.v(w).scalar.is_none() =>
                 {
+                    // A concrete read first needs scalarKnown. Remember
+                    // the external task that tried to select a default.
+                    if mode == ReadMode::Concrete
+                        && let Some(reader) = self.parked.last()
+                    {
+                        self.store
+                            .vm(w)
+                            .extra()
+                            .default_attempt
+                            .get_or_insert(reader.v);
+                    }
                     let mut b = Bottom::new(
                         crate::error::ErrCode::Cycle,
                         format!("unresolved disjunction: {}", self.fmt_expr(e)),
@@ -701,6 +712,13 @@ impl Engine {
     }
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode, pos: crate::ir::Pos) -> Value {
+        // Builtin arguments freeze fieldSetKnown on the active
+        // alternative, even when a sibling requests the fields.
+        if mode == ReadMode::FieldSet
+            && let Some(&(active, _)) = self.disjunct_of.get(&w).and_then(|ds| ds.last())
+        {
+            return self.current_value(active);
+        }
         if mode == ReadMode::Ignore {
             let target = self.store.deref(w);
             self.schedule_arc(target);
@@ -808,7 +826,7 @@ impl Engine {
                 self.waits.set(self.waits.get() + 1);
                 return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
             }
-            if let Some(&dv) = self.disjunct_of.get(&w).and_then(|ds| ds.last())
+            if let Some(&(dv, _)) = self.disjunct_of.get(&w).and_then(|ds| ds.last())
                 && self.store.v(dv).err.is_none()
                 && let Some(scalar) = self.store.v(dv).scalar.clone()
                 && self.store.v(w).scalar.is_none()

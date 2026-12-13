@@ -219,6 +219,57 @@ impl Engine {
         self.store.v(t).status == Status::Final && !self.store.v(t).is_disjunction
     }
 
+    pub(super) fn choice_depth_cycle(&self, arc: VertexId) -> bool {
+        self.disjunct_of
+            .get(&arc)
+            .and_then(|ds| ds.last())
+            .is_some_and(|&(_, depth)| depth != 0 && depth < self.field_depth)
+    }
+
+    /// Go's hasDepthCycle compares the active node with the task that
+    /// started the current field. A choice keeps its owner active.
+    fn has_depth_cycle(&self, arc: VertexId) -> bool {
+        self.store.v(arc).status == Status::Expanding
+            && (self.choice_depth_cycle(arc)
+                || self.parked[..self.field_start].iter().any(|c| c.v == arc))
+    }
+
+    /// Go's sharedTargetHasInProgressCycle. A ready resolver can lead
+    /// back to the outer evaluation. Reject this reference before running
+    /// the task, so the target can still resolve after the choice is made.
+    fn shared_target_has_cycle(&mut self, w: VertexId) -> bool {
+        if self.disjunct_of.is_empty() && self.field_start == 0 {
+            return false;
+        }
+        self.schedule_arc(w);
+        let Some((_, pending)) = self
+            .store
+            .v(w)
+            .extra
+            .as_ref()
+            .and_then(|x| x.scheduled.as_ref())
+        else {
+            return false;
+        };
+        let ready: Vec<_> = pending
+            .queue
+            .iter()
+            .filter_map(|task| {
+                let super::sched::Task::Expr { e, env, .. } = *task else {
+                    return None;
+                };
+                (!matches!(self.prog.ir(e), Ir::List { .. }) && !self.is_task(e))
+                    .then_some((e, env))
+            })
+            .collect();
+        ready.into_iter().any(|(e, env)| {
+            let Ok(Some(arc)) = self.resolve_ref(e, env, None) else {
+                return false;
+            };
+            self.has_depth_cycle(self.store.deref_non_disjunct(arc))
+        })
+    }
+
     /// Makes the vertex being expanded forward to the vertex it shares, if it still does
     /// (Go's `finalizeSharing`); reports whether it did. A vertex with disjunctions takes its
     /// value from its disjuncts, which share on their own (Go's `dropSharing`).
@@ -272,9 +323,12 @@ impl Engine {
         }
         // A field may refer back through a chain of aliases to an active
         // task at a shallower depth, even outside the lexical parent chain.
-        if self.store.v(t).status == Status::Expanding
-            && self.parked[..self.field_start].iter().any(|c| c.v == t)
-        {
+        // Go already unifies NoCycle references before finalizeSharing.
+        let deferred = ctx
+            .shared
+            .iter()
+            .any(|s| s.1.cycle != crate::store::CycleType::No);
+        if self.has_depth_cycle(t) || (deferred && self.shared_target_has_cycle(t)) {
             let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle")
                 .at(self.builtin_source)
                 .primary_if_placed();

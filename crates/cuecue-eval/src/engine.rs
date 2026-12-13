@@ -130,7 +130,8 @@ pub struct Engine {
     pub(crate) blocked_reads: Vec<(VertexId, Option<Label>)>,
     /// The disjuncts being expanded, per vertex whose disjunction they belong to (innermost
     /// last): references to the vertex from inside resolve to its current disjunct.
-    pub(crate) disjunct_of: FxMap<VertexId, Vec<VertexId>>,
+    /// Each active alternative stores its owner’s evaluation depth.
+    pub(crate) disjunct_of: FxMap<VertexId, Vec<(VertexId, usize)>>,
     /// Last comprehension firing id handed out.
     pub(crate) next_comp: u32,
     /// The running comprehension and its position if the scheduler forced it.
@@ -173,6 +174,8 @@ pub struct Engine {
     pub(crate) parked: Vec<crate::engine::unify::NodeCtx>,
     /// Tasks parked before descent into the current fields (Go's evalDepth).
     field_start: usize,
+    /// Go's evalDepth increases while processing child fields.
+    field_depth: usize,
     /// Source of the builtin currently reading its arguments.
     builtin_source: Pos,
     /// Resolver that requested completion of a shared target.
@@ -264,6 +267,7 @@ impl Engine {
             cycle_refs: None,
             parked: Vec::new(),
             field_start: 0,
+            field_depth: 0,
             builtin_source: Pos::NONE,
             sharing_source: Pos::NONE,
             scalar_readers: FxMap::default(),
@@ -396,7 +400,10 @@ impl Engine {
     /// Starts expanding disjunct `d` of vertex `v`: until [`Engine::leave_disjunct`],
     /// references to `v` denote `d` (`A: b: A.c, A: null | {c: 1}`).
     pub(crate) fn enter_disjunct(&mut self, v: VertexId, d: VertexId) {
-        self.disjunct_of.entry(v).or_default().push(d);
+        self.disjunct_of
+            .entry(v)
+            .or_default()
+            .push((d, self.field_depth));
     }
 
     /// Ends the innermost [`Engine::enter_disjunct`] of `v`.
@@ -414,7 +421,7 @@ impl Engine {
     /// still in progress and must not be read from outside.
     pub(crate) fn current_disjunct(&self, v: VertexId, site: VertexId) -> VertexId {
         let mut cur = v;
-        while let Some(&d) = self.disjunct_of.get(&cur).and_then(|s| s.last()) {
+        while let Some(&(d, _)) = self.disjunct_of.get(&cur).and_then(|s| s.last()) {
             if d == cur || !self.is_ancestor(d, site) {
                 break;
             }
