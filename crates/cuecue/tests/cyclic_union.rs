@@ -4,12 +4,12 @@ use cuecue::{Context, Error};
 
 fn export(constraint: &str, value: &str) -> Result<String, Error> {
     let source = format!(
-        r#"#A: {{path: string}}
+        "#A: {{path: string}}
 #B: {{url: string}}
 #N: #A | #B
 x: #A | #B
 x: {{path: out[0].path{value}}}
-out: [x] & [...{constraint}]"#
+out: [x] & [...{constraint}]"
     );
     let mut ctx = Context::new();
     let root = ctx.compile_str("in.cue", &source)?;
