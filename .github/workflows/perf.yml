@@ -35,7 +35,11 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      # valgrind is in Ubuntu's archive; the runner image's packages.microsoft.com source is
+      # not needed, and when it fails (403, unsigned) it fails `apt-get update`.
+      - run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
       - uses: taiki-e/install-action@v2
         with:
           tool: gungraun-runner@${{ env.GUNGRAUN_VERSION }}
