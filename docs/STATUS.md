@@ -143,7 +143,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       and binary64 numbers. Report the saturated result and the rounding
       direction at range limits. Format integers in bases 2 through 62 and
       decimal numbers with CUE's five format directives.
-- [x] Cache successful imports by package, scope, display directory and
+- [x] Cache successful imports by package, module, display directory and
       transitive input fingerprint. Check repeated loads, edits to a shared
       dependency, old values, repeated errors and recovery in one context.
 - [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
@@ -431,6 +431,28 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Resolve the schema approximations and imported file metadata in trim.
 - [x] Only the test executable reads the test statistics files.
 - [ ] Remove the opt-level-2 dev profile once the slow cases are fixed in phase 2.
+
+### Standalone export checks
+
+The package corpus keeps each module, its imports and its command arguments.
+The separate fuzz comparison exports each distinct CUE source file on its own
+as `in.cue`. It checks the exit code, standard output and standard error.
+A timeout or a crash fails the check. No input has a size exclusion.
+
+The local development build matched 2,349 of 2,363 inputs after the loader
+fix. The run included the local cuenv files. The first 2,354 inputs and
+the nine larger inputs ran in separate batches. The time limit was ten
+seconds per command. The following cases remain open.
+
+- [ ] Two different exit codes. In issue 4595 Rust exports a value
+      where Go rejects a comprehension. In issue 4422 Rust rejects a
+      reference inside an interpolation where Go exports an empty definition map.
+- [ ] Two JSON differences in `cue/eval/let` and `cue/eval/v0.7`.
+- [ ] Four diagnostic differences in `cue/definitions/explicitopen`,
+      `cue/definitions/root8`, `cue/eval/embed` and `cuenv/repo` (schema/images.cue).
+- [ ] Six timeouts. Go alone exceeded the limit on the three issue 4603
+      inputs. Rust alone exceeded it on issue 4531 large and issue 4540
+      inline union medium. Both exceeded it on issue 4540 inline union large.
 
 ### Not started
 

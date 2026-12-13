@@ -27,9 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Add eval, export_roundtrip and format_idempotent once their features are wired
-        # (fuzz/Cargo.toml); until then they are no-ops.
-        target: [parse]
+        target: [parse, eval, export_roundtrip, format_idempotent]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -59,8 +57,7 @@ jobs:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
 
-  # Differential check of the eval fuzzer's corpus against `cue` (no-op until
-  # the cuecue CLI exists).
+  # Compare the evaluation corpus with the pinned Go CUE binary.
   diff-oracle:
     needs: fuzz
     if: always()
@@ -82,7 +79,7 @@ jobs:
           go-version: stable
           cache: false
       - run: go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
-      - run: if [ -d crates/cuecue-cli ]; then cargo build --release --locked -p cuecue-cli; fi
+      - run: cargo build --release --locked -p cuecue-cli
       - run: python3 fuzz/seed.py eval && fuzz/diff_oracle.sh
       - if: failure()
         uses: actions/upload-artifact@v4

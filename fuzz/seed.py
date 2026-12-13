@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Seed fuzz/corpus/TARGET with every `-- in/*.cue --` section of the
-conformance and bench corpora (sections over 64 KiB are left out).
+conformance and bench corpora.
 
 Usage: python3 fuzz/seed.py [TARGET ...]   (default: every target)
 """
@@ -18,8 +18,7 @@ seeds = set()
 for corpus in ("tests/conformance/cases", "tests/bench/cases"):
     for f in (ROOT / corpus).rglob("*.txtar"):
         for _, body in SECTION.findall(f.read_text()):
-            if len(body) <= 65536:
-                seeds.add(body)
+            seeds.add(body)
 for target in TARGETS:
     out = ROOT / "fuzz/corpus" / target
     out.mkdir(parents=True, exist_ok=True)

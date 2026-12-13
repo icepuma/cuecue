@@ -13,16 +13,10 @@ cargo-fuzz = true
 [workspace]
 members = ["."]
 
-# Placeholder targets are no-ops until their crate lands. To wire one up, add
-# its path dependency below and point the feature at it, e.g.
-# `eval = ["dep:cuecue-eval"]`, then fill in the `cfg(feature)` block.
-[features]
-eval = []
-export = []
-format = []
-
 [dependencies]
 libfuzzer-sys = "0.4"
+cuecue = { path = "../crates/cuecue" }
+cuecue-format = { path = "../crates/cuecue-format" }
 cuecue-syntax = { path = "../crates/cuecue-syntax" }
 
 [[bin]]
