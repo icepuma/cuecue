@@ -567,12 +567,12 @@ impl<'a> Writer<'a> {
                 let typ = decl.typ.map(|x| ConstantType::Declared(owner, x)).or(t);
                 Some((v.converted(typ.and_then(|t| t.basic(self.e)))?, typ))
             }
-            Expr::Call { fun, .. } if matches!(basic(fun), Some("min" | "max")) => {
+            Expr::Call { fun, .. } if matches!(s.pkg.builtin(fun), Some("min" | "max")) => {
                 self.extremum(s, x, i, seen)
             }
             Expr::Call { fun, args, .. } if args.len() == 1 => {
-                if matches!(basic(fun), Some("len" | "cap")) {
-                    let n = self.measure(s, x, basic(fun)?, i, seen)?;
+                if matches!(s.pkg.builtin(fun), Some("len" | "cap")) {
+                    let n = self.measure(s, x, basic(fun.unparen())?, i, seen)?;
                     return Some((Num(Number::int(n)), Some(ConstantType::Builtin("int"))));
                 }
                 if let Some(op) = layout::operation(s, fun) {
@@ -618,6 +618,47 @@ struct Binding<'a> {
 }
 
 impl crate::getgo::Package {
+    // A package declaration takes precedence over the universe block.
+    // Methods have their own namespace and cannot shadow a builtin here.
+    fn builtin<'b>(&self, fun: &'b Expr) -> Option<&'b str> {
+        let name = basic(fun.unparen())?;
+        if !matches!(
+            name,
+            "min"
+                | "max"
+                | "len"
+                | "cap"
+                | "copy"
+                | "append"
+                | "make"
+                | "new"
+                | "real"
+                | "imag"
+                | "complex"
+        ) {
+            return None;
+        }
+        for decl in self.files.iter().flat_map(|f| &f.ast.decls) {
+            let shadows = match decl {
+                Decl::Func {
+                    recv: None,
+                    name: n,
+                    ..
+                } => n.name == name,
+                Decl::Gen { specs, .. } => specs.iter().any(|spec| match spec {
+                    Spec::Type { name: n, .. } => n.name == name,
+                    Spec::Value { names, .. } => names.iter().any(|n| n.name == name),
+                    Spec::Import { .. } => false,
+                }),
+                _ => false,
+            };
+            if shadows {
+                return None;
+            }
+        }
+        Some(name)
+    }
+
     fn value_decl(&self, name: &str) -> Option<Binding<'_>> {
         for file in &self.files {
             for decl in &file.ast.decls {

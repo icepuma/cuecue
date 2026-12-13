@@ -1000,6 +1000,7 @@ fn get_go_target_layout() -> std::io::Result<()> {
             ("./layout", true),
             ("./calls", true),
             ("./extrema", true),
+            ("./shadow", true),
             ("./large", arch == "amd64"),
             ("./indirect", false),
             ("./nonconstant", false),

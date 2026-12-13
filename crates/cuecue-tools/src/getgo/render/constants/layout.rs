@@ -251,7 +251,7 @@ impl<'a> Measure<'_, 'a> {
                 return Some(value);
             }
             Expr::Call { fun, .. } if operation(s, fun).is_some() => return self.scalar("uintptr"),
-            Expr::Call { fun, args, .. } => match basic(fun) {
+            Expr::Call { fun, args, .. } => match s.pkg.builtin(fun) {
                 Some("min" | "max") => return self.common(o, args),
                 Some("append") => return self.shape(&o.at(args.first()?)),
                 Some("new") => Kind::Pointer(o.typ(args.first()?)),
@@ -465,7 +465,7 @@ impl<'a> Measure<'_, 'a> {
             Expr::CompositeLit { elts, .. } => elts.iter().map(mode).fold(Value, Mode::max),
             Expr::Call { fun, args, .. } => {
                 // Checking a nested len or cap already visits its operand.
-                if matches!(basic(fun), Some("len" | "cap")) {
+                if matches!(s.pkg.builtin(fun), Some("len" | "cap")) {
                     let saved = self.writer.constant_error.take();
                     let value = self.writer.evaluate(s, o.expr, self.iota, self.seen);
                     self.writer.constant_error = saved;
@@ -487,7 +487,7 @@ impl<'a> Measure<'_, 'a> {
                     return Constant;
                 }
                 if matches!(
-                    basic(fun),
+                    s.pkg.builtin(fun),
                     Some("min" | "max" | "complex" | "real" | "imag")
                 ) {
                     return if arg == Constant {

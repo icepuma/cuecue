@@ -170,7 +170,7 @@ impl<'a> Writer<'a> {
             ));
             return None;
         };
-        let order = if basic(fun) == Some("min") {
+        let order = if basic(fun.unparen()) == Some("min") {
             Ordering::Less
         } else {
             Ordering::Greater
