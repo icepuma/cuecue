@@ -30,6 +30,20 @@ fn handwritten() {
 }
 
 #[test]
+fn open_structs_only_capture_declared_patterns() {
+    for (fields, capture) in [
+        ("...", false),
+        ("[string]: _, ...", true),
+        (r#"[=~"^x"]: int, ..."#, true),
+        (r#"[=~"^x"]: int, [=~"^y"]: bool, ..."#, false),
+    ] {
+        let src = format!("#Open: {{name: string, {fields}}}");
+        let got = cuecue_codegen::generate_rust("open.cue", &src).unwrap();
+        assert_eq!(got.contains("pub rest:"), capture, "{src}\n{got}");
+    }
+}
+
+#[test]
 fn roundtrip_snapshot() {
     let got = cuecue_codegen::generate_rust("derive.cue", &types::all_schemas()).unwrap();
     check_snapshot("roundtrip.rs", &got);

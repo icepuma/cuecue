@@ -227,10 +227,12 @@ impl Ev<'_> {
             })
             .collect();
         // `[string]: T`, or else a single pattern over strings (`[!~"^(a)$"]: T`).
-        let pattern = cx.any_field(v).or_else(|| match cx.patterns(v).as_slice() {
-            [(filter, value)] if cx.incomplete_kind(*filter).leq(Kind::STRING) => Some(*value),
-            _ => None,
-        });
+        let pattern = cx
+            .string_pattern(v)
+            .or_else(|| match cx.patterns(v).as_slice() {
+                [(filter, value)] if cx.incomplete_kind(*filter).leq(Kind::STRING) => Some(*value),
+                _ => None,
+            });
         match pattern {
             Some(p) if fields.is_empty() => Shape::Map(self.at(p)),
             p => Shape::Struct(StructShape {

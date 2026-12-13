@@ -558,6 +558,21 @@ impl Runtime {
     /// Go's `Vertex.MatchAndInsert` checks admission before instantiating
     /// patterns. Only a specific label binds the dynamic name.
     pub(crate) fn constraint_field(&mut self, w: VertexId, label: Label) -> Option<VertexId> {
+        self.instantiate_patterns(w, label, true)
+    }
+
+    /// The intersection of declared patterns that match all string labels.
+    pub fn string_pattern(&mut self, v: VertexId) -> Option<VertexId> {
+        let w = self.resolved(v);
+        self.instantiate_patterns(w, Label::ANY_STRING, false)
+    }
+
+    fn instantiate_patterns(
+        &mut self,
+        w: VertexId,
+        label: Label,
+        include_ellipsis: bool,
+    ) -> Option<VertexId> {
         let any = label == Label::ANY_STRING;
         let feature = if any {
             Feature::AnyString
@@ -591,7 +606,7 @@ impl Runtime {
                 close,
             });
         }
-        if conj.is_empty() && self.is_explicitly_open(w) {
+        if include_ellipsis && conj.is_empty() && self.is_explicitly_open(w) {
             conj.push(self.ellipsis_top(w));
         }
         self.child_of(w, conj, label)

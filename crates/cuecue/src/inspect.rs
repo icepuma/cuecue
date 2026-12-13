@@ -169,6 +169,12 @@ impl Context {
         self.rt.any_field(v.0).map(Value::new)
     }
 
+    /// The intersection of declared patterns that match all strings. A bare
+    /// ellipsis permits extra fields but does not declare a pattern.
+    pub fn string_pattern(&mut self, v: Value) -> Option<Value> {
+        self.rt.string_pattern(v.0).map(Value::new)
+    }
+
     /// The pattern constraints `[filter]: value` of struct `v`.
     pub fn patterns(&mut self, v: Value) -> Vec<(Value, Value)> {
         self.rt
