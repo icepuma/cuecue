@@ -1,7 +1,6 @@
 //! Editor sessions over standard I/O or a shared TCP or Unix listener.
 mod actions;
 mod braces;
-mod builtins;
 mod completion;
 mod connection;
 mod navigation;

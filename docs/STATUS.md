@@ -280,8 +280,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       values and selectors, lexical variables, repeated declarations, imports,
       and the distinct edits for field and variable suggestions. Check standard
       library signatures against Go CUE for all 387 members in 33 packages.
+- [x] Resolve call labels through function aliases, partial applications and
+      standard library imports. Show signatures for user-defined functions.
+      Track parameter, default, return and body scopes while editing. Verify
+      that a local declaration of `close` takes precedence over the builtin.
 - [ ] Complete source-level hover and navigation for incomplete files. Check
-      remaining completion contexts, including data files and function calls.
+      remaining completion contexts, including JSON and YAML data files.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 

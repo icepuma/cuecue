@@ -422,6 +422,7 @@ pub struct Ast {
     pub(crate) file_start: u32,
     pub(crate) exprs: Vec<Expr>,
     pub(crate) unclosed: Vec<ExprId>,
+    pub(crate) function_starts: Vec<(ExprId, u32)>,
     pub(crate) decls: Vec<Decl>,
     pub(crate) ids: Vec<ExprId>,
     pub(crate) clauses: Vec<Clause>,
@@ -476,10 +477,19 @@ impl Ast {
         })
     }
 
-    /// A recovered struct, list or parenthesized expression can have a
+    /// A recovered struct, list, call or parenthesized expression can have a
     /// source span even when the parser did not find its closing delimiter.
     pub fn is_unclosed(&self, id: ExprId) -> bool {
         self.unclosed.contains(&id)
+    }
+
+    /// Byte offset after the delimiter that introduces a function parameter
+    /// constraint, default, return type or body. Includes leading whitespace.
+    pub fn function_start(&self, id: ExprId) -> Option<u32> {
+        self.function_starts
+            .binary_search_by_key(&id.0, |(expr, _)| expr.0)
+            .ok()
+            .map(|i| self.function_starts[i].1)
     }
 
     /// Number of expression nodes.

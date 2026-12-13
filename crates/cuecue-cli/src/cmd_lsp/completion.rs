@@ -26,7 +26,7 @@ struct Node {
 enum Edge {
     Name(Id, String),
     Member(Id, String),
-    Builtin(String),
+    Call(Id, Id),
 }
 
 #[derive(Default)]
@@ -43,6 +43,7 @@ struct Graph {
     nodes: Vec<Node>,
     cursor: Cursor,
     invalid_import: bool,
+    signatures: HashMap<Id, String>,
     packages: HashMap<String, Id>,
 }
 
@@ -86,8 +87,8 @@ impl Graph {
     // Follow each reference once per remaining selector path. This includes
     // alternatives and embeddings without evaluating a possibly cyclic value.
     fn members(&self, root: Id) -> BTreeMap<String, String> {
-        let mut names = BTreeMap::new();
-        let mut todo = vec![(root, Vec::<(Id, &str)>::new())];
+        let mut names = BTreeMap::<String, String>::new();
+        let mut todo = vec![(root, Vec::<Id>::new())];
         let mut seen = HashSet::new();
         while let Some((id, mut path)) = todo.pop() {
             if !seen.insert((id, path.clone())) {
@@ -95,35 +96,58 @@ impl Graph {
             }
             let n = &self.nodes[id];
             todo.extend(n.links.iter().map(|&v| (v, path.clone())));
-            match &n.edge {
-                Some(Edge::Name(scope, name)) => {
-                    if let Some(v) = self.lookup(*scope, name) {
-                        todo.push((v, path.clone()));
-                    }
-                }
-                Some(Edge::Member(base, name))
-                    if !path.iter().any(|&(selector, _)| selector == id) =>
-                {
-                    let mut next = path.clone();
-                    next.push((id, name));
-                    todo.push((*base, next));
-                }
-                Some(Edge::Builtin(module)) if path.is_empty() => {
-                    names.extend(super::builtins::members(module));
-                }
-                _ => (),
+            if let Some(Edge::Member(base, _) | Edge::Call(base, _)) = &n.edge
+                && !path.contains(&id)
+            {
+                let mut next = path.clone();
+                next.push(id);
+                todo.push((*base, next));
             }
-            if let Some((_, key)) = path.pop() {
-                if let Some(&v) = n.fields.get(key) {
+            if let Some(Edge::Name(scope, name)) = &n.edge {
+                if let Some(v) = self.lookup(*scope, name) {
+                    todo.push((v, path.clone()));
+                } else if name == "close"
+                    && let Some(&call) = path.last()
+                    && let Some(Edge::Call(_, argument)) = self.nodes[call].edge
+                {
+                    // Only the predeclared close preserves its argument. Follow
+                    // aliases and respect a local declaration named close.
+                    path.pop();
+                    todo.push((argument, path));
+                    continue;
+                }
+            }
+            if let Some(selector) = path.pop() {
+                if let Some(Edge::Member(_, key)) = &self.nodes[selector].edge
+                    && let Some(&v) = n.fields.get(key)
+                {
                     todo.push((v, path));
                 }
             } else {
-                for name in n.fields.keys() {
-                    names.entry(name.clone()).or_default();
+                for (name, target) in &n.fields {
+                    if !name.starts_with("__") {
+                        let detail = names.entry(name.clone()).or_default();
+                        if let Some(sig) = self.signatures.get(target) {
+                            detail.clone_from(sig);
+                        }
+                    }
                 }
             }
         }
         names
+    }
+
+    fn builtin(&mut self, path: &str) -> Id {
+        if let Some(&id) = self.packages.get(path) {
+            return id;
+        }
+        let id = self.new_node(None);
+        self.packages.insert(path.to_owned(), id);
+        if let Some(src) = cuecue::builtin_source(path) {
+            let parsed = cuecue_syntax::parse_file(src, FileId(0));
+            self.file(id, None, &parsed.ast, src, None);
+        }
+        id
     }
 
     fn package(&mut self, pkg: &cuecue::Instance, active: &str, at: usize) -> Id {
@@ -171,9 +195,7 @@ impl Graph {
             {
                 self.package(import, "", 0)
             } else {
-                let id = self.new_node(None);
-                self.nodes[id].edge = Some(Edge::Builtin(path));
-                id
+                self.builtin(&path)
             };
             self.nodes[file].vars.insert(name, target);
         }
@@ -223,9 +245,13 @@ impl Graph {
             items.insert((label, kind), item);
         };
         let mut scope = c.vars;
+        let mut visible = HashSet::new();
         while let Some(id) = scope {
-            for name in self.nodes[id].vars.keys() {
-                add(name, 6, false, "");
+            for (name, target) in &self.nodes[id].vars {
+                if visible.insert(name) {
+                    let detail = self.signatures.get(target).map_or("", String::as_str);
+                    add(name, 6, false, detail);
+                }
             }
             scope = self.nodes[id].parent;
         }
@@ -259,6 +285,10 @@ impl Source<'_> {
             let decls = match a[x].kind {
                 E::Binary { y, .. } | E::Unary { x: y, .. } | E::Alias { expr: y, .. } => {
                     x = y;
+                    continue;
+                }
+                E::Func(f) if f.body.or(f.ret).is_some() => {
+                    x = f.body.or(f.ret)?;
                     continue;
                 }
                 E::Struct { decls, .. }
@@ -309,6 +339,12 @@ impl Source<'_> {
                             .vars
                             .insert(ast.name(alias.name).to_owned(), node);
                     }
+                    if signature(ast, f.value) {
+                        graph
+                            .signatures
+                            .entry(node)
+                            .or_insert_with(|| cuecue_format::format_expr(ast, self.src, f.value));
+                    }
                     let inside = self.at.filter(|&at| {
                         at >= f.span.start as usize
                             && (self.end(f.value).is_some_and(|end| at <= end as usize)
@@ -354,6 +390,19 @@ impl Source<'_> {
                     }
                     .expr(graph, scope, f.value, Some(node));
                     graph.nodes[node].links.push(e);
+                    for attr in &ast[f.attrs] {
+                        if self.contains(attr.span) {
+                            graph.cursor = if inside == Some(attr.span.end as usize) {
+                                Cursor {
+                                    start: attr.span.end as usize,
+                                    vars: Some(scope),
+                                    ..Cursor::default()
+                                }
+                            } else {
+                                Cursor::default()
+                            };
+                        }
+                    }
                 }
                 Decl::Embed(x) | Decl::Comprehension(x) => {
                     let e = self.expr(graph, scope, x, Some(target));
@@ -383,7 +432,13 @@ impl Source<'_> {
         let node = graph.new_node(None);
         let expr = ast[x];
         let pos = self.at.filter(|_| self.contains(expr.span));
-        if let Some(at) = pos {
+        if let Some(at) = self.at
+            && (pos.is_some()
+                || (at < expr.span.start as usize
+                    && ast
+                        .function_start(x)
+                        .is_some_and(|start| start as usize <= at)))
+        {
             graph.cursor = Cursor {
                 start: at,
                 vars: Some(scope),
@@ -486,10 +541,34 @@ impl Source<'_> {
                     }
                 }
             }
-            E::Call { func, args, .. } => {
-                self.expr(graph, scope, func, None);
+            E::Call {
+                func,
+                args,
+                partial,
+            } => {
+                let callee = self.expr(graph, scope, func, None);
+                if partial {
+                    graph.nodes[node].links.push(callee);
+                }
                 for arg in &ast[args] {
-                    self.expr(graph, scope, arg.value, None);
+                    if let Some(label) = arg.label
+                        && self.contains(label.span)
+                    {
+                        let params = graph.new_node(None);
+                        graph.nodes[params].edge =
+                            Some(Edge::Member(callee, "__params".to_owned()));
+                        graph.cursor = Cursor {
+                            receiver: Some(params),
+                            start: label.span.start as usize,
+                            ..Cursor::default()
+                        };
+                    }
+                    let slot = graph.new_node(None);
+                    let value = self.expr(graph, scope, arg.value, Some(slot));
+                    graph.nodes[slot].links.push(value);
+                    if ast[args].len() == 1 {
+                        graph.nodes[node].edge = Some(Edge::Call(callee, slot));
+                    }
                 }
             }
             E::Slice { x, lo, hi } => {
@@ -541,14 +620,37 @@ impl Source<'_> {
             }
             E::Func(f) => {
                 let local = graph.new_node(Some(scope));
+                if let Some(at) = self.at
+                    && at >= expr.span.start as usize
+                    && self.end(x).is_some_and(|end| at < end as usize)
+                {
+                    graph.cursor = Cursor::default();
+                }
+                graph.nodes[node]
+                    .fields
+                    .insert("__params".to_owned(), local);
                 for p in &ast[f.params] {
-                    if let Some(label) = p.label {
-                        graph.bind(local, ast.name(label.name));
-                        if self.contains(label.span) {
-                            graph.cursor = Cursor::default();
-                        }
+                    let value = self.expr(graph, local, p.value, None);
+                    if let Some(label) = p.label
+                        && ast.name(label.name) != "_"
+                    {
+                        graph.nodes[local]
+                            .fields
+                            .insert(ast.name(label.name).to_owned(), value);
                     }
-                    self.expr(graph, local, p.value, None);
+                    let alias = p.alias.map(|a| a.field);
+                    if let Some(binding) = alias.filter(|a| ast.name(a.name) != "_").or(p.label)
+                        && ast.name(binding.name) != "_"
+                    {
+                        graph.nodes[local]
+                            .vars
+                            .insert(ast.name(binding.name).to_owned(), value);
+                    }
+                    if p.label.is_some_and(|l| self.contains(l.span))
+                        || p.alias.is_some_and(|a| self.contains(a.span))
+                    {
+                        graph.cursor = Cursor::default();
+                    }
                     if let Some(d) = p.default {
                         self.expr(graph, local, d, None);
                     }
@@ -584,5 +686,110 @@ impl Session {
             return Value::Null;
         }
         graph.items(src, at)
+    }
+}
+
+// A validator has both a constraint form and an ordinary function form.
+// Go's builtinSig renders the entire disjunction if either side is a function.
+fn signature(ast: &Ast, expr: ExprId) -> bool {
+    match ast[expr].kind {
+        E::Func(_) => true,
+        E::Paren(x) => signature(ast, x),
+        E::Binary {
+            op: BinaryOp::Or,
+            x,
+            y,
+        } => signature(ast, x) || signature(ast, y),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Graph;
+    fn members(path: &str) -> std::collections::BTreeMap<String, String> {
+        let mut graph = Graph::default();
+        let package = graph.builtin(path);
+        graph.members(package)
+    }
+
+    #[test]
+    fn function_scopes_and_call_labels() {
+        let session = super::Session::default();
+        let complete = |marked: &str| {
+            let at = marked.find('‸').expect("cursor");
+            let src = marked.replace('‸', "");
+            session.completion("untitled:test", &src, at)["items"].clone()
+        };
+        let prefix = "@experiment(functions)\nf: func(x: int, by: int = 2) -> int: x * by\ng: f\n";
+        let args = complete(&format!("{prefix}r: g(b‸y: 2, x: 4)"));
+        assert_eq!(args.as_array().map(Vec::len), Some(2));
+        for (i, label) in ["by", "x"].iter().enumerate() {
+            assert_eq!(
+                args[i],
+                serde_json::json!({"label":label,"kind":6,"textEdit":{"newText":label,"range":{
+                    "start":{"line":3,"character":5},"end":{"line":3,"character":6}
+                }}})
+            );
+        }
+        let items = complete(&format!("{prefix}r: f‸"));
+        assert_eq!(items[0]["kind"], 3);
+        assert_eq!(
+            items[0]["detail"],
+            "func(x: int, by: int = 2) -> int: x * by"
+        );
+        for text in [
+            "func(x:‸ int)",
+            "func(x: int =‸ 2)",
+            "func(x: int) ->‸ int",
+            "func(x: int) -> int:‸ x",
+            "func(x: int) -> int: ‸",
+        ] {
+            let items = complete(&format!("@experiment(functions)\nf: {text}"));
+            assert_eq!(items[1]["label"], "x", "{text}: {items}");
+        }
+        for text in [
+            "fu‸nc()",
+            "func(‸)",
+            "func(x: int,‸ y: int)",
+            "func(x: int) -‸> int",
+        ] {
+            assert_eq!(
+                complete(&format!("@experiment(functions)\nf: {text}")),
+                serde_json::json!([]),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn completion_resolves_predeclared_close_through_bindings() {
+        let session = super::Session::default();
+        for (binding, expected) in [
+            ("let f = close", true),
+            ("f: (close)", true),
+            ("close: func(x: _): 1\nf: close", false),
+        ] {
+            let text = format!("@experiment(functions)\n{binding}\nx: f({{a:1}}).");
+            let result = session.completion("untitled:test", &text, text.len());
+            assert_eq!(result["items"][0]["label"] == "a", expected, "{binding}");
+        }
+    }
+
+    #[test]
+    fn editor_signatures_include_validator_forms() {
+        let strings = members("strings");
+        assert_eq!(strings.len(), 34);
+        assert_eq!(strings["Compare"], "func(a: string, b: string) -> int");
+        assert_eq!(
+            strings["MinRunes"],
+            "(func(min: int) -> validator(string)) | (func(s: string, min: int) -> bool)"
+        );
+        let net = members("net");
+        assert_eq!(net["IP"], "validator(#IP) | (func(ip: #IP) -> bool)");
+        assert_eq!(net["#IP"], "");
+        assert_eq!(net["IPv4len"], "");
+        assert_eq!(members("tool")["Command"], "");
+        assert_eq!(members("encoding/openapi")["#Info"], "");
     }
 }

@@ -43,6 +43,13 @@ impl Parser<'_> {
         traced!(self, "Func", self.parse_func_inner())
     }
 
+    fn function_expr(&mut self) -> ExprId {
+        let start = self.prev_end;
+        let expr = self.parse_expr();
+        self.ast.function_starts.push((expr, start));
+        expr
+    }
+
     fn parse_func_inner(&mut self) -> ExprId {
         let start = self.pos();
         self.expect(T::Func);
@@ -60,17 +67,17 @@ impl Parser<'_> {
         let mut body = None;
         if self.tok.kind == T::RArrow {
             self.next();
-            ret = Some(self.parse_expr());
+            ret = Some(self.function_expr());
             if self.tok.kind == T::Colon {
                 self.next();
-                body = Some(self.parse_expr());
+                body = Some(self.function_expr());
             }
         } else if self.tok.kind == T::Colon {
             self.next();
             if self.exp.functions {
-                body = Some(self.parse_expr());
+                body = Some(self.function_expr());
             } else {
-                ret = Some(self.parse_expr());
+                ret = Some(self.function_expr());
             }
         }
         if let Some(e) = ellipsis
@@ -239,7 +246,11 @@ impl Parser<'_> {
             }
             self.expect(T::Colon);
         }
-        param.value = self.parse_expr();
+        param.value = if param.label.is_some() {
+            self.function_expr()
+        } else {
+            self.parse_expr()
+        };
         self.parse_func_param_default(&mut param);
         self.check_func_param_colon(&param);
         param.attrs = self.parse_attributes();
@@ -260,7 +271,7 @@ impl Parser<'_> {
             );
         }
         self.next();
-        param.default = Some(self.parse_expr());
+        param.default = Some(self.function_expr());
     }
 
     pub(super) fn check_func_param_colon(&mut self, param: &Param) {

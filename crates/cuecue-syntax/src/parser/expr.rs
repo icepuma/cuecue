@@ -192,7 +192,7 @@ impl Parser<'_> {
             }
             self.next();
         }
-        self.expect_closing(T::RParen, "argument list");
+        let end = self.expect_closing(T::RParen, "argument list");
         self.closers.pop();
         let args = commit!(self, scratch_args, args, base);
         let x = self.node(
@@ -203,6 +203,9 @@ impl Parser<'_> {
             },
             start,
         );
+        if end.is_none() {
+            self.ast.unclosed.push(x);
+        }
         self.c_close_list();
         self.c_close_expr(c, x);
         x
