@@ -798,6 +798,7 @@ cue/cycle/self msg
 cue/cycle/selfold
 cue/cycle/selfold msg
 cue/cycle/structural
+cue/cycle/structural msg
 cue/cycle/with_defaults
 cue/cycle/with_defaults msg
 cue/definitions/026_combined_definitions

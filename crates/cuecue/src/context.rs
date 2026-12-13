@@ -3457,6 +3457,26 @@ x: y: yaml.Validate("{}", x)"#,
     }
 
     #[test]
+    fn shared_ancestor_cycle_belongs_to_the_direct_reference() {
+        let errors = export_diagnostics("X:{a:b.a,b:X}");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].path, "X.a");
+        assert_eq!(errors[0].msg, "incomplete value _");
+        assert_eq!(errors[1].path, "X.b");
+        assert_eq!(errors[1].msg, "structural cycle");
+        assert_eq!(errors[1].positions, Vec::<String>::new());
+
+        let errors = export_diagnostics("y:{f:h:g,g:_}\nx:{f:_,g:f}\nz:x&y");
+        let cycles: Vec<_> = errors
+            .iter()
+            .filter(|e| e.msg == "structural cycle")
+            .collect();
+        assert_eq!(cycles.len(), 1, "{errors:?}");
+        assert_eq!(cycles[0].path, "z.g");
+        assert_eq!(cycles[0].positions, Vec::<String>::new());
+    }
+
+    #[test]
     fn shared_cycle_keeps_the_reader_path() {
         let errors = export_diagnostics(
             r#"b: name: "sub-" + a.spec

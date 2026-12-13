@@ -1733,8 +1733,13 @@ impl Engine {
             } else {
                 ErrCode::Cycle
             };
+            let source = if code == ErrCode::StructuralCycle && !self.builtin_source.is_none() {
+                self.builtin_source
+            } else {
+                pos
+            };
             let b = Bottom::new(code, "structural cycle")
-                .at(pos)
+                .at(source)
                 .primary_if_placed();
             self.add_err(ctx.v, b.arc());
             return;

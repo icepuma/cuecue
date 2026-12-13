@@ -11,8 +11,8 @@
 //! This turns reference chains and fan-ins (billion laughs, `deps: [a0, b0]` graphs) from
 //! exponential into linear. Sharing is refused where it could change the result: a
 //! closedness context on the reference, a target that is not part of the tree (inline values,
-//! `let`, disjuncts being evaluated), a target among the vertex's ancestors or descendants, a
-//! reference cycle through an ancestor, and a vertex that already has fields or an error.
+//! `let`, disjuncts being evaluated), a descendant, or a vertex that already has fields or an
+//! error. A rooted cyclic reference can share an ancestor until finalization.
 
 use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
@@ -49,7 +49,9 @@ impl Engine {
         !self.let_vertices.contains(&t)
             && (!self.store.v(w).conjuncts.is_empty() || self.store.v(w).selected_disjunct())
             && t != v
-            && !self.is_ancestor(t, v)
+            // An expanding ancestor can still acquire fields through
+            // this reference. Its field set is fixed during finalization.
+            && (!self.is_ancestor(t, v) || (close.is_cyclic() && self.store.v(t).status == Status::Finalizing))
             && !self.is_ancestor(v, t)
             && self.rooted(w, Some(v))
     }
@@ -275,11 +277,14 @@ impl Engine {
             return true;
         }
         self.expand(w);
-        // `w` turned out to hold `v` (`x: y, y: a: x`).
+        // Keep the link while the ancestor completes its fields. Otherwise
+        // break the cycle here before a reader walks back into its own value.
         let t = self.store.deref(v);
-        if self.store.v(v).shared && self.is_ancestor(t, v) {
-            let pos = self.conjunct_positions(v);
-            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle").at_all(&pos);
+        if self.store.v(v).shared
+            && self.is_ancestor(t, v)
+            && self.store.v(t).status != Status::Finalizing
+        {
+            let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle");
             self.add_err(v, b.arc());
         }
         true

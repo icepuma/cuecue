@@ -143,9 +143,14 @@ impl Engine {
         self.expand(v);
         let t = self.store.deref(v);
         if t != v && self.store.v(v).shared && self.store.v(t).status == Status::Finalizing {
-            // The vertex `v` shares is being finalized above it: `v` lies within its own value
-            // (`D: a: T, T: b: D`), a structural cycle.
-            self.unshare(v);
+            // Go finalizes each shared reference in order. The direct
+            // reference back to the active value owns the cycle.
+            let mut v = v;
+            while let Some(w) = self.store.v(v).forward
+                && self.store.v(w).shared
+            {
+                v = w;
+            }
             let b = crate::error::Bottom::new(
                 crate::error::ErrCode::StructuralCycle,
                 "structural cycle",
