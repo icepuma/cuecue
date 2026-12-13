@@ -120,7 +120,7 @@ impl Engine {
             .any(|b| self.produces(b, path, field_set))
     }
 
-    fn produces(&self, body: ExprId, path: &[Label], field_set: bool) -> bool {
+    pub(super) fn produces(&self, body: ExprId, path: &[Label], field_set: bool) -> bool {
         let Some((first, rest)) = path.split_first() else {
             return true;
         };
@@ -162,7 +162,7 @@ impl Engine {
             .any(|b| self.produces(b, &path, false))
     }
 
-    fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
+    pub(super) fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
         self.store
             .v(v)
             .extra

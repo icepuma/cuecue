@@ -360,7 +360,7 @@ impl Engine {
     }
 
     /// Go's `BinOp` validates both composite operands. A bound checks the
-    /// named field itself, while ordinary operands have relative paths.
+    /// named field itself. Only inline operands use relative paths.
     pub(super) fn invalid_operands(
         &mut self,
         left: &Value,
@@ -377,7 +377,11 @@ impl Engine {
             };
             let e = errors.into_iter().next()?;
             let path = e.err.path.clone().unwrap_or(e.path);
-            let base = if named { Vec::new() } else { self.path_of(w) };
+            let base = if named || self.rooted(w, None) {
+                Vec::new()
+            } else {
+                self.path_of(w)
+            };
             let rel = path.strip_prefix(base.as_slice()).unwrap_or(&path);
             let mut err = (*e.err).clone();
             if !rel.is_empty() {

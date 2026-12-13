@@ -33,6 +33,19 @@ impl Engine {
         {
             return false;
         }
+        // The overlay inherits pending arcs before its resolver runs.
+        // Their labels enter the arc list in declaration order.
+        if x.has_choices()
+            && let Some(p) = x.parent
+            && self
+                .store
+                .v(p)
+                .arcs
+                .iter()
+                .any(|&a| self.store.v(a).arc_type == crate::ir::ArcType::NotPresent)
+        {
+            return false;
+        }
         // Go: a cyclic conjunct is evaluated further, to recognize a structural cycle, in a
         // node that is not rooted.
         if close.is_cyclic() && !self.rooted(v, None) {
@@ -310,6 +323,7 @@ impl Engine {
                     || e.1.via.is_some_and(|x| self.names_definition(x)))
         });
         let vx = self.store.vm(v);
+        ctx.closed_before_share = vx.closed_recursive;
         vx.forward = Some(w);
         vx.shared = true;
         vx.opened_shared = opened;
@@ -411,7 +425,7 @@ impl Engine {
     /// Whether `w` is a node of a package's value tree: not a temporary, `let` or a disjunct
     /// that is not (yet) the value of its field. A reader inside the same
     /// disjunct shares its view of the package.
-    fn rooted(&self, w: VertexId, reader: Option<VertexId>) -> bool {
+    pub(super) fn rooted(&self, w: VertexId, reader: Option<VertexId>) -> bool {
         let mut c = w;
         loop {
             let x = self.store.v(c);

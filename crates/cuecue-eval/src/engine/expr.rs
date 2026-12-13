@@ -920,6 +920,19 @@ impl Engine {
                 return Value::Vertex(w);
             }
         }
+        if mode == ReadMode::Concrete && self.store.v(w).shared {
+            // The operand completes the shared value. The reference
+            // itself still belongs to the enclosing scope.
+            let t = self.store.deref(w);
+            let target = self.store.v(t);
+            if target.status == Status::Expanded && (target.is_struct || target.is_list) {
+                self.stat_finalize_sharing(w);
+                self.finalize(t);
+            }
+            if let Some(b) = self.finalized_fault(w) {
+                return Value::Bottom(b);
+            }
+        }
         let value = self.expanded_value(w);
         if mode == ReadMode::BottomCheck && matches!(value, Value::Top) {
             return Value::Vertex(self.store.deref(w));
@@ -988,6 +1001,9 @@ impl Engine {
         }
         if x.is_disjunction {
             if let Some(d) = Disjunct::unique_default(x.disjuncts()).cloned() {
+                if x.status == Status::Expanded {
+                    self.finalize(w);
+                }
                 return self.concrete(&d);
             }
             return Value::Vertex(w);

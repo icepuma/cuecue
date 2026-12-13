@@ -142,6 +142,11 @@ impl Engine {
     fn finalize_inner(&mut self, v: VertexId) {
         self.expand(v);
         let t = self.store.deref(v);
+        if t != v
+            && let Some(ex) = &mut self.store.vm(v).extra
+        {
+            ex.scheduled = None;
+        }
         if t != v && self.store.v(v).shared && self.store.v(t).status == Status::Finalizing {
             // Go finalizes each shared reference in order. The direct
             // reference back to the active value owns the cycle.
@@ -276,6 +281,31 @@ impl Engine {
         }
         self.field_depth -= 1;
         self.field_start = outer;
+        // A field with no declaration leaves the completed value. Keep
+        // the let positions relative to the fields that remain.
+        let mut removed = Vec::new();
+        for (i, &a) in arcs.iter().enumerate() {
+            if self.store.v(a).arc_type == ArcType::NotPresent {
+                removed.push(i);
+                let label = self.store.v(a).label;
+                self.store.arc_index.remove(&(v, label));
+                if let Some(ex) = &mut self.store.vm(a).extra {
+                    ex.scheduled = None;
+                }
+                self.stat_free_tree(a);
+            }
+        }
+        if !removed.is_empty() {
+            let mut fields = std::mem::take(&mut self.store.vm(v).arcs);
+            fields.retain(|&a| self.store.v(a).arc_type != ArcType::NotPresent);
+            let x = self.store.vm(v);
+            x.arcs = fields;
+            if let Some(ex) = &mut x.extra {
+                for l in &mut ex.let_arcs {
+                    l.at -= removed.partition_point(|&i| i < l.at);
+                }
+            }
+        }
         for err in mismatches {
             self.add_err(v, err.arc());
         }

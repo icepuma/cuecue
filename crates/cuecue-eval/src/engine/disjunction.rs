@@ -110,7 +110,9 @@ impl Engine {
             _ => source,
         };
         self.stat_save_resolvers(ctx);
-        let disjs = ctx.disjunctions.clone();
+        // Each task processes only the alternatives it received. Later
+        // declarations enter the same scheduler after this batch.
+        let disjs = std::mem::take(&mut ctx.disjunctions);
         let ex = self.store.v(v).extra.as_ref();
         let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
         // Within a disjunct, the disjunctions it leaves to later steps of the enclosing cross

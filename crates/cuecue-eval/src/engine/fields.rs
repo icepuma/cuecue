@@ -142,8 +142,9 @@ impl Engine {
             matches!((&old.expr, &c.expr), (ConjExpr::Expr(x), ConjExpr::Expr(y)) if x == y)
                 && self.env_equal(old.env, c.env)
         });
+        self.prepare_arc(a);
         if !duplicate {
-            self.add_arc_conjunct(a, c);
+            self.append_arc_conjunct(a, c);
         } else if let Some((n, mut ctx)) = self
             .store
             .vm(a)
@@ -159,7 +160,7 @@ impl Engine {
             x.extra().scheduled = Some((n, ctx));
         }
         if let Some(by) = late {
-            // Go's getArc reports the first field-set read, even after a reset.
+            // Go's getArc reports the first field-set read.
             let n = label.selector(&self.int);
             let (at, action) = match by {
                 FieldRead::Iteration(at) => (at, "iterated over by comprehension"),
@@ -183,67 +184,43 @@ impl Engine {
         a
     }
 
-    /// Adds a conjunct to an arc, re-evaluating the arc if it was already evaluated.
-    pub(crate) fn add_arc_conjunct(&mut self, a: VertexId, c: Conjunct) {
-        if self.store.v(a).status == Status::Expanded {
-            self.resume_cycle(a);
+    /// Reopen the receiver, never the value it published. The original
+    /// scheduler still owns its references, declarations and child arcs.
+    fn prepare_arc(&mut self, a: VertexId) {
+        if self.store.v(a).status != Status::Expanded {
+            return;
         }
-        let arc = self.store.vm(a);
-        arc.conjuncts.push(c);
-        if matches!(arc.status, Status::Unprocessed | Status::Expanded)
-            && let Some(ex) = &mut arc.extra
-            && ex.scheduled.is_some()
-        {
-            // The loop variable still refers to this arc. Schedule new
-            // declarations now, before another field reads that variable.
-            ex.fields_known = false;
-            arc.status = Status::Unprocessed;
-            self.schedule_arc(a);
-        } else if arc.status == Status::Expanded {
-            self.reset(a);
+        self.resume_cycle(a);
+        let x = self.store.vm(a);
+        let Some(ex) = &mut x.extra else { return };
+        let Some((_, ctx)) = &mut ex.scheduled else {
+            return;
+        };
+        if x.shared && ctx.share.is_some() {
+            x.forward = None;
+            x.shared = false;
+            x.closed_shared = false;
+            x.opened_shared = false;
+            x.closed_recursive = ctx.closed_before_share;
         }
+        ex.fields_known = false;
+        x.status = Status::Unprocessed;
     }
 
-    /// Forgets the evaluation of `v`, keeping its conjuncts.
-    pub(crate) fn reset(&mut self, v: VertexId) {
-        // The reset vertex is no longer a temporary ([`crate::store::Extra::temp_of`]).
-        let in_temp = self
-            .store
-            .v(v)
-            .parent
-            .is_some_and(|p| self.store.v(p).in_temp);
-        let x = self.store.vm(v);
-        let conjuncts = std::mem::take(&mut x.conjuncts);
-        let arcs = std::mem::take(&mut x.arcs);
-        let (label, parent, at, dj) = (x.label, x.parent, x.arc_type, x.is_disjunct);
-        let choices = x.extra.as_ref().map_or_default(|e| e.choices.clone());
-        let deferred = x.extra.as_ref().map_or_default(|e| e.deferred.clone());
-        let left = x.extra.as_ref().map(|e| e.left_mode);
-        let previous = x.extra.as_ref().and_then(|e| e.previous);
-        let attempt = x.extra.as_ref().is_some_and(|e| e.attempt_only);
-        let closed = x.closed_recursive;
-        *x = crate::store::Vertex::new(label, parent);
-        x.closed_recursive = closed;
-        x.in_temp = in_temp;
-        x.conjuncts = conjuncts;
-        x.arc_type = at;
-        x.is_disjunct = dj;
-        if previous.is_some() {
-            x.extra().previous = previous;
+    pub(crate) fn add_arc_conjunct(&mut self, a: VertexId, c: Conjunct) {
+        self.prepare_arc(a);
+        self.append_arc_conjunct(a, c);
+    }
+
+    fn append_arc_conjunct(&mut self, a: VertexId, c: Conjunct) {
+        let arc = self.store.vm(a);
+        arc.conjuncts.push(c);
+        if arc.status == Status::Unprocessed
+            && arc.extra.as_ref().is_some_and(|ex| ex.scheduled.is_some())
+        {
+            // A loop variable can read this arc before the next parent lookup.
+            self.schedule_arc(a);
         }
-        if !choices.is_empty() {
-            x.extra().choices = choices;
-        }
-        if !deferred.is_empty() {
-            x.extra().deferred = deferred;
-        }
-        if let Some(m) = left.filter(|&m| m != crate::kind::DefaultMode::Maybe) {
-            x.extra().left_mode = m;
-        }
-        if attempt {
-            x.extra().attempt_only = true;
-        }
-        self.store.recycle(arcs);
     }
 
     /// Marks `v` as a struct, written as literal `lit` if known.
@@ -685,18 +662,23 @@ impl Engine {
             ..*self.store.env(env)
         });
         let cc = self.child_ctx(close, label, ctx.v.0);
-        self.insert_field(
-            ctx.v,
-            label,
-            arc,
-            Conjunct {
-                expr: ConjExpr::Expr(value),
-                env: env2,
-                close: cc,
-            },
-            close.group,
-            self.prog.pos(value),
-        );
+        // Delivering the declaration can break sharing and subscribe
+        // a child to this scheduler while its field set is still open.
+        let v = ctx.v;
+        self.parked(ctx, |s| {
+            s.insert_field(
+                v,
+                label,
+                arc,
+                Conjunct {
+                    expr: ConjExpr::Expr(value),
+                    env: env2,
+                    close: cc,
+                },
+                close.group,
+                s.prog.pos(value),
+            );
+        });
     }
 
     /// Applies pattern constraints to the matching arcs of `v`.
@@ -829,7 +811,19 @@ impl Engine {
             if self.store.v(source).is_disjunct {
                 break;
             }
-            if p == receiver || self.task_running(p) {
+            // Static fields have their own producer tasks. Such a guard
+            // need not subscribe to siblings whose declarations are known.
+            let known = self.running_comp.is_some_and(|(v, ..)| v == p)
+                && self
+                    .parked
+                    .iter()
+                    .rev()
+                    .find(|c| c.v == p)
+                    .is_some_and(|c| c.queue.is_empty())
+                && !self
+                    .active_bodies(p)
+                    .any(|b| self.produces(b, &[self.store.v(source).label], true));
+            if !known && (p == receiver || self.task_running(p)) {
                 return Some(parents);
             }
             parents.push(p);

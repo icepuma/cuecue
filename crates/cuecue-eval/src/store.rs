@@ -587,9 +587,6 @@ pub(crate) struct Store {
     pub(crate) envs: Vec<Env>,
     /// Index from (parent, label) to arc for vertices with many arcs.
     pub(crate) arc_index: FxMap<(VertexId, Label), VertexId>,
-    /// Arcs of vertices evaluated again, by parent and label, until their parent adds them
-    /// back ([`Store::recycle`]).
-    pub(crate) recycled: FxMap<(VertexId, Label), VertexId>,
 }
 
 /// Arc count above which lookups go through `arc_index`.
@@ -687,35 +684,8 @@ impl Store {
     }
 
     /// Adds a new arc to `v`.
-    /// Keeps the arcs of a vertex evaluated again for its new evaluation: Go adds to the
-    /// same arcs, so a reference bound to one (a `for` variable, structure sharing) sees
-    /// the value it gets. Until the vertex adds a label back ([`Store::push_arc`]), its old
-    /// arc keeps its old state for those still reading it; one still evaluating then is left
-    /// to finish on its own.
-    pub(crate) fn recycle(&mut self, arcs: Vec<VertexId>) {
-        for a in arcs {
-            let x = self.v(a);
-            if let Some(p) = x.parent {
-                let key = (p, x.label);
-                self.arc_index.remove(&key);
-                self.recycled.insert(key, a);
-            }
-        }
-    }
-
     pub(crate) fn push_arc(&mut self, v: VertexId, label: Label) -> VertexId {
-        let a = match self.recycled.remove(&(v, label)) {
-            Some(a) if !matches!(self.v(a).status, Status::Expanding | Status::Finalizing) => {
-                let x = self.vm(a);
-                let in_temp = x.in_temp;
-                let arcs = std::mem::take(&mut x.arcs);
-                *x = Vertex::new(label, Some(v));
-                x.in_temp = in_temp;
-                self.recycle(arcs);
-                a
-            }
-            _ => self.new_vertex(label, Some(v)),
-        };
+        let a = self.new_vertex(label, Some(v));
         self.vm(a).closed_recursive |= self.v(v).closed_recursive;
         let n = self.v(v).arcs.len();
         if n == INDEX_THRESHOLD {

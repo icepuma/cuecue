@@ -106,6 +106,7 @@ pub(crate) struct NodeCtx {
     depth: u32,
     /// The vertex shared instead of unified in (Go's `isShared`, see `share.rs`).
     pub(crate) share: Option<VertexId>,
+    pub(super) closed_before_share: bool,
     /// The references held while sharing, unified in if sharing ends: `(vertex, closedness,
     /// position)`.
     pub(crate) shared: Vec<(VertexId, CloseCtx, Pos, Vec<VertexId>)>,
@@ -177,6 +178,7 @@ impl NodeCtx {
             noncyclic: false,
             depth: 0,
             share: None,
+            closed_before_share: false,
             shared: Vec::new(),
             no_share: false,
             queue: std::collections::VecDeque::new(),
@@ -271,6 +273,9 @@ impl Engine {
         crate::engine::grow_stack(|| self.expand_inner(v, mode));
         if retain && crate::store::Disjunct::unique_default(self.store.v(v).disjuncts()).is_some() {
             self.stat_retain_choice(v);
+            if self.store.v(v).status == Status::Expanded {
+                self.finalize(v);
+            }
         }
         let target = self.store.deref(v);
         let x = self.store.v(target);
@@ -702,7 +707,6 @@ impl Engine {
         {
             let mut ctx = std::mem::replace(&mut self.parked[i], NodeCtx::new(owner));
             self.process_active_disjunctions(&mut ctx);
-            ctx.disjunctions.clear();
             ctx.alternatives_evaluated = true;
             self.parked[i] = ctx;
         }
@@ -794,10 +798,6 @@ impl Engine {
         // and resolver identities until that parent finishes.
         let x = self.store.v(v);
         if x.status == Status::Expanded
-            && x.err.is_none()
-            && x.forward.is_none()
-            && !x.is_disjunction
-            && ctx.disjunctions.is_empty()
             && x.parent.is_some_and(|p| {
                 let parent = self.store.v(p);
                 parent.status <= Status::Expanding

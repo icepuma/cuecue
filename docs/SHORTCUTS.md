@@ -28,7 +28,6 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 | Where | Shortcut | Root-cause fix | Owner |
 |---|---|---|---|
 | `cuecue-cli/src/cmd_lsp` | Editor requests use individual open files. Workspace edits, code actions and external validation are incomplete. | Load packages with editor overlays and use package references for navigation and edits. Implement the validator protocol. | cli |
-| `cuecue-eval/src/store.rs` `reset` / `Store::recycled` | Live fields now accept new constraints in place. Some expanded fields without a live evaluation context still reset and recycle arcs by label. This can change arc identity. | add conjuncts to a live evaluation in place of `reset()`, as Go does | evaluator |
 
 Go CUE v0.18.0 overflows its stack for `x: {>3,a!:int}` during bound
 validation. Rust reports the required field conflict. Compare the diagnostic

@@ -41,7 +41,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `tools/trim` | 92 / 92 | All upstream v3 archives match. A second trim leaves each valid result unchanged. |
-| Open entries in `docs/SHORTCUTS.md` | 2 | plus the Go-limit table |
+| Open entries in `docs/SHORTCUTS.md` | 1 | plus the Go-limit table |
 
 ## Checklist
 
@@ -282,7 +282,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Resume blocked cycle tasks when a dependency becomes available.
       `suspended_operand_reads` compares output, errors and counters with Go
       for 88 cases, including cycles with one to seven fields.
-- [ ] Remove resets for expanded fields without a live evaluation context.
+- [x] Remove field resets and the pool of child arcs. Keep the original
+      scheduler for late constraints and finish a selected default before
+      processing later declarations. `late_default_constraints` and
+      `shared_operand_errors` compare 80 cases with Go, including error
+      paths, loop bindings, shared values and automatic field creation.
 - [x] Complete inline literals shallowly. Publish pending task errors when a selector completes a nested field.
 - [x] Complete inline conjunctions during comparisons with `_|_`. Keep loop sources shallow unless a comparison requires all fields.
 - [x] Schedule fields before iteration. Preserve resolver IDs across disjunctions and reclaim inline values. See the [counter checks](PARITY.md#evaluation-statistics-cue_stats_file).

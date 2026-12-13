@@ -569,6 +569,91 @@ fn nested_embedding_updates() -> Result<(), String> {
 }
 
 #[test]
+fn shared_operand_errors() -> Result<(), String> {
+    // When the source changes, loop bindings still refer to its original
+    // field. Check both direct reads and validation of composite operands.
+    for (source, update) in [
+        ("int", "2"),
+        ("1", "2"),
+        ("*1|int", "2"),
+        ("{n:int}", "{n:2}"),
+        ("{n:1}", "{n:2}"),
+        ("*{n:1}|{n:2}", "{n:2}"),
+    ] {
+        for read in ["v", "v+1", "v.n", "v.n+1"] {
+            compare_export_stats(&format!(
+                "y:{source}, b:_, a:{{x:y}}, for k,v in a {{b:{read}, a:x:{update}}}"
+            ))?;
+        }
+    }
+    // A reference to a completed value propagates the child error.
+    // A binary operator that starts validation also reports the operand.
+    for source in [
+        "a:{n:1,n:2}, b:a+1",
+        "a:{n:1,n:2}, b:1+a",
+        "a:x:{n:1,n:2}, b:a.x+1",
+        "b:{n:1,n:2}+1",
+        "b:1+{n:1,n:2}",
+        "a:{x:{n:1,n:2}}, for k,v in a {b:v+1}",
+        "a:{n:1,n:2}, x:a, b:x+1",
+        "a:{n:1,n:2}, b:(a & {})+1",
+        "a:{n:1,n:2}, let x=a,b:x+1",
+        "b:a+1,a:{n:1,n:2}",
+        "b:1+a,a:{n:1,n:2}",
+        "b:a.x+1,a:x:{n:1,n:2}",
+        "b:x+1,a:{n:1,n:2},x:a",
+        "b:x+1,let x=a,a:{n:1,n:2}",
+        "b:_,a:{x:{n:1,n:2}}, for k,v in a {b:v+1}",
+        "b:_,a:{x:{n:1,n:2}}, for k,v in a {b:1+v}",
+    ] {
+        compare_export_stats(source)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn late_default_constraints() -> Result<(), String> {
+    // A selector must run a static producer before choosing a default.
+    // A dynamic field has no such dependency. A shared source must
+    // retain its own value when the receiver gets another constraint.
+    for source in [
+        "b:*1|int\nif b == 1 {b:2}",
+        "a:*1|int\nb:a\nif b == 1 {b:2}",
+        "b:*1|2\nif b == 1 {b:3,c:1}",
+        "b:*1|2\nif b == 1 {c:1}\nif true {(\"b\"):2}",
+    ] {
+        compare_export_stats(source)?;
+    }
+    for fields in [
+        "a:*{n:1}|{n:2}\nb:a",
+        "a:{n:*1|int}\nb:a",
+        "b:*{n:1}|{n:2}",
+        "b:{n:*1|int}",
+        "a:{n:1}\nb:a",
+    ] {
+        for clauses in [
+            "if b.n == 1 {c:1}\nif true {b:n:2}",
+            "if b.n == 2 {c:1}\nif true {b:n:2}",
+            "if b.n == 1 {b:n:2}",
+            "if b.n == 1 {b:k:1,c:1}",
+        ] {
+            compare_export_stats(&format!("{fields}\n{clauses}"))?;
+        }
+    }
+    for fields in ["b:*1|int", "b:*1|2", "a:*1|int\nb:a", "a:1\nb:a"] {
+        for clauses in [
+            "if b==1 {b:2,c:1}",
+            "if b==1 {c:1}\nif true {b:2}",
+            "if true {b:2}\nif b==1 {c:1}",
+            "if b==1 {c:1}\nif true {(\"b\"):2}",
+        ] {
+            compare_export_stats(&format!("{fields}\n{clauses}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn live_field_refinements() -> Result<(), String> {
     for source in [
         "x:{let y=x,a:1,b:y.a}",

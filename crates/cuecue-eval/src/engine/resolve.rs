@@ -28,6 +28,8 @@ impl Engine {
         // reference evaluates its expression in the binding environment.
         let raw = self.store.v(arc);
         let placeholder = raw.extra.as_ref().is_some_and(|x| x.scheduled.is_some())
+            && raw.forward.is_none()
+            && !raw.is_disjunction
             && raw.scalar.is_none()
             && !raw.is_list
             && !raw.is_struct;
@@ -379,7 +381,13 @@ impl Engine {
         let r = self.resolve(x, env).map_err(|b| self.not_nil(b));
         if let Some(w) = r? {
             let w = self.field_source(w, env);
-            if self.running_comp.is_none() {
+            // A literal struct already has a shape. Only the selected
+            // child needs its producers. A resolver or disjunction must
+            // first receive the declarations that determine its value.
+            if self.running_comp.is_some() {
+                self.schedule_arc(w);
+            }
+            if self.running_comp.is_none() || !self.store.v(w).is_struct {
                 self.run_parent_tasks(w, false);
             }
             // unifyNode keeps the operand source while it evaluates the reference.
