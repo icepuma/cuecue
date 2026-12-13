@@ -344,6 +344,11 @@ impl Context {
         self.int64(v).map_err(TaskError::from_error)
     }
 
+    /// Check that the selected default is null, as in Go's `Value.Null`.
+    pub fn value_null(&mut self, v: Value) -> Result<(), TaskError> {
+        self.check_kind(v, Kind::NULL).map(|_| ())
+    }
+
     /// Whether `v` is `null` (Go's `Value.IsNull`).
     pub fn is_null(&mut self, v: Value) -> bool {
         matches!(self.literal(v), Some(Literal::Null))
