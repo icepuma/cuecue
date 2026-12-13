@@ -38,6 +38,7 @@ stats_alloc = "0.1"
 syn = "2"
 tracking-allocator = { version = "0.4", default-features = false }
 trybuild = "1"
+tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 

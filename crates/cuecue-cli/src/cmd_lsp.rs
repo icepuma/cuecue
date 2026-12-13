@@ -1,11 +1,16 @@
 //! Editor sessions over standard I/O or a shared TCP or Unix listener.
 mod actions;
 mod braces;
+mod connection;
 mod navigation;
 mod organize;
 mod package;
+mod profile;
 mod session;
 mod settings;
+mod snapshot;
+mod validator;
+mod wire;
 mod workspace;
 
 use crate::{Fail, Result};
@@ -67,38 +72,39 @@ pub(crate) fn run(args: &LspArgs) -> Result<()> {
     if let Some(arg) = rest.first() {
         return Err(Fail::new(format!("unknown command {arg:?} for {cmd:?}")));
     }
-    if args.remote.is_empty() {
-        if args.extconfig.is_empty() && !args.extprofile.is_empty() {
-            return Err(Fail::new(
-                "--extprofile can only be set in conjunction with --extconfig",
-            ));
-        }
-        if !args.extconfig.is_empty() {
-            return Err(Fail::unsupported("external validators"));
-        }
-    }
+    let profile = if args.remote.is_empty() {
+        profile::load(&args.extconfig, &args.extprofile)?
+    } else {
+        None
+    };
     let result = if args.listen.is_empty() {
         connect(
             io::stdin(),
             io::stdout(),
             &args.remote,
             args.remote_listen_timeout,
+            profile,
         )
     } else {
         let (network, addr) = address(&args.listen);
         eprintln!("cuelsp daemon: listening on {network} network, address {addr}...");
-        let result = listen(network, addr, args);
+        let result = listen(network, addr, args, profile.as_ref());
         eprintln!("cuelsp daemon: exiting");
         result
     };
     result.map_err(|e| Fail::new(crate::os_err(&e)))
 }
 
-fn listen(network: &str, addr: &str, args: &LspArgs) -> io::Result<()> {
+fn listen(
+    network: &str,
+    addr: &str,
+    args: &LspArgs,
+    profile: Option<&profile::Profile>,
+) -> io::Result<()> {
     match network {
         "tcp" => {
             let socket = TcpListener::bind(addr)?;
-            tcp(&socket, args)
+            tcp(&socket, args, profile)
         }
         #[cfg(unix)]
         "unix" => {
@@ -106,7 +112,7 @@ fn listen(network: &str, addr: &str, args: &LspArgs) -> io::Result<()> {
             let socket = UnixListener::bind(addr)?;
             let bound = std::fs::symlink_metadata(addr)?;
             socket.set_nonblocking(true)?;
-            let result = sessions(args, || {
+            let result = sessions(args, profile, || {
                 let (s, _) = socket.accept()?;
                 s.set_nonblocking(false)?;
                 Ok((s.try_clone()?, s))
@@ -122,9 +128,9 @@ fn listen(network: &str, addr: &str, args: &LspArgs) -> io::Result<()> {
     }
 }
 
-fn tcp(socket: &TcpListener, args: &LspArgs) -> io::Result<()> {
+fn tcp(socket: &TcpListener, args: &LspArgs, profile: Option<&profile::Profile>) -> io::Result<()> {
     socket.set_nonblocking(true)?;
-    sessions(args, || {
+    sessions(args, profile, || {
         let (s, _) = socket.accept()?;
         s.set_nonblocking(false)?;
         Ok((s.try_clone()?, s))
@@ -134,6 +140,7 @@ fn tcp(socket: &TcpListener, args: &LspArgs) -> io::Result<()> {
 // Only the final disconnect starts a new idle period.
 fn sessions<R: Read + Send + 'static, W: Write + Send + 'static>(
     args: &LspArgs,
+    profile: Option<&profile::Profile>,
     mut accept: impl FnMut() -> io::Result<(R, W)>,
 ) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
@@ -143,10 +150,11 @@ fn sessions<R: Read + Send + 'static, W: Write + Send + 'static>(
         match accept() {
             Ok((reader, writer)) => {
                 let done = tx.clone();
+                let profile = profile.cloned();
                 let remote = args.remote.clone();
                 let timeout = args.remote_listen_timeout;
                 std::thread::Builder::new().spawn(move || {
-                    if let Err(e) = connect(reader, writer, &remote, timeout) {
+                    if let Err(e) = connect(reader, writer, &remote, timeout, profile) {
                         eprintln!("cuelsp: {e}");
                     }
                     let _ = done.send(());
@@ -176,9 +184,10 @@ fn connect(
     writer: impl Write + Send + 'static,
     remote: &str,
     timeout: Duration,
+    profile: Option<profile::Profile>,
 ) -> io::Result<()> {
     if remote.is_empty() {
-        return session::run(reader, writer);
+        return session::run(reader, writer, profile);
     }
     let (network, addr) = address(remote);
     match network {
@@ -313,7 +322,7 @@ mod tests {
         };
         let mut first = TcpStream::connect(addr).unwrap();
         let mut second = TcpStream::connect(addr).unwrap();
-        let server = std::thread::spawn(move || tcp(&socket, &args));
+        let server = std::thread::spawn(move || tcp(&socket, &args, None));
         for stream in [&mut first, &mut second] {
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))

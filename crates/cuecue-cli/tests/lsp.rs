@@ -654,3 +654,223 @@ fn watched_changes_invalidate_siblings_and_keep_unsaved_values() {
     assert!(child.wait().unwrap().success());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+mod external {
+    use super::{open, receive, send, server};
+    use serde_json::{Value, json};
+    use std::fs;
+    use std::io::{BufRead, BufReader, Cursor, Read};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::Path;
+    use std::process::{ChildStdin, Command};
+    use std::sync::mpsc::{self, Receiver};
+    use std::time::{Duration, Instant};
+    use tungstenite::{
+        Message, WebSocket,
+        handshake::server::{Callback, ErrorResponse, Request, Response},
+    };
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    const SOURCE: &str = "text: \"🌍\", value: 42\n";
+    const REPO: &str = "file:///test/fixture";
+
+    fn repository(dir: &Path) -> String {
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(dir)
+                .env_clear()
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", dir)
+                .args([
+                    "-c",
+                    "user.name=Tester",
+                    "-c",
+                    "user.email=test@example.test",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", REPO]);
+        fs::write(dir.join("a.cue"), "value: 1\n").unwrap();
+        fs::write(dir.join("b.txt"), "tracked").unwrap();
+        git(&["add", "a.cue", "b.txt"]);
+        git(&["commit", "-qm", "fixture"]);
+        git(&["rev-parse", "HEAD"])
+    }
+
+    struct CheckHeaders;
+
+    impl Callback for CheckHeaders {
+        fn on_request(self, req: &Request, res: Response) -> Result<Response, ErrorResponse> {
+            assert_eq!(req.uri().path(), "/ws/lsp");
+            assert_eq!(req.headers()["authorization"], "Bearer local-fixture");
+            Ok(res)
+        }
+    }
+
+    fn accept(listener: &TcpListener) -> WebSocket<TcpStream> {
+        listener.set_nonblocking(true).unwrap();
+        let until = Instant::now() + TIMEOUT;
+        let stream = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(err) => {
+                    assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+                    assert!(Instant::now() < until, "validator did not connect");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+        tungstenite::accept_hdr(stream, CheckHeaders).unwrap()
+    }
+
+    fn field<'a>(input: &mut &'a [u8]) -> &'a [u8] {
+        let len = u32::from_be_bytes(input.split_off(..4).unwrap().try_into().unwrap());
+        input.split_off(..len as usize).unwrap()
+    }
+
+    fn check_snapshot(payload: &[u8], commit: &str) {
+        assert_eq!(payload[0], 2);
+        let mut bytes = &payload[1..];
+        assert_eq!(field(&mut bytes), b"1");
+        assert_eq!(field(&mut bytes), REPO.as_bytes());
+        assert_eq!(field(&mut bytes), commit.as_bytes());
+        let mut archive = zip::ZipArchive::new(Cursor::new(field(&mut bytes))).unwrap();
+        assert_eq!(bytes, b"");
+        // Only tracked files are included. The profile with its token is untracked.
+        assert_eq!(archive.len(), 2);
+        for (name, expected) in [("a.cue", SOURCE), ("b.txt", "tracked")] {
+            let mut file = archive.by_name(name).unwrap();
+            assert_eq!(file.compression(), zip::CompressionMethod::Deflated);
+            let mut content = String::new();
+            file.read_to_string(&mut content).unwrap();
+            assert_eq!(content, expected);
+        }
+    }
+
+    fn result(id: u8, message: &str) -> Message {
+        let mut buf = vec![3, 0, 0, 0, 1, id, 0, 0, 0, 1];
+        buf.extend(u32::try_from(message.len()).unwrap().to_be_bytes());
+        buf.extend(message.as_bytes());
+        buf.extend(1u32.to_be_bytes());
+        buf.extend(5u32.to_be_bytes());
+        buf.extend(b"a.cue");
+        buf.extend(
+            u32::try_from(SOURCE.find("42").unwrap())
+                .unwrap()
+                .to_be_bytes(),
+        );
+        Message::binary(buf)
+    }
+
+    fn wait(input: &mut ChildStdin, replies: &Receiver<Value>, id: &str) -> Value {
+        let until = Instant::now() + TIMEOUT;
+        loop {
+            let msg = replies
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap();
+            assert!(msg.get("error").is_none(), "{msg}");
+            if msg["method"] == "workspace/codeLens/refresh" {
+                send(&mut *input, json!({"id":msg["id"],"result":null}));
+                if id == "refresh" {
+                    return Value::Null;
+                }
+            } else if msg["method"] == "textDocument/publishDiagnostics" {
+                if msg["params"]["diagnostics"] != json!([]) {
+                    assert_eq!(id, "errors", "{msg}");
+                    return msg["params"].clone();
+                }
+            } else if msg["id"] == id {
+                return msg["result"].clone();
+            }
+        }
+    }
+
+    #[test]
+    fn validate_tracked_overlay() {
+        let dir = std::env::temp_dir().join(format!("cuecue-validator-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let commit = repository(&dir);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        fs::write(dir.join("settings.cue"),format!("activeProfile: \"local\"\nprofiles: local: {{serverURL: \"ws://{address}/\", token: \"local-fixture\"}}\n")).unwrap();
+        let uri = format!("file://{}/a.cue", dir.display()).replace(' ', "%20");
+        let mut child = server()
+            .current_dir(&dir)
+            .args(["--extconfig", "settings.cue"])
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let (sender, replies) = mpsc::sync_channel(8);
+        let reader = std::thread::spawn(move || {
+            while !output.fill_buf().unwrap().is_empty() {
+                if sender.send(receive(&mut output)).is_err() {
+                    break;
+                }
+            }
+        });
+        send(
+            &mut input,
+            json!({"method":"initialize","params":{"capabilities":{"workspace":{"codeLens":{"refreshSupport":true}}}},"id":"init"}),
+        );
+        let init = wait(&mut input, &replies, "init");
+        assert_eq!(
+            init["capabilities"]["executeCommandProvider"]["commands"],
+            json!(["cuelsp.externalvalidate"])
+        );
+        send(&mut input, json!({"method":"initialized","params":{}}));
+        send(&mut input, open(&uri, SOURCE, 7));
+        let mut ws = accept(&listener);
+        let lens = |id: &str| json!({"method":"textDocument/codeLens","id":id,"params":{"textDocument":{"uri":uri}}});
+        send(&mut input, lens("lens"));
+        let actions = wait(&mut input, &replies, "lens");
+        let command = json!({"title":"Run external validators","command":"cuelsp.externalvalidate","arguments":[uri]});
+        assert_eq!(actions[0]["command"], command);
+        send(
+            &mut input,
+            json!({"method":"workspace/executeCommand","id":"run","params":command}),
+        );
+        assert_eq!(wait(&mut input, &replies, "run"), Value::Null);
+        let msg = ws.read().unwrap();
+        assert!(msg.is_binary());
+        check_snapshot(&msg.into_data(), &commit);
+        ws.send(result(b'0', "stale")).unwrap();
+        ws.send(result(b'1', "bad value")).unwrap();
+        ws.send(Message::binary(vec![4, 0, 0, 0, 1, b'1'])).unwrap();
+        let diagnostics = wait(&mut input, &replies, "errors");
+        assert_eq!(diagnostics["uri"], uri);
+        assert_eq!(diagnostics["version"], 7);
+        let errors = diagnostics["diagnostics"].as_array().unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["message"], "bad value");
+        assert_eq!(
+            errors[0]["range"]["start"],
+            json!({"line":0,"character":SOURCE[..SOURCE.find("42").unwrap()].encode_utf16().count()})
+        );
+        send(&mut input, lens("clean"));
+        assert_eq!(wait(&mut input, &replies, "clean"), Value::Null);
+        ws.send(Message::binary(vec![1])).unwrap();
+        wait(&mut input, &replies, "refresh");
+        send(&mut input, lens("dirty"));
+        assert_eq!(wait(&mut input, &replies, "dirty"), actions);
+        send(&mut input, json!({"method":"shutdown","id":"stop"}));
+        wait(&mut input, &replies, "stop");
+        send(input, json!({"method":"exit"}));
+        drop(ws);
+        assert!(child.wait().unwrap().success());
+        reader.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

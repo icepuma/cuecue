@@ -1,4 +1,9 @@
 //! JSON-RPC framing and per-editor document overlays.
+use super::{
+    connection,
+    profile::Profile,
+    validator::{self, Validators},
+};
 use super::{package::path, workspace::Workspace};
 use cuecue_format::{Node, NodeId};
 use cuecue_tools::{SourceFile, astutil};
@@ -74,6 +79,7 @@ pub(super) struct Document {
     pub text: String,
     pub version: i64,
     diagnostics: Vec<Value>,
+    pub external: Vec<Value>,
     pending: bool,
 }
 
@@ -84,20 +90,24 @@ pub(super) struct Session {
     pub docs: BTreeMap<String, Document>,
     pub document_changes: bool,
     pub delay_actions: bool,
-    workspace: Workspace,
+    pub workspace: Workspace,
+    pub validators: Option<Validators>,
     deadline: Option<Instant>,
 }
 
 type Error = (i32, Cow<'static, str>);
-type Reply = Result<Value, Error>;
+pub(super) type Reply = Result<Value, Error>;
 const INVALID: Error = (-32602, Cow::Borrowed("Invalid params"));
 const UNKNOWN: Error = (-32601, Cow::Borrowed("Method not found"));
 
 // Keep at most one incoming frame queued. The session can publish
 // diagnostics after a quiet period even when the editor stops sending.
-type Frame = io::Result<serde_json::Result<Value>>;
-fn incoming(reader: impl Read + Send + 'static) -> io::Result<mpsc::Receiver<Frame>> {
-    let (tx, rx) = mpsc::sync_channel(1);
+pub(super) enum Frame {
+    Editor(io::Result<serde_json::Result<Value>>),
+    Validator(PathBuf, connection::Event),
+    End,
+}
+fn incoming(reader: impl Read + Send + 'static, tx: mpsc::SyncSender<Frame>) -> io::Result<()> {
     std::thread::Builder::new()
         .name("lsp-input".into())
         .spawn(move || {
@@ -105,19 +115,22 @@ fn incoming(reader: impl Read + Send + 'static) -> io::Result<mpsc::Receiver<Fra
             loop {
                 let frame = match read(&mut input) {
                     Ok(Some(body)) => serde_json::from_slice::<Value>(&body),
-                    Ok(None) => break,
+                    Ok(None) => {
+                        let _ = tx.send(Frame::End);
+                        break;
+                    }
                     Err(err) => {
-                        let _ = tx.send(Err(err));
+                        let _ = tx.send(Frame::Editor(Err(err)));
                         break;
                     }
                 };
                 let exit = frame.as_ref().is_ok_and(|msg| msg["method"] == "exit");
-                if tx.send(Ok(frame)).is_err() || exit {
+                if tx.send(Frame::Editor(Ok(frame))).is_err() || exit {
                     break;
                 }
             }
         })?;
-    Ok(rx)
+    Ok(())
 }
 
 // Wait for the editor to create the progress token. Preserve concurrent
@@ -128,7 +141,7 @@ fn acknowledge(id: u64, input: &mpsc::Receiver<Frame>, queued: &mut VecDeque<Fra
         let Ok(frame) = input.recv_timeout(until.saturating_duration_since(Instant::now())) else {
             break;
         };
-        if let Ok(Ok(reply)) = &frame
+        if let Frame::Editor(Ok(Ok(reply))) = &frame
             && reply.get("method").is_none()
             && reply["id"] == id
         {
@@ -139,10 +152,21 @@ fn acknowledge(id: u64, input: &mpsc::Receiver<Frame>, queued: &mut VecDeque<Fra
     false
 }
 
-pub(super) fn run(reader: impl Read + Send + 'static, mut out: impl Write) -> io::Result<()> {
-    let input = incoming(reader)?;
+pub(super) fn run(
+    reader: impl Read + Send + 'static,
+    mut out: impl Write,
+    profile: Option<Profile>,
+) -> io::Result<()> {
+    let (tx, input) = mpsc::sync_channel(1);
+    incoming(reader, tx.clone())?;
+    let validators = profile.map(|profile| Validators {
+        profile,
+        tx,
+        repos: BTreeMap::new(),
+    });
     let mut queued = VecDeque::new();
     let mut session = Session {
+        validators,
         cache: std::sync::Arc::new(cuecue::ParseCache::new(128)),
         ..Session::default()
     };
@@ -168,7 +192,20 @@ pub(super) fn run(reader: impl Read + Send + 'static, mut out: impl Write) -> io
         } else {
             break;
         };
-        let Ok(msg) = frame? else {
+        let frame = match frame {
+            Frame::End => break,
+            Frame::Validator(dir, event) => {
+                if session.state == State::Ready {
+                    session.validator_event(&dir, event);
+                }
+                for notification in session.workspace.outbox.drain(..) {
+                    send(&mut out, &notification)?;
+                }
+                continue;
+            }
+            Frame::Editor(frame) => frame?,
+        };
+        let Ok(msg) = frame else {
             send(
                 &mut out,
                 &json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
@@ -238,7 +275,8 @@ impl Session {
                 };
                 return Ok(json!({"serverInfo":{"name":"cuelsp","version":"v0.18.0"},
                     "capabilities":{"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":"workspace/didChangeWorkspaceFolders"}},
-                    "textDocumentSync":{"change":2,"openClose":true,"save":{"includeText":false}},
+                    "textDocumentSync":{"change":2,"openClose":true,"save":{}},
+                    "codeLensProvider":{},"executeCommandProvider":{"commands":[validator::COMMAND]},
                     "codeActionProvider":actions,"documentFormattingProvider":true,"documentSymbolProvider":true,
                     "definitionProvider":true,"referencesProvider":true,"renameProvider":rename,
                     "hoverProvider":true,"completionProvider":{"triggerCharacters":["."]}}}));
@@ -267,7 +305,15 @@ impl Session {
             self.workspace.configure();
             return Ok(Value::Null);
         }
+        if method == "workspace/executeCommand" {
+            return self.execute(p);
+        }
         if method == "workspace/didChangeWatchedFiles" {
+            for change in p["changes"].as_array().into_iter().flatten() {
+                if let Some(uri) = change["uri"].as_str() {
+                    self.invalidate(uri, false);
+                }
+            }
             self.workspace.disk_changes(&p["changes"]);
             self.refresh(None);
             return Ok(Value::Null);
@@ -311,6 +357,7 @@ impl Session {
                 }
                 text.text = next;
                 text.version = version;
+                text.external.clear();
             }
             "textDocument/didClose" => {
                 self.docs.remove(uri);
@@ -318,8 +365,10 @@ impl Session {
                 self.workspace.outbox.push(json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[]}}));
             }
             "textDocument/didSave" => (),
+            "textDocument/codeLens" => return Ok(self.lens(uri)),
             _ => return self.request(uri, method, p),
         }
+        self.invalidate(uri, method == "textDocument/didOpen");
         self.refresh(Some(uri));
         Ok(Value::Null)
     }
@@ -355,8 +404,9 @@ impl Session {
 }
 
 impl Document {
-    fn publish(&self, uri: &str) -> Value {
-        json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":self.version,"diagnostics":self.diagnostics}})
+    pub(super) fn publish(&self, uri: &str) -> Value {
+        let diagnostics: Vec<_> = self.diagnostics.iter().chain(&self.external).collect();
+        json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":self.version,"diagnostics":diagnostics}})
     }
 }
 

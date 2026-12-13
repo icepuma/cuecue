@@ -43,14 +43,14 @@ fn folder_path(uri: &str) -> Result<PathBuf, String> {
 }
 
 impl Workspace {
-    fn request(&mut self, method: &str, params: &Value) -> u64 {
+    pub(super) fn request(&mut self, method: &str, params: &Value) -> u64 {
         self.next_id += 1;
         self.outbox
             .push(json!({"jsonrpc":"2.0","id":self.next_id,"method":method,"params":params}));
         self.next_id
     }
 
-    fn log(&mut self, level: u8, message: &str) {
+    pub(super) fn log(&mut self, level: u8, message: &str) {
         self.outbox.push(json!({"jsonrpc":"2.0","method":"window/logMessage","params":{"type":level,"message":message}}));
     }
 

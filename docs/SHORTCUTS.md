@@ -27,7 +27,7 @@ Every entry below is a known shortcut. Delete the entry when it is fixed.
 
 | Where | Shortcut | Root-cause fix | Owner |
 |---|---|---|---|
-| `cuecue-cli/src/cmd_lsp` | Module navigation uses evaluated packages. Incomplete source can prevent resolution. Hover uses evaluated values and can lose the original conjuncts. | Implement source-level hover and completion and the external validator protocol. | cli |
+| `cuecue-cli/src/cmd_lsp` | Module navigation uses evaluated packages. Incomplete source can prevent resolution. Hover uses evaluated values and can lose the original conjuncts. | Implement source-level hover and completion. | cli |
 
 Go CUE v0.18.0 overflows its stack for `x: {>3,a!:int}` during bound
 validation. Rust reports the required field conflict. Compare the diagnostic

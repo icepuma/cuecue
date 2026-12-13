@@ -270,7 +270,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Support immediate and deferred code actions. Add, remove and toggle struct braces. Organize imports with scope and comment tracking. Use the same bounded text diff for formatting and actions.
       As in Go CUE v0.18.0, removing braces keeps the field span. It can remove comments between that span and the braces.
 - [x] Handle workspace folders and configuration changes, dynamic file watches, active module and import directories, progress messages and delayed error reports. Keep unsaved buffers when files change on disk.
-- [ ] Complete language server support for external validators, hover expressions, incomplete source and completion contexts.
+- [x] Support external validation with `cuecue lsp --extconfig PATH [--extprofile NAME]`.
+      The server connects when the editor opens a file in a Git repository.
+      Only the `cuelsp.externalvalidate` command sends the tracked working files,
+      including unsaved edits. The client removes credentials from repository
+      URLs and rejects links to files outside the tracked set. A null profile
+      returns an error. Go CUE v0.18.0 panics for that input.
+- [ ] Complete language server support for hover expressions, incomplete source and completion contexts.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 

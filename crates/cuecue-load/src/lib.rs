@@ -73,3 +73,19 @@ pub use modfile::{LATEST_LANGUAGE_VERSION, Module};
 #[cfg(feature = "registry")]
 pub use resolver::RegistryResolver;
 pub use resolver::{AbsolutePackage, ModuleResolver, ResolvedPackage};
+
+/// Check a CUE syntax tree for data-only inputs, without loading packages or
+/// following imports. Each error includes its source byte offset.
+pub fn validate_data(ast: &cuecue_syntax::Ast, src: &str) -> Vec<(String, u32)> {
+    let mut errors = form::validate(ast, src, form::Form::Data);
+    if let Some(package) = ast.file.package {
+        errors.insert(
+            0,
+            (
+                "references not allowed in data mode".into(),
+                package.span.start,
+            ),
+        );
+    }
+    errors
+}

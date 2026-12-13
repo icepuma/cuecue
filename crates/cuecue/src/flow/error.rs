@@ -268,7 +268,13 @@ impl Context {
         } else {
             concrete
         };
-        let pos = self.value_pos(v);
+        // Go's checkKind uses the evaluated value's own position. List
+        // and struct vertices have no position, even when their literals do.
+        let pos = if concrete == Kind::LIST || concrete == Kind::STRUCT {
+            None
+        } else {
+            self.value_pos(v)
+        };
         let fail = |this: &Self, msg: String, incomplete: bool| TaskError {
             cue: true,
             parts: vec![Part {
