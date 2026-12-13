@@ -304,7 +304,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Resolve file and glob attributes, including shared files and unsaved edits.
       Go CUE v0.18.0 matched all 2,163 requests in 26 embedding fixtures and
       all 70 checks for overlapping YAML globs.
-- [ ] Check completion against schemas from other packages outside of embedding.
+- [x] Apply imported schemas across conjunctions, disjunctions and list
+      elements. Include import sites in package references. All 4,361
+      editor requests at 623 positions matched Go CUE v0.18.0.
 - Go sometimes produces different edit ranges for the same completion
   request. At the end of `x` in `[for v in x {v}]`, Go replaced `x` in 55
   of 60 runs and inserted after it in five. Rust replaces the identifier.

@@ -55,7 +55,11 @@ impl Index<'_> {
             parts.insert(0, format!("```cue\n{sig}\n```"));
         } else {
             let targets = if self.glob.is_empty() {
-                self.field.map_or(refs, |id| g.unified(id))
+                let mut targets = self.field.map_or(refs, |id| g.unified(id));
+                if let Some(parent) = self.list_constraint {
+                    targets.extend(g.unified(parent));
+                }
+                targets
             } else {
                 self.glob.iter().map(|&(_, key)| key).collect()
             };

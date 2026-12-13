@@ -25,6 +25,7 @@ struct Node {
     links: Vec<Id>,
     edge: Option<Edge>,
     owner: Option<Id>,
+    ellipsis: Option<Id>,
 }
 
 // A path starts at a lexical binding or an import. Each subsequent
@@ -33,6 +34,17 @@ enum Edge {
     Name(Id, String),
     Member(Id, String),
     Call(Id, Id),
+}
+
+impl Node {
+    fn member(&self, name: &str) -> Option<Id> {
+        // Ellipses constrain missing members, never function parameters.
+        self.fields.get(name).copied().or(if name == "__params" {
+            None
+        } else {
+            self.ellipsis
+        })
+    }
 }
 
 #[derive(Default)]
@@ -142,7 +154,7 @@ impl<'a> Graph<'a> {
             }
             if let Some(selector) = path.pop() {
                 if let Some(Edge::Member(_, key)) = &self.nodes[selector].edge
-                    && let Some(&v) = n.fields.get(key)
+                    && let Some(v) = n.member(key)
                 {
                     todo.push((v, path));
                 }
@@ -257,6 +269,7 @@ impl<'a> Graph<'a> {
             let binding = if self.navigating() {
                 let id = self.new_node(None);
                 self.nodes[id].links.push(target);
+                self.site(index, spec.span, target, Role::ImportPath);
                 self.site(
                     index,
                     spec.name.map_or(spec.path, |n| n.span),
@@ -727,7 +740,9 @@ impl Source<'_> {
                         base,
                         scope::go_unquote(key).unwrap_or_else(|| format!("__{key}")),
                     ));
-                    if self.contains(ast[index].span) {
+                    if self.at.is_some_and(|p| {
+                        (ast[index].span.start as usize..=expr.span.end as usize).contains(&p)
+                    }) {
                         graph.cursor = Cursor {
                             start: ast[index].span.start as usize,
                             receiver: Some(base),
@@ -741,13 +756,17 @@ impl Source<'_> {
             E::List { elems, .. } => {
                 for (i, &e) in ast[elems].iter().enumerate() {
                     let slot = graph.new_node(None);
+                    if matches!(ast[e].kind, E::Ellipsis(_)) {
+                        let child = self.expr(graph, scope, e, Some(slot));
+                        graph.nodes[slot].links.push(child);
+                        graph.nodes[node].ellipsis = Some(slot);
+                        continue;
+                    }
                     let name = format!("__{i}");
-                    if let Some(h) = &mut graph.index
-                        && !matches!(ast[e].kind, E::Ellipsis(_))
-                    {
-                        graph
-                            .parents
-                            .insert(slot, (field.unwrap_or(node), name.clone()));
+                    graph
+                        .parents
+                        .insert(slot, (field.unwrap_or(node), name.clone()));
+                    if let Some(h) = &mut graph.index {
                         // Go represents a list slot with the synthetic identifier __N.
                         let start = ast[e].span.start;
                         let len = u32::try_from(name.len()).unwrap_or_default();
@@ -795,6 +814,37 @@ impl Source<'_> {
                     let child = self.expr(graph, scope, e, if joined { field } else { None });
                     if joined {
                         graph.nodes[node].links.push(child);
+                        // The sibling operand also covers the active list slot.
+                        // Hover includes both the list constraint and the slot.
+                        if pos.is_some()
+                            && matches!(ast[e].kind, E::List { .. })
+                            && let Some(h) = &mut graph.index
+                            && let Some(active) = h.field
+                            && graph.nodes[child].fields.values().any(|&v| v == active)
+                        {
+                            h.list_constraint = field;
+                        }
+                    }
+                }
+                // Both operands share the field's scope. Only the start
+                // of the whole value can introduce another field chain.
+                if joined && let Some(at) = pos {
+                    if at == expr.span.start as usize
+                        && field.is_some()
+                        && graph.cursor.vars.is_some()
+                    {
+                        graph.cursor.fields = field;
+                        graph.cursor.suffix = true;
+                    } else if at == ast[y].span.start as usize
+                        && matches!(ast[y].kind, E::Struct { .. })
+                    {
+                        graph.cursor.suffix = false;
+                    } else if at > ast[x].span.end as usize
+                        && at < ast[y].span.start as usize
+                        && matches!(ast[x].kind, E::Struct { .. })
+                        && matches!(ast[y].kind, E::Struct { .. })
+                    {
+                        graph.cursor = Cursor::default();
                     }
                 }
             }

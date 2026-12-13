@@ -45,6 +45,7 @@ pub(super) struct Index<'a> {
 
     pub(super) glob: Vec<(&'a str, Id)>,
     pub(super) field: Option<Id>,
+    pub(super) list_constraint: Option<Id>,
     pub(super) reference: Option<Id>,
     pub(super) definition: Option<Id>,
 }
@@ -174,7 +175,7 @@ impl Graph<'_> {
         let mut found = Vec::new();
         for &root in roots {
             for parent in self.expand(root) {
-                if let Some(&id) = self.nodes[parent].fields.get(name)
+                if let Some(id) = self.nodes[parent].member(name)
                     && !found.contains(&id)
                 {
                     found.push(id);

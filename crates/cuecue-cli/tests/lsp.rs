@@ -1076,6 +1076,56 @@ glob: {"data/d1.json": s, "data/d3.json": s} @embed(glob=data/d*.json)
 }
 
 #[test]
+fn imported_schema_completion_and_package_uses() {
+    use std::fs;
+    let dir = editor_workspace("schema imports", "v0.18.0");
+    let schema = "package lib\n#S: {one: int, two?: string}\n#List: [...#S]\n";
+    let client =
+        "package p\nimport \"example.org/test/lib\"\nx: lib.#S & {}\ny: lib.#List & [{}, {}]\n";
+    fs::create_dir(dir.join("lib")).unwrap();
+    fs::write(dir.join("lib/schema.cue"), schema).unwrap();
+    fs::write(dir.join("a.cue"), client).unwrap();
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let a = format!("{root}/a.cue");
+    let b = format!("{root}/lib/schema.cue");
+    let replies = module_session(
+        &dir,
+        &[
+            open(&b, schema, 1),
+            request("imports", "references", &b, 0, 9),
+            open(&a, client, 1),
+            request("start", "completion", &a, 2, 3),
+            request("right", "completion", &a, 2, 12),
+            request("second", "completion", &a, 3, 21),
+            request("list", "hover", &a, 3, 21),
+        ],
+    );
+    fs::remove_dir_all(dir).unwrap();
+    let result = |id: &str| response(&replies, id);
+    assert_eq!(
+        result("imports"),
+        &json!([location(&b, 0, 8, 11), location(&a, 1, 7, 29)])
+    );
+    for (id, suffix) in [("start", ": "), ("right", ""), ("second", "")] {
+        let items = result(id)["items"].as_array().unwrap();
+        let fields = items
+            .iter()
+            .filter(|item| item["kind"] == 5)
+            .map(|item| item["textEdit"]["newText"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            fields,
+            [format!("one{suffix}"), format!("two{suffix}")],
+            "{id}"
+        );
+    }
+    assert_eq!(
+        result("list")["contents"]["value"],
+        "Unified with: `[...{one: int, two?: string}]`"
+    );
+}
+
+#[test]
 fn imported_field_navigation_and_overlays() {
     use std::fs;
     let dir = std::env::temp_dir().join(format!("cuecue lsp {}", std::process::id()));

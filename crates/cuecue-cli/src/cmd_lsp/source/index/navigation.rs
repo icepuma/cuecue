@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 pub(in super::super) enum Role {
     Declaration,
     Import(Id),
+    ImportPath,
     Alias,
     Reference,
     Element,
@@ -130,7 +131,7 @@ impl<'a> Index<'a> {
 
     fn active_site(&self, method: &str) -> Option<&Site> {
         self.sites.as_ref()?.iter().find(|s| {
-            if s.role == Role::Element {
+            if matches!(s.role, Role::Element | Role::ImportPath) {
                 return false;
             }
             let Some(at) = self.files[s.file].at else {
@@ -191,6 +192,9 @@ impl<'a> Index<'a> {
         let mut unmapped = false;
         let mut seen = HashSet::new();
         for site in sites {
+            if rename && site.role == Role::ImportPath {
+                continue;
+            }
             if definition {
                 if !site.declaration() || !targets.contains(&site.node) {
                     continue;
