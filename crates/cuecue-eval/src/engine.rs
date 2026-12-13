@@ -166,8 +166,8 @@ pub struct Engine {
     /// The nodes of reference chains (Go's `RefNode`s), indexed by [`crate::store::RefId`];
     /// index 0 is the empty chain.
     pub(crate) refs: Vec<crate::store::RefNode>,
-    /// The conjunct being evaluated was reached through a cycle (Go's `OpContext.ci`).
-    pub(crate) ci_cyclic: bool,
+    /// Reference chain of the active cyclic conjunct (Go's `OpContext.ci`).
+    pub(crate) cycle_refs: Option<crate::store::RefId>,
     /// The state of vertices one of whose tasks is evaluating, innermost last (see
     /// `sched.rs`): Go's `nodeContext` is shared, so a lookup can run the tasks not started.
     pub(crate) parked: Vec<crate::engine::unify::NodeCtx>,
@@ -258,7 +258,7 @@ impl Engine {
                 next: crate::store::RefId(0),
                 depth: 0,
             }],
-            ci_cyclic: false,
+            cycle_refs: None,
             parked: Vec::new(),
             field_start: 0,
             builtin_source: Pos::NONE,

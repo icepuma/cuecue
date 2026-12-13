@@ -103,6 +103,10 @@ impl CloseCtx {
         self.cycle == CycleType::Cyclic
     }
 
+    pub(crate) fn cycle_refs(&self) -> Option<RefId> {
+        self.is_cyclic().then_some(self.refs)
+    }
+
     /// Go's `setOptional`: an optional field, pattern constraint or disjunction term may go
     /// round a cycle once more.
     pub(crate) fn set_optional(&mut self) {
@@ -285,7 +289,7 @@ pub(crate) enum PostCheck {
         env: EnvId,
         expr: ExprId,
         expect_error: bool,
-        cyclic: bool,
+        cycle_refs: Option<RefId>,
         chain: Vec<VertexId>,
     },
     /// A pending child was frozen by recursive validation. A later

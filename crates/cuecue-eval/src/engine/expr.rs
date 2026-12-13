@@ -23,6 +23,7 @@ pub(super) enum ReadMode {
     Schema,
     ErrorArgument,
     BottomCheck,
+    Selector,
     FieldSet,
     ForSource,
     DynamicKey,
@@ -288,7 +289,9 @@ impl Engine {
                     && let Ir::Unify(template, _) = *self.prog.ir(e)
                     && let [Some(a), Some(b)] =
                         envs.map(|scope| self.inline_ref_target(template, scope, &mut 64))
-                    && (a != b || self.has_disjunct_conjunct(a))
+                    && (a != b
+                        || self.has_disjunct_conjunct(a)
+                        || (self.cycle_refs.is_none() && self.repeated_template(template, a, refs)))
                 {
                     cur = next;
                     continue;
@@ -327,7 +330,7 @@ impl Engine {
         if refs.0 != 0 {
             let close = &mut self.store.vm(t).conjuncts[0].close;
             close.refs = refs;
-            if self.ci_cyclic {
+            if self.cycle_refs.is_some() {
                 close.cycle = crate::store::CycleType::Cyclic;
             }
         }
@@ -335,6 +338,25 @@ impl Engine {
         self.store.vm(t).is_disjunct = true; // not part of paths
         self.store.mark_temp(t, e);
         Ok(t)
+    }
+
+    // A selector resolving the same template again is checked by
+    // detect_cycle when the template is inserted. Let it propagate the
+    // cycle to the next selection before stopping a cyclic instantiation.
+    fn repeated_template(
+        &self,
+        template: ExprId,
+        target: VertexId,
+        mut refs: crate::store::RefId,
+    ) -> bool {
+        while refs.0 != 0 {
+            let r = self.refs[refs.0 as usize];
+            if r.x == template && r.arc == target {
+                return true;
+            }
+            refs = r.next;
+        }
+        false
     }
 
     fn inline_selector(&self, mut sel: ExprId, base: ExprId) -> Option<ExprId> {

@@ -2092,6 +2092,48 @@ b: error("bad \(a)")"#,
     }
 
     #[test]
+    fn selector_reads_the_field_set_before_the_cycle_is_final() {
+        let errors = export_diagnostics("X:{a:b.a,b:X & {}}");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].path, "X.b.b");
+        assert_eq!(errors[0].msg, "structural cycle");
+        assert_eq!(errors[1].path, "X.b.a");
+        assert_eq!(errors[1].msg, "undefined field: a");
+        assert_eq!(errors[1].positions, ["./x.cue:1:8", "./x.cue:1:10"]);
+
+        let errors = export_diagnostics("X:{b:X & {},a:b.a}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].path, "X.b.b");
+        assert_eq!(errors[0].msg, "structural cycle");
+    }
+
+    #[test]
+    fn inline_cycle_keeps_the_input_constraint() {
+        let errors =
+            export_diagnostics("f:{in:number,out:in+1}\na:(f & {in:b}).out\nb:(f & {in:a}).out");
+        let input = errors.iter().find(|e| e.path == "in").unwrap();
+        assert_eq!(input.msg, "non-concrete value number in operand to +");
+        assert_eq!(
+            input.positions,
+            ["./x.cue:1:18", "./x.cue:1:7", "./x.cue:3:12"]
+        );
+    }
+
+    #[test]
+    fn mutual_inline_recursion_keeps_both_template_sources() {
+        let errors = export_diagnostics(
+            "f2:(f & {n:2}).out\nfRec:{nn:int,out:(f & {n:nn}).out}\nf:{n:int,out:(fRec & {nn:n-1}).out}",
+        );
+        let sources: Vec<_> = errors
+            .iter()
+            .filter(|e| e.msg == "structural cycle")
+            .flat_map(|e| &e.positions)
+            .map(String::as_str)
+            .collect();
+        assert_eq!(sources, ["./x.cue:2:19", "./x.cue:3:15"]);
+    }
+
+    #[test]
     fn inline_cycles_follow_unevaluated_let_bindings() {
         for (src, path, pos, total) in [
             (

@@ -114,9 +114,9 @@ impl Engine {
             } => {
                 let outer = std::mem::replace(&mut self.copying, chain);
                 if matches!(self.prog.ir(e), Ir::List { .. }) {
-                    let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                    let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
                     self.add_list(ctx, e, env, close);
-                    self.ci_cyclic = outer;
+                    self.cycle_refs = outer;
                 } else if self.is_task(e) {
                     self.eval_task(ctx, e, env, close);
                 } else {

@@ -177,9 +177,18 @@ impl Engine {
             .as_ref()
             .is_some_and(|e| e.pending_structural_cycle)
         {
+            // Completing a dynamic conjunction may force the cycle while
+            // the operand is still the active source.
+            let source = self
+                .operand_source
+                .filter(|(w, _)| *w == v)
+                .map_or(crate::ir::Pos::NONE, |(_, pos)| pos);
             self.add_err(
                 v,
-                Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle").arc(),
+                Bottom::new(crate::error::ErrCode::StructuralCycle, "structural cycle")
+                    .at(source)
+                    .primary_if_placed()
+                    .arc(),
             );
         }
         self.inherit_requirements(v);

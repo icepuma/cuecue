@@ -103,9 +103,9 @@ impl Engine {
                 if let Some(Pending::Comp { comp, env, close }) = &comps[i]
                     && !others.is_empty()
                 {
-                    let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                    let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
                     producers[i] = self.waits(ctx.v, i, comp, *env, &others);
-                    self.ci_cyclic = outer;
+                    self.cycle_refs = outer;
                     if producers[i].is_some() {
                         waiting.push(i);
                         continue;

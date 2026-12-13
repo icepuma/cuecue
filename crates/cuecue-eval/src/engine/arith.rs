@@ -119,7 +119,7 @@ impl Engine {
                 env,
                 expr,
                 expect_error,
-                cyclic: self.ci_cyclic,
+                cycle_refs: self.cycle_refs,
                 chain: self.copying.clone(),
             });
     }
@@ -131,7 +131,7 @@ impl Engine {
             return;
         };
         for check in std::mem::take(&mut extra.post_checks) {
-            let (env, expr, expect_error, cyclic, chain) = match check {
+            let (env, expr, expect_error, cycle_refs, chain) = match check {
                 PostCheck::Frozen { path, error } => {
                     if let Some(w) = path
                         .into_iter()
@@ -146,11 +146,11 @@ impl Engine {
                     env,
                     expr,
                     expect_error,
-                    cyclic,
+                    cycle_refs,
                     chain,
-                } => (env, expr, expect_error, cyclic, chain),
+                } => (env, expr, expect_error, cycle_refs, chain),
             };
-            let cyclic = std::mem::replace(&mut self.ci_cyclic, cyclic);
+            let cycle_refs = std::mem::replace(&mut self.cycle_refs, cycle_refs);
             let chain = std::mem::replace(&mut self.copying, chain);
             let value = self.eval_expr(expr, env);
             let failed = match self.concrete(&value) {
@@ -159,7 +159,7 @@ impl Engine {
                 _ => false,
             };
             self.copying = chain;
-            self.ci_cyclic = cyclic;
+            self.cycle_refs = cycle_refs;
             if failed != expect_error {
                 let msg = format!(
                     "circular dependency in evaluation of conditionals: {} changed after evaluation",

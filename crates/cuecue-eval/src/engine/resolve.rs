@@ -365,7 +365,7 @@ impl Engine {
             let outer = self
                 .operand_source
                 .replace((self.store.deref(w), self.prog.pos(x)));
-            self.process_ref(w, None);
+            self.process_ref(w, Some(super::expr::ReadMode::Selector));
             // If an outer operand is already evaluating this node, its
             // lookup owns the disjunction and any missing-field error.
             let owner = self.store.deref(w);
@@ -407,7 +407,7 @@ impl Engine {
         let mut v = self.store.deref(w);
         loop {
             let status = self.store.v(v).status;
-            if !self.ci_cyclic && status < Status::Expanded {
+            if self.cycle_refs.is_none() && status < Status::Expanded {
                 self.store.vm(v).extra().looked_up = true;
             }
             if status == Status::Unprocessed || self.store.v(v).has_deferred_tasks() {

@@ -351,7 +351,7 @@ impl Engine {
         }
         let first_read = self.blocked_reads.len();
         if resume && let Some(ctx) = self.store.vm(v).extra().deferred_tasks.take() {
-            self.finish_expansion(*ctx, mode.is_some(), first_read);
+            self.finish_expansion(*ctx, mode, first_read);
             self.leave();
             return;
         }
@@ -363,7 +363,13 @@ impl Engine {
         ctx.depth = self.depth(v);
         ctx.stat = crate::engine::stats::NodeStats::new(self.stat_counting(v));
         let conjuncts = self.store.v(v).conjuncts.clone();
-        for c in conjuncts {
+        for mut c in conjuncts {
+            // Go's combineCycleInfo applies the reader's cycle to the
+            // initial conjuncts only, before they schedule their own tasks.
+            if let Some(refs) = self.cycle_refs {
+                c.close.cycle = CycleType::Cyclic;
+                c.close.refs = refs;
+            }
             self.add_conjunct(&mut ctx, c);
         }
         // Go's updateScalar can satisfy scalarKnown before the scheduler
@@ -437,12 +443,12 @@ impl Engine {
         {
             reader.waiting_scalars.push(ctx);
         } else {
-            self.finish_expansion(ctx, mode.is_some(), first_read);
+            self.finish_expansion(ctx, mode, first_read);
         }
         self.leave();
     }
 
-    fn finish_expansion(&mut self, mut ctx: NodeCtx, scalar_known: bool, first_read: usize) {
+    fn finish_expansion(&mut self, mut ctx: NodeCtx, mode: Option<ReadMode>, first_read: usize) {
         let v = ctx.v;
         self.settle(&mut ctx);
         while self.reembed(&mut ctx) {
@@ -473,8 +479,13 @@ impl Engine {
         self.sync_lookups(&mut ctx);
         if ctx.only_cyclic() {
             let node = self.store.v(v);
-            if node.extra.as_ref().is_some_and(|x| x.temp_of.is_some())
-                && node.conjuncts.iter().all(|c| c.close.is_cyclic())
+            // Go asserts structural cycles when processing subfields.
+            // A selector only needs the field set of its operand.
+            if matches!(
+                mode,
+                Some(ReadMode::Selector | ReadMode::Scalar | ReadMode::Concrete)
+            ) || (node.extra.as_ref().is_some_and(|x| x.temp_of.is_some())
+                && node.conjuncts.iter().all(|c| c.close.is_cyclic()))
             {
                 self.store.vm(v).extra().pending_structural_cycle = true;
             } else {
@@ -507,7 +518,7 @@ impl Engine {
         // A nested disjunction blocked on the reader cannot select a default
         // ahead of that reader. Resume it with the outer disjunct active.
         let x = self.store.v(v);
-        if scalar_known
+        if mode.is_some()
             && x.scalar.is_none()
             && x.err.is_none()
             && !ctx.disjunctions.is_empty()
@@ -589,7 +600,7 @@ impl Engine {
                 continue;
             }
             let start = self.blocked_reads.len();
-            crate::engine::grow_stack(|| self.finish_expansion(waiting, false, start));
+            crate::engine::grow_stack(|| self.finish_expansion(waiting, None, start));
             self.blocked_reads.truncate(start);
             self.leave();
         }
@@ -786,14 +797,14 @@ impl Engine {
                 env,
                 close,
             } => {
-                let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
                 self.add_dynamic(ctx, sid, idx, env, close);
-                self.ci_cyclic = outer;
+                self.cycle_refs = outer;
             }
             Pending::Comp { comp, env, close } => {
-                let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+                let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
                 self.run_comprehension(ctx, &comp, env, close);
-                self.ci_cyclic = outer;
+                self.cycle_refs = outer;
             }
         }
     }
@@ -876,9 +887,9 @@ impl Engine {
     }
 
     pub(crate) fn add_expr(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
-        let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+        let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
         self.add_expr_inner(ctx, e, env, close);
-        self.ci_cyclic = outer;
+        self.cycle_refs = outer;
     }
 
     fn schedule_expr(&self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
@@ -1072,7 +1083,7 @@ impl Engine {
         let target = ctx.v;
         let pos = self.prog.pos(e);
         let prior = ctx.resolver.replace((e, close.refs));
-        let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+        let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
         // An inline selection only processes the copied resolver as far
         // as the operand needs it (Go's attemptOnly lookup).
         let outer_attempt = self.attempt_only;
@@ -1082,7 +1093,7 @@ impl Engine {
             .is_some_and(|&a| self.store.v(a).in_temp);
         let resolved = self.parked(ctx, |s| s.resolve_into(e, env, Some(target)));
         self.attempt_only = outer_attempt;
-        self.ci_cyclic = outer;
+        self.cycle_refs = outer;
         ctx.resolver = prior;
         match resolved {
             Ok(Some(w)) => {
@@ -1114,11 +1125,11 @@ impl Engine {
     /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let waits = self.waits.get();
-        let outer = std::mem::replace(&mut self.ci_cyclic, close.is_cyclic());
+        let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
         let prior = std::mem::replace(&mut ctx.expr_refs, close.refs);
         let val = self.parked(ctx, |s| s.eval_expr(e, env));
         ctx.expr_refs = prior;
-        self.ci_cyclic = outer;
+        self.cycle_refs = outer;
         // A provisional cycle contributes no value when the node settles.
         // Its other conjuncts still determine the result and its kind.
         if matches!(&val, Value::Bottom(b) if b.is_placeholder()) {
@@ -1719,8 +1730,11 @@ impl Engine {
             return;
         }
         // Copies between fields of the same inline expression are checked
-        // by detect_cycle and the destination's own arc map.
+        // by detect_cycle and the destination's own arc map. A reference
+        // marked cyclic can still contribute to a node with independent
+        // constraints. The copied fields inherit the cycle.
         if self.copying.contains(&w)
+            && !(close.is_cyclic() && ctx.noncyclic && ctx.has_non_cycle)
             && self
                 .inline_root(w)
                 .is_none_or(|root| self.inline_root(ctx.v) != Some(root))
