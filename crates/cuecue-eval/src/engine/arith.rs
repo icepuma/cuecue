@@ -116,7 +116,7 @@ impl Engine {
         }
         self.store
             .vm(v)
-            .extra()
+            .checks_mut()
             .post_checks
             .push(PostCheck::Comparison {
                 env,
@@ -130,10 +130,16 @@ impl Engine {
     /// Check error status after the fields are complete. A constraint
     /// becoming concrete is valid even if it originally matched `_|_`.
     pub(super) fn run_post_checks(&mut self, v: VertexId) {
-        let Some(extra) = &mut self.store.vm(v).extra else {
+        let Some(checks) = self
+            .store
+            .vm(v)
+            .extra
+            .as_mut()
+            .and_then(|e| e.checks.as_mut())
+        else {
             return;
         };
-        for check in std::mem::take(&mut extra.post_checks) {
+        for check in std::mem::take(&mut checks.post_checks) {
             let (env, expr, expect_error, cycle_refs, chain) = match check {
                 PostCheck::Frozen { path, error } => {
                     if let Some(w) = path

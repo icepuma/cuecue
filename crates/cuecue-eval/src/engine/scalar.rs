@@ -347,7 +347,7 @@ impl Engine {
                 (Some(r), _) => KindExpr::Range(r),
                 (None, Value::Basic(k)) => KindExpr::Basic(*k),
                 (None, Value::Bound(..) | Value::Validator(_)) => {
-                    vx.extra().kind_constraint = Some(val.clone());
+                    vx.checks_mut().kind_constraint = Some(val.clone());
                     KindExpr::Constraint
                 }
                 _ => KindExpr::Scalar,
@@ -447,7 +447,7 @@ impl Engine {
             KindExpr::Basic(k) => return k.name(),
             KindExpr::Range(r) => return self.prog.ranges[&r].to_owned(),
             KindExpr::Constraint => {
-                if let Some(c) = vx.extra.as_ref().and_then(|e| e.kind_constraint.clone()) {
+                if let Some(c) = vx.checks().and_then(|e| e.kind_constraint.clone()) {
                     return self.fmt_value(&c);
                 }
             }
@@ -486,7 +486,7 @@ impl Engine {
                 };
                 if let Some(op) = cmp {
                     if self.bound_holds(op, cv, ev).unwrap_or(false) {
-                        let cs = &mut self.store.vm(v).extra().constraints;
+                        let cs = &mut self.store.vm(v).checks_mut().constraints;
                         cs.remove(i);
                         cs.push((c, pos));
                     }
@@ -508,7 +508,7 @@ impl Engine {
                 {
                     return;
                 }
-                if let Some(slot) = self.store.vm(v).extra().constraints.get_mut(i) {
+                if let Some(slot) = self.store.vm(v).checks_mut().constraints.get_mut(i) {
                     *slot = (c, pos);
                 }
                 return;
@@ -520,7 +520,7 @@ impl Engine {
             {
                 if *eo == BoundOp::Ne {
                     if !self.bound_holds(*co, ev, cv).unwrap_or(false) {
-                        self.store.vm(v).extra().constraints[i] = (c, pos);
+                        self.store.vm(v).checks_mut().constraints[i] = (c, pos);
                         return;
                     }
                 } else if !self.bound_holds(*eo, cv, ev).unwrap_or(false) {
@@ -528,7 +528,7 @@ impl Engine {
                 }
             }
         }
-        self.store.vm(v).extra().constraints.push((c, pos));
+        self.store.vm(v).checks_mut().constraints.push((c, pos));
     }
 
     fn same_constraint(&mut self, a: &Value, b: &Value) -> bool {

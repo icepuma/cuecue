@@ -464,9 +464,9 @@ impl Engine {
         // Project both sides through the same child scopes as the declarations.
         let label = self.store.v(v).label;
         if let Some(parent) = self.field_parent(v)
-            && let Some(extra) = &self.store.v(parent).extra
+            && let Some(checks) = self.store.v(parent).checks()
         {
-            for &(new, old) in &extra.aliases {
+            for &(new, old) in &checks.aliases {
                 let new = self.groups.child(new, label);
                 let old = self.groups.child(old, label);
                 if new != old && !new.is_none() && !old.is_none() {
@@ -495,7 +495,7 @@ impl Engine {
                 break;
             }
         }
-        self.store.vm(v).extra().aliases = aliases;
+        self.store.vm(v).checks_mut().aliases = aliases;
     }
 
     pub(super) fn add_allowed(&mut self, v: VertexId, new: GroupId, a: &Allowed) -> bool {
@@ -666,8 +666,8 @@ impl Engine {
                 }
             }
         }
-        if !errs.is_empty() || self.store.v(v).extra.is_some() {
-            self.store.vm(v).extra().close_errs = errs;
+        if !errs.is_empty() || self.store.v(v).checks().is_some() {
+            self.store.vm(v).checks_mut().close_errs = errs;
         }
     }
 

@@ -886,8 +886,8 @@ impl Engine {
             .iter()
             .map(|p| (Some(p.filter), 0, p.value, p.env));
         let rest = node
-            .extra
-            .iter()
+            .checks()
+            .into_iter()
             .flat_map(|e| e.list_rest.iter().zip(&e.list_rest_start))
             .map(|(&(expr, env, _), &start)| (None, start, expr, env));
         for (filter, start, expr, env) in fields.chain(rest).collect::<Vec<_>>() {
@@ -987,7 +987,7 @@ impl Engine {
         {
             return Some(child.clone());
         }
-        let close_errs = x.extra.as_ref().map_or_default(|e| e.close_errs.as_slice());
+        let close_errs = x.checks().map_or_default(|e| e.close_errs.as_slice());
         // Go's `completeAllArcs`: the first error of a field, before `checkTypos` marks the
         // fields closedness does not allow.
         // A fatal error is the vertex's error (`AddChildError` sets the `BaseValue`) and

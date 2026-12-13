@@ -390,7 +390,7 @@ impl Engine {
                 Decl::Pattern { filter, value } => {
                     let mut pc = close;
                     pc.set_optional();
-                    let ex = self.store.vm(v).extra();
+                    let ex = self.store.vm(v).checks_mut();
                     ex.patterns.push(Pattern {
                         filter,
                         value,

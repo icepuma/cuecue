@@ -947,8 +947,7 @@ impl Engine {
         let rest = self
             .store
             .v(v)
-            .extra
-            .as_ref()
+            .checks()
             .map_or_else(Vec::new, |e| e.list_rest.clone());
         if rest.is_empty() {
             return A::Top;

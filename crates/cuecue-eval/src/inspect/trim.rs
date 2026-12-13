@@ -275,8 +275,7 @@ impl Runtime {
             .eng
             .store
             .v(w)
-            .extra
-            .as_ref()
+            .checks()
             .map_or_else(Default::default, |e| {
                 (e.list_rest.clone(), e.list_rest_start.clone())
             });

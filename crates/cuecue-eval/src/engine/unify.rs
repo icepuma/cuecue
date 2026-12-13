@@ -713,10 +713,7 @@ impl Engine {
         self.apply_patterns(v, &mut ctx.applied_patterns);
         self.apply_list_rest(v, arcs, rest);
         let x = self.store.v(v);
-        ctx.applied_list = (
-            x.arcs.len(),
-            x.extra.as_ref().map_or(0, |e| e.list_rest.len()),
-        );
+        ctx.applied_list = (x.arcs.len(), x.checks().map_or(0, |e| e.list_rest.len()));
         // Recover the declarations merged by the previous step. Even in a
         // disjunct, checkTypos follows completeAllArcs because a field that
         // is later rejected can still cause reads of its siblings.
@@ -2473,8 +2470,10 @@ impl Engine {
             self.meet(v, Value::Basic(wx.kind), wx.kind_pos, close.def.id);
         }
         if let Some(ex) = &wx.extra {
-            for (c, p) in ex.constraints.clone() {
-                self.meet(v, c, p, close.def.id);
+            if let Some(checks) = &ex.checks {
+                for (c, p) in &checks.constraints {
+                    self.meet(v, c.clone(), *p, close.def.id);
+                }
             }
             for a in &ex.allowed {
                 self.ensure_groups(v, a.group);

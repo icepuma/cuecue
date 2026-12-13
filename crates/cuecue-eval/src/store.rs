@@ -308,10 +308,31 @@ pub(crate) enum PostCheck {
     },
 }
 
-/// Rarely used vertex state, boxed to keep [`Vertex`] small.
+/// Keep validation data separate so that scheduling a field, list or
+/// disjunction alone does not allocate its constraint collections.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Validation {
+    pub post_checks: Vec<PostCheck>,
+    pub patterns: Vec<Pattern>,
+    /// Repeated references under distinct recursively closed groups.
+    pub aliases: Vec<(GroupId, GroupId)>,
+    /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
+    pub constraints: Vec<(Value, Pos)>,
+    /// `...T` element constraints of open lists.
+    pub list_rest: Vec<(ExprId, EnvId, CloseCtx)>,
+    /// `...T` element constraints with the index they start at.
+    pub list_rest_start: Vec<u32>,
+    /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
+    /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
+    pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
+    /// The bound or validator that is the [`Vertex::kind_expr`].
+    pub kind_constraint: Option<Value>,
+}
+
+/// Additional state for expanded vertices.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
-    pub post_checks: Vec<PostCheck>,
+    pub checks: Option<Box<Validation>>,
     /// The product whose scalar read depends on this disjunction's default.
     pub default_attempt: Option<VertexId>,
     /// External wait inherited from a partial product.
@@ -364,14 +385,7 @@ pub(crate) struct Extra {
     /// Comprehensions (by body) that last waited on another vertex still being evaluated,
     /// with the fields they declare: Go's pending arcs whose parent task is blocked.
     pub blocked: Vec<(ExprId, VertexId, Vec<Label>)>,
-    pub patterns: Vec<Pattern>,
     pub allowed: Vec<Allowed>,
-    /// Repeated references under distinct recursively closed groups.
-    pub aliases: Vec<(GroupId, GroupId)>,
-    /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
-    pub constraints: Vec<(Value, Pos)>,
-    /// `...T` element constraints of open lists.
-    pub list_rest: Vec<(ExprId, EnvId, CloseCtx)>,
     pub disjuncts: Vec<Disjunct>,
     /// For disjunct vertices: the term chosen for each disjunction.
     pub choices: Vec<(DisjKey, u32)>,
@@ -386,9 +400,6 @@ pub(crate) struct Extra {
     /// For disjunct vertices entered with no default mode: the mode their own disjunctions
     /// gave them on coming down to one result (Go sets the disjunct node's `defaultMode`).
     pub own_mode: Option<crate::kind::DefaultMode>,
-    /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
-    /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
-    pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
     /// An operand reference not reached through a cycle read the vertex while it was not yet
     /// evaluated (Go's `processRef` setting `hasNonCycle`): a lookup counts as new structure.
     pub looked_up: bool,
@@ -401,8 +412,6 @@ pub(crate) struct Extra {
     pub previous: Option<VertexId>,
     /// The kinds of the conjuncts conflict (Go's `nodeContext.kind == BottomKind`).
     pub kind_conflict: bool,
-    /// The bound or validator that is the [`Vertex::kind_expr`].
-    pub kind_constraint: Option<Value>,
     /// Struct literals unified in, in order.
     pub structs: Vec<StructRec>,
     pub let_arcs: Vec<LetArc>,
@@ -415,8 +424,6 @@ pub(crate) struct Extra {
     pub max_list_len: u32,
     /// The first struct or list literal unified in (how Go names the value in messages).
     pub literal: Option<ExprId>,
-    /// `...T` element constraints with the index they start at.
-    pub list_rest_start: Vec<u32>,
     /// Where the positions of the scalar start in `Vertex::pos`: those before are of the
     /// types noted earlier, which are no part of the scalar (Go's `n.scalar`).
     pub scalar_from: u32,
@@ -534,6 +541,14 @@ impl Vertex {
         self.extra.get_or_insert_with(Box::default)
     }
 
+    pub(crate) fn checks(&self) -> Option<&Validation> {
+        self.extra.as_ref()?.checks.as_deref()
+    }
+
+    pub(crate) fn checks_mut(&mut self) -> &mut Validation {
+        self.extra().checks.get_or_insert_default()
+    }
+
     pub(crate) fn failed_cycle(&self) -> bool {
         self.extra.as_ref().is_some_and(|e| e.failed_cycle)
     }
@@ -563,7 +578,7 @@ impl Vertex {
     }
 
     pub(crate) fn patterns(&self) -> &[Pattern] {
-        self.extra.as_ref().map_or(&[], |e| &e.patterns)
+        self.checks().map_or(&[], |e| &e.patterns)
     }
 
     /// Go's nodeContext.disjuncts: nested cross products still use evaluation order.
@@ -586,7 +601,7 @@ impl Vertex {
     }
 
     pub(crate) fn constraints(&self) -> &[(Value, Pos)] {
-        self.extra.as_ref().map_or(&[], |e| &e.constraints)
+        self.checks().map_or(&[], |e| &e.constraints)
     }
 
     pub(crate) fn allowed(&self) -> &[Allowed] {

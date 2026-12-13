@@ -373,13 +373,14 @@ impl Engine {
         if node.err.as_ref().is_none_or(|b| b.close_check)
             && let Some(ex) = &node.extra
             && ex.child_err.as_ref().is_none_or(|(_, b)| b.close_check)
-            && let Some((a, b)) = ex.close_errs.first()
+            && let Some(checks) = &ex.checks
+            && let Some((a, b)) = checks.close_errs.first()
         {
             let mut err = b.clone();
-            if ex.close_errs.len() > 1 {
+            if checks.close_errs.len() > 1 {
                 std::sync::Arc::make_mut(&mut err)
                     .children
-                    .extend(ex.close_errs.iter().skip(1).map(|(_, b)| b.clone()));
+                    .extend(checks.close_errs.iter().skip(1).map(|(_, b)| b.clone()));
             }
             let failure = (*a, err);
             let x = self.store.vm(v);

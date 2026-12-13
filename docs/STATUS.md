@@ -458,9 +458,11 @@ output differences below now match Go CUE v0.18.0. Six inputs timed out at that 
 - [x] Check all three original issue 4603 inputs in Rust with bounded work.
       Go times out on these inputs. Keep the four Go timeouts visible as
       failures in the strict comparison.
-- [ ] Issue 4531 large still needs work. The debug comparison with sharing
-      matched 2,358 of 2,363 inputs. Rust exceeded ten seconds on this input.
-      Go exceeded ten seconds on the other four.
+- [x] Issue 4531 large matched Go in a separate debug run after moving
+      validation data out of ordinary vertices. It exported 2,257,823 bytes
+      in 9.63 seconds. The sampled peak was 2,593 MiB. The previous full
+      comparison matched 2,358 of 2,363 inputs, including one Rust timeout
+      on this case among the five differences.
 
 ### Not started
 

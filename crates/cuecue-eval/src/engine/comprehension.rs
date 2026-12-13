@@ -265,7 +265,7 @@ impl Engine {
                 .arc();
                 self.store
                     .vm(owner)
-                    .extra()
+                    .checks_mut()
                     .post_checks
                     .push(PostCheck::Frozen { path, error });
             }

@@ -80,7 +80,7 @@ impl Engine {
             if let Some(t) = t {
                 let mut rc = close;
                 rc.set_optional();
-                let ex = self.store.vm(v).extra();
+                let ex = self.store.vm(v).checks_mut();
                 ex.list_rest.push((t, env2, rc));
                 ex.list_rest_start.push(n);
             }
@@ -133,7 +133,7 @@ impl Engine {
 
     /// Applies `...T` constraints to the elements they cover.
     pub(crate) fn apply_list_rest(&mut self, v: VertexId, old_arcs: usize, old_rest: usize) {
-        let Some(ex) = self.store.v(v).extra.as_ref() else {
+        let Some(ex) = self.store.v(v).checks() else {
             return;
         };
         if ex.list_rest.is_empty() {

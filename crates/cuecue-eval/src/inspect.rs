@@ -570,8 +570,7 @@ impl Runtime {
         let x = self.eng.store.v(w);
         let ellipsis = x.is_list && x.list_open;
         let rest = x
-            .extra
-            .as_ref()
+            .checks()
             .map_or_else(Default::default, |e| e.list_rest.clone());
         let mut conj: Vec<Conjunct> = rest
             .into_iter()
