@@ -1,5 +1,7 @@
 //! Go type sets. A union adds alternatives. An interface intersects
 //! its embedded sets and collects their method requirements.
+mod infer;
+pub(in crate::getgo::check) use infer::selector_error;
 mod methods;
 mod union;
 use super::{Checker, Expr, Extractor, FieldList, File, Package, Spec, Token, application, token};
@@ -19,21 +21,15 @@ pub(in crate::getgo) fn render_constraint(
     params: &BTreeMap<&str, &Expr>,
 ) -> bool {
     let invalid = BTreeSet::new();
-    let ty = Ty {
-        e,
-        pkg,
-        file,
-        x: x.unparen(),
-        invalid: &invalid,
-        args: Rc::default(),
-        bounds: Rc::new(params.iter().map(|(&n, &t)| (n, (pkg, file, t))).collect()),
-    };
+    let mut ty = Ty::new(e, pkg, file, x, &invalid);
+    ty.bounds = Rc::new(params.iter().map(|(&n, &t)| (n, (pkg, file, t))).collect());
     (ty.named().is_some() && ty.underlying().interface())
         || ty.set().strictly_comparable(&mut BTreeSet::new())
 }
 
 #[derive(Clone)]
 struct Ty<'a> {
+    signature: Option<&'a crate::go::ast::FuncType>,
     e: &'a Extractor<'a>,
     pkg: &'a Package,
     file: &'a File,
@@ -59,21 +55,33 @@ impl<'a> Ty<'a> {
             return arg.clone();
         }
         Self {
+            signature: None,
             x: x.unparen(),
             ..self.clone()
         }
     }
 
-    fn rebind(&self, pkg: &'a Package, file: &'a File, x: &'a Expr) -> Self {
+    fn new(
+        e: &'a Extractor<'a>,
+        pkg: &'a Package,
+        file: &'a File,
+        x: &'a Expr,
+        invalid: &'a BTreeSet<*const Expr>,
+    ) -> Self {
         Self {
-            invalid: self.invalid,
-            e: self.e,
+            e,
             pkg,
             file,
             x: x.unparen(),
+            invalid,
+            signature: None,
             bounds: Rc::default(),
             args: Rc::default(),
         }
+    }
+
+    fn rebind(&self, pkg: &'a Package, file: &'a File, x: &'a Expr) -> Self {
+        Self::new(self.e, pkg, file, x, self.invalid)
     }
 
     fn bound(&self) -> Option<Self> {
@@ -88,8 +96,13 @@ impl<'a> Ty<'a> {
     }
 
     fn named(&self) -> Option<(&'a Package, &'a str)> {
+        if self.signature.is_some() {
+            return None;
+        }
         match application(self.x).0 {
-            Expr::Ident(n) if !self.bounds.contains_key(n.name.as_str()) => {
+            Expr::Ident(n)
+                if n.name_pos != token::NO_POS && !self.bounds.contains_key(n.name.as_str()) =>
+            {
                 if self.pkg.type_spec(&n.name).is_some() {
                     return Some((self.pkg, &n.name));
                 }
@@ -154,7 +167,13 @@ impl<'a> Ty<'a> {
     // Preserve aliases in diagnostics. Identity resolves aliases, including
     // the two predeclared aliases rune and byte, and scopes named types.
     fn format(&self, full: bool, identity: bool) -> String {
+        if let Some(sig) = self.signature {
+            return format!("func{}", methods::signature(self, sig, identity));
+        }
         match self.x {
+            Expr::Ellipsis { elt: Some(x), .. } => {
+                return format!("[]{}", self.at(x).format(full, identity));
+            }
             Expr::FuncType(sig) if identity => {
                 return format!("func{}", methods::signature(self, sig, true));
             }
@@ -215,6 +234,9 @@ impl<'a> Ty<'a> {
                     .into(),
                 );
             }
+            if let Expr::Ident(n) = x {
+                return Some(n.name.clone());
+            }
             None
         })
     }
@@ -238,6 +260,9 @@ impl<'a> Ty<'a> {
     }
 
     fn comparable(&self, strict: bool, seen: &mut BTreeSet<*const Expr>) -> bool {
+        if self.signature.is_some() {
+            return false;
+        }
         if !seen.insert(self.x) {
             return true;
         }
@@ -405,6 +430,7 @@ impl<'a> Ty<'a> {
 }
 
 pub(super) enum Check<'a> {
+    Call(&'a Expr),
     Value(&'a Expr),
     Key(&'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
@@ -463,6 +489,7 @@ impl Pending<'_> {
             errors,
         };
         match self.check {
+            Check::Call(t) => c.call(t),
             Check::Value(t) => c.value(t),
             Check::Key(t) => c.map_key(t),
             Check::Arguments(p, f, l, a) => c.verify(p, f, l, a),
@@ -479,13 +506,8 @@ impl Context<'_> {
     }
     fn ty<'s>(&'s self, x: &'s Expr) -> Ty<'s> {
         Ty {
-            invalid: self.invalid,
-            e: self.e,
-            pkg: self.pkg,
-            file: self.file,
-            x: x.unparen(),
             bounds: self.bounds.clone(),
-            args: Rc::default(),
+            ..Ty::new(self.e, self.pkg, self.file, x, self.invalid)
         }
     }
 

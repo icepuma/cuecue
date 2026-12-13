@@ -1,0 +1,277 @@
+//! Types of expressions supplied to a generic call. A variable initialized
+//! by a constant takes its default type, while a const preserves its kind.
+use super::{Actual, BTreeSet, Expr, FuncType, Token, Ty, application, components, token};
+use crate::{
+    getgo::{Package, check::types::function},
+    go::ast::Ident,
+};
+use std::sync::LazyLock;
+
+pub(super) fn rank(kind: &str) -> Option<usize> {
+    ["int", "rune", "float", "complex"]
+        .iter()
+        .position(|&s| s == kind)
+}
+
+fn basic(name: &str) -> Option<&'static Expr> {
+    static TYPES: LazyLock<[Expr; 8]> = LazyLock::new(|| {
+        [
+            "int",
+            "rune",
+            "float64",
+            "complex128",
+            "string",
+            "bool",
+            "nil",
+            "byte",
+        ]
+        .map(|s| {
+            Expr::Ident(Ident {
+                name_pos: token::NO_POS,
+                name: s.into(),
+            })
+        })
+    });
+    TYPES
+        .iter()
+        .find(|x| matches!(x,Expr::Ident(n) if n.name==name))
+}
+
+impl<'a> Ty<'a> {
+    // Instantiate *E with the type of the operand of & or new.
+    fn pointer(self) -> Self {
+        static POINTER: LazyLock<Expr> = LazyLock::new(|| Expr::Star {
+            star: token::NO_POS,
+            x: Box::new(Expr::Ident(Ident {
+                name_pos: token::NO_POS,
+                name: "E".into(),
+            })),
+        });
+        let mut ty = self.rebind(self.pkg, self.file, &POINTER);
+        std::rc::Rc::make_mut(&mut ty.args).insert("E", self);
+        ty
+    }
+
+    fn symbol(&self, expr: &'a Expr) -> Option<(&'a Package, &'a str)> {
+        match expr {
+            Expr::Ident(n) => {
+                if crate::getgo::exported(&n.name) {
+                    for p in self.file.dot_imports(self.e) {
+                        if p.value_decl(&n.name).is_some() || function(p, &n.name).is_some() {
+                            return Some((p, &n.name));
+                        }
+                    }
+                }
+                Some((self.pkg, &n.name))
+            }
+            Expr::Selector { x, sel } => Some((
+                self.e
+                    .packages
+                    .get(self.file.imports.get(self.file.text(x))?)?,
+                &sel.name,
+            )),
+            _ => None,
+        }
+    }
+
+    pub(super) fn function(&self, fun: &'a Expr) -> Option<(Self, &'a FuncType)> {
+        let (pkg, name) = self.symbol(application(fun.unparen()).0)?;
+        let (file, sig) = function(pkg, name)?;
+        Some((self.rebind(pkg, file, fun), sig))
+    }
+
+    pub(super) fn values(&self, seen: &mut BTreeSet<*const Expr>) -> Option<Vec<Actual<'a>>> {
+        if !seen.insert(self.x) {
+            return None;
+        }
+        let result = stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || self.resolve(seen));
+        seen.remove(&std::ptr::from_ref(self.x));
+        result
+    }
+
+    pub(super) fn single(&self, seen: &mut BTreeSet<*const Expr>) -> Option<Actual<'a>> {
+        let mut values = self.values(seen)?;
+        if values.len() == 1 {
+            values.pop()
+        } else {
+            None
+        }
+    }
+
+    fn resolve(&self, seen: &mut BTreeSet<*const Expr>) -> Option<Vec<Actual<'a>>> {
+        let typed = |ty| Actual {
+            x: self.x,
+            ty,
+            untyped: None,
+        };
+        let literal = |kind| {
+            Some(Actual {
+                x: self.x,
+                ty: self.at(basic(match kind {
+                    "float" => "float64",
+                    "complex" => "complex128",
+                    _ => kind,
+                })?),
+                untyped: Some(kind),
+            })
+        };
+        let mut arg = match self.x {
+            Expr::BasicLit(lit) => literal(match lit.kind {
+                Token::Int => "int",
+                Token::Float => "float",
+                Token::Imag => "complex",
+                Token::Char => "rune",
+                Token::String => "string",
+                _ => return None,
+            })?,
+            Expr::Unary {
+                x, op: Token::And, ..
+            } => typed(self.at(x).single(seen)?.ty.pointer()),
+            Expr::FuncLit { typ, .. } => typed(Self {
+                signature: Some(typ),
+                ..self.clone()
+            }),
+            Expr::Selector { x, sel } if !self.file.imports.contains_key(self.file.text(x)) => {
+                let mut owner = self.at(x).single(seen)?.ty.underlying();
+                if let Expr::Star { x, .. } = owner.x {
+                    owner = owner.at(x).underlying();
+                }
+                let Expr::StructType { fields, .. } = owner.x else {
+                    return None;
+                };
+                let field = fields
+                    .list
+                    .iter()
+                    .find(|f| f.names.iter().any(|id| id.name == sel.name))?;
+                typed(owner.at(field.typ.as_ref()?))
+            }
+            Expr::Ident(_) | Expr::Selector { .. } => {
+                let (pkg, name) = self.symbol(self.x)?;
+                if let Some(v) = pkg.value_decl(name) {
+                    if let Some(t) = v.typ {
+                        typed(self.rebind(pkg, v.file, t))
+                    } else {
+                        let init = self.rebind(pkg, v.file, v.initializer?);
+                        let mut val = init
+                            .values(seen)?
+                            .into_iter()
+                            .nth(v.result_index.unwrap_or(0))?;
+                        if v.token == Token::Var {
+                            val.untyped = None;
+                        }
+                        val
+                    }
+                } else {
+                    if let Some((decl, sig)) = self.function(self.x) {
+                        return Some(vec![typed(Self {
+                            signature: Some(sig),
+                            ..decl
+                        })]);
+                    }
+                    literal(match name {
+                        "true" | "false" => "bool",
+                        "nil" => "nil",
+                        "iota" => "int",
+                        _ => return None,
+                    })?
+                }
+            }
+            Expr::CompositeLit { typ: Some(t), .. } | Expr::TypeAssert { typ: Some(t), .. } => {
+                typed(self.at(t))
+            }
+            Expr::Call { fun, args, .. } => {
+                if let Some((owner, sig)) = self.function(fun) {
+                    let decl = self.infer(owner, sig, seen).ok()??;
+                    return Some(
+                        components(sig.results.as_ref()?)
+                            .map(|t| typed(decl.at(t)))
+                            .collect(),
+                    );
+                }
+                match self.pkg.builtin(fun) {
+                    Some("new") => typed(self.at(args.first()?).pointer()),
+                    Some("min" | "max") => {
+                        let mut best = self.at(args.first()?).single(seen)?;
+                        for x in &args[1..] {
+                            let next = self.at(x).single(seen)?;
+                            if best.untyped.is_some()
+                                && (next.untyped.is_none()
+                                    || next.untyped.and_then(rank) > best.untyped.and_then(rank))
+                            {
+                                best = next;
+                            }
+                        }
+                        best
+                    }
+                    Some("make") => typed(self.at(args.first()?)),
+                    Some("append") => self.at(args.first()?).single(seen)?,
+                    Some("len" | "cap" | "copy") => typed(self.at(basic("int")?)),
+                    Some(_) => return None,
+                    _ => {
+                        let ty = self.at(fun);
+                        if ty.named().is_none_or(|(p, n)| p.type_spec(n).is_none())
+                            && !matches!(ty.x,Expr::Ident(n) if self.e.target.basic(&n.name).is_some())
+                            && !matches!(
+                                ty.x,
+                                Expr::ArrayType { .. }
+                                    | Expr::MapType { .. }
+                                    | Expr::Star { .. }
+                                    | Expr::ChanType { .. }
+                                    | Expr::InterfaceType { .. }
+                                    | Expr::FuncType(_)
+                            )
+                        {
+                            return None;
+                        }
+                        typed(ty)
+                    }
+                }
+            }
+            Expr::Unary {
+                x,
+                op: Token::Add | Token::Sub | Token::Xor | Token::Not,
+                ..
+            } => self.at(x).single(seen)?,
+            Expr::Star { x, .. }
+            | Expr::Unary {
+                x,
+                op: Token::Arrow,
+                ..
+            }
+            | Expr::Index { x, .. } => {
+                let u = self.at(x).single(seen)?.ty.underlying();
+                match u.x {
+                    Expr::ArrayType { elt: t, .. }
+                    | Expr::MapType { value: t, .. }
+                    | Expr::Star { x: t, .. }
+                    | Expr::ChanType { value: t, .. } => typed(u.at(t)),
+                    Expr::Ident(n) if n.name == "string" => typed(self.at(basic("byte")?)),
+                    _ => return None,
+                }
+            }
+            Expr::Binary { x, y, op, .. } => {
+                if matches!(
+                    op,
+                    Token::Eql | Token::Neq | Token::Lss | Token::Leq | Token::Geq | Token::Gtr
+                ) {
+                    literal("bool")?
+                } else {
+                    let a = self.at(x).single(seen)?;
+                    let b = self.at(y).single(seen)?;
+                    if matches!(op, Token::Shl | Token::Shr)
+                        || a.untyped.is_none()
+                        || b.untyped.is_some()
+                            && a.untyped.and_then(rank) >= b.untyped.and_then(rank)
+                    {
+                        a
+                    } else {
+                        b
+                    }
+                }
+            }
+            _ => return None,
+        };
+        arg.x = self.x;
+        Some(vec![arg])
+    }
+}

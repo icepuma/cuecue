@@ -272,13 +272,22 @@ impl<'a> Writer<'a> {
                 pkg.import_path
             );
         }
-        let mut writer = Self {
+        let mut writer = Self::empty_for(e, pkg);
+        writer.kubernetes = kubernetes;
+        writer.collect_constants()?;
+        Ok(writer)
+    }
+
+    // Declaration checks evaluate individual expressions before the package
+    // constants have been collected for CUE output.
+    fn empty_for(e: &'a Extractor<'a>, pkg: &'a Package) -> Self {
+        Self {
             e,
             pkg,
             imports: BTreeMap::new(),
             docs: String::new(),
             body: String::new(),
-            kubernetes,
+            kubernetes: false,
             params: BTreeMap::new(),
             aliases: BTreeSet::new(),
             source: None,
@@ -286,9 +295,7 @@ impl<'a> Writer<'a> {
             literal_spellings: BTreeMap::new(),
             enum_members: BTreeMap::new(),
             constant_error: None,
-        };
-        writer.collect_constants()?;
-        Ok(writer)
+        }
     }
 
     pub(super) fn empty(&self) -> bool {
@@ -995,7 +1002,7 @@ struct Row<'a> {
     tags: tags::Tags,
     doc: String,
 }
-fn numeric(b: &str) -> bool {
+pub(super) fn numeric(b: &str) -> bool {
     matches!(
         b,
         "int"

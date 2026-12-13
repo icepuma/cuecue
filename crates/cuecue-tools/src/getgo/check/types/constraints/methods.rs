@@ -263,6 +263,18 @@ fn lookup<'a>(actual: &Ty<'a>, want: &Method<'a>, fold: bool) -> Option<Selectio
     None
 }
 
+pub(super) fn implementation<'a>(
+    actual: &Ty<'a>,
+    name: &'a str,
+    field: &Ty<'a>,
+) -> Option<(Ty<'a>, &'a FuncType)> {
+    let want = Method::from_field(name, field)?;
+    let Selection::Method(have) = lookup(actual, &want, false)? else {
+        return None;
+    };
+    Some((have.owner, have.sig?))
+}
+
 pub(super) fn missing<'a>(actual: &Ty<'a>, required: &Methods<'a>) -> Option<String> {
     required.iter().find_map(|(&name, field)| {
         let want = Method::from_field(name, field)?;

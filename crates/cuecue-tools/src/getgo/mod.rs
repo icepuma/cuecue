@@ -160,7 +160,7 @@ fn declaration_source(src: &[u8]) -> Vec<u8> {
     }
 }
 
-fn load(args: &[String]) -> Result<Packages, String> {
+fn load(args: &[String], diagnostics: &mut Vec<String>) -> Result<Packages, String> {
     let output = Command::new("go")
         .args([
             "list",
@@ -221,8 +221,13 @@ fn load(args: &[String]) -> Result<Packages, String> {
                 &declaration_source(src.as_bytes()),
                 parser::PARSE_COMMENTS | parser::ALL_ERRORS | parser::SKIP_OBJECT_RESOLUTION,
             );
-            if let Some(e) = errors {
-                return Err(e.to_string());
+            // go/packages reports every parse error, then type-checks the
+            // recovered declarations when the parser returns a syntax tree.
+            if let Some(errors) = errors {
+                diagnostics.extend(errors.0.iter().map(ToString::to_string));
+                if ast.is_none() {
+                    continue;
+                }
             }
             let ast = ast.ok_or_else(|| format!("{}: missing package", path.display()))?;
             let mut imports = BTreeMap::new();
@@ -359,15 +364,13 @@ pub fn extract(cfg: &Config<'_>, args: &[String]) -> Result<(), String> {
         })
         .collect::<Result<_, _>>()?;
     let selectors = omit::parse(cfg.omit)?;
-    let packages = load(args)?;
+    let mut diagnostics = Vec::new();
+    let packages = load(args, &mut diagnostics)?;
     let mut pending: BTreeSet<_> = packages
         .values()
         .filter(|p| !p.dep_only)
         .map(|p| p.import_path.clone())
         .collect();
-    if cfg.outfile.is_some() && pending.len() != 1 {
-        return Err("--outfile only allows for one package to be specified".into());
-    }
     let mut extractor = Extractor {
         omissions: omit::Omissions::default(),
         cfg,
@@ -376,7 +379,15 @@ pub fn extract(cfg: &Config<'_>, args: &[String]) -> Result<(), String> {
         exclusions,
         codecs,
     };
-    extractor.check_declarations()?;
+    if let Err(errors) = extractor.check_declarations() {
+        diagnostics.push(errors);
+    }
+    if !diagnostics.is_empty() {
+        return Err(diagnostics.join("\n"));
+    }
+    if cfg.outfile.is_some() && pending.len() != 1 {
+        return Err("--outfile only allows for one package to be specified".into());
+    }
     extractor.omissions = omit::resolve(&extractor, selectors)?;
     let mut done = BTreeSet::new();
     while let Some(path) = pending.pop_first() {

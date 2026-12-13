@@ -5,6 +5,7 @@ use super::application;
 use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, exported, token};
 use crate::go::ast::FuncType;
 pub(in crate::getgo) use constraints::render_constraint;
+pub(super) use constraints::selector_error;
 use std::rc::Rc;
 use token::Token;
 
@@ -452,7 +453,7 @@ impl<'a> Checker<'a, '_> {
 
     // A subscript is a type application only when the base denotes
     // a type or generic function. A value index can itself contain a call.
-    fn indexed(&mut self, expr: &'a Expr, called: bool) -> bool {
+    fn indexed(&mut self, expr: &'a Expr, call: Option<&'a Expr>) -> bool {
         let (base, args) = application(expr);
         if args.is_empty() {
             return false;
@@ -490,13 +491,18 @@ impl<'a> Checker<'a, '_> {
         // go/types checks a call at the first excess type argument, and
         // a function value at the last. Fewer arguments can be inferred.
         if got > want && self.errors.len() == before {
-            let at = if called { want } else { got - 1 };
+            let at = if call.is_some() { want } else { got - 1 };
             self.error(
                 args[at].pos(),
                 format!("got {got} type arguments but want {want}"),
             );
-        } else if got == want && before == self.errors.len() {
-            self.defer(constraints::Check::Arguments(pkg, owner, params, args));
+        } else if before == self.errors.len() {
+            if let Some(call) = call {
+                self.defer(constraints::Check::Call(call));
+            }
+            if got == want {
+                self.defer(constraints::Check::Arguments(pkg, owner, params, args));
+            }
         }
         self.applications
             .insert((&self.file.name, expr.pos()), before == self.errors.len());
@@ -521,12 +527,18 @@ impl<'a> Checker<'a, '_> {
                         self.var_type(t);
                     }
                 }
-                Expr::Call { fun, args, .. } if self.indexed(fun.unparen(), true) => {
+                Expr::Call { fun, args, .. } => {
+                    if !self.indexed(fun.unparen(), Some(expr)) {
+                        self.initializer(fun);
+                        if matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }) {
+                            self.defer(constraints::Check::Call(expr));
+                        }
+                    }
                     for arg in args {
                         self.initializer(arg);
                     }
                 }
-                Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, false),
+                Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, None),
                 Expr::ArrayType { .. }
                 | Expr::MapType { .. }
                 | Expr::StructType { .. }

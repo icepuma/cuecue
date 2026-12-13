@@ -40,7 +40,12 @@ impl<'a> ConstantType<'a> {
 
 impl Constant {
     pub(super) fn description(&self, typ: Option<ConstantType<'_>>, source: &str) -> String {
-        let (kind, text) = match self {
+        let (kind, text) = self.diagnostic();
+        constant_description(typ, kind, &text, source)
+    }
+
+    pub(super) fn diagnostic(&self) -> (&'static str, String) {
+        match self {
             Self::Num(n) => (if n.float { "float" } else { "int" }, n.diagnostic()),
             Self::Complex(re, im) => (
                 "complex",
@@ -48,8 +53,7 @@ impl Constant {
             ),
             Self::Bool(b) => ("bool", b.to_string()),
             Self::Str(b) => ("string", quote(&String::from_utf8_lossy(b))),
-        };
-        constant_description(typ, kind, &text, source)
+        }
     }
 
     pub(super) fn is_zero(&self) -> bool {

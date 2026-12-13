@@ -202,6 +202,11 @@ fn references(
             ));
             return false;
         }
+        if let Expr::Selector { sel, .. } = expr
+            && let Some(message) = super::types::selector_error(e, pkg, file, expr)
+        {
+            errors.push(format!("{}: {message}", position(sel.pos())));
+        }
         let Expr::Ident(id) = expr else {
             return true;
         };

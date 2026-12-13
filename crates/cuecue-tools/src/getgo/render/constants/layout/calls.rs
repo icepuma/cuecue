@@ -28,13 +28,7 @@ pub(super) struct Function<'a> {
     pub(super) typ: &'a FuncType,
 }
 
-fn components(list: &FieldList) -> impl Iterator<Item = &Expr> {
-    list.list.iter().flat_map(|f| {
-        f.typ
-            .iter()
-            .flat_map(|t| std::iter::repeat_n(t, f.names.len().max(1)))
-    })
-}
+use crate::getgo::check::components;
 
 pub(super) fn indices(x: &Expr) -> &[Expr] {
     crate::getgo::check::application(x.unparen()).1

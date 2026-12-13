@@ -716,13 +716,13 @@ impl<'a> Writer<'a> {
 
 // A repeated const expression inherits its type and operands, but
 // evaluates iota at the index of the declaration that uses it.
-struct Binding<'a> {
-    file: &'a crate::getgo::File,
-    token: Token,
+pub(in crate::getgo) struct Binding<'a> {
+    pub(in crate::getgo) file: &'a crate::getgo::File,
+    pub(in crate::getgo) token: Token,
     index: usize,
-    typ: Option<&'a Expr>,
-    initializer: Option<&'a Expr>,
-    result_index: Option<usize>,
+    pub(in crate::getgo) typ: Option<&'a Expr>,
+    pub(in crate::getgo) initializer: Option<&'a Expr>,
+    pub(in crate::getgo) result_index: Option<usize>,
 }
 
 impl crate::getgo::Package {
@@ -758,7 +758,7 @@ impl crate::getgo::Package {
         Some(name)
     }
 
-    fn value_decl(&self, name: &str) -> Option<Binding<'_>> {
+    pub(in crate::getgo) fn value_decl(&self, name: &str) -> Option<Binding<'_>> {
         for file in &self.files {
             for decl in &file.ast.decls {
                 let Decl::Gen {
@@ -876,7 +876,41 @@ impl<'a> Writer<'a> {
 }
 
 impl super::Extractor<'_> {
-    fn numeric_assignment_error(
+    // Use the same exact arithmetic for inferred arguments as for declared
+    // constants. Only untyped constants undergo implicit numeric conversion.
+    pub(in crate::getgo) fn argument_constant(
+        &self,
+        pkg: &crate::getgo::Package,
+        file: &crate::getgo::File,
+        x: &Expr,
+        target: Option<&str>,
+    ) -> Option<(String, Option<&'static str>)> {
+        let mut writer = Writer::empty_for(self, pkg);
+        let (v, _) = writer.evaluate(Scope { pkg, file }, x, 0, &mut BTreeSet::new())?;
+        let (kind, text) = v.diagnostic();
+        let reason = target.and_then(|name| {
+            if matches!(name, "float32" | "float64" | "complex64" | "complex128") {
+                return v.converted(Some(name)).is_none().then_some(" (overflows)");
+            }
+            let bits = self.target.basic(name)?.size * 8;
+            let signed = name.starts_with("int") || name == "rune";
+            let fits = match v {
+                Constant::Num(n) => n.representable(bits, signed).is_ok(),
+                Constant::Complex(re, im) => {
+                    im.n == IBig::ZERO && re.representable(bits, signed).is_ok()
+                }
+                _ => return None,
+            };
+            (!fits).then_some(if matches!(kind, "float" | "complex") {
+                " (truncated)"
+            } else {
+                " (overflows)"
+            })
+        });
+        Some((text, reason))
+    }
+
+    pub(in crate::getgo) fn numeric_assignment_error(
         &self,
         target: &str,
         kind: &str,

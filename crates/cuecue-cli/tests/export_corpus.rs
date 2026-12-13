@@ -1200,6 +1200,7 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
+    const INFERENCE: &[(&str, bool)] = include!("getgo/inference.rs");
     const CONSTRAINTS: &[(&str, bool)] = include!("getgo/constraints.rs");
     let dir = std::env::temp_dir().join(format!("cuecue-decls-{}", std::process::id()));
     fs::create_dir(&dir)?;
@@ -1210,7 +1211,7 @@ fn get_go_declarations() -> std::io::Result<()> {
             .args(["get", "go", "--outfile", "-", "."])
             .output()
     };
-    for &(decls, valid) in GO_DECLARATIONS.iter().chain(CONSTRAINTS) {
+    for &(decls, valid) in GO_DECLARATIONS.iter().chain(CONSTRAINTS).chain(INFERENCE) {
         fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;
         let oracle = run("cue")?;
         let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;

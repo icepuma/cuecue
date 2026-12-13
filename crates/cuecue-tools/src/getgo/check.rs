@@ -29,6 +29,14 @@ pub(super) fn package_names(decl: &Decl) -> impl Iterator<Item = &Ident> {
         .filter(|n| n.name != "_")
 }
 
+pub(super) fn components(list: &FieldList) -> impl Iterator<Item = &Expr> {
+    list.list.iter().flat_map(|f| {
+        f.typ
+            .iter()
+            .flat_map(|t| std::iter::repeat_n(t, f.names.len().max(1)))
+    })
+}
+
 pub(super) fn application(x: &Expr) -> (&Expr, &[Expr]) {
     match x {
         Expr::Index { x, index, .. } => (x, std::slice::from_ref(index.as_ref())),

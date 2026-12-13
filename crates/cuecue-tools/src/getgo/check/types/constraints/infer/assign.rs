@@ -1,0 +1,166 @@
+//! Assignment follows inference. A typed argument may determine T while a
+//! later untyped constant must still fit the chosen type.
+use super::{Actual, Diagnostic, Expr, Ty};
+
+fn nilable(ty: &Ty<'_>) -> bool {
+    ty.interface()
+        || matches!(
+            ty.x,
+            Expr::Star { .. }
+                | Expr::MapType { .. }
+                | Expr::ChanType { .. }
+                | Expr::FuncType(_)
+                | Expr::Ellipsis { .. }
+                | Expr::ArrayType { len: None, .. }
+        )
+        || matches!(ty.named(), Some((p,"Pointer")) if p.import_path=="unsafe")
+}
+
+fn assignable(actual: &Ty<'_>, want: &Ty<'_>) -> bool {
+    let a = actual.expand(true);
+    let b = want.expand(true);
+    // Identical underlying types suffice when at least one type is unnamed.
+    // Predeclared basic types, like defined types, count as named.
+    let named = |ty: &Ty<'_>| {
+        matches!(ty.x, Expr::Ident(_) | Expr::Selector { .. }) || ty.named().is_some()
+    };
+    if named(&a) && named(&b) {
+        return false;
+    }
+    let a = a.underlying();
+    let b = b.underlying();
+    if let (Expr::ChanType { dir, value: x, .. }, Expr::ChanType { value: y, .. }) = (a.x, b.x) {
+        use crate::go::ast::{RECV, SEND};
+        if *dir == SEND | RECV && a.at(x).key() == b.at(y).key() {
+            return true;
+        }
+    }
+    a.key() == b.key()
+}
+
+fn source(call: &Ty<'_>, x: &Expr) -> String {
+    if let Expr::CompositeLit { typ: Some(t), .. } = x {
+        return format!("{}{{}}", call.file.expression(t));
+    }
+    call.file.expression(x)
+}
+
+pub(super) fn check(call: &Ty<'_>, arg: &Actual<'_>, want: &Ty<'_>) -> Result<(), Diagnostic> {
+    let Expr::Call { fun, .. } = call.x else {
+        unreachable!("assignment requires a call")
+    };
+    let actual = &arg.ty;
+    if arg.untyped.is_none() && actual.key() == want.key() {
+        return Ok(());
+    }
+    let u = want.underlying();
+    let error = |desc: String, target: &Ty<'_>, cause: &str| {
+        let name = call.at(fun).text();
+        (
+            arg.x.pos(),
+            format!(
+                "cannot use {desc} as {} value in argument to {name}{cause}",
+                target.text()
+            ),
+        )
+    };
+    if arg.untyped == Some("nil") {
+        return if nilable(&u) {
+            Ok(())
+        } else {
+            Err(error("nil".into(), want, ""))
+        };
+    }
+
+    // An untyped constant assigned to an interface first acquires its
+    // default type. Check for overflow before testing the method set.
+    let target = if u.interface() { actual } else { want };
+    let mut value = None;
+    if let Some(kind) = arg.untyped {
+        let base = target.underlying();
+        if let Expr::Ident(n) = base.x {
+            let name = n.name.as_str();
+            if !u.interface() && name == kind && matches!(kind, "bool" | "string") {
+                return Ok(());
+            }
+            if super::values::rank(kind).is_some()
+                && crate::getgo::render::numeric(name)
+                && matches!(arg.x, Expr::BasicLit(_))
+                && kind != "complex"
+            {
+                if let Some((text, reason)) =
+                    call.e
+                        .numeric_assignment_error(name, kind, call.file.text(arg.x))
+                {
+                    let s = source(call, arg.x);
+                    let desc = constant(&s, &text, Some(kind), actual);
+                    return Err(error(desc, target, reason));
+                }
+                if !u.interface() {
+                    return Ok(());
+                }
+            } else if super::values::rank(kind).is_some()
+                && (crate::getgo::render::numeric(name)
+                    || matches!(name, "complex64" | "complex128"))
+            {
+                if let Some((text, reason)) =
+                    call.e
+                        .argument_constant(call.pkg, call.file, arg.x, Some(name))
+                {
+                    if let Some(reason) = reason {
+                        let s = source(call, arg.x);
+                        let desc = constant(&s, &text, Some(kind), actual);
+                        return Err(error(desc, target, reason));
+                    }
+                    value = Some(text);
+                }
+                if !u.interface() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    let cause = if u.interface() {
+        let Some(msg) = actual.failure(want) else {
+            return Ok(());
+        };
+        format!(
+            ": {}",
+            msg.replacen("does not satisfy", "does not implement", 1)
+        )
+    } else {
+        if arg.untyped.is_none() && assignable(actual, want) {
+            return Ok(());
+        }
+        String::new()
+    };
+
+    let s = source(call, arg.x);
+    let kind = if u.interface() { None } else { arg.untyped };
+    let desc = if let Some(text) = value.or_else(|| {
+        call.e
+            .argument_constant(call.pkg, call.file, arg.x, None)
+            .map(|p| p.0)
+    }) {
+        constant(&s, &text, kind, actual)
+    } else {
+        let mode = if matches!(arg.x.unparen(), Expr::Ident(_)) {
+            "variable"
+        } else {
+            "value"
+        };
+        format!("{s} ({mode} of type {})", actual.text())
+    };
+    Err(error(desc, want, &cause))
+}
+
+fn constant(s: &str, text: &str, kind: Option<&str>, ty: &Ty<'_>) -> String {
+    let desc = match kind {
+        Some(k) if s == text => format!("untyped {k} constant"),
+        Some(k) => format!("untyped {k} constant {text}"),
+        None if s == text => format!("constant of type {}", ty.text()),
+        None => format!("constant {text} of type {}", ty.text()),
+    };
+    format!("{s} ({desc})")
+}
