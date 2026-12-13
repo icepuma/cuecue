@@ -32,7 +32,7 @@ impl Format {
             "binary" => Format::Binary,
             "textproto" => Format::Textproto,
             _ if let Some(f) = crate::encodings::output_format(s)? => f,
-            _ => return Err(Fail::new(format!("unknown file type \"{s}\""))),
+            _ => return Err(Fail::new(format!("unknown filetype {s}"))),
         })
     }
 

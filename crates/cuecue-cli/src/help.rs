@@ -5,7 +5,7 @@ use crate::{Fail, Result};
 const HELP: &str = include_str!("../help/help.txt");
 
 /// The `kind` (`help` or `usage`) section for command or topic `path`.
-fn section(kind: &str, path: &str) -> Option<&'static str> {
+pub(crate) fn section(kind: &str, path: &str) -> Option<&'static str> {
     let head = format!("-- {kind} {path} --\n");
     let start = HELP.find(&head)? + head.len();
     let end = HELP[start..]
@@ -14,15 +14,42 @@ fn section(kind: &str, path: &str) -> Option<&'static str> {
     Some(&HELP[start..end])
 }
 
+/// Additional topics are children of the help command in Cobra. The
+/// generated experiments help also declares the singular alias.
+pub(crate) fn topic_name(name: &str) -> Option<&'static str> {
+    let name = match name {
+        "experiment" => "experiments",
+        _ => name,
+    };
+    section("flag", "help")?
+        .lines()
+        .filter_map(|line| {
+            line.trim_start()
+                .strip_prefix("cue help ")?
+                .split_whitespace()
+                .next()
+        })
+        .find(|&topic| topic == name)
+}
+
 /// Prints the help for `topic`; an unknown topic fails with the usage of the nearest command.
 pub(crate) fn print(topic: &[String]) -> Result<()> {
     if topic.first().is_some_and(|t| t == "cmd") {
         return print_cmd(&topic[1..], false);
     }
-    let path = topic.join(" ");
+    // A non-runnable topic shows its own help even with trailing arguments.
+    let path = topic
+        .first()
+        .and_then(|name| topic_name(name))
+        .map_or_else(|| topic.join(" "), str::to_owned);
     if let Some(text) = section("help", &path) {
         return crate::output::stdout(text);
     }
+    unknown(topic)
+}
+
+pub(crate) fn unknown(topic: &[String]) -> Result<()> {
+    let path = topic.join(" ");
     let mut known = topic.len();
     while section("usage", &topic[..known].join(" ")).is_none() {
         known -= 1;
@@ -36,6 +63,11 @@ pub(crate) fn print(topic: &[String]) -> Result<()> {
 pub(crate) fn print_flag(topic: &[String]) -> Result<()> {
     if topic == ["cmd"] {
         return print_cmd(&[], true);
+    }
+    if let [cmd, name] = topic
+        && cmd == "help"
+    {
+        return print(std::slice::from_ref(name));
     }
     if topic == ["help"] {
         let text = section("flag", "help").unwrap_or_default();
@@ -169,43 +201,76 @@ fn with_commands(text: &str, cmds: &[crate::cmd_cmd::Command]) -> String {
         + "\nUse \"cue cmd [command] --help\" for more information about a command.\n"
 }
 
-/// The command path of an invocation asking for help with `-h`/`--help`, if it does.
-pub(crate) fn requested(args: &[String]) -> Option<Vec<String>> {
-    let args: Vec<&String> = args.iter().take_while(|a| *a != "--").collect();
-    if !args
-        .iter()
-        .any(|a| matches!(a.as_str(), "-h" | "--help" | "--help=true" | "-h=true"))
-    {
-        return None;
-    }
+/// Only command names contribute to the help path.
+pub(crate) fn path(mut args: &clap::ArgMatches) -> Vec<String> {
     let mut path = Vec::new();
-    // `cue help ... -h` asks for the help command's own help.
-    if args
-        .iter()
-        .find(|a| !a.starts_with('-'))
-        .is_some_and(|a| *a == "help")
-    {
-        return Some(vec!["help".to_owned()]);
-    }
-    for a in args.into_iter().filter(|a| !a.starts_with('-')) {
-        path.push(a.clone());
-        if section("usage", &path.join(" ")).is_none() {
-            path.pop();
-            break;
+    while let Some((name, child)) = args.subcommand() {
+        if name == "help"
+            && let Some(topic) = child
+                .get_many::<String>("topic")
+                .and_then(|mut ts| ts.next())
+            && child.index_of("topic") < child.index_of("help")
+            && let Some(name) = topic_name(topic)
+        {
+            return vec!["help".into(), name.into()];
         }
+        path.push(name.to_owned());
+        if name == "lsp"
+            && child
+                .get_many::<String>("args")
+                .and_then(|mut a| a.next())
+                .is_some_and(|s| s == "serve")
+        {
+            path.push("serve".into());
+        }
+        args = child;
     }
-    Some(path)
+    path
 }
 
 #[cfg(test)]
 mod tests {
+    use clap::CommandFactory as _;
+    #[test]
+    fn help_topic_alias() {
+        assert_eq!(super::topic_name("experiment"), Some("experiments"));
+        assert_eq!(super::topic_name("experiments"), Some("experiments"));
+        assert_eq!(super::topic_name("module"), None);
+        assert_eq!(super::topic_name("eval"), None);
+        assert!(super::section("help", "experiments").is_some());
+    }
+
+    #[test]
+    fn help_flag_selects_the_topic_only_after_its_name() {
+        let path = |args: &[&str]| {
+            let m = crate::command(crate::Cli::command())
+                .no_binary_name(true)
+                .get_matches_from(args);
+            (m.get_one::<bool>("help") == Some(&true)).then(|| super::path(&m))
+        };
+        for name in ["experiment", "experiments"] {
+            assert_eq!(
+                path(&["help", name, "--help"]),
+                Some(vec!["help".into(), "experiments".into()])
+            );
+            assert_eq!(path(&["help", "-h", name]), Some(vec!["help".into()]));
+        }
+        assert_eq!(
+            path(&["help", "modules", "-h"]),
+            Some(vec!["help".into(), "modules".into()])
+        );
+        assert_eq!(path(&["help", "eval", "-h"]), Some(vec!["help".into()]));
+        assert_eq!(path(&["help", "--", "-h"]), None);
+    }
+
     #[test]
     fn sections() {
         let root = super::section("help", "");
         assert!(root.is_some_and(|t| t.starts_with("CUE makes it easy")));
         assert!(super::section("help", "mod publish").is_some());
-        let p = super::requested(&["mod".into(), "tidy".into(), "-h".into()]);
-        assert_eq!(p, Some(vec!["mod".to_owned(), "tidy".to_owned()]));
+        let m =
+            crate::command(crate::Cli::command()).get_matches_from(["cue", "mod", "tidy", "-h"]);
+        assert_eq!(super::path(&m), ["mod", "tidy"]);
         assert!(super::print(&["nosuch".into()]).is_err());
     }
 }

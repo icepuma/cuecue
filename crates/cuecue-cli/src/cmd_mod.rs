@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use cuecue_registry::{Dep, LANGUAGE_VERSION, ModFile, ModuleCache, check_path};
+use cuecue_registry::{LANGUAGE_VERSION, ModFile, ModuleCache, check_path};
 
 use crate::{Fail, Result};
 
+pub(crate) mod edit;
 mod mirror;
 mod publish;
 mod registry;
@@ -47,7 +48,7 @@ pub(crate) enum ModCmd {
     Fix,
     /// upgrade the module to a new language version
     Upgrade {
-        version: String,
+        version: Vec<String>,
         /// write the files that converted and bump the version even when some file could not be converted
         #[arg(short = 'f', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
         force: Option<bool>,
@@ -82,7 +83,7 @@ pub(crate) enum ModCmd {
     },
     /// publish the current module to a registry
     Publish {
-        version: String,
+        version: Vec<String>,
         /// only run simulation
         #[arg(short = 'n', long = "dry-run", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
         dry_run: Option<bool>,
@@ -99,26 +100,9 @@ pub(crate) enum ModCmd {
         addr: Option<String>,
     },
     /// rename the current module
-    Rename { new_module_path: String },
+    Rename { new_module_path: Vec<String> },
     /// edit cue.mod/module.cue
-    Edit {
-        #[arg(long = "drop-require")]
-        drop_require: Vec<String>,
-        #[arg(long)]
-        require: Vec<String>,
-        #[arg(long)]
-        source: Option<String>,
-        #[arg(long = "drop-source", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-        drop_source: Option<bool>,
-        #[arg(long = "language-version")]
-        language_version: Option<String>,
-        #[arg(long)]
-        module: Option<String>,
-        #[arg(long)]
-        replace: Vec<String>,
-        #[arg(long = "drop-replace")]
-        drop_replace: Vec<String>,
-    },
+    Edit(edit::Args),
 }
 
 fn err(e: impl std::fmt::Display) -> Fail {
@@ -189,57 +173,9 @@ fn write_if_changed(path: &Path, data: &str) -> Result<()> {
 
 /// Resolves and checks a `--language-version` value.
 fn language(v: &str) -> Result<String> {
-    use cuecue_registry::semver;
-    use std::cmp::Ordering;
-    if v == "current" {
-        return Ok(LANGUAGE_VERSION.to_owned());
-    }
-    if !semver::is_valid(v) {
-        return Err(Fail::new(format!(
-            "language version {v:?} is not a valid semantic version"
-        )));
-    }
-    if semver::compare(v, "v0.8.0-alpha.0") == Ordering::Less {
-        return Err(Fail::new(format!(
-            "language version {v:?} is too early for module.cue schema (earliest allowed is v0.8.0-alpha.0)"
-        )));
-    }
-    if semver::compare(v, LANGUAGE_VERSION) == Ordering::Greater {
-        return Err(Fail::new(format!(
-            "language version {v:?} may not be after current language version {LANGUAGE_VERSION}"
-        )));
-    }
+    let v = if v == "current" { LANGUAGE_VERSION } else { v };
+    cuecue_syntax::version::check_language_version(v).map_err(Fail::new)?;
     Ok(v.to_owned())
-}
-
-/// Checks a module path, which may carry only a major version (`@v1`).
-fn module_path(m: &str) -> Result<()> {
-    let (p, v) = m.split_once('@').unwrap_or((m, ""));
-    check_path(p).map_err(err)?;
-    let major = v
-        .strip_prefix('v')
-        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
-    if !v.is_empty() && !major {
-        return Err(Fail::new(format!(
-            "malformed module path {m:?}: path can contain major version only"
-        )));
-    }
-    Ok(())
-}
-
-/// Validates a module file the way it will be read back.
-fn validate(mf: &ModFile) -> Result<()> {
-    ModFile::parse_non_strict(mf.format().as_bytes(), "module.cue")
-        .map(|_| ())
-        .map_err(|e| match e {
-            cuecue_registry::Error::ModFile { reason, .. } => Fail::new(format!(
-                "invalid module file: {}",
-                reason
-                    .strip_prefix("invalid module file value: ")
-                    .unwrap_or(&reason)
-            )),
-            e => err(e),
-        })
 }
 
 fn source_kind(s: &str) -> Result<String> {
@@ -340,7 +276,7 @@ fn fix() -> Result<()> {
 pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
     match cmd {
         ModCmd::Fix => fix(),
-        ModCmd::Upgrade { version, force } => upgrade::upgrade(version, force.unwrap_or(false)),
+        ModCmd::Upgrade { version, force } => upgrade::upgrade(&version[0], force.unwrap_or(false)),
         ModCmd::Mirror {
             modules,
             dry_run,
@@ -366,7 +302,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
             json,
             out,
         } => publish::publish(
-            version,
+            &version[0],
             &publish::Flags {
                 dry_run: dry_run.unwrap_or(false),
                 json: json.unwrap_or(false),
@@ -374,7 +310,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
             },
         ),
         ModCmd::Registry { addr } => registry::registry(addr.as_deref()),
-        ModCmd::Rename { new_module_path } => rename::rename(new_module_path),
+        ModCmd::Rename { new_module_path } => rename::rename(&new_module_path[0]),
         ModCmd::Resolve { modules, deps } => resolve(modules, deps.unwrap_or(false)),
         ModCmd::Init {
             module,
@@ -384,7 +320,7 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
         } => {
             let _ = force;
             let m = module.clone().unwrap_or_else(|| "cue.example".to_owned());
-            module_path(&m)?;
+            check_path(&m).map_err(err)?;
             let dir = Path::new("cue.mod");
             if dir.exists() {
                 return Err(Fail::new("cue.mod already exists"));
@@ -395,9 +331,10 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
                 source: source.as_deref().map(source_kind).transpose()?,
                 ..ModFile::default()
             };
-            validate(&mf)?;
+            let data = mf.format();
+            ModFile::parse_non_strict(data.as_bytes(), "").map_err(err)?;
             std::fs::create_dir_all(dir).map_err(err)?;
-            std::fs::write(dir.join("module.cue"), mf.format()).map_err(err)
+            std::fs::write(dir.join("module.cue"), data).map_err(err)
         }
         ModCmd::Tidy { check, local_only } => {
             let local_only = local_only.unwrap_or(false);
@@ -434,98 +371,11 @@ pub(crate) fn run(cmd: &ModCmd) -> Result<()> {
             let mf = cuecue_registry::get(&cache, &root, &vs).map_err(suggest)?;
             write(&root, &mf)
         }
-        ModCmd::Edit {
-            drop_require,
-            require,
-            source,
-            drop_source,
-            language_version,
-            module,
-            replace,
-            drop_replace,
-        } => {
-            let replaces = replace_edits(replace, drop_replace)?;
-            let root = module_root()?;
-            let mut mf = read(&root)?;
-            if let Some(m) = module {
-                module_path(m)?;
-                mf.module.clone_from(m);
-            }
-            if let Some(v) = language_version {
-                mf.language = Some(language(v).map_err(|e| {
-                    Fail::new(format!(
-                        "invalid argument {v:?} for \"--language-version\" flag: {}",
-                        e.msg
-                    ))
-                })?);
-            }
-            if let Some(s) = source {
-                mf.source = Some(source_kind(s)?);
-            }
-            if drop_source.unwrap_or(false) {
-                mf.source = None;
-            }
-            for r in require {
-                let v = cuecue_registry::Version::parse(r).map_err(|_| {
-                    Fail::new(format!(
-                        "invalid argument {r:?} for \"--require\" flag: invalid module path@version {r:?}"
-                    ))
-                })?;
-                mf.deps.insert(
-                    v.path().to_owned(),
-                    Dep {
-                        version: v.version().to_owned(),
-                        ..Dep::default()
-                    },
-                );
-            }
-            for r in drop_require {
-                let key = if r.contains('@') {
-                    r.clone()
-                } else {
-                    format!("{r}@v0")
-                };
-                mf.deps.remove(&key);
-            }
-            validate(&mf)?;
-            write(&root, &mf)?;
-            if replaces.is_empty() {
-                return Ok(());
-            }
-            edit_local(&root, &mf, &replaces)
-        }
+        ModCmd::Edit(args) => edit::run(args),
     }
 }
 
-/// A `--replace` (module path, replacement) or `--drop-replace` (module path, `None`) edit.
 type ReplaceEdit = (String, Option<String>);
-
-/// Go's `flagReplace` and `flagDropReplace` argument checks.
-fn replace_edits(replace: &[String], drop_replace: &[String]) -> Result<Vec<ReplaceEdit>> {
-    let flag_err = |flag: &str, a: &str, e: &dyn std::fmt::Display| {
-        Fail::new(format!("invalid argument {a:?} for \"--{flag}\" flag: {e}"))
-    };
-    let mut out = Vec::new();
-    for a in replace {
-        let Some((old, repl)) = a.split_once('=') else {
-            return Err(flag_err(
-                "replace",
-                a,
-                &format!("invalid replace {a:?}: missing '=' (want path@majorversion=replacement)"),
-            ));
-        };
-        let v = cuecue_registry::Version::new(old, "").map_err(|e| flag_err("replace", a, &e))?;
-        cuecue_registry::check_replacement(repl)
-            .map_err(|e| flag_err("replace", a, &format!("invalid replacement {repl:?}: {e}")))?;
-        out.push((v.path().to_owned(), Some(repl.to_owned())));
-    }
-    for a in drop_replace {
-        let v =
-            cuecue_registry::Version::new(a, "").map_err(|e| flag_err("drop-replace", a, &e))?;
-        out.push((v.path().to_owned(), None));
-    }
-    Ok(out)
-}
 
 /// Go's `runLocalEdits`: applies replace edits to `cue.mod/local-module.cue`, which lists
 /// every dependency of the main-module view; `base` is the edited `module.cue`.

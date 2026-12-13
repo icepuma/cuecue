@@ -1,0 +1,11 @@
+Cobra v1.10.2
+Copyright 2013-2023 The Cobra Authors
+https://github.com/spf13/cobra/tree/v1.10.2
+
+The shell templates in this directory and the Bash generator in
+../cmd_completion.rs are adapted from bash_completions.go,
+fish_completions.go, powershell_completions.go and zsh_completions.go.
+The templates use named placeholders in place of Go format arguments.
+Cobra's protocol constants and CUE's choice of description mode are
+expanded in the shell source. The Bash generator uses the Rust command
+tree and flag metadata. See LICENSE.txt for the Apache License 2.0.

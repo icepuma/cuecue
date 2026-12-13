@@ -10,6 +10,7 @@
 
 mod cmd_add;
 mod cmd_cmd;
+mod cmd_completion;
 mod cmd_eval;
 mod cmd_exp;
 mod cmd_fix;
@@ -29,6 +30,7 @@ mod input;
 mod output;
 #[cfg(unix)]
 mod profile;
+mod shell_complete;
 mod signal;
 mod stats;
 mod tool;
@@ -36,7 +38,8 @@ mod tool;
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use cmd_mod::ModCmd;
 
 /// A failed command: the text for stderr (without the trailing newline) and the exit code.
 #[derive(Debug)]
@@ -73,9 +76,12 @@ pub(crate) use cuecue_load::os_err;
     name = "cuecue",
     about = "cuecue evaluates, validates and exports CUE",
     disable_version_flag = true,
+    disable_help_flag = true,
     disable_help_subcommand = true
 )]
 struct Cli {
+    #[arg(short = 'h', long = "help", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    help: Option<bool>,
     /// change working directory before running command (must be the first flag)
     #[arg(short = 'C', long = "chdir", global = true)]
     chdir: Vec<String>,
@@ -101,6 +107,10 @@ enum Cmd {
     /// run a user-defined workflow command
     #[command(name = "cmd")]
     Custom(cmd_cmd::CmdArgs),
+    /// Generate completion script
+    Completion {
+        shells: Vec<String>,
+    },
     /// evaluate and print a configuration
     Eval(EvalArgs),
     /// output data in a standard format
@@ -110,6 +120,7 @@ enum Cmd {
     /// print consolidated definitions
     Def(EvalArgs),
     /// experimental commands
+    #[command(hide = true)]
     Exp {
         #[command(subcommand)]
         cmd: cmd_exp::ExpCmd,
@@ -144,7 +155,9 @@ enum Cmd {
     /// log into a CUE registry
     Login(cmd_login::LoginArgs),
     /// print the CUE version and build information
-    Version,
+    Version {
+        args: Vec<String>,
+    },
     /// show help text for a command or topic
     Help {
         topic: Vec<String>,
@@ -225,10 +238,8 @@ const VERSION: &str = "cuecue version v0.18.0
 CUE language version v0.18.0
 ";
 
-/// Cobra's command lookup (`Command.Find` with `stripFlags`): the first argument that is
-/// not a root flag or a flag's value names the subcommand, wherever it stands; the flags
-/// before it are the subcommand's (`cue -t prod cmd tag`). It is moved to the front.
-fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
+/// Cobra's Command.Find uses the first argument that is neither a flag nor its value.
+fn command_index(argv: &[String]) -> Option<usize> {
     // Root flags without a value (Go's `NoOptDefVal`): `-E`, `-i`, `-h`.
     let no_value = |name: &str| matches!(name, "E" | "all-errors" | "i" | "ignore" | "h" | "help");
     let mut i = 1;
@@ -236,7 +247,7 @@ fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
         let s = argv[i].as_str();
         let rest = argv.len() - i - 1;
         if s == "--" {
-            return argv;
+            return None;
         }
         let takes_value = if let Some(l) = s.strip_prefix("--") {
             !l.contains('=') && !no_value(l)
@@ -245,21 +256,17 @@ fn cobra_order(mut argv: Vec<String>) -> Vec<String> {
         };
         if takes_value {
             if rest <= 1 {
-                return argv;
+                return None;
             }
             i += 2;
             continue;
         }
         if !s.is_empty() && !s.starts_with('-') {
-            if i > 1 {
-                let c = argv.remove(i);
-                argv.insert(1, c);
-            }
-            return argv;
+            return Some(i);
         }
         i += 1;
     }
-    argv
+    None
 }
 
 pub use stats::StatsFiles;
@@ -274,26 +281,67 @@ pub fn run(files: &StatsFiles) -> ExitCode {
     code
 }
 
+// pflag consumes the next word even if it starts with a dash. Scalar flags
+// take their last value. Append flags retain all occurrences.
+fn command(cmd: clap::Command) -> clap::Command {
+    cmd.args_override_self(true)
+        .subcommand_required(false)
+        .arg_required_else_help(false)
+        .mut_args(|arg| {
+            if arg.is_positional() {
+                return arg;
+            }
+            if arg.get_value_parser().type_id() == clap::value_parser!(bool).type_id() {
+                let short = arg
+                    .get_short()
+                    .map_or_else(String::new, |c| format!("-{c}, "));
+                let name = format!("{short}--{}", arg.get_long().unwrap_or_default());
+                return arg.value_parser(move |v: &str| {
+                    cuecue_stdlib::text::strconv::parse_bool(v).map_err(|_| {
+                        format!(
+                            "invalid argument {} for \"{name}\" flag: must be true or false",
+                            tool::go_quote(v)
+                        )
+                    })
+                });
+            }
+            arg.allow_hyphen_values(true)
+        })
+        .mut_subcommands(command)
+}
+
 fn dispatch(files: &StatsFiles) -> ExitCode {
-    let orig: Vec<String> = std::env::args().collect();
+    let mut argv: Vec<String> = std::env::args().collect();
     // `-C dir` is only allowed as the very first argument.
-    let first = orig.get(1).map_or("", String::as_str);
+    let first = argv.get(1).map_or("", String::as_str);
     let first_is_chdir = first == "-C"
         || first == "--chdir"
         || first.starts_with("-C=")
         || first.starts_with("--chdir=");
-    let mut argv = cobra_order(orig.clone());
+    let mut completion = None;
+    if let Some(i) = command_index(&argv) {
+        if matches!(argv[i].as_str(), "__complete" | "__completeNoDesc") {
+            // Pass the unfinished command line through, including --help.
+            // Global flags before the request still apply, in particular -C.
+            completion = Some(argv.split_off(i));
+        } else {
+            // Flags before the command belong to it (cue -t prod cmd tag).
+            argv[1..=i].rotate_right(1);
+        }
+    }
     if argv.get(1).is_some_and(|s| s == "lsp") {
         cmd_lsp::legacy_args(&mut argv[2..]);
     }
-    if let Some(path) = help::requested(&argv[1..]) {
-        return finish(help::print_flag(&path));
-    }
-    let cli = match Cli::try_parse_from(&argv) {
-        Ok(c) => c,
+    let mut matches = match command(Cli::command()).try_get_matches_from(&argv) {
+        Ok(m) => m,
         Err(e) => return clap_error(&e),
     };
-    for (i, dir) in cli.chdir.iter().enumerate() {
+    for (i, dir) in matches
+        .get_many::<String>("chdir")
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         if i > 0 || !first_is_chdir {
             return report(&Fail::new(format!(
                 "invalid argument {dir:?} for \"-C, --chdir\" flag: must be the first argument"
@@ -302,6 +350,61 @@ fn dispatch(files: &StatsFiles) -> ExitCode {
         if let Err(e) = std::env::set_current_dir(dir) {
             return report(&Fail::new(format!("chdir {dir}: {}", os_err(&e))));
         }
+    }
+    if matches.get_one::<bool>("help") == Some(&true) {
+        return finish(help::print_flag(&help::path(&matches)));
+    }
+    let cli = match Cli::from_arg_matches_mut(&mut matches) {
+        Ok(c) => c,
+        Err(e) => return clap_error(&e),
+    };
+    // Cobra stops looking for child commands at --. The help command can
+    // still look up ordinary commands, but additional topics are children.
+    if let Some(Cmd::Help { topic }) = &cli.cmd
+        && let Some(first) = topic.first()
+        && help::topic_name(first).is_some()
+        && !argv
+            .iter()
+            .skip(2)
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == first)
+    {
+        return finish(help::unknown(topic));
+    }
+    if let Some(request) = completion {
+        return finish(shell_complete::run(
+            &request[1..],
+            request[0] == "__complete",
+        ));
+    }
+    // Cobra runs ExactArgs and OnlyValidArgs before the command hook.
+    let exact_one = match &cli.cmd {
+        Some(Cmd::Completion { shells }) => Some(shells),
+        Some(Cmd::Mod {
+            cmd:
+                ModCmd::Upgrade { version, .. }
+                | ModCmd::Publish { version, .. }
+                | ModCmd::Rename {
+                    new_module_path: version,
+                },
+        }) => Some(version),
+        _ => None,
+    };
+    if let Some(args) = exact_one
+        && args.len() != 1
+    {
+        return report(&Fail::new(format!(
+            "accepts 1 arg(s), received {}",
+            args.len()
+        )));
+    }
+    if let Some(Cmd::Completion { shells }) = &cli.cmd
+        && !SHELLS.contains(&shells[0].as_str())
+    {
+        return report(&Fail::new(format!(
+            "invalid argument {} for \"cue completion\"",
+            tool::go_quote(&shells[0])
+        )));
     }
     // Go's `mkRunE`: every command but help checks `CUE_EXPERIMENT`, then `CUE_DEBUG`,
     // before it runs.
@@ -335,9 +438,15 @@ fn dispatch(files: &StatsFiles) -> ExitCode {
     finish(res)
 }
 
+const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "powershell"];
+
 fn run_cmd(cli: Cli) -> Result<()> {
     match cli.cmd {
         None => help::print(&[]),
+        Some(Cmd::Completion { shells }) => {
+            let script = cmd_completion::script(&shells[0]).expect("validated shell");
+            output::stdout(&script)
+        }
         Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
         Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
         Some(Cmd::Export(a)) => cmd_eval::export(&a),
@@ -354,7 +463,7 @@ fn run_cmd(cli: Cli) -> Result<()> {
         Some(Cmd::Mod { cmd }) => cmd_mod::run(&cmd),
         Some(Cmd::Login(a)) => cmd_login::login(&a),
         Some(Cmd::Lsp(a)) => cmd_lsp::run(&a),
-        Some(Cmd::Version) => output::stdout(VERSION),
+        Some(Cmd::Version { .. }) => output::stdout(VERSION),
         Some(Cmd::Help { topic }) => help::print(&topic),
     }
 }
@@ -435,6 +544,9 @@ fn clap_error(e: &clap::Error) -> ExitCode {
             let _ = write!(std::io::stdout(), "{}", e.render());
             return ExitCode::SUCCESS;
         }
+        (ErrorKind::ValueValidation, _) => {
+            std::error::Error::source(e).map_or_else(|| e.to_string(), ToString::to_string)
+        }
         (ErrorKind::InvalidValue, _) if ctx(ContextKind::InvalidValue).is_empty() => {
             let last = std::env::args().next_back().unwrap_or_default();
             if last.starts_with("--") {
@@ -458,22 +570,20 @@ fn clap_error(e: &clap::Error) -> ExitCode {
         }
         (ErrorKind::InvalidSubcommand, _) => {
             let c = ctx(ContextKind::InvalidSubcommand);
-            let mut m = format!("unknown command \"{c}\" for \"cue\"");
-            let near: Vec<String> = {
-                use clap::CommandFactory as _;
-                Cli::command()
-                    .get_subcommands()
-                    .map(|s| s.get_name().to_owned())
-                    // Cobra's help command is not an available command, so never suggested.
-                    .filter(|n| n != "help")
-                    .filter(|n| levenshtein(n, &c) <= 2 || n.starts_with(c.as_str()))
-                    .collect()
-            };
+            let mut m = format!("unknown command {} for \"cue\"", tool::go_quote(&c));
+            let c = c.to_lowercase();
+            // The usage list is in Cobra order and excludes hidden commands.
+            let near: Vec<_> = shell_complete::commands("")
+                .into_iter()
+                .map(|(name, _)| name)
+                .filter(|&n| n != "help")
+                .filter(|n| levenshtein(n, &c) <= 2 || n.starts_with(&c))
+                .collect();
             if !near.is_empty() {
                 m.push_str("\n\nDid you mean this?\n");
                 for n in near {
                     m.push('\t');
-                    m.push_str(&n);
+                    m.push_str(n);
                     m.push('\n');
                 }
                 m.push('\n');
@@ -487,12 +597,11 @@ fn clap_error(e: &clap::Error) -> ExitCode {
 
 /// Edit distance, for cobra's "Did you mean this?" suggestions.
 fn levenshtein(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
+    for (i, ca) in a.bytes().enumerate() {
         let mut prev = row[0];
         row[0] = i + 1;
-        for (j, &cb) in b.iter().enumerate() {
+        for (j, cb) in b.bytes().enumerate() {
             let cur = row[j + 1];
             row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
             prev = cur;
