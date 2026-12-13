@@ -625,6 +625,7 @@ pub(super) enum Check<'a> {
     Call(&'a Expr),
     Conversion(&'a Expr),
     Builtin(&'a Expr, &'static str),
+    BuiltinArgument(&'a Expr),
     Init(&'a Expr, Option<&'a Expr>, Token, usize),
     Expression(&'a Expr),
     Assertion(&'a Expr, Vec<String>),
@@ -744,6 +745,12 @@ impl Pending<'_> {
                 }
             }
             Check::Init(t, target, tok, count) => c.init(t, target, tok, count),
+            Check::BuiltinArgument(x) => {
+                if let Some(msg) = c.builtin_argument_error(x) {
+                    errors.push(msg);
+                    invalid.insert(std::ptr::from_ref(x));
+                }
+            }
             Check::Conversion(t) | Check::Builtin(t, _) => {
                 if c.has_invalid_operand(t) {
                     invalid.insert(std::ptr::from_ref(t));

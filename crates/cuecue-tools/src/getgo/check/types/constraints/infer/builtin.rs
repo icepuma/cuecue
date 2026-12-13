@@ -2,6 +2,10 @@
 use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, arity, assign, token};
 
 impl Context<'_> {
+    pub(in super::super) fn builtin_argument_error(&self, x: &Expr) -> Option<String> {
+        self.checked_operand(x, "value").err()
+    }
+
     // An append with a valid slice still yields that slice type when
     // the remaining arguments fail assignment or arity checks.
     pub(in super::super) fn builtin(&mut self, call: &Expr, usage: &str) -> bool {
@@ -20,19 +24,14 @@ impl Context<'_> {
             return false;
         };
         let spread = *ellipsis != token::NO_POS;
-        let before = self.errors.len();
-        for arg in args {
-            if name != "Offsetof"
-                && (name != "new" || args.len() == 1)
-                && matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
-                && let Err(msg) =
-                    self.e
-                        .is_constant(self.pkg, self.iota, self.inherited, self.file, arg)
-            {
-                self.errors.push(msg);
-            }
-        }
-        if self.errors.len() != before {
+        if let [arg] = args.as_slice()
+            && name != "Offsetof"
+            && matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
+            && let Err(msg) =
+                self.e
+                    .is_constant(self.pkg, self.iota, self.inherited, self.file, arg)
+        {
+            self.errors.push(msg);
             return false;
         }
         let site = self.ty(call);
@@ -44,10 +43,6 @@ impl Context<'_> {
                 let Some(values) = site.at(x).values(&mut seen) else {
                     return false;
                 };
-                if args.len() > 1 && values.len() > 1 {
-                    self.error(x.pos(), site.multiple_values(x, &values));
-                    return false;
-                }
                 if values.is_empty() {
                     self.error(
                         x.pos(),

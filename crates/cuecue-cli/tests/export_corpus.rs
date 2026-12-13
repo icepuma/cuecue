@@ -1263,6 +1263,46 @@ const GO125: &[&[(&str, bool)]] = &[
     include!("getgo/higher.rs"),
 ];
 
+fn check_builtin_arguments(
+    check: impl Fn(&str, bool) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let invalid_call = |name: &str, args: &str| {
+        check(
+            &format!("func f()(int,int);func g();var V={name}({args})"),
+            false,
+        )
+    };
+    for name in [
+        "len", "copy", "append", "complex", "min", "print", "delete", "recover",
+    ] {
+        for args in [
+            "bad,1/0", "1/0,bad", "bad,int", "int,bad", "f(),g()", "f(),1/0",
+        ] {
+            invalid_call(name, args)?;
+        }
+    }
+    for args in [
+        "g(),f()",
+        "g(),g()",
+        "f(),f()",
+        "g(),1/0",
+        "f(),bad",
+        "bad,f()",
+        "g(),bad",
+        "bad,g()",
+        "f(),int",
+        "int,f()",
+        "1/0,f()",
+        "len(1),f()",
+        "f(),len(1)",
+        "1/0,1/0",
+        "g(),nil",
+    ] {
+        invalid_call("copy", args)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
     let dir = std::env::temp_dir().join(format!("cuecue-decls-{}", std::process::id()));
@@ -1298,6 +1338,7 @@ fn get_go_declarations() -> std::io::Result<()> {
             check(decls, valid)?;
         }
     }
+    check_builtin_arguments(check)?;
     // go/types assigns defaults by iterating a map. A and B share one
     // inferred type, so either of the two assignments can fail first.
     let path = dir.join("p.go");

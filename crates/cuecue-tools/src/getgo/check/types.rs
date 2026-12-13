@@ -905,6 +905,10 @@ impl<'a> Checker<'a, '_> {
                         }
                         if !invalid && self.defer_operand_errors(before) {
                             valid_args = false;
+                        } else if builtin.is_some() && args.len() > 1 && !invalid {
+                            // Only a sole argument can expand a tuple. Diagnose
+                            // each operand before processing the next one.
+                            self.defer(constraints::Check::BuiltinArgument(arg));
                         }
                     }
                     self.in_argument = outer;

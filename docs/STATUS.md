@@ -380,6 +380,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       with enclosing fields. Use Go simple Unicode folding for suggestions.
 - [x] Check 23 calls with invalid arguments. Check the argument count for
       `new` before its operands. Report invalid `...` before operand errors.
+- [x] Compare 63 calls with multiple invalid arguments. Check each operand
+      in order, including calls with zero or multiple results.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
