@@ -372,9 +372,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       and inferred lengths, key order, duplicate indices, assignment errors and
       cycles. Test both top-level literal bodies that Go removes and
       nested literals that Go keeps inside inferred arrays.
-- [x] Compare 93 map literals with Go CUE. Check duplicate keys after type
+- [x] Compare 144 map literals with Go CUE. Check duplicate keys after type
       conversion, dynamic types of interface keys, nested assignments and
       error order. A rejected key prevents evaluation of its value.
+      For integral keys outside the signed and unsigned 64-bit ranges, Go
+      compares constant identity. Keep typed references distinct from new
+      conversions and repeated declarations.
 - [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
       Check field order, access, duplicate keys, promoted fields and conflicts
       with enclosing fields. Use Go simple Unicode folding for suggestions.

@@ -624,6 +624,19 @@ impl<'a> Writer<'a> {
         i: usize,
         seen: &mut BTreeSet<(&'a str, &'a str)>,
     ) -> Option<(Constant, Option<ConstantType<'a>>)> {
+        self.evaluate_origin(s, x, i, seen, &mut None)
+    }
+
+    // go/types.keyVal retains object identity for integral constants outside
+    // both 64-bit ranges. Only parentheses and typed references preserve it.
+    fn evaluate_origin(
+        &mut self,
+        s: Scope<'a>,
+        x: &'a Expr,
+        i: usize,
+        seen: &mut BTreeSet<(&'a str, &'a str)>,
+        origin: &mut Option<(*const Expr, usize)>,
+    ) -> Option<(Constant, Option<ConstantType<'a>>)> {
         use Constant::{Bool, Num, Str};
         match x {
             Expr::BasicLit(lit) => {
@@ -646,7 +659,7 @@ impl<'a> Writer<'a> {
             {
                 Some((Bool(n.name == "true"), None))
             }
-            Expr::Paren { x, .. } => self.evaluate(s, x, i, seen),
+            Expr::Paren { x, .. } => self.evaluate_origin(s, x, i, seen, origin),
             unary @ Expr::Unary { x, op, .. } => {
                 let (v, t) = self.evaluate(s, x, i, seen)?;
                 let val = match (v, op) {
@@ -691,10 +704,14 @@ impl<'a> Writer<'a> {
                     pkg: p,
                     file: decl.file,
                 };
-                let value = self.evaluate(owner, decl.initializer?, decl.index, seen);
+                let init = decl.initializer?;
+                let value = self.evaluate_origin(owner, init, decl.index, seen, origin);
                 seen.remove(&key);
                 let (v, t) = value?;
                 let typ = decl.typ.map(|x| ConstantType::Declared(owner, x)).or(t);
+                if typ.is_some() {
+                    origin.get_or_insert((std::ptr::from_ref(init), decl.index));
+                }
                 Some((v.converted(typ.and_then(|t| t.basic(self.e)))?, typ))
             }
             Expr::Call { fun, .. }
@@ -899,10 +916,31 @@ impl super::Extractor<'_> {
             Bool(bool),
             String(Vec<u8>),
             Real((IBig, IBig)),
+            LargeInteger((*const Expr, usize)),
             Complex((IBig, IBig), (IBig, IBig)),
         }
 
-        let (value, _) = self.optional_constant(pkg, iota, None, file, x).ok()??;
+        let mut writer = Writer::empty_for(self, pkg);
+        writer.require_constant = false;
+        let mut origin = None;
+        let (value, _) = writer.evaluate_origin(
+            Scope { pkg, file },
+            x,
+            iota,
+            &mut BTreeSet::new(),
+            &mut origin,
+        )?;
+        if writer.constant_error.is_some() {
+            return None;
+        }
+        let real_key = |n: &Number| {
+            let (num, den) = n.reduced_fraction();
+            if den == IBig::ONE && i64::try_from(&num).is_err() && u64::try_from(&num).is_err() {
+                Key::LargeInteger(origin.unwrap_or((std::ptr::from_ref(x), iota)))
+            } else {
+                Key::Real((num, den))
+            }
+        };
         match value.converted(Some(target))? {
             Constant::Bool(b) if target == "bool" => Some((Key::Bool(b), b.to_string())),
             Constant::Str(bytes) if target == "string" => {
@@ -915,13 +953,13 @@ impl super::Extractor<'_> {
                     n.representable(bits, target.starts_with("int") || target == "rune")
                         .ok()?;
                 }
-                Some((Key::Real(n.reduced_fraction()), n.diagnostic()))
+                Some((real_key(&n), n.diagnostic()))
             }
             v @ Constant::Complex(..) if matches!(target, "complex64" | "complex128") => {
                 let text = v.diagnostic().1;
                 let (re, im) = v.parts()?;
                 let key = if im.n == IBig::ZERO {
-                    Key::Real(re.reduced_fraction())
+                    real_key(&re)
                 } else {
                     Key::Complex(re.reduced_fraction(), im.reduced_fraction())
                 };
