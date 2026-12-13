@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 525 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 527 of 533 cases. The API and CLI agree on all 533 messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -171,7 +171,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Resolve pending lookups before selecting a default.
 - [x] Match `cue/eval/closedness`. Reuse nested field permissions across
       repeated references. Keep validator positions on rejected fields.
-- [ ] Match the 8 remaining language diagnostics in `docs/PARITY.md`.
+- [x] Match `cue/functions/tighten`. Check the tightest bounds and keep
+      the source of a returned closure when comparing function signatures.
+- [x] Match `cue/functions/native`. Keep valid alternatives in recursive
+      calls. Reuse successful results and retain error positions for
+      return types and partial applications.
+- [ ] Match the 6 remaining language diagnostics in `docs/PARITY.md`.
 
 ### CLI
 
