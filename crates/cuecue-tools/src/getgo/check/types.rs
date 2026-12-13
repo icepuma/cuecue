@@ -690,7 +690,9 @@ impl<'a> Checker<'a, '_> {
                         && (indexed
                             || matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }))
                     {
-                        if matches!(builtin, Some("len" | "cap" | "copy" | "append" | "new")) {
+                        if let Some(name) = builtin
+                            && !matches!(name, "complex" | "real" | "imag" | "min" | "max")
+                        {
                             self.defer(constraints::Check::Builtin(expr));
                         } else {
                             let check = self.pending(constraints::Check::Call(expr));

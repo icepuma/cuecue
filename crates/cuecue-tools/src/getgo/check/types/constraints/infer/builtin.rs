@@ -40,27 +40,46 @@ impl Context<'_> {
         } else {
             actual.len()
         };
-        let expected = if name == "copy" { 2 } else { 1 };
-        if found < expected || (found > expected && name != "append") {
+        let expected = match name {
+            "print" | "println" | "recover" => 0,
+            "copy" | "delete" => 2,
+            _ => 1,
+        };
+        let variadic = matches!(name, "append" | "print" | "println");
+        if found < expected || (found > expected && !variadic) {
             let reason = if found < expected {
                 "not enough"
             } else {
                 "too many"
             };
-            let args = args
-                .iter()
-                .map(|x| assign::source(&site, x))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let fun = self.file.expression(fun);
+            let text = site.call_text();
             self.error(
                 *rparen,
-                format!("invalid operation: {reason} arguments for {fun}({args}) (expected {expected}, found {found})"),
+                format!("invalid operation: {reason} arguments for {text} (expected {expected}, found {found})"),
             );
             return;
         }
         if name == "new" {
             self.new_value(call);
+            return;
+        }
+        if name == "recover" {
+            return;
+        }
+        if matches!(
+            name,
+            "clear" | "close" | "delete" | "panic" | "print" | "println"
+        ) {
+            let (pos, msg) = site.statement(name, &actual).err().unwrap_or_else(|| {
+                (
+                    call.pos(),
+                    format!("{} (no value) used as value", site.call_text()),
+                )
+            });
+            if name == "clear" && self.file.go_minor(self.pkg).is_some_and(|v| v < 21) {
+                self.error(fun.pos(), "clear requires go1.21 or later");
+            }
+            self.error(pos, msg);
             return;
         }
         let dst = &actual[0];
@@ -84,6 +103,62 @@ impl Context<'_> {
 }
 
 impl<'a> Ty<'a> {
+    fn call_text(&self) -> String {
+        let Expr::Call { fun, args, .. } = self.x else {
+            unreachable!("builtin requires a call")
+        };
+        let args = args
+            .iter()
+            .map(|x| assign::source(self, x))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{}({args})", self.file.expression(fun))
+    }
+
+    // Package initializers require a value. Diagnose invalid operands
+    // before reporting that a valid statement produces no value.
+    fn statement(&self, name: &str, args: &[Actual<'a>]) -> Result<(), Diagnostic> {
+        if matches!(name, "panic" | "print" | "println") {
+            for arg in args {
+                if arg.untyped == Some("nil") {
+                    if name != "panic" {
+                        return Err((
+                            arg.x.pos(),
+                            format!("use of untyped nil in argument to built-in {name}"),
+                        ));
+                    }
+                } else {
+                    assign::check(self, arg, &arg.ty)?;
+                }
+            }
+            return Ok(());
+        }
+        let arg = &args[0];
+        let base = arg.ty.underlying();
+        let error = match (name, base.x) {
+            ("clear", Expr::MapType { .. } | Expr::ArrayType { len: None, .. }) => return Ok(()),
+            ("clear", _) => format!(
+                "invalid argument: cannot clear {}: argument must be (or constrained by) map or slice",
+                arg.operand(self)
+            ),
+            ("close", Expr::ChanType { dir, .. }) if *dir == crate::go::ast::RECV => format!(
+                "invalid operation: cannot close receive-only channel {}",
+                arg.operand(self)
+            ),
+            ("close", Expr::ChanType { .. }) => return Ok(()),
+            ("close", _) => format!(
+                "invalid operation: cannot close non-channel {}",
+                arg.operand(self)
+            ),
+            ("delete", Expr::MapType { key, .. }) => {
+                return assign::check(self, &args[1], &base.at(key));
+            }
+            ("delete", _) => format!("invalid argument: {} is not a map", arg.operand(self)),
+            _ => unreachable!("statement builtin"),
+        };
+        Err((arg.x.pos(), error))
+    }
+
     fn has_length(&self, name: &str) -> bool {
         let u = self.underlying();
         match u.x {

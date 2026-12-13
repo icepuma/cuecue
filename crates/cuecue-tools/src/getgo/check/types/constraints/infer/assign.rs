@@ -23,6 +23,12 @@ pub(super) fn failure(actual: &Ty<'_>, want: &Ty<'_>) -> Option<String> {
             .mismatch(want, "implement")
             .map(|msg| format!(": {msg}"));
     }
+    if actual.underlying().interface()
+        && actual.bound().is_none()
+        && want.mismatch(actual, "implement").is_none()
+    {
+        return Some(": need type assertion".into());
+    }
     (actual.key() != want.key() && !assignable(actual, want)).then(String::new)
 }
 
@@ -72,7 +78,10 @@ pub(super) fn check(call: &Ty<'_>, arg: &Actual<'_>, want: &Ty<'_>) -> Result<()
     }
     let u = want.underlying();
     let error = |desc: String, target: &Ty<'_>, cause: &str| {
-        let name = call.at(fun).text();
+        let name = match call.pkg.builtin(fun) {
+            Some(name @ ("print" | "println")) => format!("built-in {name}"),
+            _ => call.at(fun).text(),
+        };
         (
             arg.x.pos(),
             format!(
@@ -170,7 +179,7 @@ impl Actual<'_> {
 impl Ty<'_> {
     fn described_type(&self) -> String {
         let ty = self;
-        let kind = if ty.named().is_some() {
+        let kind = if ty.named().is_some() || matches!(ty.x, Expr::Ident(_)) && ty.interface() {
             let base = ty.underlying();
             let what = match base.x {
                 Expr::ArrayType { len: None, .. } => "slice",

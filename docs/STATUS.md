@@ -300,6 +300,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 168 built-in calls with Go CUE. Check len, cap, append,
       copy and new. Include Go 1.25 and 1.26 module versions, variadic
       arguments, slice element types and calls with multiple results.
+- [x] Compare 84 cases for clear, close, delete, panic, print, println,
+      recover and interface assignments. Check the Go 1.21 requirement
+      for clear and report invalid arguments before missing values.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

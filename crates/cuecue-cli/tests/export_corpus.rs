@@ -1207,6 +1207,7 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
+    const NEW_GO126: &[(&str, bool)] = include!("getgo/new_go126.rs");
     const BUILTINS: &[(&str, bool)] = include!("getgo/builtins.rs");
     const CONVERSIONS: &[(&str, bool)] = include!("getgo/conversions.rs");
     const TYPE_EXPR: &[(&str, bool)] = include!("getgo/typeexpr.rs");
@@ -1284,26 +1285,18 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
         assert!(errors.iter().any(|e| e == &stderr), "{bin}: {stderr}");
     }
     fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.26\n")?;
-    for (decls, valid) in [
-        ("var V=new(1)", true),
-        ("var V=new(nil)", false),
-        ("var V=new(\"a\")", true),
-        ("var V=new([]int{1})", true),
-        ("var V=len(new([2]int{}))", true),
-        ("var V=cap(new([]int{}))", false),
-        ("var V=new(1<<80)", false),
-        ("var V=append([]*int{},new(2))", true),
-        ("var V=append([]*string{},new(2))", false),
-        ("var V=len(*new(\"str\"))", true),
-        ("var V=cap(*new(\"str\"))", false),
-        ("var V=cap(new(1))", false),
-        ("var V=cap(new(\"a\"))", false),
-        ("var V=new(new(1))", true),
-        ("var V=new(func(){})", true),
-        ("var V=new(1.0)", true),
-        ("type T string;var V=new(T(\"x\"))", true),
-    ] {
+    for &(decls, valid) in NEW_GO126 {
         check(decls, valid)?;
+    }
+    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.20\n")?;
+    for decls in [
+        "var V=clear([]int{})",
+        "var V=clear(1)",
+        "var V=clear(nil)",
+        "var V=clear()",
+        "var V=clear(map[string]int{})",
+    ] {
+        check(decls, false)?;
     }
     fs::remove_dir_all(dir)
 }

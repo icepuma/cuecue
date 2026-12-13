@@ -726,38 +726,6 @@ pub(in crate::getgo) struct Binding<'a> {
 }
 
 impl crate::getgo::Package {
-    // A package declaration takes precedence over the universe block.
-    // Methods have their own namespace and cannot shadow a builtin here.
-    pub(in crate::getgo) fn builtin<'b>(&self, fun: &'b Expr) -> Option<&'b str> {
-        let name = basic(fun.unparen())?;
-        if !matches!(
-            name,
-            "min"
-                | "max"
-                | "len"
-                | "cap"
-                | "copy"
-                | "append"
-                | "make"
-                | "new"
-                | "real"
-                | "imag"
-                | "complex"
-        ) {
-            return None;
-        }
-        if self
-            .files
-            .iter()
-            .flat_map(|f| &f.ast.decls)
-            .flat_map(crate::getgo::check::package_names)
-            .any(|n| n.name == name)
-        {
-            return None;
-        }
-        Some(name)
-    }
-
     pub(in crate::getgo) fn value_decl(&self, name: &str) -> Option<Binding<'_>> {
         for file in &self.files {
             for decl in &file.ast.decls {

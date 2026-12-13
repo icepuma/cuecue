@@ -303,6 +303,14 @@ impl<'a> Ty<'a> {
                         }
                         best
                     }
+                    Some("recover") => {
+                        static EMPTY: LazyLock<Expr> = LazyLock::new(|| Expr::InterfaceType {
+                            interface: token::NO_POS,
+                            methods: super::FieldList::default(),
+                            incomplete: false,
+                        });
+                        typed(self.at(&EMPTY))
+                    }
                     Some("make") => typed(self.at(args.first()?)),
                     Some("append") => {
                         typed(self.at(args.first()?).values(seen)?.into_iter().next()?.ty)
