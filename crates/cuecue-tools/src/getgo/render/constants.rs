@@ -3,6 +3,7 @@ mod complex;
 mod conversions;
 use conversions::Conversion;
 mod extrema;
+mod large;
 mod layout;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Writer, basic, def, exported, quote, token::Token};
 use crate::go::{strconv, token};
@@ -39,6 +40,9 @@ struct Number {
     n: IBig,
     d: IBig,
     float: bool,
+    /// For Go floatVal, n is the signed significand, d is one, and
+    /// the value is `n × 2^binary_exp`. None denotes exact arithmetic.
+    binary_exp: Option<i64>,
 }
 
 impl Number {
@@ -47,6 +51,7 @@ impl Number {
             n: n.into(),
             d: IBig::ONE,
             float: false,
+            binary_exp: None,
         }
     }
     fn rune(source: &str) -> Option<Self> {
@@ -97,27 +102,17 @@ impl Number {
         hex: bool,
         f: cuecue_num::binary::BigFloat,
     ) -> Option<Self> {
-        const PREC: u32 = 512;
-        const MAX_EXP: i64 = 4 << 10;
-        let exp = f.e + i64::from(PREC);
-        if exp < i64::from(i32::MIN) || f.m == dashu_int::UBig::ZERO {
+        if (f.e + 512).abs() >= large::MAX_EXP && !f.m.is_zero() {
+            return Self::from_float(f, false);
+        }
+        let mut n = IBig::from(coefficient);
+        if n == IBig::ZERO {
             return Some(Self {
                 float: true,
                 ..Self::int(0)
             });
         }
-        if exp > i64::from(i32::MAX) {
-            return None;
-        }
-        let (mut n, base, scale) = if exp.abs() < MAX_EXP {
-            (
-                IBig::from(coefficient),
-                if hex { 2 } else { 10 },
-                i64::from(scale),
-            )
-        } else {
-            (IBig::from(f.m), 2, f.e)
-        };
+        let base = if hex { 2 } else { 10 };
         let power = IBig::from(base).pow(usize::try_from(scale.unsigned_abs()).ok()?);
         let d = if scale < 0 {
             power
@@ -125,9 +120,17 @@ impl Number {
             n *= power;
             IBig::ONE
         };
-        Some(Self { n, d, float: true })
+        Some(Self {
+            n,
+            d,
+            float: true,
+            binary_exp: None,
+        })
     }
     fn into_integer(self) -> Option<IBig> {
+        if self.binary_exp.is_some() {
+            return self.float_integer();
+        }
         if self.d == IBig::ONE {
             return Some(self.n);
         }
@@ -143,6 +146,9 @@ impl Number {
             } else {
                 n >> shift
             }));
+        }
+        if self.binary_exp.is_some() || y.binary_exp.is_some() {
+            return self.float_op(op, y);
         }
         let float = self.float || y.float;
 
@@ -160,13 +166,16 @@ impl Number {
             Token::AndNot => (a & !c, b),
             _ => return None,
         };
-        Some(Self { n, d, float })
+        Self {
+            n,
+            d,
+            float,
+            binary_exp: None,
+        }
+        .reduce()
     }
     fn representable(&self, bits: u64, signed: bool) -> Result<(), &'static str> {
-        if &self.n % &self.d != IBig::ZERO {
-            return Err("truncated to");
-        }
-        let n = &self.n / &self.d;
+        let n = self.clone().into_integer().ok_or("truncated to")?;
         let limit =
             IBig::ONE << usize::try_from(bits - u64::from(signed)).expect("Go integer width");
         if n >= limit || if signed { n < -limit } else { n < IBig::ZERO } {
@@ -176,6 +185,17 @@ impl Number {
     }
 
     fn rounded(&self, width: u32) -> Option<cuecue_num::binary::BigFloat> {
+        if let Some(exp) = self.binary_exp {
+            // Conversion outside the range of even binary64 never needs
+            // the potentially enormous power of two.
+            if exp + 512 > 1024 {
+                return None;
+            }
+            if exp + 512 < -1074 {
+                return Self::int(0).rounded(width);
+            }
+            return self.clone().into_fraction().rounded(width);
+        }
         cuecue_num::binary::BigFloat::ieee_ratio(
             (&self.n).unsigned_abs(),
             (&self.d).unsigned_abs(),
@@ -186,6 +206,16 @@ impl Number {
     fn diagnostic(&self) -> String {
         if !self.float {
             return self.show();
+        }
+        if let Some(e) = self.binary_exp {
+            if (e + 512).abs() >= large::MAX_EXP {
+                let f = cuecue_num::binary::BigFloat {
+                    m: (&self.n).unsigned_abs(),
+                    e,
+                };
+                return extreme_float(&f, self.n < IBig::ZERO);
+            }
+            return self.clone().into_fraction().diagnostic();
         }
         let mut x = self.n.to_f64().value() / self.d.to_f64().value();
         if self.n != IBig::ZERO && (!x.is_finite() || x == 0.0) {
@@ -216,6 +246,9 @@ impl Number {
     }
 
     fn show(&self) -> String {
+        if self.binary_exp.is_some() {
+            return self.clone().into_fraction().show();
+        }
         let gcd = IBig::from((&self.n).gcd(&self.d));
         let gcd = if self.d < IBig::ZERO { -gcd } else { gcd };
         let n = &self.n / &gcd;
@@ -303,6 +336,9 @@ fn compare<T: Ord>(x: &T, op: Token, y: &T) -> Option<Constant> {
 
 impl Number {
     fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        if self.binary_exp.is_some() || other.binary_exp.is_some() {
+            return self.float_cmp(other);
+        }
         let order = (&self.n * &other.d).cmp(&(&other.n * &self.d));
         if (self.d < IBig::ZERO) == (other.d < IBig::ZERO) {
             order
@@ -319,6 +355,7 @@ impl Number {
                 let negative = (self.n < IBig::ZERO) != (self.d < IBig::ZERO);
                 let width = if base == Some("float32") { 32 } else { 64 };
                 let f = self.rounded(width)?;
+                self.binary_exp = None;
                 self.n = IBig::from(f.m);
                 if negative {
                     self.n = -self.n;
@@ -433,7 +470,8 @@ impl<'a> Writer<'a> {
                         }
                         let x = initializers.get(j).ok_or("missing constant value")?;
                         let declared = typ.as_ref().map(|t| ConstantType::Declared(scope, t));
-                        let (value, ty) = self.constant(scope, x, i, declared)?;
+                        let (value, ty) =
+                            self.constant(scope, x, i, declared, !values.is_empty())?;
                         // Only an explicit initializer has a source spelling.
                         // A repeated const inherits the expression, not its comment.
                         if let Some(Expr::BasicLit(lit)) = values.get(j)
@@ -487,23 +525,8 @@ impl<'a> Writer<'a> {
         x: &'a Expr,
         i: usize,
         declared: Option<ConstantType<'a>>,
+        explicit: bool,
     ) -> Result<(String, Option<ConstantType<'a>>), String> {
-        // A whole decimal literal keeps its spelling. Avoid materializing
-        // all the decimal digits when a large exponent only adds zeros.
-        if let Expr::BasicLit(lit) = x
-            && lit.kind == Token::Float
-            && !lit.value.starts_with("0x")
-            && !lit.value.starts_with("0X")
-        {
-            let raw = lit.value.replace('_', "");
-            let (m, e) = raw.split_once(['e', 'E']).unwrap_or((&raw, "0"));
-            let places = m
-                .split_once('.')
-                .map_or(0, |(_, f)| f.trim_end_matches('0').len());
-            if e.parse::<usize>().is_ok_and(|n| n >= places) {
-                return Ok((lit.value.clone(), declared));
-            }
-        }
         let (v, typ) = self
             .evaluate(s, x, i, &mut BTreeSet::new())
             .and_then(|(v, t)| {
@@ -529,7 +552,20 @@ impl<'a> Writer<'a> {
                     .map_or_else(|_| cuecue_syntax::literal::quote_bytes(&b, None), quote);
                 return Ok((value, typ));
             }
-            Constant::Num(num) => num.show(),
+            Constant::Num(num) => {
+                // Explicit integral decimals keep their spelling. Hex
+                // exponents require a decimal value for the CUE parser.
+                if explicit
+                    && let Expr::BasicLit(lit) = x
+                    && lit.kind == Token::Float
+                    && !lit.value.starts_with("0x")
+                    && !lit.value.starts_with("0X")
+                    && num.binary_exp.is_some_and(|exp| exp >= 0)
+                {
+                    return Ok((lit.value.clone(), typ));
+                }
+                num.show()
+            }
             Constant::Complex(re, im) => {
                 // CUE has no imaginary literal. Report the failed conversion
                 // without the panic in get_go.reportDecl.
@@ -1005,10 +1041,12 @@ impl super::Extractor<'_> {
             Constant::Complex(re, im) if typ.is_none() && im.n == IBig::ZERO => Some(re),
             _ => None,
         };
-        let integer = number.filter(|n| &n.n % &n.d == IBig::ZERO);
-        let fits = integer.filter(|n| n.representable(self.target.word_bits(), true).is_ok());
-        if let Some(n) = fits
-            && let Ok(size) = i64::try_from(&n.n / &n.d)
+        let integer = number.cloned().and_then(Number::into_integer);
+        let fits = integer
+            .as_ref()
+            .and_then(|n| i64::try_from(n).ok())
+            .filter(|&n| self.target.word_bits() == 64 || i32::try_from(n).is_ok());
+        if let Some(size) = fits
             && (size >= 0 || bound == Bound::Offset)
         {
             return Ok(size);
@@ -1050,7 +1088,6 @@ impl super::Extractor<'_> {
         let Some(n) = integer else {
             return Err(error(&desc, "must be integer"));
         };
-        let n = &n.n / &n.d;
         if n < IBig::ZERO && bound != Bound::Offset {
             let desc = if typ.is_some() {
                 desc

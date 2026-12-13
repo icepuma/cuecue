@@ -65,8 +65,8 @@ impl Constant {
 
     pub(super) fn integer(&self) -> bool {
         match self {
-            Self::Num(n) => &n.n % &n.d == IBig::ZERO,
-            Self::Complex(re, im) => im.n == IBig::ZERO && &re.n % &re.d == IBig::ZERO,
+            Self::Num(n) => n.clone().into_integer().is_some(),
+            Self::Complex(re, im) => im.n == IBig::ZERO && re.clone().into_integer().is_some(),
             _ => false,
         }
     }
