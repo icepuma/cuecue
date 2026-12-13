@@ -280,7 +280,7 @@ def schema():
             w, g = want_got(body)
             rows.append((f"{suite}: {name}", suite, "schema", first_diff(w, g)))
         pending = []
-    return ("<br>".join(sums) if sums else NO_RESULT), rows
+    return ("<br>".join(sorted(sums)) if sums else NO_RESULT), rows
 
 
 def main():
