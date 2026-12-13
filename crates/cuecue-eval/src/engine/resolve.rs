@@ -800,14 +800,8 @@ impl Engine {
             return true;
         }
         label.is_some_and(|l| self.store.arc(p, l).is_some())
-            || (0..self.store.v(p).patterns().len()).any(|i| {
-                if let Some(l) = label {
-                    self.pattern_matches(p, i, l)
-                } else {
-                    let pattern = &self.store.v(p).patterns()[i];
-                    self.matches_all_strings(pattern.filter, pattern.env)
-                }
-            })
+            || (0..self.store.v(p).patterns().len())
+                .any(|i| self.pattern_matches(p, i, label.unwrap_or(Label::ANY_STRING)))
     }
 
     /// Go's reportFieldIndexError selects the message from the label,

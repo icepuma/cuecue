@@ -727,14 +727,16 @@ impl Engine {
         })
     }
 
-    /// Whether `filter` admits `val` (pattern matching, disjunct tests): their meet is not bottom.
+    /// Whether a pattern matches a concrete label or covers every string label.
+    /// A bound can test one string, but never covers the wildcard.
     pub(crate) fn value_admits(&mut self, filter: &Value, val: &Value) -> bool {
         match filter {
             Value::Top => true,
             Value::Bottom(_) => false,
             Value::Basic(k) => val.scalar_kind().leq(*k),
             Value::Bound(..) | Value::Validator(_) => {
-                self.constraint_kind(filter).overlaps(val.scalar_kind())
+                !matches!(val, Value::Basic(_))
+                    && self.constraint_kind(filter).overlaps(val.scalar_kind())
                     && self.check_constraint(val, filter).is_ok()
             }
             Value::Vertex(w) => {

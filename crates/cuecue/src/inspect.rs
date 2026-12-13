@@ -558,7 +558,7 @@ impl Context {
     /// bound for each ellipsis, even after unification with a fixed list.
     pub fn pattern_fields(&mut self, v: Value) -> Vec<PatternField> {
         let pairs = self.rt.pattern_pairs(v.0);
-        let is_index = self.list_info(v).is_some();
+        let is_index = self.kind(v) == Kind::LIST;
         let opts = crate::PrintOptions {
             schema: true,
             hidden: true,

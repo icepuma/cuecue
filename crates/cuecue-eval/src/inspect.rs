@@ -601,30 +601,7 @@ impl Runtime {
         if !self.eng.accepts_feature(w, feature) {
             return None;
         }
-        let mut conj = Vec::new();
-        for i in 0..self.eng.store.v(w).patterns().len() {
-            let p = self.eng.store.v(w).patterns()[i].clone();
-            let (env, close) = if any {
-                if !self.eng.matches_all_strings(p.filter, p.env) {
-                    continue;
-                }
-                (p.env, p.close)
-            } else {
-                if !label.is_regular() || !self.eng.pattern_matches(w, i, label) {
-                    continue;
-                }
-                let env = self.eng.store.new_env(crate::store::Env {
-                    label: Some(label),
-                    ..*self.eng.store.env(p.env)
-                });
-                (env, self.eng.child_ctx(p.close, label, u32::MAX))
-            };
-            conj.push(Conjunct {
-                expr: self.eng.literal_expr(p.value),
-                env,
-                close,
-            });
-        }
+        let mut conj = self.eng.matching_constraints(w, label);
         if include_ellipsis && conj.is_empty() && self.is_explicitly_open(w) {
             conj.push(self.ellipsis_top(w));
         }
@@ -644,7 +621,7 @@ impl Runtime {
         if !x.is_list || crate::Engine::fixed_length_list(x) {
             return None;
         }
-        let mut conj = self.eng.list_tail_conjuncts(w);
+        let mut conj = self.eng.matching_constraints(w, label);
         if conj.is_empty() {
             conj.push(self.ellipsis_top(w));
         }

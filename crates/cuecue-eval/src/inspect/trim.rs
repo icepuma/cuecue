@@ -248,7 +248,7 @@ impl Runtime {
     /// The pattern constraints of `v` (Go's `PatternConstraints.Pairs[].Constraint`), one
     /// evaluated vertex per distinct pattern holding all its values, in order.
     pub fn pattern_constraints(&mut self, v: VertexId) -> Vec<VertexId> {
-        self.pattern_pairs(v)
+        self.pattern_pairs_at(v, v)
             .into_iter()
             .map(|(_, constraint)| constraint)
             .collect()
@@ -257,10 +257,15 @@ impl Runtime {
     /// Go's Fields(Patterns(true)) in first declaration order. Both the filter
     /// and its combined constraint have the path of the containing value.
     pub fn pattern_pairs(&mut self, v: VertexId) -> Vec<(VertexId, VertexId)> {
+        let selected = self.default(v).unwrap_or(v);
+        self.pattern_pairs_at(v, selected)
+    }
+
+    fn pattern_pairs_at(&mut self, v: VertexId, selected: VertexId) -> Vec<(VertexId, VertexId)> {
         use crate::store::PatternFilter;
         use crate::value::Value;
 
-        let w = self.resolved(v);
+        let w = self.resolved(selected);
         let Some(checks) = self.eng.store.v(w).checks() else {
             return Vec::new();
         };

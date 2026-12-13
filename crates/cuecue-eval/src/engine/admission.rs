@@ -945,7 +945,7 @@ impl Engine {
 
     /// Go's `ListTail`: what open list `v` requires of further elements.
     fn list_tail(&mut self, v: VertexId) -> A {
-        let rest = self.list_tail_conjuncts(v);
+        let rest = self.matching_constraints(v, crate::label::Label::ANY_INDEX);
         if rest.is_empty() {
             return A::Top;
         }

@@ -90,7 +90,6 @@ pub(crate) struct NodeCtx {
     /// A pending field can acquire a value after its siblings already
     /// matched the patterns. Track the next pattern per arc.
     applied_patterns: Vec<usize>,
-    applied_list: (usize, usize),
     pub(crate) progress: u64,
     /// The comprehension firing being yielded (Go's `CompID`), or 0.
     pub(crate) comp: u32,
@@ -179,7 +178,6 @@ impl NodeCtx {
             legacy: BTreeMap::new(),
             comp: 0,
             applied_patterns: Vec::new(),
-            applied_list: (0, 0),
             progress: 0,
             origin: None,
             occurrences: Vec::new(),
@@ -709,11 +707,7 @@ impl Engine {
         if ctx.disjunctions.is_empty() && ctx.pending.is_empty() {
             self.store.vm(v).fields_known = true;
         }
-        let (arcs, rest) = ctx.applied_list;
         self.apply_patterns(v, &mut ctx.applied_patterns);
-        self.apply_list_rest(v, arcs, rest);
-        let x = self.store.v(v);
-        ctx.applied_list = (x.arcs.len(), x.checks().map_or(0, |e| e.list_rest.len()));
         // Recover the declarations merged by the previous step. Even in a
         // disjunct, checkTypos follows completeAllArcs because a field that
         // is later rejected can still cause reads of its siblings.

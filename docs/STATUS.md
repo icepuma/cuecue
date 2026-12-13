@@ -157,6 +157,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Return evaluated filters, selectors and combined constraints from
       `Context::pattern_fields`. Schedule list and field patterns in order.
       Compare 18 cases with Go, including bare and repeated ellipses.
+- [x] Apply list and field patterns in registration order. Check numeric
+      bounds for concrete indices and the wildcard. Test default branches,
+      string alternatives and diagnostic order against Go.
 - [x] Support `Value.Null` with `Context::value_null`. Compare its diagnostics
       and `is_null` with Go for 12 inputs, including defaults and conflicts.
 - [x] Support `Value.Len` on lists, strings and bytes. Open lists return

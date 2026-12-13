@@ -8,23 +8,6 @@ use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, ListRest, VertexId};
 
 impl Engine {
-    /// All typed ellipses constrain an element past the fixed prefix.
-    pub(crate) fn list_tail_conjuncts(&self, v: VertexId) -> Vec<Conjunct> {
-        self.store
-            .v(v)
-            .checks()
-            .into_iter()
-            .flat_map(|e| &e.list_rest)
-            .filter_map(|r| {
-                Some(Conjunct {
-                    expr: self.literal_expr(r.value?),
-                    env: r.env,
-                    close: r.close,
-                })
-            })
-            .collect()
-    }
-
     pub(crate) fn add_list(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let Ir::List {
             elems,
@@ -149,39 +132,5 @@ impl Engine {
             }
         }
         true
-    }
-
-    /// Applies `...T` constraints to the elements they cover.
-    pub(crate) fn apply_list_rest(&mut self, v: VertexId, old_arcs: usize, old_rest: usize) {
-        let Some(ex) = self.store.v(v).checks() else {
-            return;
-        };
-        if !ex.list_rest.iter().any(|r| r.value.is_some()) {
-            return;
-        }
-        let rest = ex.list_rest.clone();
-        let arcs = self.store.v(v).arcs.clone();
-        for (index, a) in arcs.into_iter().enumerate() {
-            let Some(i) = self.store.v(a).label.as_index() else {
-                continue;
-            };
-            let start = if index < old_arcs { old_rest } else { 0 };
-            for r in rest.iter().skip(start) {
-                if i >= r.start
-                    && let Some(t) = r.value
-                {
-                    let label = self.store.v(a).label;
-                    let cc = self.child_ctx(r.close, label, u32::MAX);
-                    self.add_arc_conjunct(
-                        a,
-                        Conjunct {
-                            expr: self.literal_expr(t),
-                            env: r.env,
-                            close: cc,
-                        },
-                    );
-                }
-            }
-        }
     }
 }

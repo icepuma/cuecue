@@ -714,12 +714,74 @@ impl Engine {
         });
     }
 
-    /// Applies pattern constraints to the matching arcs of `v`.
+    /// Match explicit fields and list tails in their shared registration order.
+    /// A concrete selector binds the dynamic label. `AnyIndex` uses Go's
+    /// reserved `MaxIndex` when testing bounds but does not bind an alias.
+    fn pattern_conjunct(
+        &mut self,
+        label: Label,
+        filter: crate::store::PatternFilter,
+        value: Option<ExprId>,
+        env: EnvId,
+        close: CloseCtx,
+    ) -> Option<Conjunct> {
+        use crate::store::PatternFilter;
+        let value = value?;
+        let any = matches!(label, Label::ANY_INDEX | Label::ANY_STRING);
+        let env = match filter {
+            PatternFilter::List(start) => {
+                if label != Label::ANY_INDEX && label.as_index()? < start {
+                    return None;
+                }
+                env
+            }
+            PatternFilter::Field(e) => {
+                if !self.matches_label(e, env, label) {
+                    return None;
+                }
+                if any {
+                    env
+                } else {
+                    self.store.new_env(crate::store::Env {
+                        label: Some(label),
+                        ..*self.store.env(env)
+                    })
+                }
+            }
+        };
+        let close = if any {
+            close
+        } else {
+            self.child_ctx(close, label, u32::MAX)
+        };
+        Some(Conjunct {
+            expr: self.literal_expr(value),
+            env,
+            close,
+        })
+    }
+
+    pub(crate) fn matching_constraints(&mut self, v: VertexId, label: Label) -> Vec<Conjunct> {
+        let Some(checks) = self.store.v(v).checks() else {
+            return Vec::new();
+        };
+        let patterns: Vec<_> = checks.ordered_patterns().collect();
+        patterns
+            .into_iter()
+            .filter_map(|(filter, value, env, close)| {
+                self.pattern_conjunct(label, filter, value, env, close)
+            })
+            .collect()
+    }
+
     pub(crate) fn apply_patterns(&mut self, v: VertexId, applied: &mut Vec<usize>) {
-        let n = self.store.v(v).patterns().len();
-        if n == 0 {
+        let Some(checks) = self.store.v(v).checks() else {
+            return;
+        };
+        if checks.patterns.is_empty() && checks.list_rest.iter().all(|r| r.value.is_none()) {
             return;
         }
+        let patterns: Vec<_> = checks.ordered_patterns().collect();
         self.check_pattern_filters(v);
         let arcs = self.store.v(v).arcs.clone();
         applied.resize(arcs.len(), 0);
@@ -731,32 +793,17 @@ impl Engine {
             {
                 continue;
             }
-            for i in std::mem::replace(next, n)..n {
-                if self.pattern_matches(v, i, label) {
-                    let p = self.store.v(v).patterns()[i].clone();
-                    let env = self.store.new_env(crate::store::Env {
-                        label: Some(label),
-                        ..*self.store.env(p.env)
-                    });
-                    let cc = self.child_ctx(p.close, label, u32::MAX);
-                    // insertPattern schedules on an existing arc while the
-                    // parent is still the active diagnostic context.
+            let start = std::mem::replace(next, patterns.len());
+            for &(filter, value, env, close) in patterns.iter().skip(start) {
+                if let Some(c) = self.pattern_conjunct(label, filter, value, env, close) {
                     let outer = self.notifying.replace((a, v));
-                    self.add_arc_conjunct(
-                        a,
-                        Conjunct {
-                            expr: self.literal_expr(p.value),
-                            env,
-                            close: cc,
-                        },
-                    );
+                    self.add_arc_conjunct(a, c);
                     self.notifying = outer;
                 }
             }
         }
     }
 
-    /// Whether pattern `i` of `v` matches `label`.
     /// Reports a pattern filter that is not a valid constraint (`[=~"BAD)"]: _`) on `v`,
     /// whether or not a field matches it.
     fn check_pattern_filters(&mut self, v: VertexId) {
@@ -785,23 +832,26 @@ impl Engine {
     }
 
     pub(crate) fn pattern_matches(&mut self, v: VertexId, i: usize, label: Label) -> bool {
-        let Some(p) = self.store.v(v).patterns().get(i).cloned() else {
+        let Some(p) = self.store.v(v).patterns().get(i) else {
             return false;
         };
-        let filter = self.eval_expr(p.filter, p.env);
-        // List elements match by index (`{[...], [int]: int}`).
-        let name = match label.as_index() {
-            Some(i) => Value::int(i64::from(i)),
-            None => Value::str(&label.name(&self.int)),
-        };
-        self.value_admits(&filter, &name)
+        self.matches_label(p.filter, p.env, label)
     }
 
-    pub(crate) fn matches_all_strings(&mut self, filter: ExprId, env: EnvId) -> bool {
-        let f = self.eval_expr(filter, env);
-        let f = self.concrete(&f);
-        matches!(f, Value::Top | Value::Basic(_))
-            && f.scalar_kind().overlaps(crate::kind::Kind::STRING)
+    fn matches_label(&mut self, expr: ExprId, env: EnvId, label: Label) -> bool {
+        let name = match label {
+            Label::ANY_STRING => Value::Basic(crate::kind::Kind::STRING),
+            Label::ANY_INDEX => Value::int(i64::from(crate::Selector::MAX_INDEX + 1)),
+            _ if label.is_regular() => Value::str(&label.name(&self.int)),
+            _ => {
+                let Some(i) = label.as_index() else {
+                    return false;
+                };
+                Value::int(i64::from(i))
+            }
+        };
+        let filter = self.eval_expr(expr, env);
+        self.value_admits(&filter, &name)
     }
 }
 
