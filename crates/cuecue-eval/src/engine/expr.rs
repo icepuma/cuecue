@@ -339,6 +339,7 @@ impl Engine {
         self.store.set_parent(t, Some(parent));
         self.store.vm(t).is_disjunct = true; // not part of paths
         self.store.mark_temp(t, e);
+        self.stat_inline(t);
         Ok(t)
     }
 

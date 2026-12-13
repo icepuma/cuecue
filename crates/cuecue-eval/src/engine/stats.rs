@@ -14,7 +14,7 @@ use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
 use crate::ir::{ExprId, Ir};
 use crate::stats::{EVAL_VERSION, Stats};
-use crate::store::{CloseCtx, VertexId};
+use crate::store::{CloseCtx, Status, VertexId};
 
 /// The vertex has a node context (Go's `Vertex.state != nil`).
 const STATE: u8 = 1;
@@ -32,6 +32,8 @@ const KNOWN: u8 = 16;
 /// The vertex is a disjunct or lies within one (Go's `nodeContext.isDisjunct`, a flag of
 /// the node rather than a walk up its ancestors).
 const IN_DISJUNCT: u8 = 32;
+/// A comprehension binding can still read this inline value.
+const ESCAPES: u8 = 64;
 
 /// The statistics of an engine and the bookkeeping behind them.
 #[derive(Debug, Clone)]
@@ -40,12 +42,14 @@ pub(crate) struct Counter {
     /// Node contexts in Go's free list of the current `OpContext`.
     free: i64,
     /// Per vertex: [`STATE`], [`UNIFIED`], [`DISJUNCT`], [`DETACHED`], [`KNOWN`],
-    /// [`IN_DISJUNCT`].
+    /// [`IN_DISJUNCT`], [`ESCAPES`].
     flags: Vec<u8>,
     /// Go's overlay copies reqDefIDs from the preceding cross product.
     resolvers: crate::hash::FxMap<VertexId, Vec<(VertexId, u32)>>,
     /// Original arcs whose already scheduled conjuncts are replayed in an overlay.
     inherited: crate::hash::FxMap<VertexId, VertexId>,
+    /// Inline vertices created by the tasks of each node (Go's toFree).
+    inline: crate::hash::FxMap<VertexId, Vec<VertexId>>,
     /// Local requirement sets before inheritance in Go's getReqSets.
     requirements: crate::hash::FxMap<VertexId, Vec<u32>>,
     /// Parent of each typo-check `defID`. Zero denotes the root.
@@ -93,6 +97,7 @@ impl Default for Counter {
             },
             free: 0,
             flags: Vec::new(),
+            inline: crate::hash::FxMap::default(),
             resolvers: crate::hash::FxMap::default(),
             inherited: crate::hash::FxMap::default(),
             def_parents: vec![0],
@@ -395,12 +400,49 @@ impl Engine {
         }
     }
 
-    /// Go's `reclaimRecursive`: frees the node contexts of `v` and everything below it.
+    /// Go's newInlineVertex assigns temporary buffers to the running task.
+    pub(super) fn stat_inline(&mut self, v: VertexId) {
+        if let Some(task) = self.parked.last() {
+            self.stats.inline.entry(task.v).or_default().push(v);
+        }
+    }
+
+    /// The binding and its parents must survive until the body reads them.
+    /// The inline root has no parent in Go.
+    pub(super) fn stat_escape(&mut self, mut v: VertexId) {
+        loop {
+            let x = self.store.v(v);
+            if !x.in_temp || x.status == Status::Final || self.stats.has(v, ESCAPES) {
+                return;
+            }
+            self.stats.set(v, ESCAPES, true);
+            if x.extra.as_ref().is_some_and(|e| e.temp_of.is_some()) {
+                return;
+            }
+            let Some(p) = x.parent else { return };
+            v = p;
+        }
+    }
+
+    /// Reclaim a discarded branch and any temporary values owned by its tasks.
     pub(crate) fn stat_free_tree(&mut self, v: VertexId) {
-        let mut todo = vec![v];
-        while let Some(v) = todo.pop() {
+        self.stat_reclaim_tree(v, true);
+    }
+
+    fn stat_reclaim_tree(&mut self, root: VertexId, force: bool) {
+        let mut todo = vec![(root, force)];
+        while let Some((v, force)) = todo.pop() {
+            let x = self.store.v(v);
+            todo.extend(x.arcs.iter().map(|&a| (a, force)));
+            if (!force && x.status != Status::Final)
+                || matches!(x.status, Status::Expanding | Status::Finalizing)
+            {
+                continue;
+            }
+            if let Some(inline) = self.stats.inline.remove(&v) {
+                todo.extend(inline.into_iter().map(|t| (t, !self.stats.has(t, ESCAPES))));
+            }
             self.stat_free(v);
-            todo.extend_from_slice(&self.store.v(v).arcs);
         }
     }
 
@@ -436,6 +478,11 @@ impl Engine {
     /// within a disjunct is freed: the disjunct is freed as a whole.
     pub(crate) fn stat_reclaim(&mut self, v: VertexId) {
         if self.stats.has(v, STATE) {
+            if let Some(inline) = self.stats.inline.remove(&v) {
+                for t in inline {
+                    self.stat_reclaim_tree(t, !self.stats.has(t, ESCAPES));
+                }
+            }
             if self.stat_in_disjunct(v) {
                 return;
             }

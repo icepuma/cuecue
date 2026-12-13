@@ -320,6 +320,17 @@ STATS_INPUTS = [
     "#D: {x: int}, v: #D & {x: 1}",
     "#A: {a: int}, x: #A, x: a: 1",
     'a: int | string, a: 1, b: *"x" | string',
+    "a: [1,2]|[1,2]",
+    "a:{x:1}|{x:1},b:a",
+    "a:1|1,b:a & 1",
+    "a:*1|2, b:a|a",
+    "let A=1 | 1, a:A",
+    "x:len({a:1}), y:len({a:2})",
+    "a:[for v in [1,2] {{x:v,y:v+1}.x}]",
+    "x: [for v in [{a:1},{a:2}] {v.a}]",
+    "a:{x:1,y:1&2}.x",
+    "a:{x:1,y:1/0}.x",
+    "a:{x:1,y:_|_}.x",
 ]
 
 

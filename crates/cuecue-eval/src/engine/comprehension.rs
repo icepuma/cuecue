@@ -689,6 +689,7 @@ impl Engine {
                             return Err(b.arc());
                         }
                         for (l, a) in items {
+                            self.stat_escape(a);
                             let b = self.binding_vertex();
                             if let Some(k) = key {
                                 let kv = match l.as_index() {

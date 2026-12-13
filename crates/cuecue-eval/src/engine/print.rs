@@ -232,12 +232,7 @@ impl Engine {
                 s.push_str(": ");
             }
         }
-        s.push_str(&b.msg);
-        if !b.children.is_empty() {
-            s.push_str(" (and ");
-            s.push_str(&b.children.len().to_string());
-            s.push_str(" more errors)");
-        }
+        b.write_summary(s);
         s.push(')');
     }
 

@@ -83,6 +83,16 @@ pub(crate) enum MessageArg {
 }
 
 impl Bottom {
+    /// Go's error list prints the first message and the number of others.
+    pub(crate) fn write_summary(&self, out: &mut String) {
+        out.push_str(&self.msg);
+        if !self.children.is_empty() {
+            out.push_str(" (and ");
+            out.push_str(&self.children.len().to_string());
+            out.push_str(" more errors)");
+        }
+    }
+
     // The sentinel and its permanent copy have no field or source.
     pub(crate) fn is_unplaced_cycle(&self) -> bool {
         self.code == ErrCode::Cycle && self.path.as_deref() == Some(&[]) && self.pos.is_empty()

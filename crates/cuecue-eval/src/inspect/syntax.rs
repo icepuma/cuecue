@@ -583,9 +583,6 @@ struct Links {
     node: Option<VertexId>,
     /// Go's `frame.spliced`: the fields of the innermost frame are those of a file.
     spliced: bool,
-    /// The next struct literal stands for Go's `mergeValues` of `node`: each of its fields
-    /// is linked as `node`'s arc.
-    merged: bool,
 }
 
 impl Links {
@@ -1988,7 +1985,7 @@ impl Syn<'_> {
                     let saved = (self.links.node, self.links.spliced);
                     self.links.node = src;
                     self.links.spliced = self.rt.eng.prog.file_lits.contains(&e);
-                    let s = self.ir_syntax(e, env, depth);
+                    let s = self.raw_syntax(e, env, depth);
                     (self.links.node, self.links.spliced) = saved;
                     match s.into_decls() {
                         Ok(ds) if self.rt.eng.prog.file_lits.contains(&e) => m.decls.extend(ds),
@@ -2110,6 +2107,7 @@ impl Syn<'_> {
     fn self_contained(&self, e: ExprId) -> bool {
         match self.rt.eng.prog.ir(e) {
             Ir::Top
+            | Ir::Bottom(_)
             | Ir::Null
             | Ir::Bool(_)
             | Ir::Num(_)
@@ -2128,6 +2126,14 @@ impl Syn<'_> {
     /// (`int & >=0`, `>=0` when the bound implies the kind).
     fn value_syntax(&mut self, v: VertexId) -> Expr {
         let rt = &mut *self.rt;
+        // A failed value can still have bounds. Export its diagnostic
+        // before considering any surviving constraints.
+        if let Some(mut error) = rt.eng.store.v(rt.eng.store.deref(v)).err.clone() {
+            rt.eng.render_error(&mut error);
+            let mut message = String::new();
+            error.write_summary(&mut message);
+            return Expr::Error(message);
+        }
         if let Some(l) = rt.literal(v) {
             // Go's `extractBasic`: the first literal conjunct as written.
             if let Literal::String(_) | Literal::Bytes(_) = l {
@@ -2331,12 +2337,13 @@ impl Syn<'_> {
         }
     }
 
-    /// An IR expression evaluated in `env` as syntax.
-    #[allow(clippy::too_many_lines)] // one arm per kind of expression
+    /// Go's exporter.expr merges struct literals even inside expressions.
+    /// A struct field supplies its evaluated arc for linking references.
     fn ir_syntax(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
-        // Go's exporter.expr sends struct literals through mergeValues even
-        // inside expressions, with no evaluated source vertex. Complex
-        // literals need the original declarations and go directly to adt.
+        self.ir_syntax_at(e, env, None, depth)
+    }
+
+    fn ir_syntax_at(&mut self, e: ExprId, env: EnvId, src: Option<VertexId>, depth: u32) -> Expr {
         if let Ir::Struct(sid) = self.rt.eng.prog.ir(e)
             && !self.complex(*sid)
         {
@@ -2346,10 +2353,15 @@ impl Syn<'_> {
                     env,
                     close: CloseCtx::default(),
                 }],
-                None,
+                src,
                 depth,
             );
         }
+        self.raw_syntax(e, env, depth)
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per kind of expression
+    fn raw_syntax(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
         let d = depth + 1;
         let b = |s: &mut Self, x: ExprId| Box::new(s.inner(x, env, d));
         let result = match self.rt.eng.prog.ir(e).clone() {
@@ -2417,7 +2429,6 @@ impl Syn<'_> {
                     .collect();
                 // Go's `Environment{Up: env, Vertex: e.node()}`.
                 let f = self.frame(env, self.links.node);
-                let merged = std::mem::take(&mut self.links.merged);
                 let attr = |(_, d): &(u32, Decl)| d.clone();
                 let sections = self.rt.eng.prog.struct_sections(sid).to_vec();
                 let mut out = Vec::with_capacity(lit.decls.len() + lets.len());
@@ -2461,32 +2472,22 @@ impl Syn<'_> {
                             // the arc of the frame's vertex (`Lookup`); a struct value is
                             // exported by `mergeValues` of that arc. A field merged so is
                             // linked as the arc (`src.Arcs`).
-                            let sv = match prog.ir(value) {
-                                Ir::Struct(sid) => Some(*sid),
-                                _ => None,
-                            };
-                            if let Some(n) = self.links.node
-                                && (merged || sv.is_some() || self.links.spliced)
-                            {
-                                self.rt.eng.expand(n);
-                            }
-                            let node_arc = (self.links.node).and_then(|n| {
-                                let n = self.rt.eng.store.deref(n);
-                                self.rt.eng.store.arc(n, label)
-                            });
-                            let src = if merged {
-                                node_arc
-                            } else if sv.is_some() || self.links.spliced {
-                                node_arc.map(|a| self.rt.resolved(a))
-                            } else {
-                                None
-                            };
+                            let is_struct = matches!(prog.ir(value), Ir::Struct(_));
+                            let src = self
+                                .links
+                                .node
+                                .filter(|_| is_struct || self.links.spliced)
+                                .and_then(|n| {
+                                    let n = self.rt.resolved(n);
+                                    let a = self.rt.eng.store.arc(n, label)?;
+                                    Some(self.rt.resolved(a))
+                                });
                             let saved = (self.links.node, self.links.spliced);
-                            if let Some(sid) = sv {
+                            if is_struct {
                                 (self.links.node, self.links.spliced) = (src, false);
-                                self.links.merged = !self.complex(sid);
                             }
-                            let mut x = self.with_def(label.is_def(), |s| s.ir_syntax(value, f, d));
+                            let mut x =
+                                self.with_def(label.is_def(), |s| s.ir_syntax_at(value, f, src, d));
                             (self.links.node, self.links.spliced) = saved;
                             let link = src.map(|a| {
                                 let key = alias.is_some().then(|| self.rt.resolved(a));

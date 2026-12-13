@@ -361,10 +361,32 @@ fn scheduled_arcs_and_disjunctions() -> Result<(), String> {
 }
 
 #[test]
-fn export_stats_reclaim_let_bindings() -> Result<(), String> {
+fn def_keeps_errors_in_unselected_fields() -> Result<(), String> {
+    let out = timeout::output(
+        Command::new(env!("CARGO_BIN_EXE_cuecue")).args(["def", "-"]),
+        Some("a:{x:1,y:1&2&3}.x"),
+    )?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        out.stdout,
+        b"a: {\n\tx: 1\n\ty: _|_ // conflicting values 2 and 1 (and 1 more errors)\n}.x\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn export_stats_reclaim_lets_and_inline_values() -> Result<(), String> {
     // cue v0.18.0 frees the let and its fields at finalization. A later
     // list comprehension can reuse both node contexts.
     for (source, freed, reused, allocs) in [
+        ("a:{x:1,y:2}.x", 5, 0, 5),
+        ("x:len({a:1}), y:len({a:2})", 7, 2, 5),
+        ("a:[for v in [1,2] {{x:v,y:v+1}.x}]", 10, 3, 10),
+        ("x: [for v in [{a:1},{a:2}] {v.a}]", 4, 0, 9),
         ("let X = 1, b: X", 3, 0, 3),
         ("let X = {a: 1}, b: X.a, c: X.a", 5, 0, 5),
         (

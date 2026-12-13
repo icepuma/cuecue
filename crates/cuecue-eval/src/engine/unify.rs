@@ -1877,7 +1877,8 @@ impl Engine {
         if !reference && matches!(val, Value::Vertex(_) | Value::Func(..) | Value::Fn(_)) {
             self.unshare_ctx(ctx);
         }
-        if !matches!(val, Value::Vertex(_)) || !reference {
+        // Go inserts bottom before updateNodeType. It contributes no kind.
+        if !matches!(val, Value::Bottom(_)) && (!matches!(val, Value::Vertex(_)) || !reference) {
             self.stat_info(ctx, close);
         }
         // Go's Builtin.BareValidator applies when inserting a conjunct.
