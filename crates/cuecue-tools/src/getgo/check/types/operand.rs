@@ -59,7 +59,7 @@ pub(super) fn is_type(e: &Extractor<'_>, pkg: &Package, file: &File, mut x: &Exp
 }
 
 impl<'a> Checker<'a, '_> {
-    pub(super) fn unresolved_callee(&self, fun: &'a Expr) -> Option<&'a Expr> {
+    pub(super) fn unresolved_root(&self, fun: &'a Expr) -> Option<&'a Expr> {
         use super::super::initializers::{declared, is_builtin};
         let mut root = fun.unparen();
         while let Expr::Selector { x, .. } = root {
@@ -76,7 +76,61 @@ impl<'a> Checker<'a, '_> {
         (!known).then_some(root)
     }
 
+    // go/types.arrayLength distinguishes a missing type constraint from
+    // an ordinary undefined name when the bound is a single identifier.
+    pub(super) fn array_length(&mut self, len: &'a Expr) {
+        if matches!(len, Expr::Ellipsis { .. }) {
+            self.error(
+                len.pos(),
+                "invalid use of [...] array (outside a composite literal)",
+            );
+            return;
+        }
+        if let Expr::Ident(n) = len {
+            let name = n.name.as_str();
+            let message = if name == "_" || self.unresolved_root(len).is_some() {
+                Some(format!(
+                    "undefined array length {name} or missing type constraint"
+                ))
+            } else if name == "iota" && self.iota.is_none() && !self.names.contains_key(name) {
+                Some("cannot use iota outside constant declaration".to_owned())
+            } else if self.builtin_operand(len)
+                || is_type(self.e, self.pkg, self.file, len)
+                || self.bounds.contains_key(name)
+            {
+                Some(format!("invalid array length {name}"))
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                self.error(n.pos(), message);
+                self.checks.unused_args.insert(std::ptr::from_ref(len));
+                return;
+            }
+        }
+        // Bounds are type operands. They do not have a later pass for
+        // variable initializer references, so resolve their names here.
+        let before = self.errors.len();
+        let outer = std::mem::replace(&mut self.in_argument, true);
+        self.initializer(len);
+        self.in_argument = outer;
+        if self.errors.len() == before {
+            self.defer(super::constraints::Check::ArrayLength(len));
+        }
+    }
+
     pub(super) fn composite_type(&mut self, t: &'a Expr) {
+        // Only the literal's outer array can infer its length from the elements.
+        if let Expr::ArrayType {
+            len: Some(len),
+            elt,
+            ..
+        } = t
+            && matches!(len.as_ref(), Expr::Ellipsis { .. })
+        {
+            self.var_type(elt);
+            return;
+        }
         let before = self.errors.len();
         self.var_type(t);
         if self.errors.len() == before
@@ -240,16 +294,10 @@ impl<'a> Checker<'a, '_> {
                     return None;
                 }
             }
-            Expr::ArrayType {
-                len: Some(len),
-                elt,
-                ..
-            } if matches!(len.as_ref(), Expr::Ellipsis { .. }) => {
-                self.error(
-                    len.pos(),
-                    "invalid use of [...] array (outside a composite literal)",
-                );
-                self.var_type(elt);
+            Expr::ArrayType { len: Some(len), .. }
+                if matches!(len.as_ref(), Expr::Ellipsis { .. }) =>
+            {
+                self.var_type(typ);
                 return None;
             }
             // An invalid element type does not invalidate the entire composite.

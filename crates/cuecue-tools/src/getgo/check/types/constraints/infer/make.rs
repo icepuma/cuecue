@@ -1,14 +1,13 @@
 //! go/types checks indices, make sizes and unsafe lengths against target int.
-use super::{Actual, Context, Diagnostic, Expr, Ty};
+use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty};
+use crate::getgo::render::Bound;
 
 impl Context<'_> {
     pub(in super::super) fn make_size(&mut self, size: &Expr, length: Option<&Expr>) {
         if let Some(cap) = self.index_value(size, None)
             && let Some(length) = length
             && !self.has_invalid_operand(length)
-            && let Ok(Some(len)) =
-                self.e
-                    .index_constant(self.pkg, self.iota, self.inherited, self.file, length)
+            && let Ok(Some(len)) = self.bound_constant(Bound::Index, length)
             && len > cap
         {
             self.error(
@@ -19,13 +18,19 @@ impl Context<'_> {
     }
 
     pub(super) fn index_value(&mut self, size: &Expr, limit: Option<u64>) -> Option<u64> {
+        self.index_value_in(size, limit, None)
+    }
+
+    pub(super) fn index_value_in(
+        &mut self,
+        size: &Expr,
+        limit: Option<u64>,
+        literal: Option<&Expr>,
+    ) -> Option<u64> {
         if self.has_invalid_operand(size) {
             return None;
         }
-        match self
-            .e
-            .index_constant(self.pkg, self.iota, self.inherited, self.file, size)
-        {
+        match self.bound_constant(Bound::Index, size) {
             Err(msg) => self.errors.push(msg),
             Ok(Some(n)) => {
                 if let Some(max) = limit
@@ -39,19 +44,28 @@ impl Context<'_> {
                     return Some(n);
                 }
             }
-            Ok(None) => self.check_size_type(size),
+            Ok(None) => self.check_size_type(size, literal),
         }
         None
     }
 
-    fn check_size_type(&mut self, size: &Expr) {
-        let arg = match self.single_operand(size, "value") {
+    fn check_size_type(&mut self, size: &Expr, literal: Option<&Expr>) {
+        let mut seen = BTreeSet::from_iter(literal.map(std::ptr::from_ref));
+        let arg = match self.single_operand_in(size, "value", &mut seen) {
             Ok(Some(arg)) => arg,
             Ok(None) => return,
             Err(msg) => return self.errors.push(msg),
         };
         if let Err((pos, msg)) = self.ty(size).runtime_bound(&arg, "index") {
             self.error(pos, msg);
+        } else if literal.is_some() {
+            self.error(
+                size.pos(),
+                format!(
+                    "index {} must be integer constant",
+                    self.file.expression(size)
+                ),
+            );
         }
     }
 }

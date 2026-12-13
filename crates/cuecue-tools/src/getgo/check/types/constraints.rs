@@ -1,6 +1,7 @@
 //! Go type sets. A union adds alternatives. An interface intersects
 //! its embedded sets and collects their method requirements.
 mod infer;
+use crate::getgo::render::Bound;
 pub(in crate::getgo::check) use infer::selector_error;
 mod methods;
 mod union;
@@ -270,7 +271,7 @@ impl<'a> Ty<'a> {
             self.inferred_length
         } else {
             self.e
-                .index_constant(self.pkg, self.iota, None, self.file, n)
+                .bound_constant(Bound::Array, self.pkg, self.iota, None, self.file, n)
                 .ok()
                 .flatten()
         }
@@ -581,6 +582,8 @@ pub(super) enum Check<'a> {
     Expression(&'a Expr),
     Assertion(&'a Expr, Vec<String>),
     MakeSize(&'a Expr, Option<&'a Expr>),
+    ArrayLength(&'a Expr),
+    Literal(&'a Expr),
     Value(&'a Expr),
     Key(&'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
@@ -670,6 +673,21 @@ impl Pending<'_> {
             errors,
         };
         match self.check {
+            Check::ArrayLength(len) => {
+                c.array_length(len);
+                if errors.len() > before {
+                    invalid.insert(std::ptr::from_ref(len));
+                }
+            }
+            Check::Literal(literal) => {
+                let Expr::CompositeLit {
+                    typ: Some(t), elts, ..
+                } = literal
+                else {
+                    unreachable!()
+                };
+                c.indexed_elements(literal, &c.ty(t), elts);
+            }
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => {
                 if !c.has_invalid_operand(t) {
@@ -725,7 +743,12 @@ impl Pending<'_> {
     }
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    fn bound_constant(&self, bound: Bound, x: &Expr) -> Result<Option<u64>, String> {
+        self.e
+            .bound_constant(bound, self.pkg, self.iota, self.inherited, self.file, x)
+    }
+
     fn has_invalid_operand(&self, x: &Expr) -> bool {
         if self.invalid.is_empty() {
             return false;
@@ -754,7 +777,10 @@ impl Context<'_> {
             self.file.positions.position(self.inherited.unwrap_or(pos))
         )
     }
-    fn ty<'s>(&'s self, x: &'s Expr) -> Ty<'s> {
+    fn ty<'s>(&self, x: &'s Expr) -> Ty<'s>
+    where
+        'a: 's,
+    {
         Ty {
             bounds: self.bounds.clone(),
             iota: self.iota,

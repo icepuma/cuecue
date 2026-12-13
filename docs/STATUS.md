@@ -368,6 +368,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Keep private methods from separate packages distinct.
 - [x] Preserve Go's 512-bit rounding after a constant exceeds the exact
       fraction limit. Check 19 large real and complex expressions.
+- [x] Compare 158 array declarations and literals with Go CUE. Check explicit
+      and inferred lengths, key order, duplicate indices, assignment errors and
+      cycles. Test both top-level literal bodies that Go removes and
+      nested literals that Go keeps inside inferred arrays.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

@@ -1257,6 +1257,7 @@ fn get_go_declarations() -> std::io::Result<()> {
         include!("getgo/conversions.rs"),
         include!("getgo/typeexpr.rs"),
         include!("getgo/expressions.rs"),
+        include!("getgo/arrays.rs"),
         include!("getgo/methods.rs"),
         include!("getgo/higher.rs"),
     ];

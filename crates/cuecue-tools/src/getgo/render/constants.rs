@@ -844,7 +844,7 @@ impl<'a> Writer<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Bound {
+pub(in crate::getgo) enum Bound {
     Array,
     Index,
     Length,
@@ -977,15 +977,17 @@ impl super::Extractor<'_> {
 
     // Unlike an array length, a make size may be a nonconstant integer.
     // The caller checks such operands by type.
-    pub(in crate::getgo) fn index_constant(
+    pub(in crate::getgo) fn bound_constant(
         &self,
+        bound: Bound,
         pkg: &crate::getgo::Package,
         iota: usize,
         inherited: Option<token::Pos>,
         file: &crate::getgo::File,
         x: &Expr,
     ) -> Result<Option<u64>, String> {
-        if matches!(x.unparen(), Expr::Ident(n) if n.name == "nil" && pkg.value_decl("nil").is_none())
+        if bound == Bound::Index
+            && matches!(x.unparen(), Expr::Ident(n) if n.name == "nil" && pkg.value_decl("nil").is_none())
         {
             return Err(format!(
                 "{}: cannot convert nil to type int",
@@ -996,7 +998,7 @@ impl super::Extractor<'_> {
         let Some((v, typ)) = self.optional_constant(pkg, iota, inherited, file, x)? else {
             return Ok(None);
         };
-        self.checked_bound(file, x, &v, typ, Bound::Index)
+        self.checked_bound(file, x, &v, typ, bound)
             .map(|n| u64::try_from(n).expect("non-negative index"))
             .map(Some)
             .map_err(|msg| {

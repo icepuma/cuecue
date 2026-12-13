@@ -10,6 +10,7 @@ mod builtin;
 mod callee;
 mod conversion;
 mod index;
+mod literal;
 mod make;
 mod numeric;
 mod offset;
@@ -57,11 +58,20 @@ impl Context<'_> {
         x: &'a Expr,
         usage: &str,
     ) -> Result<Option<Actual<'a>>, String> {
+        self.single_operand_in(x, usage, &mut BTreeSet::new())
+    }
+
+    fn single_operand_in<'a>(
+        &'a self,
+        x: &'a Expr,
+        usage: &str,
+        seen: &mut BTreeSet<*const Expr>,
+    ) -> Result<Option<Actual<'a>>, String> {
         if self.has_invalid_operand(x) {
             return Ok(None);
         }
         let site = self.ty(x);
-        let Some(mut vals) = site.values(&mut BTreeSet::new()) else {
+        let Some(mut vals) = site.values(seen) else {
             return Ok(None);
         };
         if let [arg] = vals.as_mut_slice() {

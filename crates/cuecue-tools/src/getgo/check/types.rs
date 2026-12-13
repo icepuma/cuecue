@@ -379,7 +379,7 @@ impl<'a> Checker<'a, '_> {
             | Expr::ChanType { value: x, .. } => self.var_type(x),
             Expr::ArrayType { elt, len, .. } => {
                 if let Some(len) = len {
-                    self.initializer(len);
+                    self.array_length(len);
                 }
                 self.var_type(elt);
             }
@@ -752,6 +752,9 @@ impl<'a> Checker<'a, '_> {
                             self.initializer(elt);
                         }
                     }
+                    if typ.is_some() {
+                        self.defer(constraints::Check::Literal(expr));
+                    }
                 }
                 Expr::FuncLit { typ, .. } => self.signature(typ),
                 Expr::Selector { x, sel } if self.builtin_operand(x) => {
@@ -828,7 +831,7 @@ impl<'a> Checker<'a, '_> {
                     }
                     // An invalid callee still requires name and type
                     // resolution in every argument (go/types.Checker.use).
-                    if let Some(root) = self.unresolved_callee(fun) {
+                    if let Some(root) = self.unresolved_root(fun) {
                         let at = self.errors.len();
                         for arg in args {
                             self.value_or_type(arg);
