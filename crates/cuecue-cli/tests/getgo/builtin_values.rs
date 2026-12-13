@@ -64,4 +64,12 @@
     ("var V=(len.foo)()", false),
     ("var V=len[0].foo", false),
     ("var V=(len)[:0]", false),
+    ("var V=print(1/0,len)", false),
+    ("var V=print(len,1/0)", false),
+    ("var V=print(1/0,missing)", false),
+    ("var V=print(missing,1/0)", false),
+    ("var V=print(len(),len)", false),
+    ("var V=print(len,len())", false),
+    ("var V=print(len(),missing)", false),
+    ("var V=print(missing,len())", false),
 ]

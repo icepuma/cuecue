@@ -182,13 +182,9 @@ impl<'a> Checker<'a, '_> {
         for size in sizes {
             let before = self.errors.len();
             self.initializer(size);
-            if self.errors.len() == before {
+            if !self.defer_operand_errors(before) {
                 self.defer(Check::MakeSize(size, length));
                 length = Some(size);
-            } else {
-                for msg in self.errors.split_off(before) {
-                    self.defer(Check::Error(msg));
-                }
             }
         }
         self.in_argument = outer;

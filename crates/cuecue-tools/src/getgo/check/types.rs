@@ -679,6 +679,18 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    // Keep diagnostics from name resolution next to the type checks for
+    // the same operand, before checking the next argument.
+    fn defer_operand_errors(&mut self, start: usize) -> bool {
+        if start == self.errors.len() {
+            return false;
+        }
+        for msg in self.errors.split_off(start) {
+            self.defer(constraints::Check::Error(msg));
+        }
+        true
+    }
+
     fn initializer(&mut self, x: &'a Expr) {
         self.initializer_usage(x, "value");
     }
@@ -871,19 +883,19 @@ impl<'a> Checker<'a, '_> {
                     }
                     let arg_start = self.delayed.len();
                     let outer = std::mem::replace(&mut self.in_argument, true);
+                    let mut valid_args = !invalid;
                     for (i, arg) in args.iter().enumerate() {
                         if invalid || i == 0 && builtin == Some("new") {
                             self.value_or_type(arg);
                         } else {
                             self.initializer(arg);
                         }
+                        if !invalid && self.defer_operand_errors(before) {
+                            valid_args = false;
+                        }
                     }
                     self.in_argument = outer;
-                    let valid_args = before == self.errors.len();
                     if check_callee {
-                        for msg in self.errors.split_off(before) {
-                            self.defer(constraints::Check::Error(msg));
-                        }
                         self.guard_checks(arg_start, expr);
                     }
                     if valid_args
