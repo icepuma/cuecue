@@ -266,7 +266,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 
-- [ ] Vertex reset recycles arcs; Go never resets (add conjuncts to a live evaluation).
+- [x] Add constraints to live fields during comprehension and selector reads.
+      Preserve loop bindings, pattern and list constraints, and legacy embedding
+      permissions. Compare output and evaluation counts with Go CUE.
+- [ ] Remove the remaining resets for speculative reads, cycles, re-embedding,
+      and changes to fields without a live evaluation context.
 - [x] Complete inline literals shallowly. Publish pending task errors when a selector completes a nested field.
 - [x] Complete inline conjunctions during comparisons with `_|_`. Keep loop sources shallow unless a comparison requires all fields.
 - [x] Schedule fields before iteration. Preserve resolver IDs across disjunctions and reclaim inline values. See the [counter checks](PARITY.md#evaluation-statistics-cue_stats_file).

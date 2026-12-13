@@ -132,7 +132,7 @@ impl Engine {
     }
 
     /// Applies `...T` constraints to the elements they cover.
-    pub(crate) fn apply_list_rest(&mut self, v: VertexId) {
+    pub(crate) fn apply_list_rest(&mut self, v: VertexId, old_arcs: usize, old_rest: usize) {
         let Some(ex) = self.store.v(v).extra.as_ref() else {
             return;
         };
@@ -142,11 +142,12 @@ impl Engine {
         let rest = ex.list_rest.clone();
         let starts = ex.list_rest_start.clone();
         let arcs = self.store.v(v).arcs.clone();
-        for a in arcs {
+        for (index, a) in arcs.into_iter().enumerate() {
             let Some(i) = self.store.v(a).label.as_index() else {
                 continue;
             };
-            for (k, &(t, env, close)) in rest.iter().enumerate() {
+            let start = if index < old_arcs { old_rest } else { 0 };
+            for (k, &(t, env, close)) in rest.iter().enumerate().skip(start) {
                 if i >= starts.get(k).copied().unwrap_or(0) {
                     let label = self.store.v(a).label;
                     let cc = self.child_ctx(close, label, u32::MAX);

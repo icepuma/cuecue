@@ -175,7 +175,11 @@ impl Engine {
         if self.enter().is_err() {
             return;
         }
-        self.store.vm(v).status = Status::Finalizing;
+        let x = self.store.vm(v);
+        x.status = Status::Finalizing;
+        if let Some(ex) = &mut x.extra {
+            ex.scheduled = None;
+        }
         if self
             .store
             .v(v)

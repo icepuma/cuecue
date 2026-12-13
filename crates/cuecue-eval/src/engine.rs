@@ -162,7 +162,7 @@ pub struct Engine {
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
     pub(crate) copying: Vec<crate::store::VertexId>,
-    /// Destination and source of a synchronous notification from an embedded field.
+    /// Destination and source of a synchronous field or pattern notification.
     notifying: Option<(VertexId, VertexId)>,
     /// The nodes of reference chains (Go's `RefNode`s), indexed by [`crate::store::RefId`];
     /// index 0 is the empty chain.

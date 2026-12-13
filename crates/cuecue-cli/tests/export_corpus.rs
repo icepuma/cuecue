@@ -337,6 +337,45 @@ fn command_stats(args: &[&str], source: &str) -> Result<serde_json::Value, Strin
 }
 
 #[test]
+fn live_field_refinements() -> Result<(), String> {
+    for source in [
+        "b: _, a:{x:int}, for k,v in a { b:v+1, a:x:1 }",
+        "b: _, a:{x:int}, for k,v in a { a:x:1, b:v+1 }",
+        "b: _, a:{x:{v:int}}, for k,v in a { b:v.new, a:x:{v:1,new:2} }",
+        "a:{x:1}, if a.x==1 { a:y:2 }, if a.y==2 {a:z:3}",
+        "a:{x:1,[string]:int},if a.x==1 {a:y:2}",
+        "a:[1,...int], if a[0]==1 {a:[1,2]}",
+        "b:_,a:{x:int},for k,v in a {b:v+1,a:x:1}, if true {a:x:1}",
+        "a:{x:1},if a.x==1 {a:[string]:string,a:y:2}",
+        "b:_,a:{x:int},for k,v in a {b:v+1,a:{if true {x:1}}}",
+    ] {
+        compare_export_stats(source)?;
+    }
+    Ok(())
+}
+
+fn compare_export_stats(source: &str) -> Result<(), String> {
+    let run = |bin: &str| -> Result<_, String> {
+        let out = timeout::output(
+            Command::new(bin)
+                .args(["export", "-"])
+                .env("CUE_STATS_FILE", "-"),
+            Some(source),
+        )?;
+        let mut stream =
+            serde_json::Deserializer::from_slice(&out.stderr).into_iter::<serde_json::Value>();
+        let stats = stream
+            .next()
+            .ok_or("missing statistics")?
+            .map_err(|e| e.to_string())?;
+        let error = out.stderr[stream.byte_offset()..].to_vec();
+        Ok((out.status.code(), out.stdout, error, stats["CUE"].clone()))
+    };
+    assert_eq!(run(env!("CARGO_BIN_EXE_cuecue"))?, run("cue")?, "{source}");
+    Ok(())
+}
+
+#[test]
 fn scheduled_arcs_and_disjunctions() -> Result<(), String> {
     // Measured with Go CUE v0.18.0. Include the same source with different
     // encoders to distinguish validation from reads by MarshalJSON.

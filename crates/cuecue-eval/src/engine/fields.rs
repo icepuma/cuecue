@@ -149,9 +149,18 @@ impl Engine {
 
     /// Adds a conjunct to an arc, re-evaluating the arc if it was already evaluated.
     pub(crate) fn add_arc_conjunct(&mut self, a: VertexId, c: Conjunct) {
-        let st = self.store.v(a).status;
-        self.store.vm(a).conjuncts.push(c);
-        if st >= Status::Expanded {
+        let arc = self.store.vm(a);
+        arc.conjuncts.push(c);
+        if matches!(arc.status, Status::Unprocessed | Status::Expanded)
+            && let Some(ex) = &mut arc.extra
+            && ex.scheduled.is_some()
+        {
+            // The loop variable still refers to this arc. Schedule new
+            // declarations now, before another field reads that variable.
+            ex.fields_known = false;
+            arc.status = Status::Unprocessed;
+            self.schedule_arc(a);
+        } else if arc.status >= Status::Expanded {
             self.reset(a);
         }
     }
@@ -491,13 +500,34 @@ impl Engine {
                         }) {
                             continue;
                         }
+                        let mut changed = false;
                         for c in conjuncts {
                             if matches!(c.expr, ConjExpr::Expr(e) if e == *value)
                                 && c.env == env
+                                && c.close.group != child
                                 && self.groups.includes(child, c.close.group)
                             {
                                 c.close.group = child;
+                                changed = true;
                             }
+                        }
+                        // A selector may already have scheduled this literal
+                        // before its sibling supplied the closing definition.
+                        if changed
+                            && let Some(lit) = self
+                                .store
+                                .v(a)
+                                .extra
+                                .as_ref()
+                                .and_then(|ex| ex.structs.iter().find(|r| r.lit == *value))
+                            && let Some(scope) = std::iter::once(lit.env)
+                                .chain(lit.repeat_envs.iter().copied())
+                                .find(|&e| self.store.env(e).up == Some(env))
+                        {
+                            let sid = lit.sid;
+                            crate::engine::grow_stack(|| {
+                                self.allow_literal_fields(a, sid, child, scope);
+                            });
                         }
                     }
                 }
@@ -630,19 +660,20 @@ impl Engine {
     }
 
     /// Applies pattern constraints to the matching arcs of `v`.
-    pub(crate) fn apply_patterns(&mut self, v: VertexId) {
+    pub(crate) fn apply_patterns(&mut self, v: VertexId, old_arcs: usize, old_patterns: usize) {
         let n = self.store.v(v).patterns().len();
         if n == 0 {
             return;
         }
         self.check_pattern_filters(v);
         let arcs = self.store.v(v).arcs.clone();
-        for a in arcs {
+        for (index, a) in arcs.into_iter().enumerate() {
             let label = self.store.v(a).label;
             if !label.is_regular() && label.as_index().is_none() {
                 continue;
             }
-            for i in 0..n {
+            let start = if index < old_arcs { old_patterns } else { 0 };
+            for i in start..n {
                 if self.pattern_matches(v, i, label) {
                     let p = self.store.v(v).patterns()[i].clone();
                     let env = self.store.new_env(crate::store::Env {
@@ -650,6 +681,9 @@ impl Engine {
                         ..*self.store.env(p.env)
                     });
                     let cc = self.child_ctx(p.close, label, u32::MAX);
+                    // insertPattern schedules on an existing arc while the
+                    // parent is still the active diagnostic context.
+                    let outer = self.notifying.replace((a, v));
                     self.add_arc_conjunct(
                         a,
                         Conjunct {
@@ -658,6 +692,7 @@ impl Engine {
                             close: cc,
                         },
                     );
+                    self.notifying = outer;
                 }
             }
         }

@@ -71,6 +71,8 @@ pub(crate) struct NodeCtx {
     /// `(new, old)`: a vertex seen again under group `new` was unified only under `old`; what
     /// `old` allows is copied to `new` once the node settles.
     aliases: Vec<(GroupId, GroupId)>,
+    /// Arc/constraint pairs processed during the preceding expansion.
+    applied: (usize, usize, usize),
     pub(crate) progress: u64,
     /// The comprehension firing being yielded (Go's `CompID`), or 0.
     pub(crate) comp: u32,
@@ -148,6 +150,7 @@ impl NodeCtx {
             aliases: Vec::new(),
             legacy: BTreeMap::new(),
             comp: 0,
+            applied: (0, 0, 0),
             progress: 0,
             origin: None,
             occurrences: Vec::new(),
@@ -366,6 +369,21 @@ impl Engine {
     }
 
     fn expand_inner(&mut self, v: VertexId, mode: Option<ReadMode>) {
+        // A loop binding can reach an arc directly, without looking up its
+        // parent. Run any newly scheduled producers before reading the arc.
+        if mode != Some(ReadMode::ArcType)
+            && let Some(parent) = self.store.v(self.store.deref(v)).parent
+            && self.store.v(parent).status == Status::Unprocessed
+            && self
+                .store
+                .v(parent)
+                .extra
+                .as_ref()
+                .and_then(|e| e.scheduled.as_ref())
+                .is_some_and(|(_, ctx)| !ctx.comps.is_empty() && ctx.comp_contributes)
+        {
+            self.expand(parent);
+        }
         let v = self.store.deref(v);
         let x = self.store.v(v);
         // A vertex that failed only because a vertex it refers to was still being evaluated
@@ -390,9 +408,16 @@ impl Engine {
         if !resume && x.status != Status::Unprocessed {
             return;
         }
-        if let Some(p) = &mut self.probe {
+        let reads = self.probe.as_ref().map(|p| p.reads.len());
+        self.expand_ready(v, mode, resume);
+        if let Some(p) = &mut self.probe
+            && reads != Some(p.reads.len())
+        {
             p.expanded.push(v);
         }
+    }
+
+    fn expand_ready(&mut self, v: VertexId, mode: Option<ReadMode>, resume: bool) {
         if let Err(b) = self.enter() {
             let vx = self.store.vm(v);
             vx.err = Some(b);
@@ -544,14 +569,21 @@ impl Engine {
         }
         // Resolve references before sibling embeddings add their own evidence.
         self.resolve_aliases(v, std::mem::take(&mut ctx.aliases));
-        for scope in std::mem::take(&mut ctx.legacy).values() {
+        for scope in ctx.legacy.values() {
             self.allow_own_fields(v, scope);
         }
         if ctx.disjunctions.is_empty() && ctx.pending.is_empty() {
             self.store.vm(v).extra().fields_known = true;
         }
-        self.apply_patterns(v);
-        self.apply_list_rest(v);
+        let (arcs, patterns, rest) = ctx.applied;
+        self.apply_patterns(v, arcs, patterns);
+        self.apply_list_rest(v, arcs, rest);
+        let x = self.store.v(v);
+        ctx.applied = (
+            x.arcs.len(),
+            x.patterns().len(),
+            x.extra.as_ref().map_or(0, |e| e.list_rest.len()),
+        );
         // Recover the declarations merged by the previous step. Even in a
         // disjunct, checkTypos follows completeAllArcs because a field that
         // is later rejected can still cause reads of its siblings.
@@ -687,6 +719,24 @@ impl Engine {
             {
                 self.run_checks(v);
             }
+        }
+        // A parent that is still processing declarations can refine a field
+        // after a selector or for clause has already read it. Keep the queue
+        // and resolver identities until that parent finishes.
+        let x = self.store.v(v);
+        if x.status == Status::Expanded
+            && x.err.is_none()
+            && x.forward.is_none()
+            && !x.is_disjunction
+            && ctx.disjunctions.is_empty()
+            && x.parent.is_some_and(|p| {
+                let parent = self.store.v(p);
+                parent.status <= Status::Expanding
+                    || parent.extra.as_ref().is_some_and(|e| e.scheduled.is_some())
+            })
+        {
+            let n = x.conjuncts.len();
+            self.store.vm(v).extra().scheduled = Some((n, Box::new(ctx)));
         }
     }
 

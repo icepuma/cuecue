@@ -23,8 +23,8 @@ pub(crate) struct Trial {
 pub(crate) struct Probe {
     /// A selector records its label and target. A field-set read records
     /// the target alone. A recursive bottom check records neither.
-    reads: Vec<(VertexId, Option<Label>, Option<VertexId>)>,
-    /// Vertices first evaluated during the trial.
+    pub(super) reads: Vec<(VertexId, Option<Label>, Option<VertexId>)>,
+    /// Vertices whose evaluation depended on reads during the trial.
     pub(crate) expanded: Vec<VertexId>,
 }
 
@@ -75,7 +75,7 @@ impl Engine {
     /// Runs one round of comprehensions. Like Go, a comprehension whose clauses read a field
     /// (or ranges over a field set) that another one, not yet run, may still yield into
     /// waits for it (`for k, v in a.items` before `if c {a: items: x: 1}`). The clauses are
-    /// evaluated on trial; a waiting comprehension forgets what the trial evaluated. When
+    /// evaluated on trial. Only work that depends on a trial read needs repeating. When
     /// all wait, recursive checks first run the tasks that supply their fields.
     pub(crate) fn run_comps(&mut self, ctx: &mut NodeCtx, comps: Vec<Pending>) {
         let yields: Vec<Option<Yields>> = comps
@@ -373,7 +373,7 @@ impl Engine {
             })
         });
         if wait.is_some() {
-            for &w in probe.expanded.iter().rev() {
+            for &w in &probe.expanded {
                 if self.store.v(w).status != Status::Expanding {
                     self.reset(w);
                 }

@@ -329,7 +329,7 @@ pub(crate) struct Extra {
     pub fields_known: bool,
     /// Internal scalars whose remaining constraints this reader must check.
     pub deferred_reads: Vec<VertexId>,
-    /// Number of conjuncts already scheduled, and their work queue. No tasks have run yet.
+    /// Number of conjuncts already scheduled and the state to resume on the next addition.
     pub scheduled: Option<(usize, Box<crate::engine::NodeCtx>)>,
     /// Work deferred after a reader obtained the field set or a concrete scalar.
     pub deferred_tasks: Option<Box<crate::engine::NodeCtx>>,
@@ -690,7 +690,9 @@ impl Store {
         for a in arcs {
             let x = self.v(a);
             if let Some(p) = x.parent {
-                self.recycled.insert((p, x.label), a);
+                let key = (p, x.label);
+                self.arc_index.remove(&key);
+                self.recycled.insert(key, a);
             }
         }
     }
