@@ -1110,6 +1110,59 @@ fn diagnostic_source_expressions() {
 }
 
 #[test]
+fn slice_checks_only_the_selected_range_before_returning() {
+    ok("x: [1/0,2,1/0][1:2]", r#"{"x":[2]}"#);
+    for (expr, index) in [
+        ("[1,1/0][:][0]", 1),
+        ("len([1,1/0][:])", 1),
+        ("[1,1/0][1:][:0]", 0),
+    ] {
+        fails(
+            &format!("x: {expr}"),
+            &format!("{index}: failed arithmetic: division by zero"),
+        );
+    }
+    ok(
+        "x:[{a:1}],y:close(x[:]) & [{b:2}]",
+        r#"{"x":[{"a":1}],"y":[{"a":1,"b":2}]}"#,
+    );
+    fails(
+        "x:[close({a:1})],y:close(x[:]) & [{b:2}]",
+        "y.0.b: field not allowed",
+    );
+    fails(
+        "@experiment(openlists)\nx:[1],y:close(x[:0]) & [1]",
+        "y.0: field not allowed",
+    );
+}
+
+#[test]
+fn slice_indexes_use_unsigned_bounds_and_keep_both_errors() {
+    for subject in ["[1,2]", "'ab'"] {
+        fails(
+            &format!("x:{subject}[9223372036854775808:]"),
+            "invalid slice index: 9223372036854775808 > 2",
+        );
+        fails(
+            &format!("x:{subject}[:0xffffffffffffffff]"),
+            "index 18446744073709551615 out of range",
+        );
+        fails(
+            &format!("x:{subject}[:18446744073709551616]"),
+            "cannot convert number 18446744073709551616 to uint64",
+        );
+        let (mut rt, root) = compile(&format!("x:{subject}[1:1.0]")).unwrap();
+        let errors = rt.export_json(root).unwrap_err();
+        let err = &errors[0].err;
+        assert_eq!(
+            err.msg,
+            "cannot use 1.0 (type float) as type int in slice index"
+        );
+        assert_eq!(err.children[0].msg, "invalid slice index: 1 > 0");
+    }
+}
+
+#[test]
 fn slices_inherit_open_lists_from_the_slice_expression() {
     ok(
         "@experiment(openlists)\na: #[1,2][:1] & [_,3]\nb: [1,2][:1]\nc: b & [_,4]",

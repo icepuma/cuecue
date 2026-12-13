@@ -48,7 +48,7 @@ impl Engine {
                 ind(s, lvl);
                 s.push('}');
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 if elems.is_empty() && rest.is_none() {
                     s.push_str("[]");
                     return;
@@ -57,6 +57,7 @@ impl Engine {
                 for el in elems {
                     ind(s, lvl + 1);
                     match el {
+                        ListElem::Vertex(w) => self.write_path_reference(s, *w),
                         ListElem::Expr(x) => self.debug_expr(s, *x, lvl + 1, ind),
                         ListElem::Comprehension(c) => self.debug_comprehension(s, c, lvl + 1, ind),
                     }

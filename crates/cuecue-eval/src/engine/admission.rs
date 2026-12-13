@@ -212,7 +212,7 @@ impl Engine {
                 }
                 Some(k)
             }
-            Ir::List { elems, rest } if elems.is_empty() => match rest {
+            Ir::List { elems, rest, .. } if elems.is_empty() => match rest {
                 Some(None) => Some(Kind::LIST),
                 Some(Some(t)) => match self.prog.ir(*t) {
                     Ir::Top => Some(Kind::LIST),
@@ -301,10 +301,15 @@ impl Engine {
                 }
                 false
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 let inner = self.empty_scope(env);
                 for el in elems {
                     match el {
+                        ListElem::Vertex(w) => {
+                            if self.unsettled(w, seen) {
+                                return true;
+                            }
+                        }
                         ListElem::Comprehension(_) => return true,
                         ListElem::Expr(e) => {
                             if self.pending_at(inner, e, seen) {
@@ -863,10 +868,11 @@ impl Engine {
                 let inner = self.empty_scope(env);
                 self.corr_decls(s, inner, id, m);
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 let inner = self.empty_scope(env);
                 for el in elems {
                     match el {
+                        ListElem::Vertex(_) => {}
                         ListElem::Expr(e) => self.corr_walk(s, inner, e, m),
                         ListElem::Comprehension(c) => self.corr_comprehension(s, inner, &c, m),
                     }

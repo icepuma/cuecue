@@ -935,7 +935,16 @@ impl Engine {
             ConjExpr::Value(val, pos) => {
                 ctx.mark_non_cyclic(c.close);
                 self.count_conjunct(ctx, None);
-                self.add_value(ctx, val, c.close, pos);
+                let mut close = c.close;
+                // A vertex in a generated literal can cross a definition
+                // boundary just like a field reference in source.
+                if let Value::Vertex(w) = val
+                    && close.scope == RefScope::Local
+                    && self.scope_from_env(Some(c.env), w) == RefScope::External
+                {
+                    close.scope = RefScope::External;
+                }
+                self.add_value(ctx, val, close, pos);
             }
             ConjExpr::Expr(e) => self.add_expr(ctx, e, c.env, c.close),
         }
@@ -994,6 +1003,22 @@ impl Engine {
 
     fn add_expr_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         self.count_conjunct(ctx, Some(e));
+        // A closing call and its struct literal form one conjunct.
+        let (e, close) = if matches!(self.prog.ir(e), Ir::Call { .. })
+            && let Some((lit, closing, reclose)) = self.closed_literal(e)
+        {
+            let mut scope = close;
+            if close.open {
+                self.record_spread(ctx.v, close.group, closing);
+            } else {
+                scope.group = self.groups.scope(close.group, closing, reclose);
+            }
+            scope.def = self.new_def(close.def, self.prog.pos(lit));
+            scope.def.stat = self.stat_literal(ctx, close.def.stat);
+            (lit, scope)
+        } else {
+            (e, close)
+        };
         let pos = self.prog.pos(e);
         ctx.mark_non_cyclic(close);
         match self.prog.ir(e) {
@@ -1094,17 +1119,6 @@ impl Engine {
             | Ir::ValueRef { .. }
             | Ir::SelfRef
             | Ir::Import(_) => self.schedule_expr(ctx, e, env, close),
-            Ir::Call { .. } if let Some((lit, closing, reclose)) = self.closed_literal(e) => {
-                let mut scope = close;
-                if close.open {
-                    self.record_spread(ctx.v, close.group, closing);
-                } else {
-                    scope.group = self.groups.scope(close.group, closing, reclose);
-                }
-                scope.def = self.new_def(close.def, self.prog.pos(lit));
-                scope.def.stat = self.stat_literal(ctx, close.def.stat);
-                self.add_expr(ctx, lit, env, scope);
-            }
             _ if self.is_task(e) => {
                 self.unshare_ctx(ctx);
                 self.schedule_expr(ctx, e, env, close);
@@ -1371,6 +1385,10 @@ impl Engine {
                 _ => break Some(env),
             }
         };
+        self.scope_from_env(scope, w)
+    }
+
+    fn scope_from_env(&self, scope: Option<EnvId>, w: VertexId) -> RefScope {
         let mut def = self.store.v(w).parent;
         while let Some(d) = def
             && !self.store.v(d).label.is_def()
@@ -1938,7 +1956,19 @@ impl Engine {
             }
             Value::Vertex(w) => {
                 if reference {
-                    // A value with conjuncts (temporary or field): unify its conjuncts.
+                    // Go registers a closed vertex before deciding whether
+                    // to share it. A disjunction delegates this to its terms.
+                    let node = self.store.v(w);
+                    let mut close = close;
+                    if !node.is_disjunction
+                        && ((origin.is_some() && node.closed_recursive)
+                            || node.allowed().iter().any(|a| {
+                                self.groups.closing(a.group)
+                                    == crate::engine::closedness::Closing::Once
+                            }))
+                    {
+                        close.def.stat = self.stat_resolver(ctx, w, close.def.stat, !close.open);
+                    }
                     self.add_vertex(ctx, w, close, pos);
                     return;
                 }

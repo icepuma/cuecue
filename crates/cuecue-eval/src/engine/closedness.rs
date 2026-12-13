@@ -344,7 +344,12 @@ impl Engine {
             // Keep the relationship between sibling embeddings when a
             // selection copies their fields to a new reference site.
             def: if outer.def.id == 0 {
-                inner.def
+                // A generated value can introduce a resolver without a
+                // source position. Keep its identity for the copied fields.
+                DefId {
+                    stat: outer.def.stat,
+                    ..inner.def
+                }
             } else if inner.def.embedding != 0 && outer.def.embedding == 0 && !inner.group.is_none()
             {
                 DefId {

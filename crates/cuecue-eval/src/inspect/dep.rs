@@ -185,9 +185,10 @@ impl Runtime {
                     }
                 }
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 for el in elems {
                     match el {
+                        ListElem::Vertex(_) => {}
                         ListElem::Expr(x) => self.mark_marked(*x, m),
                         ListElem::Comprehension(c) => self.mark_marked_comprehension(c, m),
                     }
@@ -307,11 +308,12 @@ impl Runtime {
                     self.mark_expr(x, env, s);
                 }
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 let env = self.local_env(env, s);
                 for el in elems {
                     match el {
                         ListElem::Comprehension(c) => self.mark_comprehension(&c, env, s),
+                        ListElem::Vertex(_) => {}
                         ListElem::Expr(x) => self.mark_sub_expr(x, env, s),
                     }
                 }

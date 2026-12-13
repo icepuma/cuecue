@@ -34,7 +34,16 @@ impl Call<'_> {
     /// The list literal `[items...]` at `offset` of `file`.
     pub fn lit_list(&mut self, items: &[Lit], file: u32, offset: u32) -> Lit {
         let elems = items.iter().map(|l| ListElem::Expr(l.0)).collect();
-        self.add(Ir::List { elems, rest: None }, file, offset)
+        let open_data = self.eng.prog.open_lists.contains(&file);
+        self.add(
+            Ir::List {
+                elems,
+                rest: None,
+                open_data,
+            },
+            file,
+            offset,
+        )
     }
 
     /// The struct literal `{fields...}` at `offset` of `file`, each field `(name, key offset,

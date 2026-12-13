@@ -106,11 +106,7 @@ impl Compiler<'_> {
                 return self.struct_lit(decls, closed, node.span, false);
             }
             ExprKind::List { elems, closed } => {
-                let e = self.list(elems, pos);
-                if closed {
-                    self.prog.closed_lists.insert(e);
-                }
-                return e;
+                return self.list(elems, pos, closed);
             }
             // Go's `%s values not allowed in this position` with `ast.Name(n)`.
             ExprKind::Comprehension(_) => {
@@ -198,7 +194,7 @@ impl Compiler<'_> {
         self.add(ir, pos)
     }
 
-    fn list(&mut self, elems: cuecue_syntax::Slice<AstExpr>, pos: Pos) -> ExprId {
+    fn list(&mut self, elems: cuecue_syntax::Slice<AstExpr>, pos: Pos, closed: bool) -> ExprId {
         self.push_frame(1);
         let ast = self.ast;
         let mut out = Vec::new();
@@ -215,13 +211,21 @@ impl Compiler<'_> {
                     rest = Some(t.map(|t| self.expr(t)));
                 }
                 ExprKind::Comprehension(c) => {
-                    out.push(ListElem::Comprehension(self.comprehension(c)));
+                    out.push(ListElem::Comprehension(Arc::new(self.comprehension(c))));
                 }
                 _ => out.push(ListElem::Expr(self.expr(el))),
             }
         }
         self.pop_frame();
-        self.add(Ir::List { elems: out, rest }, pos)
+        let open_data = !closed && self.prog.open_lists.contains(&pos.file);
+        self.add(
+            Ir::List {
+                elems: out,
+                rest,
+                open_data,
+            },
+            pos,
+        )
     }
 
     fn unary(&mut self, op: UnaryOp, x: AstExpr, pos: Pos) -> ExprId {

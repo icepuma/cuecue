@@ -268,6 +268,36 @@ lt2:  "00:32:00.999999" & time.Format("15:04:05")
 }
 
 #[test]
+fn slice_errors_retain_operand_positions() -> Result<(), String> {
+    for (source, expected) in [
+        (
+            "i: 1.0, a:[1][:i]",
+            "a: cannot use 1.0 (type float) as type int in slice index:\n    -:1:11\n    -:1:4\n",
+        ),
+        (
+            "a:[1][:(1|2)]",
+            "a: unresolved disjunction 1 | 2 (type int):\n    -:1:3\n",
+        ),
+        (
+            "a: ([1]|[2])[:]",
+            "a: non-concrete slice subject ([1]|[2]):\n    -:1:4\n    -:1:5\na: unresolved disjunction [1] | [2] (type list):\n    -:1:4\n",
+        ),
+        (
+            "a: [1][:(*1.0|2)]",
+            "a: cannot use 1.0 (type float) as type int in slice index:\n    -:1:4\n    -:1:11\n",
+        ),
+    ] {
+        let out = timeout::output(
+            Command::new(env!("CARGO_BIN_EXE_cuecue")).args(["export", "-"]),
+            Some(source),
+        )?;
+        assert!(!out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), expected, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn selected_value_supplies_missing_error_path() -> Result<(), String> {
     for args in [vec!["eval", "-c"], vec!["def"], vec!["export"]] {
         let out = timeout::output(
@@ -319,6 +349,9 @@ fn scheduled_arcs_and_disjunctions() -> Result<(), String> {
         "GenerationMismatch",
     ];
     for (command, source, expected) in [
+        ("export", "x:[1,2][:1]", [6, 9, 6, 8, 3, 0]),
+        ("export", "x:close([1,2][1:])", [7, 10, 7, 9, 3, 0]),
+        ("export", "x:len([1,1/0][:1])", [5, 6, 5, 7, 1, 0]),
         ("export", "1|1", [1, 4, 1, 2, 0, 1]),
         ("export", "x:{if false {a:1}}", [3, 2, 2, 3, 0, 0]),
         ("export", "x:{for v in [] {a:v}}", [4, 3, 3, 4, 0, 0]),
@@ -415,6 +448,13 @@ fn export_stats_reclaim_lets_and_inline_values() -> Result<(), String> {
 fn export_counts_requirement_sets() -> Result<(), String> {
     for (source, sets, ids) in [
         ("#A:{a:1}, x:#A", 0, 0),
+        (
+            "@experiment(openlists)\n#X:[{a:1}],y:close(#X[:]) & [{a:1}]",
+            2,
+            2,
+        ),
+        ("@experiment(openlists)\n#X:[{a:1}],y:#X[:] & [{a:1}]", 1, 2),
+        ("@experiment(openlists)\n#X:[{a:1}],y:close(#X[:])", 1, 1),
         ("A:{a:1}, x:A & {a:1}", 0, 1),
         ("#A:{}, x:#A & {}", 0, 1),
         ("#A:{a:1}, x:#A & {a:1}", 1, 1),

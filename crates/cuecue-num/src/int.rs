@@ -62,6 +62,14 @@ impl Int {
         }
     }
 
+    /// The value as a `u64`, if it fits.
+    pub fn to_u64(&self) -> Option<u64> {
+        match &self.0 {
+            Repr::Small(i) => u64::try_from(*i).ok(),
+            Repr::Big(b) => u64::try_from(b.as_ref()).ok(),
+        }
+    }
+
     pub fn is_zero(&self) -> bool {
         matches!(self.0, Repr::Small(0))
     }
@@ -291,6 +299,23 @@ mod tests {
         assert_eq!(big.sub(&Int::from(1)).to_i64(), Some(i64::MAX));
         assert_eq!(Int::from(i64::MIN).neg().to_string(), "9223372036854775808");
         assert_eq!(int("-9223372036854775808").to_i64(), Some(i64::MIN));
+    }
+
+    #[test]
+    fn unsigned_conversion_checks_both_limits() {
+        for n in [0, 1, (1 << 63) - 1, 1 << 63, u64::MAX] {
+            assert_eq!(Int::from(n).to_u64(), Some(n));
+        }
+        assert_eq!(Int::from(-1).to_u64(), None);
+        assert_eq!(Int::from(u64::MAX).neg().to_u64(), None);
+        assert_eq!(Int::from(u64::MAX).add(&Int::from(1)).to_u64(), None);
+        assert_eq!(int("18446744073709551615").to_u64(), Some(u64::MAX));
+        assert_eq!(
+            Int::from_str_radix("ffffffffffffffff", 16)
+                .ok()
+                .and_then(|n| n.to_u64()),
+            Some(u64::MAX)
+        );
     }
 
     #[test]

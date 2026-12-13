@@ -9,7 +9,12 @@ use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 
 impl Engine {
     pub(crate) fn add_list(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
-        let Ir::List { elems, rest } = self.prog.ir(e).clone() else {
+        let Ir::List {
+            elems,
+            rest,
+            open_data,
+        } = self.prog.ir(e).clone()
+        else {
             return;
         };
         let pos = self.prog.pos(e);
@@ -19,6 +24,11 @@ impl Engine {
         let mut items: Vec<Conjunct> = Vec::with_capacity(elems.len());
         for el in &elems {
             match el {
+                ListElem::Vertex(w) => items.push(Conjunct {
+                    expr: ConjExpr::value(crate::value::Value::Vertex(*w)),
+                    env: env2,
+                    close,
+                }),
                 ListElem::Expr(x) => items.push(Conjunct {
                     expr: ConjExpr::Expr(*x),
                     env: env2,
@@ -57,17 +67,13 @@ impl Engine {
         // (`list_open`, Go's `AnyIndex`): it only has no fixed length.
         let by_bottom = matches!(rest, Some(Some(t)) if matches!(self.prog.ir(t), Ir::Bottom(_)));
         let rest = if by_bottom { None } else { rest };
-        let open_lists = self.prog.open_lists.contains(&pos.file);
-        let closed = by_bottom || !open_lists || self.prog.closed_lists.contains(&e);
+        let closed = by_bottom || !open_data;
         if !close.group.is_none() {
             if rest.is_some() {
                 self.declare_open(v, close.group);
-            } else if open_lists && n == 0 {
+            } else if open_data && n == 0 {
                 self.ensure_groups(v, close.group);
             }
-        }
-        if !self.record_list_len(v, n, pos, rest.is_none() && closed, false) {
-            return;
         }
         if let Some(t) = rest {
             self.store.vm(v).list_open = true;
@@ -91,6 +97,9 @@ impl Engine {
                 pos,
             );
         }
+        // Go inserts the elements before comparing lengths. Even an
+        // incompatible list contributes constraints on existing elements.
+        self.record_list_len(v, n, pos, rest.is_none() && closed, false);
     }
 
     /// Go processListLit and processListVertex compare each contribution at the

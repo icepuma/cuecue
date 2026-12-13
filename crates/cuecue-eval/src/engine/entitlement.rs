@@ -249,8 +249,9 @@ impl Engine {
                     .iter()
                     .all(|&(_, l)| self.call_free_expr(self.prog.let_expr(l)))
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 elems.iter().all(|e| match e {
+                    ListElem::Vertex(_) => true,
                     ListElem::Expr(e) => self.call_free_expr(*e),
                     ListElem::Comprehension(_) => false,
                 }) && opt(rest.flatten())

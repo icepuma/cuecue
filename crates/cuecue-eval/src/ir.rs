@@ -172,6 +172,8 @@ pub(crate) enum Ir {
     Struct(StructId),
     List {
         elems: Vec<ListElem>,
+        /// Open data depends on the creating file, even for a generated slice.
+        open_data: bool,
         /// `...` or `...T`: the list is open; `Some(Some(t))` constrains further elements.
         rest: Option<Option<ExprId>>,
     },
@@ -289,8 +291,10 @@ pub(crate) struct FuncParam {
 /// A list literal element.
 #[derive(Clone, Debug)]
 pub(crate) enum ListElem {
+    /// A runtime list literal retains the source elements of a slice.
+    Vertex(crate::store::VertexId),
     Expr(ExprId),
-    Comprehension(Comprehension),
+    Comprehension(Arc<Comprehension>),
 }
 
 /// A struct literal.
@@ -399,8 +403,6 @@ pub(crate) struct Program {
     /// Files evaluated with `explicitopen` (language v0.18 or `@experiment(explicitopen)`),
     /// where `__closeAll` and `__reclose` may be used.
     pub(crate) explicit_open: Vec<u32>,
-    /// Closed list literals (`#[...]`, `@experiment(openlists)`): they limit the length.
-    pub(crate) closed_lists: crate::hash::FxSet<ExprId>,
     /// Predeclared ranges (`int8`), by the conjunction they compile to: Go's `Conjunction`
     /// value, which messages name as one value.
     pub(crate) ranges: crate::hash::FxMap<ExprId, &'static str>,

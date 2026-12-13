@@ -56,7 +56,11 @@ impl Runtime {
     /// The closed list `[xs...]`.
     pub fn host_list(&mut self, xs: &[HostExpr]) -> HostExpr {
         let elems = xs.iter().map(|x| ListElem::Expr(x.0)).collect();
-        self.host(Ir::List { elems, rest: None })
+        self.host(Ir::List {
+            elems,
+            rest: None,
+            open_data: false,
+        })
     }
 
     /// The disjunction `xs[0] | xs[1] | ...`.
@@ -105,6 +109,7 @@ impl Runtime {
                     self.host(Ir::List {
                         elems,
                         rest: Some(None),
+                        open_data: false,
                     })
                 }
                 None => self.struct_of(vec![Decl::Field {

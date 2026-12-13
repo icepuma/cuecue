@@ -431,10 +431,11 @@ impl Runtime {
                         scoped.push((self.eng.prog.let_expr(id), senv));
                     }
                 }
-                Ir::List { elems, rest } if in_func => {
+                Ir::List { elems, rest, .. } if in_func => {
                     let lenv = self.push_scope(env);
                     for el in elems {
                         match el {
+                            ListElem::Vertex(_) => {}
                             ListElem::Expr(x) => scoped.push((x, lenv)),
                             ListElem::Comprehension(c) => {
                                 self.comprehension_in(&c, lenv, &mut scoped);

@@ -247,7 +247,9 @@ impl Engine {
                     };
                     // Go's `NewErrf`: positioned at the expression (`c.src`), primary.
                     return Value::bottom(
-                        Bottom::eval(format!("failed arithmetic: {what}")).primary(),
+                        Bottom::eval(format!("failed arithmetic: {what}"))
+                            .at(at.2)
+                            .primary(),
                     );
                 }
                 return num(x.quo(y));
@@ -529,31 +531,37 @@ impl Engine {
         env: EnvId,
         pos: Pos,
     ) -> Value {
-        let xv = self.eval_expr(x, env);
-        let xv = self.concrete(&xv);
+        let subject = self.eval_expr(x, env);
+        let xv = self.concrete(&subject);
+        if let Value::Vertex(w) = &xv {
+            self.expand(*w);
+        }
         let len = match &xv {
             Value::Bytes(b) => b.len(),
             b @ Value::Bottom(_) => return b.clone(),
             Value::Vertex(w) if self.store.v(self.store.deref(*w)).is_disjunction => {
                 // Go: evaluating the subject records getDefault's error and yields nothing,
                 // so both errors are reported, at the slice.
-                let d = self.fmt_value(&xv);
-                let k = self.kind_of(&xv).name();
-                let unresolved =
-                    Bottom::incomplete(format!("unresolved disjunction {d} (type {k})")).at(pos);
+                let unresolved = self.unresolved_disjunction(&xv, pos);
                 let s = self.fmt_expr(x);
-                let mut b = Bottom::incomplete(format!("non-concrete slice subject {s}")).at(pos);
+                let mut b = Bottom::incomplete(format!("non-concrete slice subject {s}"))
+                    .at(pos)
+                    .primary()
+                    .at(self.prog.pos(x));
                 b.children.push(unresolved.arc());
                 return Value::bottom(b);
             }
-            Value::Vertex(_) if self.list_elems(&xv).is_some() => {
-                self.list_elems(&xv).map_or(0, |e| e.len())
+            Value::Vertex(w) if self.store.v(self.store.deref(*w)).is_list => {
+                self.store.v(self.store.deref(*w)).arcs.len()
             }
             other => {
                 let s = self.fmt_value(other);
                 let k = self.kind_of(other);
                 return Value::bottom(
-                    Bottom::eval(format!("cannot slice {s} (type {})", k.name())).at(pos),
+                    Bottom::eval(format!("cannot slice {s} (type {})", k.name()))
+                        .at(pos)
+                        .primary()
+                        .at_all(&self.value_operand_positions(&subject, x, env)),
                 );
             }
         };
@@ -563,28 +571,37 @@ impl Engine {
             let v = this.eval_scalar(e, env);
             // Go's evalState yields the error already recorded, so a later index is only
             // evaluated, not checked: only its own evaluation errors are added.
-            if err.is_some() && !matches!(this.concrete(&v), Value::Bottom(_)) {
+            let value = this.concrete(&v);
+            if err.is_some() && !matches!(value, Value::Bottom(_)) {
                 return 0;
             }
-            let b = match this.concrete(&v) {
+            let b = match value {
                 Value::Num(n) if n.is_int() => {
                     if n.value().is_negative() {
-                        Bottom::eval("cannot convert negative number to uint64").at(pos)
-                    } else if let Some(i) = crate::num::to_i64(&n) {
-                        return u64::try_from(i).unwrap_or(0);
+                        Bottom::eval("cannot convert negative number to uint64")
+                            .at(pos)
+                            .primary()
+                    } else if let Some(i) = n.to_int().and_then(|i| i.to_u64()) {
+                        return i;
                     } else {
                         Bottom::eval(format!("cannot convert number {} to uint64", n.to_cue()))
                             .at(pos)
+                            .primary()
                     }
                 }
                 Value::Bottom(b) => (*b).clone(),
+                Value::Vertex(w) if this.store.v(this.store.deref(w)).is_disjunction => {
+                    this.unresolved_disjunction(&Value::Vertex(w), pos)
+                }
                 other => {
                     // Go's typeErrorAs(v, IntKind, "slice index").
                     let s = this.fmt_value(&other);
                     let k = this.kind_of(&other);
+                    let inputs = this.value_operand_positions(&v, e, env);
                     if !this.is_concrete_deep(&other) && k.overlaps(Kind::INT) {
                         Bottom::incomplete(format!("incomplete int in slice index: {s}"))
-                            .at(this.prog.pos(e))
+                            .at_all(&inputs)
+                            .primary()
                     } else {
                         Bottom::eval(format!(
                             "cannot use {s} (type {}) as type int in slice index",
@@ -592,7 +609,7 @@ impl Engine {
                         ))
                         .at(pos)
                         .primary()
-                        .at(this.prog.pos(e))
+                        .at_all(&inputs)
                     }
                 }
             };
@@ -604,27 +621,68 @@ impl Engine {
             0
         };
         let l = index(lo, 0, self);
-        let h = index(hi, u64::try_from(len).unwrap_or(u64::MAX), self);
-        if let Some(b) = err {
-            return Value::Bottom(b);
-        }
-        if h > u64::try_from(len).unwrap_or(u64::MAX) {
-            return Value::bottom(Bottom::eval(format!("index {h} out of range")).at(pos));
-        }
-        if l > h {
-            return Value::bottom(Bottom::eval(format!("invalid slice index: {l} > {h}")).at(pos));
-        }
-        let (l, h) = (
-            usize::try_from(l).unwrap_or(0),
-            usize::try_from(h).unwrap_or(0),
-        );
-        match &xv {
-            Value::Bytes(b) => Value::Bytes(Arc::from(&b[l..h])),
-            _ => {
-                let elems = self.list_elems(&xv).unwrap_or_default();
-                let vals = elems[l..h].iter().map(|&e| Value::Vertex(e)).collect();
-                self.make_list(vals, self.prog.open_lists.contains(&pos.file))
+        let len = u64::try_from(len).unwrap_or(u64::MAX);
+        let h = index(hi, len, self);
+        // Conversion errors supply zero. Go still checks the resulting
+        // range and evaluates its elements before combining the errors.
+        let result = if h > len {
+            Value::bottom(
+                Bottom::eval(format!("index {h} out of range"))
+                    .at(pos)
+                    .primary(),
+            )
+        } else if l > h {
+            Value::bottom(
+                Bottom::eval(format!("invalid slice index: {l} > {h}"))
+                    .at(pos)
+                    .primary(),
+            )
+        } else {
+            let range = usize::try_from(l).expect("bounded by length")
+                ..usize::try_from(h).expect("bounded by length");
+            match xv {
+                Value::Bytes(b) => Value::Bytes(Arc::from(&b[range])),
+                Value::Vertex(w) => self.slice_list(self.store.deref(w), range, env, pos),
+                _ => unreachable!("checked slice subject"),
             }
+        };
+        match (err, result) {
+            (Some(a), Value::Bottom(b)) => Value::Bottom(crate::error::combine(a, b)),
+            (Some(b), _) => Value::Bottom(b),
+            (None, v) => v,
+        }
+    }
+
+    /// Go's SliceExpr.evaluate builds a list literal so close can find
+    /// its elements. The literal has no source of its own.
+    fn slice_list(
+        &mut self,
+        w: VertexId,
+        range: std::ops::Range<usize>,
+        env: EnvId,
+        pos: Pos,
+    ) -> Value {
+        let elems = self.store.v(w).arcs[range]
+            .iter()
+            .copied()
+            .map(crate::ir::ListElem::Vertex)
+            .collect();
+        let open_data = self.prog.open_lists.contains(&pos.file);
+        let lit = self.prog.add(
+            crate::ir::Ir::List {
+                elems,
+                rest: None,
+                open_data,
+            },
+            Pos::NONE,
+        );
+        let v = self.temp_vertex(crate::store::ConjExpr::Expr(lit), env);
+        self.store.mark_temp(v, lit);
+        self.stat_inline(v);
+        self.finalize(v);
+        match self.fault(v) {
+            Some((_, err)) => Value::Bottom(err),
+            None => Value::Vertex(v),
         }
     }
 }
@@ -648,10 +706,9 @@ fn repeat_count(n: &crate::num::Num, what: &str) -> Result<usize, Bottom> {
     if i.is_negative() {
         return Err(Bottom::eval("cannot convert negative number to uint64"));
     }
-    let k: u64 = i
-        .to_string()
-        .parse()
-        .map_err(|_| Bottom::eval(format!("cannot convert number {n} to uint64")))?;
+    let k = i
+        .to_u64()
+        .ok_or_else(|| Bottom::eval(format!("cannot convert number {n} to uint64")))?;
     if k > MAX_REPEAT_COUNT {
         // Go's `AddErrf` at the expression (`c.pos()`).
         return Err(Bottom::eval(format!(

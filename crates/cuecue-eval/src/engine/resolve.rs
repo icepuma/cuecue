@@ -802,6 +802,40 @@ impl Engine {
             .collect()
     }
 
+    /// Go's c.value selects a default and unwraps scalars before formatting
+    /// a diagnostic. Only a composite carries all its conjunct positions.
+    pub(super) fn value_operand_positions(
+        &mut self,
+        raw: &Value,
+        e: ExprId,
+        env: EnvId,
+    ) -> Vec<Pos> {
+        let mut w = match raw {
+            Value::Vertex(w) => *w,
+            _ => match self.resolve(e, env) {
+                Ok(Some(w)) => w,
+                _ => return vec![self.prog.pos(e)],
+            },
+        };
+        loop {
+            w = self.store.deref(w);
+            let x = self.store.v(w);
+            if x.is_disjunction
+                && let Some(Value::Vertex(d)) = Disjunct::unique_default(x.disjuncts())
+            {
+                w = *d;
+                continue;
+            }
+            if x.is_struct || x.is_list {
+                return self.node_positions(w);
+            }
+            if !x.scalar_pos.is_none() {
+                return vec![x.scalar_pos];
+            }
+            return self.value_pos(w);
+        }
+    }
+
     pub(super) fn unresolved_disjunction(&mut self, value: &Value, pos: Pos) -> Bottom {
         let s = self.fmt_value(value);
         let kind = self.kind_of(value).name();

@@ -2615,12 +2615,13 @@ impl Syn<'_> {
                 self.aliases.truncate(self.aliases.len() - renamed);
                 Expr::Struct(out)
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 let f = self.frame(env, None);
                 Expr::List {
                     elems: elems
                         .into_iter()
                         .map(|el| match el {
+                            ListElem::Vertex(w) => Elem::Expr(self.value_syntax(w)),
                             ListElem::Expr(x) => Elem::Expr(self.ir_syntax(x, f, d)),
                             ListElem::Comprehension(c) => match self.comprehension(&c, f, d) {
                                 Decl::Comprehension {

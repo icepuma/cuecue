@@ -646,9 +646,10 @@ fn walk_escapes(
             .iter()
             .all(|(e, _)| walk_escapes(prog, *e, depth, out)),
         Ir::Call { func, args, .. } => walk(&[*func], out) && walk(args, out),
-        Ir::List { elems, rest } => {
+        Ir::List { elems, rest, .. } => {
             for el in elems {
                 let ok = match el {
+                    ListElem::Vertex(_) => true,
                     ListElem::Expr(e) => walk_escapes(prog, *e, depth + 1, out),
                     ListElem::Comprehension(c) => walk_comprehension(prog, c, depth + 1, out),
                 };

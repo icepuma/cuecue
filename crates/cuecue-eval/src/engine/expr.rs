@@ -235,6 +235,11 @@ impl Engine {
     fn eval_inline(&mut self, e: ExprId, env: EnvId, pos: crate::ir::Pos) -> Value {
         match self.temp_inline(e, env, pos) {
             Ok(t) => {
+                // DisjunctionExpr.evaluate finalizes even for scalar reads.
+                if matches!(self.prog.ir(e), Ir::Disjunction { .. }) {
+                    self.finalize(t);
+                    return self.value_of(t);
+                }
                 // Go's BinaryExpr.evaluate completes conjunctions nested in a
                 // dynamic scope. An ordinary selector only needs the arcs.
                 let scope = self.store.deref(self.store.env(env).vertex);
@@ -1169,6 +1174,8 @@ impl Engine {
             },
         });
         self.ensure_groups(t, g);
+        self.stat_inline(t);
+        self.schedule_arc(t);
         Value::Vertex(t)
     }
 
@@ -1207,8 +1214,11 @@ impl Engine {
                 .collect();
             self.store.vm(t).conjuncts = cs;
         }
-        // An empty struct still closes: make sure the group is registered.
+        // Go's Wrap initializes the inline wrapper before the caller
+        // schedules its conjuncts with the new closing requirement.
         self.ensure_groups(t, g);
+        self.stat_inline(t);
+        self.schedule_arc(t);
         Value::Vertex(t)
     }
 

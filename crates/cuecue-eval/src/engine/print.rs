@@ -337,7 +337,7 @@ impl Engine {
         }
     }
 
-    fn write_path_reference(&self, s: &mut String, w: VertexId) {
+    pub(super) fn write_path_reference(&self, s: &mut String, w: VertexId) {
         s.push_str("value at path '");
         self.write_debug_path(s, w);
         s.push('\'');
@@ -569,13 +569,14 @@ impl Engine {
                 }
                 s.push('}');
             }
-            Ir::List { elems, rest } => {
+            Ir::List { elems, rest, .. } => {
                 s.push('[');
                 for (i, el) in elems.iter().enumerate() {
                     if i > 0 {
                         s.push(',');
                     }
                     match el {
+                        ListElem::Vertex(w) => self.write_path_reference(s, *w),
                         ListElem::Expr(x) => self.write_expr(s, *x, d),
                         ListElem::Comprehension(c) => self.write_comprehension(s, c, d),
                     }
