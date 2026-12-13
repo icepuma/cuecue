@@ -439,17 +439,19 @@ The separate fuzz comparison exports each distinct CUE source file on its own
 as `in.cue`. It checks the exit code, standard output and standard error.
 A timeout or a crash fails the check. No input has a size exclusion.
 
-The local development build matched 2,349 of 2,363 inputs after the loader
-fix. The run included the local cuenv files. The first 2,354 inputs and
-the nine larger inputs ran in separate batches. The time limit was ten
-seconds per command. The following cases remain open.
+The first full comparison after the loader fix matched 2,349 of 2,363
+inputs. The eight output differences below now match in direct comparisons
+with Go CUE v0.18.0. The remaining cases need time and memory measurements.
 
-- [ ] Two different exit codes. In issue 4595 Rust exports a value
-      where Go rejects a comprehension. In issue 4422 Rust rejects a
-      reference inside an interpolation where Go exports an empty definition map.
-- [ ] Two JSON differences in `cue/eval/let` and `cue/eval/v0.7`.
-- [ ] Four diagnostic differences in `cue/definitions/explicitopen`,
-      `cue/definitions/root8`, `cue/eval/embed` and `cuenv/repo` (schema/images.cue).
+- [x] Preserve the type of a pending field when a loop first reads a
+      comprehension (issue 4595). Allow incomplete lookups in embedded
+      definitions that have no struct marker yet (issue 4422).
+- [x] Start queued tasks on a let lookup (`cue/eval/let`). Deliver late
+      declarations to mutual selectors (`cue/eval/v0.7`).
+- [x] Preserve source positions and closedness across disjunctions
+      (`cue/definitions/explicitopen`). Keep child errors in
+      `cue/definitions/root8` and `cue/eval/embed`. Distinguish interpolated
+      labels from parenthesized labels in `cuenv/repo` (schema/images.cue).
 - [ ] Six timeouts. Go alone exceeded the limit on the three issue 4603
       inputs. Rust alone exceeded it on issue 4531 large and issue 4540
       inline union medium. Both exceeded it on issue 4540 inline union large.

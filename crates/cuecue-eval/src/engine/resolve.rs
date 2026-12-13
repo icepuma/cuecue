@@ -91,12 +91,10 @@ impl Engine {
                 if matches!(self.prog.ir(x), Ir::SelfRef | Ir::ValueRef { .. }) {
                     return self.resolve_ref(x, env, target);
                 }
-                let binding = self.let_reference(env, id);
-                Ok(Some(if target.is_some() && !self.shares_opened(binding) {
-                    self.store.deref_non_disjunct(binding)
-                } else {
-                    binding
-                }))
+                // Go looks up the let arc in its enclosing vertex before it
+                // reads the per-environment cache. Other keys can finish first.
+                self.start_lookup_tasks(self.store.env(env).vertex, pos);
+                Ok(Some(self.let_reference(env, id)))
             }
             Ir::ValueRef { up, .. } => {
                 let env = self.env_up(env, up);
@@ -286,8 +284,19 @@ impl Engine {
         use crate::kind::Kind;
         self.expand(w);
         let wd = self.store.deref(w);
-        let k = self.kind_of(&Value::Vertex(wd));
+        let kind = self.kind_of(&Value::Vertex(wd));
         let wx = self.store.v(wd);
+        // A shared reference follows its target. An unshared arc can still
+        // expose the base selected when its parent requested the field set.
+        let k = if wx.status < Status::Finalizing
+            && !wx.is_struct
+            && !wx.is_list
+            && wx.scalar.is_none()
+        {
+            wx.extra.as_ref().and_then(|e| e.arc_base).unwrap_or(kind)
+        } else {
+            kind
+        };
         // Go's node checks the base value before CompleteArcsShallow.
         // Only descendants of dynamic roots are non-rooted (fields.go).
         if wx.in_temp
@@ -322,6 +331,16 @@ impl Engine {
             return Err(self
                 .unresolved_disjunction(&Value::Vertex(wd), self.prog.pos(orig))
                 .arc());
+        }
+        // OpContext.node adds the bottom already recorded by unifyNode.
+        // CombineErrors of the same bottom retains the diagnostic but drops
+        // CloseCheck. The selector itself is not a forbidden field.
+        if wx.status == Status::Final
+            && let Some((_, mut err)) = self.fault(wd)
+            && err.close_check
+        {
+            std::sync::Arc::make_mut(&mut err).close_check = false;
+            return Err(err);
         }
         if wx.err.is_some()
             || (wx.status == Status::Expanding && wx.scalar.is_none())
@@ -460,17 +479,30 @@ impl Engine {
         pos: Pos,
         target: Option<VertexId>,
     ) -> EvalResult<VertexId> {
-        // Go's handleResolver follows shared values except through an opened
-        // reference, which also opens the referring field.
+        // A resolver task checks the declared field's openness before it
+        // follows the reference. Other reads can use the shared value.
         self.lookup_arc(p, label, pos, target).map(|a| {
-            if self.shares_opened(a) {
+            if target.is_some() || self.shares_opened(a) {
                 a
-            } else if target.is_some() {
-                self.store.deref_non_disjunct(a)
             } else {
                 self.store.deref(a)
             }
         })
+    }
+
+    /// Go's Vertex.lookup starts the remaining tasks of the lookup scope.
+    fn start_lookup_tasks(&mut self, p: VertexId, pos: Pos) -> VertexId {
+        let p = self.store.deref(p);
+        if self.store.v(p).status == Status::Expanding {
+            let source = self
+                .parked
+                .last()
+                .and_then(|ctx| ctx.resolver)
+                .map_or(pos, |(e, _)| self.prog.pos(e));
+            self.run_unstarted(p, source);
+            return self.store.deref(p);
+        }
+        p
     }
 
     /// Return the declared arc, preserving its source for Value.LookupPath.
@@ -482,16 +514,7 @@ impl Engine {
         target: Option<VertexId>,
     ) -> EvalResult<VertexId> {
         self.expand(p);
-        let mut p = self.store.deref(p);
-        if self.store.v(p).status == Status::Expanding {
-            let source = self
-                .parked
-                .last()
-                .and_then(|ctx| ctx.resolver)
-                .map_or(pos, |(e, _)| self.prog.pos(e));
-            self.run_unstarted(p, source);
-            p = self.store.deref(p);
-        }
+        let mut p = self.start_lookup_tasks(p, pos);
         // Selecting into a disjunction uses its default, a vertex without conjuncts of its
         // own in Go.
         let disjunct = self.store.v(p).is_disjunction;
@@ -836,10 +859,14 @@ impl Engine {
         !allowed
             .iter()
             .any(|a| !a.open && self.groups.active(a.group))
-            || (x.is_struct
+            // A literal with only embeddings has no struct marker until its
+            // operands resolve. A self lookup can read it in that state too.
+            || (!x.is_list
                 && !x.in_temp
                 && x.status < Status::Finalizing
-                && x.extra.as_ref().is_some_and(|e| e.looked_up)
+                && x.extra
+                    .as_ref()
+                    .is_some_and(|e| e.looked_up && (x.is_struct || !e.structs.is_empty()))
                 && allowed.iter().all(|a| !self.groups.closes_once(a.group)))
     }
 

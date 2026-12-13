@@ -557,7 +557,39 @@ impl Engine {
 
     fn finish_expansion(&mut self, mut ctx: NodeCtx, mode: Option<ReadMode>, first_read: usize) {
         let v = ctx.v;
+        // Go's evalArcTypes unifies pending arcs to arcTypeKnown. A parent
+        // comprehension may declare the arc during this step, before its
+        // own resolver tasks start. Already declared fields are unaffected.
+        let pending: Vec<_> = if mode == Some(ReadMode::ForSource) && !ctx.comps.is_empty() {
+            self.store
+                .v(v)
+                .arcs
+                .iter()
+                .copied()
+                .filter(|&a| self.store.v(a).arc_type == crate::ir::ArcType::NotPresent)
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.run_tasks(&mut ctx);
+        for a in pending {
+            if self.store.v(a).arc_type != crate::ir::ArcType::Member {
+                continue;
+            }
+            self.schedule_arc(a);
+            let x = self.store.vm(a);
+            if !x.is_struct && !x.is_list && x.scalar.is_none() {
+                let kind = x.kind;
+                let extra = x.extra();
+                if let Some((_, scheduled)) = &mut extra.scheduled
+                    && !scheduled.queue.is_empty()
+                    && scheduled.disjunctions.is_empty()
+                {
+                    scheduled.base_known = true;
+                    extra.arc_base = Some(kind);
+                }
+            }
+        }
         while self.reembed(&mut ctx) {
             self.run_tasks(&mut ctx);
         }
@@ -605,15 +637,23 @@ impl Engine {
         // Go clones resolved references into each alternative. Replay
         // must retain their original target if finalization forwarded it.
         if !ctx.disjunctions.is_empty() {
-            for (w, c) in ctx
+            for (w, c, copied) in ctx
                 .seen
                 .iter()
-                .copied()
-                .chain(ctx.shared.iter().map(|s| (s.0, s.1)))
+                .map(|&(w, c)| (w, c, true))
+                .chain(ctx.shared.iter().map(|s| (s.0, s.1, false)))
             {
                 if c.refs.0 != 0 && self.store.v(w).shared && self.refs[c.refs.0 as usize].arc == w
                 {
-                    self.store.vm(v).extra().shared_refs.push(c.refs);
+                    self.store
+                        .vm(v)
+                        .extra()
+                        .shared_refs
+                        .push(crate::store::ResolvedRef {
+                            id: c.refs,
+                            open: c.open,
+                            copied,
+                        });
                 }
             }
         }
@@ -797,14 +837,30 @@ impl Engine {
         // after a selector or for clause has already read it. Keep the queue
         // and resolver identities until that parent finishes.
         let x = self.store.v(v);
-        if x.status == Status::Expanded
-            && x.parent.is_some_and(|p| {
-                let parent = self.store.v(p);
-                parent.status <= Status::Expanding
-                    || parent.extra.as_ref().is_some_and(|e| e.scheduled.is_some())
-            })
-        {
-            let n = x.conjuncts.len();
+        if x.status != Status::Expanded {
+            return;
+        }
+        let n = x.conjuncts.len();
+        let mut retain = x.parent.is_some_and(|p| {
+            let parent = self.store.v(p);
+            parent.status <= Status::Expanding
+                || parent.extra.as_ref().is_some_and(|e| e.scheduled.is_some())
+        });
+        // A selector can finish reading a sibling before the sibling's
+        // source has all its conjuncts (Go's addNotify2). Keep that reader
+        // available even if its own parent has already finished.
+        for &(source, ..) in &ctx.embeds {
+            if self.store.v(source).status != Status::Final
+                && self.embedding_parents(v, source).is_some()
+            {
+                let receivers = &mut self.store.vm(source).extra().receivers;
+                if !receivers.contains(&v) {
+                    receivers.push(v);
+                }
+                retain = true;
+            }
+        }
+        if retain {
             self.store.vm(v).extra().scheduled = Some((n, Box::new(ctx)));
         }
     }
@@ -955,7 +1011,7 @@ impl Engine {
         loop {
             let before = ctx.progress;
             for (w, close, pos) in std::mem::take(&mut ctx.released) {
-                self.add_vertex(ctx, w, close, pos);
+                self.add_vertex(ctx, w, close, pos, false);
             }
             // The retry records the reads that are still blocked. Keep
             // the outer waits so a copied task cannot freeze its caller.
@@ -1369,8 +1425,18 @@ impl Engine {
         ctx.resolver = prior;
         match resolved {
             Ok(Some(w)) => {
+                // Go's processResolver checks the field before dereferencing
+                // it. A regular field can open a definition it shares, but a
+                // reference naming or crossing a definition closes it again.
+                let open = close.open
+                    || (self.shares_opened(w)
+                        && !self.store.v(w).label.is_def()
+                        && !self.names_definition(e)
+                        && self.reference_scope(e, env, w) != RefScope::External);
+                let w = self.store.deref_non_disjunct(w);
                 // Go's `addResolver`: the reference is where what it brings in came from.
                 let close = CloseCtx {
+                    open,
                     scope: self.reference_scope(e, env, w),
                     via: close.via.or(Some(e)),
                     def: self.new_def(close.def, pos),
@@ -1717,14 +1783,19 @@ impl Engine {
         let pos = self.prog.pos(x);
         let node = self.store.v(ctx.v);
         let mut w = w;
+        let mut close = close;
+        let mut copied = false;
         if node.is_disjunct
             && let Some(parent) = node.parent
             && let Some(ex) = &self.store.v(parent).extra
         {
-            for id in &ex.shared_refs {
-                let r = self.refs[id.0 as usize];
-                if r.x == x && self.store.deref(r.arc) == w {
+            for prior in &ex.shared_refs {
+                let r = self.refs[prior.id.0 as usize];
+                if r.x == x && self.store.deref_non_disjunct(r.arc) == w {
                     w = r.arc;
+                    close.open = prior.open;
+                    close.scope = self.reference_scope(x, env, w);
+                    copied = prior.copied;
                     break;
                 }
             }
@@ -1758,7 +1829,7 @@ impl Engine {
                 self.defs[id as usize].0 = parent;
             }
         }
-        self.add_vertex(ctx, w, close, pos);
+        self.add_vertex(ctx, w, close, pos, copied);
     }
 
     /// Go's `detectCycle`: the closedness context to unify `w` in with, or `None` to skip
@@ -1948,7 +2019,14 @@ impl Engine {
     }
 
     /// Unifies the conjuncts of `w` into the vertex being expanded.
-    pub(crate) fn add_vertex(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx, pos: Pos) {
+    fn add_vertex(
+        &mut self,
+        ctx: &mut NodeCtx,
+        w: VertexId,
+        close: CloseCtx,
+        pos: Pos,
+        copied: bool,
+    ) {
         if close.open || self.groups.is_spread(close.group) {
             self.embed_closed(ctx.v, w, close.group);
         }
@@ -1967,7 +2045,9 @@ impl Engine {
         }
         // Held, not unified in: a reference met later still unifies it in (Go's `addShared`
         // leaves `arcMap` alone).
-        if self.keeps_sharing(ctx, w, close) {
+        // A resolver copied before an alternative started already queued
+        // its conjuncts, even if its target now shares the held reference.
+        if !copied && self.keeps_sharing(ctx, w, close) {
             ctx.progress += 1;
             ctx.shared.push((w, close, pos, self.copying.clone()));
             return;
@@ -1976,7 +2056,7 @@ impl Engine {
             return;
         }
         ctx.progress += 1;
-        if self.can_share(ctx, w, close) {
+        if !copied && self.can_share(ctx, w, close) {
             ctx.share = Some(w);
             ctx.shared.push((w, close, pos, self.copying.clone()));
             return;
@@ -2236,7 +2316,7 @@ impl Engine {
                     {
                         close.def.stat = self.stat_resolver(ctx, w, close.def.stat, !close.open);
                     }
-                    self.add_vertex(ctx, w, close, pos);
+                    self.add_vertex(ctx, w, close, pos, false);
                     return;
                 }
                 self.expand(w);
@@ -2294,7 +2374,7 @@ impl Engine {
                         self.add_computed(ctx, w, close);
                     }
                 } else {
-                    self.add_vertex(ctx, w, close, pos);
+                    self.add_vertex(ctx, w, close, pos, false);
                 }
             }
             other => {

@@ -318,14 +318,21 @@ impl Engine {
                 None => err,
             });
         }
-        // Go's completeAllArcs stops at the first fatal field in a disjunct.
-        // A later field may already hold a custom error from an earlier read.
+        // Go's AddChildError replaces a closedness error with the next fatal
+        // child error. After a disjunct fails, only custom errors still count.
         let mut failures = arcs.iter().filter_map(|&a| self.fatal_child(a));
         if let Some(mut first) = failures.next() {
-            if first.1.close_check
-                && let Some(user) = failures.find(|(_, e)| e.code == crate::error::ErrCode::User)
-            {
-                first = user;
+            if first.1.close_check {
+                let failed_disjunct = self.in_disjunct(v);
+                for next in failures {
+                    if failed_disjunct && next.1.code != crate::error::ErrCode::User {
+                        continue;
+                    }
+                    first = next;
+                    if !first.1.close_check {
+                        break;
+                    }
+                }
             }
             // AddChildError sets the base value before unify commits pending
             // task errors. A shallow read may already have committed them.

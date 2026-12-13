@@ -162,6 +162,8 @@ impl Bottom {
     /// Go errors.Wrapf applies the wrapper to every member of an error list.
     pub(crate) fn wrapped_at(&self, own: &str, pos: Pos) -> Bottom {
         let mut w = self.wrapped(own).first_at(pos);
+        // Interpolation and dynamic keys create a new Bottom at the reader.
+        w.close_check = false;
         w.primary |= !pos.is_none();
         w.children = self
             .children

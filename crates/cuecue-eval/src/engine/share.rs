@@ -114,6 +114,19 @@ impl Engine {
         })
     }
 
+    /// Go's derefSharedDisjunct. A shared disjunct and its target
+    /// can have different closedness, so they have distinct identities.
+    fn sharing_identity(&self, mut v: VertexId) -> VertexId {
+        while let Some(next) = self.store.v(v).forward {
+            v = next;
+            let x = self.store.v(v);
+            if x.is_disjunct && x.shared {
+                break;
+            }
+        }
+        self.underlying(v)
+    }
+
     /// Whether a reference to `w` keeps the sharing of the vertex being expanded: it denotes
     /// the shared vertex, or a definition that vertex is already an instance of.
     pub(crate) fn keeps_sharing(&mut self, ctx: &NodeCtx, w: VertexId, close: CloseCtx) -> bool {
@@ -121,7 +134,7 @@ impl Engine {
             return false;
         };
         // The shared vertex again (Go's `deref(n.node) == deref(arc)`), opened or not.
-        if self.store.deref(w) == self.store.deref(s) {
+        if self.sharing_identity(w) == self.sharing_identity(s) {
             return true;
         }
         // A definition closes nothing more than it already did; not so through an opened
@@ -136,7 +149,9 @@ impl Engine {
     pub(crate) fn shares_opened(&self, mut v: VertexId) -> bool {
         loop {
             let x = self.store.v(v);
-            if x.closed_shared || !x.shared {
+            // The sole remaining disjunct also forwards to a vertex, even
+            // when the parent does not share it directly.
+            if x.closed_shared {
                 return false;
             }
             if x.opened_shared {
@@ -319,7 +334,7 @@ impl Engine {
         let opened = ctx.shared.iter().all(|e| e.1.open);
         let closed = ctx.shared.iter().any(|e| {
             !e.1.open
-                && (self.store.v(self.store.deref(e.0)).label.is_def()
+                && (self.store.v(e.0).label.is_def()
                     || e.1.via.is_some_and(|x| self.names_definition(x)))
         });
         let vx = self.store.vm(v);
@@ -367,7 +382,6 @@ impl Engine {
     /// Whether the vertex `s` holds a direct conjunct referring to the definition `d`, so that
     /// it already is an instance of it (Go's `sharedClosedBy`).
     fn shared_closed_by(&mut self, s: VertexId, d: VertexId) -> bool {
-        let d = self.store.deref(d);
         if !self.store.v(d).label.is_def() {
             return false;
         }
@@ -375,20 +389,15 @@ impl Engine {
             let ConjExpr::Expr(e) = c.expr else {
                 continue;
             };
-            if c.close.open {
+            if c.close.open || c.close.def.embedding != 0 {
                 continue;
             }
             let mut ops = Vec::new();
             self.and_operands(e, &mut ops);
             for x in ops {
-                if !matches!(
-                    self.prog.ir(x),
-                    Ir::FieldRef { .. } | Ir::Selector { .. } | Ir::Index { .. } | Ir::Import(_)
-                ) {
-                    continue;
-                }
-                if let Ok(Some(t)) = self.resolve(x, c.env)
-                    && self.store.deref(t) == d
+                if self.names_definition(x)
+                    && let Ok(Some(t)) = self.resolve(x, c.env)
+                    && self.sharing_identity(t) == self.sharing_identity(d)
                 {
                     return true;
                 }

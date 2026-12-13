@@ -134,6 +134,14 @@ pub(crate) enum CycleType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) struct RefId(pub u32);
 
+/// A resolver already processed before a disjunction cloned its state.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResolvedRef {
+    pub id: RefId,
+    pub open: bool,
+    pub copied: bool,
+}
+
 /// Go's `RefNode`: reference `x` resolved to `arc` while evaluating `node`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RefNode {
@@ -333,8 +341,13 @@ pub(crate) struct Extra {
     pub call_part: Option<CallPart>,
     /// All arcs exist although the vertex is still being evaluated (patterns pending).
     pub fields_known: bool,
+    /// Base kind published by evalArcTypes before a pending field's resolvers ran.
+    pub arc_base: Option<Kind>,
     /// Internal scalars whose remaining constraints this reader must check.
     pub deferred_reads: Vec<VertexId>,
+    /// Readers that finished a first pass before this arc's parent finished
+    /// declaring fields. Their scheduler tracks the next conjunct to copy.
+    pub receivers: Vec<VertexId>,
     /// Number of conjuncts already scheduled and the state to resume on the next addition.
     pub scheduled: Option<(usize, Box<crate::engine::NodeCtx>)>,
     /// Work deferred after a reader obtained the field set or a concrete scalar.
@@ -365,7 +378,7 @@ pub(crate) struct Extra {
     /// For disjunct vertices: the term chosen for each disjunction.
     pub choices: Vec<(DisjKey, u32)>,
     /// References resolved before a shared target started forwarding.
-    pub shared_refs: Vec<RefId>,
+    pub shared_refs: Vec<ResolvedRef>,
     /// For disjunct vertices: disjunctions of the vertex not chosen yet, left out (later
     /// steps of the cross product).
     pub deferred: Vec<DisjKey>,

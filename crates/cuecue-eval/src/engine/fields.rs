@@ -221,6 +221,31 @@ impl Engine {
             // A loop variable can read this arc before the next parent lookup.
             self.schedule_arc(a);
         }
+        let Some(extra) = &self.store.v(a).extra else {
+            return;
+        };
+        for receiver in extra.receivers.clone() {
+            let x = self.store.v(receiver);
+            if x.status > Status::Expanded {
+                continue;
+            }
+            let Some(k) = x
+                .extra
+                .as_ref()
+                .and_then(|ex| ex.scheduled.as_ref())
+                .and_then(|(_, ctx)| ctx.embeds.iter().position(|&(w, ..)| w == a))
+            else {
+                continue;
+            };
+            self.prepare_arc(receiver);
+            let Some((n, mut ctx)) = self.store.vm(receiver).extra().scheduled.take() else {
+                continue;
+            };
+            let outer = self.notifying.replace((receiver, a));
+            crate::engine::grow_stack(|| self.copy_new_conjuncts(&mut ctx, k));
+            self.notifying = outer;
+            self.store.vm(receiver).extra().scheduled = Some((n, ctx));
+        }
     }
 
     /// Marks `v` as a struct, written as literal `lit` if known.
@@ -781,7 +806,7 @@ impl Engine {
         // reports and stops (`Engine::copying`).
         let mut changed = false;
         for k in 0..ctx.embeds.len() {
-            let (w, n, close, ref parents) = ctx.embeds[k];
+            let parents = &ctx.embeds[k].3;
             // A dynamic field or comprehension on a parent can add to
             // this very arc, even when its label was already present.
             for &p in parents.iter().rev() {
@@ -789,21 +814,27 @@ impl Engine {
                     self.expand(p);
                 }
             }
-            let all = &self.store.v(w).conjuncts;
-            if all.len() <= n {
-                continue;
-            }
-            ctx.embeds[k].1 = all.len();
-            changed = true;
-            let keep = self.keeps_closedness(w, close.scope);
-            let added = all[n..].to_vec();
-            for c in added {
-                let c = self.drop_inherited(c, keep);
-                let close = self.combine_ctx(c.close, close);
-                self.add_conjunct(ctx, Conjunct { close, ..c });
-            }
+            changed |= self.copy_new_conjuncts(ctx, k);
         }
         changed
+    }
+
+    /// Active and suspended receivers consume the same stream of declarations.
+    fn copy_new_conjuncts(&mut self, ctx: &mut NodeCtx, k: usize) -> bool {
+        let (w, n, close, _) = ctx.embeds[k];
+        let all = &self.store.v(w).conjuncts;
+        if all.len() <= n {
+            return false;
+        }
+        ctx.embeds[k].1 = all.len();
+        let keep = self.keeps_closedness(w, close.scope);
+        let added = all[n..].to_vec();
+        for c in added {
+            let c = self.drop_inherited(c, keep);
+            let close = self.combine_ctx(c.close, close);
+            self.add_conjunct(ctx, Conjunct { close, ..c });
+        }
+        true
     }
 
     /// Subscribe up to the receiver or a shared ancestor still running

@@ -2913,6 +2913,28 @@ o: required field missing: c:
     }
 
     #[test]
+    fn embedded_self_lookup_waits_for_the_struct_marker() {
+        // Issue 4422. A list comprehension has an implicit embedding around
+        // its result. Missing fields are incomplete until that value is used.
+        let mut ctx = super::Context::new();
+        let src = r#"@experiment(aliasv2)
+#D: {
+    xs: [for i in [1] {"\(self.settings.prefix)\(i)"}]
+    for k in xs {hosts: (k): 1}
+}"#;
+        let v = ctx.compile_str("x.cue", src).unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), "{}");
+        for body in [
+            "#D: close({self.missing})",
+            "#D: {x: self.missing}",
+            "x: {self.missing}",
+        ] {
+            let errors = export_diagnostics(&format!("@experiment(aliasv2)\n{body}"));
+            assert_eq!(errors[0].msg, "undefined field: missing", "{body}");
+        }
+    }
+
+    #[test]
     fn inline_selection_drops_only_inherited_closedness() {
         let mut ctx = super::Context::new();
         let v = ctx
