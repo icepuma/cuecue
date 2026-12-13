@@ -326,6 +326,10 @@ impl Engine {
             // Go's `AddStruct`: from a definition only if every addition was.
             r.from_def &= from_def;
         } else {
+            // Most vertices have one or two contributing struct literals.
+            if ex.structs.is_empty() {
+                ex.structs.reserve_exact(2);
+            }
             ex.structs.push(crate::store::StructRec {
                 lit: lit_expr,
                 sid,
@@ -470,6 +474,9 @@ impl Engine {
                 arc.env = None;
                 arc.via.push(via);
             } else {
+                if ex.let_arcs.is_empty() {
+                    ex.let_arcs.reserve_exact(1);
+                }
                 ex.let_arcs.push(crate::store::LetArc {
                     id,
                     at: n,

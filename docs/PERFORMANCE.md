@@ -87,3 +87,14 @@ conjunct on the stack, and uses parent links to record disjunction membership.
 | 1 | 5,144,496 | 4,970,288 | `9c113dd02aa19ba9` |
 | 8 | 28,668,608 | 27,359,392 | `f52c5ffbcef15cfa` |
 | 16 | 55,635,096 | 53,028,728 | `90ea606fe9269ffd` |
+
+A later measurement used the large issue 4531 input with 200 attributes at depth 6.
+Both debug builds included the same temporary allocation probe. Smaller initial
+capacities for struct records, let declarations, positions and closedness groups
+reduced cumulative allocation from 626,748,576 to 615,167,344 bytes. Both outputs
+contained 225,423 bytes and had the SHA-256 prefix `c5a886c997`.
+
+With the probe removed, the 2,000-attribute case matched all 2,257,823 bytes from Go.
+The debug CLI took 9.74 seconds and Go took 2.75 seconds in one run. The highest
+resident memory samples were 2,348 MiB and 1,575 MiB respectively. Sampling every
+200 ms can miss short peaks.

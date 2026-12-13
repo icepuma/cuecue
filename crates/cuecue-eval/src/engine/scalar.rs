@@ -142,17 +142,7 @@ impl Engine {
                         return;
                     }
                 }
-                let noted = self.store.v(v).pos.len();
-                if noted > 0 {
-                    self.store.vm(v).extra().scalar_from = u32::try_from(noted).unwrap_or(u32::MAX);
-                }
-                let vx = self.store.vm(v);
-                vx.scalar = Some(concrete);
-                vx.scalar_pos = pos;
-                vx.scalar_def = def;
-                if !pos.is_none() {
-                    vx.pos.push(pos);
-                }
+                self.set_scalar(v, concrete, pos, def);
             }
         }
     }
@@ -168,17 +158,7 @@ impl Engine {
             self.schedule_default_check(f.head, v);
         }
         let Some(s) = self.store.v(v).scalar.clone() else {
-            let noted = self.store.v(v).pos.len();
-            if noted > 0 {
-                self.store.vm(v).extra().scalar_from = u32::try_from(noted).unwrap_or(u32::MAX);
-            }
-            let vx = self.store.vm(v);
-            vx.scalar = Some(val);
-            vx.scalar_pos = pos;
-            vx.scalar_def = def;
-            if !pos.is_none() {
-                vx.pos.push(pos);
-            }
+            self.set_scalar(v, val, pos, def);
             return;
         };
         let merged = match (&s, &val) {
@@ -286,11 +266,31 @@ impl Engine {
         vx.pos.get(from..).unwrap_or_default().to_vec()
     }
 
+    fn set_scalar(&mut self, v: VertexId, val: Value, pos: Pos, def: u32) {
+        let x = self.store.vm(v);
+        if !x.pos.is_empty() {
+            x.extra().scalar_from = u32::try_from(x.pos.len()).unwrap_or(u32::MAX);
+        }
+        x.scalar = Some(val);
+        x.scalar_pos = pos;
+        x.scalar_def = def;
+        if !pos.is_none() {
+            Self::push_pos(&mut x.pos, pos);
+        }
+    }
+
+    fn push_pos(positions: &mut Vec<Pos>, pos: Pos) {
+        if positions.is_empty() {
+            positions.reserve_exact(2);
+        }
+        positions.push(pos);
+    }
+
     fn note_pos(&mut self, v: VertexId, pos: Pos) {
         if !pos.is_none() {
             let vx = self.store.vm(v);
             if !vx.pos.contains(&pos) {
-                vx.pos.push(pos);
+                Self::push_pos(&mut vx.pos, pos);
             }
         }
     }

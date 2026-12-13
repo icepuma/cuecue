@@ -2471,7 +2471,7 @@ impl Engine {
     /// Unifies an already evaluated vertex without conjuncts (a builtin result).
     pub(super) fn add_computed(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx) {
         let v = ctx.v;
-        let wx = self.store.v(w).clone();
+        let mut wx = self.store.v(w).clone();
         if let Some(e) = wx.err {
             self.add_err(v, e);
         }
@@ -2510,7 +2510,10 @@ impl Engine {
                 vx.kind_pos = wx.pos.first().copied().unwrap_or(Pos::NONE);
             }
             // Go appends the struct literals of the vertex (`n.node.Structs`).
-            let structs = (wx.extra.as_ref()).map_or_else(Vec::new, |e| e.structs.clone());
+            let structs = wx
+                .extra
+                .as_mut()
+                .map_or_else(Vec::new, |e| std::mem::take(&mut e.structs));
             let ex = self.store.vm(v).extra();
             for s in structs {
                 if !ex.structs.iter().any(|r| r.sid == s.sid) {
