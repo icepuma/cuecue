@@ -40,7 +40,7 @@ impl Context<'_> {
         if target.invalid_type() {
             return;
         }
-        match self.e.constant_conversion(self.pkg, self.file, call) {
+        match self.e.is_constant(self.pkg, self.file, call) {
             Ok(true) => return,
             Err(msg) => {
                 self.errors.push(msg);
@@ -52,18 +52,7 @@ impl Context<'_> {
             return;
         };
         let [value] = values.as_slice() else {
-            let types = values
-                .iter()
-                .map(|v| v.ty.text())
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.error(
-                arg.pos(),
-                format!(
-                    "multiple-value {} (value of type ({types})) in single-value context",
-                    self.file.expression(arg)
-                ),
-            );
+            self.error(arg.pos(), target.multiple_values(arg, &values));
             return;
         };
         let dest = target.underlying();

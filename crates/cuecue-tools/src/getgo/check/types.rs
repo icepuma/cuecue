@@ -51,7 +51,7 @@ pub(super) fn check<'a>(
                 Decl::Gen { tok, specs, .. } => {
                     let mut last = &[][..];
                     for spec in specs {
-                        c.spec(spec);
+                        c.spec(spec, *tok);
                         if *tok == Token::Const
                             && let Spec::Value {
                                 names, values, typ, ..
@@ -163,6 +163,10 @@ fn parameter_declarations(owner: &File, list: &FieldList) -> String {
         .join(", ")
 }
 
+fn numeric_builtin(name: &str) -> bool {
+    matches!(name, "complex" | "real" | "imag" | "min" | "max")
+}
+
 impl<'a> Checker<'a, '_> {
     fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
         let pos = self.inherited.unwrap_or(pos);
@@ -170,7 +174,7 @@ impl<'a> Checker<'a, '_> {
             .push(format!("{}: {msg}", self.file.positions.position(pos)));
     }
 
-    fn spec(&mut self, spec: &'a Spec) {
+    fn spec(&mut self, spec: &'a Spec, tok: Token) {
         self.bounds = Rc::default();
         match spec {
             Spec::Type {
@@ -203,7 +207,13 @@ impl<'a> Checker<'a, '_> {
                     let before = self.errors.len();
                     let start = self.delayed.len();
                     self.initializer(value);
-                    if let Some(name) = names.get(i)
+                    if let Expr::Call { fun, .. } = value.unparen()
+                        && self.pkg.builtin(fun).is_some_and(numeric_builtin)
+                    {
+                        if self.errors.len() == before {
+                            self.defer(constraints::Check::NumericInit(value, typ.as_ref(), tok));
+                        }
+                    } else if let Some(name) = names.get(i)
                         && before == self.errors.len()
                         && (matches!(
                             value.unparen(),
@@ -690,9 +700,7 @@ impl<'a> Checker<'a, '_> {
                         && (indexed
                             || matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }))
                     {
-                        if let Some(name) = builtin
-                            && !matches!(name, "complex" | "real" | "imag" | "min" | "max")
-                        {
+                        if builtin.is_some() {
                             self.defer(constraints::Check::Builtin(expr));
                         } else {
                             let check = self.pending(constraints::Check::Call(expr));

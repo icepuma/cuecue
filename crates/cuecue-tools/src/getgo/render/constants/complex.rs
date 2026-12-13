@@ -1,6 +1,6 @@
 //! Go's complex constants use two rational components. Arithmetic stays
 //! exact until a typed expression rounds the components to its precision.
-use super::{BTreeSet, Constant, ConstantType, Expr, IBig, Number, Scope, Token, Writer, basic};
+use super::{BTreeSet, Constant, ConstantType, Expr, Number, Scope, Token, Writer, basic};
 
 impl Constant {
     pub(super) fn imaginary(raw: &str) -> Option<Self> {
@@ -72,86 +72,31 @@ impl<'a> Writer<'a> {
         i: usize,
         seen: &mut BTreeSet<(&'a str, &'a str)>,
     ) -> Option<(Constant, Option<ConstantType<'a>>)> {
-        let Expr::Call {
-            fun, args, rparen, ..
-        } = call
-        else {
+        let Expr::Call { fun, args, .. } = call else {
             return None;
         };
         let name = basic(fun.unparen())?;
-        let expected = if name == "complex" { 2 } else { 1 };
-        if args.len() != expected {
-            let count = if args.len() < expected {
-                "not enough"
-            } else {
-                "too many"
-            };
-            self.constant_error = Some(format!(
-                "{}: invalid operation: {count} arguments for {} (expected {expected}, found {})",
-                s.file.positions.position(*rparen),
-                s.file.expression(call),
-                args.len()
-            ));
-            return None;
-        }
-        let mut x = self.argument(s, &args[0], i, seen)?;
-        let pos = s.file.positions.position(args[0].pos());
+        // The declaration checker has already checked arity, assignability
+        // and type identity. Only calls with constant operands fold here.
+        let (x, tx) = self.evaluate(s, args.first()?, i, seen)?;
         if name != "complex" {
-            let typ = match x.typ.map(|t| t.basic(self.e)) {
+            let typ = match tx.map(|t| t.basic(self.e)) {
                 Some(Some("complex64")) => Some(ConstantType::Builtin("float32")),
                 Some(Some("complex128")) => Some(ConstantType::Builtin("float64")),
-                None if matches!(x.kind, "int" | "rune" | "float" | "complex") => None,
-                _ => {
-                    self.constant_error = Some(format!(
-                        "{pos}: invalid argument: argument has type {}, expected complex type",
-                        x.type_name()
-                    ));
-                    return None;
-                }
+                None => None,
+                _ => return None,
             };
-            let (re, im) = x.value?.parts()?;
+            let (re, im) = x.parts()?;
             return Some((Constant::Num(if name == "real" { re } else { im }), typ));
         }
-        let mut y = self.argument(s, &args[1], i, seen)?;
-        let typ = x.typ.or(y.typ);
-        if let Some(t) = typ {
-            self.coerce(s, &mut x, t)?;
-            self.coerce(s, &mut y, t)?;
-        } else {
-            // go/types uses untyped float for numeric arguments with
-            // zero imaginary part. The constructor takes their real parts.
-            for a in [&mut x, &mut y] {
-                if matches!(&a.value, Some(Constant::Num(_)))
-                    || matches!(&a.value,Some(Constant::Complex(_,im)) if im.n==IBig::ZERO)
-                {
-                    a.kind = "float";
-                }
-            }
-        }
-        if x.typ.map(|t| t.identity(self.e)) != y.typ.map(|t| t.identity(self.e))
-            || (typ.is_none() && x.kind != y.kind)
-        {
-            self.constant_error = Some(format!(
-                "{pos}: invalid operation: {} (mismatched types {} and {})",
-                s.file.expression(call),
-                x.type_name(),
-                y.type_name()
-            ));
-            return None;
-        }
-        let result = match typ.map(|t| t.basic(self.e)) {
+        let (y, ty) = self.evaluate(s, args.get(1)?, i, seen)?;
+        let result = match tx.or(ty).map(|t| t.basic(self.e)) {
             Some(Some("float32")) => Some(ConstantType::Builtin("complex64")),
             Some(Some("float64")) => Some(ConstantType::Builtin("complex128")),
-            None if x.kind == "float" => None,
-            _ => {
-                self.constant_error = Some(format!(
-                    "{pos}: invalid argument: arguments have type {}, expected floating-point",
-                    x.type_name()
-                ));
-                return None;
-            }
+            None => None,
+            _ => return None,
         };
-        let value = Constant::Complex(x.value?.parts()?.0, y.value?.parts()?.0);
+        let value = Constant::Complex(x.parts()?.0, y.parts()?.0);
         Some((value.converted(result.map(ConstantType::name))?, result))
     }
 }

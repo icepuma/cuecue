@@ -1207,7 +1207,9 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
+    const GO120: &[(&str, bool)] = include!("getgo/go120.rs");
     const NEW_GO126: &[(&str, bool)] = include!("getgo/new_go126.rs");
+    const NUMERIC: &[(&str, bool)] = include!("getgo/numeric.rs");
     const BUILTINS: &[(&str, bool)] = include!("getgo/builtins.rs");
     const CONVERSIONS: &[(&str, bool)] = include!("getgo/conversions.rs");
     const TYPE_EXPR: &[(&str, bool)] = include!("getgo/typeexpr.rs");
@@ -1248,6 +1250,7 @@ fn get_go_declarations() -> std::io::Result<()> {
         .iter()
         .chain(CONSTRAINTS)
         .chain(INFERENCE)
+        .chain(NUMERIC)
         .chain(BUILTINS)
         .chain(CONVERSIONS)
         .chain(TYPE_EXPR)
@@ -1289,14 +1292,8 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
         check(decls, valid)?;
     }
     fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.20\n")?;
-    for decls in [
-        "var V=clear([]int{})",
-        "var V=clear(1)",
-        "var V=clear(nil)",
-        "var V=clear()",
-        "var V=clear(map[string]int{})",
-    ] {
-        check(decls, false)?;
+    for &(decls, valid) in GO120 {
+        check(decls, valid)?;
     }
     fs::remove_dir_all(dir)
 }
@@ -1394,13 +1391,35 @@ fn get_go_complex_dependencies() -> std::io::Result<()> {
     assert_eq!(rust.stderr, oracle.stderr);
     // Go CUE panics on direct complex output. Return a normal CLI error
     // and identify the unrepresentable value at its declaration.
-    let direct = run(env!("CARGO_BIN_EXE_cuecue"), &[])?;
-    assert_eq!(direct.status.code(), Some(1));
-    assert_eq!(direct.stdout, b"");
-    assert!(
-        String::from_utf8_lossy(&direct.stderr)
-            .ends_with("p.go:2:21: cannot represent complex constant (3 + 4i) in CUE\n")
-    );
+    let check_direct = |pos: &str, value: &str| -> std::io::Result<()> {
+        let direct = run(env!("CARGO_BIN_EXE_cuecue"), &[])?;
+        assert_eq!(direct.status.code(), Some(1));
+        assert_eq!(direct.stdout, b"");
+        assert!(String::from_utf8_lossy(&direct.stderr).ends_with(&format!(
+            "p.go:{pos}: cannot represent complex constant {value} in CUE\n"
+        )));
+        Ok(())
+    };
+    check_direct("2:21", "(3 + 4i)")?;
+    for (decls, value) in [
+        ("const x=1i;const V=imag(x)", "(0 + 1i)"),
+        ("const x=complex(1,2);const V=real(x)", "(1 + 2i)"),
+    ] {
+        fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;
+        let oracle = run("cue", &[])?;
+        assert!(!oracle.status.success());
+        assert!(
+            String::from_utf8_lossy(&oracle.stderr)
+                .starts_with(&format!("panic: failed to parse {value}:"))
+        );
+        check_direct("2:9", value)?;
+        let opts = ["--exclude=^x$"];
+        let oracle = run("cue", &opts)?;
+        let rust = run(env!("CARGO_BIN_EXE_cuecue"), &opts)?;
+        assert!(oracle.status.success() && rust.status.success());
+        assert_eq!(rust.stdout, oracle.stdout);
+        assert_eq!(rust.stderr, oracle.stderr);
+    }
     fs::remove_dir_all(dir)
 }
 

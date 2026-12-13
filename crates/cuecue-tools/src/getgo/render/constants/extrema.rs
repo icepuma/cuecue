@@ -1,43 +1,22 @@
-//! Constant min and max follow go/types' ordered argument matching. The
-//! chosen operand supplies the value, but all operands determine its type.
-use super::{BTreeSet, Constant, ConstantType, Expr, Operand, Scope, Writer, basic};
-use std::cmp::Ordering;
+//! Fold min and max after the declaration checker matches argument types.
+use super::{BTreeSet, Constant, ConstantType, Expr, Scope, Writer, basic};
 
-impl Operand<'_> {
-    fn compare(&self, other: &Self) -> Option<Ordering> {
-        match (self.value.as_ref()?, other.value.as_ref()?) {
-            (Constant::Num(a), Constant::Num(b)) => Some(a.compare(b)),
-            (Constant::Str(a), Constant::Str(b)) => Some(a.cmp(b)),
-            _ => None,
+impl Constant {
+    pub(super) fn preferred_to(&self, other: &Self, name: &str) -> bool {
+        let order = match (self, other) {
+            (Self::Num(a), Self::Num(b)) => a.compare(b),
+            (Self::Str(a), Self::Str(b)) => a.cmp(b),
+            _ => return false,
+        };
+        if name == "min" {
+            order.is_lt()
+        } else {
+            order.is_gt()
         }
     }
 }
 
 impl<'a> Writer<'a> {
-    fn ordered_argument(
-        &mut self,
-        s: Scope<'a>,
-        x: &'a Expr,
-        i: usize,
-        seen: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> Option<Operand<'a>> {
-        let arg = self.argument(s, x, i, seen)?;
-        let kind = arg.kind;
-        let typ = arg.typ;
-        if !matches!(kind, "string" | "int" | "rune" | "float") {
-            let source = s.file.expression(x);
-            let desc = match &arg.value {
-                Some(v) => v.description(typ, &source),
-                None => format!("value of type {}", typ?.name()),
-            };
-            self.constant_error = Some(format!(
-                "{}: invalid argument: {source} ({desc}) cannot be ordered",
-                s.file.positions.position(x.pos())
-            ));
-            return None;
-        }
-        Some(arg)
-    }
     pub(super) fn extremum(
         &mut self,
         s: Scope<'a>,
@@ -45,74 +24,34 @@ impl<'a> Writer<'a> {
         i: usize,
         seen: &mut BTreeSet<(&'a str, &'a str)>,
     ) -> Option<(Constant, Option<ConstantType<'a>>)> {
-        let Expr::Call {
-            args, fun, rparen, ..
-        } = call
-        else {
+        let Expr::Call { args, fun, .. } = call else {
             return None;
         };
-        let Some((first, rest)) = args.split_first() else {
-            self.constant_error = Some(format!(
-                "{}: invalid operation: not enough arguments for {} (expected 1, found 0)",
-                s.file.positions.position(*rparen),
-                s.file.expression(call)
-            ));
-            return None;
-        };
-        let order = if basic(fun.unparen()) == Some("min") {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        };
-        let mut current = self.ordered_argument(s, first, i, seen)?;
+        let name = basic(fun.unparen())?;
+        let (first, rest) = args.split_first()?;
+        let (mut current, mut typ) = self.evaluate(s, first, i, seen)?;
         for expr in rest {
-            let mut next = self.ordered_argument(s, expr, i, seen)?;
-            if (current.kind == "string") != (next.kind == "string")
-                || matches!((current.typ,next.typ),(Some(a),Some(b)) if a.identity(self.e)!=b.identity(self.e))
-            {
-                self.constant_error = Some(format!(
-                    "{}: invalid argument: mismatched types {} (previous argument) and {} (type of {})",
-                    s.file.positions.position(expr.pos()),
-                    current.type_name(),
-                    next.type_name(),
-                    s.file.expression(expr)
-                ));
-                return None;
+            let (mut next, t) = self.evaluate(s, expr, i, seen)?;
+            // Round at the first typed argument and before each comparison.
+            if let Some(target) = typ.or(t) {
+                let base = target.basic(self.e);
+                if typ.is_none() {
+                    current = current.converted(base)?;
+                }
+                if t.is_none() {
+                    next = next.converted(base)?;
+                }
+                typ = Some(target);
+            } else if let (Constant::Num(a), Constant::Num(b)) = (&mut current, &mut next) {
+                a.float |= b.float;
+                b.float = a.float;
             }
-            let typ = current.typ.or(next.typ);
-            if let Some(t) = typ {
-                self.coerce(s, &mut current, t)?;
-                self.coerce(s, &mut next, t)?;
-            }
-            let floating = typ.map_or(current.kind == "float" || next.kind == "float", |t| {
-                matches!(t.basic(self.e), Some("float32" | "float64"))
-            });
-            let rune = current.kind == "rune" || next.kind == "rune";
-            match next.compare(&current) {
-                Some(cmp) if cmp == order => current = next,
-                None => current.value = None,
-                _ => {}
-            }
-            current.typ = typ;
-            if let Some(Constant::Num(n)) = &mut current.value {
-                n.float = floating;
-                current.kind = if floating {
-                    "float"
-                } else if rune {
-                    "rune"
-                } else {
-                    "int"
-                };
+            if next.preferred_to(&current, name) {
+                current = next;
+                // Go carries the winning operand's alias into the schema.
+                typ = t.or(typ);
             }
         }
-        if current.value.is_none() && self.require_constant {
-            self.constant_error = Some(format!(
-                "{}: {} (value of type {}) is not constant",
-                s.file.positions.position(call.pos()),
-                s.file.expression(call),
-                current.type_name()
-            ));
-        }
-        Some((current.value?, current.typ))
+        Some((current, typ))
     }
 }

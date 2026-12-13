@@ -509,6 +509,7 @@ pub(super) enum Check<'a> {
     Call(&'a Expr),
     Conversion(&'a Expr),
     Builtin(&'a Expr),
+    NumericInit(&'a Expr, Option<&'a Expr>, Token),
     MakeSizes(&'a [Expr]),
     Value(&'a Expr),
     Key(&'a Expr),
@@ -574,6 +575,7 @@ impl Pending<'_> {
         match self.check {
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => c.call(t),
+            Check::NumericInit(t, target, tok) => c.numeric_init(t, target, tok),
             Check::Conversion(t) | Check::Builtin(t) => {
                 if c.has_invalid_operand(t) {
                     invalid.insert(std::ptr::from_ref(t));

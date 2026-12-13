@@ -1,0 +1,17 @@
+&[
+    ("var V=clear([]int{})", false),
+    ("var V=clear(1)", false),
+    ("var V=clear(nil)", false),
+    ("var V=clear()", false),
+    ("var V=clear(map[string]int{})", false),
+    ("var V=min(1,2)", false),
+    ("var V=max(1,2)", false),
+    ("var V=max()", false),
+    ("var V=min(nil)", false),
+    ("var V=min(1,true)", false),
+    ("var V=max(1,2.1)", false),
+    ("var V=max(\"s\",\"x\")", false),
+    ("func min(a int)int{return a};var V=min(1)", true),
+    ("var V=complex(1,2)", true),
+    ("var V=real(1i)", true),
+]

@@ -16,12 +16,14 @@ pub(super) fn rank(kind: &str) -> Option<usize> {
 }
 
 fn basic(name: &str) -> Option<&'static Expr> {
-    static TYPES: LazyLock<[Expr; 8]> = LazyLock::new(|| {
+    static TYPES: LazyLock<[Expr; 10]> = LazyLock::new(|| {
         [
             "int",
             "rune",
             "float64",
             "complex128",
+            "float32",
+            "complex64",
             "string",
             "bool",
             "nil",
@@ -40,6 +42,18 @@ fn basic(name: &str) -> Option<&'static Expr> {
 }
 
 impl<'a> Ty<'a> {
+    pub(super) fn multiple_values(&self, x: &Expr, values: &[Actual<'_>]) -> String {
+        let types = values
+            .iter()
+            .map(|v| v.ty.text())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "multiple-value {} (value of type ({types})) in single-value context",
+            self.file.expression(x)
+        )
+    }
+
     fn element() -> Expr {
         Expr::Ident(Ident {
             name_pos: token::NO_POS,
@@ -290,18 +304,40 @@ impl<'a> Ty<'a> {
                         };
                         typed(ty.pointer())
                     }
-                    Some("min" | "max") => {
-                        let mut best = self.at(args.first()?).single(seen)?;
-                        for x in &args[1..] {
-                            let next = self.at(x).single(seen)?;
-                            if best.untyped.is_some()
-                                && (next.untyped.is_none()
-                                    || next.untyped.and_then(rank) > best.untyped.and_then(rank))
+                    Some(name) if super::numeric_builtin(name) => {
+                        let mut operands = Vec::new();
+                        for x in args {
+                            operands.extend(self.at(x).values(seen)?);
+                        }
+                        let best = operands.into_iter().reduce(|a, b| {
+                            if a.untyped.is_some()
+                                && (b.untyped.is_none()
+                                    || b.untyped.and_then(rank) > a.untyped.and_then(rank))
                             {
-                                best = next;
+                                b
+                            } else {
+                                a
+                            }
+                        })?;
+                        match name {
+                            "min" | "max" => best,
+                            "complex" if best.untyped.is_some() => literal("complex")?,
+                            "complex" => {
+                                typed(self.at(basic(match best.ty.underlying().key().as_str() {
+                                    "float32" => "complex64",
+                                    "float64" => "complex128",
+                                    _ => return None,
+                                })?))
+                            }
+                            _ if best.untyped.is_some() => literal("float")?,
+                            _ => {
+                                typed(self.at(basic(match best.ty.underlying().key().as_str() {
+                                    "complex64" => "float32",
+                                    "complex128" => "float64",
+                                    _ => return None,
+                                })?))
                             }
                         }
-                        best
                     }
                     Some("recover") => {
                         static EMPTY: LazyLock<Expr> = LazyLock::new(|| Expr::InterfaceType {

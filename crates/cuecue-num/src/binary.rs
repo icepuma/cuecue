@@ -79,6 +79,17 @@ fn pow5(mut n: u64, prec: i64) -> BigFloat {
 }
 
 impl BigFloat {
+    /// Round a nonnegative rational with an unbounded binary exponent.
+    pub fn ratio(n: UBig, d: UBig, precision: u32) -> Option<Self> {
+        (d != UBig::ZERO).then(|| {
+            quo(
+                &Self { m: n, e: 0 },
+                &Self { m: d, e: 0 },
+                i64::from(precision),
+            )
+        })
+    }
+
     /// Round a nonnegative rational to an IEEE binary32 or binary64 value.
     /// Return None for overflow, a zero denominator, or an unknown width.
     pub fn ieee_ratio(n: UBig, d: UBig, width: u32) -> Option<Self> {

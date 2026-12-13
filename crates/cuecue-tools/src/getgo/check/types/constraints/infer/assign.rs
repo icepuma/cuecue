@@ -56,6 +56,11 @@ fn assignable(actual: &Ty<'_>, want: &Ty<'_>) -> bool {
 }
 
 pub(super) fn source(call: &Ty<'_>, x: &Expr) -> String {
+    if let Expr::Call { fun, .. } = x
+        && call.pkg.builtin(fun).is_some_and(super::numeric_builtin)
+    {
+        return call.at(x).call_text();
+    }
     if let Expr::CompositeLit { typ: Some(t), .. } = x {
         return format!("{}{{}}", call.file.expression(t));
     }
@@ -72,21 +77,33 @@ pub(super) fn check(call: &Ty<'_>, arg: &Actual<'_>, want: &Ty<'_>) -> Result<()
     let Expr::Call { fun, .. } = call.x else {
         unreachable!("assignment requires a call")
     };
+    check_value(call, arg, want, || {
+        let name = match call.pkg.builtin(fun) {
+            Some(name @ ("print" | "println")) => format!("built-in {name}"),
+            _ => call.at(fun).text(),
+        };
+        format!("argument to {name}")
+    })
+}
+
+pub(super) fn check_value(
+    call: &Ty<'_>,
+    arg: &Actual<'_>,
+    want: &Ty<'_>,
+    context: impl Fn() -> String,
+) -> Result<(), Diagnostic> {
     let actual = &arg.ty;
     if arg.untyped.is_none() && actual.key() == want.key() {
         return Ok(());
     }
     let u = want.underlying();
     let error = |desc: String, target: &Ty<'_>, cause: &str| {
-        let name = match call.pkg.builtin(fun) {
-            Some(name @ ("print" | "println")) => format!("built-in {name}"),
-            _ => call.at(fun).text(),
-        };
         (
             arg.x.pos(),
             format!(
-                "cannot use {desc} as {} value in argument to {name}{cause}",
-                target.text()
+                "cannot use {desc} as {} value in {}{cause}",
+                target.text(),
+                context()
             ),
         )
     };

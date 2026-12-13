@@ -7,10 +7,12 @@ mod bindings;
 mod builtin;
 mod conversion;
 mod make;
+mod numeric;
 use bindings::explicit_arguments;
 mod target;
 mod values;
 
+use super::super::numeric_builtin;
 use super::methods::{self, Selection};
 use super::{Context, Expr, FieldList, Token, Ty, application, parameters, token};
 use crate::getgo::check::components;
@@ -22,6 +24,7 @@ use std::{
 
 type Diagnostic = (token::Pos, String);
 
+#[derive(Clone)]
 struct Actual<'a> {
     x: &'a Expr,
     ty: Ty<'a>,

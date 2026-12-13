@@ -303,6 +303,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 89 cases for clear, close, delete, panic, print, println,
       recover and interface assignments. Check the Go 1.21 requirement
       for clear and report invalid arguments before missing values.
+- [x] Compare 314 cases for min, max, complex, real and imag. Include
+      variable and constant declarations, aliases, tuple results, invalid
+      expressions, extreme exponents and the Go 1.21 version check.
+      Test two more direct complex outputs separately. Go CUE panics on
+      these inputs. Check the Rust error and compare the extracted parts.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.

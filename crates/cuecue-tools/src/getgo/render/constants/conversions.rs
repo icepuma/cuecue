@@ -1,8 +1,7 @@
 //! Type identity and representability checks shared by Go constant operations.
 use super::super::{Extractor, numeric, quote};
 use super::{
-    BTreeSet, Constant, ConstantType, Expr, IBig, Operand, Scope, Writer, basic,
-    constant_description,
+    BTreeSet, Constant, ConstantType, Expr, IBig, Scope, Writer, basic, constant_description,
 };
 
 impl<'a> ConstantType<'a> {
@@ -80,21 +79,6 @@ pub(super) enum Conversion {
 }
 
 impl<'a> Writer<'a> {
-    pub(super) fn coerce(
-        &mut self,
-        s: Scope<'a>,
-        a: &mut Operand<'a>,
-        t: ConstantType<'a>,
-    ) -> Option<()> {
-        if a.typ.is_none() {
-            if let Some(value) = a.value.take() {
-                a.value = Some(self.convert(s, a.expr, value, None, t, Conversion::Implicit)?);
-            }
-            a.typ = Some(t);
-        }
-        Some(())
-    }
-
     pub(super) fn convert(
         &mut self,
         s: Scope<'a>,

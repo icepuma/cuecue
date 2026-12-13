@@ -6,12 +6,32 @@ mod extrema;
 mod layout;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Writer, basic, def, exported, quote, token::Token};
 use crate::go::strconv;
-use dashu_int::{IBig, ops::Gcd};
+use dashu_int::{
+    IBig,
+    ops::{Gcd, UnsignedAbs},
+};
 use std::fmt::Write as _;
 
 fn go_float(x: f64, precision: i64) -> String {
     cuecue_stdlib::text::strconv::format_float(x, b'g', precision, 64)
         .expect("valid Go float format")
+}
+
+// go/constant.floatVal.String outside the float64 range. The 512-bit
+// significand is normalized before scaling to the decimal exponent.
+fn extreme_float(f: &cuecue_num::binary::BigFloat, negative: bool) -> String {
+    let exp = i32::try_from(f.e + 512).expect("Go float exponent");
+    let decimal = f64::from(exp) * std::f64::consts::LOG10_2;
+    let mut e = decimal.trunc();
+    let mut m = f.m.to_f64().value() * 2f64.powi(-512) * 10f64.powf(decimal - e);
+    if m < 1.0 - 0.5e-6 {
+        m *= 10.0;
+        e -= 1.0;
+    } else if m >= 10.0 {
+        m /= 10.0;
+        e += 1.0;
+    }
+    format!("{}e{e:+.0}", go_float(if negative { -m } else { m }, 6))
 }
 
 #[derive(Clone)]
@@ -21,19 +41,6 @@ struct Number {
     float: bool,
 }
 
-struct Operand<'a> {
-    expr: &'a Expr,
-    typ: Option<ConstantType<'a>>,
-    value: Option<Constant>,
-    kind: &'static str,
-}
-
-impl Operand<'_> {
-    fn type_name(&self) -> String {
-        self.typ
-            .map_or_else(|| format!("untyped {}", self.kind), |t| t.name().to_owned())
-    }
-}
 impl Number {
     fn int(n: impl Into<IBig>) -> Self {
         Self {
@@ -173,7 +180,6 @@ impl Number {
     }
 
     fn rounded(&self, width: u32) -> Option<cuecue_num::binary::BigFloat> {
-        use dashu_int::ops::UnsignedAbs;
         cuecue_num::binary::BigFloat::ieee_ratio(
             (&self.n).unsigned_abs(),
             (&self.d).unsigned_abs(),
@@ -185,7 +191,24 @@ impl Number {
         if !self.float {
             return self.show();
         }
-        let x = self.n.to_f64().value() / self.d.to_f64().value();
+        let mut x = self.n.to_f64().value() / self.d.to_f64().value();
+        if self.n != IBig::ZERO && (!x.is_finite() || x == 0.0) {
+            let negative = (self.n < IBig::ZERO) != (self.d < IBig::ZERO);
+            let f = cuecue_num::binary::BigFloat::ratio(
+                (&self.n).unsigned_abs(),
+                (&self.d).unsigned_abs(),
+                512,
+            )
+            .expect("nonzero denominator");
+            let exp = i32::try_from(f.e + 512).expect("Go float exponent");
+            x = f.m.to_f64().value() * 2f64.powi(-512) * 2f64.powi(exp);
+            if !x.is_finite() || x == 0.0 {
+                return extreme_float(&f, negative);
+            }
+            if negative {
+                x = -x;
+            }
+        }
         // go/constant.floatVal.String uses six digits unless rounding
         // would hide a fractional part.
         let text = go_float(x, 6);
@@ -548,57 +571,6 @@ impl<'a> Writer<'a> {
         Some(Number::int(((IBig::ONE << bits) - IBig::ONE) ^ value))
     }
 
-    fn argument(
-        &mut self,
-        s: Scope<'a>,
-        x: &'a Expr,
-        i: usize,
-        seen: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> Option<Operand<'a>> {
-        let (value, typ) = if let Some((value, t)) = self.evaluate(s, x, i, seen) {
-            (Some(value), t)
-        } else {
-            let typ = match x.unparen() {
-                Expr::Ident(n) => {
-                    let v = s.pkg.value_decl(&n.name)?;
-                    Some(ConstantType::Declared(
-                        Scope {
-                            pkg: s.pkg,
-                            file: v.file,
-                        },
-                        v.typ?,
-                    ))
-                }
-                Expr::CompositeLit { typ: Some(t), .. } => Some(ConstantType::Declared(s, t)),
-                _ => return None,
-            };
-            (None, typ)
-        };
-        let kind = match &value {
-            Some(Constant::Bool(_)) => "bool",
-            Some(Constant::Str(_)) => "string",
-            Some(Constant::Num(n)) if n.float => "float",
-            Some(Constant::Num(_)) if matches!(x.unparen(),Expr::BasicLit(l) if l.kind==Token::Char) => {
-                "rune"
-            }
-            Some(Constant::Num(_)) => "int",
-            Some(Constant::Complex(..)) => "complex",
-            None => match typ?.basic(self.e) {
-                Some("complex64" | "complex128") => "complex",
-                Some("string") => "string",
-                Some("float32" | "float64") => "float",
-                Some(n) if super::numeric(n) => "int",
-                _ => "other",
-            },
-        };
-        Some(Operand {
-            expr: x,
-            typ,
-            value,
-            kind,
-        })
-    }
-
     fn evaluate(
         &mut self,
         s: Scope<'a>,
@@ -815,9 +787,35 @@ impl super::Extractor<'_> {
         writer.constant_error.map_or(Ok(value), Err)
     }
 
-    // A conversion to a basic type is checked with exact arithmetic.
-    // Other conversions require the source and target types instead.
-    pub(in crate::getgo) fn constant_conversion(
+    pub(in crate::getgo) fn real_constant(
+        &self,
+        pkg: &crate::getgo::Package,
+        file: &crate::getgo::File,
+        x: &Expr,
+    ) -> bool {
+        matches!(self.optional_constant(pkg, file, x), Ok(Some((Constant::Complex(_, im), _))) if im.n == IBig::ZERO)
+    }
+
+    pub(in crate::getgo) fn preferred_constant(
+        &self,
+        pkg: &crate::getgo::Package,
+        file: &crate::getgo::File,
+        name: &str,
+        a: &Expr,
+        b: &Expr,
+    ) -> bool {
+        let val = |x| {
+            self.optional_constant(pkg, file, x)
+                .ok()
+                .flatten()
+                .map(|(v, _)| v)
+        };
+        matches!((val(a), val(b)), (Some(left), Some(right)) if right.preferred_to(&left, name))
+    }
+
+    // A runtime operand has no constant value. A malformed constant
+    // expression retains its own diagnostic even in a runtime call.
+    pub(in crate::getgo) fn is_constant(
         &self,
         pkg: &crate::getgo::Package,
         file: &crate::getgo::File,
@@ -969,21 +967,10 @@ impl super::Extractor<'_> {
                 let exp = f.e + 512;
                 // Check extreme exponents without constructing a huge power.
                 if f.m != dashu_int::UBig::ZERO && !(-1074..=1024).contains(&exp) {
-                    if exp < i64::from(i32::MIN) || (exp < 0 && floating) {
+                    if i32::try_from(exp).is_err() || (exp < 0 && floating) {
                         return None;
                     }
-                    // go/constant.floatVal.String outside the float64 range.
-                    let decimal = f64::from(i32::try_from(exp).ok()?) * std::f64::consts::LOG10_2;
-                    let mut e = decimal.trunc();
-                    let mut m = f.m.to_f64().value() * 2f64.powi(-512) * 10f64.powf(decimal - e);
-                    if m < 1.0 - 0.5e-6 {
-                        m *= 10.0;
-                        e -= 1.0;
-                    } else if m >= 10.0 {
-                        m /= 10.0;
-                        e += 1.0;
-                    }
-                    return Some((format!("{}e{e:+.0}", go_float(m, 6)), reason));
+                    return Some((extreme_float(&f, false), reason));
                 }
                 Number::from_parts(coeff, scale, hex, f)?
             }

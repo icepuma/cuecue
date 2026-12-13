@@ -24,6 +24,17 @@ impl Context<'_> {
             );
             return;
         }
+        let before = self.errors.len();
+        for arg in args {
+            if matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
+                && let Err(msg) = self.e.is_constant(self.pkg, self.file, arg)
+            {
+                self.errors.push(msg);
+            }
+        }
+        if self.errors.len() != before {
+            return;
+        }
         let site = self.ty(call);
         let mut actual = Vec::new();
         if name != "new" {
@@ -32,6 +43,10 @@ impl Context<'_> {
                 let Some(values) = site.at(x).values(&mut seen) else {
                     return;
                 };
+                if args.len() > 1 && values.len() > 1 {
+                    self.error(x.pos(), site.multiple_values(x, &values));
+                    return;
+                }
                 actual.extend(values.into_iter().map(|arg| Actual { x, ..arg }));
             }
         }
@@ -42,10 +57,10 @@ impl Context<'_> {
         };
         let expected = match name {
             "print" | "println" | "recover" => 0,
-            "copy" | "delete" => 2,
+            "copy" | "delete" | "complex" => 2,
             _ => 1,
         };
-        let variadic = matches!(name, "append" | "print" | "println");
+        let variadic = matches!(name, "append" | "print" | "println" | "min" | "max");
         if found < expected || (found > expected && !variadic) {
             let reason = if found < expected {
                 "not enough"
@@ -57,6 +72,20 @@ impl Context<'_> {
                 *rparen,
                 format!("invalid operation: {reason} arguments for {text} (expected {expected}, found {found})"),
             );
+            return;
+        }
+        if super::numeric_builtin(name) {
+            let errors = site.numeric_call(name, &actual);
+            if matches!(name, "min" | "max") && self.file.go_minor(self.pkg).is_some_and(|v| v < 21)
+            {
+                self.error(
+                    fun.pos(),
+                    format!("built-in {name} requires go1.21 or later"),
+                );
+            }
+            for (pos, msg) in errors {
+                self.error(pos, msg);
+            }
             return;
         }
         if name == "new" {
@@ -103,7 +132,7 @@ impl Context<'_> {
 }
 
 impl<'a> Ty<'a> {
-    fn call_text(&self) -> String {
+    pub(super) fn call_text(&self) -> String {
         let Expr::Call { fun, args, .. } = self.x else {
             unreachable!("builtin requires a call")
         };
@@ -240,7 +269,7 @@ impl<'a> Actual<'a> {
         ))
     }
 
-    fn operand(&self, site: &Ty<'_>) -> String {
+    pub(super) fn operand(&self, site: &Ty<'_>) -> String {
         if self.untyped == Some("nil") {
             return "nil".into();
         }
