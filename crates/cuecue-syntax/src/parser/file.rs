@@ -224,6 +224,7 @@ impl Parser<'_> {
                     span: Span::new(self.pos(), self.pos()),
                     message: format!("parsing experiments for version {v:?}: {e}"),
                 });
+                self.origins.push(super::DiagnosticOrigin::Experiments(e));
                 return;
             }
         }

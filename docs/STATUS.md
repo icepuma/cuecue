@@ -231,6 +231,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Match `comprehensions/try` cycle diagnostics. Record the list type before the loop runs.
       Count its elements only when the list is available.
 - [x] `cue add --list` parses a named template and executes it for each build before writing files. Tests cover module data, exclusions, syntax nodes, cycles, and failure before writes.
+- [x] Share the build instance across template executions for the same package.
+      `AddFile` parses the source. `AddSyntax` keeps file identity. `Complete`
+      links package names and records import errors. `token.File.SetLines`
+      updates existing positions without changing saved `token.Position` values.
 - [x] Preserve Go collection types and nil values in build templates. Link identifiers across files and report unused or redeclared imports in `ResolutionErr`.
 - [x] Expose module versions and dependencies, shared build contexts, token positions, and resolution error lists to build templates.
 - [ ] Implement changes to build instances and token files from templates. See `SHORTCUTS.md`.

@@ -8,6 +8,7 @@ use cuecue_registry::{Lit, ModFile, Version};
 use cuecue_stdlib::template::{Argument, Data, Method, Object, Parameter};
 use cuecue_stdlib::text::path::{self, Os};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 /// The Go loader appends these entries to a nil slice.
 pub(super) fn slice(name: &'static str, values: Vec<Data>) -> Data {
@@ -17,7 +18,7 @@ pub(super) fn slice(name: &'static str, values: Vec<Data>) -> Data {
 fn text(s: &str) -> Data {
     Data::String(s.to_owned())
 }
-fn string<'a>(o: &'a Object, key: &str) -> &'a str {
+pub(super) fn string<'a>(o: &'a Object, key: &str) -> &'a str {
     match o.field(key) {
         Some(Data::String(s)) => s,
         _ => "",
@@ -486,15 +487,22 @@ fn dependencies(imports: &[Data], seen: &mut BTreeSet<String>, out: &mut Vec<Dat
 
 // The context is shared by the root instance, all imports and NewInstance results.
 const CONTEXT: usize = 0;
-fn new_instance(_: &Object, args: &[Argument<'_>]) -> Result<Data, String> {
-    let [Argument::String(dir), Argument::Nil] = args else {
-        return Err("invalid build context arguments".into());
-    };
-    Ok(instance(
-        Origin::New(dir),
-        &mut Cache::default(),
-        &mut Vec::new(),
-    ))
+type References = Arc<Mutex<super::syntax::Table>>;
+
+pub(super) struct View {
+    pub data: Data,
+    references: References,
+}
+
+impl View {
+    pub(super) fn reference(&self, index: usize) -> Option<Data> {
+        self.references
+            .lock()
+            .expect("reference table")
+            .values
+            .get(index)
+            .cloned()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -504,21 +512,32 @@ enum Origin<'a> {
     Import(&'a Env, &'a Instance, &'a str),
 }
 
-pub(super) fn view(env: &Env, build: &Build, references: &mut Vec<Data>) -> Data {
-    debug_assert_eq!(references.len(), CONTEXT);
+pub(super) fn view(env: &Env, build: &Build) -> View {
+    let references = References::default();
+    // The table owns the context, so NewInstance must hold a weak link.
+    let table = Arc::downgrade(&references);
     let mut context = Object::new("*build.Context");
-    context.methods.push((
+    context.bind(
         "NewInstance",
-        Method::Call(
-            &[Parameter::Type("string"), Parameter::Func("build.LoadFunc")],
-            new_instance,
-        ),
-    ));
-    references.push(context.into());
-    instance(Origin::Root(env, build), &mut Cache::default(), references)
+        &[Parameter::Type("string"), Parameter::Func("build.LoadFunc")],
+        move |_, args| {
+            let [Argument::String(dir), Argument::Nil] = args else {
+                return Err("invalid build context arguments".into());
+            };
+            let refs = table.upgrade().expect("context belongs to a live view");
+            Ok(instance(Origin::New(dir), &mut Cache::default(), &refs))
+        },
+    );
+    references
+        .lock()
+        .expect("reference table")
+        .values
+        .push(context.into());
+    let data = instance(Origin::Root(env, build), &mut Cache::default(), &references);
+    View { data, references }
 }
 
-fn instance(origin: Origin<'_>, cache: &mut Cache, references: &mut Vec<Data>) -> Data {
+fn instance(origin: Origin<'_>, cache: &mut Cache, references: &References) -> Data {
     let (env, inst, build, arg) = match origin {
         Origin::New(_) => (None, None, None, ""),
         Origin::Root(env, b) => (Some(env), b.inst.as_ref(), Some(b), b.unresolved.as_str()),
@@ -597,18 +616,18 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &mut Vec<Data>) -
     } else {
         arg.into()
     };
-    let id = if !import.is_empty() {
-        import.clone()
-    } else if pkg.is_empty() {
-        "_".into()
-    } else {
-        format!("{module}:{pkg}")
-    };
     let display = inst.map_or(arg, |i| i.display_path.as_str());
     let mut files = Files::default();
     let (syntax, resolution) = env.zip(inst).map_or_else(
         || (Vec::new(), nil_error()),
-        |(env, i)| super::syntax::package(env, i, references, &mut files.imports),
+        |(env, i)| {
+            super::syntax::package(
+                env,
+                i,
+                &mut references.lock().expect("reference table"),
+                &mut files.imports,
+            )
+        },
     );
 
     let mut imports = Vec::new();
@@ -637,6 +656,7 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &mut Vec<Data>) -
         },
         err.map(cuecue_load::LoadError::message),
     );
+    let (import_paths, import_pos) = import_data(inst.map(|_| files.imports));
     o.fields = vec![
         ("BuildFiles", slice("[]*build.File", files.build)),
         ("IgnoredFiles", slice("[]*build.File", files.ignored)),
@@ -649,7 +669,7 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &mut Vec<Data>) -
         ("ImportPath", text(&import)),
         ("CanonicalID", text(if build.is_none() { arg } else { "" })),
         ("Imports", slice("[]*build.Instance", imports)),
-        ("Err", err.clone()),
+        ("Err", err),
         ("ResolutionErr", resolution),
         ("DisplayPath", text(display)),
         ("Module", text(&module)),
@@ -663,26 +683,8 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &mut Vec<Data>) -
         ("Dir", text(&dir)),
         ("DirLoc", location(if env.is_some() { &dir } else { "" })),
         ("Incomplete", Data::Bool(inst.is_some_and(|i| i.incomplete))),
-        (
-            "ImportPaths",
-            Data::Slice(
-                "[]string",
-                inst.map(|_| files.imports.keys().map(|k| text(k)).collect()),
-            ),
-        ),
-        (
-            "ImportPos",
-            Data::TypedMap(
-                "map[string][]token.Pos",
-                inst.map(|_| {
-                    files
-                        .imports
-                        .into_iter()
-                        .map(|(key, points)| (key, slice("[]token.Pos", points)))
-                        .collect()
-                }),
-            ),
-        ),
+        ("ImportPaths", import_paths),
+        ("ImportPos", import_pos),
         (
             "Deps",
             slice("[]string", paths.into_iter().map(Data::String).collect()),
@@ -691,9 +693,7 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &mut Vec<Data>) -
     ];
     o.methods = vec![
         ("Context", Method::Reference(CONTEXT)),
-        ("Complete", Method::Getter(err)),
         ("ReportError", Method::Invalid(1, "")),
-        ("ID", Method::Getter(text(&id))),
         ("LanguageVersion", Method::Getter(text(lang))),
         ("TargetLanguageVersion", Method::Getter(text(target))),
         (
@@ -710,5 +710,60 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &mut Vec<Data>) -
         ),
         ("Abs", Method::Call(&[Parameter::Type("string")], abs)),
     ];
+    let named = inst.is_some_and(|i| {
+        i.files.iter().any(|f| {
+            f.package
+                .as_deref()
+                .is_some_and(|p| !p.is_empty() && p != "_")
+        })
+    });
+    mutation::bind(&mut o, references, lang, named, inst.is_some());
     o.into()
+}
+
+mod mutation;
+
+fn import_data(imports: Option<BTreeMap<String, Vec<Data>>>) -> (Data, Data) {
+    let paths = imports
+        .as_ref()
+        .map(|m| m.keys().map(|k| text(k)).collect());
+    let positions = imports.map(|m| {
+        m.into_iter()
+            .map(|(key, points)| (key, slice("[]token.Pos", points)))
+            .collect()
+    });
+    (
+        Data::Slice("[]string", paths),
+        Data::TypedMap("map[string][]token.Pos", positions),
+    )
+}
+
+pub(super) fn getter<'a>(obj: &'a Object, name: &str) -> Option<&'a Data> {
+    obj.methods.iter().find_map(|(key, m)| match m {
+        Method::Getter(v) if *key == name => Some(v),
+        _ => None,
+    })
+}
+
+pub(super) fn errors(mut items: Vec<Data>) -> Data {
+    if items.len() <= 1 {
+        return items.pop().unwrap_or_else(nil_error);
+    }
+    let Data::Object(first) = &items[0] else {
+        unreachable!()
+    };
+    let msg = format!(
+        "{} (and {} more errors)",
+        first.display.as_deref().unwrap_or_default(),
+        items.len() - 1
+    );
+    let pos = getter(first, "Position").cloned().unwrap_or_else(no_pos);
+    let mut err = error_object("errors.list", &msg, pos);
+    err.elements = Some(items);
+    err.methods.push((
+        "Unwrap",
+        Method::Call(&[], |o, _| Ok(Data::Slice("[]error", o.elements.clone()))),
+    ));
+    err.bind("Err", &[], |o, _| Ok(Data::Object(o.clone())));
+    err.into()
 }

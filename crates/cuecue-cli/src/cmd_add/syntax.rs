@@ -2,7 +2,8 @@
 use cuecue_format::{Node, NodeId, Pos, RelPos};
 use cuecue_load::{File, Instance};
 use cuecue_stdlib::template::{Argument, Data, Method, Object, Parameter};
-use cuecue_syntax::version::{FileExperiments, is_stable};
+use cuecue_syntax::DiagnosticOrigin;
+use cuecue_syntax::version::{FileExperiments, LATEST, is_stable};
 use cuecue_tools::{
     SourceFile,
     astinternal::{Nodes, Val, go_type, start_pos},
@@ -12,77 +13,195 @@ use cuecue_tools::{
 use super::{Env, instance::slice};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// Instance.AddFile parses comments and resolves names in this file. Import
+/// checking and linking to other files belong to Instance.Complete.
+pub(super) fn added(
+    filename: &str,
+    src: &str,
+    lang: &str,
+    references: &mut Table,
+) -> Result<Data, Data> {
+    // parser.Version("") selects the current language version.
+    let version = if lang.is_empty() { LATEST } else { lang };
+    let f = File::parse(filename.into(), src.into(), Some(version.to_owned()));
+    let file = TokenFile::added(filename, &f);
+    if !f.parsed.diagnostics.is_empty() {
+        return Err(parse_errors(&f, &file));
+    }
+    let (source, unresolved) = SourceFile::from_ast(&f.parsed.ast, src);
+    Ok(View::new(filename, file, &source, unresolved, references).build(None))
+}
+
+fn parse_errors(f: &File, file: &TokenFile) -> Data {
+    // ParseFile sanitizes diagnostics before returning them. Scanner errors
+    // have absolute positions only. Parser errors use the token's layout.
+    let mut diagnostics: Vec<_> = f
+        .parsed
+        .diagnostics
+        .iter()
+        .zip(&f.parsed.diagnostic_origins)
+        .collect();
+    diagnostics.sort_by_key(|(d, _)| (d.span.start, &d.message));
+    diagnostics.dedup_by_key(|(d, _)| (d.span.start, &d.message));
+    let errors = diagnostics
+        .into_iter()
+        .map(|(d, origin)| {
+            let offset = d.span.start;
+            let index = (i64::from(offset) + 1) << SHIFT;
+            let scanned = |comma| {
+                let rel = cuecue_syntax::RelPos::of(&f.src, offset);
+                file.position(Pos::scanned(offset, rel.into(), comma))
+            };
+            let pos = match origin {
+                DiagnosticOrigin::Scanner => token_pos(file.0.clone(), index),
+                DiagnosticOrigin::InsertedComma => {
+                    token_pos(file.0.clone(), index | RelPos::Elided as i64)
+                }
+                DiagnosticOrigin::Token { has_comma } => scanned(*has_comma),
+                DiagnosticOrigin::Experiments(cause) => {
+                    return experiment_error(&d.message, scanned(false), cause);
+                }
+            };
+            file_error(&d.message, pos)
+        })
+        .collect();
+    super::instance::errors(errors)
+}
+
 /// Resolve file-local names first. Package fields can refer to values in another file.
 /// The table indices remain valid across files, even for mutual references.
 pub(super) fn package(
     env: &Env,
     inst: &Instance,
-    references: &mut Vec<Data>,
+    references: &mut Table,
     imports: &mut BTreeMap<String, Vec<Data>>,
 ) -> (Vec<Data>, Data) {
-    let mut fields = HashMap::new();
     let mut files = Vec::new();
     for f in &inst.files {
         let (source, unresolved) = SourceFile::from_ast(&f.parsed.ast, &f.src);
-        let base = references.len();
-        references.resize(base + source.tree.len(), Data::Null);
-        if !source.package_name().is_empty() {
-            for (name, _, value) in declarations(&source) {
-                fields.insert(name.to_owned(), base + value.0 as usize);
-            }
-        }
         let filename = env.root.join(&f.path).display().to_string();
         let file = TokenFile::new(&filename, f);
-        files.push((filename, file, source, base, unresolved));
+        files.push(View::new(&filename, file, &source, unresolved, references).build(Some(inst)));
     }
-    let mut out = Vec::new();
-    let mut errors = Vec::new();
-    for (filename, file, source, base, unresolved) in files {
-        let mut view = View {
-            source: &source,
-            file,
-            positions: HashMap::new(),
-            nodes: Nodes::new(&source.tree, &source.refs, &filename),
-            base,
-            references,
-            links: HashMap::new(),
-            unresolved,
-        };
-        view.resolve(inst, &fields, &mut errors, imports);
-        out.push(view.node(source.root));
+    let errors = references.resolve(&files, imports);
+    (files, errors)
+}
+
+/// References stay valid when another file is added. Only Complete publishes
+/// cross-file links and import errors. `AddSyntax` can reuse the same file.
+#[derive(Default)]
+pub(super) struct Table {
+    pub(super) values: Vec<Data>,
+    scopes: HashMap<usize, FileScope>,
+}
+
+#[derive(Default)]
+struct FileScope {
+    fields: HashMap<String, usize>,
+    imports: BTreeMap<String, Vec<Data>>,
+    errors: Vec<Data>,
+    links: HashMap<NodeId, usize>,
+    pending: Vec<NodeId>,
+    slots: HashMap<NodeId, usize>,
+    base: usize,
+}
+
+impl FileScope {
+    fn index(&self, id: NodeId) -> usize {
+        self.base + id.0 as usize
     }
-    let err = if let Some((first, pos)) = errors.first() {
-        let (kind, message) = if errors.len() == 1 {
-            ("*errors.posError", first.clone())
-        } else {
-            (
-                "errors.list",
-                format!("{first} (and {} more errors)", errors.len() - 1),
-            )
-        };
-        let mut e = super::instance::error_object(kind, &message, pos.clone());
-        if errors.len() > 1 {
-            let items = errors
-                .into_iter()
-                .map(|(msg, pos)| {
-                    super::instance::error_object("*errors.posError", &msg, pos).into()
+}
+
+impl Table {
+    fn slot(&mut self, value: Data) -> usize {
+        let index = self.values.len();
+        self.values.push(value);
+        index
+    }
+
+    pub(super) fn resolve(
+        &mut self,
+        files: &[Data],
+        imports: &mut BTreeMap<String, Vec<Data>>,
+    ) -> Data {
+        let mut fields = HashMap::new();
+        let mut indices = Vec::new();
+        for file in files {
+            let Data::Object(o) = file else {
+                unreachable!()
+            };
+            let index = o
+                .methods
+                .iter()
+                .find_map(|(name, m)| match m {
+                    Method::Reference(i) if *name == "Unresolved" => Some(*i),
+                    _ => None,
                 })
-                .collect();
-            e.elements = Some(items);
-            e.methods.push((
-                "Unwrap",
-                Method::Call(&[], |o, _| Ok(Data::Slice("[]error", o.elements.clone()))),
-            ));
-            e.methods.push(("Err", Method::Reference(references.len())));
-            let result = e.into();
-            references.push(Data::clone(&result));
-            return (out, result);
+                .expect("ast.File.Unresolved");
+            fields.extend(
+                self.scopes[&index]
+                    .fields
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), *v)),
+            );
+            indices.push(index);
         }
-        e.into()
-    } else {
-        super::instance::nil_error()
-    };
-    (out, err)
+        let mut errors = Vec::new();
+        for (file, index) in files.iter().zip(indices) {
+            let scope = &self.scopes[&index];
+            for (id, positions) in &scope.imports {
+                imports
+                    .entry(id.clone())
+                    .or_default()
+                    .extend_from_slice(positions);
+            }
+            errors.extend_from_slice(&scope.errors);
+            let mut unresolved = Vec::new();
+            for &id in &scope.pending {
+                let slot = scope.slots[&id];
+                let ident = &self.values[scope.index(id)];
+                let Data::Object(o) = ident else {
+                    unreachable!("unresolved identifier")
+                };
+                let name = super::instance::string(o, "Name");
+                if let Some(&target) = fields.get(name) {
+                    self.values[slot] = self.values[target].clone();
+                    self.values[slot + 1] = file.clone();
+                } else if let Some(&target) = scope.links.get(&id) {
+                    self.values[slot] = self.values[target].clone();
+                } else {
+                    unresolved.push(ident.clone());
+                }
+            }
+            self.values[index] = slice("[]*ast.Ident", unresolved);
+        }
+        super::instance::errors(errors)
+    }
+}
+
+fn file_error(message: &str, pos: Data) -> Data {
+    super::instance::error_object("*errors.posError", message, pos).into()
+}
+
+fn experiment_error(message: &str, pos: Data, cause: &str) -> Data {
+    // The parser wraps errors.Join from experiment selection.
+    let mut joined = Object::new("*errors.joinError");
+    joined.display = Some(cause.to_owned());
+    let items = cause
+        .lines()
+        .map(|msg| super::instance::error_object("*errors.errorString", msg, no_pos()).into())
+        .collect();
+    joined.methods = vec![
+        ("Error", Method::Getter(Data::String(cause.into()))),
+        ("Unwrap", Method::Getter(slice("[]error", items))),
+    ];
+    let mut error = super::instance::error_object("*errors.wrapped", message, pos);
+    let cause = Data::from(joined);
+    error.methods.extend([
+        ("Unwrap", Method::Getter(cause.clone())),
+        ("Cause", Method::Getter(cause)),
+    ]);
+    error.into()
 }
 
 fn declarations<'a>(f: &'a SourceFile<'_>) -> impl Iterator<Item = (&'a str, NodeId, NodeId)> {
@@ -99,25 +218,74 @@ fn declarations<'a>(f: &'a SourceFile<'_>) -> impl Iterator<Item = (&'a str, Nod
 }
 
 struct View<'a> {
+    filename: &'a str,
     source: &'a SourceFile<'a>,
     file: TokenFile,
     positions: HashMap<Pos, Data>,
     nodes: Nodes<'a, 'a>,
-    base: usize,
-    links: HashMap<NodeId, usize>,
-    unresolved: Vec<NodeId>,
-    references: &'a mut Vec<Data>,
+    scope: FileScope,
+    unresolved_slot: usize,
+    references: &'a mut Table,
 }
 
-impl View<'_> {
-    /// Go build.Instance.resolveFile.
-    fn resolve(
-        &mut self,
-        inst: &Instance,
-        fields: &HashMap<String, usize>,
-        errors: &mut Vec<(String, Data)>,
-        imports: &mut BTreeMap<String, Vec<Data>>,
-    ) {
+impl<'a> View<'a> {
+    fn new(
+        filename: &'a str,
+        file: TokenFile,
+        source: &'a SourceFile<'a>,
+        unresolved: Vec<NodeId>,
+        references: &'a mut Table,
+    ) -> Self {
+        let unresolved_slot = references.slot(Data::Null);
+        let base = references.values.len();
+        references
+            .values
+            .resize(base + source.tree.len(), Data::Null);
+        // Keep adjacent Node and Scope slots for each identifier. Reserved
+        // slots allow a template to retain an identifier across Complete.
+        let slots = unresolved
+            .iter()
+            .map(|&id| {
+                let slot = references.slot(Data::Null);
+                references.slot(Data::Null);
+                (id, slot)
+            })
+            .collect();
+        Self {
+            filename,
+            source,
+            file,
+            positions: HashMap::new(),
+            nodes: Nodes::new(&source.tree, &source.refs, filename),
+            references,
+            unresolved_slot,
+            scope: FileScope {
+                base,
+                pending: unresolved,
+                slots,
+                ..FileScope::default()
+            },
+        }
+    }
+
+    fn build(mut self, inst: Option<&Instance>) -> Data {
+        self.collect_imports(inst);
+        if !self.source.package_name().is_empty() {
+            for (name, _, value) in declarations(self.source) {
+                self.scope
+                    .fields
+                    .insert(name.to_owned(), self.scope.index(value));
+            }
+        }
+        let root = self.node(self.source.root);
+        self.references
+            .scopes
+            .insert(self.unresolved_slot, self.scope);
+        root
+    }
+
+    /// Collect the file-local import bindings for build.Instance.resolveFile.
+    fn collect_imports(&mut self, inst: Option<&Instance>) {
         let f = self.source;
         let t = &f.tree;
         let mut declared: HashMap<_, _> = declarations(f)
@@ -136,18 +304,22 @@ impl View<'_> {
                 continue;
             };
             let ident = if name.is_none() {
-                inst.imports
-                    .iter()
+                inst.into_iter()
+                    .flat_map(|i| &i.imports)
                     .find(|(p, _)| p == &info.id)
                     .map_or(info.ident, |(_, i)| i.package.clone())
             } else {
                 info.ident
             };
             let pos = self.position(start_pos(t, spec));
-            imports.entry(info.id).or_default().push(pos.clone());
+            self.scope
+                .imports
+                .entry(info.id)
+                .or_default()
+                .push(pos.clone());
             if let Some(&prev) = declared.get(&ident) {
-                errors.push((
-                    format!(
+                self.scope.errors.push(file_error(
+                    &format!(
                         "{ident} redeclared as imported package name\n\tprevious declaration at {}",
                         self.nodes.position(start_pos(t, prev))
                     ),
@@ -156,9 +328,9 @@ impl View<'_> {
                 continue;
             }
             declared.insert(ident.clone(), spec);
-            for &id in &self.unresolved {
+            for &id in &self.scope.pending {
                 if astutil::ident_name(t, id) == Some(&ident) {
-                    self.links.insert(id, self.base + spec.0 as usize);
+                    self.scope.links.insert(id, self.scope.index(spec));
                     used.insert(spec);
                 }
             }
@@ -168,16 +340,10 @@ impl View<'_> {
                     msg.push_str(" as ");
                     msg.push_str(&ident);
                 }
-                unused.push((msg, pos));
+                unused.push(file_error(&msg, pos));
             }
         }
-        errors.extend(unused);
-        self.unresolved.retain(|&id| {
-            if let Some(&target) = astutil::ident_name(t, id).and_then(|name| fields.get(name)) {
-                self.links.insert(id, target);
-            }
-            !self.links.contains_key(&id)
-        });
+        self.scope.errors.extend(unused);
     }
 
     fn position(&mut self, p: Pos) -> Data {
@@ -191,49 +357,83 @@ impl View<'_> {
     fn node(&mut self, id: NodeId) -> Data {
         let t = &self.source.tree;
         let mut node = Object::new(go_type(t.node(id)));
+        // ast.File.Pos creates a one-byte token.File for an empty named file.
+        let pos = if id == self.source.root
+            && self.source.decls().is_empty()
+            && !self.filename.is_empty()
+        {
+            token_pos(TokenFile::empty(self.filename).0, 1 << SHIFT)
+        } else {
+            self.position(start_pos(t, id))
+        };
         node.methods = vec![
-            ("Pos", Method::Getter(self.position(start_pos(t, id)))),
+            ("Pos", Method::Getter(pos)),
             ("End", Method::Getter(self.position(end_pos(t, id)))),
         ];
+        let pending = self.scope.slots.get(&id).copied();
         for (key, v) in self.nodes.fields(id) {
             // Ident.Node is a non-owning edge, including for self references.
             if let Val::Ref(None) = v
-                && let Some(&index) = self.links.get(&id)
+                && let Some(index) = pending
             {
                 node.methods.push((key, Method::Reference(index)));
             } else if let Val::Ref(Some(target)) = v {
                 node.methods
-                    .push((key, Method::Reference(self.base + target.0 as usize)));
+                    .push((key, Method::Reference(self.scope.index(target))));
             } else {
-                node.fields.push((key, self.value(v)));
+                let field = match v {
+                    Val::Int(n) if key == "Position" && node.name == "*ast.CommentGroup" => {
+                        comment_position(n.into())
+                    }
+                    _ => self.value(v),
+                };
+                node.fields.push((key, field));
             }
         }
+        let groups = t.comments(id).iter().map(|&g| self.node(g)).collect();
+        bind_comments(&mut node, groups);
         match t.node(id) {
+            Node::CommentGroup { list, .. } => {
+                let mut lines = Vec::new();
+                let mut blank = true;
+                for c in list {
+                    let line = t.text(c.text).strip_prefix("//").unwrap_or_default();
+                    let line = line
+                        .strip_prefix(' ')
+                        .unwrap_or(line)
+                        .trim_end_matches([' ', '\t', '\r', '\n']);
+                    if !blank || !line.is_empty() {
+                        lines.push(line);
+                    }
+                    blank = line.is_empty();
+                }
+                if !blank {
+                    lines.push("");
+                }
+                node.methods
+                    .push(("Text", Method::Getter(Data::String(lines.join("\n")))));
+            }
             Node::File { .. } => {
-                node.fields.push((
-                    "Unresolved",
-                    slice(
-                        "[]*ast.Ident",
-                        self.unresolved
-                            .iter()
-                            .map(|id| self.references[self.base + id.0 as usize].clone())
-                            .collect(),
-                    ),
-                ));
+                let unresolved = self
+                    .scope
+                    .pending
+                    .iter()
+                    .map(|id| self.references.values[self.scope.index(*id)].clone())
+                    .collect();
+                let index = self.unresolved_slot;
+                self.references.values[index] = slice("[]*ast.Ident", unresolved);
+                node.methods.push(("Unresolved", Method::Reference(index)));
                 node.methods.push((
                     "PackageName",
                     Method::Getter(Data::String(self.source.package_name())),
                 ));
             }
             Node::Ident { name, .. } => {
-                let scope = self
-                    .source
-                    .refs
-                    .scope(id)
-                    .or_else(|| self.links.contains_key(&id).then_some(self.source.root));
-                if let Some(scope) = scope {
+                if let Some(index) = pending {
+                    node.methods.push(("Scope", Method::Reference(index + 1)));
+                } else if let Some(scope) = self.source.refs.scope(id) {
                     node.methods
-                        .push(("Scope", Method::Reference(self.base + scope.0 as usize)));
+                        .push(("Scope", Method::Reference(self.scope.index(scope))));
                 } else {
                     node.fields.push(("Scope", Data::Null));
                 }
@@ -245,7 +445,7 @@ impl View<'_> {
             _ => {}
         }
         let data = Data::from(node);
-        self.references[self.base + id.0 as usize] = data.clone();
+        self.references.values[self.scope.index(id)] = data.clone();
         data
     }
 
@@ -264,13 +464,19 @@ impl View<'_> {
                     .into_iter()
                     .map(|c| {
                         let mut comment = Object::new("*ast.Comment");
+                        let text = self.source.tree.text(c.text);
+                        let pos = self.position(c.slash);
+                        let end = self.position(
+                            c.slash
+                                .offset_by(u32::try_from(text.len()).expect("comment span")),
+                        );
                         comment.fields = vec![
-                            ("Slash", self.position(c.slash)),
-                            (
-                                "Text",
-                                Data::String(self.source.tree.text(c.text).to_owned()),
-                            ),
+                            ("Slash", pos.clone()),
+                            ("Text", Data::String(text.to_owned())),
                         ];
+                        comment.methods =
+                            vec![("Pos", Method::Getter(pos)), ("End", Method::Getter(end))];
+                        bind_comments(&mut comment, Vec::new());
                         comment.into()
                     })
                     .collect(),
@@ -284,37 +490,86 @@ impl View<'_> {
     }
 }
 
+fn comment_position(value: i64) -> Data {
+    Object::named_integer("int8", value, comment_position).into()
+}
+
+fn bind_comments(node: &mut Object, groups: Vec<Data>) {
+    let leaf = matches!(node.name, "*ast.Comment" | "*ast.CommentGroup");
+    node.methods.push((
+        "Comments",
+        Method::Getter(Data::Slice(
+            "[]*ast.CommentGroup",
+            (!leaf).then_some(groups),
+        )),
+    ));
+    node.methods.push(("AddComment", Method::Invalid(1, "")));
+    if !leaf {
+        node.methods.push(("SetComments", Method::Invalid(1, "")));
+    }
+}
+
 /// All positions in one syntax tree refer to the same `token.File`. Store its
 /// line table once, including for positions constructed by a template.
 pub(super) struct TokenFile(Data);
 
 impl TokenFile {
     pub(super) fn new(filename: &str, f: &File) -> Self {
-        let mut file = Object::new("*token.File");
-        let mut lines = vec![Data::GoInt(0)];
+        Self::from_file(filename, f, filename)
+    }
+
+    pub(super) fn added(filename: &str, f: &File) -> Self {
+        // Instance.AddFile parses a named source without a filesystem location.
+        Self::from_file(filename, f, "")
+    }
+
+    fn from_file(filename: &str, f: &File, location: &str) -> Self {
+        let mut lines = vec![0];
         for (i, _) in f.src.match_indices('\n') {
             if i + 1 < f.src.len() {
-                lines.push(Data::GoInt(file_index(i + 1)));
+                lines.push(file_index(i + 1));
             }
         }
         let exp = f.parsed.ast.experiments();
-        file.fields.push(("experiments", experiments(Some(&exp))));
+        let file = Self::object(
+            filename,
+            location,
+            file_index(f.src.len()),
+            lines,
+            Some(&exp),
+        );
+        Self(file.into())
+    }
+
+    pub(super) fn empty(filename: &str) -> Self {
+        Self(Self::object(filename, "", 1, vec![0], None).into())
+    }
+
+    fn object(
+        filename: &str,
+        location: &str,
+        size: i64,
+        lines: Vec<i64>,
+        exp: Option<&FileExperiments>,
+    ) -> Object {
+        let mut file = Object::new("*token.File");
+        file.fields.push(("experiments", experiments(exp)));
         file.methods = vec![
             ("Name", Method::Getter(Data::String(filename.into()))),
             ("Base", Method::Getter(Data::GoInt(1))),
-            ("Size", Method::Getter(Data::GoInt(file_index(f.src.len())))),
-            (
-                "LineCount",
-                Method::Getter(Data::GoInt(file_index(lines.len()))),
-            ),
-            ("Lines", Method::Getter(Data::Slice("[]int", Some(lines)))),
+            ("Size", Method::Getter(Data::GoInt(size))),
             (
                 "LanguageVersion",
-                Method::Getter(Data::String(exp.language_version().into())),
+                Method::Getter(Data::String(
+                    exp.map_or("", FileExperiments::language_version).into(),
+                )),
             ),
-            ("FSLoc", Method::Getter(super::instance::location(filename))),
+            ("FSLoc", Method::Getter(super::instance::location(location))),
+            ("Content", Method::Getter(Data::Slice("[]uint8", None))),
+            ("Revision", Method::Getter(revision(0))),
         ];
-        Self(file.into())
+        bind_file_methods(&mut file, lines);
+        file
     }
 
     pub(super) fn position(&self, p: Pos) -> Data {
@@ -331,6 +586,121 @@ impl TokenFile {
             | if p.has_comma() { COMMA } else { 0 }
             | if p.is_scanned() { SCANNED } else { 0 };
         token_pos(file, (index << SHIFT) | bits)
+    }
+}
+
+fn revision(value: i64) -> Data {
+    Object::named_integer("int32", value, revision).into()
+}
+
+fn rel_value(arg: &Argument<'_>) -> i64 {
+    match arg {
+        Argument::Int(i) => *i,
+        Argument::Object(o) => o.integer_value().expect("token.RelPos is an integer"),
+        _ => unreachable!(),
+    }
+}
+
+fn bind_file_methods(file: &mut Object, lines: Vec<i64>) {
+    use std::sync::{Arc, RwLock};
+
+    const POS: Parameter = Parameter::Type("token.Pos");
+    const SINGLE: &[Parameter] = &[POS];
+    const ADJUSTED: &[Parameter] = &[POS, Parameter::Type("bool")];
+    // These methods have no result, which Go templates reject before invocation.
+    for (name, count) in [
+        ("AddLine", 1),
+        ("MergeLine", 1),
+        ("AddLineInfo", 3),
+        ("SetLinesForContent", 1),
+        ("SetContent", 1),
+        ("SetRevision", 1),
+        ("SetExperiments", 1),
+        ("SetLayer", 2),
+        ("SetFSLoc", 1),
+    ] {
+        file.methods.push((name, Method::Invalid(count, "")));
+    }
+    let size = integer(getter(file, "Size"));
+    file.bind(
+        "Pos",
+        &[Parameter::Type("int"), Parameter::NamedInt("token.RelPos")],
+        move |f, args| {
+            let [Argument::Int(off), rel] = args else {
+                unreachable!()
+            };
+            let bits = ((1 + (*off).clamp(0, size)) << SHIFT).wrapping_add(rel_value(rel));
+            Ok(token_pos(Data::Object(f.clone()), bits))
+        },
+    );
+    let lines = Arc::new(RwLock::new(lines));
+    let table = lines.clone();
+    file.bind("LineCount", &[], move |_, _| {
+        let offsets = table.read().expect("token line table");
+        Ok(Data::GoInt(file_index(offsets.len())))
+    });
+    let table = lines.clone();
+    file.bind("Lines", &[], move |_, _| {
+        let offsets = table.read().expect("token line table");
+        Ok(slice(
+            "[]int",
+            offsets.iter().copied().map(Data::GoInt).collect(),
+        ))
+    });
+    let table = lines.clone();
+    file.bind("SetLines", &[Parameter::Type("[]int")], move |_, args| {
+        let values = match args {
+            [Argument::Slice(values)] => values.as_slice(),
+            [Argument::Nil] => &[],
+            _ => unreachable!(),
+        };
+        let offsets: Vec<_> = values.iter().map(integer).collect();
+        if offsets.windows(2).any(|p| p[0] >= p[1]) || offsets.last().is_some_and(|&n| n >= size) {
+            return Ok(Data::Bool(false));
+        }
+        *table.write().expect("token line table") = offsets;
+        Ok(Data::Bool(true))
+    });
+    // File methods interpret the index in the receiver, even when the
+    // supplied position came from a different file.
+    for (name, params) in [
+        ("Offset", SINGLE),
+        ("Line", SINGLE),
+        ("Position", SINGLE),
+        ("PositionFor", ADJUSTED),
+    ] {
+        let table = lines.clone();
+        file.bind(name, params, move |f, args| {
+            let Argument::Object(p) = &args[0] else {
+                unreachable!()
+            };
+            let offset = ((raw(p) >> SHIFT) - 1).clamp(0, size);
+            if name == "Offset" {
+                return Ok(Data::GoInt(offset));
+            }
+            // CUE has no line directives. Both adjustment modes unpack
+            // the same line table (AddLineInfo has no return value).
+            let valid = matches!(getter(p, "IsValid"), Data::Bool(true));
+            let offsets = table.read().expect("token line table");
+            let line = if valid {
+                offsets.partition_point(|&start| start <= offset)
+            } else {
+                0
+            };
+            if name == "Line" {
+                return Ok(Data::GoInt(file_index(line)));
+            }
+            let column = if line == 0 {
+                0
+            } else {
+                offset - offsets[line - 1] + 1
+            };
+            let filename = match getter(f, "Name") {
+                Data::String(s) if valid => s.as_str(),
+                _ => "",
+            };
+            Ok(flat_position(filename, offset, file_index(line), column))
+        });
     }
 }
 
@@ -363,9 +733,20 @@ fn experiments(exp: Option<&FileExperiments>) -> Data {
 
 fn nil_file() -> Data {
     static FILE: std::sync::LazyLock<Data> = std::sync::LazyLock::new(|| {
-        let mut file = Object::new("*token.File");
+        let mut file = TokenFile::object("", "", 0, Vec::new(), None);
         file.nil = true;
-        file.fields.push(("experiments", experiments(None)));
+        // A nil receiver still has methods. Go checks their signatures
+        // before any attempt to dereference it.
+        for (_, method) in &mut file.methods {
+            let params = match method {
+                Method::Getter(_) => &[][..],
+                Method::Bound(params, _) => *params,
+                _ => continue,
+            };
+            *method = Method::Call(params, |_, _| {
+                Err("runtime error: invalid memory address or nil pointer dereference".into())
+            });
+        }
         file.into()
     });
     FILE.clone()
@@ -385,13 +766,7 @@ const SCANNED: i64 = 0x20;
 const SHIFT: u32 = 6;
 
 fn getter<'a>(obj: &'a Object, name: &str) -> &'a Data {
-    obj.methods
-        .iter()
-        .find_map(|(n, m)| match m {
-            Method::Getter(d) if *n == name => Some(d),
-            _ => None,
-        })
-        .unwrap_or(&Data::Null)
+    super::instance::getter(obj, name).unwrap_or(&Data::Null)
 }
 
 fn integer(d: &Data) -> i64 {
@@ -462,16 +837,50 @@ fn relative(value: i64) -> Data {
     rel.into()
 }
 
-fn flat_position(p: &Object) -> Data {
+fn flat_position(name: &str, offset: i64, line: i64, column: i64) -> Data {
+    let text = match (name, line) {
+        ("", 0) => "-".into(),
+        (_, 0) => name.into(),
+        ("", _) => format!("{line}:{column}"),
+        _ => format!("{name}:{line}:{column}"),
+    };
     let mut loc = Object::new("token.Position");
-    loc.display.clone_from(&p.display);
-    for name in ["Filename", "Offset", "Line", "Column"] {
-        loc.fields.push((name, getter(p, name).clone()));
-    }
+    loc.display = Some(text.clone());
+    loc.fields = vec![
+        ("Filename", Data::String(name.into())),
+        ("Offset", Data::GoInt(offset)),
+        ("Line", Data::GoInt(line)),
+        ("Column", Data::GoInt(column)),
+    ];
     // Position.IsValid is a pointer method. A Pos.Position result is not addressable.
     loc.methods
-        .push(("String", Method::Getter(getter(p, "String").clone())));
+        .push(("String", Method::Getter(Data::String(text))));
     loc.into()
+}
+
+// Pos holds a file and an offset. Only Position snapshots the coordinates.
+fn unpack(p: &std::sync::Arc<Object>) -> Data {
+    let Data::Object(file) = getter(p, "File") else {
+        unreachable!()
+    };
+    if file.nil {
+        return flat_position("", 0, 0, 0);
+    }
+    for (name, method) in &file.methods {
+        if *name == "Position"
+            && let Method::Bound(_, f) = method
+        {
+            return f(file, &[Argument::Object(p)]).expect("token.File.Position");
+        }
+    }
+    unreachable!("token.File has a Position method")
+}
+
+fn pos_string(p: &std::sync::Arc<Object>) -> String {
+    let Data::Object(loc) = unpack(p) else {
+        unreachable!()
+    };
+    loc.display.clone().expect("token.Position has a display")
 }
 
 fn file_index(index: usize) -> i64 {
@@ -496,13 +905,6 @@ fn token_pos(file: Data, bits: i64) -> Data {
     };
     let has_file = !f.nil;
     let offset = ((bits >> SHIFT) - 1).clamp(0, integer(getter(f, "Size")));
-    let (line, column) = match getter(f, "Lines") {
-        Data::Slice(_, Some(lines)) => {
-            let line = lines.partition_point(|start| integer(start) <= offset);
-            (file_index(line), offset - integer(&lines[line - 1]) + 1)
-        }
-        _ => (0, 0),
-    };
     let (filename, version) = if has_file {
         (
             getter(f, "Name").clone(),
@@ -511,23 +913,14 @@ fn token_pos(file: Data, bits: i64) -> Data {
     } else {
         (Data::String(String::new()), Data::String(String::new()))
     };
-    let text = match &filename {
-        _ if line == 0 => "-".into(),
-        Data::String(name) if !name.is_empty() => format!("{name}:{line}:{column}"),
-        _ => format!("{line}:{column}"),
-    };
     let rel = bits & REL_MASK;
     let mut pos = Object::new("token.Pos");
-    pos.display = Some(text.clone());
+    pos.dynamic_display(pos_string);
     pos.fields = vec![("file", file.clone()), ("offset", Data::GoInt(bits))];
     pos.methods = vec![
-        ("String", Method::Getter(Data::String(text))),
         ("IsValid", Method::Getter(Data::Bool(has_file || bits != 0))),
         ("Offset", Method::Getter(Data::GoInt(offset))),
         ("Filename", Method::Getter(filename)),
-        ("Line", Method::Getter(Data::GoInt(line))),
-        ("Column", Method::Getter(Data::GoInt(column))),
-        ("Position", Method::Call(&[], |p, _| Ok(flat_position(p)))),
         ("LanguageVersion", Method::Getter(version)),
         (
             "Experiment",
@@ -553,12 +946,7 @@ fn token_pos(file: Data, bits: i64) -> Data {
         (
             "WithRel",
             Method::Call(&[Parameter::NamedInt("token.RelPos")], |p, args| {
-                let rel = match args {
-                    [Argument::Int(i)] => *i,
-                    [Argument::Object(o)] => o.integer_value().expect("token.RelPos is an integer"),
-                    _ => unreachable!(),
-                };
-                Ok(with_bits(p, REL_MASK, rel))
+                Ok(with_bits(p, REL_MASK, rel_value(&args[0])))
             }),
         ),
         (
@@ -590,5 +978,15 @@ fn token_pos(file: Data, bits: i64) -> Data {
             }),
         ),
     ];
+    pos.bind("String", &[], |p, _| Ok(Data::String(pos_string(p))));
+    pos.bind("Position", &[], |p, _| Ok(unpack(p)));
+    for name in ["Line", "Column"] {
+        pos.bind(name, &[], move |p, _| {
+            let Data::Object(loc) = unpack(p) else {
+                unreachable!()
+            };
+            Ok(loc.field(name).expect("position coordinate").clone())
+        });
+    }
     pos.into()
 }

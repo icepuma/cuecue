@@ -76,7 +76,7 @@ fn parse_cached(text: &str) -> CacheEntry {
 /// by U+FFFD.
 pub fn execute(templ: &str, data: &Data) -> Result<String, StdError> {
     let parsed = parse_cached(templ).map_err(StdError::new)?;
-    render("", &parsed, data, &[])
+    render("", &parsed, data, &|_| None)
 }
 
 /// A named template parsed once for execution with multiple receivers.
@@ -99,6 +99,15 @@ impl Template {
     }
 
     pub fn execute(&self, data: &Data, references: &[Data]) -> Result<String, StdError> {
+        self.execute_with(data, &|i| references.get(i).cloned())
+    }
+
+    /// The receiver can add syntax and references during execution.
+    pub fn execute_with(
+        &self,
+        data: &Data,
+        references: &(dyn Fn(usize) -> Option<Data> + Sync),
+    ) -> Result<String, StdError> {
         render(&self.name, &self.parsed, data, references)
     }
 }
@@ -107,7 +116,7 @@ fn render(
     name: &str,
     parsed: &Parsed,
     data: &Data,
-    references: &[Data],
+    references: &(dyn Fn(usize) -> Option<Data> + Sync),
 ) -> Result<String, StdError> {
     let Some(root) = parsed.trees.get(name) else {
         return Err(StdError::new(format!(

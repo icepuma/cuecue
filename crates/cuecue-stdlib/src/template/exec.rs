@@ -56,7 +56,7 @@ impl At<'_> {
 }
 
 pub(crate) struct State<'a> {
-    references: &'a [Data],
+    references: &'a (dyn Fn(usize) -> Option<Data> + Sync),
     results: &'a boxcar::Vec<Data>,
     set: &'a TreeSet,
     text: &'a str,
@@ -154,7 +154,7 @@ impl<'a> State<'a> {
         set: &'a TreeSet,
         text: &'a str,
         data: &'a Data,
-        references: &'a [Data],
+        references: &'a (dyn Fn(usize) -> Option<Data> + Sync),
         results: &'a boxcar::Vec<Data>,
     ) -> Self {
         State {
@@ -603,6 +603,11 @@ impl<'a> State<'a> {
         match ind {
             Ind::Go(Go::Object(o)) => {
                 if let Some((_, method)) = o.methods.iter().find(|(k, _)| *k == field_name) {
+                    if has_args && o.field(field_name).is_some() {
+                        return Err(self.errorf(format!(
+                            "{field_name} has arguments but cannot be invoked as function"
+                        )));
+                    }
                     return self.invoke(
                         dot,
                         field_name,
@@ -652,7 +657,7 @@ impl<'a> State<'a> {
         &mut self,
         dot: &Val<'a>,
         name: &str,
-        receiver: &'a Object,
+        receiver: &'a std::sync::Arc<Object>,
         method: &'a Method,
         args: &'a [Arg],
         pipeline: &Val<'a>,
@@ -660,7 +665,7 @@ impl<'a> State<'a> {
         let count = args.len() + usize::from(!matches!(pipeline, Val::Missing));
         let want = match method {
             Method::Getter(_) | Method::Reference(_) => 0,
-            Method::Call(params, _) => params.len(),
+            Method::Call(params, _) | Method::Bound(params, _) => params.len(),
             Method::Invalid(n, _) => *n,
         };
         if count != want {
@@ -674,7 +679,7 @@ impl<'a> State<'a> {
             } else {
                 format!("invalid function signature for {name}: {reason}")
             })),
-            Method::Call(params, f) => {
+            Method::Call(params, _) | Method::Bound(params, _) => {
                 let at = self.node;
                 let mut values = Vec::with_capacity(want);
                 for (i, &ty) in params.iter().enumerate() {
@@ -688,16 +693,21 @@ impl<'a> State<'a> {
                     values.push(self.method_argument(value.indirect_interface(), node, ty)?);
                 }
                 self.node = at;
-                let data = f(receiver, &values)
-                    .map_err(|e| self.errorf(format!("error calling {name}: {e}")))?;
+                let data = match method {
+                    Method::Call(_, f) => f(receiver, &values),
+                    Method::Bound(_, f) => f(receiver, &values),
+                    _ => unreachable!(),
+                }
+                .map_err(|e| self.errorf(format!("error calling {name}: {e}")))?;
                 let index = self.results.push(data);
                 Ok(Val::elem(&self.results[index]).indirect_interface())
             }
-            Method::Reference(index) => self
-                .references
-                .get(*index)
-                .map(|d| Val::elem(d).indirect_interface())
-                .ok_or_else(|| self.errorf("invalid object reference")),
+            Method::Reference(index) => {
+                let data = (self.references)(*index)
+                    .ok_or_else(|| self.errorf("invalid object reference"))?;
+                let index = self.results.push(data);
+                Ok(Val::elem(&self.results[index]).indirect_interface())
+            }
             Method::Getter(d) => Ok(Val::elem(d).indirect_interface()),
         }
     }
@@ -709,11 +719,26 @@ impl<'a> State<'a> {
         param: Parameter,
     ) -> R<Argument<'a>> {
         let (ty, integer, nullable) = match param {
-            Parameter::Type(name) => (name, false, name.starts_with('*') || name == "error"),
+            Parameter::Type(name) => (
+                name,
+                false,
+                name.starts_with('*')
+                    || name.starts_with("[]")
+                    || matches!(name, "error" | "interface {}"),
+            ),
             Parameter::NamedInt(name) => (name, true, false),
             Parameter::Func(name) => (name, false, true),
         };
         match value {
+            Val::V(g, _) if ty == "interface {}" => Ok(match g {
+                Go::Str(s, "string") => Argument::String(String::from_utf8_lossy(&s).into_owned()),
+                Go::Bytes(b) => Argument::Bytes(b.to_vec()),
+                Go::List(l) if l.nil && g.type_name() == "[]uint8" => Argument::Bytes(vec![]),
+                _ => Argument::Other(g.type_name()),
+            }),
+            Val::V(Go::List(l), _) if Go::List(l).type_name() == ty => {
+                Ok(Argument::Slice(l.iter().cloned().collect()))
+            }
             Val::V(Go::Object(o), _)
                 if o.name == ty
                     || ty == "error" && o.methods.iter().any(|(name, _)| *name == "Error") =>

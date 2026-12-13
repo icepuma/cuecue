@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use dashu_int::IBig;
 
@@ -45,6 +46,7 @@ pub struct Object {
     pub fields: Vec<(&'static str, Data)>,
     pub methods: Vec<(&'static str, Method)>,
     pub display: Option<String>,
+    pub(crate) render: Option<fn(&Arc<Object>) -> String>,
     pub nil: bool,
     pub(crate) integer: Option<NamedInteger>,
 }
@@ -68,6 +70,7 @@ impl Object {
             elements: None,
             methods: Vec::new(),
             display: None,
+            render: None,
             nil: false,
             integer: None,
         }
@@ -85,6 +88,22 @@ impl Object {
         self.integer.as_ref().map(|n| n.value)
     }
 
+    /// A receiver whose String method depends on mutable state.
+    pub fn dynamic_display(&mut self, render: fn(&Arc<Object>) -> String) {
+        self.render = Some(render);
+    }
+
+    /// Bind state shared by multiple methods of a single receiver.
+    pub fn bind(
+        &mut self,
+        name: &'static str,
+        params: &'static [Parameter],
+        f: impl Fn(&Arc<Object>, &[Argument<'_>]) -> Result<Data, String> + Send + Sync + 'static,
+    ) {
+        self.methods
+            .push((name, Method::Bound(params, Box::new(f))));
+    }
+
     pub fn field(&self, name: &str) -> Option<&Data> {
         self.fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v)
     }
@@ -99,8 +118,11 @@ impl From<Object> for Data {
 /// Arguments passed to a method after template type checking.
 #[derive(Debug)]
 pub enum Argument<'a> {
+    Slice(Vec<Data>),
+    Bytes(Vec<u8>),
+    Other(&'static str),
     Int(i64),
-    Object(&'a Object),
+    Object(&'a Arc<Object>),
     String(String),
     Nil,
     Bool(bool),
@@ -116,15 +138,28 @@ pub enum Parameter {
     Func(&'static str),
 }
 
+type Bound = dyn Fn(&Arc<Object>, &[Argument<'_>]) -> Result<Data, String> + Send + Sync;
+
 /// A method exposed by a template receiver.
-#[derive(Debug)]
 pub enum Method {
     Getter(Data),
     Call(&'static [Parameter], Callback),
+    Bound(&'static [Parameter], Box<Bound>),
     /// Go rejects a signature with unsupported results before calling it.
     Invalid(usize, &'static str),
     /// Index in the execution's reference table, for cyclic object graphs.
     Reference(usize),
+}
+
+impl std::fmt::Debug for Method {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Getter(d) => f.debug_tuple("Getter").field(d).finish(),
+            Self::Reference(i) => f.debug_tuple("Reference").field(i).finish(),
+            Self::Invalid(n, s) => f.debug_tuple("Invalid").field(n).field(s).finish(),
+            Self::Call(p, _) | Self::Bound(p, _) => f.debug_tuple("Call").field(p).finish(),
+        }
+    }
 }
 
 /// A non-nil Go value of one of the types a template can see.
@@ -144,7 +179,7 @@ pub(crate) enum Go<'a> {
     List(List<'a>),
     Map(&'a BTreeMap<String, Data>, &'static str, bool),
     Big(&'a IBig),
-    Object(&'a Object),
+    Object(&'a Arc<Object>),
 }
 
 /// A `[]uint8` from `bytes.Clone` of the data: `len` bytes from `start` of a backing array of

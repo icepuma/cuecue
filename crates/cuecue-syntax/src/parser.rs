@@ -24,6 +24,19 @@ const MAX_ERRORS: usize = 11;
 /// Hard cap on error reports, deduplicated or not, as a termination guarantee.
 const MAX_ERROR_CALLS: u32 = 10_000;
 
+/// Source of a diagnostic, including position details that the byte span cannot express.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiagnosticOrigin {
+    /// The scanner reported an absolute byte offset before producing a token.
+    Scanner,
+    /// A newline comma can have the same offset as the following EOF token.
+    InsertedComma,
+    /// A scanned token, possibly preceded by an explicit comma.
+    Token { has_comma: bool },
+    /// Experiment selection failed. The parser wraps the joined errors.
+    Experiments(String),
+}
+
 /// The result of [`parse_file`].
 #[derive(Debug)]
 #[non_exhaustive]
@@ -32,6 +45,8 @@ pub struct ParseResult {
     pub ast: Ast,
     /// Syntax errors, in source order of detection. Empty iff the file is valid CUE.
     pub diagnostics: Vec<Diagnostic>,
+    /// One entry for each item in [`Self::diagnostics`], in the same order.
+    pub diagnostic_origins: Vec<DiagnosticOrigin>,
     /// Whether the parse was given up (Go's parser panics out: too many errors, or nesting
     /// too deep), after which Go's `ParseFile` returns an empty file.
     pub aborted: bool,
@@ -134,6 +149,7 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
                 span: Span::default(),
                 message: "file too large (max 4 GiB)".into(),
             }],
+            diagnostic_origins: vec![DiagnosticOrigin::Scanner],
             aborted: false,
         };
     }
@@ -154,6 +170,7 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
     ParseResult {
         ast: p.ast,
         diagnostics: p.diags,
+        diagnostic_origins: p.origins,
         aborted,
     }
 }
@@ -198,6 +215,7 @@ struct Parser<'a> {
     ast: Ast,
     interner: FxMap<&'a str, Symbol>,
     diags: Vec<Diagnostic>,
+    origins: Vec<DiagnosticOrigin>,
     comments: Vec<Span>,
     /// Go-style comment attachment, if requested and the file may have comments.
     cmt: Option<Box<comments::Tracker>>,
@@ -289,6 +307,7 @@ impl<'a> Parser<'a> {
             ast: Ast::default(),
             interner: FxMap::default(),
             diags: Vec::new(),
+            origins: Vec::new(),
             comments: Vec::new(),
             cmt: (opts.node_comments && src.contains("//"))
                 .then(|| Box::new(comments::Tracker::new(src))),
@@ -329,6 +348,19 @@ impl<'a> Parser<'a> {
     // Errors
 
     fn errf(&mut self, pos: u32, msg: impl Into<String>) {
+        let origin = if pos == self.pos() && self.tok.is_inserted_comma() {
+            DiagnosticOrigin::InsertedComma
+        } else {
+            // next() skips comments but preserves the previous token's end.
+            let has_comma = pos == self.pos()
+                && self.prev_end > 0
+                && self.src.as_bytes().get(self.prev_end as usize - 1) == Some(&b',');
+            DiagnosticOrigin::Token { has_comma }
+        };
+        self.report(pos, msg, origin);
+    }
+
+    fn report(&mut self, pos: u32, msg: impl Into<String>, origin: DiagnosticOrigin) {
         if self.bail {
             return;
         }
@@ -349,6 +381,7 @@ impl<'a> Parser<'a> {
             return;
         }
         self.last_err_line = Some(line);
+        self.origins.push(origin);
         self.diags.push(Diagnostic {
             file: self.file,
             span: Span::new(pos, pos),
@@ -395,7 +428,7 @@ impl<'a> Parser<'a> {
         let t = self.scanner.scan();
         if self.scanner.has_errors() {
             for d in self.scanner.take_errors() {
-                self.errf(d.span.start, d.message);
+                self.report(d.span.start, d.message, DiagnosticOrigin::Scanner);
             }
         }
         t

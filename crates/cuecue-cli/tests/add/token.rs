@@ -1,6 +1,65 @@
 use super::*;
 
 #[test]
+fn token_file_line_table() {
+    let dir = std::env::temp_dir().join(format!("cuecue-add-lines-{}", std::process::id()));
+    fs::create_dir_all(dir.join("cue.mod")).unwrap();
+    fs::write(
+        dir.join("cue.mod/module.cue"),
+        "module: \"example.com/demo\"\nlanguage: version: \"v0.18.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("a.cue"), "package demo\n\nx: 1\n").unwrap();
+    fs::write(dir.join("b.cue"), "package demo\n").unwrap();
+
+    // A Pos follows the file's line table. A Position and an earlier
+    // result of Lines retain their coordinates across SetLines.
+    check(
+        &dir,
+        &["-n", "a.cue"],
+        concat!(
+            "{{$p := (index .Files 0).Pos}}{{$f := $p.File}}",
+            "{{$q := $f.Pos 14 $p.RelPos}}{{$s := $q.Position}}{{$lines := $f.Lines}}",
+            "{{eq $q.File $f}} {{$f.Offset $q}} {{$f.Line $q}} {{$q.RelPos}} {{$q.Scanned}}|",
+            "{{eq $s ($f.Position $q)}} {{eq $s ($f.PositionFor $q false)}}|",
+            "{{($f.Pos -2 0).Offset}} {{($f.Pos 200 3).Offset}}|",
+            "{{$f.SetLines (slice $lines 0 1)}} {{$f.LineCount}} {{$q.Line}} {{$q.Column}} ",
+            "{{$s.Line}} {{$s.Column}} {{eq $q.String (print $q)}}|",
+            "{{$f.SetLines (slice $lines 1)}} {{$p.Line}} {{$p.Column}} {{$q.Line}}|",
+            "{{$f.SetLines nil}} {{eq $f.Lines nil}} {{$q.Line}} {{eq $q.String $f.Name}}|",
+            "{{$f.SetLines $lines}} {{$q.Line}} {{$q.Column}}",
+        ),
+        "--- a.cue\ntrue 14 3 nospace false|true true|0 19|true 1 1 15 3 1 true|true 0 0 2|true true 0 true|true 3 1",
+    );
+    // Offsets are relative to the receiver. An offset equal to Size
+    // invalidates the replacement and leaves the original table intact.
+    check(
+        &dir,
+        &["-n", "a.cue"],
+        concat!(
+            "{{$p := (index .Files 0).Pos}}{{$f := (index .Files 1).Pos.File}}",
+            "{{$q := $p.File.Pos 14 3}}{{$f.Offset $q}} {{$f.Line $q}} ",
+            "{{($f.PositionFor $q true).Column}} {{$f.SetLines (slice $p.File.Lines 0 2)}} {{$f.Lines}}|",
+            "{{$r := $p.RelPos.Pos}}{{$zero := $r.WithRel 0}}",
+            "{{$f.Line $r}} {{$f.Line $zero}} {{$f.Offset $zero}} {{$f.Position $zero}}|",
+            "{{printf \"%T/%T/%d\" $f.Content $f.Revision $f.Revision}} {{eq $f.Content nil}}",
+        ),
+        "--- a.cue\n13 1 14 false [0]|1 0 0 -|[]uint8/int32/0 true",
+    );
+    let err = add(
+        &dir,
+        &["-n", "a.cue"],
+        "{{(index .Files 0).Pos.File.AddLine 1}}",
+    );
+    assert!(!err.status.success());
+    assert!(
+        String::from_utf8_lossy(&err.stderr)
+            .ends_with("function AddLine has 0 return values; should be 1 or 2\n")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn template_token_positions() {
     let dir = std::env::temp_dir().join(format!("cuecue-add-token-{}", std::process::id()));
     fs::create_dir_all(dir.join("cue.mod")).unwrap();

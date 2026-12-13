@@ -269,7 +269,7 @@ impl Printer {
             Go::List(v) => v.as_ptr().addr(),
             Go::Bytes(v) => v.as_ptr().addr(),
             Go::Map(v, ..) => std::ptr::from_ref(*v).addr(),
-            Go::Object(v) if v.integer.is_none() => std::ptr::from_ref(*v).addr(),
+            Go::Object(v) if v.integer.is_none() => std::sync::Arc::as_ptr(v).addr(),
             Go::Big(v) => std::ptr::from_ref(*v).addr(),
             _ => {
                 self.bad_verb(Some(g), verb);
@@ -357,6 +357,13 @@ impl Printer {
                 }
                 self.buf.push(if self.f.sharp_v { b'}' } else { b']' });
             }
+            Go::List(l) if l.nil && g.type_name() == "[]uint8" => {
+                if self.f.sharp_v {
+                    self.buf.extend_from_slice(b"[]byte(nil)");
+                } else {
+                    self.fmt_bytes(&[], verb, "[]byte");
+                }
+            }
             Go::List(l) => {
                 if self.f.sharp_v {
                     self.buf.extend_from_slice(g.type_name().as_bytes());
@@ -387,11 +394,12 @@ impl Printer {
         }
     }
 
-    fn fmt_object(&mut self, o: &Object, verb: char, depth: usize) {
+    fn fmt_object(&mut self, o: &std::sync::Arc<Object>, verb: char, depth: usize) {
         let g = &Go::Object(o);
+        let rendered = o.render.map(|f| f(o));
         if o.nil {
             self.buf.extend_from_slice(b"<nil>");
-        } else if let Some(text) = &o.display
+        } else if let Some(text) = rendered.as_ref().or(o.display.as_ref())
             && !self.erroring
             && !self.f.sharp_v
             && matches!(verb, 'v' | 's' | 'x' | 'X' | 'q')
@@ -420,7 +428,13 @@ impl Printer {
                     self.buf.extend_from_slice(name.as_bytes());
                     self.buf.push(b':');
                 }
-                self.print_elem(field, verb, depth + 1);
+                // A field with a bound getter may have changed since the
+                // object was created. Format the same value a selector sees.
+                let current = o.methods.iter().find_map(|(key, m)| match m {
+                    super::Method::Bound([], f) if key == name => f(o, &[]).ok(),
+                    _ => None,
+                });
+                self.print_elem(current.as_ref().unwrap_or(field), verb, depth + 1);
             }
             self.buf.push(b'}');
         }

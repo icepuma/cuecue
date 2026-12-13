@@ -773,7 +773,7 @@ impl Parser<'_> {
                 let mut seg = self.scanner.resume_interpolation();
                 if self.scanner.has_errors() {
                     for d in self.scanner.take_errors() {
-                        self.errf(d.span.start, d.message);
+                        self.report(d.span.start, d.message, super::DiagnosticOrigin::Scanner);
                     }
                 }
                 seg.span.start = pos.min(seg.span.start);

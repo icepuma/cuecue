@@ -32,7 +32,6 @@ pub(crate) struct AddArgs {
 }
 
 /// A loaded instance (Go's `*build.Instance`): what loaded, with its error.
-#[derive(Clone)]
 struct Build {
     /// An unresolved import still has a path. Empty directories retain the local module.
     unresolved: String,
@@ -50,17 +49,18 @@ struct Build {
 struct Builds<'a> {
     env: &'a Env,
     lang: Option<String>,
-    cache: HashMap<String, std::rc::Rc<Build>>,
+    cache: HashMap<String, Build>,
     /// The first error of a language version that cannot apply to the files to append to,
     /// which stops the command before any write.
     version_err: Option<LoadError>,
 }
 
 impl Builds<'_> {
-    fn get(&mut self, path: &str) -> std::rc::Rc<Build> {
-        if let Some(b) = self.cache.get(path) {
-            return b.clone();
-        }
+    fn get(&mut self, path: &str) -> &mut Build {
+        let slot = match self.cache.entry(path.to_owned()) {
+            std::collections::hash_map::Entry::Occupied(e) => return e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => e,
+        };
         let mut cfg = LoadConfig::new(self.env.cwd.clone());
         cfg.language_version.clone_from(&self.lang);
         let fs = OsFs::new(&self.env.root);
@@ -120,9 +120,7 @@ impl Builds<'_> {
         {
             self.version_err = Some(e.clone());
         }
-        let b = std::rc::Rc::new(b);
-        self.cache.insert(path.to_owned(), b.clone());
-        b
+        slot.insert(b)
     }
 }
 
@@ -131,7 +129,8 @@ struct FileInfo {
     filename: String,
     build_arg: String,
     contents: String,
-    build: std::rc::Rc<Build>,
+    /// The original package. A new file is checked separately after the append.
+    build_key: String,
 }
 
 /// A file's contents before the append, to restore if a later step fails (Go's
@@ -217,12 +216,14 @@ fn run(a: &AddArgs, originals: &mut Vec<Original>) -> Result<()> {
         .then(|| cuecue_stdlib::template::Template::parse("append", &text))
         .transpose()
         .map_err(|e| Fail::new(e.to_string()))?;
+    let mut views = HashMap::new();
     for fi in &mut todo {
         if let Some(t) = &template {
-            let mut references = Vec::new();
-            let data = instance::view(&env, &fi.build, &mut references);
+            let view = views
+                .entry(fi.build_key.clone())
+                .or_insert_with(|| instance::view(&env, &builds.cache[&fi.build_key]));
             let result = t
-                .execute(&data, &references)
+                .execute_with(&view.data, &|i| view.reference(i))
                 .map_err(|e| Fail::new(e.to_string()))?;
             fi.contents.push_str(&result);
         } else {
@@ -242,7 +243,7 @@ fn run(a: &AddArgs, originals: &mut Vec<Original>) -> Result<()> {
     }
 
     for fi in &todo {
-        originals.push(append_and_check(fi)?);
+        originals.push(append_and_check(fi, &builds.cache[&fi.build_key])?);
     }
 
     // Verify the resulting builds.
@@ -272,18 +273,16 @@ fn init_file(a: &AddArgs, file: &str, builds: &mut Builds<'_>) -> Result<FileInf
     let pkg = a.package.as_str();
     match std::fs::metadata(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let mut build = builds.get(&dir);
+            let build = builds.get(&dir);
             let pkg = if pkg.is_empty() {
                 build.pkg_name.clone()
             } else {
                 // Go sets the package of the build and drops its error.
-                let b = std::rc::Rc::make_mut(&mut build);
-                if let Some(i) = &mut b.inst {
+                if let Some(i) = &mut build.inst {
                     pkg.clone_into(&mut i.package);
                 }
-                b.err = None;
-                pkg.clone_into(&mut b.pkg_name);
-                builds.cache.insert(dir.clone(), build.clone());
+                build.err = None;
+                pkg.clone_into(&mut build.pkg_name);
                 pkg.to_owned()
             };
             if pkg.is_empty() {
@@ -293,7 +292,7 @@ fn init_file(a: &AddArgs, file: &str, builds: &mut Builds<'_>) -> Result<FileInf
                 filename: file.to_owned(),
                 build_arg: file.to_owned(),
                 contents: format!("package {pkg}\n\n"),
-                build,
+                build_key: dir,
             })
         }
         Err(e) => Err(Fail::new(format!(
@@ -324,11 +323,12 @@ fn init_file(a: &AddArgs, file: &str, builds: &mut Builds<'_>) -> Result<FileInf
                         "file {file} has no package clause but package {pkg} requested"
                     )));
                 }
+                builds.get(file);
                 Ok(FileInfo {
                     filename: file.to_owned(),
                     build_arg: file.to_owned(),
                     contents: String::new(),
-                    build: builds.get(file),
+                    build_key: file.to_owned(),
                 })
             } else {
                 if !pkg.is_empty() && name != pkg {
@@ -336,11 +336,12 @@ fn init_file(a: &AddArgs, file: &str, builds: &mut Builds<'_>) -> Result<FileInf
                         "package mismatch ({name} vs {pkg}) for file {file}"
                     )));
                 }
+                builds.get(&dir);
                 Ok(FileInfo {
                     filename: file.to_owned(),
                     build_arg: dir.clone(),
                     contents: String::new(),
-                    build: builds.get(&dir),
+                    build_key: dir,
                 })
             }
         }
@@ -349,7 +350,7 @@ fn init_file(a: &AddArgs, file: &str, builds: &mut Builds<'_>) -> Result<FileInf
 
 /// Go's `fileInfo.appendAndCheck`: appends to the file and formats it at its target
 /// language version.
-fn append_and_check(fi: &FileInfo) -> Result<Original> {
+fn append_and_check(fi: &FileInfo, build: &Build) -> Result<Original> {
     let mut o = Original::default();
     let mut b = match std::fs::read(&fi.filename) {
         Ok(b) => {
@@ -373,7 +374,7 @@ fn append_and_check(fi: &FileInfo) -> Result<Original> {
     let src = String::from_utf8_lossy(&b);
     // Go's `format.Source`: a syntax error is reported as `parse: ` and the first error.
     let mut popts = cuecue_syntax::ParseOptions::default();
-    if let Some(v) = &fi.build.target {
+    if let Some(v) = &build.target {
         popts = popts.with_version(v.clone());
     }
     let r = cuecue_syntax::parse_file_with(&src, cuecue_syntax::FileId(0), &popts);
@@ -381,7 +382,7 @@ fn append_and_check(fi: &FileInfo) -> Result<Original> {
         return Err(Fail::new(format!("parse: {}", d.message)));
     }
     let opts = FormatOptions {
-        language_version: fi.build.target.clone(),
+        language_version: build.target.clone(),
         ..FormatOptions::default()
     };
     let out = cuecue_format::format_source(&src, &opts).map_err(|e| Fail::new(e.to_string()))?;

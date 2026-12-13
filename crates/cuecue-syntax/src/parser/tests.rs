@@ -4,6 +4,32 @@ use crate::ast::*;
 use crate::{FileId, ParseOptions, parse_file, parse_file_with};
 use std::fmt::Write;
 
+#[test]
+fn diagnostic_origins_preserve_scanner_and_parser_positions() {
+    use super::DiagnosticOrigin::{Experiments, InsertedComma, Scanner, Token};
+
+    for (src, origin) in [
+        ("x: %", Scanner),
+        ("package", InsertedComma),
+        ("x: [1", Token { has_comma: false }),
+        ("x: [1, // comment\n", Token { has_comma: true }),
+        (
+            "@experiment(unknown)\nx: 1",
+            Experiments("unknown experiment \"unknown\"".into()),
+        ),
+    ] {
+        let parsed = parse_file(src, FileId(0));
+        assert_eq!(parsed.diagnostics.len(), 1, "{src}");
+        assert_eq!(parsed.diagnostic_origins, [origin], "{src}");
+    }
+
+    let parsed = parse_file("x: ,\ny: %", FileId(0));
+    assert_eq!(
+        parsed.diagnostic_origins,
+        [Token { has_comma: false }, Scanner]
+    );
+}
+
 struct Dump<'a> {
     ast: &'a Ast,
     src: &'a str,
