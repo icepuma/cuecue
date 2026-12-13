@@ -361,10 +361,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       before reading embedded files.
 - [x] Check the type of the first argument of `make` before the argument
       count. Report size errors in operand order. Add 92 regression cases.
-- [x] Check 65 uses of built-in functions as operands. Keep the order of
+- [x] Check 73 uses of built-in functions as operands. Keep the order of
       argument errors and the source spelling of parenthesized operands.
 - [x] Compare anonymous interfaces by method set. Check 20 `copy` cases,
       including aliases, embedded interfaces and recursive signatures.
+      Keep private methods from separate packages distinct.
 - [x] Preserve Go's 512-bit rounding after a constant exceeds the exact
       fraction limit. Check 19 large real and complex expressions.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
@@ -439,6 +440,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       paths, loop bindings, shared values and automatic field creation.
 - [x] Complete inline literals shallowly. Publish pending task errors when a selector completes a nested field.
 - [x] Complete inline conjunctions during comparisons with `_|_`. Keep loop sources shallow unless a comparison requires all fields.
+- [x] Resolve mutual selectors within active alternatives. Check shared
+      paths, missing fields and both declaration orders against Go.
+      All 315 comparisons matched the exit status and both output streams.
+- [x] Count resolver redirects on the active parent chain. Test replay,
+      duplicate references, sibling and nested scopes in 17 cases.
 - [x] Schedule fields before iteration. Preserve resolver IDs across disjunctions and reclaim inline values. See the [counter checks](PARITY.md#evaluation-statistics-cue_stats_file).
 - [x] Use shared quoting functions and Unicode tables.
 - [x] Keep `time.Parse` in UTC. Use the local zone for `time.FormatString` when the offset matches.

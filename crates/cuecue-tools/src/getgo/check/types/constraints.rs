@@ -459,7 +459,7 @@ impl Term<'_> {
 struct Set<'a> {
     // None is the universe. Some(empty) is the empty type set.
     terms: Option<Vec<Term<'a>>>,
-    methods: BTreeMap<&'a str, Ty<'a>>,
+    methods: methods::Methods<'a>,
     comparable: bool,
 }
 
@@ -519,7 +519,8 @@ impl<'a> Ty<'a> {
                         set.intersect(u.at(t).type_set(seen), seen);
                     } else {
                         for n in &field.names {
-                            set.methods.insert(&n.name, u.at(t));
+                            let id = methods::MethodId::new(&n.name, &u.pkg.import_path);
+                            set.methods.insert(id, u.at(t));
                         }
                     }
                 }
@@ -527,7 +528,8 @@ impl<'a> Ty<'a> {
             Expr::Ident(n) if n.name == "comparable" => set.comparable = true,
             Expr::Ident(n) if n.name == "any" => {}
             Expr::Ident(n) if n.name == "error" => {
-                set.methods.insert("Error", u.clone());
+                set.methods
+                    .insert(methods::MethodId::Exported("Error"), u.clone());
             }
             Expr::Binary {
                 x,

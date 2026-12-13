@@ -15,7 +15,31 @@ use std::{
     sync::LazyLock,
 };
 
-type Methods<'a> = BTreeMap<&'a str, Ty<'a>>;
+// go/types orders exported methods first, then private methods by name
+// and package. Include the package before merging embedded method sets.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum MethodId<'a> {
+    Exported(&'a str),
+    Private(&'a str, &'a str),
+}
+
+impl<'a> MethodId<'a> {
+    pub(super) fn new(name: &'a str, path: &'a str) -> Self {
+        if exported(name) {
+            Self::Exported(name)
+        } else {
+            Self::Private(name, path)
+        }
+    }
+
+    pub(super) fn name(self) -> &'a str {
+        match self {
+            Self::Exported(name) | Self::Private(name, _) => name,
+        }
+    }
+}
+
+pub(super) type Methods<'a> = BTreeMap<MethodId<'a>, Ty<'a>>;
 
 // Parameter names and grouping do not participate in signature identity.
 pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) -> String {
@@ -101,14 +125,13 @@ pub(super) fn interface<'a>(
         }
         let mut path = trail.to_vec();
         path.push(id);
-        for (name, field) in set.methods {
-            let method = Method::from_field(name, &field)?;
+        for (id, field) in set.methods {
+            let method = Method::from_field(id.name(), &field)?;
             let sig = format_signature(&method.owner, method.sig, true, &path);
-            if exported(name) {
-                rows.push(format!("{name}{sig}"));
-            } else {
-                rows.push(format!("{}.{name}{sig}", field.pkg.import_path));
-            }
+            rows.push(match id {
+                MethodId::Exported(name) => format!("{name}{sig}"),
+                MethodId::Private(name, pkg) => format!("{pkg}.{name}{sig}"),
+            });
         }
     } else {
         let mut embedded = Vec::new();
@@ -203,11 +226,12 @@ pub(super) fn missing_in_set<'a>(
     available: &Methods<'a>,
     required: &Methods<'a>,
 ) -> Option<String> {
-    required.iter().find_map(|(&name, field)| {
+    required.iter().find_map(|(&id, field)| {
+        let name = id.name();
         let want = Method::from_field(name, field)?;
         want.failure(
             available
-                .get(name)
+                .get(&id)
                 .and_then(|ty| Method::from_field(name, ty)),
         )
     })
@@ -357,8 +381,8 @@ pub(super) fn select<'a>(
                             .set()
                             .methods
                             .into_iter()
-                            .find(|(name, field)| matches(name, &field.pkg.import_path))
-                            .and_then(|(name, field)| Method::from_field(name, &field))
+                            .find(|(id, field)| matches(id.name(), &field.pkg.import_path))
+                            .and_then(|(id, field)| Method::from_field(id.name(), &field))
                             .map(Selection::Method);
                     }
                     _ => (),
@@ -392,7 +416,8 @@ pub(super) fn implementation<'a>(
 }
 
 pub(super) fn missing<'a>(actual: &Ty<'a>, required: &Methods<'a>) -> Option<String> {
-    required.iter().find_map(|(&name, field)| {
+    required.iter().find_map(|(&id, field)| {
+        let name = id.name();
         let want = Method::from_field(name, field)?;
         let resolved = actual.expand(true);
         if let Expr::Star { x, .. } = resolved.x

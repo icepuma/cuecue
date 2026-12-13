@@ -945,11 +945,12 @@ fn production_stats_ignore_test_files() -> std::io::Result<()> {
 #[test]
 fn get_go_constants_and_recursive_types() -> std::io::Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
-    for (pkg, valid, flags) in [
-        (".", true, &[][..]),
-        ("./invalid", false, &[][..]),
-        ("./generic", true, &[][..]),
-        ("./generic", true, &["--codec=jsonv2"][..]),
+    for (pkg, error, flags) in [
+        (".", None, &[][..]),
+        ("./methodscope", Some("invalid copy:"), &[][..]),
+        ("./invalid", Some("invalid recursive type"), &[][..]),
+        ("./generic", None, &[][..]),
+        ("./generic", None, &["--codec=jsonv2"][..]),
     ] {
         let run = |bin: &str| {
             Command::new(bin)
@@ -963,11 +964,12 @@ fn get_go_constants_and_recursive_types() -> std::io::Result<()> {
         let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
         for out in [&oracle, &rust] {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            assert_eq!(out.status.success(), valid, "{stderr}");
-            if !valid {
-                assert!(stderr.contains("invalid recursive type"), "{stderr}");
+            assert_eq!(out.status.success(), error.is_none(), "{stderr}");
+            if let Some(message) = error {
+                assert!(stderr.contains(message), "{stderr}");
             }
         }
+        assert_eq!(rust.status.code(), oracle.status.code());
         assert_eq!(rust.stderr, oracle.stderr);
         assert_eq!(rust.stdout, oracle.stdout);
     }

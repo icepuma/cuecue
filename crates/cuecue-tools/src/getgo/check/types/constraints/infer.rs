@@ -364,7 +364,7 @@ impl<'a> Inference<'a> {
                         for (&method, want) in &set.methods {
                             if let Expr::FuncType(sig) = want.x
                                 && let Some((have, other)) =
-                                    super::methods::implementation(&arg, method, want)
+                                    super::methods::implementation(&arg, method.name(), want)
                             {
                                 self.signatures(want, sig, &have, other);
                             }
