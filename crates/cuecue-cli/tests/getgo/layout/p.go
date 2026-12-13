@@ -93,3 +93,16 @@ const (
 	ZeroAlign = mem.Alignof([0]int64{})
 	KeyedSize = mem.Sizeof([...]int{4: 1, 2})
 )
+
+const text string = "ü"
+
+var another = new([3]byte)
+
+const (
+	TextLength    = len(text + string(233))
+	RowCapacity   = cap(rows)
+	RowLength     = len(another)
+	PairLength    = len(p.Pair)
+	InnerLength   = len([2][3]int{}[0])
+	LiteralLength = len(&[...]int{3: 1})
+)

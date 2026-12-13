@@ -53,6 +53,7 @@ enum Kind<'a> {
     Untyped(Token),
     Pointer(Operand<'a>),
     Indexed(Operand<'a>),
+    Array(Operand<'a>, u64),
     Function(Option<Operand<'a>>),
     Struct(Rc<[Field<'a>]>, Operand<'a>),
     Other,
@@ -112,6 +113,12 @@ impl<'a> Writer<'a> {
             layouts: BTreeMap::new(),
         };
         match op {
+            "len" | "cap" => {
+                let Expr::Call { args, .. } = x else {
+                    return None;
+                };
+                m.length(&o.at(args.first()?), x, op)
+            }
             "Sizeof" => Some(m.shape(&o)?.layout.size),
             "Alignof" => Some(m.shape(&o)?.layout.align),
             "Offsetof" => {
@@ -177,13 +184,13 @@ impl<'a> Measure<'_, 'a> {
                 }
                 let slice = matches!(o.expr, Expr::Slice { .. });
                 match base.kind {
-                    Kind::Indexed(t) if slice => {
+                    Kind::Indexed(t) | Kind::Array(t, _) if slice => {
                         return Some(Shape {
                             layout: word.array(3)?,
                             kind: Kind::Indexed(t),
                         });
                     }
-                    Kind::Indexed(t) => return self.shape(&t),
+                    Kind::Indexed(t) | Kind::Array(t, _) => return self.shape(&t),
                     Kind::Basic("string") | Kind::Untyped(Token::String) => {
                         return self.scalar(if slice { "string" } else { "byte" });
                     }
@@ -310,6 +317,107 @@ impl<'a> Measure<'_, 'a> {
         })
     }
 
+    fn length(&mut self, o: &Operand<'a>, call: &Expr, op: &str) -> Option<u64> {
+        let s = o.scope;
+        let x = o.expr;
+        let mut shape = self.shape(o)?;
+        if let Kind::Pointer(t) = shape.kind {
+            shape = self.shape(&t)?;
+        }
+        let source = || match x {
+            Expr::CompositeLit {
+                typ: Some(t), elts, ..
+            } => format!(
+                "{}{{{}}}",
+                super::go_expression(s, t),
+                if elts.is_empty() { "" } else { "…" }
+            ),
+            _ => super::go_expression(s, x),
+        };
+        match shape.kind {
+            Kind::Array(_, count) if !self.has_call_or_receive(o) => return Some(count),
+            Kind::Basic("string") | Kind::Untyped(Token::String) => {
+                let value = self.writer.evaluate(s, x, self.iota, self.seen);
+                if op == "cap" {
+                    let arg = source();
+                    let desc = match value {
+                        Some((super::Constant::Str(b), typ)) => {
+                            let text = crate::go::strconv::quote(std::str::from_utf8(&b).ok()?);
+                            super::constant_description(typ, "string", &text, &arg)
+                        }
+                        _ => "variable of type string".into(),
+                    };
+                    let pos = s.file.positions.position(x.pos());
+                    self.writer.layout_error = Some(format!(
+                        "{pos}: invalid argument: {arg} ({desc}) for built-in cap"
+                    ));
+                    return None;
+                }
+                if let Some((super::Constant::Str(bytes), _)) = value {
+                    return u64::try_from(bytes.len()).ok();
+                }
+            }
+            _ => {}
+        }
+        let pos = s.file.positions.position(call.pos());
+        self.writer.layout_error = Some(format!(
+            "{pos}: {op}({}) (value of type int) is not constant",
+            source()
+        ));
+        None
+    }
+
+    // go/types checks only the expression passed to len or cap. A variable's
+    // initializer and a function literal's body are outside that expression.
+    fn has_call_or_receive(&mut self, o: &Operand<'a>) -> bool {
+        let mut contains = |x: &'a Expr| self.has_call_or_receive(&o.at(x));
+        match o.expr {
+            Expr::Unary {
+                op: Token::Arrow, ..
+            } => true,
+            Expr::Paren { x, .. }
+            | Expr::Star { x, .. }
+            | Expr::Selector { x, .. }
+            | Expr::Unary { x, .. }
+            | Expr::TypeAssert { x, .. } => contains(x),
+            Expr::Binary { x, y, .. }
+            | Expr::Index { x, index: y, .. }
+            | Expr::KeyValue {
+                key: x, value: y, ..
+            } => contains(x) || contains(y),
+            Expr::Slice {
+                x, low, high, max, ..
+            } => {
+                contains(x)
+                    || [low, high, max]
+                        .into_iter()
+                        .filter_map(|e| e.as_deref())
+                        .any(contains)
+            }
+            Expr::CompositeLit { elts, .. } => elts.iter().any(contains),
+            Expr::Call { fun, args, .. } => {
+                if args.iter().any(contains) {
+                    return true;
+                }
+                let s = o.scope;
+                if operation(s, fun).is_some() {
+                    return false;
+                }
+                if matches!(basic(fun), Some("len" | "cap")) {
+                    return self
+                        .writer
+                        .evaluate(s, o.expr, self.iota, self.seen)
+                        .is_none();
+                }
+                matches!(
+                    self.shape(&o.typ(fun)).map(|t| t.kind),
+                    None | Some(Kind::Function(_))
+                )
+            }
+            _ => false,
+        }
+    }
+
     fn array(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
         let t = if let Expr::CompositeLit { typ: Some(t), .. } = o.expr {
             t.as_ref()
@@ -320,17 +428,35 @@ impl<'a> Measure<'_, 'a> {
             return None;
         };
         let elem = o.typ(elt);
-        let layout = if len.is_none() {
-            self.writer.e.target.word().array(3)?
+        let Some(len) = len else {
+            return Some(Shape {
+                layout: self.writer.e.target.word().array(3)?,
+                kind: Kind::Indexed(elem),
+            });
+        };
+        let count = if matches!(len.as_ref(), Expr::Ellipsis { .. }) {
+            let Expr::CompositeLit { elts, .. } = o.expr else {
+                return None;
+            };
+            let mut next = 0u64;
+            let mut count = 0;
+            for e in elts {
+                if let Expr::KeyValue { key, .. } = e {
+                    next = self
+                        .writer
+                        .array_bound(o.scope, key, self.iota, self.seen, true)?;
+                }
+                next = next.checked_add(1)?;
+                count = count.max(next);
+            }
+            count
         } else {
-            let count = self
-                .writer
-                .array_len(o.scope, o.expr, self.iota, self.seen)?;
-            self.shape(&elem)?.layout.array(count)?
+            self.writer
+                .array_bound(o.scope, len, self.iota, self.seen, false)?
         };
         Some(Shape {
-            layout,
-            kind: Kind::Indexed(elem),
+            layout: self.shape(&elem)?.layout.array(count)?,
+            kind: Kind::Array(elem, count),
         })
     }
 

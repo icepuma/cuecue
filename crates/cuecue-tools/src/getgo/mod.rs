@@ -114,6 +114,43 @@ fn unquote(s: &str) -> Option<String> {
 
 type Packages = BTreeMap<String, Package>;
 
+// Match get_go.go's purgeFuncBodies. Keep source positions and type bodies.
+// An inferred array length also needs the literal's elements and explicit keys.
+fn declaration_source(src: &[u8]) -> Vec<u8> {
+    use token::Token;
+    let mut scan = crate::go::scanner::Scanner::new(token::File::new("", src.len()), src, 0);
+    let mut out = src.to_vec();
+    let mut braces = Vec::new();
+    let mut prev = Token::Eof;
+    let mut inferred = false;
+    loop {
+        let (pos, tok, _) = scan.scan();
+        match tok {
+            Token::Eof => return out,
+            Token::Semicolon => inferred = false,
+            Token::Rbrack if prev == Token::Ellipsis => inferred = true,
+            Token::Lbrace => {
+                let preserve = matches!(prev, Token::Struct | Token::Interface)
+                    || std::mem::take(&mut inferred);
+                braces.push((!preserve).then(|| scan.file.offset(pos) + 1));
+            }
+            Token::Rbrace => {
+                if let Some(Some(start)) = braces.pop()
+                    && braces.is_empty()
+                {
+                    for byte in &mut out[start..scan.file.offset(pos)] {
+                        if *byte != b'\n' {
+                            *byte = b' ';
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        prev = tok;
+    }
+}
+
 fn load(args: &[String]) -> Result<Packages, String> {
     let output = Command::new("go")
         .args([
@@ -167,7 +204,7 @@ fn load(args: &[String]) -> Result<Packages, String> {
             let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let (ast, positions, errors) = parser::parse_file(
                 &path.to_string_lossy(),
-                src.as_bytes(),
+                &declaration_source(src.as_bytes()),
                 parser::PARSE_COMMENTS | parser::ALL_ERRORS | parser::SKIP_OBJECT_RESOLUTION,
             );
             if let Some(e) = errors {

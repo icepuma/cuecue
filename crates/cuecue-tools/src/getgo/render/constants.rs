@@ -162,6 +162,25 @@ impl<'a> ConstantType<'a> {
     }
 }
 
+fn constant_description(
+    typ: Option<ConstantType<'_>>,
+    kind: &str,
+    value: &str,
+    source: &str,
+) -> String {
+    if let Some(t) = typ {
+        let name = match t {
+            ConstantType::Declared(scope, x) => scope.file.text(x),
+            ConstantType::Builtin(name) => name,
+        };
+        format!("constant {value} of type {name}")
+    } else if value == source {
+        format!("untyped {kind} constant")
+    } else {
+        format!("untyped {kind} constant {value}")
+    }
+}
+
 fn unparen(mut x: &Expr) -> &Expr {
     while let Expr::Paren { x: inner, .. } = x {
         x = inner;
@@ -429,7 +448,7 @@ impl<'a> Writer<'a> {
             }
             Expr::Call { fun, args, .. } if args.len() == 1 => {
                 if matches!(basic(fun), Some("len" | "cap")) {
-                    let n = self.array_len(s, &args[0], i, seen)?;
+                    let n = self.measure(s, x, basic(fun)?, i, seen)?;
                     return Some((Num(Number::int(n)), Some(ConstantType::Builtin("int"))));
                 }
                 if let Some(op) = layout::operation(s, fun) {
@@ -440,7 +459,18 @@ impl<'a> Writer<'a> {
                     ));
                 }
                 let (v, _) = self.evaluate(s, &args[0], i, seen)?;
-                Some((v, Some(ConstantType::Declared(s, fun))))
+                let typ = ConstantType::Declared(s, fun);
+                let value = match v {
+                    Num(n) if typ.basic(self.e) == Some("string") => {
+                        let c = u32::try_from(n.into_integer()?)
+                            .ok()
+                            .and_then(char::from_u32)
+                            .unwrap_or(char::REPLACEMENT_CHARACTER);
+                        Str(c.to_string().into_bytes())
+                    }
+                    other => other,
+                };
+                Some((value, Some(typ)))
             }
             _ => None,
         }
@@ -544,17 +574,7 @@ impl<'a> Writer<'a> {
             Constant::Str(v) => ("string", quote(&String::from_utf8_lossy(&v)), false),
         };
         let source = go_expression(s, x);
-        let desc = if let Some(t) = typ {
-            let name = match t {
-                ConstantType::Declared(scope, x) => scope.file.text(x),
-                ConstantType::Builtin(name) => name,
-            };
-            format!("constant {value} of type {name}")
-        } else if value == source {
-            format!("untyped {kind} constant")
-        } else {
-            format!("untyped {kind} constant {value}")
-        };
+        let desc = constant_description(typ, kind, &value, &source);
         let pos = s.file.positions.position(x.pos());
         self.layout_error = Some(if keyed && !integer && typ.is_none() && kind == "float" {
             format!("{pos}: {source} ({desc}) truncated to int")
@@ -577,50 +597,6 @@ impl<'a> Writer<'a> {
             format!("{pos}: invalid array length {source} ({desc})")
         });
         None
-    }
-
-    pub(super) fn array_len(
-        &mut self,
-        s: Scope<'a>,
-        x: &'a Expr,
-        i: usize,
-        seen: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> Option<u64> {
-        let (s, x) = if let Some(d) = basic(x).and_then(|n| s.pkg.value_decl(n)) {
-            (Scope { file: d.file, ..s }, d.typ.or(d.initializer)?)
-        } else {
-            (s, x)
-        };
-        if let Expr::BasicLit(lit) = x
-            && lit.kind == Token::String
-        {
-            return u64::try_from(strconv::unquote(lit.value.as_bytes())?.len()).ok();
-        }
-        let (typ, elts) = if let Expr::CompositeLit {
-            typ: Some(t), elts, ..
-        } = x
-        {
-            (t.as_ref(), elts.as_slice())
-        } else {
-            (x, &[][..])
-        };
-        let (owner, typ) = s.underlying(self.e, typ);
-        let Expr::ArrayType { len: Some(len), .. } = typ else {
-            return None;
-        };
-        if !matches!(len.as_ref(), Expr::Ellipsis { .. }) {
-            return self.array_bound(owner, len, i, seen, false);
-        }
-        let mut next = 0u64;
-        let mut length = 0;
-        for elem in elts {
-            if let Expr::KeyValue { key, .. } = elem {
-                next = self.array_bound(s, key, i, seen, true)?;
-            }
-            next = next.checked_add(1)?;
-            length = length.max(next);
-        }
-        Some(length)
     }
 }
 

@@ -256,6 +256,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `unsafe.Sizeof`, `unsafe.Alignof` and `unsafe.Offsetof`. Compare output and
       errors with Go CUE on Linux for `386` and `amd64`, including nested generic
       types, pointer embedding and array length overflow.
+- [x] Count bytes in constant strings. Compute `len` and `cap` for arrays and array pointers.
+      Check calls and channel receives in array expressions. Preserve inferred
+      array elements when removing function bodies, as Go CUE does.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       type inference for calls and Go diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
