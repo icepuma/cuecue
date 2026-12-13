@@ -41,7 +41,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `tools/trim` | 92 / 92 | All upstream v3 archives match. A second trim leaves each valid result unchanged. |
-| Open entries in `docs/SHORTCUTS.md` | 5 | plus the Go-limit table |
+| Open entries in `docs/SHORTCUTS.md` | 3 | plus the Go-limit table |
 
 ## Checklist
 
@@ -66,6 +66,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] `iferror` and `references/let` retain the positions of individual
       guards and the first declaration in each file.
 - [ ] Replace `current_disjunct` with Go's lookup in a disjunct in progress.
+      Check `x:1|*{b:y}, y:x & 1` in both declaration orders. Go checks
+      pending references before it evaluates a shared target.
       Check `issue4373` and cycle case 052 in both field orders. The earlier
       branch `e2-disj-wip@b175890` lost case 052 when combined with
       `e2-issue4430-v2@23557d2`. Check partial evaluation during each attempt.
@@ -97,8 +99,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Optional fields participate in cycle detection in declaration order.
 - [x] Compact diagnostics preserve the paths of composite disjuncts in
       `eval/counters` and `eval/notify`.
-- [ ] Closedness queue on paused branch `14c7c62` (E3): untested runaway fixes.
-      Its own copy of unevaluated-arc printing duplicates `e83d587`; keep one.
+- [x] The three built-in cycles from `14c7c62` terminate. Export output and
+      diagnostics match Go. See `95bcf48c` and `cd065175`.
+- [ ] Match the statistics for `yaml.Validate`. Check the separate scopes
+      that Go creates for each vertex in `adt.addConjuncts`.
+- [x] Slices evaluate each selected element and retain its scope.
+      The bounds accept the full unsigned 64-bit range. See `8a3984e4`.
+      All 127 slice comparisons matched in both `export` and `def`.
 - [x] Both upstream `openlists` cases match. Built-ins and slices preserve the calling file's list rules. Closed literals retain the enclosing definition's rules. Equal alternatives keep the open value.
 - [x] Compare validator arguments and disjuncts by structure. Include patterns,
       hidden fields and list constraints. Keep import paths as written.
@@ -239,8 +246,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Expose module versions and dependencies, shared build contexts, token positions, and resolution error lists to build templates.
 - [x] Keep parse errors on invalid files and the build instance. Preserve import
       positions, package paths, and wrapped causes through nested imports and cycles.
-- [ ] Paused `cue fix`/trim branch `b11d680`: `eval -c` concrete printing and a
-      `resolve.rs` field-reference change, unverified.
+- [x] Concrete printing and deferred field errors from the work on
+      `b11d680` are covered by `f347207a` and `b8847b08`.
 - [x] Run all 92 upstream trim cases in `cargo test -p cuecue-cli --test trim`.
 - [x] Run all 25 upstream `cue get go` scripts. All pass.
 - [ ] Complete Go type checking, constant evaluation and target-specific layout in `get go`.
