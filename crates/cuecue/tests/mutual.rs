@@ -74,3 +74,74 @@ fn ambiguous_mutual_selector_reports_both_paths() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn nested_selector_reads_the_active_outer_alternative() -> Result<(), Error> {
+    // y first reads x.a while x is trying f:1. Even when f:2 is
+    // preferred, that first read has already supplied y.f.
+    for (choice, reader, expected) in [
+        (
+            "*{a:{f:1}} | {a:{f:2}}",
+            "x.a",
+            r#"{"x":{"a":{"f":1},"e":1},"y":{"a":{"e":1},"f":1}}"#,
+        ),
+        (
+            "{a:{f:1}} | *{a:{f:2}}",
+            "x.a",
+            r#"{"x":{"a":{"f":2},"e":1},"y":{"a":{"e":1},"f":1}}"#,
+        ),
+        (
+            "*{a:{f:1}} | {a:{f:2}}",
+            "k: x.a",
+            r#"{"x":{"a":{"f":1},"e":1},"y":{"a":{"e":1},"k":{"f":1}}}"#,
+        ),
+    ] {
+        let source = format!("x: {choice}\nx: y.a\ny: *{{a:{{e:1}}}} | {{a:{{e:2}}}}\ny: {reader}");
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("in.cue", &source)?;
+        assert_eq!(ctx.export_json(root)?, expected, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_field_in_a_disjunct_fails_at_its_reader() -> Result<(), Error> {
+    for choice in [
+        "{a:1}|{a:2}",
+        "*{a:1}|{a:2}",
+        "{a:{}}|{b:{}}",
+        "{a:{}}|{a:{f:1}}",
+        "{a:1}|int",
+    ] {
+        for (read, message) in [
+            ("y.k", "undefined field: k"),
+            ("y[0]", "index out of range [0] with length 0"),
+        ] {
+            let source = format!("x: {choice}\nx: {{b:{read}}}\ny: x.b");
+            let mut ctx = Context::new();
+            let root = ctx.compile_str("in.cue", &source)?;
+            let mut err = ctx.export_json(root).expect_err("missing field");
+            err.sanitize(std::path::Path::new("."));
+            let ds = &err.diagnostics;
+            let mixed = choice == "{a:1}|int";
+            assert_eq!(ds.len(), if mixed { 3 } else { 1 }, "{source}: {err}");
+            if mixed {
+                assert_eq!(ds[0].path, "x");
+                assert_eq!(ds[0].msg, "2 errors in empty disjunction:");
+                assert_eq!(ds[1].path, "x");
+                assert_eq!(
+                    ds[1].msg,
+                    format!(
+                        "conflicting values {{b:{read}}} and int (mismatched types struct and int)"
+                    )
+                );
+                assert_eq!(ds[1].positions, ["./in.cue:1:10", "./in.cue:2:4"]);
+            }
+            let missing = ds.last().expect("reader diagnostic");
+            assert_eq!(missing.path, "x.b");
+            assert_eq!(missing.msg, message);
+            assert_eq!(missing.positions, ["./in.cue:2:9", "./in.cue:2:5"]);
+        }
+    }
+    Ok(())
+}

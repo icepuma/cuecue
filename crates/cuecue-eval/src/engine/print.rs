@@ -312,14 +312,13 @@ impl Engine {
             s.push(')');
             return;
         }
-        // A single surviving disjunct remains wrapped in a vertex. Go's
-        // printShared pushes the target, then the composite pushes it again.
+        // For a surviving disjunct or a shared empty composite, Go's
+        // printShared pushes the target, then compactNode pushes it again.
         if t != a
-            && !self.store.v(a).shared
             && (self.store.v(t).is_struct || self.store.v(t).is_list)
             && self.store.v(t).err.is_none()
         {
-            self.write_path_reference(s, a);
+            self.write_path_reference(s, t);
             return;
         }
         match self.value_of(a) {

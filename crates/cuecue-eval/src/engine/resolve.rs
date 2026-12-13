@@ -380,7 +380,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Selectors and for clauses read the fields of the enclosing overlay.
+    /// Go's doDisjunct forwards the original vertex to the current overlay
+    /// for field reads, including those from siblings. A disjunct itself
+    /// has no such forwarding. Only its own descendants see its overlay.
     /// The reference itself and scalar waits stay on the original arc.
     pub(super) fn field_source(&self, mut w: VertexId, env: EnvId) -> VertexId {
         let site = self
@@ -388,7 +390,7 @@ impl Engine {
             .last()
             .map_or(self.store.env(env).vertex, |c| c.v);
         while let Some(&(active, _)) = self.disjunct_of.get(&w).and_then(|ds| ds.last())
-            && self.is_ancestor(active, site)
+            && (!self.store.v(w).is_disjunct || self.is_ancestor(active, site))
         {
             w = active;
         }
@@ -666,9 +668,9 @@ impl Engine {
                 if target.is_none() && reader == Some(p) {
                     self.field_arc(p, label);
                 }
-                // A disjunct must finish its own lookups. A pending
-                // field cannot supply a value when choosing an alternative.
-                if reader.is_some_and(|r| self.store.v(r).has_choices())
+                // Go propagates the disjunct's finalization to its fields.
+                // A pending field cannot satisfy an alternative's lookup.
+                if reader.is_some_and(|r| self.in_disjunct(r))
                     || (label.as_index().is_some()
                         && !self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST))
                 {
