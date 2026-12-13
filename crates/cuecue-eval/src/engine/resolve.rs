@@ -4,7 +4,7 @@ use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, EvalResult};
 use crate::ir::{ArcType, ExprId, Ir, LetId, Pos};
 use crate::kind::Kind;
-use crate::label::Label;
+use crate::label::{Feature, Label};
 use crate::store::{Disjunct, EnvId, Status, VertexId};
 use crate::value::Value;
 
@@ -719,33 +719,56 @@ impl Engine {
         if label.is_def() || label.is_hidden() {
             return true;
         }
+        let feature = label
+            .as_index()
+            .map_or(Feature::Field(label), Feature::Index);
+        self.accepts_feature(p, feature)
+    }
+
+    pub(crate) fn accepts_feature(&mut self, p: VertexId, feature: Feature) -> bool {
         let p = self.store.deref(p);
         if self.store.v(p).is_disjunction {
             let ds = self.store.v(p).disjuncts().to_vec();
             return ds.iter().any(|d| match d.value {
-                Value::Vertex(w) => self.accepts(w, label),
+                Value::Vertex(w) => self.accepts_feature(w, feature),
                 _ => false,
             });
         }
         let x = self.store.v(p);
-        if let Some(i) = label.as_index() {
-            if x.is_list {
-                let n = (x.arcs.iter())
-                    .filter(|&&a| self.store.v(a).label.as_index().is_some())
-                    .count();
-                return (i as usize) < n || x.list_open;
+        let label = match feature {
+            Feature::Field(label) => Some(label),
+            Feature::AnyString => None,
+            Feature::Index(_) | Feature::AnyIndex if !x.is_list => {
+                return self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST);
             }
-            return self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST);
-        }
+            Feature::AnyIndex => return x.list_open,
+            Feature::Index(i) => {
+                return x.list_open
+                    || (i as usize)
+                        < x.arcs
+                            .iter()
+                            .filter(|&&a| self.store.v(a).label.as_index().is_some())
+                            .count();
+            }
+        };
         let k = self.kind_of(&Value::Vertex(p));
         if !k.overlaps(Kind::STRUCT) && !k.is_bottom() {
             return false;
         }
         // Go's Vertex.Accept tests whether a lookup might succeed. Any
         // matching pattern suffices here. checkTypos verifies all groups.
-        self.is_open_struct(p)
-            || self.store.arc(p, label).is_some()
-            || (0..self.store.v(p).patterns().len()).any(|i| self.pattern_matches(p, i, label))
+        if self.is_open_struct(p) {
+            return true;
+        }
+        label.is_some_and(|l| self.store.arc(p, l).is_some())
+            || (0..self.store.v(p).patterns().len()).any(|i| {
+                if let Some(l) = label {
+                    self.pattern_matches(p, i, l)
+                } else {
+                    let pattern = &self.store.v(p).patterns()[i];
+                    self.matches_all_strings(pattern.filter, pattern.env)
+                }
+            })
     }
 
     /// Go's reportFieldIndexError selects the message from the label,
@@ -809,10 +832,10 @@ impl Engine {
         // Go's IsOpenStruct honors close() immediately, but recursive
         // closedness needs that marker (IsClosedStruct). OpContext.node
         // completes non-rooted operands before lookup.
-        !allowed.iter().any(|a| self.groups.active(a.group))
-            || allowed
-                .iter()
-                .any(|a| a.open && self.groups.active(a.group))
+        // An ellipsis opens only its own conjunct (CUE issue 4496).
+        !allowed
+            .iter()
+            .any(|a| !a.open && self.groups.active(a.group))
             || (x.is_struct
                 && !x.in_temp
                 && x.status < Status::Finalizing

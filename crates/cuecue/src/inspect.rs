@@ -159,6 +159,11 @@ impl Context {
         self.rt.constraints(v.0)
     }
 
+    /// Whether a selector is allowed, including an optional or absent field.
+    pub fn allows(&mut self, v: Value, selector: crate::Selector<'_>) -> bool {
+        self.rt.allows(v.0, selector)
+    }
+
     /// The value any regular field of struct `v` must unify with (`[string]: T`).
     pub fn any_field(&mut self, v: Value) -> Option<Value> {
         self.rt.any_field(v.0).map(Value)

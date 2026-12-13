@@ -15,11 +15,25 @@ pub use syntax::{Clause, Decl, Elem, Expr, Hoisted, LinkTarget, PivotSession};
 use crate::export::ExportError;
 use crate::ir::{ArcType, Ir};
 use crate::kind::{DefaultMode, Kind};
-use crate::label::Label;
+use crate::label::{Feature, Label};
 use crate::num::Num;
 use crate::runtime::Runtime;
 use crate::store::{ConjExpr, Conjunct, VertexId};
 use crate::value::Value;
+
+/// A selector for a field or list element, as in Go's cue.Value.Allows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Selector<'a> {
+    /// A regular string label, including names that start with # or _.
+    Field(&'a str),
+    Index(u32),
+    AnyString,
+    AnyIndex,
+    /// Definitions, hidden fields and pattern constraints are always permitted.
+    Definition,
+    Hidden,
+    Pattern,
+}
 
 /// A field (or list element) of a struct, as listed by [`Runtime::fields`].
 #[derive(Clone, Debug)]
@@ -487,6 +501,19 @@ impl Runtime {
         })
     }
 
+    /// Whether a selector is permitted, even if it is absent.
+    pub fn allows(&mut self, v: VertexId, selector: Selector<'_>) -> bool {
+        let feature = match selector {
+            Selector::Field(name) => Feature::Field(self.string_label(name)),
+            Selector::Index(i) => Feature::Index(i),
+            Selector::AnyIndex => Feature::AnyIndex,
+            Selector::AnyString => Feature::AnyString,
+            Selector::Definition | Selector::Hidden | Selector::Pattern => return true,
+        };
+        let w = self.resolved(v);
+        self.eng.accepts_feature(w, feature)
+    }
+
     /// The constraint for any regular field of struct `v` (Go `LookupPath(AnyString)`): the
     /// unified values of the patterns that match every string.
     pub fn any_field(&mut self, v: VertexId) -> Option<VertexId> {
@@ -494,10 +521,7 @@ impl Runtime {
         let ps = self.eng.store.v(w).patterns().to_vec();
         let mut conj = Vec::new();
         for p in ps {
-            let f = self.eng.eval_expr(p.filter, p.env);
-            let f = self.eng.concrete(&f);
-            let k = f.scalar_kind();
-            if matches!(f, Value::Top | Value::Basic(_)) && (k & Kind::STRING) == Kind::STRING {
+            if self.eng.matches_all_strings(p.filter, p.env) {
                 conj.push(Conjunct {
                     expr: ConjExpr::Expr(p.value),
                     env: p.env,

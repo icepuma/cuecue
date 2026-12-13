@@ -63,6 +63,15 @@ pub enum LabelKind {
     HiddenDefinition,
 }
 
+/// A lookup can ask about one label or all labels of a given kind.
+#[derive(Clone, Copy)]
+pub(crate) enum Feature {
+    Field(Label),
+    Index(u32),
+    AnyIndex,
+    AnyString,
+}
+
 /// A field label (Go's `adt.Feature`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Label(u32);

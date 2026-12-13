@@ -763,6 +763,13 @@ impl Engine {
         };
         self.value_admits(&filter, &name)
     }
+
+    pub(crate) fn matches_all_strings(&mut self, filter: ExprId, env: EnvId) -> bool {
+        let f = self.eval_expr(filter, env);
+        let f = self.concrete(&f);
+        matches!(f, Value::Top | Value::Basic(_))
+            && f.scalar_kind().overlaps(crate::kind::Kind::STRING)
+    }
 }
 
 impl Engine {

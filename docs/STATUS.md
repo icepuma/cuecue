@@ -127,6 +127,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       from list elements. Print field values after evaluation.
 - [x] Apply Go format directives to interpolated `error()` messages. Preserve
       plain messages and format pending fields after evaluation.
+- [x] Expose `Context::allows` for field and index selectors. Check the
+      39 cases in Go CUE's `TestAllows` and six additional cases. An
+      ellipsis in one constraint cannot open a separate closed constraint.
 - [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
       addresses. Rust currently formats the node text for these directives.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict
