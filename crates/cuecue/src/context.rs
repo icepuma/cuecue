@@ -2371,6 +2371,16 @@ o: required field missing: c:
     }
 
     #[test]
+    fn nested_function_results_keep_the_first_failed_field() {
+        let src =
+            "@experiment(functions)\nf:func(n:int):{v:n&2,b:n&3}\ng:func(n:int):{a:f(n)}\nout:g(1)";
+        let errors = export_diagnostics(src);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "out.a.v");
+        assert_eq!(errors[0].msg, "conflicting values 1 and 2");
+    }
+
+    #[test]
     fn function_errors_retain_their_sources() {
         for (src, positions) in [
             (

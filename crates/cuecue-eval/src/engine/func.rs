@@ -446,8 +446,7 @@ impl Engine {
         result: VertexId,
         param_arc: &[Option<VertexId>],
     ) -> Option<Arc<Bottom>> {
-        let r = self.store.deref(result);
-        if let Some(b) = self.store.v(r).err.clone()
+        if let Some((_, b)) = self.fault(result)
             && b.code != ErrCode::Incomplete
         {
             return Some(b);

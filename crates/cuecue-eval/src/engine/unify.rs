@@ -815,7 +815,11 @@ impl Engine {
         if b.path.is_none() && (b.code != ErrCode::Cycle || self.store.v(v).failed_cycle()) {
             let mut e = (*b).clone();
             match self.call_rel_path(v) {
-                Some(rel) => e.deferred().relative = Some(rel),
+                Some(mut rel) => {
+                    // A nested call already supplied the path below its site.
+                    rel.extend(e.take_relative().unwrap_or_default());
+                    e.deferred().relative = Some(rel);
+                }
                 None => {
                     let base = self.err_path(v);
                     let mut p = base.clone();
