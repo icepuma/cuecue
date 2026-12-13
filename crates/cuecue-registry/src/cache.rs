@@ -406,6 +406,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parsed_versions_still_require_valid_cache_paths() {
+        let cache = ModuleCache::offline("/c");
+        for name in ["foo@v1.0.0", "example.com/../foo@v1.0.0"] {
+            let mv = Version::parse(name).unwrap();
+            assert!(matches!(
+                cache.cache_path(&mv, "mod"),
+                Err(Error::InvalidPath { .. })
+            ));
+            assert!(matches!(
+                cache.extract_dir(&mv),
+                Err(Error::InvalidPath { .. })
+            ));
+        }
+    }
+
+    #[test]
     fn layout() {
         let c = ModuleCache::offline("/c");
         let mv = Version::new("github.com/foo/bar", "v1.0.0-RC").unwrap();

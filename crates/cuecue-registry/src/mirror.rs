@@ -39,7 +39,7 @@ impl Registry {
         let fail = |e: String| Error::Publish(e);
         let dst_loc = dst
             .resolver()
-            .resolve(mv.base_path(), mv.version())
+            .resolve_module(mv)?
             .ok_or_else(|| {
                 fail(format!(
                     "cannot resolve module in destination: cannot resolve {} (version {:?}) to registry: no registry configured for module",

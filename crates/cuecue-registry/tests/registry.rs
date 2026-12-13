@@ -9,7 +9,7 @@
 
 mod mock;
 
-use cuecue_registry::{Env, Error, ModFile, ModuleCache, Registry, Version};
+use cuecue_registry::{Env, Error, ModFile, ModuleCache, PublishTarget, Registry, Version};
 use mock::{Auth, Server, make_zip, tempdir};
 use std::path::Path;
 
@@ -50,6 +50,37 @@ fn env(srv: &Server, home: &Path, extra: &[(&str, String)]) -> Env {
     ];
     vars.extend(extra.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
     Env::from_vars(vars)
+}
+
+#[test]
+fn local_publish_preserves_tags_longer_than_the_oci_request_limit() {
+    let reg = Registry::with_env(Env::from_vars([("CUE_REGISTRY", "localhost:1")])).unwrap();
+    let version = format!("v1.0.0-{}", "x".repeat(122));
+    assert_eq!(version.len(), 129);
+    let mv = Version::new("a.example/a", &version).unwrap();
+    let mf = modfile(mv.path(), &[]);
+    let zip = make_zip(&[("cue.mod/module.cue", &mf)]);
+    let home = tempdir("local-publish");
+    let dir = home.join("layout");
+    let wrong = Version::parse("foo@v1.0.0").unwrap();
+    for target in [PublishTarget::DryRun, PublishTarget::ImageLayout(&dir)] {
+        let err = reg.put_module(&wrong, &zip, None, target).unwrap_err();
+        assert!(err.to_string().contains("does not match module path"));
+        let published = reg.put_module(&mv, &zip, None, target).unwrap();
+        assert_eq!(published.tag, version);
+    }
+    let index: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("index.json")).unwrap()).unwrap();
+    assert_eq!(
+        index["manifests"][0]["annotations"]["org.opencontainers.image.ref.name"],
+        version
+    );
+    std::fs::remove_dir_all(home).unwrap();
+
+    let err = reg
+        .put_module(&mv, &zip, None, PublishTarget::Registry)
+        .unwrap_err();
+    assert!(err.to_string().contains("invalid OCI request"));
 }
 
 #[test]

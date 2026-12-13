@@ -264,6 +264,32 @@ impl Resolver {
         h
     }
 
+    /// Validate the final OCI reference before the client uses it in a request.
+    /// The lexical resolver also serves `cue mod resolve` and tag enumeration.
+    pub(crate) fn resolve_module(&self, mv: &module::Version) -> Result<Option<Location>> {
+        let Some(loc) = self.resolve(mv.base_path(), mv.version()) else {
+            return Ok(None);
+        };
+        if loc.tag.is_empty() {
+            return Err(Error::Resolve(format!(
+                "module {mv} unexpectedly resolved to empty tag"
+            )));
+        }
+        let reason = if !module::is_oci_repository(&loc.repository) {
+            "name invalid: invalid repository name"
+        } else if !is_valid_tag(&loc.tag) {
+            // Go's ocirequest.Parse returns errNotFound for a manifest
+            // reference that is neither a tag nor a digest.
+            "404 Not Found: page not found"
+        } else {
+            return Ok(Some(loc));
+        };
+        Err(Error::Resolve(format!(
+            "module {mv} in registry {:?}: invalid OCI request: {reason}",
+            loc.host
+        )))
+    }
+
     /// `ResolveToLocation`: the location of `module_path` (no major version) at `version`;
     /// `None` if the module routes to `none`.
     pub fn resolve(&self, module_path: &str, version: &str) -> Option<Location> {
@@ -480,6 +506,26 @@ mod tests {
     fn loc(r: &Resolver, m: &str, v: &str) -> Option<(String, bool, String, String)> {
         r.resolve(m, v)
             .map(|l| (l.host, l.insecure, l.repository, l.tag))
+    }
+
+    #[test]
+    fn resolved_module_checks_oci_repository_and_tag() {
+        let r = Resolver::from_cue_registry("registry.example").unwrap();
+        let mv = module::Version::parse("foo@v1.0.0").unwrap();
+        let loc = r.resolve_module(&mv).unwrap().unwrap();
+        assert_eq!(loc.repository, "foo");
+        assert_eq!(loc.tag, "v1.0.0");
+        let bad = module::Version::parse("example.com/../foo@v1.0.0").unwrap();
+        assert!(
+            r.resolve_module(&bad)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid repository name")
+        );
+        let long = module::Version::parse(&format!("foo@v1.0.0-{}", "x".repeat(128))).unwrap();
+        assert!(r.resolve_module(&long).is_err());
+        let main = module::Version::new("example.com/foo@v1", "").unwrap();
+        assert!(r.resolve_module(&main).is_err());
     }
 
     #[test]

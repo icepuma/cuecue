@@ -19,38 +19,37 @@ impl Version {
     /// `NewVersion`: `path` may omit the major version when `version` is concrete.
     pub fn new(path: &str, version: &str) -> Result<Self> {
         let mut path = path.to_owned();
-        if version.is_empty() || version == "none" {
+        if path == "local" {
+            if !version.is_empty() {
+                return Err(Error::Resolve("module 'local' cannot have version".into()));
+            }
+        } else if version.is_empty() || version == "none" {
             let (base, _, ok) = split_path_version(&path);
             if !ok {
-                return Err(invalid_path("module", &path, "path has no major version"));
+                return Err(Error::Resolve(format!(
+                    "path {path:?} has no major version"
+                )));
             }
             if base == "local" {
-                return Err(invalid_path(
-                    "module",
-                    &path,
-                    "module 'local' cannot have version",
-                ));
+                return Err(Error::Resolve("module 'local' cannot have version".into()));
             }
         } else {
             if !semver::is_valid(version) {
-                return Err(invalid_version(
-                    version,
-                    format!("version (of module {path:?}) is not well formed"),
-                ));
+                return Err(Error::Resolve(format!(
+                    "version {version:?} (of module {path:?}) is not well formed"
+                )));
             }
             if semver::canonical(version) != version {
-                return Err(invalid_version(
-                    version,
-                    format!("version (of module {path:?}) is not canonical"),
-                ));
+                return Err(Error::Resolve(format!(
+                    "version {version:?} (of module {path:?}) is not canonical"
+                )));
             }
             let maj = semver::major(version);
             match split_path_version(&path) {
                 (_, vmaj, true) if vmaj != maj => {
-                    return Err(invalid_version(
-                        version,
-                        format!("mismatched major version suffix in {path:?}"),
-                    ));
+                    return Err(Error::Resolve(format!(
+                        "mismatched major version suffix in {path:?} (version {version})"
+                    )));
                 }
                 (_, _, true) => {}
                 _ => path = format!("{path}@{maj}"),
@@ -67,19 +66,22 @@ impl Version {
         })
     }
 
-    /// `ParseVersion`: parses `path@vX.Y.Z` with a canonical version.
+    /// `ParseVersion` requires a canonical version. It leaves path validation
+    /// to the cache or registry that uses it. Use [`Self::new`] to check both.
     pub fn parse(s: &str) -> Result<Self> {
         let (base, vers, ok) = split_path_version(s);
         if !ok {
-            return Err(invalid_path("module", s, "invalid module path@version"));
+            return Err(Error::Resolve(format!("invalid module path@version {s:?}")));
         }
         if semver::canonical(vers) != vers {
-            return Err(invalid_version(
-                vers,
-                format!("module version in {s:?} is not canonical"),
-            ));
+            return Err(Error::Resolve(format!(
+                "module version in {s:?} is not canonical"
+            )));
         }
-        Version::new(&format!("{base}@{}", semver::major(vers)), vers)
+        Ok(Self::unchecked(
+            format!("{base}@{}", semver::major(vers)),
+            vers.to_owned(),
+        ))
     }
 
     pub(crate) fn unchecked(path: String, version: String) -> Self {
@@ -491,6 +493,43 @@ mod tests {
             "a.com/b@v0"
         );
         assert!(Version::parse("a.com/b@v0.1").is_err());
+    }
+
+    #[test]
+    fn parse_version_checks_only_the_version() {
+        let v = Version::parse("foo@v1.0.0").unwrap();
+        assert_eq!(v.path(), "foo@v1");
+        assert_eq!(v.to_string(), "foo@v1.0.0");
+        assert!(Version::new("foo", "v1.0.0").is_err());
+        for arg in ["foo", "foo@"] {
+            assert_eq!(
+                Version::parse(arg).unwrap_err().to_string(),
+                format!("invalid module path@version {arg:?}")
+            );
+        }
+        for arg in ["foo@v1", "foo@bad", "foo@v1.0.0+build"] {
+            assert_eq!(
+                Version::parse(arg).unwrap_err().to_string(),
+                format!("module version in {arg:?} is not canonical")
+            );
+        }
+    }
+
+    #[test]
+    fn replacement_paths_require_a_major_version() {
+        for path in ["foo", "example.com/foo"] {
+            assert_eq!(
+                Version::new(path, "").unwrap_err().to_string(),
+                format!("path {path:?} has no major version")
+            );
+        }
+        assert_eq!(Version::new("local", "").unwrap().path(), "local");
+        for (path, version) in [("local", "v1.0.0"), ("local@v1", "")] {
+            assert_eq!(
+                Version::new(path, version).unwrap_err().to_string(),
+                "module 'local' cannot have version"
+            );
+        }
     }
 
     #[test]

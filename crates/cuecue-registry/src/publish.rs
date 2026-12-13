@@ -88,16 +88,21 @@ impl Registry {
     ) -> Result<Published> {
         let fail = |m: String| Error::Publish(format!("cannot put module \"{mv}\": {m}"));
         let checked = check_module(mv, zip).map_err(fail)?;
-        let loc = self
-            .resolver()
-            .resolve(mv.base_path(), mv.version())
-            .ok_or_else(|| {
-                fail(format!(
-                    "cannot resolve {} (version {:?}) to registry: no registry configured for module",
-                    mv.base_path(),
-                    mv.version()
-                ))
-            })?;
+        // Go's publishRegistryShim records the tag locally for dry runs and
+        // image layouts. Only a registry push constructs an OCI request.
+        let loc = match target {
+            PublishTarget::Registry => self.resolver().resolve_module(mv)?,
+            PublishTarget::DryRun | PublishTarget::ImageLayout(_) => {
+                self.resolver().resolve(mv.base_path(), mv.version())
+            }
+        }
+        .ok_or_else(|| {
+            fail(format!(
+                "cannot resolve {} (version {:?}) to registry: no registry configured for module",
+                mv.base_path(),
+                mv.version()
+            ))
+        })?;
         let mut out = Published {
             host: loc.host.clone(),
             insecure: loc.insecure,

@@ -366,8 +366,8 @@ pub(crate) fn parse_raw(data: &[u8], default_lang: Option<&str>) -> Result<ModFi
             "cannot find schema suitable for reading module file with language version {lang:?}"
         )));
     };
-    let mut mf =
-        decode(&value, schema).map_err(|e| err(format!("invalid module file value: {e}")))?;
+    // Go's newCUEError adds a prefix only for explicit schema error() calls.
+    let mut mf = decode(&value, schema).map_err(err)?;
     if mf.language.is_none() {
         mf.language = Some(lang);
     }
@@ -404,7 +404,7 @@ fn decode(value: &Lit, schema: &str) -> Result<ModFile, String> {
             }
             ("source", _) if !has_source => {
                 return Err(
-                    "source: not allowed at this language version; need at least v0.9.0-alpha.0"
+                    "invalid module file: source: not allowed at this language version; need at least v0.9.0-alpha.0"
                         .into(),
                 );
             }
@@ -470,7 +470,7 @@ fn decode_dep(path: &str, d: &Lit, has_replace: bool) -> Result<Dep, String> {
             ("replaceWith", Lit::String(s)) if has_replace => dep.replace_with.clone_from(s),
             ("replaceWith", _) if !has_replace => {
                 return Err(format!(
-                    "deps.{path:?}.replaceWith: not allowed at this language version; need at least v0.17.0"
+                    "invalid module file: deps.{path:?}.replaceWith: not allowed at this language version; need at least v0.17.0"
                 ));
             }
             ("v" | "default" | "replaceWith", _) => {

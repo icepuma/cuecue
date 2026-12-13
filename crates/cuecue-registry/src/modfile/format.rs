@@ -35,11 +35,7 @@ pub(super) fn emit_field(out: &mut Vec<Line>, indent: usize, key: String, depth:
             }
             out.push(Line::Raw(format!("{}}}", "\t".repeat(indent))));
         }
-        Lit::Struct(_) | Lit::List(_) => out.push(Line::Raw(format!(
-            "{}{key} {}",
-            "\t".repeat(indent),
-            render_inline(v)
-        ))),
+        // Empty structs and inline lists align with adjacent values.
         _ => out.push(Line::Field {
             indent,
             key,

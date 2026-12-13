@@ -146,10 +146,7 @@ impl Registry {
             module: name.clone(),
             host: None,
         };
-        let loc = self
-            .resolver
-            .resolve(mv.base_path(), mv.version())
-            .ok_or_else(not_found)?;
+        let loc = self.resolver.resolve_module(mv)?.ok_or_else(not_found)?;
         let m = self
             .client
             .get_manifest(&loc, &name)?
