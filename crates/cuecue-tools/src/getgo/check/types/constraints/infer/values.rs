@@ -193,17 +193,21 @@ impl<'a> Ty<'a> {
                 ..self.clone()
             }),
             Expr::Selector { x, sel } if self.member(self.x) => {
-                let base = self.at(x).single(seen)?;
+                let (base, type_expr) = self.at(x).receiver(seen)?;
                 match base.select(&sel.name, &self.pkg.import_path)? {
-                    Selection::Field(ty, addressable) => Actual {
+                    Selection::Field(_, ty, addressable) if !type_expr => Actual {
                         addressable,
                         ..typed(ty)
                     },
                     Selection::Method(method) => typed(Self {
-                        signature: Some(method.sig?),
+                        signature: Some(method.sig),
+                        receiver: type_expr
+                            .then(|| std::rc::Rc::new((base.ty, method.receiver_name))),
                         ..method.owner
                     }),
-                    Selection::Pointer | Selection::Ambiguous => return None,
+                    Selection::Field(..) | Selection::Pointer | Selection::Ambiguous => {
+                        return None;
+                    }
                 }
             }
             Expr::Ident(_) | Expr::Selector { .. } => {

@@ -17,15 +17,14 @@ struct Node<'a> {
 pub(super) fn check(
     e: &Extractor<'_>,
     pkg: &Package,
-    applications: &super::types::Applications<'_>,
+    checks: &super::types::Checks<'_>,
+    names: &super::Names<'_>,
     errors: &mut Vec<String>,
 ) {
     let mut nodes = Vec::new();
     let mut ids = BTreeMap::new();
-    let mut names = BTreeSet::new();
     for file in &pkg.files {
         for d in &file.ast.decls {
-            names.extend(package_names(d).map(|id| id.name.as_str()));
             let Decl::Gen { tok, specs, .. } = d else {
                 continue;
             };
@@ -74,7 +73,7 @@ pub(super) fn check(
         {
             node.deps.clone_from(&prev.deps);
         } else {
-            references(e, pkg, applications, node, &ids, &names, errors);
+            references(e, pkg, checks, node, &ids, names, errors);
         }
         for &j in &node.deps {
             users[j].push(i);
@@ -106,17 +105,9 @@ pub(super) fn check(
 // keeps its keys, but a keyed struct field is not a value reference.
 fn visit(expr: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
     ast::inspect_exprs(expr, &mut |x| match x {
-        Expr::CompositeLit { typ, elts, .. } => {
-            let indexed = matches!(
-                typ.as_deref(),
-                Some(Expr::ArrayType { .. } | Expr::MapType { .. })
-            );
+        Expr::CompositeLit { elts, .. } => {
             for elt in elts {
-                if !indexed && let Expr::KeyValue { value, .. } = elt {
-                    visit(value, f);
-                } else {
-                    visit(elt, f);
-                }
+                visit(elt, f);
             }
             false
         }
@@ -149,13 +140,49 @@ fn exports(pkg: &Package) -> impl Iterator<Item = &str> {
         .filter(|name| exported(name))
 }
 
+pub(super) fn declared(
+    pkg: &Package,
+    file: &File,
+    dots: &[&Package],
+    names: &super::Names<'_>,
+    name: &str,
+) -> bool {
+    names.contains_key(name)
+        || (name == "C" && pkg.cgo_files.contains(&file.name))
+        || (exported(name) && dots.iter().any(|dep| exports(dep).any(|n| n == name)))
+}
+
+pub(super) fn is_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "append"
+            | "cap"
+            | "clear"
+            | "close"
+            | "complex"
+            | "copy"
+            | "delete"
+            | "imag"
+            | "len"
+            | "make"
+            | "max"
+            | "min"
+            | "new"
+            | "panic"
+            | "print"
+            | "println"
+            | "real"
+            | "recover"
+    )
+}
+
 fn references(
     e: &Extractor<'_>,
     pkg: &Package,
-    applications: &super::types::Applications<'_>,
+    checks: &super::types::Checks<'_>,
     node: &mut Node<'_>,
     ids: &BTreeMap<&str, usize>,
-    names: &BTreeSet<&str>,
+    names: &super::Names<'_>,
     errors: &mut Vec<String>,
 ) {
     let file = node.file;
@@ -170,8 +197,13 @@ fn references(
             })
     };
     visit(node.expr, &mut |expr| {
+        if checks.field_keys.contains(&std::ptr::from_ref(expr)) {
+            return false;
+        }
         if matches!(expr, Expr::Index { .. } | Expr::IndexList { .. })
-            && applications.contains_key(&(file.name.as_str(), expr.pos()))
+            && checks
+                .applications
+                .contains_key(&(file.name.as_str(), expr.pos()))
         {
             return false;
         }
@@ -202,10 +234,10 @@ fn references(
             ));
             return false;
         }
-        if let Expr::Selector { sel, .. } = expr
-            && let Some(message) = super::types::selector_error(e, pkg, file, expr)
+        if let Some((pos, message)) =
+            super::types::selector_error(e, pkg, file, expr, &checks.invalid)
         {
-            errors.push(format!("{}: {message}", position(sel.pos())));
+            errors.push(format!("{}: {message}", position(pos)));
         }
         let Expr::Ident(id) = expr else {
             return true;
@@ -222,10 +254,7 @@ fn references(
             ));
             return false;
         }
-        if names.contains(name)
-            || (name == "C" && pkg.cgo_files.contains(&file.name))
-            || (exported(name) && dots.iter().any(|dep| exports(dep).any(|n| n == name)))
-        {
+        if declared(pkg, file, &dots, names, name) {
             return false;
         }
         let direct =
@@ -238,23 +267,19 @@ fn references(
                 "use of untyped nil in variable declaration".to_owned()
             }
             "true" | "false" | "nil" | "iota" => return false,
-            "append" | "cap" | "clear" | "close" | "complex" | "copy" | "delete" | "imag"
-            | "len" | "make" | "max" | "min" | "new" | "panic" | "print" | "println" | "real"
-            | "recover" => {
+            n if is_builtin(n) => {
                 if !direct {
                     return false;
                 }
                 format!("{name} (built-in) must be called")
             }
-            n if e.target.basic(n).is_some() || n == "comparable" => {
-                if !direct {
-                    return false;
-                }
-                format!("{n} (type) is not an expression")
-            }
+            n if e.target.basic(n).is_some() || n == "comparable" => return false,
             _ => format!("undefined: {name}"),
         };
         errors.push(format!("{}: {message}", position(id.pos())));
+        if let Some(args) = checks.argument_errors.get(&std::ptr::from_ref(expr)) {
+            errors.extend_from_slice(args);
+        }
         false
     });
 }

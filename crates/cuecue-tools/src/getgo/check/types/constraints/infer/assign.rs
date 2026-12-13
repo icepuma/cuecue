@@ -145,14 +145,39 @@ pub(super) fn check(call: &Ty<'_>, arg: &Actual<'_>, want: &Ty<'_>) -> Result<()
     }) {
         constant(&s, &text, kind, actual)
     } else {
-        let mode = if matches!(arg.x.unparen(), Expr::Ident(_)) {
+        format!("{s} ({})", arg.description())
+    };
+    Err(error(desc, want, &cause))
+}
+
+impl Actual<'_> {
+    pub(super) fn description(&self) -> String {
+        let mode = if self.addressable {
             "variable"
         } else {
             "value"
         };
-        format!("{s} ({mode} of type {})", actual.text())
-    };
-    Err(error(desc, want, &cause))
+        let ty = &self.ty;
+        let kind = if ty.named().is_some() {
+            let base = ty.underlying();
+            let what = match base.x {
+                Expr::ArrayType { len: None, .. } => "slice",
+                Expr::ArrayType { .. } => "array",
+                Expr::StructType { .. } => "struct",
+                Expr::Star { .. } => "pointer",
+                Expr::FuncType(_) => "func",
+                Expr::MapType { .. } => "map",
+                Expr::ChanType { .. } => "chan",
+                _ if base.interface() => "interface",
+                Expr::Ident(n) => &n.name,
+                _ => "",
+            };
+            format!("{what} ")
+        } else {
+            String::new()
+        };
+        format!("{mode} of {kind}type {}", ty.text())
+    }
 }
 
 fn constant(s: &str, text: &str, kind: Option<&str>, ty: &Ty<'_>) -> String {

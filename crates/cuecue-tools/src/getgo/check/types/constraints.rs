@@ -32,6 +32,8 @@ struct Ty<'a> {
     origin: &'a Package,
     scope: Option<usize>,
     signature: Option<&'a crate::go::ast::FuncType>,
+    // T.M has an explicit first parameter in the caller's package and scope.
+    receiver: Option<Rc<(Ty<'a>, &'a str)>>,
     e: &'a Extractor<'a>,
     pkg: &'a Package,
     file: &'a File,
@@ -39,6 +41,65 @@ struct Ty<'a> {
     invalid: &'a BTreeSet<*const Expr>,
     bounds: Rc<Bounds<'a>>,
     args: Rc<BTreeMap<&'a str, Ty<'a>>>,
+}
+
+pub(super) fn underlying_expr<'a>(
+    e: &'a Extractor<'a>,
+    pkg: &'a Package,
+    file: &'a File,
+    t: &'a Expr,
+    invalid: &'a BTreeSet<*const Expr>,
+) -> &'a Expr {
+    Ty::new(e, pkg, file, t, invalid).underlying().x
+}
+
+// A nested map or array element can omit its literal type. Carry its
+// element type down so struct labels never enter name resolution.
+pub(super) fn field_keys(
+    e: &Extractor,
+    pkg: &Package,
+    file: &File,
+    t: &Expr,
+    elts: &[Expr],
+    keys: &mut BTreeSet<*const Expr>,
+) {
+    fn walk(ty: &Ty<'_>, elts: &[Expr], keys: &mut BTreeSet<*const Expr>) {
+        let mut ty = ty.underlying();
+        if let Expr::Star { x, .. } = ty.x {
+            ty = ty.at(x).underlying();
+        }
+        let nested = |t, value: &Expr, keys: &mut BTreeSet<_>| {
+            if let Expr::CompositeLit {
+                typ: None, elts, ..
+            } = value
+            {
+                walk(&ty.at(t), elts, keys);
+            }
+        };
+        for elt in elts {
+            let (key, value) = match elt {
+                Expr::KeyValue { key, value, .. } => (Some(key.as_ref()), value.as_ref()),
+                _ => (None, elt),
+            };
+            match ty.x {
+                Expr::ArrayType { elt, .. } => nested(elt, value, keys),
+                Expr::MapType {
+                    key: k, value: v, ..
+                } => {
+                    if let Some(key) = key {
+                        nested(k, key, keys);
+                    }
+                    nested(v, value, keys);
+                }
+                _ => {
+                    if let Some(key) = key {
+                        keys.insert(std::ptr::from_ref(key));
+                    }
+                }
+            }
+        }
+    }
+    walk(&Ty::new(e, pkg, file, t, &BTreeSet::new()), elts, keys);
 }
 
 pub(super) fn parameters(list: &FieldList) -> impl Iterator<Item = (&str, &Expr)> {
@@ -58,6 +119,7 @@ impl<'a> Ty<'a> {
         }
         Self {
             signature: None,
+            receiver: None,
             x: x.unparen(),
             ..self.clone()
         }
@@ -79,6 +141,7 @@ impl<'a> Ty<'a> {
             invalid,
             scope: None,
             signature: None,
+            receiver: None,
             bounds: Rc::default(),
             args: Rc::default(),
         }
@@ -439,6 +502,7 @@ impl<'a> Ty<'a> {
 pub(super) enum Check<'a> {
     Assignment(&'a str, Option<&'a Expr>, &'a Expr),
     Call(&'a Expr),
+    MakeSizes(&'a [Expr]),
     Value(&'a Expr),
     Key(&'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
@@ -502,6 +566,7 @@ impl Pending<'_> {
         match self.check {
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => c.call(t),
+            Check::MakeSizes(sizes) => c.make_sizes(sizes),
             Check::Value(t) => c.value(t),
             Check::Key(t) => c.map_key(t),
             Check::Arguments(p, f, l, a) => c.verify(p, f, l, a),

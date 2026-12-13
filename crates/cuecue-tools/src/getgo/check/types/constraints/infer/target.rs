@@ -10,10 +10,29 @@ impl Context<'_> {
             Expr::Call { fun, .. } => fun.unparen(),
             x => x,
         };
+        let dest = target.map(|x| self.ty(x));
+        if let Some(dest) = &dest
+            && !matches!(v.x, Expr::Call { .. })
+            && let Some(arg) = v.single(&mut BTreeSet::new())
+            && arg.ty.signature.is_none_or(|sig| sig.type_params.is_none())
+            && (arg.addressable || matches!(v.x, Expr::Selector { .. }) && arg.untyped.is_none())
+        {
+            if let Some(cause) = assign::failure(&arg.ty, dest) {
+                self.error(
+                    v.x.pos(),
+                    format!(
+                        "cannot use {} ({}) as {} value in variable declaration{cause}",
+                        self.file.expression(value),
+                        arg.description(),
+                        dest.text()
+                    ),
+                );
+            }
+            return;
+        }
         let Some((mut owner, sig)) = v.function(fun, &mut BTreeSet::new()) else {
             return;
         };
-        let dest = target.map(|x| self.ty(x));
         let result = if matches!(v.x, Expr::Call { .. }) {
             let Some(dest) = dest.as_ref() else { return };
             let Some(arg) = v.single(&mut BTreeSet::new()) else {

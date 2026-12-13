@@ -3,6 +3,7 @@
 mod arity;
 mod assign;
 mod bindings;
+mod make;
 use bindings::explicit_arguments;
 mod target;
 mod values;
@@ -25,57 +26,13 @@ struct Actual<'a> {
     addressable: bool,
 }
 
-impl<'a> Actual<'a> {
-    fn select(&self, name: &str, pkg: &str) -> Option<Selection<'a>> {
-        methods::select(&self.ty, self.addressable, |n, path| {
-            name == n && (crate::getgo::exported(n) || path == pkg)
-        })
-    }
-}
-
-pub(in crate::getgo::check) fn selector_error(
-    e: &super::Extractor,
-    pkg: &super::Package,
-    file: &super::File,
-    expr: &Expr,
-) -> Option<String> {
-    let Expr::Selector { x, sel } = expr else {
-        return None;
-    };
-    let invalid = BTreeSet::new();
-    let base = Ty::new(e, pkg, file, x, &invalid);
-    let arg = base.single(&mut BTreeSet::new())?;
-    let typ = if let Some(kind) = arg.untyped {
-        format!("untyped {kind}")
-    } else if sel.name == "_"
-        || matches!(arg.ty.expand(true).x,Expr::Ident(n) if arg.ty.named().is_none() && e.target.basic(&n.name).is_some() && n.name!="error")
-    {
-        arg.ty.text()
-    } else {
-        let name = &sel.name;
-        return match arg.select(name, &pkg.import_path) {
-            Some(Selection::Pointer) => Some(format!(
-                "cannot call pointer method {name} on {}",
-                arg.ty.text()
-            )),
-            Some(Selection::Ambiguous) => {
-                Some(format!("ambiguous selector {}.{name}", file.expression(x)))
-            }
-            _ => None,
-        };
-    };
-    Some(format!(
-        "{}.{} undefined (type {typ} has no field or method {})",
-        file.expression(x),
-        sel.name,
-        sel.name
-    ))
-}
+mod selector;
+pub(in crate::getgo::check) use selector::selector_error;
 
 impl Context<'_> {
     pub(super) fn call(&mut self, expr: &Expr) {
-        let call = self.ty(expr);
         let Expr::Call { fun, .. } = expr else { return };
+        let call = self.ty(expr);
         let mut seen = BTreeSet::new();
         let Some((owner, sig)) = call.function(fun, &mut seen) else {
             return;
@@ -108,6 +65,13 @@ struct Inference<'a> {
 }
 
 impl<'a> Ty<'a> {
+    fn params(&self, sig: &'a FuncType) -> impl Iterator<Item = Self> {
+        self.receiver
+            .iter()
+            .map(|recv| recv.0.clone())
+            .chain(components(&sig.params).map(|t| self.at(t)))
+    }
+
     fn infer(
         &self,
         mut owner: Self,
@@ -142,7 +106,7 @@ impl<'a> Ty<'a> {
             };
             actual.extend(values);
         }
-        let mut formals: Vec<_> = components(&sig.params).collect();
+        let mut formals: Vec<_> = owner.params(sig).collect();
         let mut generic = Vec::new();
         for (i, arg) in actual.iter_mut().enumerate() {
             let Some(params) = arg.ty.signature.and_then(|s| s.type_params.as_ref()) else {
@@ -163,34 +127,33 @@ impl<'a> Ty<'a> {
             state.register(&mut arg.ty, params, i + 1);
             generic.push((i, params));
         }
-        arity::check(self, &owner, &formals, &actual)?;
+        arity::check(self, &formals, &actual)?;
         // A spread passes the entire slice. Only ordinary variadic
         // calls expand the last formal into individual element types.
         if *ellipsis == token::NO_POS
-            && let Some(Expr::Ellipsis { elt: Some(elt), .. }) = formals.last().copied()
+            && let Some(Expr::Ellipsis { elt: Some(elt), .. }) = formals.last().map(|t| t.x)
         {
             formals.pop();
-            formals.resize(actual.len(), elt);
+            formals.resize(actual.len(), owner.at(elt));
         }
         let callee = list.filter(|_| owner.scope.is_some());
         if !state.slots.is_empty() {
             let name = self.at(fun).text();
             let error = |msg: String| (self.x.pos(), format!("in call to {name}, {msg}"));
-            for (&formal, arg) in formals.iter().zip(&actual) {
+            for (formal, arg) in formals.iter().zip(&actual) {
                 if arg.untyped.is_some() {
                     continue;
                 }
-                let ty = owner.at(formal);
-                if !ty.uses_parameters() && arg.ty.scope.is_none() {
+                if !formal.uses_parameters() && arg.ty.scope.is_none() {
                     continue;
                 }
-                if !state.unify(&ty, &arg.ty) {
-                    let mut inferred = owner.clone();
+                if !state.unify(formal, &arg.ty) {
+                    let mut inferred = formal.clone();
                     if owner.scope.is_some() {
                         inferred.args = state.partial(0);
                     }
-                    let found = inferred.at(formal).text();
-                    let expected = ty.text();
+                    let found = inferred.at(formal.x).text();
+                    let expected = formal.text();
                     let tail = if state.bound.is_empty() {
                         let names = callee
                             .into_iter()
@@ -223,13 +186,13 @@ impl<'a> Ty<'a> {
             // Compute the maximum untyped kind for each declared parameter
             // before applying defaults to slots shared by multiple parameters.
             let mut defaults: BTreeMap<&str, &Actual<'a>> = BTreeMap::new();
-            for (&formal, arg) in formals.iter().zip(&actual) {
+            for (formal, arg) in formals.iter().zip(&actual) {
                 let Some(kind) = arg.untyped else { continue };
-                let Expr::Ident(id) = formal.unparen() else {
+                let Expr::Ident(id) = formal.x.unparen() else {
                     continue;
                 };
                 let n = id.name.as_str();
-                let Some(slot) = state.slot(&owner.at(formal)) else {
+                let Some(slot) = state.slot(formal) else {
                     continue;
                 };
                 if kind == "nil" || state.bound.contains_key(&slot) {
@@ -267,8 +230,12 @@ impl<'a> Ty<'a> {
                 state.finish(&mut actual[i].ty, params).map_err(&error)?;
             }
         }
-        for (&formal, arg) in formals.iter().zip(&actual) {
-            assign::check(self, arg, &owner.at(formal))?;
+        for (formal, arg) in formals.iter().zip(&actual) {
+            if formal.scope == Some(0) {
+                assign::check(self, arg, &owner.at(formal.x))?;
+            } else {
+                assign::check(self, arg, formal)?;
+            }
         }
         if let Some(list) = list {
             owner.verify_inferred(list, explicit, self.x.pos())?;
@@ -380,8 +347,12 @@ impl<'a> Inference<'a> {
         };
         let pair = |a: &'a FieldList, b: &'a FieldList| components(a).zip(components(b));
         if variadic(f) != variadic(g)
-            || f.params.num_fields() != g.params.num_fields()
-            || !pair(&f.params, &g.params).all(|(x, y)| self.unify(&l.at(x), &r.at(y)))
+            || f.params.num_fields() + usize::from(l.receiver.is_some())
+                != g.params.num_fields() + usize::from(r.receiver.is_some())
+            || !l
+                .params(f)
+                .zip(r.params(g))
+                .all(|(x, y)| self.unify(&x, &y))
         {
             return false;
         }
@@ -444,8 +415,10 @@ impl<'a> Inference<'a> {
                 _ => None,
             })
         };
-        if let (Some(f), Some(g)) = (signature(&l), signature(&r)) {
-            return self.signatures(&l, f, &r, g);
+        match (signature(&l), signature(&r)) {
+            (Some(f), Some(g)) => return self.signatures(&l, f, &r, g),
+            (None, None) => {}
+            _ => return false,
         }
         match (l.x, r.x) {
             (

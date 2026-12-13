@@ -3,8 +3,7 @@ use super::{Actual, Expr, Ty, token};
 
 pub(super) fn check(
     call: &Ty<'_>,
-    owner: &Ty<'_>,
-    formals: &[&Expr],
+    formals: &[Ty<'_>],
     actual: &[Actual<'_>],
 ) -> Result<(), (token::Pos, String)> {
     let Expr::Call {
@@ -17,7 +16,7 @@ pub(super) fn check(
     else {
         unreachable!("arity check requires a call");
     };
-    let variadic = matches!(formals.last(), Some(Expr::Ellipsis { .. }));
+    let variadic = matches!(formals.last().map(|t| t.x), Some(Expr::Ellipsis { .. }));
     let spread = *ellipsis != token::NO_POS;
     let count = actual.len();
     if spread {
@@ -66,9 +65,9 @@ pub(super) fn check(
     }
     let want = formals
         .iter()
-        .map(|t| match t {
-            Expr::Ellipsis { elt: Some(x), .. } => format!("...{}", owner.at(x).text()),
-            _ => owner.at(t).text(),
+        .map(|t| match t.x {
+            Expr::Ellipsis { elt: Some(x), .. } => format!("...{}", t.at(x).text()),
+            _ => t.text(),
         })
         .collect::<Vec<_>>()
         .join(", ");

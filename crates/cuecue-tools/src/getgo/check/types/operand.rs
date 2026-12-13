@@ -1,0 +1,331 @@
+//! In an expression, conversions, method expressions and the first argument
+//! to make or new can have types as operands. Ordinary values cannot.
+use super::{
+    Checker, Expr, Extractor, FieldList, File, FuncType, Package, Spec, application, exported,
+};
+use crate::go::{ast, token};
+use std::{collections::BTreeSet, fmt::Write as _};
+
+fn declared_type<'a>(
+    e: &'a Extractor<'_>,
+    pkg: &'a Package,
+    file: &File,
+    x: &Expr,
+) -> Option<&'a Spec> {
+    match x {
+        Expr::Ident(n) => pkg
+            .type_spec(&n.name)
+            .or_else(|| {
+                if !exported(&n.name) {
+                    return None;
+                }
+                file.dot_imports(e)
+                    .into_iter()
+                    .find_map(|p| p.type_spec(&n.name))
+            })
+            .map(|(_, spec)| spec),
+        Expr::Selector { x, sel } => {
+            let path = file.imports.get(file.text(x))?;
+            e.packages
+                .get(path)?
+                .type_spec(&sel.name)
+                .map(|(_, spec)| spec)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn is_type(e: &Extractor<'_>, pkg: &Package, file: &File, mut x: &Expr) -> bool {
+    loop {
+        x = x.unparen();
+        match x {
+            Expr::ArrayType { .. }
+            | Expr::MapType { .. }
+            | Expr::StructType { .. }
+            | Expr::ChanType { .. }
+            | Expr::FuncType(_)
+            | Expr::InterfaceType { .. } => return true,
+            Expr::Star { x: base, .. } => x = base,
+            Expr::Index { .. } | Expr::IndexList { .. } => x = application(x).0,
+            Expr::Ident(n) if e.target.basic(&n.name).is_some() || n.name == "comparable" => {
+                return !file.imports.contains_key(&n.name)
+                    && pkg.value_decl(&n.name).is_none()
+                    && super::function(pkg, &n.name).is_none();
+            }
+            Expr::Selector { x, sel }
+                if sel.name == "Pointer"
+                    && file
+                        .imports
+                        .get(file.text(x))
+                        .is_some_and(|p| p == "unsafe") =>
+            {
+                return true;
+            }
+            _ => return declared_type(e, pkg, file, x).is_some(),
+        }
+    }
+}
+
+impl<'a> Checker<'a, '_> {
+    pub(super) fn unresolved_callee(&self, fun: &'a Expr) -> Option<&'a Expr> {
+        use super::super::initializers::{declared, is_builtin};
+        let mut root = fun.unparen();
+        while let Expr::Selector { x, .. } = root {
+            root = x.unparen();
+        }
+        let Expr::Ident(id) = root else { return None };
+        let name = id.name.as_str();
+        let known = self.file.imports.contains_key(name)
+            || self.bounds.contains_key(name)
+            || declared(self.pkg, self.file, &self.dots, self.names, name)
+            || is_builtin(name)
+            || self.e.target.basic(name).is_some()
+            || matches!(name, "true" | "false" | "nil" | "iota" | "_" | "comparable");
+        (!known).then_some(root)
+    }
+
+    pub(super) fn composite_type(&mut self, t: &'a Expr) {
+        let before = self.errors.len();
+        self.var_type(t);
+        if self.errors.len() == before
+            && !matches!(
+                super::constraints::underlying_expr(
+                    self.e,
+                    self.pkg,
+                    self.file,
+                    t,
+                    &BTreeSet::new()
+                ),
+                Expr::ArrayType { .. } | Expr::StructType { .. } | Expr::MapType { .. }
+            )
+        {
+            self.error(
+                t.pos(),
+                format!(
+                    "invalid composite literal type {}",
+                    self.file.type_expression(t)
+                ),
+            );
+        }
+    }
+
+    pub(super) fn make(&mut self, call: &'a Expr) {
+        let Expr::Call {
+            args,
+            ellipsis,
+            rparen,
+            ..
+        } = call
+        else {
+            return;
+        };
+        if *ellipsis != token::NO_POS {
+            self.error(
+                *ellipsis,
+                "invalid operation: invalid use of ... with built-in make",
+            );
+            return;
+        }
+        let Some((typ, sizes)) = args.split_first() else {
+            self.error(
+                *rparen,
+                "invalid operation: not enough arguments for make() (expected 1, found 0)",
+            );
+            return;
+        };
+        if !is_type(self.e, self.pkg, self.file, typ) {
+            self.error(
+                typ.pos(),
+                format!("{} is not a type", self.file.expression(typ)),
+            );
+            return;
+        }
+        let before = self.errors.len();
+        self.type_operand(typ, false);
+        if self.errors.len() != before {
+            return;
+        }
+        let min = match super::constraints::underlying_expr(
+            self.e,
+            self.pkg,
+            self.file,
+            typ,
+            &BTreeSet::new(),
+        ) {
+            Expr::ArrayType { len: None, .. } => 2,
+            Expr::MapType { .. } | Expr::ChanType { .. } => 1,
+            _ => {
+                self.error(
+                    typ.pos(),
+                    format!(
+                        "invalid argument: cannot make {}: type must be slice, map, or channel",
+                        self.file.type_expression(typ)
+                    ),
+                );
+                return;
+            }
+        };
+        if !(min..=min + 1).contains(&args.len()) {
+            self.error(
+                call.pos(),
+                format!(
+                    "invalid operation: {} expects {min} or {} arguments; found {}",
+                    self.file.expression(call),
+                    min + 1,
+                    args.len()
+                ),
+            );
+            return;
+        }
+        for size in sizes {
+            self.initializer(size);
+        }
+        if self.errors.len() == before {
+            self.defer(super::constraints::Check::MakeSizes(sizes));
+        }
+    }
+
+    pub(super) fn value_or_type(&mut self, expr: &'a Expr) {
+        if is_type(self.e, self.pkg, self.file, expr) {
+            self.type_operand(expr, false);
+        } else {
+            self.initializer(expr);
+        }
+    }
+
+    pub(super) fn type_operand(&mut self, expr: &'a Expr, need_value: bool) {
+        let mut base = expr.unparen();
+        while let Expr::Star { x, .. } = base {
+            base = x.unparen();
+        }
+        let before = self.errors.len();
+        // Parentheses around a generic name force Go to check the
+        // operand before it can apply the following index.
+        if let Expr::Paren { x, .. } = application(base).0 {
+            self.type_operand(x, false);
+            if self.errors.len() == before {
+                self.error(
+                    base.pos(),
+                    format!(
+                        "invalid operation: {} ({} is not a generic type)",
+                        self.file.expression(base),
+                        self.file.expression(x)
+                    ),
+                );
+            }
+            return;
+        }
+        if let Some(Spec::Type {
+            type_params: Some(_),
+            ..
+        }) = declared_type(self.e, self.pkg, self.file, base)
+        {
+            self.error(
+                base.pos(),
+                format!(
+                    "cannot use generic type {} without instantiation",
+                    self.file.expression(base)
+                ),
+            );
+            return;
+        }
+        self.typ(expr);
+        // A failed instantiation has no type. A composite type with an
+        // invalid component still denotes a type in go/types.
+        if need_value
+            && (before == self.errors.len()
+                || !matches!(base, Expr::Index { .. } | Expr::IndexList { .. }))
+        {
+            self.error(
+                expr.pos(),
+                format!(
+                    "{} (type) is not an expression",
+                    self.file.type_expression(expr)
+                ),
+            );
+        }
+    }
+}
+
+impl File {
+    // go/types.WriteExpr keeps parentheses, groups field names and omits tags.
+    fn type_expression(&self, x: &Expr) -> String {
+        let ty = |x: &Expr| self.type_expression(x);
+        match x {
+            Expr::Paren { x, .. } => format!("({})", ty(x)),
+            Expr::Star { x, .. } => format!("*{}", ty(x)),
+            Expr::ArrayType { len, elt, .. } => format!(
+                "[{}]{}",
+                len.as_deref()
+                    .map_or_else(String::new, |l| self.expression(l)),
+                ty(elt)
+            ),
+            Expr::MapType { key, value, .. } => format!("map[{}]{}", ty(key), ty(value)),
+            Expr::ChanType { dir, value, .. } => {
+                let prefix = match *dir {
+                    ast::SEND => "chan<-",
+                    ast::RECV => "<-chan",
+                    _ => "chan",
+                };
+                format!("{prefix} {}", ty(value))
+            }
+            Expr::StructType { fields, .. } => {
+                format!("struct{{{}}}", self.field_expressions(fields, "; ", false))
+            }
+            Expr::InterfaceType { methods, .. } => format!(
+                "interface{{{}}}",
+                self.field_expressions(methods, "; ", true)
+            ),
+            Expr::FuncType(f) => format!("func{}", self.signature_expression(f)),
+            Expr::Ellipsis { elt: Some(x), .. } => format!("...{}", ty(x)),
+            Expr::Index { .. } | Expr::IndexList { .. } => {
+                let (base, args) = application(x);
+                format!(
+                    "{}[{}]",
+                    ty(base),
+                    args.iter().map(ty).collect::<Vec<_>>().join(", ")
+                )
+            }
+            _ => self.expression(x),
+        }
+    }
+
+    fn field_expressions(&self, list: &FieldList, separator: &str, interface: bool) -> String {
+        list.list
+            .iter()
+            .filter_map(|field| {
+                let typ = field.typ.as_ref()?;
+                let mut s = field
+                    .names
+                    .iter()
+                    .map(|n| n.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if interface && let Expr::FuncType(sig) = typ {
+                    s.push_str(&self.signature_expression(sig));
+                } else {
+                    if !s.is_empty() {
+                        s.push(' ');
+                    }
+                    s.push_str(&self.type_expression(typ));
+                }
+                Some(s)
+            })
+            .collect::<Vec<_>>()
+            .join(separator)
+    }
+
+    fn signature_expression(&self, sig: &FuncType) -> String {
+        let mut out = format!("({})", self.field_expressions(&sig.params, ", ", false));
+        if let Some(results) = &sig.results {
+            let text = self.field_expressions(results, ", ", false);
+            if results.num_fields() == 1 && results.list[0].names.is_empty() {
+                out.push(' ');
+                out.push_str(&text);
+            } else if !text.is_empty() {
+                let _ = write!(out, " ({text})");
+            }
+        }
+        out
+    }
+}

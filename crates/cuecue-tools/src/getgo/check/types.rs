@@ -1,11 +1,13 @@
 //! Resolve names in Go type positions. An index in a value expression can
 //! be an ordinary subscript, and generic functions can infer omitted arguments.
 mod constraints;
+mod operand;
 use super::application;
 use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, exported, token};
 use crate::go::ast::FuncType;
 pub(in crate::getgo) use constraints::render_constraint;
 pub(super) use constraints::selector_error;
+use operand::is_type;
 use std::rc::Rc;
 use token::Token;
 
@@ -13,12 +15,23 @@ use token::Token;
 // that distinction for the initializer and recursive type checks.
 pub(super) type Applications<'a> = super::BTreeMap<(&'a str, token::Pos), bool>;
 
+#[derive(Default)]
+pub(super) struct Checks<'a> {
+    pub(super) invalid: super::BTreeSet<*const Expr>,
+    pub(super) field_keys: super::BTreeSet<*const Expr>,
+    pub(super) applications: Applications<'a>,
+    // A reference may be evaluated again while resolving a cycle.
+    // Report argument errors after its missing callee on each visit.
+    pub(super) argument_errors: super::BTreeMap<*const Expr, Vec<String>>,
+}
+
 pub(super) fn check<'a>(
     e: &'a Extractor<'a>,
     pkg: &'a Package,
     errors: &mut Vec<String>,
-) -> Applications<'a> {
-    let mut applications = Applications::new();
+    names: &super::Names<'_>,
+) -> Checks<'a> {
+    let mut checks = Checks::default();
     let mut delayed = Vec::new();
     for file in &pkg.files {
         let mut c = Checker {
@@ -26,16 +39,34 @@ pub(super) fn check<'a>(
             pkg,
             file,
             dots: file.dot_imports(e),
-            applications: &mut applications,
+            checks: &mut checks,
+            names,
             bounds: Rc::default(),
             errors,
             delayed: &mut delayed,
+            inherited: None,
         };
         for decl in &file.ast.decls {
             match decl {
-                Decl::Gen { specs, .. } => {
+                Decl::Gen { tok, specs, .. } => {
+                    let mut last = &[][..];
                     for spec in specs {
                         c.spec(spec);
+                        if *tok == Token::Const
+                            && let Spec::Value {
+                                names, values, typ, ..
+                            } = spec
+                        {
+                            if values.is_empty() && typ.is_none() {
+                                for (name, value) in names.iter().zip(last) {
+                                    c.inherited = Some(name.pos());
+                                    c.initializer(value);
+                                }
+                                c.inherited = None;
+                            } else {
+                                last = values.as_slice();
+                            }
+                        }
                     }
                 }
                 Decl::Func { recv, typ, .. } => {
@@ -53,20 +84,22 @@ pub(super) fn check<'a>(
         }
     }
     // Resolve every type name before expanding aliases or type sets.
-    let invalid = super::cycles::check(pkg, &applications, errors);
+    checks.invalid = super::cycles::check(pkg, &checks.applications, errors);
     for task in delayed {
-        task.run(e, pkg, &invalid, errors);
+        task.run(e, pkg, &checks.invalid, errors);
     }
-    applications
+    checks
 }
 
 struct Checker<'a, 'b> {
+    inherited: Option<token::Pos>,
     e: &'a Extractor<'a>,
     pkg: &'a Package,
     file: &'a File,
     dots: Vec<&'a Package>,
     bounds: Rc<constraints::Bounds<'a>>,
-    applications: &'b mut Applications<'a>,
+    checks: &'b mut Checks<'a>,
+    names: &'b super::Names<'b>,
     errors: &'b mut Vec<String>,
     delayed: &'b mut Vec<constraints::Pending<'a>>,
 }
@@ -132,6 +165,7 @@ fn parameter_declarations(owner: &File, list: &FieldList) -> String {
 
 impl<'a> Checker<'a, '_> {
     fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
+        let pos = self.inherited.unwrap_or(pos);
         self.errors
             .push(format!("{}: {msg}", self.file.positions.position(pos)));
     }
@@ -282,7 +316,8 @@ impl<'a> Checker<'a, '_> {
                 let before = self.errors.len();
                 self.named(t);
                 if matches!(t, Expr::Index { .. } | Expr::IndexList { .. }) {
-                    self.applications
+                    self.checks
+                        .applications
                         .insert((&self.file.name, t.pos()), before == self.errors.len());
                 }
             }
@@ -356,11 +391,25 @@ impl<'a> Checker<'a, '_> {
                 let name = self.file.text(x);
                 let Some(path) = self.file.imports.get(name) else {
                     if name != "C" || self.pkg.cgo_files.is_empty() {
-                        if self.pkg.type_spec(name).is_some() || self.bounds.contains_key(name) {
+                        if self.bounds.contains_key(name)
+                            || self.pkg.value_decl(name).is_some()
+                            || function(self.unqualified(name), name).is_some()
+                            || is_type(self.e, self.pkg, self.file, x)
+                            || matches!(name, "true" | "false" | "nil")
+                        {
                             self.error(
                                 sel.pos(),
-                                format!("{} is not a type", self.file.text(base)),
+                                format!("{} is not a type", self.file.expression(base)),
                             );
+                        } else if super::initializers::is_builtin(name) {
+                            self.error(
+                                sel.pos(),
+                                format!("invalid use of {name} (built-in) in selector expression"),
+                            );
+                        } else if name == "_" {
+                            self.error(x.pos(), "cannot use _ as value or type");
+                        } else if name == "iota" {
+                            self.error(x.pos(), "cannot use iota outside constant declaration");
                         } else {
                             self.error(x.pos(), format!("undefined: {name}"));
                         }
@@ -525,23 +574,52 @@ impl<'a> Checker<'a, '_> {
         } else if before == self.errors.len() && got == want {
             self.defer(constraints::Check::Arguments(pkg, owner, params, args));
         }
-        self.applications
+        self.checks
+            .applications
             .insert((&self.file.name, expr.pos()), before == self.errors.len());
         true
     }
 
     fn initializer(&mut self, x: &'a Expr) {
         crate::go::ast::inspect_exprs(x, &mut |expr| {
+            if is_type(self.e, self.pkg, self.file, expr) {
+                self.type_operand(expr, true);
+                return false;
+            }
             match expr {
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {
-                        self.var_type(t);
+                        self.composite_type(t);
+                        constraints::field_keys(
+                            self.e,
+                            self.pkg,
+                            self.file,
+                            t,
+                            elts,
+                            &mut self.checks.field_keys,
+                        );
                     }
                     for elt in elts {
-                        self.initializer(elt);
+                        if let Expr::KeyValue { key, value, .. } = elt
+                            && self
+                                .checks
+                                .field_keys
+                                .contains(&std::ptr::from_ref(key.as_ref()))
+                        {
+                            self.initializer(value);
+                        } else {
+                            self.initializer(elt);
+                        }
                     }
                 }
                 Expr::FuncLit { typ, .. } => self.signature(typ),
+                Expr::Selector { x, .. } => {
+                    // A type before a selector denotes a method expression.
+                    if !is_type(self.e, self.pkg, self.file, x) {
+                        return true;
+                    }
+                    self.type_operand(x, false);
+                }
                 Expr::TypeAssert { x, typ, .. } => {
                     self.initializer(x);
                     if let Some(t) = typ {
@@ -553,10 +631,34 @@ impl<'a> Checker<'a, '_> {
                     let start = self.delayed.len();
                     let indexed = self.indexed(fun.unparen(), true);
                     if !indexed {
-                        self.initializer(fun);
+                        self.value_or_type(fun);
                     }
-                    for arg in args {
-                        self.initializer(arg);
+                    // An invalid callee still requires name and type
+                    // resolution in every argument (go/types.Checker.use).
+                    if let Some(root) = self.unresolved_callee(fun) {
+                        let at = self.errors.len();
+                        for arg in args {
+                            self.value_or_type(arg);
+                        }
+                        if self.errors.len() > at {
+                            self.checks
+                                .argument_errors
+                                .insert(std::ptr::from_ref(root), self.errors.split_off(at));
+                        }
+                        return false;
+                    }
+                    let builtin = self.pkg.builtin(fun);
+                    if builtin == Some("make") {
+                        self.make(expr);
+                        return false;
+                    }
+                    let invalid = self.errors.len() != before;
+                    for (i, arg) in args.iter().enumerate() {
+                        if invalid || i == 0 && builtin == Some("new") {
+                            self.value_or_type(arg);
+                        } else {
+                            self.initializer(arg);
+                        }
                     }
                     if before == self.errors.len()
                         && (indexed
@@ -567,12 +669,6 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
                 Expr::Index { .. } | Expr::IndexList { .. } => return !self.indexed(expr, false),
-                Expr::ArrayType { .. }
-                | Expr::MapType { .. }
-                | Expr::StructType { .. }
-                | Expr::ChanType { .. }
-                | Expr::FuncType(_)
-                | Expr::InterfaceType { .. } => self.typ(expr),
                 _ => return true,
             }
             false

@@ -1207,6 +1207,8 @@ const GO_DECLARATIONS: &[(&str, bool)] = &[
 
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
+    const TYPE_EXPR: &[(&str, bool)] = include!("getgo/typeexpr.rs");
+    const EXPRESSIONS: &[(&str, bool)] = include!("getgo/expressions.rs");
     const METHODS: &[(&str, bool)] = include!("getgo/methods.rs");
     const HIGHER: &[(&str, bool)] = include!("getgo/higher.rs");
     const INFERENCE: &[(&str, bool)] = include!("getgo/inference.rs");
@@ -1224,6 +1226,8 @@ fn get_go_declarations() -> std::io::Result<()> {
         .iter()
         .chain(CONSTRAINTS)
         .chain(INFERENCE)
+        .chain(TYPE_EXPR)
+        .chain(EXPRESSIONS)
         .chain(METHODS)
         .chain(HIGHER)
     {

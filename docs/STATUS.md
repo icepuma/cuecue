@@ -290,8 +290,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       when Go assigns conflicting defaults in map iteration order.
 - [x] Compare 25 method cases. Check pointer receivers, embedded methods,
       generic receivers, method values, interfaces and function fields.
+- [x] Compare 117 method expression and selector cases. Check explicit
+      receivers, method values, promoted fields and the error interface.
+- [x] Compare 185 operand cases. Check type expressions, nested literal
+      keys, make argument counts, integer sizes and capacity bounds.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
-      method expressions and diagnostics for invalid expressions.
+      conversions and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
 - [x] Load CUE packages with editor overlays. Resolve definitions, references and rename edits across module imports. Refresh diagnostics after edits and file changes.
 - [x] Support immediate and deferred code actions. Add, remove and toggle struct braces. Organize imports with scope and comment tracking. Use the same bounded text diff for formatting and actions.

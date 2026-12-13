@@ -5,10 +5,14 @@ use crate::getgo::{
     check::{application, embedded},
     exported,
 };
-use crate::go::ast::FuncType;
+use crate::go::{
+    ast::{Field, FuncType, Ident},
+    token::NO_POS,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
+    sync::LazyLock,
 };
 
 type Methods<'a> = BTreeMap<&'a str, Ty<'a>>;
@@ -38,7 +42,19 @@ pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) 
         }
         out
     };
-    let mut s = format!("({})", types(&sig.params).join(", "));
+    let mut params = types(&sig.params);
+    if let Some(recv) = &owner.receiver {
+        let (ty, name) = recv.as_ref();
+        let text = if canonical {
+            ty.key()
+        } else if sig.params.list.first().is_some_and(|p| !p.names.is_empty()) {
+            format!("{name} {}", ty.text())
+        } else {
+            ty.text()
+        };
+        params.insert(0, text);
+    }
+    let mut s = format!("({})", params.join(", "));
     if let Some(results) = &sig.results {
         match types(results).as_slice() {
             [] => (),
@@ -57,31 +73,51 @@ pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) 
 }
 
 pub(super) struct Method<'a> {
-    name: &'a str,
+    pub(super) name: &'a str,
+    pub(super) receiver_name: &'a str,
     pub(super) owner: Ty<'a>,
-    pub(super) sig: Option<&'a FuncType>,
+    pub(super) sig: &'a FuncType,
 }
 
 impl<'a> Method<'a> {
     fn from_field(name: &'a str, field: &Ty<'a>) -> Option<Self> {
-        let sig = match field.x {
-            Expr::FuncType(sig) => Some(sig.as_ref()),
-            Expr::Ident(n) if n.name == "error" => None,
+        // The predeclared error interface has no source declaration. Its
+        // result is the predeclared string, even when a local type hides it.
+        static ERROR_METHOD: LazyLock<FuncType> = LazyLock::new(|| FuncType {
+            func: NO_POS,
+            type_params: None,
+            params: FieldList::default(),
+            results: Some(FieldList {
+                list: vec![Field {
+                    doc: None,
+                    names: Vec::new(),
+                    typ: Some(Expr::Ident(Ident {
+                        name_pos: NO_POS,
+                        name: "string".into(),
+                    })),
+                    tag: None,
+                    comment: None,
+                }],
+                ..FieldList::default()
+            }),
+        });
+        let (owner, sig) = match field.x {
+            Expr::FuncType(sig) => (field.clone(), sig.as_ref()),
+            Expr::Ident(n) if n.name == "error" => {
+                (field.rebind(field.pkg, field.file, field.x), &*ERROR_METHOD)
+            }
             _ => return None,
         };
         Some(Self {
             name,
-            owner: field.clone(),
+            receiver_name: "_",
+            owner,
             sig,
         })
     }
 
     fn signature(&self, canonical: bool) -> String {
-        // The predeclared error interface has no source declaration.
-        let Some(sig) = self.sig else {
-            return "() string".into();
-        };
-        signature(&self.owner, sig, canonical)
+        signature(&self.owner, self.sig, canonical)
     }
 
     fn failure(&self, have: Option<Self>) -> Option<String> {
@@ -123,7 +159,7 @@ pub(super) fn missing_in_set<'a>(
 }
 
 pub(super) enum Selection<'a> {
-    Field(Ty<'a>, bool),
+    Field(&'a str, Ty<'a>, bool),
     Pointer,
     Ambiguous,
     Method(Method<'a>),
@@ -176,8 +212,13 @@ fn declared<'a>(
             }
             return Some(Selection::Method(Method {
                 name: &name.name,
+                receiver_name: recv
+                    .list
+                    .first()
+                    .and_then(|f| f.names.first())
+                    .map_or("_", |id| id.name.as_str()),
                 owner,
-                sig: Some(typ),
+                sig: typ,
             }));
         }
     }
@@ -202,6 +243,11 @@ pub(super) fn select<'a>(
     addressable: bool,
     matches: impl Fn(&str, &str) -> bool + Copy,
 ) -> Option<Selection<'a>> {
+    // A selected method is a function. Its receiver syntax cannot
+    // contribute fields or methods to that function.
+    if actual.signature.is_some() {
+        return None;
+    }
     let mut level = vec![(actual.clone(), addressable)];
     let mut seen = BTreeSet::new();
     while !level.is_empty() {
@@ -213,6 +259,9 @@ pub(super) fn select<'a>(
             if let Expr::Star { x, .. } = ty.x.unparen() {
                 indirect = true;
                 ty = ty.at(x).expand(true);
+                if ty.underlying().interface() {
+                    continue;
+                }
             }
             if let Some((pkg, name)) = ty.named() {
                 let id = (pkg.import_path.as_str(), name);
@@ -234,12 +283,13 @@ pub(super) fn select<'a>(
                         for f in &fields.list {
                             let Some(t) = &f.typ else { continue };
                             let embed = f.names.is_empty().then_some(t);
-                            if f.names
+                            if let Some(id) = f
+                                .names
                                 .iter()
                                 .chain(embed.and_then(embedded))
-                                .any(|id| matches(&id.name, &base.pkg.import_path))
+                                .find(|id| matches(&id.name, &base.pkg.import_path))
                             {
-                                hit = Some(Selection::Field(base.at(t), indirect));
+                                hit = Some(Selection::Field(&id.name, base.at(t), indirect));
                                 break;
                             }
                             if let Some(x) = embed {
@@ -283,7 +333,7 @@ pub(super) fn implementation<'a>(
     let Selection::Method(have) = lookup(actual, &want, false)? else {
         return None;
     };
-    Some((have.owner, have.sig?))
+    Some((have.owner, have.sig))
 }
 
 pub(super) fn missing<'a>(actual: &Ty<'a>, required: &Methods<'a>) -> Option<String> {

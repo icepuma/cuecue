@@ -822,60 +822,110 @@ impl<'a> Writer<'a> {
             });
             return None;
         };
-        let (kind, value, integer) = match constant {
-            Constant::Num(n) => {
-                let fraction = &n.n % &n.d != IBig::ZERO;
-                let integer = !fraction
-                    && !matches!(
-                        typ.and_then(|t| t.basic(self.e)),
-                        Some("float32" | "float64" | "complex64" | "complex128")
-                    );
-                let v = &n.n / &n.d;
-                if integer
-                    && let Ok(value) = u64::try_from(&v)
-                    && value < (1u64 << (self.e.target.word().size * 8 - 1))
-                {
-                    return Some(value);
-                }
-                let value = n.diagnostic();
-                (if n.float { "float" } else { "int" }, value, integer)
+        match self.e.checked_bound(s.file, x, &constant, typ, keyed) {
+            Ok(value) => Some(value),
+            Err(msg) => {
+                self.constant_error = Some(msg);
+                None
             }
-            Constant::Complex(re, im) => (
-                "complex",
-                format!("({} + {}i)", re.diagnostic(), im.diagnostic()),
-                false,
-            ),
-            Constant::Bool(b) => ("bool", b.to_string(), false),
-            Constant::Str(v) => ("string", quote(&String::from_utf8_lossy(&v)), false),
-        };
-        let source = s.file.expression(x);
-        let desc = constant_description(typ, kind, &value, &source);
-        let pos = s.file.positions.position(x.pos());
-        self.constant_error = Some(if keyed && !integer && typ.is_none() && kind == "float" {
-            format!("{pos}: {source} ({desc}) truncated to int")
-        } else if keyed && !integer {
-            format!("{pos}: invalid argument: index {source} ({desc}) must be integer")
-        } else if keyed && value.starts_with('-') {
-            let desc = if typ.is_some() {
-                desc
-            } else if value == source {
-                "constant of type int".into()
-            } else {
-                format!("constant {value} of type int")
-            };
-            format!("{pos}: invalid argument: index {source} ({desc}) must not be negative")
-        } else if keyed {
-            format!("{pos}: {source} ({desc}) overflows int")
-        } else if !integer {
-            format!("{pos}: array length {source} ({desc}) must be integer")
-        } else {
-            format!("{pos}: invalid array length {source} ({desc})")
-        });
-        None
+        }
     }
 }
 
 impl super::Extractor<'_> {
+    // Unlike an array length, a make size may be a nonconstant integer.
+    // The caller checks such operands by type.
+    pub(in crate::getgo) fn index_constant(
+        &self,
+        pkg: &crate::getgo::Package,
+        file: &crate::getgo::File,
+        x: &Expr,
+    ) -> Result<Option<u64>, String> {
+        if matches!(x.unparen(), Expr::Ident(n) if n.name == "nil" && pkg.value_decl("nil").is_none())
+        {
+            return Err(format!(
+                "{}: cannot convert nil to type int",
+                file.positions.position(x.pos())
+            ));
+        }
+        let mut writer = Writer::empty_for(self, pkg);
+        let value = writer.evaluate(Scope { pkg, file }, x, 0, &mut BTreeSet::new());
+        if let Some(msg) = writer.constant_error {
+            return Err(msg);
+        }
+        value
+            .map(|(v, typ)| self.checked_bound(file, x, &v, typ, true))
+            .transpose()
+    }
+
+    fn checked_bound(
+        &self,
+        file: &crate::getgo::File,
+        x: &Expr,
+        constant: &Constant,
+        typ: Option<ConstantType<'_>>,
+        keyed: bool,
+    ) -> Result<u64, String> {
+        let base = typ.and_then(|t| t.basic(self));
+        let number = match constant {
+            Constant::Num(n) if !matches!(base, Some("float32" | "float64")) => Some(n),
+            Constant::Complex(re, im) if typ.is_none() && im.n == IBig::ZERO => Some(re),
+            _ => None,
+        };
+        let integer = number.filter(|n| &n.n % &n.d == IBig::ZERO);
+        let fits = integer.filter(|n| n.representable(self.target.word().size * 8, true).is_ok());
+        if let Some(n) = fits
+            && let Ok(size) = u64::try_from(&n.n / &n.d)
+        {
+            return Ok(size);
+        }
+
+        let source = file.expression(x);
+        let pos = file.positions.position(x.pos());
+        let (kind, value) = constant.diagnostic();
+        let desc = match (typ, base) {
+            (Some(t), Some(name)) if t.name() != name => {
+                format!("constant {value} of {name} type {}", t.name())
+            }
+            _ => constant_description(typ, kind, &value, &source),
+        };
+        if !keyed {
+            return Err(if integer.is_some() {
+                format!("{pos}: invalid array length {source} ({desc})")
+            } else {
+                format!("{pos}: array length {source} ({desc}) must be integer")
+            });
+        }
+
+        // go/types.isValidIndex converts untyped constants to int first.
+        // For typed constants the integer and sign checks precede overflow.
+        if typ.is_none() && fits.is_none() {
+            return Err(match kind {
+                "float" | "complex" => format!("{pos}: {source} ({desc}) truncated to int"),
+                "int" => format!("{pos}: {source} ({desc}) overflows int"),
+                _ => format!("{pos}: cannot convert {source} ({desc}) to type int"),
+            });
+        }
+        let error = |desc: &str, reason: &str| {
+            format!("{pos}: invalid argument: index {source} ({desc}) {reason}")
+        };
+        let Some(n) = integer else {
+            return Err(error(&desc, "must be integer"));
+        };
+        let n = &n.n / &n.d;
+        if n < IBig::ZERO {
+            let desc = if typ.is_some() {
+                desc
+            } else if n.to_string() == source {
+                "constant of type int".into()
+            } else {
+                format!("constant {n} of type int")
+            };
+            return Err(error(&desc, "must not be negative"));
+        }
+        Err(error(&desc, "overflows int"))
+    }
+
     // Use the same exact arithmetic for inferred arguments as for declared
     // constants. Only untyped constants undergo implicit numeric conversion.
     pub(in crate::getgo) fn argument_constant(

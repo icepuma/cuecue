@@ -164,8 +164,8 @@ impl Extractor<'_> {
             }
         }
         members(pkg, errors);
-        let applications = types::check(self, pkg, errors);
-        initializers::check(self, pkg, &applications, errors);
+        let checks = types::check(self, pkg, errors, &package);
+        initializers::check(self, pkg, &checks, &package, errors);
     }
 }
 
