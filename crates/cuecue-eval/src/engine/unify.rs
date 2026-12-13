@@ -855,11 +855,17 @@ impl Engine {
             return;
         }
         let n = x.conjuncts.len();
-        let mut retain = x.parent.is_some_and(|p| {
-            let parent = self.store.v(p);
-            parent.status <= Status::Expanding
-                || parent.extra.as_ref().is_some_and(|e| e.scheduled.is_some())
-        });
+        // A final alternative has a parent for its path, but it is not
+        // a field of that parent. New declarations go to the original
+        // vertex, never to the alternative being finalized.
+        let final_alternative =
+            x.has_choices() && !x.extra.as_ref().is_some_and(|e| e.attempt_only);
+        let mut retain = !final_alternative
+            && x.parent.is_some_and(|p| {
+                let parent = self.store.v(p);
+                parent.status <= Status::Expanding
+                    || parent.extra.as_ref().is_some_and(|e| e.scheduled.is_some())
+            });
         // A selector can finish reading a sibling before the sibling's
         // source has all its conjuncts (Go's addNotify2). Keep that reader
         // available even if its own parent has already finished.
@@ -1345,11 +1351,7 @@ impl Engine {
                 self.add_expr(ctx, y, env, close);
                 self.cur_range = outer;
             }
-            Ir::Disjunction {
-                elems,
-                has_defaults,
-            } => {
-                let (elems, has_defaults) = (elems.clone(), *has_defaults);
+            Ir::Disjunction { .. } => {
                 self.stat_info(ctx, close);
                 // A settled, single shared value stays shared when a term refers to a vertex
                 // (Go: the disjuncts keep or end it on their own). Decided as Go's original
@@ -1358,6 +1360,15 @@ impl Engine {
                 if !self.keep_disjunct_share(ctx, e, close) {
                     self.unshare_ctx(ctx);
                 }
+                // Borrow the terms after updating the node. Each overlay
+                // needs just its selected expression.
+                let Ir::Disjunction {
+                    elems,
+                    has_defaults,
+                } = self.prog.ir(e)
+                else {
+                    unreachable!()
+                };
                 let key = Self::disj_key(ctx, e);
                 if let Some((i, fresh)) = self.choice(ctx.v, key) {
                     if let Some(&(x, _)) = elems.get(i) {
@@ -1388,7 +1399,7 @@ impl Engine {
                 ctx.schedule_disjunction(Disj {
                     key,
                     terms,
-                    has_defaults,
+                    has_defaults: *has_defaults,
                 });
             }
             Ir::Open(x) => {

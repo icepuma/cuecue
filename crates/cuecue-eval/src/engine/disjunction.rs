@@ -33,7 +33,8 @@ struct Comparison {
 /// A result of the cross product so far (Go's disjunct `nodeContext`): the terms chosen,
 /// the default mode (`defaultMode`) and that of the last term (`origDefaultMode`).
 struct Partial {
-    choices: Vec<(DisjKey, u32)>,
+    /// The overlay owns its immutable choices, even when its value forwards.
+    choice_owner: VertexId,
     mode: DefaultMode,
     orig: DefaultMode,
     value: Value,
@@ -114,13 +115,12 @@ impl Engine {
         // declarations enter the same scheduler after this batch.
         let disjs = std::mem::take(&mut ctx.disjunctions);
         let ex = self.store.v(v).extra.as_ref();
-        let base: Vec<_> = ex.map_or_default(|e| e.choices.clone());
         // Within a disjunct, the disjunctions it leaves to later steps of the enclosing cross
         // product stay left out in its own disjuncts.
         let inherited: Vec<DisjKey> = ex.map_or_default(|e| e.deferred.clone());
         let left = ex.map_or(DefaultMode::Maybe, |e| e.left_mode);
         let mut cross = vec![Partial {
-            choices: base.clone(),
+            choice_owner: v,
             mode: left,
             orig: DefaultMode::Maybe,
             value: Value::Vertex(v),
@@ -142,9 +142,16 @@ impl Engine {
             for p in &cross {
                 for (j, (_, marked)) in d.terms.iter().enumerate() {
                     let m = DefaultMode::of_term(d.has_defaults, *marked);
-                    let mut choices = p.choices.clone();
+                    let prior = self
+                        .store
+                        .v(p.choice_owner)
+                        .extra
+                        .as_ref()
+                        .map_or_default(|e| e.choices.as_slice());
+                    let mut choices = Vec::with_capacity(prior.len() + 1);
+                    choices.extend_from_slice(prior);
                     choices.push((d.key, u32::try_from(j).unwrap_or(u32::MAX)));
-                    let dv = self.disjunct_vertex(v, choices.clone(), &deferred, p.mode, !last);
+                    let dv = self.disjunct_vertex(v, choices, &deferred, p.mode, !last);
                     if let Value::Vertex(previous) = p.value
                         && previous != v
                     {
@@ -179,19 +186,6 @@ impl Engine {
                     self.leave_disjunct(v);
                     let created = dv;
                     let dv = self.store.deref(dv);
-                    // A disjunct whose own disjunctions came down to one of its disjuncts
-                    // carries their choices on: like Go's cloned node, later steps keep them
-                    // made.
-                    let choices = match self.store.v(dv).extra.as_ref() {
-                        Some(e)
-                            if self.store.v(dv).is_disjunct
-                                && dv != created
-                                && self.is_ancestor(created, dv) =>
-                        {
-                            e.choices.clone()
-                        }
-                        _ => choices,
-                    };
                     let err = if last {
                         self.hard_error(dv)
                     } else {
@@ -227,8 +221,19 @@ impl Engine {
                         .as_ref()
                         .and_then(|e| e.own_mode);
                     let mode = own.unwrap_or(p.mode);
+                    // A nested disjunction reduced to one alternative
+                    // contributes its own choices to the next product.
+                    let choice_owner = if dv != created
+                        && self.store.v(dv).is_disjunct
+                        && self.store.v(dv).extra.is_some()
+                        && self.is_ancestor(created, dv)
+                    {
+                        dv
+                    } else {
+                        created
+                    };
                     let r = Partial {
-                        choices,
+                        choice_owner,
                         mode,
                         orig: m,
                         // Keep the sharing edge. Evaluation follows it, but the
@@ -247,17 +252,16 @@ impl Engine {
                         let m = r.orig.unify(x.mode);
                         let mode = combine_default2(r.mode, m, left_drops, false);
                         non_maybe |= mode != DefaultMode::Maybe;
-                        let choices = match &x.value {
-                            Value::Vertex(w) => self
-                                .store
-                                .v(self.store.deref(*w))
-                                .extra
-                                .as_ref()
-                                .map_or_else(|| r.choices.clone(), |e| e.choices.clone()),
-                            _ => r.choices.clone(),
+                        let choice_owner = match &x.value {
+                            Value::Vertex(w)
+                                if self.store.v(self.store.deref(*w)).extra.is_some() =>
+                            {
+                                self.store.deref(*w)
+                            }
+                            _ => r.choice_owner,
                         };
                         let x = Partial {
-                            choices,
+                            choice_owner,
                             mode,
                             orig: r.orig,
                             value: x.value,
@@ -951,13 +955,13 @@ impl Engine {
     /// The first error other than a reference cycle in `v` or its member and required
     /// fields, recursively: it eliminates a disjunct (Go's `getErrorAll`). An incomplete
     /// error counts, since a disjunct is evaluated to the end (`{b: y + 1} | {c: 1}`).
-    pub(crate) fn hard_error(&mut self, v: VertexId) -> Option<Arc<Bottom>> {
+    pub(crate) fn hard_error(&self, v: VertexId) -> Option<Arc<Bottom>> {
         self.hard_error_of(v, false)
     }
 
     /// [`Self::hard_error`], leaving out the error of `v` itself where closedness gave it
     /// (`not_allowed`): Go's parent marks the field only after evaluating it.
-    fn hard_error_of(&mut self, v: VertexId, not_allowed: bool) -> Option<Arc<Bottom>> {
+    fn hard_error_of(&self, v: VertexId, not_allowed: bool) -> Option<Arc<Bottom>> {
         let v = self.store.deref(v);
         let x = self.store.v(v);
         if let Some(e) = &x.err
@@ -980,24 +984,23 @@ impl Engine {
         {
             return Some(child.clone());
         }
-        let close_errs = x.extra.as_ref().map_or_default(|e| e.close_errs.clone());
-        let arcs = x.arcs.clone();
+        let close_errs = x.extra.as_ref().map_or_default(|e| e.close_errs.as_slice());
         // Go's `completeAllArcs`: the first error of a field, before `checkTypos` marks the
         // fields closedness does not allow.
         // A fatal error is the vertex's error (`AddChildError` sets the `BaseValue`) and
         // fails the disjunct, so the fields after it are not evaluated (`failsDisjunct`);
         // an incomplete one only joins `ChildErrors`, reported if nothing else is.
         let (mut fatal, mut incomplete) = (None, None);
-        let mut evaluated = Vec::new();
-        for a in arcs {
+        let mut evaluated = x.arcs.as_slice();
+        for (i, &a) in x.arcs.iter().enumerate() {
             if self.store.v(a).arc_type > ArcType::Required {
                 continue;
             }
-            evaluated.push(a);
             let not_allowed = close_errs.iter().any(|(c, _)| *c == a);
             match self.hard_error_of(a, not_allowed) {
                 Some(e) if !e.is_incomplete() => {
                     fatal = Some(e);
+                    evaluated = &x.arcs[..=i];
                     break;
                 }
                 Some(e) => {
@@ -1013,20 +1016,23 @@ impl Engine {
         }
         // `checkTypos` then joins the errors of the fields evaluated so far that closedness
         // does not allow into one, which replaces an error from closedness.
-        let close_errs: Vec<_> = close_errs
-            .into_iter()
-            .filter(|(a, _)| evaluated.contains(a))
-            .collect();
         if close_errs.is_empty() || fatal.as_ref().is_some_and(|e| !e.close_check) {
             return fatal.or(incomplete);
         }
-        let mut errs = close_errs.into_iter().map(|(a, b)| {
-            let mut b = (*b).clone();
-            b.path = Some(self.path_of(a));
-            b.arc()
-        });
-        let mut list = (*errs.next()?).clone();
-        list.children.extend(errs);
+        let mut errs = close_errs
+            .iter()
+            .filter(|(a, _)| {
+                self.store.v(*a).arc_type <= ArcType::Required && evaluated.contains(a)
+            })
+            .map(|(a, b)| {
+                let mut b = (**b).clone();
+                b.path = Some(self.path_of(*a));
+                b
+            });
+        let Some(mut list) = errs.next() else {
+            return fatal.or(incomplete);
+        };
+        list.children.extend(errs.map(Bottom::arc));
         Some(list.arc())
     }
 
