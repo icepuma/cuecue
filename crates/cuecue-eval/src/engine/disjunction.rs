@@ -13,12 +13,12 @@ use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos};
 use crate::kind::{DefaultMode, Kind};
-use crate::store::{ConjExpr, Conjunct, DisjKey, Disjunct, EnvId, Status, VertexId};
+use crate::store::{ConjExpr, Conjunct, DisjKey, Disjunct, EnvId, PatternFilter, Status, VertexId};
 use crate::value::Value;
 
 struct PatternGroup {
     filter: Value,
-    terms: Vec<(ExprId, EnvId)>,
+    terms: Vec<(Option<ExprId>, EnvId)>,
 }
 
 /// Go's `CheckStructural`, with `IgnoreClosedness` and `IgnoreVacuous` when comparing
@@ -880,20 +880,19 @@ impl Engine {
     /// order of first occurrence. Keep the original indices for closedness.
     fn pattern_groups(&mut self, v: VertexId) -> Vec<PatternGroup> {
         let mut groups: Vec<PatternGroup> = Vec::new();
-        let node = self.store.v(v);
-        let fields = node
-            .patterns()
-            .iter()
-            .map(|p| (Some(p.filter), 0, p.value, p.env));
-        let rest = node
+        let patterns = self
+            .store
+            .v(v)
             .checks()
             .into_iter()
-            .flat_map(|e| e.list_rest.iter().zip(&e.list_rest_start))
-            .map(|(&(expr, env, _), &start)| (None, start, expr, env));
-        for (filter, start, expr, env) in fields.chain(rest).collect::<Vec<_>>() {
+            .flat_map(crate::store::Validation::ordered_patterns)
+            .collect::<Vec<_>>();
+        for (filter, expr, env, _) in patterns {
             let filter = match filter {
-                Some(e) => self.eval_expr(e, env),
-                None => Value::Bound(BoundOp::Ge, Arc::new(Value::int(i64::from(start)))),
+                PatternFilter::Field(e) => self.eval_expr(e, env),
+                PatternFilter::List(start) => {
+                    Value::Bound(BoundOp::Ge, Arc::new(Value::int(i64::from(start))))
+                }
             };
             if let Some(group) = groups
                 .iter_mut()
@@ -916,19 +915,23 @@ impl Engine {
         groups
     }
 
-    fn pattern_constraint(&mut self, terms: &[(ExprId, EnvId)]) -> VertexId {
+    fn pattern_constraint(&mut self, terms: &[(Option<ExprId>, EnvId)]) -> VertexId {
         let (expr, env) = terms[0];
-        let v = self.temp_vertex(ConjExpr::Expr(expr), env);
-        self.store
-            .vm(v)
-            .conjuncts
-            .extend(terms[1..].iter().map(|&(e, env)| Conjunct {
-                expr: ConjExpr::Expr(e),
+        let v = self.temp_vertex(self.pattern_expr(expr), env);
+        for &(e, env) in &terms[1..] {
+            let expr = self.pattern_expr(e);
+            self.store.vm(v).conjuncts.push(Conjunct {
+                expr,
                 env,
                 close: crate::store::CloseCtx::default(),
-            }));
+            });
+        }
         self.finalize(v);
         v
+    }
+
+    pub(crate) fn pattern_expr(&self, value: Option<ExprId>) -> ConjExpr {
+        value.map_or_else(|| ConjExpr::value(Value::Top), |e| self.literal_expr(e))
     }
 
     fn equal_patterns(&mut self, x: VertexId, y: VertexId, cmp: &mut Comparison) -> bool {

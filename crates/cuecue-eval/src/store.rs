@@ -240,6 +240,23 @@ pub(crate) struct Pattern {
     pub close: CloseCtx,
 }
 
+/// A list pattern `>=start: value`. Bare ellipses have no value expression.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ListRest {
+    pub start: u32,
+    /// Number of field patterns already registered when this list was evaluated.
+    pub preceding_patterns: usize,
+    pub value: Option<ExprId>,
+    pub env: EnvId,
+    pub close: CloseCtx,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PatternFilter {
+    Field(ExprId),
+    List(u32),
+}
+
 /// Which labels a closedness group allows in one vertex.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Allowed {
@@ -318,15 +335,36 @@ pub(crate) struct Validation {
     pub aliases: Vec<(GroupId, GroupId)>,
     /// Constraints that are not yet satisfied by a concrete value (bounds, validators).
     pub constraints: Vec<(Value, Pos)>,
-    /// `...T` element constraints of open lists.
-    pub list_rest: Vec<(ExprId, EnvId, CloseCtx)>,
-    /// `...T` element constraints with the index they start at.
-    pub list_rest_start: Vec<u32>,
+    pub list_rest: Vec<ListRest>,
     /// The fields closedness does not allow, with their errors: Go's `checkTypos` joins
     /// them into one error of the vertex (`AddChildError`, marked `CloseCheck`).
     pub close_errs: Vec<(VertexId, Arc<Bottom>)>,
     /// The bound or validator that is the [`Vertex::kind_expr`].
     pub kind_constraint: Option<Value>,
+}
+
+impl Validation {
+    /// Go inserts list and field patterns into a single sequence. Keep
+    /// field indices stable for closedness and merge the two on demand.
+    pub(crate) fn ordered_patterns(
+        &self,
+    ) -> impl Iterator<Item = (PatternFilter, Option<ExprId>, EnvId, CloseCtx)> {
+        let mut i = 0;
+        let mut rest = self.list_rest.iter().peekable();
+        std::iter::from_fn(move || {
+            if let Some(r) = rest.next_if(|r| r.preceding_patterns == i) {
+                return Some((PatternFilter::List(r.start), r.value, r.env, r.close));
+            }
+            let p = self.patterns.get(i)?;
+            i += 1;
+            Some((
+                PatternFilter::Field(p.filter),
+                Some(p.value),
+                p.env,
+                p.close,
+            ))
+        })
+    }
 }
 
 /// Additional state for expanded vertices.

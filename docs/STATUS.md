@@ -154,8 +154,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       builtin inference. Test shadowing, hidden names and escaped imports.
 - [x] Compare and format typed paths. Select optional and required definitions,
       hidden fields, indices and wildcards. Test the scope of hidden definitions.
-- [ ] Carry the evaluated filter in pattern selectors. The current pattern
-      marker has no filter text for path formatting.
+- [x] Return evaluated filters, selectors and combined constraints from
+      `Context::pattern_fields`. Schedule list and field patterns in order.
+      Compare 18 cases with Go, including bare and repeated ellipses.
 - [x] Support `Value.Null` with `Context::value_null`. Compare its diagnostics
       and `is_null` with Go for 12 inputs, including defaults and conflicts.
 - [x] Support `Value.Len` on lists, strings and bytes. Open lists return

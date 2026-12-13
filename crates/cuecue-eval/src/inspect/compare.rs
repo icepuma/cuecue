@@ -10,7 +10,7 @@ enum Key<'a> {
     Hidden(Constraint, &'a str, &'a str),
     Index(Constraint, u32),
     Any(Constraint, bool),
-    Pattern(Constraint),
+    Pattern(Constraint, bool),
     Error,
 }
 
@@ -41,7 +41,8 @@ impl<'a> Selector<'a> {
             Self::Index(i) if i <= Self::MAX_INDEX => Key::Index(constraint, i),
             Self::AnyString => Key::Any(constraint, false),
             Self::AnyIndex => Key::Any(constraint, true),
-            Self::Pattern => Key::Pattern(constraint),
+            Self::Pattern => Key::Pattern(constraint, false),
+            Self::Filter(p) => Key::Pattern(constraint, p.is_index),
             _ => Key::Error,
         }
     }

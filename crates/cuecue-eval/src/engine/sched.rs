@@ -15,6 +15,8 @@ use crate::store::{CloseCtx, EnvId, VertexId};
 #[derive(Clone, Debug)]
 pub(crate) enum Task {
     Disjunctions,
+    /// Go schedules pattern constraints alongside list literals.
+    Pattern(crate::store::Pattern),
     /// Go's `handleListVertex` runs after previously scheduled literals.
     ListVertex(VertexId, CloseCtx),
     /// `handleListLit`, `handleResolver` or `handleExpr`, according to the expression kind.
@@ -105,6 +107,15 @@ impl Engine {
         };
         match t {
             Task::Disjunctions => ctx.disjunction_source = source,
+            Task::Pattern(pattern) => {
+                let group = pattern.close.group;
+                let patterns = &mut self.store.vm(ctx.v).checks_mut().patterns;
+                let i = u32::try_from(patterns.len()).unwrap_or(u32::MAX);
+                patterns.push(pattern);
+                if !group.is_none() {
+                    self.declare_pattern(ctx.v, group, i);
+                }
+            }
             Task::ListVertex(w, close) => self.add_computed(ctx, w, close),
             Task::Expr {
                 e,

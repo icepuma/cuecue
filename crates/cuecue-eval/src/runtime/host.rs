@@ -193,7 +193,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn place_result(&mut self, v: VertexId, out: VertexId) -> VertexId {
+    pub(crate) fn place_result(&mut self, v: VertexId, out: VertexId) -> VertexId {
         let input = self.eng.store.v(v);
         let (label, parent) = (input.label, input.parent);
         self.eng.store.vm(out).label = label;
@@ -218,7 +218,7 @@ impl Runtime {
         use crate::{Bottom, ErrCode};
         let w = self.resolved(v);
         let mut name = match sel.unconstrained() {
-            Selector::Pattern => {
+            Selector::Pattern | Selector::Filter(_) => {
                 return Bottom::new(
                     ErrCode::Eval,
                     "cannot look up pattern constraints other than AnyString or AnyIndex",
@@ -298,7 +298,7 @@ impl Runtime {
                     let filter = self.host(Ir::Basic(Kind::STRING)).0;
                     self.struct_of(vec![Decl::Pattern { filter, value: x.0 }])
                 }
-                Selector::Pattern | Selector::OptionalPattern | Selector::RequiredPattern => {
+                s if matches!(s.unconstrained(), Selector::Pattern | Selector::Filter(_)) => {
                     return Err("cannot use pattern selector in FillPath".into());
                 }
                 _ => {

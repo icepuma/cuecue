@@ -248,62 +248,54 @@ impl Runtime {
     /// The pattern constraints of `v` (Go's `PatternConstraints.Pairs[].Constraint`), one
     /// evaluated vertex per distinct pattern holding all its values, in order.
     pub fn pattern_constraints(&mut self, v: VertexId) -> Vec<VertexId> {
+        self.pattern_pairs(v)
+            .into_iter()
+            .map(|(_, constraint)| constraint)
+            .collect()
+    }
+
+    /// Go's Fields(Patterns(true)) in first declaration order. Both the filter
+    /// and its combined constraint have the path of the containing value.
+    pub fn pattern_pairs(&mut self, v: VertexId) -> Vec<(VertexId, VertexId)> {
+        use crate::store::PatternFilter;
+        use crate::value::Value;
+
         let w = self.resolved(v);
-        let ps = self.eng.store.v(w).patterns().to_vec();
+        let Some(checks) = self.eng.store.v(w).checks() else {
+            return Vec::new();
+        };
+        let patterns: Vec<_> = checks.ordered_patterns().collect();
         let mut groups: Vec<(VertexId, Vec<Conj>)> = Vec::new();
-        for p in ps {
-            let f = self.eng.temp_vertex(ConjExpr::Expr(p.filter), p.env);
+        for (filter, expr, env, close) in patterns {
+            let filter = match filter {
+                PatternFilter::Field(e) => ConjExpr::Expr(e),
+                PatternFilter::List(n) => ConjExpr::value(Value::Bound(
+                    crate::ir::BoundOp::Ge,
+                    Value::int(i64::from(n)).into(),
+                )),
+            };
+            let f = self.eng.temp_vertex(filter, env);
             self.eng.finalize(f);
             let c = Conj {
-                expr: self.eng.literal_expr(p.value),
-                env: p.env,
-                close: p.close,
-            };
-            let mut found = false;
-            for (g, cs) in &mut groups {
-                if self.equals(*g, f) {
-                    cs.push(c.clone());
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                groups.push((f, vec![c]));
-            }
-        }
-        // Go's `processListLit` turns `[a, ...T]` into the pattern `>=1: T`; equal patterns
-        // (the same start) share a constraint.
-        let (rest, starts) = self
-            .eng
-            .store
-            .v(w)
-            .checks()
-            .map_or_else(Default::default, |e| {
-                (e.list_rest.clone(), e.list_rest_start.clone())
-            });
-        let mut lists: Vec<(u32, Vec<Conj>)> = Vec::new();
-        for ((t, env, close), n) in rest.into_iter().zip(starts) {
-            let c = Conj {
-                expr: ConjExpr::Expr(t),
+                expr: self.eng.pattern_expr(expr),
                 env,
                 close,
             };
-            match lists.iter_mut().find(|(m, _)| *m == n) {
-                Some((_, cs)) => cs.push(c),
-                None => lists.push((n, vec![c])),
+            if let Some((_, cs)) = groups.iter_mut().find(|(g, _)| self.equals(*g, f)) {
+                cs.push(c);
+            } else {
+                groups.push((f, vec![c]));
             }
         }
-        let label = Label::string(&mut self.eng.int, "*");
-        let lists: Vec<VertexId> = lists
+        let x = self.eng.store.v(v);
+        let (parent, label) = (x.parent, x.label);
+        groups
             .into_iter()
-            .map(|(_, cs)| self.scratch(Some(w), label, cs))
-            .collect();
-        let mut out: Vec<VertexId> = groups
-            .into_iter()
-            .map(|(_, cs)| self.scratch(Some(w), label, cs))
-            .collect();
-        out.extend(lists);
-        out
+            .map(|(f, cs)| {
+                let constraint = self.scratch(parent, label, cs);
+                (self.place_result(v, f), constraint)
+            })
+            .collect()
     }
 
     /// The branches of the disjunctions of `v`, evaluated (Go's `findDisjunctions`): the

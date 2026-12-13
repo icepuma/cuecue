@@ -53,6 +53,17 @@ pub enum Selector<'a> {
     Pattern,
     OptionalPattern,
     RequiredPattern,
+    /// An evaluated pattern from a field iterator.
+    Filter(&'a PatternLabel),
+    OptionalFilter(&'a PatternLabel),
+    RequiredFilter(&'a PatternLabel),
+}
+
+/// The printed filter expression and label type of a pattern selector.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PatternLabel {
+    pub expression: String,
+    pub is_index: bool,
 }
 
 /// A field (or list element) of a struct, as listed by [`Runtime::fields`].
@@ -633,16 +644,7 @@ impl Runtime {
         if !x.is_list || crate::Engine::fixed_length_list(x) {
             return None;
         }
-        let mut conj = Vec::new();
-        if let Some(checks) = x.checks() {
-            for &(e, env, close) in &checks.list_rest {
-                conj.push(Conjunct {
-                    expr: self.eng.literal_expr(e),
-                    env,
-                    close,
-                });
-            }
-        }
+        let mut conj = self.eng.list_tail_conjuncts(w);
         if conj.is_empty() {
             conj.push(self.ellipsis_top(w));
         }

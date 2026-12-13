@@ -398,17 +398,12 @@ impl Engine {
                 Decl::Pattern { filter, value } => {
                     let mut pc = close;
                     pc.set_optional();
-                    let ex = self.store.vm(v).checks_mut();
-                    ex.patterns.push(Pattern {
+                    ctx.queue_task(crate::engine::sched::Task::Pattern(Pattern {
                         filter,
                         value,
                         env: env2,
                         close: pc,
-                    });
-                    let i = u32::try_from(ex.patterns.len() - 1).unwrap_or(u32::MAX);
-                    if !close.group.is_none() {
-                        self.declare_pattern(v, close.group, i);
-                    }
+                    }));
                 }
                 Decl::Ellipsis => {
                     if !close.group.is_none() {

@@ -38,6 +38,6 @@ pub use cuecue_load::{
 pub use cuecue_pkg::builtin_source;
 pub use debug::DebugFlags;
 pub use error::{Diagnostic, Error};
-pub use inspect::{ConjunctInfo, Disjunction, Field, Src};
+pub use inspect::{ConjunctInfo, Disjunction, Field, PatternField, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};
 pub use print::{DefOutput, LinkedTree, PrintOptions};

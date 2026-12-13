@@ -42,6 +42,25 @@ impl Field {
     }
 }
 
+/// A field returned by [`Context::pattern_fields`]. The filter selects
+/// the labels to which the constraint applies.
+#[derive(Clone, Debug)]
+pub struct PatternField {
+    pub filter: Value,
+    pub value: Value,
+    label: cuecue_eval::PatternLabel,
+}
+
+impl PatternField {
+    pub fn selector(&self) -> crate::Selector<'_> {
+        crate::Selector::Filter(&self.label)
+    }
+
+    pub fn is_index(&self) -> bool {
+        self.label.is_index
+    }
+}
+
 /// An unresolved disjunction.
 #[derive(Clone, Debug)]
 pub struct Disjunction {
@@ -532,6 +551,39 @@ impl Context {
     /// its expression.
     pub fn is_disjunction(&mut self, v: Value) -> bool {
         self.rt.is_disjunction(v.0)
+    }
+
+    /// The pattern fields that Go's `Fields(Patterns(true))` yields before
+    /// named fields. Equal filters share a constraint. Lists include a lower
+    /// bound for each ellipsis, even after unification with a fixed list.
+    pub fn pattern_fields(&mut self, v: Value) -> Vec<PatternField> {
+        let pairs = self.rt.pattern_pairs(v.0);
+        let is_index = self.list_info(v).is_some();
+        let opts = crate::PrintOptions {
+            schema: true,
+            hidden: true,
+            optional: true,
+            indent: "\t".into(),
+            ..Default::default()
+        };
+        pairs
+            .into_iter()
+            .map(|(f, x)| {
+                let filter = Value(f, v.1);
+                let expression = self
+                    .print(filter, &opts)
+                    .trim_matches(['\r', '\n'])
+                    .to_owned();
+                PatternField {
+                    filter,
+                    value: Value(x, v.1),
+                    label: cuecue_eval::PatternLabel {
+                        expression,
+                        is_index,
+                    },
+                }
+            })
+            .collect()
     }
 
     /// The pattern constraints of `v`, one value per distinct pattern.

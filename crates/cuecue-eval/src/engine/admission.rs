@@ -945,11 +945,7 @@ impl Engine {
 
     /// Go's `ListTail`: what open list `v` requires of further elements.
     fn list_tail(&mut self, v: VertexId) -> A {
-        let rest = self
-            .store
-            .v(v)
-            .checks()
-            .map_or_else(Vec::new, |e| e.list_rest.clone());
+        let rest = self.list_tail_conjuncts(v);
         if rest.is_empty() {
             return A::Top;
         }
@@ -959,13 +955,7 @@ impl Engine {
         let wx = self.store.vm(w);
         wx.arc_type = ArcType::Member;
         wx.is_disjunct = true;
-        for (e, env, close) in rest {
-            wx.conjuncts.push(crate::store::Conjunct {
-                expr: ConjExpr::Expr(e),
-                env,
-                close,
-            });
-        }
+        wx.conjuncts = rest;
         self.finalize(w);
         self.unwrap_vertex(w)
     }

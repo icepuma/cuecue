@@ -21,7 +21,7 @@ impl<'a> Selector<'a> {
                 | Self::Required(_)
                 | Self::OptionalAnyString
                 | Self::RequiredAnyString
-        )
+        ) || matches!(self, Self::OptionalFilter(p) | Self::RequiredFilter(p) if !p.is_index)
     }
 
     /// Reports whether this selects a definition, including a hidden definition.
@@ -73,6 +73,11 @@ impl<'a> Selector<'a> {
                     let _ = write!(out, "{i}");
                 }
                 Self::AnyString | Self::AnyIndex => out.push_str("[_]"),
+                Self::Filter(p) => {
+                    out.push('[');
+                    out.push_str(&p.expression);
+                    out.push(']');
+                }
                 _ => return None,
             }
             match sel.arc_type() {
@@ -124,14 +129,16 @@ impl<'a> Selector<'a> {
             | Self::OptionalIndex(_)
             | Self::OptionalAnyString
             | Self::OptionalAnyIndex
-            | Self::OptionalPattern => ArcType::Optional,
+            | Self::OptionalPattern
+            | Self::OptionalFilter(_) => ArcType::Optional,
             Self::Required(_)
             | Self::RequiredDefinition(_)
             | Self::RequiredHidden(..)
             | Self::RequiredIndex(_)
             | Self::RequiredAnyString
             | Self::RequiredAnyIndex
-            | Self::RequiredPattern => ArcType::Required,
+            | Self::RequiredPattern
+            | Self::RequiredFilter(_) => ArcType::Required,
             _ => ArcType::Member,
         }
     }
@@ -168,6 +175,11 @@ impl<'a> Selector<'a> {
                 Self::AnyIndex,
                 Self::OptionalAnyIndex,
                 Self::RequiredAnyIndex,
+            ),
+            Self::Filter(p) | Self::OptionalFilter(p) | Self::RequiredFilter(p) => (
+                Self::Filter(p),
+                Self::OptionalFilter(p),
+                Self::RequiredFilter(p),
             ),
             Self::Pattern | Self::OptionalPattern | Self::RequiredPattern => {
                 (Self::Pattern, Self::OptionalPattern, Self::RequiredPattern)
