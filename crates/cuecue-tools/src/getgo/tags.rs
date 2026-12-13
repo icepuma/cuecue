@@ -107,17 +107,25 @@ pub(super) fn attributes(
     }
 }
 
-pub(super) fn expr_name(file: &File, x: &Expr) -> String {
+pub(super) fn expr_name<'a>(
+    file: &File,
+    x: &'a Expr,
+    length: &mut impl FnMut(&'a Expr) -> String,
+) -> String {
     match x {
-        Expr::Star { x, .. } => format!("*{}", expr_name(file, x)),
-        Expr::Paren { x, .. } => expr_name(file, x),
+        Expr::Star { x, .. } => format!("*{}", expr_name(file, x, length)),
+        Expr::Paren { x, .. } => expr_name(file, x, length),
         Expr::ArrayType { len, elt, .. } => format!(
             "[{}]{}",
-            len.as_ref().map_or("", |x| file.text(x)),
-            expr_name(file, elt)
+            len.as_deref().map_or_else(String::new, &mut *length),
+            expr_name(file, elt, length)
         ),
         Expr::MapType { key, value, .. } => {
-            format!("map[{}]{}", expr_name(file, key), expr_name(file, value))
+            format!(
+                "map[{}]{}",
+                expr_name(file, key, length),
+                expr_name(file, value, length)
+            )
         }
         Expr::InterfaceType { methods, .. } if methods.list.is_empty() => "interface{}".into(),
         Expr::InterfaceType { methods, .. } => {
@@ -125,9 +133,9 @@ pub(super) fn expr_name(file: &File, x: &Expr) -> String {
             for f in &methods.list {
                 if let Some(t) = &f.typ {
                     if f.names.is_empty() {
-                        rows.push(expr_name(file, t));
+                        rows.push(expr_name(file, t, length));
                     } else {
-                        rows.push(format!("{}{}", f.names[0].name, expr_name(file, t)));
+                        rows.push(format!("{}{}", f.names[0].name, expr_name(file, t, length)));
                     }
                 }
             }
@@ -145,10 +153,10 @@ pub(super) fn expr_name(file: &File, x: &Expr) -> String {
                         format!(" {}", cuecue_syntax::literal::go_quote(&v))
                     });
                 if f.names.is_empty() {
-                    rows.push(format!("{}{tag}", expr_name(file, t)));
+                    rows.push(format!("{}{tag}", expr_name(file, t, length)));
                 }
                 for n in &f.names {
-                    rows.push(format!("{} {}{tag}", n.name, expr_name(file, t)));
+                    rows.push(format!("{} {}{tag}", n.name, expr_name(file, t, length)));
                 }
             }
             format!("struct{{{}}}", rows.join("; "))

@@ -1,0 +1,95 @@
+package layout
+
+import mem "unsafe"
+
+type header struct {
+	Kind byte
+	ID   uint64
+}
+
+type packet struct {
+	Flag bool
+	header
+	Pair [2]int
+	Name string
+	Data []byte
+	End  struct{}
+}
+
+var p packet
+var nested struct {
+	Code uint16
+	Head header
+}
+
+const (
+	IntSize      = mem.Sizeof(int(0))
+	PointerSize  = mem.Sizeof(uintptr(0))
+	PacketSize   = mem.Sizeof(p)
+	PacketAlign  = mem.Alignof(packet{})
+	HeaderOffset = mem.Offsetof(p.header)
+	IDOffset     = mem.Offsetof(p.ID)
+	NestedOffset = mem.Offsetof(nested.Head.ID)
+	IDAlign      = mem.Alignof(p.ID)
+	PairSize     = mem.Sizeof(p.Pair)
+	NameOffset   = mem.Offsetof(packet{}.Name)
+	EndOffset    = mem.Offsetof(p.End)
+	ArraySize    = mem.Sizeof([3]header{})
+	ArrayAlign   = mem.Alignof([3]header{})
+	InferredSize = mem.Sizeof([...]int{1, 2, 3})
+)
+
+type box[T any] struct {
+	A byte
+	B T
+}
+
+type C[T any] struct {
+	Value box[T]
+}
+
+type counter uint
+type address = uintptr
+
+var packets []packet
+var link *packet
+var rows *[3]uint16
+var count uint16
+
+func read() header { return header{} }
+
+const (
+	NestedBox     = mem.Sizeof(box[box[int]]{})
+	ForwardSize   = mem.Sizeof(C[C[int]]{})
+	ForwardAlign  = mem.Alignof(C[C[int]]{}.Value.B)
+	ForwardOffset = mem.Offsetof(C[C[int]]{}.Value.B.Value.B)
+	BoxMember     = mem.Offsetof(box[uint16]{}.B)
+	Dereferenced  = mem.Sizeof(*link)
+	ArrayElement  = mem.Sizeof(rows[0])
+	SliceElement  = mem.Alignof(packets[0].ID)
+	SliceHeader   = mem.Sizeof(rows[:])
+	FuncSize      = mem.Sizeof(read)
+	ResultSize    = mem.Sizeof(read())
+	ComplexSize   = mem.Sizeof(1 + 2i)
+	NarrowComplex = mem.Sizeof(complex(float32(1), float32(2)))
+	RealPart      = mem.Sizeof(real(1i))
+	Converted     = mem.Sizeof(1.0 + count)
+	NestedSize    = mem.Sizeof(mem.Sizeof(0))
+	Top           = ^uintptr(0)
+	AllBits       = ^uint64(0)
+	CounterMax    = ^counter(0)
+	AddressMax    = ^address(0)
+	ByteMax       = ^byte(0)
+	Shifted       = ^(1 << uint8(2))
+)
+
+type Matrix [IntSize][2 * 3]uint16
+type Record struct {
+	Cells [IntSize]uint16
+}
+
+const (
+	IotaSize  = mem.Sizeof(iota + uint16(1))
+	ZeroAlign = mem.Alignof([0]int64{})
+	KeyedSize = mem.Sizeof([...]int{4: 1, 2})
+)

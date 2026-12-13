@@ -252,7 +252,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       `b11d680` are covered by `f347207a` and `b8847b08`.
 - [x] Run all 92 upstream trim cases in `cargo test -p cuecue-cli --test trim`.
 - [x] Run all 25 upstream `cue get go` scripts. All pass.
-- [ ] Complete Go type checking, constant evaluation and target-specific layout in `get go`.
+- [x] Use the Go target architecture for unsigned constants, array bounds and
+      `unsafe.Sizeof`, `unsafe.Alignof` and `unsafe.Offsetof`. Compare output and
+      errors with Go CUE on Linux for `386` and `amd64`, including nested generic
+      types, pointer embedding and array length overflow.
+- [ ] Complete Go type checking and constant evaluation in `get go`, including
+      type inference for calls and Go diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
 - [ ] Complete language server support for packages, workspace changes, code actions and external validators.
 

@@ -57,6 +57,7 @@ pub(super) struct Writer<'a> {
     aliases: BTreeSet<(&'a str, &'a str)>,
     params: BTreeMap<&'a str, &'a Expr>,
     source: Option<&'a File>,
+    layout_error: Option<String>,
 }
 
 fn basic(x: &Expr) -> Option<&str> {
@@ -79,10 +80,9 @@ fn method_types(file: &File, list: &FieldList) -> Vec<String> {
     list.list
         .iter()
         .flat_map(|f| {
-            let name = f
-                .typ
-                .as_ref()
-                .map_or_else(String::new, |t| tags::expr_name(file, t));
+            let name = f.typ.as_ref().map_or_else(String::new, |t| {
+                tags::expr_name(file, t, &mut |x| file.text(x).to_owned())
+            });
             std::iter::repeat_n(name, f.names.len().max(1))
         })
         .collect()
@@ -270,6 +270,7 @@ impl<'a> Writer<'a> {
             params: BTreeMap::new(),
             aliases: BTreeSet::new(),
             source: None,
+            layout_error: None,
         }
     }
 
@@ -467,7 +468,7 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        Ok(())
+        self.layout_error.take().map_or(Ok(()), Err)
     }
 
     fn excluded(&self, pkg: &Package, name: &str) -> bool {
@@ -548,12 +549,17 @@ impl<'a> Writer<'a> {
             } => self.typ(s, x),
             Expr::StructType { fields, .. } => self.structure(s, fields, false),
             Expr::ArrayType { elt, len, .. } => {
+                let count = if let Some(n) = len {
+                    Some(self.array_bound(s, n, 0, &mut BTreeSet::new(), false)?)
+                } else {
+                    None
+                };
                 if basic(elt) == Some("byte") {
                     return Some("bytes".into());
                 }
                 let elem = self.typ(s, elt)?;
-                Some(if let Some(n) = len {
-                    format!("{} * [{elem}]", s.file.text(n))
+                Some(if let Some(n) = count {
+                    format!("{n} * [{elem}]")
                 } else {
                     format!("[...{elem}]")
                 })
@@ -875,7 +881,10 @@ impl<'a> Writer<'a> {
                 let _ = write!(out, " & {cue}");
             }
         }
-        let mut go_name = tags::expr_name(r.scope.file, r.expr);
+        let mut go_name = tags::expr_name(r.scope.file, r.expr, &mut |n| {
+            self.array_bound(r.scope, n, 0, &mut BTreeSet::new(), false)
+                .map_or_else(String::new, |v| v.to_string())
+        });
         if let Some((p, n)) = r.scope.named(self.e, base)
             && p.import_path != self.pkg.import_path
             && !matches!(base, Expr::Index { .. } | Expr::IndexList { .. })

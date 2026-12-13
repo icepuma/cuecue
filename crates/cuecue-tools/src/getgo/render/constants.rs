@@ -1,4 +1,5 @@
 //! Evaluate Go constants before writing their exact values into the schema.
+mod layout;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Writer, basic, def, exported, quote, token::Token};
 use crate::go::strconv;
 use dashu_int::{IBig, ops::Gcd};
@@ -72,7 +73,27 @@ impl Number {
         };
         Some(Self { n, d, float: true })
     }
+    fn into_integer(self) -> Option<IBig> {
+        if self.d == IBig::ONE {
+            return Some(self.n);
+        }
+        (&self.n % &self.d == IBig::ZERO).then(|| self.n / self.d)
+    }
+
     fn binary(self, op: Token, y: Self) -> Option<Self> {
+        if matches!(op, Token::Shl | Token::Shr) {
+            let shift = usize::try_from(y.into_integer()?).ok()?;
+            // go/types shiftBound, enough for the smallest float64.
+            if shift > 1023 - 1 + 52 {
+                return None;
+            }
+            let n = self.into_integer()?;
+            return Some(Self::int(if op == Token::Shl {
+                n << shift
+            } else {
+                n >> shift
+            }));
+        }
         let float = self.float || y.float;
 
         let (a, b, c, d) = (self.n, self.d, y.n, y.d);
@@ -87,21 +108,6 @@ impl Number {
             Token::And => (a & c, b),
             Token::Xor => (a ^ c, b),
             Token::AndNot => (a & !c, b),
-            Token::Shl | Token::Shr => {
-                let shift = usize::try_from(c).ok()?;
-                // go/types shiftBound, enough for the smallest float64.
-                if shift > 1023 - 1 + 52 {
-                    return None;
-                }
-                (
-                    if op == Token::Shl {
-                        a << shift
-                    } else {
-                        a >> shift
-                    },
-                    b,
-                )
-            }
             _ => return None,
         };
         Some(Self { n, d, float })
@@ -123,6 +129,44 @@ enum Constant {
     Num(Number),
     Str(Vec<u8>),
     Bool(bool),
+}
+
+/// Keep the Go type until arithmetic is complete. A named type may render
+/// as a definition, and uintptr renders as uint64 even on a 32-bit target.
+#[derive(Clone, Copy)]
+enum ConstantType<'a> {
+    Builtin(&'static str),
+    Declared(Scope<'a>, &'a Expr),
+}
+
+impl<'a> ConstantType<'a> {
+    fn basic(self, e: &'a super::Extractor<'_>) -> Option<&'a str> {
+        match self {
+            Self::Builtin(name) => Some(name),
+            Self::Declared(scope, expr) => basic(unparen(scope.underlying(e, expr).1)),
+        }
+    }
+
+    fn render(self, writer: &mut Writer<'a>) -> Option<String> {
+        match self {
+            Self::Builtin("uintptr") => Some("uint64".into()),
+            Self::Builtin(name) => Some(name.into()),
+            Self::Declared(scope, expr) => {
+                // get_go omits the type constraint for the predeclared byte type.
+                if basic(unparen(expr)) == Some("byte") && scope.pkg.decl("byte").is_none() {
+                    return None;
+                }
+                writer.typ(scope, expr)
+            }
+        }
+    }
+}
+
+fn unparen(mut x: &Expr) -> &Expr {
+    while let Expr::Paren { x: inner, .. } = x {
+        x = inner;
+    }
+    x
 }
 
 fn compare<T: Ord>(x: &T, op: Token, y: &T) -> Option<Constant> {
@@ -252,12 +296,16 @@ impl<'a> Writer<'a> {
             }
         }
         let (v, typ) = self.evaluate(s, x, i, seen).ok_or_else(|| {
+            if let Some(err) = self.layout_error.take() {
+                return err;
+            }
             format!(
                 "{}: cannot evaluate Go constant {}",
                 s.file.positions.position(x.pos()),
                 s.file.text(x)
             )
         })?;
+        let typ = typ.and_then(|t| t.render(self));
         let mut value = match v {
             Constant::Bool(b) => return Ok((b.to_string(), typ)),
             Constant::Str(b) => {
@@ -290,13 +338,24 @@ impl<'a> Writer<'a> {
         Ok((value, typ))
     }
 
+    fn complement(&self, n: Number, typ: Option<ConstantType<'a>>) -> Option<Number> {
+        let value = n.into_integer()?;
+        let Some(name @ ("byte" | "uint" | "uintptr" | "uint8" | "uint16" | "uint32" | "uint64")) =
+            typ.and_then(|t| t.basic(self.e))
+        else {
+            return Some(Number::int(!value));
+        };
+        let bits = usize::try_from(self.e.target.basic(name)?.size * 8).ok()?;
+        Some(Number::int(((IBig::ONE << bits) - IBig::ONE) ^ value))
+    }
+
     fn evaluate(
         &mut self,
         s: Scope<'a>,
         x: &'a Expr,
         i: usize,
         seen: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> Option<(Constant, Option<String>)> {
+    ) -> Option<(Constant, Option<ConstantType<'a>>)> {
         use Constant::{Bool, Num, Str};
         match x {
             Expr::BasicLit(lit) => {
@@ -323,10 +382,10 @@ impl<'a> Writer<'a> {
                 let (v, t) = self.evaluate(s, x, i, seen)?;
                 let val = match (v, op) {
                     (Bool(b), Token::Not) => Bool(!b),
+                    (Num(n), Token::Xor) => Num(self.complement(n, t)?),
                     (Num(mut n), op) => {
                         n.n = match op {
                             Token::Sub => -n.n,
-                            Token::Xor => !n.n,
                             Token::Add => n.n,
                             _ => return None,
                         };
@@ -340,10 +399,12 @@ impl<'a> Writer<'a> {
                 let (left, t) = self.evaluate(s, x, i, seen)?;
                 let (right, u) = self.evaluate(s, y, i, seen)?;
                 let val = left.binary(*op, right)?;
-                let typ = if matches!(val, Bool(_)) {
-                    None
-                } else {
-                    t.or(u)
+                let typ = match op {
+                    Token::Shl | Token::Shr => t,
+                    Token::Eql | Token::Neq | Token::Lss | Token::Gtr | Token::Leq | Token::Geq => {
+                        None
+                    }
+                    _ => t.or(u),
                 };
                 Some((val, typ))
             }
@@ -352,92 +413,82 @@ impl<'a> Writer<'a> {
                     Expr::Ident(n) => (s.pkg, n.name.as_str()),
                     _ => s.named(self.e, x)?,
                 };
-                if !seen.insert((&p.import_path, name)) {
+                let decl = p.value_decl(name)?;
+                let key = (p.import_path.as_str(), name);
+                if decl.token != Token::Const || !seen.insert(key) {
                     return None;
                 }
-                for file in &p.files {
-                    let owner = Scope { pkg: p, file };
-                    for d in &file.ast.decls {
-                        let Decl::Gen {
-                            tok: Token::Const,
-                            specs,
-                            ..
-                        } = d
-                        else {
-                            continue;
-                        };
-                        let mut last = None;
-                        for (index, spec) in specs.iter().enumerate() {
-                            let Spec::Value {
-                                names, typ, values, ..
-                            } = spec
-                            else {
-                                continue;
-                            };
-                            if !values.is_empty() {
-                                last = Some((typ, values));
-                            }
-                            if let Some(j) = names.iter().position(|n| n.name == name) {
-                                let (t, vals) = last?;
-                                let mut v = self.evaluate(owner, vals.get(j)?, index, seen)?;
-                                if let Some(t) = t {
-                                    v.1 = self.typ(owner, t);
-                                }
-                                seen.remove(&(&p.import_path, name));
-                                return Some(v);
-                            }
-                        }
-                    }
-                }
-                None
+                let owner = Scope {
+                    pkg: p,
+                    file: decl.file,
+                };
+                let value = self.evaluate(owner, decl.initializer?, decl.index, seen);
+                seen.remove(&key);
+                let (v, t) = value?;
+                Some((v, decl.typ.map(|x| ConstantType::Declared(owner, x)).or(t)))
             }
             Expr::Call { fun, args, .. } if args.len() == 1 => {
                 if matches!(basic(fun), Some("len" | "cap")) {
                     let n = self.array_len(s, &args[0], i, seen)?;
-                    return Some((Num(Number::int(n)), Some("int".into())));
+                    return Some((Num(Number::int(n)), Some(ConstantType::Builtin("int"))));
                 }
-                if let Expr::Selector { x, sel } = fun.as_ref()
-                    && sel.name == "Sizeof"
-                    && s.file
-                        .imports
-                        .get(s.file.text(x))
-                        .is_some_and(|p| p == "unsafe")
-                {
+                if let Some(op) = layout::operation(s, fun) {
+                    let value = self.measure(s, &args[0], op, i, seen)?;
                     return Some((
-                        Num(Number::int(self.sizeof(s, &args[0])?)),
-                        Some("uint64".into()),
+                        Num(Number::int(value)),
+                        Some(ConstantType::Builtin("uintptr")),
                     ));
                 }
                 let (v, _) = self.evaluate(s, &args[0], i, seen)?;
-                Some((v, self.typ(s, fun)))
+                Some((v, Some(ConstantType::Declared(s, fun))))
             }
             _ => None,
         }
     }
 }
 
-impl<'a> Scope<'a> {
-    fn variable(self, x: &Expr) -> Option<(Self, &'a Expr)> {
-        let name = basic(x)?;
-        for file in &self.pkg.files {
-            for d in &file.ast.decls {
-                if let Decl::Gen {
-                    tok: Token::Var,
+// A repeated const expression inherits its type and operands, but
+// evaluates iota at the index of the declaration that uses it.
+struct Binding<'a> {
+    file: &'a crate::getgo::File,
+    token: Token,
+    index: usize,
+    typ: Option<&'a Expr>,
+    initializer: Option<&'a Expr>,
+}
+
+impl crate::getgo::Package {
+    fn value_decl(&self, name: &str) -> Option<Binding<'_>> {
+        for file in &self.files {
+            for decl in &file.ast.decls {
+                let Decl::Gen {
+                    tok: tok @ (Token::Var | Token::Const),
                     specs,
                     ..
-                } = d
-                {
-                    for spec in specs {
-                        if let Spec::Value {
-                            names, typ, values, ..
-                        } = spec
-                            && let Some(i) = names.iter().position(|n| n.name == name)
-                        {
-                            return Some((
-                                Self { file, ..self },
-                                typ.as_ref().or_else(|| values.get(i))?,
-                            ));
-                        }
+                } = decl
+                else {
+                    continue;
+                };
+                let mut last = None;
+                for (index, spec) in specs.iter().enumerate() {
+                    let Spec::Value {
+                        names, typ, values, ..
+                    } = spec
+                    else {
+                        continue;
+                    };
+                    if typ.is_some() || !values.is_empty() {
+                        last = Some((typ, values));
+                    }
+                    if let Some(i) = names.iter().position(|n| n.name == name) {
+                        let (typ, values) = last?;
+                        return Some(Binding {
+                            file,
+                            token: *tok,
+                            index,
+                            typ: typ.as_ref(),
+                            initializer: values.get(i),
+                        });
                     }
                 }
             }
@@ -447,34 +498,103 @@ impl<'a> Scope<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn integer(
+    // go/types checks the bound (or the explicit key of an inferred
+    // array) against int, even when the element occupies zero bytes.
+    pub(super) fn array_bound(
         &mut self,
         s: Scope<'a>,
         x: &'a Expr,
         i: usize,
         seen: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> Option<IBig> {
-        let (Constant::Num(n), _) = self.evaluate(s, x, i, seen)? else {
+        keyed: bool,
+    ) -> Option<u64> {
+        let Some((constant, typ)) = self.evaluate(s, x, i, seen) else {
+            self.layout_error.get_or_insert_with(|| {
+                format!(
+                    "{}: invalid array length {}",
+                    s.file.positions.position(x.pos()),
+                    go_expression(s, x)
+                )
+            });
             return None;
         };
-        if &n.n % &n.d != IBig::ZERO {
-            return None;
-        }
-        Some(n.n / n.d)
+        let (kind, value, integer) = match constant {
+            Constant::Num(n) => {
+                let fraction = &n.n % &n.d != IBig::ZERO;
+                let integer = !fraction
+                    && !matches!(
+                        typ.and_then(|t| t.basic(self.e)),
+                        Some("float32" | "float64" | "complex64" | "complex128")
+                    );
+                let v = &n.n / &n.d;
+                if integer
+                    && let Ok(value) = u64::try_from(&v)
+                    && value < (1u64 << (self.e.target.word().size * 8 - 1))
+                {
+                    return Some(value);
+                }
+                let value = if fraction {
+                    (n.n.to_f64().value() / n.d.to_f64().value()).to_string()
+                } else {
+                    v.to_string()
+                };
+                (if n.float { "float" } else { "int" }, value, integer)
+            }
+            Constant::Bool(b) => ("bool", b.to_string(), false),
+            Constant::Str(v) => ("string", quote(&String::from_utf8_lossy(&v)), false),
+        };
+        let source = go_expression(s, x);
+        let desc = if let Some(t) = typ {
+            let name = match t {
+                ConstantType::Declared(scope, x) => scope.file.text(x),
+                ConstantType::Builtin(name) => name,
+            };
+            format!("constant {value} of type {name}")
+        } else if value == source {
+            format!("untyped {kind} constant")
+        } else {
+            format!("untyped {kind} constant {value}")
+        };
+        let pos = s.file.positions.position(x.pos());
+        self.layout_error = Some(if keyed && !integer && typ.is_none() && kind == "float" {
+            format!("{pos}: {source} ({desc}) truncated to int")
+        } else if keyed && !integer {
+            format!("{pos}: invalid argument: index {source} ({desc}) must be integer")
+        } else if keyed && value.starts_with('-') {
+            let desc = if typ.is_some() {
+                desc
+            } else if value == source {
+                "constant of type int".into()
+            } else {
+                format!("constant {value} of type int")
+            };
+            format!("{pos}: invalid argument: index {source} ({desc}) must not be negative")
+        } else if keyed {
+            format!("{pos}: {source} ({desc}) overflows int")
+        } else if !integer {
+            format!("{pos}: array length {source} ({desc}) must be integer")
+        } else {
+            format!("{pos}: invalid array length {source} ({desc})")
+        });
+        None
     }
 
-    fn array_len(
+    pub(super) fn array_len(
         &mut self,
         s: Scope<'a>,
         x: &'a Expr,
         i: usize,
         seen: &mut BTreeSet<(&'a str, &'a str)>,
-    ) -> Option<usize> {
-        let (s, x) = s.variable(x).unwrap_or((s, x));
+    ) -> Option<u64> {
+        let (s, x) = if let Some(d) = basic(x).and_then(|n| s.pkg.value_decl(n)) {
+            (Scope { file: d.file, ..s }, d.typ.or(d.initializer)?)
+        } else {
+            (s, x)
+        };
         if let Expr::BasicLit(lit) = x
             && lit.kind == Token::String
         {
-            return Some(strconv::unquote(lit.value.as_bytes())?.len());
+            return u64::try_from(strconv::unquote(lit.value.as_bytes())?.len()).ok();
         }
         let (typ, elts) = if let Expr::CompositeLit {
             typ: Some(t), elts, ..
@@ -489,49 +609,18 @@ impl<'a> Writer<'a> {
             return None;
         };
         if !matches!(len.as_ref(), Expr::Ellipsis { .. }) {
-            return usize::try_from(self.integer(owner, len, i, seen)?).ok();
+            return self.array_bound(owner, len, i, seen, false);
         }
-        let mut next = 0usize;
+        let mut next = 0u64;
         let mut length = 0;
         for elem in elts {
             if let Expr::KeyValue { key, .. } = elem {
-                next = usize::try_from(self.integer(s, key, i, seen)?).ok()?;
+                next = self.array_bound(s, key, i, seen, true)?;
             }
             next = next.checked_add(1)?;
             length = length.max(next);
         }
         Some(length)
-    }
-
-    fn sizeof(&self, s: Scope<'a>, x: &'a Expr) -> Option<usize> {
-        let (s, mut t) = s.variable(x).unwrap_or((s, x));
-        if let Expr::Call { fun, .. } = t {
-            t = if let Expr::FuncLit { typ, .. } = fun.as_ref() {
-                typ.results.as_ref()?.list.first()?.typ.as_ref()?
-            } else {
-                fun
-            };
-        }
-        let (_, t) = s.underlying(self.e, t);
-        let word = std::mem::size_of::<usize>();
-        match t {
-            Expr::ArrayType { len: None, .. } => Some(3 * word),
-            Expr::Star { .. }
-            | Expr::FuncType(_)
-            | Expr::ChanType { .. }
-            | Expr::MapType { .. } => Some(word),
-            Expr::InterfaceType { .. } => Some(2 * word),
-            _ => match basic(t)? {
-                "int8" | "uint8" | "byte" | "bool" => Some(1),
-                "int16" | "uint16" => Some(2),
-                "int32" | "uint32" | "rune" | "float32" => Some(4),
-                "int64" | "uint64" | "float64" | "complex64" => Some(8),
-                "complex128" => Some(16),
-                "int" | "uint" | "uintptr" => Some(word),
-                "string" | "any" => Some(2 * word),
-                _ => None,
-            },
-        }
     }
 }
 
@@ -650,4 +739,19 @@ fn check_alias<'a>(
     }
     active.remove(&key);
     Ok(())
+}
+
+fn go_expression(s: Scope<'_>, x: &Expr) -> String {
+    use crate::go::printer;
+    let bytes = printer::fprint(
+        printer::Config {
+            mode: printer::USE_SPACES,
+            tabwidth: 8,
+            indent: 0,
+        },
+        &s.file.positions,
+        &s.file.ast.comments,
+        printer::Node::Expr(x),
+    );
+    String::from_utf8_lossy(&bytes).into_owned()
 }

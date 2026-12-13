@@ -3,6 +3,7 @@
 mod omit;
 mod render;
 mod tags;
+mod target;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -221,18 +222,21 @@ fn load(args: &[String]) -> Result<Packages, String> {
 
 impl Package {
     fn decl(&self, ident: &str) -> Option<(&File, &Expr, bool)> {
+        let (file, Spec::Type { typ, assign, .. }) = self.type_spec(ident)? else {
+            return None;
+        };
+        Some((file, typ, *assign != token::NO_POS))
+    }
+
+    fn type_spec(&self, ident: &str) -> Option<(&File, &Spec)> {
         for file in &self.files {
             for d in &file.ast.decls {
-                if let Decl::Gen { specs, .. } = d {
-                    for spec in specs {
-                        if let Spec::Type {
-                            name, typ, assign, ..
-                        } = spec
-                            && name.name == ident
-                        {
-                            return Some((file, typ, *assign != token::NO_POS));
-                        }
-                    }
+                if let Decl::Gen { specs, .. } = d
+                    && let Some(spec) = specs
+                        .iter()
+                        .find(|spec| matches!(spec, Spec::Type { name, .. } if name.name == ident))
+                {
+                    return Some((file, spec));
                 }
             }
         }
@@ -251,6 +255,7 @@ fn def(name: &str) -> String {
 struct Extractor<'a> {
     cfg: &'a Config<'a>,
     packages: Packages,
+    target: target::Target,
     omissions: omit::Omissions,
     exclusions: Vec<Regexp>,
     codecs: Vec<&'a str>,
@@ -294,6 +299,7 @@ pub fn extract(cfg: &Config<'_>, args: &[String]) -> Result<(), String> {
         omissions: omit::Omissions::default(),
         cfg,
         packages,
+        target: target::Target::load()?,
         exclusions,
         codecs,
     };

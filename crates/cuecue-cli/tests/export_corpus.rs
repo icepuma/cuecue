@@ -536,3 +536,34 @@ fn get_go_constants_and_recursive_types() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn get_go_target_layout() -> std::io::Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
+    for arch in ["386", "amd64"] {
+        let run = |bin: &str, pkg: &str| {
+            Command::new(bin)
+                .current_dir(&dir)
+                .env("GOOS", "linux")
+                .env("GOARCH", arch)
+                .env("CGO_ENABLED", "0")
+                .args(["get", "go", "--outfile", "-", pkg])
+                .output()
+        };
+        for (pkg, valid) in [
+            ("./layout", true),
+            ("./large", arch == "amd64"),
+            ("./indirect", false),
+        ] {
+            let oracle = run("cue", pkg)?;
+            let rust = run(env!("CARGO_BIN_EXE_cuecue"), pkg)?;
+            for out in [&oracle, &rust] {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(out.status.success(), valid, "linux/{arch} {pkg}: {stderr}");
+            }
+            assert_eq!(rust.stdout, oracle.stdout, "linux/{arch} {pkg}");
+            assert_eq!(rust.stderr, oracle.stderr, "linux/{arch} {pkg}");
+        }
+    }
+    Ok(())
+}

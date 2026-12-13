@@ -1,0 +1,546 @@
+//! Go's unsafe builtins inspect the operand type without executing its initializer.
+use super::{BTreeSet, Decl, Expr, Scope, Spec, Token, Writer, basic};
+use crate::getgo::{FieldList, target::Layout};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+pub(super) fn operation<'a>(s: Scope<'_>, fun: &'a Expr) -> Option<&'a str> {
+    let (alias, name) = match fun {
+        Expr::Selector { x, sel } => (basic(x)?, sel.name.as_str()),
+        Expr::Ident(n) => (".", n.name.as_str()),
+        _ => return None,
+    };
+    (s.file.imports.get(alias)? == "unsafe" && matches!(name, "Sizeof" | "Alignof" | "Offsetof"))
+        .then_some(name)
+}
+
+// Keep the declaration scope with each type argument. A pointer or slice
+// may refer to its enclosing type, so follow its element only on demand.
+type Names<'a> = BTreeSet<(&'a str, &'a str)>;
+
+struct Argument<'a> {
+    operand: Operand<'a>,
+    caller: Rc<Names<'a>>,
+}
+
+#[derive(Clone)]
+struct Operand<'a> {
+    scope: Scope<'a>,
+    expr: &'a Expr,
+    params: Rc<BTreeMap<&'a str, Argument<'a>>>,
+    is_type: bool,
+}
+
+impl<'a> Operand<'a> {
+    fn at(&self, expr: &'a Expr) -> Self {
+        Self {
+            expr,
+            ..self.clone()
+        }
+    }
+
+    fn typ(&self, expr: &'a Expr) -> Self {
+        Self {
+            is_type: true,
+            ..self.at(expr)
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Kind<'a> {
+    Basic(&'a str),
+    Untyped(Token),
+    Pointer(Operand<'a>),
+    Indexed(Operand<'a>),
+    Function(Option<Operand<'a>>),
+    Struct(Rc<[Field<'a>]>, Operand<'a>),
+    Other,
+}
+
+#[derive(Clone)]
+struct Shape<'a> {
+    layout: Layout,
+    kind: Kind<'a>,
+}
+
+#[derive(Clone)]
+struct Field<'a> {
+    name: &'a str,
+    embedded: bool,
+    offset: u64,
+    operand: Operand<'a>,
+}
+
+fn embedded_name(x: &Expr) -> Option<&str> {
+    match x {
+        Expr::Star { x, .. }
+        | Expr::Index { x, .. }
+        | Expr::IndexList { x, .. }
+        | Expr::Paren { x, .. } => embedded_name(x),
+        Expr::Selector { sel, .. } => Some(&sel.name),
+        _ => basic(x),
+    }
+}
+
+struct Measure<'w, 'a> {
+    writer: &'w mut Writer<'a>,
+    iota: usize,
+    seen: &'w mut Names<'a>,
+    layouts: BTreeMap<(&'a str, &'a str), Shape<'a>>,
+}
+
+impl<'a> Writer<'a> {
+    pub(super) fn measure(
+        &mut self,
+        s: Scope<'a>,
+        x: &'a Expr,
+        op: &str,
+        iota: usize,
+        seen: &mut BTreeSet<(&'a str, &'a str)>,
+    ) -> Option<u64> {
+        let o = Operand {
+            scope: s,
+            expr: x,
+            params: Rc::default(),
+            is_type: false,
+        };
+        let mut m = Measure {
+            writer: self,
+            iota,
+            seen,
+            layouts: BTreeMap::new(),
+        };
+        match op {
+            "Sizeof" => Some(m.shape(&o)?.layout.size),
+            "Alignof" => Some(m.shape(&o)?.layout.align),
+            "Offsetof" => {
+                let Expr::Selector { x, sel } = x else {
+                    return None;
+                };
+                Some(m.field(&o.at(x), &sel.name, true)?.0)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<'a> Measure<'_, 'a> {
+    fn shape(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
+        stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || self.operand(o))
+    }
+
+    fn scalar(&self, name: &'a str) -> Option<Shape<'a>> {
+        Some(Shape {
+            layout: self.writer.e.target.basic(name)?,
+            kind: Kind::Basic(name),
+        })
+    }
+
+    fn operand(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
+        let s = o.scope;
+        let word = self.writer.e.target.word();
+        let kind = match o.expr {
+            Expr::CompositeLit { typ: Some(t), .. }
+                if !matches!(t.as_ref(), Expr::ArrayType { .. }) =>
+            {
+                return self.shape(&o.typ(t));
+            }
+            Expr::CompositeLit { typ: Some(_), .. } | Expr::ArrayType { .. } => {
+                return self.array(o);
+            }
+            Expr::StructType { fields, .. } => return self.structure(o, fields),
+            Expr::FuncType(typ) | Expr::FuncLit { typ, .. } => Kind::Function(result_type(o, typ)),
+            Expr::MapType { value, .. } | Expr::ChanType { value, .. } => {
+                Kind::Indexed(o.typ(value))
+            }
+            Expr::InterfaceType { .. } => return self.scalar("any"),
+            Expr::Star { x, .. } if o.is_type => Kind::Pointer(o.typ(x)),
+            Expr::Unary {
+                x, op: Token::And, ..
+            } => Kind::Pointer(o.at(x)),
+            Expr::Star { x, .. }
+            | Expr::Unary {
+                x,
+                op: Token::Arrow,
+                ..
+            } => {
+                let (Kind::Pointer(t) | Kind::Indexed(t)) = self.shape(&o.at(x))?.kind else {
+                    return None;
+                };
+                return self.shape(&t);
+            }
+            Expr::Index { x, .. } | Expr::Slice { x, .. } if !o.is_type => {
+                let mut base = self.shape(&o.at(x))?;
+                if let Kind::Pointer(t) = base.kind {
+                    base = self.shape(&t)?;
+                }
+                let slice = matches!(o.expr, Expr::Slice { .. });
+                match base.kind {
+                    Kind::Indexed(t) if slice => {
+                        return Some(Shape {
+                            layout: word.array(3)?,
+                            kind: Kind::Indexed(t),
+                        });
+                    }
+                    Kind::Indexed(t) => return self.shape(&t),
+                    Kind::Basic("string") | Kind::Untyped(Token::String) => {
+                        return self.scalar(if slice { "string" } else { "byte" });
+                    }
+                    _ => return None,
+                }
+            }
+            Expr::Paren { x, .. } | Expr::Unary { x, .. } => return self.shape(&o.at(x)),
+            Expr::BasicLit(lit) => {
+                let mut value = self.scalar(default_type(lit.kind)?)?;
+                value.kind = Kind::Untyped(lit.kind);
+                return Some(value);
+            }
+            Expr::Call { fun, .. } if operation(s, fun).is_some() => return self.scalar("uintptr"),
+            Expr::Call { fun, args, .. } => match basic(fun) {
+                Some("new") => Kind::Pointer(o.typ(args.first()?)),
+                Some("complex") => {
+                    let narrow = args.iter().any(|arg| {
+                        matches!(
+                            self.shape(&o.at(arg)).map(|v| v.kind),
+                            Some(Kind::Basic("float32"))
+                        )
+                    });
+                    return self.scalar(if narrow { "complex64" } else { "complex128" });
+                }
+                Some("real" | "imag") => {
+                    let narrow = matches!(
+                        self.shape(&o.at(args.first()?))?.kind,
+                        Kind::Basic("complex64")
+                    );
+                    return self.scalar(if narrow { "float32" } else { "float64" });
+                }
+                Some("make") => return self.shape(&o.typ(args.first()?)),
+                Some("len" | "cap") => return self.scalar("int"),
+                _ => {
+                    let f = self.shape(&o.typ(fun))?;
+                    if let Kind::Function(Some(t)) = f.kind {
+                        return self.shape(&t);
+                    }
+                    return Some(f);
+                }
+            },
+            Expr::Ident(n) if o.params.contains_key(n.name.as_str()) => {
+                // Resolve T in the caller's scope, before entering this
+                // declaration. Box[Box[int]] is not a recursive definition.
+                let arg = o.params.get(n.name.as_str())?;
+                let saved = std::mem::replace(self.seen, (*arg.caller).clone());
+                let result = self.shape(&arg.operand);
+                *self.seen = saved;
+                return result;
+            }
+            Expr::Ident(n) if n.name == "iota" => {
+                return Some(Shape {
+                    layout: word,
+                    kind: Kind::Untyped(Token::Int),
+                });
+            }
+            Expr::Ident(n) if matches!(n.name.as_str(), "true" | "false") => {
+                return self.scalar("bool");
+            }
+            Expr::Ident(_)
+            | Expr::Selector { .. }
+            | Expr::Index { .. }
+            | Expr::IndexList { .. } => {
+                if let Some((pkg, name)) = s.named(self.writer.e, o.expr) {
+                    return self.named(o, pkg, name);
+                }
+                match o.expr {
+                    Expr::Selector { x, sel } => {
+                        let (_, member) = self.field(&o.at(x), &sel.name, false)?;
+                        return self.shape(&member);
+                    }
+                    Expr::Ident(n) => {
+                        return self
+                            .scalar(&n.name)
+                            .or_else(|| self.named(o, s.pkg, &n.name));
+                    }
+                    _ => return None,
+                }
+            }
+            Expr::Binary { x, op, y, .. } => return self.binary(o, x, *op, y),
+            _ => return None,
+        };
+        Some(Shape { layout: word, kind })
+    }
+
+    fn binary(
+        &mut self,
+        o: &Operand<'a>,
+        x: &'a Expr,
+        op: Token,
+        y: &'a Expr,
+    ) -> Option<Shape<'a>> {
+        if matches!(
+            op,
+            Token::Eql
+                | Token::Neq
+                | Token::Lss
+                | Token::Leq
+                | Token::Geq
+                | Token::Gtr
+                | Token::Land
+                | Token::Lor
+        ) {
+            return self.scalar("bool");
+        }
+        let left = self.shape(&o.at(x))?;
+        if matches!(op, Token::Shl | Token::Shr) {
+            return Some(left);
+        }
+        let right = self.shape(&o.at(y))?;
+        // Untyped numbers take the type of the other operand, or the
+        // widest untyped numeric kind if both operands are untyped.
+        let rank = |kind: &Kind<'_>| match kind {
+            Kind::Untyped(Token::Imag) => 3,
+            Kind::Untyped(Token::Float) => 2,
+            Kind::Untyped(Token::Char) => 1,
+            Kind::Untyped(_) => 0,
+            _ => 4,
+        };
+        Some(if rank(&left.kind) < rank(&right.kind) {
+            right
+        } else {
+            left
+        })
+    }
+
+    fn array(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
+        let t = if let Expr::CompositeLit { typ: Some(t), .. } = o.expr {
+            t.as_ref()
+        } else {
+            o.expr
+        };
+        let Expr::ArrayType { elt, len, .. } = t else {
+            return None;
+        };
+        let elem = o.typ(elt);
+        let layout = if len.is_none() {
+            self.writer.e.target.word().array(3)?
+        } else {
+            let count = self
+                .writer
+                .array_len(o.scope, o.expr, self.iota, self.seen)?;
+            self.shape(&elem)?.layout.array(count)?
+        };
+        Some(Shape {
+            layout,
+            kind: Kind::Indexed(elem),
+        })
+    }
+
+    fn structure(&mut self, o: &Operand<'a>, fields: &'a FieldList) -> Option<Shape<'a>> {
+        let mut layout = Layout::default();
+        let mut members = Vec::new();
+        let mut last_zero = false;
+        for f in &fields.list {
+            let t = f.typ.as_ref()?;
+            let operand = o.typ(t);
+            let field = self.shape(&operand)?.layout;
+            last_zero = field.size == 0;
+            for i in 0..f.names.len().max(1) {
+                let name = match f.names.get(i) {
+                    Some(n) => &n.name,
+                    None => embedded_name(t)?,
+                };
+                members.push(Field {
+                    name,
+                    embedded: f.names.is_empty(),
+                    offset: layout.field(field)?,
+                    operand: operand.clone(),
+                });
+            }
+        }
+        Some(Shape {
+            layout: layout.finish(last_zero)?,
+            kind: Kind::Struct(members.into(), o.clone()),
+        })
+    }
+
+    // Go looks for promoted fields one embedding level at a time.
+    fn field(
+        &mut self,
+        o: &Operand<'a>,
+        name: &str,
+        offset_only: bool,
+    ) -> Option<(u64, Operand<'a>)> {
+        let mut level = vec![(0u64, o.clone(), false)];
+        let mut root = None;
+        let mut visited = BTreeSet::new();
+        while !level.is_empty() {
+            let mut next = Vec::new();
+            let mut result = None;
+            for (base, owner, mut indirect) in level {
+                let mut shape = self.shape(&owner)?;
+                if let Kind::Pointer(t) = shape.kind {
+                    indirect |= root.is_some();
+                    shape = self.shape(&t)?;
+                }
+                if !visited.insert(std::ptr::from_ref(owner.expr)) {
+                    continue;
+                }
+                let Kind::Struct(fields, typ) = shape.kind else {
+                    continue;
+                };
+                root.get_or_insert(typ);
+                for f in fields.iter() {
+                    let offset = base.checked_add(f.offset)?;
+                    if f.name == name {
+                        if result.is_some() {
+                            return None;
+                        }
+                        result = Some((offset, f.operand.clone(), indirect));
+                    } else if f.embedded {
+                        next.push((offset, f.operand.clone(), indirect));
+                    }
+                }
+            }
+            if let Some((offset, member, indirect)) = result {
+                if offset_only && indirect {
+                    let t = root?;
+                    let base = crate::getgo::tags::expr_name(t.scope.file, t.expr, &mut |n| {
+                        super::go_expression(t.scope, n)
+                    });
+                    let pos = o.scope.file.positions.position(o.expr.pos());
+                    self.writer.layout_error = Some(format!(
+                        "{pos}: invalid argument: field {name} is embedded via a pointer in {base}"
+                    ));
+                    return None;
+                }
+                return Some((offset, member));
+            }
+            level = next;
+        }
+        None
+    }
+
+    fn named(
+        &mut self,
+        o: &Operand<'a>,
+        pkg: &'a crate::getgo::Package,
+        name: &'a str,
+    ) -> Option<Shape<'a>> {
+        if pkg.import_path == "unsafe" && name == "Pointer" {
+            return self.scalar("unsafe.Pointer");
+        }
+        if name == "align64"
+            && matches!(
+                pkg.import_path.as_str(),
+                "sync/atomic" | "internal/runtime/atomic"
+            )
+        {
+            return Some(Shape {
+                layout: Layout { size: 0, align: 8 },
+                kind: Kind::Other,
+            });
+        }
+        let key = (pkg.import_path.as_str(), name);
+        if let Some(shape) = self.layouts.get(&key) {
+            return Some(shape.clone());
+        }
+        let mut params = BTreeMap::new();
+        let mut inferred_variable = false;
+        let declaration = pkg.type_spec(name);
+        let (file, expr, is_type) = if let Some((
+            file,
+            Spec::Type {
+                typ, type_params, ..
+            },
+        )) = declaration
+        {
+            if let Some(list) = type_params {
+                let args = match o.expr {
+                    Expr::Index { index, .. } => std::slice::from_ref(index.as_ref()),
+                    Expr::IndexList { indices, .. } => indices.as_slice(),
+                    _ => return None,
+                };
+                if list.num_fields() != args.len() {
+                    return None;
+                }
+                let names = list.list.iter().flat_map(|f| &f.names);
+                let caller = Rc::new(self.seen.clone());
+                for (n, arg) in names.zip(args) {
+                    params.insert(
+                        n.name.as_str(),
+                        Argument {
+                            operand: o.typ(arg),
+                            caller: caller.clone(),
+                        },
+                    );
+                }
+            }
+            (file, typ, true)
+        } else if let Some(v) = pkg.value_decl(name) {
+            inferred_variable = v.token == Token::Var && v.typ.is_none();
+            (v.file, v.typ.or(v.initializer)?, v.typ.is_some())
+        } else {
+            for file in &pkg.files {
+                for d in &file.ast.decls {
+                    if let Decl::Func {
+                        recv: None,
+                        name: n,
+                        typ,
+                        ..
+                    } = d
+                        && n.name == name
+                    {
+                        let callee = Operand {
+                            scope: Scope { pkg, file },
+                            params: Rc::default(),
+                            ..o.clone()
+                        };
+                        return Some(Shape {
+                            layout: self.writer.e.target.word(),
+                            kind: Kind::Function(result_type(&callee, typ)),
+                        });
+                    }
+                }
+            }
+            return None;
+        };
+        let concrete = params.is_empty();
+        if !self.seen.insert(key) {
+            return None;
+        }
+        let shape = self.shape(&Operand {
+            scope: Scope { pkg, file },
+            expr,
+            is_type,
+            params: Rc::new(params),
+        });
+        self.seen.remove(&key);
+        let mut shape = shape?;
+        if inferred_variable && let Kind::Untyped(t) = shape.kind {
+            shape.kind = Kind::Basic(default_type(t)?);
+        }
+        if declaration.is_some()
+            && let Kind::Struct(_, typ) = &mut shape.kind
+        {
+            *typ = o.clone();
+        }
+        if concrete {
+            self.layouts.insert(key, shape.clone());
+        }
+        Some(shape)
+    }
+}
+
+fn result_type<'a>(o: &Operand<'a>, typ: &'a crate::go::ast::FuncType) -> Option<Operand<'a>> {
+    Some(o.typ(typ.results.as_ref()?.list.first()?.typ.as_ref()?))
+}
+
+fn default_type(t: Token) -> Option<&'static str> {
+    Some(match t {
+        Token::Int => "int",
+        Token::Float => "float64",
+        Token::String => "string",
+        Token::Char => "rune",
+        Token::Imag => "complex128",
+        _ => return None,
+    })
+}
