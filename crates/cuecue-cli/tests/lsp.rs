@@ -27,6 +27,11 @@ fn receive(input: &mut impl BufRead) -> Value {
     serde_json::from_slice(&body).unwrap()
 }
 
+fn edit(line: u32, start: u32, end: u32, text: &str) -> Value {
+    json!({"range":{"start":{"line":line,"character":start},
+        "end":{"line":line,"character":end}},"newText":text})
+}
+
 fn editor(args: &[&str]) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_cuecue"))
         .arg("lsp")
@@ -82,7 +87,10 @@ fn editor(args: &[&str]) {
                 assert_eq!(result["isIncomplete"], false);
                 assert_eq!(result["items"].as_array().unwrap().len(), 3);
             }
-            "formatting" => assert!(result[0]["newText"].as_str().unwrap().contains(" 1")),
+            "formatting" => assert_eq!(
+                result,
+                &json!([edit(0, 2, 2, " "), edit(1, 2, 2, " "), edit(2, 2, 2, " ")])
+            ),
             _ => assert_eq!(result.as_array().unwrap().len(), 3),
         }
     }
@@ -122,6 +130,10 @@ fn automatic_daemon() {
 }
 
 fn module_session(dir: &std::path::Path, messages: &[Value]) -> Vec<Value> {
+    session(dir, messages, &json!({}))
+}
+
+fn session(dir: &std::path::Path, messages: &[Value], action_support: &Value) -> Vec<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_cuecue"))
         .arg("lsp")
         .current_dir(dir)
@@ -134,7 +146,7 @@ fn module_session(dir: &std::path::Path, messages: &[Value]) -> Vec<Value> {
         &mut input,
         json!({"method":"initialize","id":"init","params":{"capabilities":{
             "workspace":{"workspaceEdit":{"documentChanges":true}},
-            "textDocument":{"rename":{"prepareSupport":true}}
+            "textDocument":{"rename":{"prepareSupport":true},"codeAction":action_support}
         }}}),
     );
     send(&mut input, json!({"method":"initialized","params":{}}));
@@ -287,4 +299,88 @@ fn imported_field_navigation_and_overlays() {
             json!({"kind":"markdown","value":format!("Unified with: `{value}`")})
         );
     }
+}
+
+#[test]
+fn code_actions_and_versioned_resolution() {
+    let dir = std::env::temp_dir().join(format!("cuecue-actions-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let uri = format!("file://{}/a.cue", dir.display());
+    let src = "package p\nimport \"math\"\nimport \"encoding/json\"\nroot: child: json.Marshal(math.Pi)\n";
+    let pos = json!({"line":3,"character":7});
+    let params = json!({"textDocument":{"uri":uri},"range":{"start":pos,"end":pos},
+        "context":{"diagnostics":[]}});
+    let mut messages = vec![
+        open(&uri, src, 4),
+        json!({"method":"textDocument/codeAction","id":"actions","params":params}),
+    ];
+    let replies = module_session(&dir, &messages);
+    assert_eq!(
+        replies[0]["result"]["capabilities"]["codeActionProvider"],
+        true
+    );
+    let actions = replies[1]["result"].as_array().unwrap();
+    let workspace_edit = |version: i32, edits: Vec<Value>| json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]});
+    let add = workspace_edit(4, vec![edit(3, 6, 6, "{\n\t"), edit(3, 34, 34, "\n}")]);
+    let organize = workspace_edit(
+        4,
+        vec![
+            edit(1, 7, 13, "("),
+            edit(2, 0, 7, "\t"),
+            edit(2, 21, 21, "\"\n\t\"math"),
+            edit(2, 22, 22, "\n)"),
+        ],
+    );
+    assert_eq!(actions.len(), 3);
+    assert_eq!(
+        actions[0],
+        json!({"title":"Add surrounding struct braces",
+        "kind":"refactor.rewrite.convertToStruct","edit":add})
+    );
+    assert_eq!(
+        actions[1],
+        json!({"title":"Toggle surrounding struct braces",
+        "kind":"refactor.rewrite.convertToFromStruct","edit":add,"isPreferred":true})
+    );
+    assert_eq!(
+        actions[2],
+        json!({"title":"Organize Imports",
+        "kind":"source.organizeImports","edit":organize})
+    );
+
+    // The edit must use the current buffer, even if the preferred action changed.
+    let mut toggle = actions[1].clone();
+    toggle.as_object_mut().unwrap().remove("edit");
+    toggle["data"] = params.clone();
+    let changed = src.replace(
+        "root: child: json.Marshal(math.Pi)",
+        "root: {child: json.Marshal(math.Pi)}",
+    );
+    messages.push(json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":uri,"version":5},"contentChanges":[{"text":changed}]}}));
+    messages.push(json!({"method":"codeAction/resolve","id":"resolved","params":toggle}));
+    let replies = session(
+        &dir,
+        &messages,
+        &json!({
+        "codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor"]}},
+        "dataSupport":true,"resolveSupport":{"properties":["edit"]}}),
+    );
+    std::fs::remove_dir(dir).unwrap();
+    assert_eq!(
+        replies[0]["result"]["capabilities"]["codeActionProvider"],
+        json!({"codeActionKinds":["refactor.rewrite.convertFromStruct",
+            "refactor.rewrite.convertToFromStruct","refactor.rewrite.convertToStruct"],
+            "resolveProvider":true})
+    );
+    let pending = replies[1]["result"].as_array().unwrap();
+    assert_eq!(pending.len(), 3);
+    for action in pending {
+        assert!(action.get("edit").is_none());
+        assert_eq!(action["data"], params);
+    }
+    assert_eq!(pending[1], toggle);
+    toggle["edit"] = workspace_edit(5, vec![edit(3, 6, 7, ""), edit(3, 35, 36, "")]);
+    assert_eq!(replies[2]["id"], "resolved");
+    assert_eq!(replies[2]["result"], toggle);
 }

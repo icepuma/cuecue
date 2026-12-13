@@ -78,6 +78,7 @@ pub(super) struct Session {
     pub cache: std::sync::Arc<cuecue::ParseCache>,
     pub docs: BTreeMap<String, Document>,
     pub document_changes: bool,
+    pub delay_actions: bool,
     notifications: Vec<Value>,
 }
 
@@ -136,6 +137,8 @@ impl Session {
                 self.document_changes = p
                     .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
                     == Some(&Value::Bool(true));
+                let actions =
+                    self.action_capability(&p["capabilities"]["textDocument"]["codeAction"]);
                 let rename = if p.pointer("/capabilities/textDocument/rename/prepareSupport")
                     == Some(&Value::Bool(true))
                 {
@@ -145,7 +148,7 @@ impl Session {
                 };
                 return Ok(json!({"serverInfo":{"name":"cuelsp","version":"v0.18.0"},
                     "capabilities":{"textDocumentSync":{"change":2,"openClose":true,"save":{"includeText":false}},
-                    "documentFormattingProvider":true,"documentSymbolProvider":true,
+                    "codeActionProvider":actions,"documentFormattingProvider":true,"documentSymbolProvider":true,
                     "definitionProvider":true,"referencesProvider":true,"renameProvider":rename,
                     "hoverProvider":true,"completionProvider":{"triggerCharacters":["."]}}}));
             }
@@ -164,6 +167,9 @@ impl Session {
         if method == "workspace/didChangeWatchedFiles" {
             self.refresh(None);
             return Ok(Value::Null);
+        }
+        if method == "codeAction/resolve" {
+            return Ok(self.resolve_action(p).unwrap_or(Value::Null));
         }
         if !method.starts_with("textDocument/") {
             return Err(UNKNOWN);
@@ -232,7 +238,7 @@ impl Session {
     }
 }
 
-fn offset(src: &str, pos: &Value) -> Option<usize> {
+pub(super) fn offset(src: &str, pos: &Value) -> Option<usize> {
     let line = usize::try_from(pos["line"].as_u64()?).ok()?;
     let mut units = pos["character"].as_u64()?;
     let start = if line == 0 {
@@ -320,20 +326,20 @@ fn format(src: &str) -> Value {
     {
         return Value::Null;
     }
-    let prefix = src
-        .chars()
-        .zip(new.chars())
-        .take_while(|(a, b)| a == b)
-        .map(|(c, _)| c.len_utf8())
-        .sum::<usize>();
-    let suffix = src[prefix..]
-        .chars()
-        .rev()
-        .zip(new[prefix..].chars().rev())
-        .take_while(|(a, b)| a == b)
-        .map(|(c, _)| c.len_utf8())
-        .sum::<usize>();
-    json!([{"range":range(src,prefix,src.len()-suffix),"newText":new[prefix..new.len()-suffix]}])
+    diff(src, &new)
+}
+
+pub(super) fn diff(src: &str, new: &str) -> Value {
+    let edits = cuecue_tools::text_edits(src, new);
+    if edits.is_empty() {
+        return Value::Null;
+    }
+    Value::Array(
+        edits
+            .into_iter()
+            .map(|(r, text)| json!({"range":range(src,r.start,r.end),"newText":text}))
+            .collect(),
+    )
 }
 
 fn symbols(file: &SourceFile<'_>, src: &str, decls: &[NodeId]) -> Vec<Value> {
@@ -355,6 +361,7 @@ impl Session {
     fn request(&self, uri: &str, method: &str, p: &Value) -> Reply {
         let src = &self.docs.get(uri).ok_or(INVALID)?.text;
         match method {
+            "textDocument/codeAction" => return Ok(self.actions(uri, p)),
             "textDocument/formatting" => return Ok(format(src)),
             "textDocument/documentSymbol" => {
                 let (file, _, _) = SourceFile::parse_partial(src, None);

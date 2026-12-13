@@ -24,7 +24,9 @@ pub mod getgo;
 mod go;
 pub mod gotypes;
 mod source;
+mod text_edits;
 pub mod trim;
 
 pub use error::Error;
 pub use source::SourceFile;
+pub use text_edits::text_edits;

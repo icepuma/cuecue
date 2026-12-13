@@ -1,5 +1,8 @@
 //! Editor sessions over standard I/O or a shared TCP or Unix listener.
+mod actions;
+mod braces;
 mod navigation;
+mod organize;
 mod package;
 mod session;
 
