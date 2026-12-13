@@ -201,6 +201,9 @@ pub struct Engine {
     pub(crate) validator_src: crate::ir::Pos,
     /// The reference being evaluated as an operand by Go's unifyNode.
     operand_source: Option<(VertexId, crate::ir::Pos)>,
+    /// Go's inValidator and inDetached apply to nested operands too.
+    in_bottom_check: bool,
+    in_for_source: bool,
     /// A builtin is validating a `cue.Value` in a fresh Go `OpContext`. Errors
     /// added to that context separately from the vertex stay local to it.
     pub(crate) value_validation: bool,
@@ -285,6 +288,8 @@ impl Engine {
             call_results: FxMap::default(),
             validator_src: crate::ir::Pos::NONE,
             operand_source: None,
+            in_bottom_check: false,
+            in_for_source: false,
             value_validation: false,
             call_parts: false,
             env_chains: FxMap::default(),

@@ -320,6 +320,12 @@ fn scheduled_arcs_and_disjunctions() -> Result<(), String> {
     ];
     for (command, source, expected) in [
         ("export", "1|1", [1, 4, 1, 2, 0, 1]),
+        ("export", "x:{if false {a:1}}", [3, 2, 2, 3, 0, 0]),
+        ("export", "x:{for v in [] {a:v}}", [4, 3, 3, 4, 0, 0]),
+        ("export", "a:1,x:{b:a}.b", [4, 5, 4, 5, 1, 0]),
+        ("export", "x:{a:1|2}.a == _|_", [4, 6, 4, 6, 0, 0]),
+        ("export", "x:({a:1,b:1/0}&{}).a == _|_", [5, 6, 4, 5, 0, 0]),
+        ("export", "x:{a:1}.b == _|_", [5, 5, 5, 6, 0, 0]),
         ("export", "a:{x:1}|{x:2},a:x:1", [3, 8, 3, 5, 0, 3]),
         ("def", "a:{x:1}|{x:2},a:x:1", [6, 11, 6, 8, 0, 0]),
         ("export", "a: [1,2]|[1,2]", [6, 8, 6, 5, 0, 5]),

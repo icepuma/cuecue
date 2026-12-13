@@ -251,7 +251,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 
 - [ ] Vertex reset recycles arcs; Go never resets (add conjuncts to a live evaluation).
 - [x] Complete inline literals shallowly. Publish pending task errors when a selector completes a nested field.
-- [ ] Match Go’s inline conjunction evaluation in validators and detached calls.
+- [x] Complete inline conjunctions during comparisons with `_|_`. Keep loop sources shallow unless a comparison requires all fields.
 - [x] Schedule fields before iteration. Preserve resolver IDs across disjunctions and reclaim inline values. See the [counter checks](PARITY.md#evaluation-statistics-cue_stats_file).
 - [x] Use shared quoting functions and Unicode tables.
 - [x] Keep `time.Parse` in UTC. Use the local zone for `time.FormatString` when the offset matches.

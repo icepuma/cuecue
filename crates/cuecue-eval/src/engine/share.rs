@@ -154,6 +154,7 @@ impl Engine {
             return;
         }
         self.stat_shared(ctx);
+        self.stat_finalize_sharing(ctx.v);
         ctx.share = None;
         for (w, close, pos, chain) in std::mem::take(&mut ctx.shared) {
             if self.unified_before(ctx, w, close) {
@@ -227,6 +228,9 @@ impl Engine {
         };
         let v = ctx.v;
         self.stat_shared(ctx);
+        if !ctx.disjunctions.is_empty() || self.store.v(v).err.is_some() {
+            self.stat_finalize_sharing(v);
+        }
         if !ctx.disjunctions.is_empty() {
             ctx.share = None;
             ctx.shared.clear();
@@ -339,6 +343,7 @@ impl Engine {
     /// Makes a shared vertex stand for itself again, so an error can be recorded on it (the
     /// vertex it shares is not wrong).
     pub(crate) fn unshare(&mut self, v: VertexId) {
+        self.stat_finalize_sharing(v);
         let vx = self.store.vm(v);
         if vx.shared {
             vx.shared = false;

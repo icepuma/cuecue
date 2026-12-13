@@ -419,9 +419,11 @@ impl Engine {
     /// A for clause needs the field set. A stronger read would resume
     /// unrelated tasks and may report their errors at the loop.
     fn for_source(&mut self, src: ExprId, env: EnvId) -> Value {
+        let outer = std::mem::replace(&mut self.in_for_source, true);
         let value = crate::engine::grow_stack(|| {
             self.eval_expr_inner(src, env, super::expr::ReadMode::ForSource)
         });
+        self.in_for_source = outer;
         if let Value::Vertex(w) = value
             && self.store.v(w).has_deferred_tasks()
         {

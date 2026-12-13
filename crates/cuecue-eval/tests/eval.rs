@@ -1263,6 +1263,26 @@ fn later_selections_keep_all_nested_field_errors() {
 }
 
 #[test]
+fn inline_conjunction_completion_depends_on_the_reader() {
+    fails(
+        "x: {a:int}.a == _|_",
+        "circular dependency in evaluation of conditionals: {a:int}.a changed after evaluation",
+    );
+    fails(
+        "x: [1+2][0] != _|_",
+        "circular dependency in evaluation of conditionals",
+    );
+    ok("x: {a:1}.a == _|_", r#"{"x":false}"#);
+    ok("a: (({x:1,y:1/0}&{}).x == _|_)", r#"{"a":true}"#);
+    ok("a: ((({x:1,y:1&2}&{}).x + 2) != _|_)", r#"{"a":false}"#);
+    ok("a: ({x:1,y:1/0}.x == _|_)", r#"{"a":false}"#);
+    ok(
+        "a: {for v in ({x:[1],y:1/0}&{}).x {out:v}}.out",
+        r#"{"a":1}"#,
+    );
+}
+
+#[test]
 fn inline_fields_publish_task_errors_on_shallow_completion() {
     ok("x: {a:1, b:1/0}.a, y: [2, 1/0][0]", r#"{"x":1,"y":2}"#);
     // A selector on a non-rooted field completes it shallowly. The
@@ -1281,7 +1301,7 @@ fn inline_fields_publish_task_errors_on_shallow_completion() {
         let errors = rt.export_json(v).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].err.msg, "bad");
-        assert!(errors[0].err.children.is_empty());
+        assert_eq!(errors[0].err.children.len(), 0);
     }
 }
 

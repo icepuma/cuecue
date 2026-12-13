@@ -50,6 +50,8 @@ pub(crate) struct Counter {
     inherited: crate::hash::FxMap<VertexId, VertexId>,
     /// Inline vertices created by the tasks of each node (Go's toFree).
     inline: crate::hash::FxMap<VertexId, Vec<VertexId>>,
+    /// Shared references count only when finalized or unshared (decShared).
+    shared: crate::hash::FxMap<VertexId, (usize, usize)>,
     /// Local requirement sets before inheritance in Go's getReqSets.
     requirements: crate::hash::FxMap<VertexId, Vec<u32>>,
     /// Parent of each typo-check `defID`. Zero denotes the root.
@@ -98,6 +100,7 @@ impl Default for Counter {
             free: 0,
             flags: Vec::new(),
             inline: crate::hash::FxMap::default(),
+            shared: crate::hash::FxMap::default(),
             resolvers: crate::hash::FxMap::default(),
             inherited: crate::hash::FxMap::default(),
             def_parents: vec![0],
@@ -191,6 +194,7 @@ impl Engine {
         if !self.stats.has(v, STATE) {
             return;
         }
+        self.stats.shared.remove(&v);
         self.stats.set(v, STATE, false);
         self.stats.free += 1;
         self.stats.counts.freed += 1;
@@ -345,11 +349,15 @@ impl Engine {
         if !ctx.stat.counting {
             return;
         }
+        self.stat_add_infos(1, ctx.stat.infos.len());
+    }
+
+    fn stat_add_infos(&mut self, added: usize, total: usize) {
         let c = &mut self.stats.counts;
-        c.conjunct_infos += 1;
+        c.conjunct_infos += i64::try_from(added).unwrap_or(i64::MAX);
         c.max_conjunct_infos = c
             .max_conjunct_infos
-            .max(i64::try_from(ctx.stat.infos.len()).unwrap_or(i64::MAX));
+            .max(i64::try_from(total).unwrap_or(i64::MAX));
     }
 
     /// Go's `decShared`: once sharing is decided, the references held count as conjuncts
@@ -358,9 +366,21 @@ impl Engine {
         if std::mem::replace(&mut ctx.stat.shared_done, true) {
             return;
         }
-        let ids: Vec<CloseCtx> = ctx.shared.iter().map(|s| s.1).collect();
-        for c in ids {
-            self.stat_info(ctx, c);
+        let before = ctx.stat.infos.len();
+        for (_, close, ..) in &ctx.shared {
+            if !ctx.stat.infos.contains(&close.def.stat) {
+                ctx.stat.infos.push(close.def.stat);
+            }
+        }
+        let total = ctx.stat.infos.len();
+        if ctx.stat.counting && total > before {
+            self.stats.shared.insert(ctx.v, (total - before, total));
+        }
+    }
+
+    pub(super) fn stat_finalize_sharing(&mut self, v: VertexId) {
+        if let Some((added, total)) = self.stats.shared.remove(&v) {
+            self.stat_add_infos(added, total);
         }
     }
 
@@ -384,11 +404,7 @@ impl Engine {
         for id in &theirs {
             if !ours.contains(id) {
                 ours.push(*id);
-                let c = &mut self.stats.counts;
-                c.conjunct_infos += 1;
-                c.max_conjunct_infos = c
-                    .max_conjunct_infos
-                    .max(i64::try_from(theirs.len()).unwrap_or(i64::MAX));
+                self.stat_add_infos(1, theirs.len());
             }
         }
         self.stats.infos.insert(v, ours);
@@ -402,8 +418,13 @@ impl Engine {
 
     /// Go's newInlineVertex assigns temporary buffers to the running task.
     pub(super) fn stat_inline(&mut self, v: VertexId) {
-        if let Some(task) = self.parked.last() {
-            self.stats.inline.entry(task.v).or_default().push(v);
+        let owner = self
+            .parked
+            .last()
+            .map(|task| task.v)
+            .or_else(|| self.running_comp.map(|(w, _)| w));
+        if let Some(owner) = owner {
+            self.stats.inline.entry(owner).or_default().push(v);
         }
     }
 
@@ -439,6 +460,14 @@ impl Engine {
             {
                 continue;
             }
+            if self.stats.has(v, STATE) && x.is_disjunction {
+                todo.extend(x.disjuncts().iter().filter_map(|d| match d.value {
+                    crate::value::Value::Vertex(w) if self.store.v(w).parent == Some(v) => {
+                        Some((w, true))
+                    }
+                    _ => None,
+                }));
+            }
             if let Some(inline) = self.stats.inline.remove(&v) {
                 todo.extend(inline.into_iter().map(|t| (t, !self.stats.has(t, ESCAPES))));
             }
@@ -458,9 +487,7 @@ impl Engine {
             }
             path.push(c);
             let x = self.store.v(c);
-            // A let uses is_disjunct to hide its path. Only an enclosing
-            // disjunction can delay reclamation of the let and its fields.
-            if x.is_disjunct && !self.let_vertices.contains(&c) {
+            if x.has_choices() {
                 r = true;
                 break;
             }
@@ -501,7 +528,11 @@ impl Engine {
                     self.stat_free_tree(d);
                 }
             }
-            if self.store.v(v).parent.is_none() || self.let_vertices.contains(&v) {
+            let x = self.store.v(v);
+            if x.parent.is_none()
+                || self.let_vertices.contains(&v)
+                || x.extra.as_ref().is_some_and(|e| e.temp_of.is_some())
+            {
                 self.stat_free_node(v);
             }
         }

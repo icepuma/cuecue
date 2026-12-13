@@ -162,9 +162,10 @@ impl Engine {
             self.store.vm(v).status = Status::Final;
             return;
         }
-        // The selected disjunct remains live, but its original root has
-        // no enclosing vertex to reclaim the pre-disjunction arcs.
-        if v != t && (self.store.v(v).parent.is_none() || self.let_vertices.contains(&v)) {
+        // A shared reference owns the temporary values created by its
+        // resolver. Finalizing the target alone would leave them live.
+        if v != t {
+            self.stat_finalize_sharing(v);
             self.stat_reclaim(v);
         }
         let v = t;

@@ -37,7 +37,9 @@ impl Engine {
             if let Some(o) = other {
                 // Go's PushState supplies the comparison site to field checks.
                 let saved = std::mem::replace(&mut self.validator_src, pos);
+                let outer = std::mem::replace(&mut self.in_bottom_check, true);
                 let result = self.compare_bottom(o, env, op);
+                self.in_bottom_check = outer;
                 self.validator_src = saved;
                 return result;
             }
@@ -70,6 +72,7 @@ impl Engine {
             Value::Bottom(b) if b.code == ErrCode::Cycle => return resolved,
             Value::Bottom(b) => {
                 if b.code == ErrCode::Incomplete {
+                    self.replay_comparison(expr, env);
                     self.defer_comparison(expr, env, true);
                 }
                 true
@@ -92,10 +95,17 @@ impl Engine {
             }
             _ => {
                 self.defer_comparison(expr, env, false);
+                // Go's validate reads the operand again in yield mode after
+                // recording the non-monotonic check.
+                self.eval_expr(expr, env);
                 !resolved.is_concrete_scalar()
             }
         };
         Value::Bool(failed == (op == BinOp::Eq))
+    }
+
+    fn replay_comparison(&mut self, expr: ExprId, env: EnvId) -> Value {
+        crate::engine::grow_stack(|| self.eval_expr_inner(expr, env, super::expr::ReadMode::Ignore))
     }
 
     /// Go's `verifyNonMonotonicResult`. A trial read in `waits()` does not
@@ -152,7 +162,7 @@ impl Engine {
             };
             let cycle_refs = std::mem::replace(&mut self.cycle_refs, cycle_refs);
             let chain = std::mem::replace(&mut self.copying, chain);
-            let value = self.eval_expr(expr, env);
+            let value = self.replay_comparison(expr, env);
             let failed = match self.concrete(&value) {
                 Value::Bottom(_) => true,
                 Value::Vertex(w) => self.finalized_fault(w).is_some(),

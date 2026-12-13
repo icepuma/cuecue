@@ -730,8 +730,10 @@ impl Engine {
                     s.push_str("for ");
                     if let Some(k) = key {
                         s.push_str(&k.selector(&self.int));
-                        s.push_str(", ");
+                    } else {
+                        s.push('_');
                     }
+                    s.push_str(", ");
                     s.push_str(&value.selector(&self.int));
                     s.push_str(" in ");
                     self.write_expr(s, *src, depth);

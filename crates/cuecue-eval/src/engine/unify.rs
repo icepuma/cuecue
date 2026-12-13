@@ -665,6 +665,14 @@ impl Engine {
             }
         }
         self.drop_comps(&mut ctx);
+        // Go's evalArcTypes also schedules fields reserved by a
+        // comprehension that produced no values.
+        for i in 0..self.store.v(v).arcs.len() {
+            let a = self.store.v(v).arcs[i];
+            if self.store.v(a).arc_type == crate::ir::ArcType::NotPresent {
+                self.schedule_arc(a);
+            }
+        }
         self.stat_keep_infos(&mut ctx);
         let vx = self.store.vm(v);
         if vx.status == Status::Expanding {
@@ -764,8 +772,12 @@ impl Engine {
                 self.add_vertex(ctx, w, close, pos);
             }
             let pending = std::mem::take(&mut ctx.pending);
-            for (p, ..) in pending {
-                self.run_pending(ctx, p);
+            for (p, err, failed) in pending {
+                if failed && err.code == ErrCode::Incomplete {
+                    ctx.pending.push((p, err, failed));
+                } else {
+                    self.run_pending(ctx, p);
+                }
             }
             self.drain(ctx);
             let comps = std::mem::take(&mut ctx.comps);
@@ -1135,6 +1147,7 @@ impl Engine {
             .copying
             .last()
             .is_some_and(|&a| self.store.v(a).in_temp);
+        let waits = self.waits.get();
         let resolved = self.parked(ctx, |s| s.resolve_into(e, env, Some(target)));
         self.attempt_only = outer_attempt;
         self.cycle_refs = outer;
@@ -1161,7 +1174,14 @@ impl Engine {
                     env,
                     close,
                 });
-                self.defer(ctx, p, b);
+                // A queued sibling can still supply fields to the operand,
+                // even if the lookup itself did not suspend (issue 2052).
+                let failed = b.code == ErrCode::Incomplete
+                    && self.waits.get() == waits
+                    && ctx.queue.is_empty()
+                    && ctx.comps.is_empty()
+                    && ctx.released.is_empty();
+                self.defer_failed(ctx, p, b, failed);
             }
         }
     }

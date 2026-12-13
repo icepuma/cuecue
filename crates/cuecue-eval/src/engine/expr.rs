@@ -23,6 +23,8 @@ pub(super) enum ReadMode {
     Schema,
     ErrorArgument,
     BottomCheck,
+    /// Go's ignore mode looks at scheduled state without running tasks.
+    Ignore,
     Selector,
     FieldSet,
     ForSource,
@@ -240,13 +242,13 @@ impl Engine {
                     return self.value_of(t);
                 }
                 let outer = self.operand_source.replace((t, pos));
-                if self
+                let dynamic = self
                     .store
                     .v(scope)
                     .extra
                     .as_ref()
-                    .is_some_and(|x| x.temp_of.is_some())
-                {
+                    .is_some_and(|x| x.temp_of.is_some());
+                if self.in_bottom_check || (dynamic && !self.in_for_source) {
                     self.finalize(t);
                 }
                 let value = self.value_of(t);
@@ -694,6 +696,15 @@ impl Engine {
     }
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode, pos: crate::ir::Pos) -> Value {
+        if mode == ReadMode::Ignore {
+            let target = self.store.deref(w);
+            self.schedule_arc(target);
+            let x = self.store.v(target);
+            if x.status < Status::Expanded && x.err.is_none() && x.scalar.is_none() {
+                return Value::Bottom(crate::error::CYCLE_PLACEHOLDER.clone());
+            }
+            return self.expanded_value(target);
+        }
         if matches!(mode, ReadMode::Scalar | ReadMode::Concrete) {
             let target = self.store.deref(w);
             let x = self.store.v(target);
