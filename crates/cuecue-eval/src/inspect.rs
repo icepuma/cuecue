@@ -5,6 +5,7 @@ mod compare;
 mod dep;
 mod equal;
 mod expr;
+mod selector;
 mod subsume;
 mod syntax;
 pub(crate) mod trim;
@@ -36,12 +37,22 @@ pub enum Selector<'a> {
     OptionalIndex(u32),
     RequiredIndex(u32),
     AnyString,
+    OptionalAnyString,
+    RequiredAnyString,
     AnyIndex,
+    OptionalAnyIndex,
+    RequiredAnyIndex,
     /// A definition name, with or without the leading `#`.
     Definition(&'a str),
+    OptionalDefinition(&'a str),
+    RequiredDefinition(&'a str),
     /// A hidden field or definition and its package ID.
     Hidden(&'a str, &'a str),
+    OptionalHidden(&'a str, &'a str),
+    RequiredHidden(&'a str, &'a str),
     Pattern,
+    OptionalPattern,
+    RequiredPattern,
 }
 
 /// A field (or list element) of a struct, as listed by [`Runtime::fields`].
@@ -535,16 +546,12 @@ impl Runtime {
 
     /// Whether a selector is permitted, even if it is absent.
     pub fn allows(&mut self, v: VertexId, selector: Selector<'_>) -> bool {
-        let feature = match selector {
-            Selector::Field(name) | Selector::Optional(name) | Selector::Required(name) => {
-                Feature::Field(self.string_label(name))
-            }
-            Selector::Index(i) | Selector::OptionalIndex(i) | Selector::RequiredIndex(i) => {
-                Feature::Index(i)
-            }
+        let feature = match selector.unconstrained() {
+            Selector::Field(name) => Feature::Field(self.string_label(name)),
+            Selector::Index(i) => Feature::Index(i),
             Selector::AnyIndex => Feature::AnyIndex,
             Selector::AnyString => Feature::AnyString,
-            Selector::Definition(_) | Selector::Hidden(_, _) | Selector::Pattern => return true,
+            _ => return true,
         };
         let w = self.resolved(v);
         self.eng.accepts_feature(w, feature)
@@ -592,7 +599,7 @@ impl Runtime {
                 }
                 (p.env, p.close)
             } else {
-                if !self.eng.pattern_matches(w, i, label) {
+                if !label.is_regular() || !self.eng.pattern_matches(w, i, label) {
                     continue;
                 }
                 let env = self.eng.store.new_env(crate::store::Env {

@@ -151,7 +151,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Represent a value supplied to `FillPath` directly in the evaluator.
       Keep its lexical scope, declaration order and value in diagnostics.
 - [x] Compile in-memory files with enclosing scopes, import paths and optional
-  builtin inference. Test shadowing, hidden names and escaped imports.
+      builtin inference. Test shadowing, hidden names and escaped imports.
+- [x] Compare and format typed paths. Select optional and required definitions,
+      hidden fields, indices and wildcards. Test the scope of hidden definitions.
+- [ ] Carry the evaluated filter in pattern selectors. The current pattern
+      marker has no filter text for path formatting.
 - [x] Support `Value.Null` with `Context::value_null`. Compare its diagnostics
       and `is_null` with Go for 12 inputs, including defaults and conflicts.
 - [x] Support `Value.Len` on lists, strings and bytes. Open lists return

@@ -2,24 +2,47 @@ use std::cmp::Ordering;
 
 use super::Selector;
 
+// The declaration order follows Go's selectorOrd and compareSel.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Key<'a> {
+    Field(Constraint, &'a str),
+    Definition(Constraint, bool, &'a str),
+    Hidden(Constraint, &'a str, &'a str),
+    Index(Constraint, u32),
+    Any(Constraint, bool),
+    Pattern(Constraint),
+    Error,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Constraint {
+    Plain,
+    Optional,
+    Required,
+}
+
 impl<'a> Selector<'a> {
-    // Go's cue/path.go compares selector type and constraint before the
-    // raw name, hidden package or numeric index. Def adds # unless a
-    // definition already starts with # or _#.
-    fn key(self) -> (u8, &'a str, &'a str, u32) {
-        match self {
-            Self::Field(s) => (0, s, "", 0),
-            Self::Optional(s) => (1, s, "", 0),
-            Self::Required(s) => (2, s, "", 0),
-            Self::Definition(s) if s.starts_with("_#") => (4, s, "", 0),
-            Self::Definition(s) => (3, s.strip_prefix('#').unwrap_or(s), "", 0),
-            Self::Hidden(s, pkg) => (5, s, pkg, 0),
-            Self::Index(i) => (6, "", "", i),
-            Self::OptionalIndex(i) => (7, "", "", i),
-            Self::RequiredIndex(i) => (8, "", "", i),
-            Self::AnyString => (9, "", "", 0),
-            Self::AnyIndex => (10, "", "", 0),
-            Self::Pattern => (11, "", "", 0),
+    fn key(self) -> Key<'a> {
+        let constraint = match self.arc_type() {
+            super::ArcType::Optional => Constraint::Optional,
+            super::ArcType::Required => Constraint::Required,
+            _ => Constraint::Plain,
+        };
+        match self.unconstrained() {
+            Self::Field(s) => Key::Field(constraint, s),
+            // Def inserts a leading # unless the name starts with # or _#.
+            // Compare that prefix separately to avoid allocating a new string.
+            Self::Definition(s) => Key::Definition(
+                constraint,
+                s.starts_with("_#"),
+                s.strip_prefix('#').unwrap_or(s),
+            ),
+            Self::Hidden(s, pkg) => Key::Hidden(constraint, s, pkg),
+            Self::Index(i) if i <= Self::MAX_INDEX => Key::Index(constraint, i),
+            Self::AnyString => Key::Any(constraint, false),
+            Self::AnyIndex => Key::Any(constraint, true),
+            Self::Pattern => Key::Pattern(constraint),
+            _ => Key::Error,
         }
     }
 
@@ -53,16 +76,28 @@ mod tests {
             Definition("A"),
             Definition("#Z"),
             Definition("_#A"),
+            OptionalDefinition("A"),
+            OptionalDefinition("_#A"),
+            RequiredDefinition("A"),
             Hidden("_a", "p"),
             Hidden("_a", "q"),
             Hidden("_b", "p"),
+            OptionalHidden("_a", "p"),
+            RequiredHidden("_a", "p"),
             Index(2),
             Index(10),
             OptionalIndex(0),
             RequiredIndex(0),
             AnyString,
             AnyIndex,
+            OptionalAnyString,
+            OptionalAnyIndex,
+            RequiredAnyString,
+            RequiredAnyIndex,
             Pattern,
+            OptionalPattern,
+            RequiredPattern,
+            Index(u32::MAX),
         ];
         for (i, a) in ordered.iter().enumerate() {
             for (j, b) in ordered.iter().enumerate() {

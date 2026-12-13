@@ -125,16 +125,22 @@ impl Runtime {
     }
 
     fn selector_label(&mut self, sel: Selector<'_>) -> Result<(Label, ArcType), String> {
-        let label = match sel {
-            Selector::Field(name) | Selector::Optional(name) | Selector::Required(name) => {
-                self.string_label(name)
-            }
+        let label = match sel.unconstrained() {
+            Selector::Field(name) => self.string_label(name),
+            Selector::AnyString => Label::ANY_STRING,
+            Selector::AnyIndex => Label::ANY_INDEX,
             Selector::Definition(name) => {
-                let name = format!("#{}", name.strip_prefix('#').unwrap_or(name));
-                if !cuecue_syntax::literal::is_valid_ident(&name) {
+                let prefixed;
+                let name = if name.starts_with('#') || name.starts_with("_#") {
+                    name
+                } else {
+                    prefixed = format!("#{name}");
+                    &prefixed
+                };
+                if !cuecue_syntax::literal::is_valid_ident(name) {
                     return Err(format!("invalid definition {name}"));
                 }
-                Label::ident(&mut self.eng.int, &name, "")
+                Label::ident(&mut self.eng.int, name, "")
             }
             Selector::Hidden(name, pkg) => {
                 if !cuecue_syntax::literal::is_valid_ident(name)
@@ -145,9 +151,8 @@ impl Runtime {
                 }
                 Label::ident(&mut self.eng.int, name, pkg)
             }
-            Selector::Index(i) | Selector::OptionalIndex(i) | Selector::RequiredIndex(i) => {
-                // Go's adt.Feature reserves four tag bits and the wildcard.
-                const LAST: u32 = (1 << 28) - 2;
+            Selector::Index(i) => {
+                const LAST: u32 = Selector::MAX_INDEX;
                 if i > LAST {
                     return Err(format!(
                         "int label out of range ({i} not >=0 and <= {LAST})"
@@ -157,18 +162,13 @@ impl Runtime {
             }
             _ => return Err("expected a field or index".into()),
         };
-        let arc = match sel {
-            Selector::Optional(_) | Selector::OptionalIndex(_) => ArcType::Optional,
-            Selector::Required(_) | Selector::RequiredIndex(_) => ArcType::Required,
-            _ => ArcType::Member,
-        };
-        Ok((label, arc))
+        Ok((label, sel.arc_type()))
     }
 
     /// Select a member or constraint without evaluating a selector expression.
     /// A sibling's error does not prevent lookup (`cue.Value.LookupPath`).
     pub fn select(&mut self, v: VertexId, sel: Selector<'_>) -> Option<VertexId> {
-        match sel {
+        match sel.unconstrained() {
             Selector::AnyString => return self.any_field(v),
             Selector::AnyIndex => return self.any_element(v),
             _ => {}
@@ -184,12 +184,12 @@ impl Runtime {
                 return Some(a);
             }
         }
-        match sel {
-            Selector::Optional(_) | Selector::Required(_) => self.constraint_field(w, label),
-            Selector::OptionalIndex(_) | Selector::RequiredIndex(_) => {
-                self.constraint_element(w, label)
-            }
-            _ => None,
+        if arc == ArcType::Member {
+            None
+        } else if label.as_index().is_some() {
+            self.constraint_element(w, label)
+        } else {
+            self.constraint_field(w, label)
         }
     }
 
@@ -217,14 +217,13 @@ impl Runtime {
     fn missing_selector(&mut self, v: VertexId, sel: Selector<'_>) -> crate::Bottom {
         use crate::{Bottom, ErrCode};
         let w = self.resolved(v);
-        let mut name = match sel {
+        let mut name = match sel.unconstrained() {
             Selector::Pattern => {
                 return Bottom::new(
                     ErrCode::Eval,
                     "cannot look up pattern constraints other than AnyString or AnyIndex",
                 );
             }
-            Selector::AnyIndex | Selector::AnyString => "[_]".to_owned(),
             _ => match self.selector_label(sel) {
                 Ok((label, arc)) => {
                     let mut text = label.selector(&self.eng.int);
@@ -299,7 +298,9 @@ impl Runtime {
                     let filter = self.host(Ir::Basic(Kind::STRING)).0;
                     self.struct_of(vec![Decl::Pattern { filter, value: x.0 }])
                 }
-                Selector::Pattern => return Err("cannot use pattern selector in FillPath".into()),
+                Selector::Pattern | Selector::OptionalPattern | Selector::RequiredPattern => {
+                    return Err("cannot use pattern selector in FillPath".into());
+                }
                 _ => {
                     let (label, arc) = self
                         .selector_label(sel)

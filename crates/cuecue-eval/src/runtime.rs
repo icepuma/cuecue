@@ -3,7 +3,6 @@
 mod host;
 mod length;
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 use cuecue_syntax::{Ast, FileId, ParseOptions, parse_file, parse_file_with};
@@ -617,19 +616,13 @@ impl Runtime {
     }
 
     /// Format a selector path with bracketed list indices.
+    ///
+    /// # Panics
+    /// Panics if a vertex label resolves to a pattern without a filter.
+    /// No vertex label can represent such a pattern.
     pub fn format_path(&self, labels: &[Label]) -> String {
-        let mut out = String::new();
-        for &l in labels {
-            if let Some(i) = l.as_index() {
-                let _ = write!(out, "[{i}]");
-                continue;
-            }
-            if !out.is_empty() {
-                out.push('.');
-            }
-            out.push_str(&l.selector(&self.eng.int));
-        }
-        out
+        crate::Selector::format_selectors(labels.iter().map(|&l| self.path_selector(l)))
+            .expect("vertex labels never contain pattern selectors")
     }
 
     /// The root `v` is part of: the package or file value whose path [`Runtime::path_of`]
