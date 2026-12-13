@@ -390,7 +390,12 @@ impl Engine {
         if let Some(b) = failed {
             return Value::Bottom(b);
         }
-        self.value_of(result)
+        // Preserve the activation and selector chain of a returned closure.
+        // Flattening it to a scalar loses the reference that supplied it.
+        match self.value_of(result) {
+            Value::Fn(_) => Value::Vertex(result),
+            other => other,
+        }
     }
 
     /// The error of a finished call: a definite one of the result, else one of an argument

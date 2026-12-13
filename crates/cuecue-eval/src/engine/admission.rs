@@ -766,12 +766,9 @@ impl Engine {
                     self.corr_walk(s, env, *src, m);
                     env = self.empty_scope(env);
                 }
-                Clause::Try { binding: None, .. } => {}
-                Clause::Try {
-                    binding: Some((_, expr)),
-                    ..
-                }
-                | Clause::Let { expr, .. } => {
+                // The correlation walk follows the body without introducing a try binding.
+                Clause::Try { .. } => {}
+                Clause::Let { expr, .. } => {
                     self.corr_walk(s, env, *expr, m);
                     env = self.empty_scope(env);
                 }

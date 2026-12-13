@@ -720,12 +720,9 @@ fn walk_comprehension(
                 }
                 depth += 1;
             }
-            Clause::Try { binding: None, .. } => {}
-            Clause::Try {
-                binding: Some((_, expr)),
-                ..
-            }
-            | Clause::Let { expr, .. } => {
+            // Go cannot prove closure equivalence through a try clause.
+            Clause::Try { .. } => return false,
+            Clause::Let { expr, .. } => {
                 if !walk_escapes(prog, *expr, depth, out) {
                     return false;
                 }

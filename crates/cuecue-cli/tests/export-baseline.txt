@@ -1549,6 +1549,7 @@ cue/functions/recursive_types_stats msg
 cue/functions/shared_structs_stats
 cue/functions/shared_structs_stats msg
 cue/functions/tighten
+cue/functions/tighten msg
 cue/inlinetest/closedness
 cue/inlinetest/closedness yaml
 cue/inlinetest/debug

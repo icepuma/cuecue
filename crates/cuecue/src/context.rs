@@ -2317,6 +2317,84 @@ o: required field missing: c:
     }
 
     #[test]
+    fn ordered_bounds_use_the_tightest_constraint_and_its_source() {
+        for (src, message, first) in [
+            (
+                "x:<10 & 12 & <5",
+                "invalid value 12 (out of bound <5)",
+                "./x.cue:1:14",
+            ),
+            (
+                "x: <5 & 12 & <10",
+                "invalid value 12 (out of bound <5)",
+                "./x.cue:1:4",
+            ),
+            (
+                "x: >10 & 5 & <2",
+                "incompatible integer bounds <2 and >10",
+                "./x.cue:1:14",
+            ),
+            (
+                "x: <10 & (5+6) & <10",
+                "invalid value 11 (out of bound <10)",
+                "./x.cue:1:18",
+            ),
+            (
+                "x: <=10 & (5+6) & <=10",
+                "invalid value 11 (out of bound <=10)",
+                "./x.cue:1:4",
+            ),
+            (
+                r#"x: >"b" & "a" & >"d""#,
+                r#"invalid value "a" (out of bound >"d")"#,
+                "./x.cue:1:17",
+            ),
+        ] {
+            let errors = export_diagnostics(src);
+            assert_eq!(errors.len(), 1, "{src} {errors:?}");
+            assert_eq!(errors[0].msg, message);
+            assert_eq!(errors[0].positions[0], first);
+        }
+    }
+
+    #[test]
+    fn returned_closures_keep_the_selector_that_supplied_them() {
+        let src = "@experiment(functions)\n_m: func(n:int) -> _: {f: func() -> int: n}.f\nb: _m(1) & _m(2)";
+        let errors = export_diagnostics(src);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "b");
+        assert_eq!(errors[0].positions, ["./x.cue:2:27", "./x.cue:2:23"]);
+        let mut ctx = super::Context::new();
+        let same = src.replace("_m(1) & _m(2)", "(_m(1) & _m(1))()");
+        let v = ctx.compile_str("x.cue", &same).unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"b":1}"#);
+    }
+
+    #[test]
+    fn try_clauses_follow_go_function_signature_rules() {
+        let prefix = "@experiment(functions)\n@experiment(try)\n";
+        let errors = export_diagnostics(&format!(
+            "{prefix}_m:func(n:int) -> _: func() -> _: {{try {{a:n}}}}\nx: (_m(1) & _m(1))()"
+        ));
+        assert_eq!(
+            errors[0].msg,
+            "conflicting function implementations: the same function literal is closed over different values"
+        );
+        let src = "#T:{a:int,try y=a? {b:0 & y}}\n_f: func(x:{a:0,...}) -> int: 0\nx: ((func(x:#T) -> int) & _f)({a:0})";
+        let errors = export_diagnostics(&format!("{prefix}{src}"));
+        assert_eq!(
+            errors[0].msg,
+            "parameter x of function accepts {a:0,...}, but its signature requires #T"
+        );
+        let mut ctx = super::Context::new();
+        let plain = src.replace("try y=a? {b:0 & y}", "try {b:0 & a?}");
+        let v = ctx
+            .compile_str("x.cue", &format!("{prefix}{plain}"))
+            .unwrap();
+        assert_eq!(ctx.export_json(v).unwrap(), r#"{"x":0}"#);
+    }
+
+    #[test]
     fn reciprocal_bounds_use_the_known_scalar_before_the_other_bound() {
         for (src, path, bound) in [
             ("min: <max, max: >min, min: 5, max: 5", "min", "<5"),

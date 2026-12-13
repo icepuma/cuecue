@@ -10,6 +10,18 @@ use crate::kind::Kind;
 use crate::store::{KindExpr, VertexId};
 use crate::value::{Value, scalar_eq};
 
+// Only equality and pattern checks can run as soon as the scalar is
+// known. Later constraints may still tighten an ordered bound.
+fn immediate_bound(c: &Value) -> bool {
+    matches!(
+        c,
+        Value::Bound(
+            BoundOp::Eq | BoundOp::Ne | BoundOp::Match | BoundOp::NotMatch,
+            _
+        )
+    )
+}
+
 type OrderedBound<'a> = (usize, &'a Value, BoundOp, Pos);
 
 impl Engine {
@@ -77,19 +89,13 @@ impl Engine {
                 typed(self);
                 // Builtin checks run after the remaining conjuncts have supplied
                 // their validators and SimplifyValidator has merged equivalent ones.
-                if matches!(val, Value::Bound(..))
+                if immediate_bound(&val)
                     && let Some(s) = self.store.v(v).scalar.clone()
                 {
                     if let Err(b) = self.check_constraint(&s, &val) {
                         let ps = self.scalar_positions(v);
                         let b = self.constraint_error(v, b, &val, pos, &ps);
                         self.add_err(v, b.arc());
-                    } else if matches!(
-                        val,
-                        Value::Bound(BoundOp::Gt | BoundOp::Ge | BoundOp::Lt | BoundOp::Le, _)
-                    ) {
-                        // Go retains lower and upper bounds through validateValue.
-                        self.add_constraint(v, val, pos);
                     }
                     return;
                 }
@@ -126,7 +132,7 @@ impl Engine {
                 }
                 let constraints = self.store.v(v).constraints().to_vec();
                 for (c, cp) in &constraints {
-                    if matches!(c, Value::Bound(..))
+                    if immediate_bound(c)
                         && let Err(b) = self.check_constraint(&concrete, c)
                     {
                         let b = self.constraint_error(v, b, c, *cp, &[pos]);
@@ -459,9 +465,27 @@ impl Engine {
     }
 
     fn add_constraint(&mut self, v: VertexId, c: Value, pos: Pos) {
-        // Tighten numeric bounds in the same direction instead of accumulating them.
         let existing = self.store.v(v).constraints().to_vec();
         for (i, (e, _)) in existing.iter().enumerate() {
+            if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c) {
+                // Go SimplifyBounds compares the incoming bound to the old one.
+                // For equal endpoints a strict incoming bound wins the tie.
+                let cmp = match (eo, co) {
+                    (BoundOp::Gt | BoundOp::Ge, BoundOp::Gt) => Some(BoundOp::Ge),
+                    (BoundOp::Gt | BoundOp::Ge, BoundOp::Ge) => Some(BoundOp::Gt),
+                    (BoundOp::Lt | BoundOp::Le, BoundOp::Lt) => Some(BoundOp::Le),
+                    (BoundOp::Lt | BoundOp::Le, BoundOp::Le) => Some(BoundOp::Lt),
+                    _ => None,
+                };
+                if let Some(op) = cmp {
+                    if self.bound_holds(op, cv, ev).unwrap_or(false) {
+                        let cs = &mut self.store.vm(v).extra().constraints;
+                        cs.remove(i);
+                        cs.push((c, pos));
+                    }
+                    return;
+                }
+            }
             if self.same_constraint(e, &c) {
                 // Finalizing a validator argument can re-enter evaluation and
                 // clear the checks. Replace only a surviving check (Go addValueConjunct).
@@ -481,30 +505,6 @@ impl Engine {
                         return;
                     }
                 } else if !self.bound_holds(*eo, cv, ev).unwrap_or(false) {
-                    return;
-                }
-            }
-            if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c)
-                && let (Value::Num(en), Value::Num(cn)) = (&**ev, &**cv)
-            {
-                let lower = |o: BoundOp| matches!(o, BoundOp::Gt | BoundOp::Ge);
-                let upper = |o: BoundOp| matches!(o, BoundOp::Lt | BoundOp::Le);
-                let o = cn.compare(en);
-                let tighter = if lower(*eo) && lower(*co) {
-                    Some(o.is_gt() || (o.is_eq() && *co == BoundOp::Gt))
-                } else if upper(*eo) && upper(*co) {
-                    Some(o.is_lt() || (o.is_eq() && *co == BoundOp::Lt))
-                } else {
-                    None
-                };
-                if let Some(t) = tighter {
-                    if t {
-                        // Go's addValueConjunct drops the looser bound and inserts the
-                        // tighter one anew: it is the newest bound.
-                        let cs = &mut self.store.vm(v).extra().constraints;
-                        cs.remove(i);
-                        cs.push((c, pos));
-                    }
                     return;
                 }
             }
@@ -537,13 +537,38 @@ impl Engine {
         }
     }
 
+    /// Go validates the scalar against the surviving lower and upper
+    /// bounds only after every conjunct has tightened the range.
+    pub(crate) fn check_bounds(&mut self, v: VertexId) {
+        let indices = self.ordered_bounds(v).map(|bound| bound.map(|b| b.0));
+        if indices == [None, None] {
+            return;
+        }
+        if indices.iter().all(Option::is_some)
+            && let Some(b) = self.range_conflict(v)
+        {
+            self.add_err(v, b.arc());
+            return;
+        }
+        let Some(value) = self.store.v(v).scalar.clone() else {
+            return;
+        };
+        for i in indices.into_iter().flatten() {
+            let (c, pos) = self.store.v(v).constraints()[i].clone();
+            if let Err(b) = self.check_constraint(&value, &c) {
+                let b = self.constraint_error(v, b, &c, pos, &self.scalar_positions(v));
+                self.add_err(v, b.arc());
+            }
+        }
+    }
+
     /// Detects empty numeric ranges. As in Go's `SimplifyBounds`, `>=x & <=x` keeps both
     /// bounds: it is not the concrete `x`.
     /// Checks that the lower and upper bound of `v` admit a value of its kind, once its kind
     /// is known (Go checks them with the node's kind, whatever the order of the conjuncts).
-    pub(crate) fn check_bounds(&mut self, v: VertexId) {
+    fn range_conflict(&mut self, v: VertexId) -> Option<Bottom> {
         let [Some((li, l, lop, lp)), Some((hi_, h, hop, hp))] = self.ordered_bounds(v) else {
-            return;
+            return None;
         };
         // The error is at the bound added last, then the other one.
         let (newest, other) = if li > hi_ { (lp, hp) } else { (hp, lp) };
@@ -557,24 +582,20 @@ impl Engine {
         };
         let msg = if let Some((what, o)) = ord {
             match o {
-                Ordering::Less => return,
-                Ordering::Equal if closed => return,
+                Ordering::Less => return None,
+                Ordering::Equal if closed => return None,
                 _ => format!("incompatible {what} bounds {{hi}} and {{lo}}"),
             }
         } else if let (Value::Num(ln), Value::Num(hn)) = (l, h) {
-            let Some(m) = Self::num_bounds_conflict(k, ln, lop, hn, hop) else {
-                return;
-            };
-            m.to_owned()
+            Self::num_bounds_conflict(k, ln, lop, hn, hop)?.to_owned()
         } else {
-            return;
+            return None;
         };
         let upper = Value::Bound(hop, Arc::new(h.clone()));
         let fl = self.fmt_value(&Value::Bound(lop, Arc::new(l.clone())));
         let fh = self.fmt_value(&upper);
         let msg = msg.replace("{lo}", &fl).replace("{hi}", &fh);
-        let b = Bottom::eval(msg).at(newest).primary().at(other);
-        self.add_err(v, b.arc());
+        Some(Bottom::eval(msg).at(newest).primary().at(other))
     }
 
     /// The message of Go's `SimplifyBounds` for numeric bounds `lo` and `hi` that admit no
