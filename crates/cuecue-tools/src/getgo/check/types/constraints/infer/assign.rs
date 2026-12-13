@@ -16,13 +16,24 @@ fn nilable(ty: &Ty<'_>) -> bool {
         || matches!(ty.named(), Some((p,"Pointer")) if p.import_path=="unsafe")
 }
 
+// None means assignable. Interface mismatches include a method diagnostic.
+pub(super) fn failure(actual: &Ty<'_>, want: &Ty<'_>) -> Option<String> {
+    if want.underlying().interface() {
+        return actual
+            .mismatch(want, "implement")
+            .map(|msg| format!(": {msg}"));
+    }
+    (actual.key() != want.key() && !assignable(actual, want)).then(String::new)
+}
+
 fn assignable(actual: &Ty<'_>, want: &Ty<'_>) -> bool {
     let a = actual.expand(true);
     let b = want.expand(true);
     // Identical underlying types suffice when at least one type is unnamed.
     // Predeclared basic types, like defined types, count as named.
     let named = |ty: &Ty<'_>| {
-        matches!(ty.x, Expr::Ident(_) | Expr::Selector { .. }) || ty.named().is_some()
+        ty.signature.is_none()
+            && (matches!(ty.x, Expr::Ident(_) | Expr::Selector { .. }) || ty.named().is_some())
     };
     if named(&a) && named(&b) {
         return false;
@@ -121,19 +132,8 @@ pub(super) fn check(call: &Ty<'_>, arg: &Actual<'_>, want: &Ty<'_>) -> Result<()
         }
     }
 
-    let cause = if u.interface() {
-        let Some(msg) = actual.failure(want) else {
-            return Ok(());
-        };
-        format!(
-            ": {}",
-            msg.replacen("does not satisfy", "does not implement", 1)
-        )
-    } else {
-        if arg.untyped.is_none() && assignable(actual, want) {
-            return Ok(());
-        }
-        String::new()
+    let Some(cause) = failure(actual, want) else {
+        return Ok(());
     };
 
     let s = source(call, arg.x);

@@ -29,10 +29,12 @@ pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) 
                 _ if canonical => ty.key(),
                 _ => ty.text(),
             };
-            out.extend(std::iter::repeat_n(
-                format!("{prefix}{name}"),
-                f.names.len().max(1),
-            ));
+            let text = format!("{prefix}{name}");
+            if canonical || f.names.is_empty() {
+                out.extend(std::iter::repeat_n(text, f.names.len().max(1)));
+            } else {
+                out.extend(f.names.iter().map(|n| format!("{} {text}", n.name)));
+            }
         }
         out
     };
@@ -40,7 +42,7 @@ pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) 
     if let Some(results) = &sig.results {
         match types(results).as_slice() {
             [] => (),
-            [one] => {
+            [one] if canonical || results.list[0].names.is_empty() => {
                 s.push(' ');
                 s.push_str(one);
             }

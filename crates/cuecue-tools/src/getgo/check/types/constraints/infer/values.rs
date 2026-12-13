@@ -76,8 +76,31 @@ impl<'a> Ty<'a> {
 
     pub(super) fn function(&self, fun: &'a Expr) -> Option<(Self, &'a FuncType)> {
         let (pkg, name) = self.symbol(application(fun.unparen()).0)?;
+        if let Some((file, sig)) = function(pkg, name) {
+            return Some((self.rebind(pkg, file, fun), sig));
+        }
+        // A variable may hold a previously instantiated generic function.
+        let v = pkg.value_decl(name)?;
+        if let Some(t) = v.typ {
+            let owner = self.rebind(pkg, v.file, t).underlying();
+            let Expr::FuncType(sig) = owner.x else {
+                return None;
+            };
+            return Some((owner, sig));
+        }
+        let init = v.initializer?.unparen();
+        let caller = self.rebind(pkg, v.file, init);
+        let (base, args) = application(init);
+        let (pkg, name) = caller.symbol(base)?;
         let (file, sig) = function(pkg, name)?;
-        Some((self.rebind(pkg, file, fun), sig))
+        let mut decl = caller.rebind(pkg, file, base);
+        if let Some(list) = &sig.type_params {
+            if args.len() != list.num_fields() {
+                return None;
+            }
+            decl.args = std::rc::Rc::new(super::Inference::new(&caller, list, args).bound);
+        }
+        Some((decl, sig))
     }
 
     pub(super) fn values(&self, seen: &mut BTreeSet<*const Expr>) -> Option<Vec<Actual<'a>>> {

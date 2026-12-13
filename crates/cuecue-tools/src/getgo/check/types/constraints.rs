@@ -174,8 +174,8 @@ impl<'a> Ty<'a> {
             Expr::Ellipsis { elt: Some(x), .. } => {
                 return format!("[]{}", self.at(x).format(full, identity));
             }
-            Expr::FuncType(sig) if identity => {
-                return format!("func{}", methods::signature(self, sig, true));
+            Expr::FuncType(sig) => {
+                return format!("func{}", methods::signature(self, sig, identity));
             }
             Expr::Unary {
                 op: Token::Tilde,
@@ -430,6 +430,7 @@ impl<'a> Ty<'a> {
 }
 
 pub(super) enum Check<'a> {
+    Assignment(&'a str, Option<&'a Expr>, &'a Expr),
     Call(&'a Expr),
     Value(&'a Expr),
     Key(&'a Expr),
@@ -449,11 +450,14 @@ impl<'a> Checker<'a, '_> {
         matches!(t.unparen(),Expr::Ident(n) if self.bounds.contains_key(n.name.as_str()))
     }
     pub(super) fn defer(&mut self, check: Check<'a>) {
-        self.delayed.push(Pending {
+        self.delayed.push(self.pending(check));
+    }
+    pub(super) fn pending(&self, check: Check<'a>) -> Pending<'a> {
+        Pending {
             file: self.file,
             bounds: self.bounds.clone(),
             check,
-        });
+        }
     }
     pub(super) fn var_type(&mut self, t: &'a Expr) {
         let before = self.errors.len();
@@ -489,6 +493,7 @@ impl Pending<'_> {
             errors,
         };
         match self.check {
+            Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => c.call(t),
             Check::Value(t) => c.value(t),
             Check::Key(t) => c.map_key(t),
@@ -588,6 +593,10 @@ impl Ty<'_> {
     }
 
     fn failure(&self, bound: &Self) -> Option<String> {
+        self.mismatch(bound, "satisfy")
+    }
+
+    fn mismatch(&self, bound: &Self, verb: &str) -> Option<String> {
         let required = bound.set();
         if required.terms.is_none() && required.methods.is_empty() && !required.comparable {
             return None;
@@ -605,7 +614,7 @@ impl Ty<'_> {
         if required.terms.as_ref().is_some_and(Vec::is_empty) {
             return Some(format!("cannot satisfy {} (empty type set)", bound.text()));
         }
-        let message = || format!("{} does not satisfy {}", self.text(), bound.text());
+        let message = || format!("{} does not {verb} {}", self.text(), bound.text());
         if !required.methods.is_empty() {
             let missing = match &actual {
                 Some(set) => methods::missing_in_set(&set.methods, &required.methods),
@@ -642,6 +651,6 @@ impl Ty<'_> {
             }
         }
         (required.comparable && !self.comparable(false, &mut BTreeSet::new()))
-            .then(|| format!("{} does not satisfy comparable", self.text()))
+            .then(|| format!("{} does not {verb} comparable", self.text()))
     }
 }

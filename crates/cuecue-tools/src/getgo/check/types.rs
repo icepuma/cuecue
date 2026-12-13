@@ -140,12 +140,35 @@ impl<'a> Checker<'a, '_> {
                     self.typ(typ);
                 }
             }
-            Spec::Value { typ, values, .. } => {
+            Spec::Value {
+                names, typ, values, ..
+            } => {
                 if let Some(t) = typ {
                     self.var_type(t);
                 }
-                for value in values {
+                for (i, value) in values.iter().enumerate() {
+                    let before = self.errors.len();
+                    let start = self.delayed.len();
                     self.initializer(value);
+                    if let Some(name) = names.get(i)
+                        && before == self.errors.len()
+                        && (matches!(
+                            value.unparen(),
+                            Expr::Ident(_)
+                                | Expr::Selector { .. }
+                                | Expr::Index { .. }
+                                | Expr::IndexList { .. }
+                        ) || typ.is_some() && matches!(value.unparen(), Expr::Call { .. }))
+                    {
+                        // Assignment inference needs resolved names and precedes
+                        // delayed checks on the instantiated constraints.
+                        let assignment = self.pending(constraints::Check::Assignment(
+                            &name.name,
+                            typ.as_ref(),
+                            value,
+                        ));
+                        self.delayed.insert(start, assignment);
+                    }
                 }
             }
             Spec::Import { .. } => {}
