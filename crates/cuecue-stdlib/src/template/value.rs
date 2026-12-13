@@ -41,6 +41,8 @@ pub(crate) struct NamedInteger {
 #[derive(Debug)]
 pub struct Object {
     pub name: &'static str,
+    /// Declared interface types of fields and method results, for reflection.
+    pub interfaces: &'static [(&'static str, &'static str)],
     /// Underlying values for a named slice with methods.
     pub elements: Option<Vec<Data>>,
     pub fields: Vec<(&'static str, Data)>,
@@ -67,6 +69,7 @@ impl Object {
         Self {
             name,
             fields: Vec::new(),
+            interfaces: &[],
             elements: None,
             methods: Vec::new(),
             display: None,
@@ -371,8 +374,8 @@ pub(crate) enum Val<'a> {
     Missing,
     /// A nil `interface{}`.
     Nil,
-    /// A value; `true` when it is still boxed in an `interface{}` (a map or list element).
-    V(Go<'a>, bool),
+    /// A value and its declared interface type while still boxed.
+    V(Go<'a>, Option<&'static str>),
 }
 
 /// The `reflect.Kind`s the executor distinguishes.
@@ -464,17 +467,17 @@ impl<'a> Val<'a> {
     /// The value boxed in an `interface{}`, as stored in a list or map.
     pub(crate) fn elem(d: &'a Data) -> Val<'a> {
         match Go::of(d) {
-            Some(g) => Val::V(g, true),
+            Some(g) => Val::V(g, Some("interface {}")),
             None => Val::Nil,
         }
     }
 
     pub(crate) fn go(g: Go<'a>) -> Val<'a> {
-        Val::V(g, false)
+        Val::V(g, None)
     }
 
     pub(crate) fn str(s: impl Into<Cow<'a, [u8]>>) -> Val<'a> {
-        Val::V(Go::Str(s.into(), "string"), false)
+        Val::V(Go::Str(s.into(), "string"), None)
     }
 
     pub(crate) fn is_valid(&self) -> bool {
@@ -485,7 +488,7 @@ impl<'a> Val<'a> {
     pub(crate) fn indirect_interface(self) -> Val<'a> {
         match self {
             Val::Nil => Val::Invalid,
-            Val::V(g, _) => Val::V(g, false),
+            Val::V(g, _) => Val::go(g),
             v => v,
         }
     }
@@ -495,8 +498,9 @@ impl<'a> Val<'a> {
         match self {
             Val::Invalid => None,
             Val::Missing => Some("template.missingValType"),
-            Val::Nil | Val::V(_, true) => Some("interface {}"),
-            Val::V(g, false) => Some(g.type_name()),
+            Val::Nil => Some("interface {}"),
+            Val::V(_, Some(name)) => Some(name),
+            Val::V(g, None) => Some(g.type_name()),
         }
     }
 }

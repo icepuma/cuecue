@@ -98,9 +98,9 @@ fn truth(v: &Val<'_>) -> bool {
 /// `indexArg`.
 fn index_arg(index: &Val<'_>, cap: usize) -> Result<usize, String> {
     let x = match index {
-        Val::V(Go::Int(i) | Go::Int64(i), false) => *i,
-        Val::V(Go::Object(o), false) if let Some(i) = o.integer_value() => i,
-        Val::V(Go::Uint8(u), false) => i64::from(*u),
+        Val::V(Go::Int(i) | Go::Int64(i), None) => *i,
+        Val::V(Go::Object(o), None) if let Some(i) = o.integer_value() => i,
+        Val::V(Go::Uint8(u), None) => i64::from(*u),
         Val::Invalid => return Err("cannot index slice/array with nil".into()),
         v => {
             return Err(format!(
@@ -278,8 +278,8 @@ fn type_of(v: &Val<'_>) -> &'static str {
 
 fn kind(v: &Val<'_>) -> Option<Kind> {
     match v {
-        Val::V(g, false) => Some(g.kind()),
-        Val::V(_, true) | Val::Nil => Some(Kind::Pointer),
+        Val::V(g, None) => Some(g.kind()),
+        Val::V(_, Some(_)) | Val::Nil => Some(Kind::Pointer),
         _ => None,
     }
 }

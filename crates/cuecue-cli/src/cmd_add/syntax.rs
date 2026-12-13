@@ -32,7 +32,11 @@ pub(super) fn added(
     Ok(View::new(filename, file, &source, unresolved, references).build(None))
 }
 
-fn parse_errors(f: &File, file: &TokenFile) -> Data {
+pub(super) fn parse_errors(f: &File, file: &TokenFile) -> Data {
+    super::instance::errors(parse_diagnostics(f, file))
+}
+
+pub(super) fn parse_diagnostics(f: &File, file: &TokenFile) -> Vec<Data> {
     // ParseFile sanitizes diagnostics before returning them. Scanner errors
     // have absolute positions only. Parser errors use the token's layout.
     let mut diagnostics: Vec<_> = f
@@ -43,7 +47,7 @@ fn parse_errors(f: &File, file: &TokenFile) -> Data {
         .collect();
     diagnostics.sort_by_key(|(d, _)| (d.span.start, &d.message));
     diagnostics.dedup_by_key(|(d, _)| (d.span.start, &d.message));
-    let errors = diagnostics
+    diagnostics
         .into_iter()
         .map(|(d, origin)| {
             let offset = d.span.start;
@@ -64,8 +68,7 @@ fn parse_errors(f: &File, file: &TokenFile) -> Data {
             };
             file_error(&d.message, pos)
         })
-        .collect();
-    super::instance::errors(errors)
+        .collect()
 }
 
 /// Resolve file-local names first. Package fields can refer to values in another file.
@@ -791,7 +794,7 @@ fn with_flag(p: &Object, args: &[Argument<'_>], bit: i64) -> Data {
     with_bits(p, bit, if *on { bit } else { 0 })
 }
 
-fn compare(a: &Object, args: &[Argument<'_>]) -> std::cmp::Ordering {
+pub(super) fn compare(a: &Object, args: &[Argument<'_>]) -> std::cmp::Ordering {
     fn key(p: &Object) -> (bool, bool, &str, i64) {
         let name = match getter(p, "Filename") {
             Data::String(s) => s.as_str(),
@@ -876,7 +879,7 @@ fn unpack(p: &std::sync::Arc<Object>) -> Data {
     unreachable!("token.File has a Position method")
 }
 
-fn pos_string(p: &std::sync::Arc<Object>) -> String {
+pub(super) fn pos_string(p: &std::sync::Arc<Object>) -> String {
     let Data::Object(loc) = unpack(p) else {
         unreachable!()
     };

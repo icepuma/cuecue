@@ -424,7 +424,7 @@ impl<'a> State<'a> {
             value = self.eval_command(dot, cmd, value)?;
             value = match value {
                 Val::Nil => Val::Invalid,
-                Val::V(g, true) => Val::V(g, false),
+                Val::V(g, Some("interface {}")) => Val::go(g),
                 v => v,
             };
         }
@@ -602,20 +602,31 @@ impl<'a> State<'a> {
         let has_args = args.is_some_and(|a| a.len() > 1) || !matches!(final_, Val::Missing);
         match ind {
             Ind::Go(Go::Object(o)) => {
+                let declared = |v| match v {
+                    Val::V(g, _) => Val::V(
+                        g,
+                        o.interfaces
+                            .iter()
+                            .find_map(|&(key, ty)| (key == field_name).then_some(ty)),
+                    ),
+                    other => other,
+                };
                 if let Some((_, method)) = o.methods.iter().find(|(k, _)| *k == field_name) {
                     if has_args && o.field(field_name).is_some() {
                         return Err(self.errorf(format!(
                             "{field_name} has arguments but cannot be invoked as function"
                         )));
                     }
-                    return self.invoke(
-                        dot,
-                        field_name,
-                        o,
-                        method,
-                        args.and_then(|a| a.get(1..)).unwrap_or_default(),
-                        final_,
-                    );
+                    return self
+                        .invoke(
+                            dot,
+                            field_name,
+                            o,
+                            method,
+                            args.and_then(|a| a.get(1..)).unwrap_or_default(),
+                            final_,
+                        )
+                        .map(declared);
                 }
                 if o.nil {
                     return Err(self.errorf(format!("nil pointer evaluating {typ}.{field_name}")));
@@ -632,7 +643,7 @@ impl<'a> State<'a> {
                             "{field_name} has arguments but cannot be invoked as function"
                         )));
                     }
-                    return Ok(Val::elem(d).indirect_interface());
+                    return Ok(declared(Val::elem(d).indirect_interface()));
                 }
             }
             Ind::Go(Go::Map(m, ..)) => {
@@ -734,6 +745,7 @@ impl<'a> State<'a> {
                 Go::Str(s, "string") => Argument::String(String::from_utf8_lossy(&s).into_owned()),
                 Go::Bytes(b) => Argument::Bytes(b.to_vec()),
                 Go::List(l) if l.nil && g.type_name() == "[]uint8" => Argument::Bytes(vec![]),
+                Go::Object(o) => Argument::Object(o),
                 _ => Argument::Other(g.type_name()),
             }),
             Val::V(Go::List(l), _) if Go::List(l).type_name() == ty => {
@@ -861,7 +873,7 @@ impl<'a> State<'a> {
         }
         match typ {
             Some(ParamType::String) => match value {
-                Val::V(Go::Str(s, ty), _) => Ok(Val::V(Go::Str(s, ty), false)),
+                Val::V(Go::Str(s, ty), _) => Ok(Val::go(Go::Str(s, ty))),
                 Val::V(g, _) => Err(self.errorf(format!(
                     "wrong type for value; expected string; got {}",
                     g.type_name()
@@ -955,7 +967,7 @@ impl<'a> State<'a> {
 /// `reflect.Value.String()`.
 fn value_string(v: &Val<'_>) -> String {
     match v {
-        Val::V(Go::Str(s, _), false) => String::from_utf8_lossy(s).into_owned(),
+        Val::V(Go::Str(s, _), None) => String::from_utf8_lossy(s).into_owned(),
         Val::Invalid => "<invalid Value>".into(),
         v => format!("<{} Value>", v.type_name().unwrap_or("<nil>")),
     }

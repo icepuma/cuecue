@@ -268,6 +268,48 @@ pub struct Embed {
     pub value: Result<EmbedValue, LoadError>,
 }
 
+/// A failed import edge. Keep its source so clients can recover token positions.
+#[derive(Clone, Debug)]
+pub struct ImportFailure {
+    /// File containing the import.
+    pub file: File,
+    /// Byte offset of the import spec.
+    pub offset: u32,
+    /// Import path as written.
+    pub path: String,
+    /// Original error, before the loader adds the import context.
+    pub cause: ImportCause,
+}
+
+impl ImportFailure {
+    /// Go associates the import stack with a package lookup error only.
+    pub fn package_stack<'a>(&'a self, root: &'a str) -> Vec<&'a str> {
+        let mut stack = vec![root];
+        let mut edge = self;
+        while let ImportCause::Import(next) = &edge.cause {
+            stack.push(&edge.path);
+            edge = next;
+        }
+        if matches!(edge.cause, ImportCause::Syntax(_) | ImportCause::Cycle) {
+            stack.clear();
+        }
+        stack
+    }
+}
+
+/// Why an import failed.
+#[derive(Clone, Debug)]
+pub enum ImportCause {
+    /// The package could not be loaded.
+    Package(Vec<String>),
+    /// A package was already on the import stack.
+    Cycle,
+    /// The imported file has syntax errors.
+    Syntax(Vec<File>),
+    /// A dependency failed.
+    Import(Arc<ImportFailure>),
+}
+
 /// A loaded package instance.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -289,6 +331,8 @@ pub struct Instance {
     pub invalid_files: Vec<File>,
     /// Whether completion of the import graph failed.
     pub incomplete: bool,
+    /// The first failed import, with its chain of causes.
+    pub import_error: Option<Arc<ImportFailure>>,
     /// Non-CUE file names in the package directory.
     pub other_files: Vec<String>,
     /// The module the instance belongs to.

@@ -5,6 +5,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+#[path = "add/import_errors.rs"]
+mod import_errors;
 #[path = "add/module.rs"]
 mod module;
 #[path = "add/token.rs"]
@@ -37,6 +39,69 @@ fn check(dir: &Path, args: &[&str], template: &str, want: &str) {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), want);
+}
+
+#[test]
+fn invalid_file_reasons_share_instance_errors() {
+    let dir = std::env::temp_dir().join(format!("cuecue-add-invalid-{}", std::process::id()));
+    fs::create_dir_all(dir.join("cue.mod")).unwrap();
+    fs::write(
+        dir.join("cue.mod/module.cue"),
+        "module: \"example.com/demo\"\nlanguage: version: \"v0.18.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("a.cue"),
+        "package demo\nimport \"example.com/demo/missing\"\nx: missing.foo\n",
+    )
+    .unwrap();
+    fs::write(dir.join("b.cue"), "package demo\nx: 01\n").unwrap();
+    check(
+        &dir,
+        &["-n", "b.cue"],
+        concat!(
+            "{{len .Files}} {{len .BuildFiles}} {{eq .ImportPaths nil}} {{eq .ImportPos nil}} ",
+            "{{.Incomplete}} {{.Err}}|{{.Complete}} {{.Incomplete}} {{eq .ImportPaths nil}} {{eq .ImportPos nil}}"
+        ),
+        "--- b.cue\n0 1 true true false illegal integer number|illegal integer number true false false",
+    );
+    let out = add(&dir, &["-n", "a.cue"], "{{.Err.Unwrap}}");
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("can't evaluate field Unwrap in type errors.Error")
+    );
+    check(
+        &dir,
+        &["-n", "a.cue"],
+        concat!(
+            "{{$f := index .InvalidFiles 0}}{{eq .Err $f.ExcludeReason}} ",
+            "{{eq .Err.Position.Filename $f.Filename}} {{.Err.Position.Line}} ",
+            "{{.Err.Position.Column}} {{.Err.Position.Scanned}} {{.Err}}",
+        ),
+        "--- a.cue\ntrue true 2 4 false illegal integer number",
+    );
+    fs::write(dir.join("c.cue"), "package demo\ny: 02\nz: 03\n").unwrap();
+    check(
+        &dir,
+        &["-n", "c.cue"],
+        concat!(
+            "{{$first := (index .InvalidFiles 0).ExcludeReason}}",
+            "{{$last := (index .InvalidFiles 1).ExcludeReason}}",
+            r#"{{printf "%T/%T" $first $last}} {{eq $first (index .Err 0)}} "#,
+            "{{len $last}} {{.Err}}|",
+            "{{range $i, $e := .Err}}{{eq $e (index $last $i)}}:{{$e.Position.Line}};{{end}}",
+            "{{eq (index $last 1).Position.File (index $last 2).Position.File}}",
+        ),
+        "--- c.cue\n*errors.posError/errors.list true 3 illegal integer number (and 2 more errors)|true:2;true:2;true:3;true",
+    );
+    check(
+        &dir,
+        &["-n", "-p", "demo", "new.cue"],
+        "{{eq .Err nil}} {{len (index .InvalidFiles 1).ExcludeReason}}",
+        "--- new.cue\npackage demo\n\ntrue 3",
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

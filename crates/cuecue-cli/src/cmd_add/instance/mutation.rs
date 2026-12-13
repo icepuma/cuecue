@@ -91,6 +91,14 @@ fn source_error(message: &str, cause: Object) -> Data {
     err.into()
 }
 
+fn invalid_source(ty: &str) -> Data {
+    let message = format!("invalid source type {ty}");
+    source_error(
+        &message,
+        super::message_object("*errors.errorString", &message),
+    )
+}
+
 fn parse(name: &str, source: &Argument<'_>, lang: &str, refs: &References) -> Result<Data, Data> {
     let content = match source {
         Argument::String(s) => std::borrow::Cow::Borrowed(s.as_str()),
@@ -116,13 +124,8 @@ fn parse(name: &str, source: &Argument<'_>, lang: &str, refs: &References) -> Re
             })?;
             std::borrow::Cow::Owned(String::from_utf8_lossy(&bytes).into_owned())
         }
-        Argument::Other(ty) => {
-            let message = format!("invalid source type {ty}");
-            return Err(source_error(
-                &message,
-                super::message_object("*errors.errorString", &message),
-            ));
-        }
+        Argument::Other(ty) => return Err(invalid_source(ty)),
+        Argument::Object(o) => return Err(invalid_source(o.name)),
         _ => unreachable!(),
     };
     syntax::added(

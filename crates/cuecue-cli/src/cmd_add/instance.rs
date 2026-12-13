@@ -84,6 +84,17 @@ fn message_object(name: &'static str, message: &str) -> Object {
     err
 }
 
+mod import_error;
+
+fn error_message(message: &str) -> Data {
+    let mut detail = message_object("errors.Message", message);
+    detail.methods.push((
+        "Msg",
+        Method::Invalid(0, "second return value should be error; is []interface {}"),
+    ));
+    detail.into()
+}
+
 pub(super) fn error_object(name: &'static str, message: &str, pos: Data) -> Object {
     let mut err = message_object(name, message);
     if name == "*errors.errorString" {
@@ -100,9 +111,10 @@ pub(super) fn error_object(name: &'static str, message: &str, pos: Data) -> Obje
         ("Msg", msg()),
     ]);
     if name == "*errors.posError" {
-        let mut detail = message_object("errors.Message", message);
-        detail.methods.push(("Msg", msg()));
-        err.fields.push(("Message", detail.into()));
+        err.fields.push(("Message", error_message(message)));
+    } else if name == "*errors.wrapped" {
+        err.interfaces = &[("Cause", "error"), ("Unwrap", "error")];
+        import_error::wrapped_methods(&mut err);
     } else if name == "load.excludeError" {
         // Go compares with its private errExclude sentinel, inaccessible to templates.
         err.methods.push((
@@ -130,6 +142,7 @@ fn error(name: &'static str, message: Option<&str>) -> Data {
 
 fn build_file(name: &str, encoding: &str, src: Option<&str>, reason: Data) -> Data {
     let mut file = Object::new("*build.File");
+    file.interfaces = &[("ExcludeReason", "errors.Error")];
     // Encoding defaults from internal/filetypes/types.cue.
     let flags = match encoding {
         "cue" | "json" => Some(("compact", false)),
@@ -396,6 +409,7 @@ struct Files {
     unknown: Vec<Data>,
     orphaned: Vec<Data>,
     invalid: Vec<Data>,
+    parse_errors: Vec<Data>,
     imports: BTreeMap<String, Vec<Data>>,
 }
 
@@ -436,19 +450,17 @@ impl Files {
             ));
         }
         for f in &i.invalid_files {
-            let name = env.root.join(&f.path);
+            let name = env.root.join(&f.path).display().to_string();
+            let file = TokenFile::new(&name, f);
+            self.parse_errors
+                .extend(super::syntax::parse_diagnostics(f, &file));
+            // Go's fileProcessor.badFile saves the errors accumulated so far.
+            // Each snapshot shares the individual errors with the instance.
             self.invalid.push(build_file(
-                &name.to_string_lossy(),
+                &name,
                 "cue",
                 Some(&f.src),
-                f.parsed.diagnostics.first().map_or_else(nil_error, |d| {
-                    error_object(
-                        "*errors.posError",
-                        &d.message,
-                        source_pos(&name.to_string_lossy(), f, d.span.start),
-                    )
-                    .into()
-                }),
+                errors(self.parse_errors.clone()),
             ));
         }
         for base in &i.other_files {
@@ -544,6 +556,13 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &References) -> D
         Origin::Import(env, i, path) => (Some(env), Some(i), None, path),
     };
     let mut o = Object::new("*build.Instance");
+    o.interfaces = &[
+        ("Err", "errors.Error"),
+        ("ResolutionErr", "errors.Error"),
+        ("Complete", "error"),
+        ("AddFile", "error"),
+        ("AddSyntax", "errors.Error"),
+    ];
     let user = inst.is_some_and(|i| i.import_path.is_empty());
     let pkg = build.map_or_else(
         || inst.map_or("", |i| i.package.as_str()),
@@ -618,7 +637,8 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &References) -> D
     };
     let display = inst.map_or(arg, |i| i.display_path.as_str());
     let mut files = Files::default();
-    let (syntax, resolution) = env.zip(inst).map_or_else(
+    let complete = inst.filter(|i| user || i.invalid_files.is_empty());
+    let (syntax, resolution) = env.zip(complete).map_or_else(
         || (Vec::new(), nil_error()),
         |(env, i)| {
             super::syntax::package(
@@ -647,16 +667,31 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &References) -> D
     let mut deps = Vec::new();
     let mut paths = BTreeSet::new();
     dependencies(&imports, &mut paths, &mut deps);
-    let err = build.and_then(|b| b.err.as_ref());
-    let err = error(
-        if inst.is_some() {
-            "*errors.posError"
-        } else {
-            "*load.PackageError"
-        },
-        err.map(cuecue_load::LoadError::message),
-    );
-    let (import_paths, import_pos) = import_data(inst.map(|_| files.imports));
+    let failure = inst.and_then(|i| i.import_error.as_deref());
+    let err = match (build.and_then(|b| b.err.as_ref()), env, failure) {
+        (None, _, _) => nil_error(),
+        (Some(_), Some(env), Some(edge)) => {
+            let pos = files.imports.get(&edge.path).and_then(|v| v.first());
+            files
+                .parse_errors
+                .extend(import_error::render(env, edge, &import, pos));
+            errors(files.parse_errors)
+        }
+        (Some(_), _, _) if !files.parse_errors.is_empty() => errors(files.parse_errors),
+        (Some(e), _, _) => error(
+            if inst.is_some() {
+                "*errors.posError"
+            } else {
+                "*load.PackageError"
+            },
+            Some(e.message()),
+        ),
+    };
+    let (import_paths, mut import_pos) = import_data(complete.map(|_| files.imports));
+    if failure.is_some() {
+        import_pos = Data::TypedMap("map[string][]token.Pos", None);
+        paths.clear();
+    }
     o.fields = vec![
         ("BuildFiles", slice("[]*build.File", files.build)),
         ("IgnoredFiles", slice("[]*build.File", files.ignored)),
@@ -717,7 +752,7 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &References) -> D
                 .is_some_and(|p| !p.is_empty() && p != "_")
         })
     });
-    mutation::bind(&mut o, references, lang, named, inst.is_some());
+    mutation::bind(&mut o, references, lang, named, complete.is_some());
     o.into()
 }
 
@@ -759,6 +794,13 @@ pub(super) fn errors(mut items: Vec<Data>) -> Data {
     );
     let pos = getter(first, "Position").cloned().unwrap_or_else(no_pos);
     let mut err = error_object("errors.list", &msg, pos);
+    for (name, method) in &mut err.methods {
+        if matches!(*name, "Path" | "InputPositions")
+            && let Some(v) = getter(first, name)
+        {
+            *method = Method::Getter(v.clone());
+        }
+    }
     err.elements = Some(items);
     err.methods.push((
         "Unwrap",

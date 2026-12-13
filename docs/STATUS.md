@@ -237,7 +237,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       updates existing positions without changing saved `token.Position` values.
 - [x] Preserve Go collection types and nil values in build templates. Link identifiers across files and report unused or redeclared imports in `ResolutionErr`.
 - [x] Expose module versions and dependencies, shared build contexts, token positions, and resolution error lists to build templates.
-- [ ] Implement changes to build instances and token files from templates. See `SHORTCUTS.md`.
+- [x] Keep parse errors on invalid files and the build instance. Preserve import
+      positions, package paths, and wrapped causes through nested imports and cycles.
 - [ ] Paused `cue fix`/trim branch `b11d680`: `eval -c` concrete printing and a
       `resolve.rs` field-reference change, unverified.
 - [x] Run all 92 upstream trim cases in `cargo test -p cuecue-cli --test trim`.
