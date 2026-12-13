@@ -202,9 +202,14 @@ impl Engine {
                     self.fmt_value(&val),
                     self.fmt_value(&s)
                 );
-                // Go's reportConflict(x, n.scalar): the positions of the two values.
-                let mut ps = self.scalar_positions(v);
-                ps.push(pos);
+                // Go's reportConflict uses the function literals, including
+                // for partial applications. The call site is for binding errors.
+                let mut ps = Vec::new();
+                for value in [&s, &val] {
+                    if let Value::Fn(f) = value {
+                        ps.push(self.prog.pos(f.head.lit));
+                    }
+                }
                 self.def_positions(self.store.v(v).scalar_def, &mut ps);
                 self.def_positions(def, &mut ps);
                 self.add_err(v, Bottom::eval(msg).at_all(&ps).arc());

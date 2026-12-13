@@ -30,6 +30,7 @@ pub(crate) struct CallFrame {
     pub call: ExprId,
     pub head: FuncType,
     pub types: Vec<FuncType>,
+    cyclic: bool,
 }
 
 impl Engine {
@@ -147,7 +148,32 @@ impl Engine {
     }
 
     /// Calls the function value `fv` as `call`, made in `env` (Go's `FuncValue.call`).
-    pub(crate) fn call_fn(&mut self, fv: &FuncValue, call: ExprId, env: EnvId, src: Pos) -> Value {
+    pub(crate) fn call_fn(
+        &mut self,
+        fv: &Arc<FuncValue>,
+        call: ExprId,
+        env: EnvId,
+        src: Pos,
+    ) -> Value {
+        let key = (call, env, fv.clone());
+        if let Some(value) = self.call_results.get(&key) {
+            return value.clone();
+        }
+        let value = self.eval_fn_call(fv, call, env, src, false);
+        if !matches!(value, Value::Bottom(_)) {
+            self.call_results.insert(key, value.clone());
+        }
+        value
+    }
+
+    fn eval_fn_call(
+        &mut self,
+        fv: &FuncValue,
+        call: ExprId,
+        env: EnvId,
+        src: Pos,
+        applying: bool,
+    ) -> Value {
         let lit = self.func_lit(fv.head);
         let Some(body) = lit.body else {
             return err("cannot call function without implementation");
@@ -267,16 +293,18 @@ impl Engine {
             return b;
         }
 
-        // Structural cycle detection (Go's anchor and `FuncCallRef`): the same call site
-        // reaching the same closure again, or a closure created by that call.
-        let site = self.store.env(env).vertex;
+        // Go's detectCycle marks a repeated anchor cyclic on a fresh result.
+        // When applying a successful result to an existing node, distinct
+        // call sites can supply new evidence. The same reference cannot.
         let chain = self.env_chain(env);
-        let cyclic = chain.iter().any(|c| {
+        let repeated = chain.iter().any(|c| {
             c.call == call
                 && c.head.lit == fv.head.lit
                 && ((c.head.env == fv.head.env && c.types == fv.types) || fv.born.contains(&c.id))
         });
-        if cyclic {
+        let cyclic = repeated || (!applying && chain.iter().any(|c| c.head == fv.head));
+        let inherited = chain.iter().any(|c| c.cyclic);
+        if cyclic && inherited {
             return Value::bottom(
                 Bottom::new(ErrCode::StructuralCycle, "structural cycle")
                     .at(src)
@@ -285,7 +313,7 @@ impl Engine {
         }
 
         // The activation: one arc per parameter.
-        let act = self.store.new_vertex(Label::index(0), Some(site));
+        let act = self.store.new_vertex(Label::index(0), None);
         {
             let ax = self.store.vm(act);
             ax.is_struct = true;
@@ -303,6 +331,7 @@ impl Engine {
         let mut inner = chain;
         inner.push(CallFrame {
             id: self.next_call,
+            cyclic,
             call,
             head: fv.head,
             types: fv.types.clone(),
@@ -375,7 +404,12 @@ impl Engine {
             result_conj.push(conj(ConjExpr::Expr(r), closure));
         }
 
-        let result = self.store.new_vertex(Label::index(0), Some(site));
+        if inherited {
+            for c in &mut result_conj {
+                c.close.cycle = crate::store::CycleType::Cyclic;
+            }
+        }
+        let result = self.store.new_vertex(Label::index(0), None);
         {
             let rx = self.store.vm(result);
             rx.arc_type = ArcType::Member;
@@ -384,16 +418,22 @@ impl Engine {
             rx.extra().call_part = Some(CallPart::Result);
         }
         self.call_parts = true;
+        // The call is the source while its detached result is finalized.
+        let outer = self.operand_source.replace((result, src));
+        let source = std::mem::replace(&mut self.sharing_source, src);
         self.finalize(result);
-        let failed = self.fn_call_error(result, &arcs, &param_arc);
-        let _ = src;
-        if let Some(b) = failed {
+        self.sharing_source = source;
+        self.operand_source = outer;
+        if let Some(b) = self.fn_call_error(result, &param_arc) {
             return Value::Bottom(b);
         }
-        // Preserve the activation and selector chain of a returned closure.
-        // Flattening it to a scalar loses the reference that supplied it.
+        if cyclic && !repeated {
+            return self.eval_fn_call(fv, call, env, src, true);
+        }
+        // Keep the result's source for both a returned closure and a
+        // non-concrete type supplied by the return constraint.
         match self.value_of(result) {
-            Value::Fn(_) => Value::Vertex(result),
+            Value::Fn(_) | Value::Basic(_) => Value::Vertex(result),
             other => other,
         }
     }
@@ -404,7 +444,6 @@ impl Engine {
     fn fn_call_error(
         &mut self,
         result: VertexId,
-        _arcs: &[ParamArc],
         param_arc: &[Option<VertexId>],
     ) -> Option<Arc<Bottom>> {
         let r = self.store.deref(result);

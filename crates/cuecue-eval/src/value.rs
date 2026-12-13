@@ -47,7 +47,7 @@ pub(crate) struct FuncType {
 
 /// A function value or type (Go's `adt.FuncValue`): its literal, the function types it was
 /// unified with, and the arguments bound by partial application, by parameter.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FuncValue {
     pub head: FuncType,
     pub types: Vec<FuncType>,

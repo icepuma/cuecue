@@ -197,6 +197,8 @@ pub struct Engine {
     exhausted: bool,
     /// The id of the last call started.
     pub(crate) next_call: u32,
+    /// Successful calls, shared by re-evaluations in the same environment.
+    call_results: FxMap<(ExprId, EnvId, std::sync::Arc<crate::value::FuncValue>), Value>,
     /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
     /// the errors its `Validate` makes are.
     pub(crate) validator_src: crate::ir::Pos,
@@ -284,6 +286,7 @@ impl Engine {
             depth: 0,
             exhausted: false,
             next_call: 0,
+            call_results: FxMap::default(),
             validator_src: crate::ir::Pos::NONE,
             operand_source: None,
             value_validation: false,

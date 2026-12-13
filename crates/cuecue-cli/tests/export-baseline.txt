@@ -1544,6 +1544,7 @@ cue/functions/disabled msg
 cue/functions/errors
 cue/functions/errors msg
 cue/functions/native
+cue/functions/native msg
 cue/functions/recursive_types_stats
 cue/functions/recursive_types_stats msg
 cue/functions/shared_structs_stats

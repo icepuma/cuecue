@@ -2358,6 +2358,41 @@ o: required field missing: c:
     }
 
     #[test]
+    fn recursive_calls_keep_noncyclic_alternatives() {
+        for (body, expected) in [
+            ("g(n-1)|n", "-1 | 0 | 1"),
+            ("g(n+1)|g(n+10)|n", "3 | 13 | 22 | 12 | 2 | 21 | 11 | 1"),
+        ] {
+            let src = format!("@experiment(functions)\ng:func(n:int)->int:{body}\nout:g(1)");
+            let errors = export_diagnostics(&src);
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].msg, format!("incomplete value {expected}"));
+        }
+    }
+
+    #[test]
+    fn function_errors_retain_their_sources() {
+        for (src, positions) in [
+            (
+                "add:func(a:int,b:int)->int:a+b\nb:add(1,...)&add(2,...)",
+                &["./x.cue:2:5"][..],
+            ),
+            (
+                "f:func(n:int)->int:n\nout:f(_)",
+                &["./x.cue:2:16", "./x.cue:3:5"],
+            ),
+            (
+                "fix:func(f:_):{let g=func(x:_):f(func(n:_):x(x)(n)),g(g)}\nout:fix(func(self:_):func(n:int):self(n+1))(0)",
+                &["./x.cue:2:44"],
+            ),
+        ] {
+            let errors = export_diagnostics(&format!("@experiment(functions)\n{src}"));
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].positions, positions);
+        }
+    }
+
+    #[test]
     fn returned_closures_keep_the_selector_that_supplied_them() {
         let src = "@experiment(functions)\n_m: func(n:int) -> _: {f: func() -> int: n}.f\nb: _m(1) & _m(2)";
         let errors = export_diagnostics(src);
