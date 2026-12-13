@@ -717,15 +717,12 @@ impl<'a> Loader<'a> {
     }
 
     #[allow(clippy::too_many_lines)] // mirrors Go's importFromModules
-    fn import_uncached(&self, path: &str) -> Result<Instance, FailedImport> {
-        let ip = ImportPath::parse(path);
+    fn locate_import(
+        &self,
+        path: &str,
+        ip: &ImportPath,
+    ) -> Result<(Vec<PkgDir>, Option<ResolvedPackage>), LoadError> {
         let unq = ip.unqualified();
-        if ip.qualifier.is_empty() {
-            return Err(LoadError::new(format!(
-                "cannot determine package name for {path:?}; set it explicitly with ':'"
-            ))
-            .into());
-        }
         // Go's `isStdlibPackage`: no dot in the first element.
         if !unq
             .split('/')
@@ -734,8 +731,7 @@ impl<'a> Loader<'a> {
         {
             return Err(LoadError::new(format!(
                 "standard library import path {unq:?} cannot be imported as a CUE package"
-            ))
-            .into());
+            )));
         }
         let (Some(root), Some(module)) = (&self.root, &self.module) else {
             // Go validates the path before reporting that there is no module.
@@ -743,13 +739,11 @@ impl<'a> Loader<'a> {
             cuecue_registry::check_import_path(path).map_err(|e| LoadError::new(e.to_string()))?;
             return Err(LoadError::new(
                 "imports are unavailable because there is no cue.mod/module.cue file",
-            )
-            .into());
+            ));
         };
-        let not_found = |why: String| LoadError::new(format!("cannot find package {unq:?}: {why}"));
         // `importFromModules` validates the path before any lookup.
         #[cfg(feature = "registry")]
-        cuecue_registry::check_import_path(path).map_err(|e| not_found(e.to_string()))?;
+        cuecue_registry::check_import_path(path).map_err(|e| ip.not_found(e.to_string()))?;
         let has_cue = |fs: &dyn FileSystem, d: &str| {
             fs.read_dir(d)
                 .is_ok_and(|es| es.iter().any(|e| !e.is_dir && e.name.ends_with(".cue")))
@@ -809,7 +803,7 @@ impl<'a> Loader<'a> {
         }
         let mut external: Option<ResolvedPackage> = None;
         if let Some(r) = self.resolver
-            && let Some(p) = r.resolve(path).map_err(&not_found)?
+            && let Some(p) = r.resolve(path).map_err(|why| ip.not_found(why))?
         {
             // `path@vX.Y.Z` reads as `path@vX vX.Y.Z`.
             let named = match p.module.rsplit_once('@') {
@@ -834,20 +828,46 @@ impl<'a> Loader<'a> {
             for (m, d, _) in shown {
                 let _ = write!(s, "\n\t{m} ({d})");
             }
-            return Err(not_found(s).into());
+            return Err(ip.not_found(s));
         }
         let Some((_, _, dirs)) = found.pop() else {
             let hint = self.resolver.map_or_default(|r| r.missing_hint(path));
-            return Err(
-                not_found(format!("cannot find module providing package {path}{hint}")).into(),
-            );
+            return Err(ip.not_found(format!("cannot find module providing package {path}{hint}")));
         };
         if ip.qualifier == "_" {
-            return Err(not_found(format!(
+            return Err(ip.not_found(format!(
                 "_ is not a valid import path qualifier in {path:?}"
-            ))
-            .into());
+            )));
         }
+        Ok((dirs, external))
+    }
+
+    fn import_uncached(&self, path: &str) -> Result<Instance, FailedImport> {
+        let ip = ImportPath::parse(path);
+        // Go's newInstance checks the qualifier even when absDirFromImportPath failed.
+        let location = self.locate_import(path, &ip);
+        let qualifier_error = match ip.qualifier.as_str() {
+            "" => Some(format!(
+                "cannot determine package name for {path:?}; set it explicitly with ':'"
+            )),
+            "_" => Some(format!(
+                "_ is not a valid import path qualifier in {path:?}"
+            )),
+            _ => None,
+        };
+        if let Some(msg) = qualifier_error {
+            let Err(err) = location else {
+                return Err(LoadError::new(msg).into());
+            };
+            // The build instance keeps both errors in discovery order. The CLI
+            // prints errors at the same position in message order.
+            let messages = vec![err.0, msg];
+            return Err(FailedImport {
+                diagnostic: package_errors(&messages, "", None),
+                cause: ImportCause::Package(messages),
+            });
+        }
+        let (dirs, external) = location?;
         let mode = Mode::Named(ip.qualifier.clone());
         if let Some(p) = external {
             let ext_fs = p.fs.clone();
@@ -884,15 +904,16 @@ impl<'a> Loader<'a> {
                 let f = join(&p.dir, &e.name);
                 if let Err(err) = ext_fs.read_file(&f) {
                     let shown = rel(&f, &p.module_root);
-                    return Err(not_found(format!(
-                        "cannot get imports: open {shown}: {}",
-                        crate::error::go_io_error(&err)
-                    ))
-                    .into());
+                    return Err(ip
+                        .not_found(format!(
+                            "cannot get imports: open {shown}: {}",
+                            crate::error::go_io_error(&err)
+                        ))
+                        .into());
                 }
             }
             let builts = self.import_pkg(&req)?;
-            return self.import_instance(&loc, builts, &p.dir, path, &ip, &not_found);
+            return self.import_instance(&loc, builts, &p.dir, path, &ip);
         }
         let loc = self.main_loc();
         let loc_dir = dirs.first().map_or_default(|d| d.1.clone());
@@ -904,7 +925,7 @@ impl<'a> Loader<'a> {
             rel_dir: self.rel_dir(&loc_dir),
         };
         let builts = self.import_pkg(&req)?;
-        self.import_instance(&loc, builts, &loc_dir, path, &ip, &not_found)
+        self.import_instance(&loc, builts, &loc_dir, path, &ip)
     }
 
     fn import_instance(
@@ -914,13 +935,12 @@ impl<'a> Loader<'a> {
         dir: &str,
         path: &str,
         ip: &ImportPath,
-        not_found: &dyn Fn(String) -> LoadError,
     ) -> Result<Instance, FailedImport> {
         let b = builts.into_iter().next().unwrap_or_default();
         if b.files.is_empty() {
             let n = b.excluded();
             let q = &ip.qualifier;
-            return Err(not_found(if n > 0 {
+            return Err(ip.not_found(if n > 0 {
                 format!(
                     "no files in package directory with package name {q:?} ({n} files were excluded)"
                 )
@@ -1009,11 +1029,17 @@ impl<'a> Loader<'a> {
     }
 
     fn finish_with(&self, loc: &Loc<'_>, inst: &mut Instance) -> Result<(), LoadError> {
+        // Go's Runtime.Build completes imports before InjectImplementations
+        // evaluates @embed. A failed build never reads the embedded files.
+        self.finish_imports(loc, inst)?;
         if self.source_only && loc.module.is_none() {
-            return self.finish_imports(loc, inst);
+            return Ok(());
         }
         let mut embeds = Vec::new();
         for (i, f) in inst.files.iter().enumerate() {
+            if !self.source_only && !f.parsed.diagnostics.is_empty() {
+                continue;
+            }
             let sites = match embed::find(&f.parsed.ast, &f.src) {
                 Ok(sites) => sites,
                 Err(_) if self.source_only => continue,
@@ -1070,7 +1096,6 @@ impl<'a> Loader<'a> {
             Self::inject_embeds(inst, &embeds)?;
         }
         inst.embeds = embeds;
-        self.finish_imports(loc, inst)?;
         if !self.source_only {
             inst.compute_fingerprint();
         }
@@ -1081,6 +1106,11 @@ impl<'a> Loader<'a> {
         let mut specs = BTreeMap::new();
         if !self.cfg.skip_imports {
             for f in &inst.files {
+                // Go's fileProcessor.add excludes invalid files from the build.
+                // Source tools still need their imports for error recovery.
+                if !self.source_only && !f.parsed.diagnostics.is_empty() {
+                    continue;
+                }
                 let ast = &f.parsed.ast;
                 for spec in &ast[ast.file.imports] {
                     if let Some(p) = go_unquote(spec.path.text(&f.src))
@@ -1132,28 +1162,21 @@ impl<'a> Loader<'a> {
             let pos = self.pos(loc, f, offset);
             let FailedImport {
                 diagnostic: e,
-                mut cause,
+                cause,
             } = failed;
-            let mut at: Vec<ErrorPos> = pos.clone().into_iter().collect();
-            for point in e.1 {
-                if !at.contains(&point) {
-                    at.push(point);
-                }
-            }
-            let mut diagnostic = LoadError(format!("import failed: {}", e.0), at, e.2);
-            if p.ends_with(":_")
-                && let ImportCause::Package(messages) = &mut cause
+            let diagnostic = if let ImportCause::Package(messages) = &cause
+                && messages.len() > 1
             {
-                // Both the package loader and the module resolver report the invalid
-                // qualifier. Go sorts the printed diagnostics separately from the list.
-                let msg = format!("_ is not a valid import path qualifier in {p:?}");
-                messages.push(msg.clone());
-                diagnostic = LoadError::join(vec![
-                    LoadError::at(format!("import failed: {msg}"), pos),
-                    diagnostic,
-                ])
-                .expect("two errors");
-            }
+                package_errors(messages, "import failed: ", pos.as_ref())
+            } else {
+                let mut at: Vec<ErrorPos> = pos.into_iter().collect();
+                for point in e.1 {
+                    if !at.contains(&point) {
+                        at.push(point);
+                    }
+                }
+                LoadError(format!("import failed: {}", e.0), at, e.2)
+            };
             inst.import_error = Some(Arc::new(ImportFailure {
                 file: f.clone(),
                 offset,
@@ -1208,6 +1231,24 @@ impl Loader<'_> {
         }
         LoadError::join(errs).map_or(Ok(()), Err)
     }
+}
+
+impl ImportPath {
+    fn not_found(&self, why: impl std::fmt::Display) -> LoadError {
+        LoadError::new(format!(
+            "cannot find package {:?}: {why}",
+            self.unqualified()
+        ))
+    }
+}
+
+fn package_errors(messages: &[String], prefix: &str, pos: Option<&ErrorPos>) -> LoadError {
+    let mut errors: Vec<_> = messages
+        .iter()
+        .map(|m| LoadError::at(format!("{prefix}{m}"), pos.cloned()))
+        .collect();
+    errors.sort_by(|a, b| a.0.cmp(&b.0));
+    LoadError::join(errors).expect("at least one package error")
 }
 
 /// Go's `insideCueMod`: `dir` is in a `cue.mod` directory, but not under its `pkg`, `usr` or

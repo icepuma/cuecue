@@ -635,3 +635,64 @@ fn deep_structs_load() {
     });
     assert!(h.join().is_ok());
 }
+
+#[test]
+fn import_from_invalid_file_does_not_hide_syntax_error() {
+    let m = fs(&[(
+        "in.cue",
+        "package missing\n\nimport \"example.com/nobody/provides\"\n\nX=a: {b: X.c, c: 1}",
+    )]);
+    let loader = Loader::new(&m, "");
+    let args = ["in.cue".to_owned()];
+    let instances = loader.load(&args).unwrap();
+    let file = &instances[0].files[0];
+    let diagnostic = &file.parsed.diagnostics[0];
+    assert_eq!(diagnostic.span.start as usize, file.src.find('=').unwrap());
+    assert!(diagnostic.message.starts_with("old-style alias syntax"));
+    let results = loader.load_each(&args).unwrap();
+    let err = results[0].1.as_ref().unwrap();
+    assert_eq!(err.message(), diagnostic.message);
+    assert_eq!(err.positions()[0].to_string(), "./in.cue:5:2");
+}
+
+#[test]
+fn import_errors_include_qualifier_and_module() {
+    let m = fs(&[("in.cue", "package test1\n\nimport \"mod.com/1x\"\n\nx")]);
+    let loader = Loader::new(&m, "");
+    let args = ["in.cue".to_owned()];
+    let err = loader.load(&args).unwrap_err();
+    let qualifier = "cannot determine package name for \"mod.com/1x\"; set it explicitly with ':'";
+    let module = "imports are unavailable because there is no cue.mod/module.cue file";
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "import failed: {qualifier}:\n    ./in.cue:3:8\nimport failed: {module}:\n    ./in.cue:3:8"
+        ),
+    );
+    let results = loader.load_each(&args).unwrap();
+    let failure = results[0].0.import_error.as_ref().unwrap();
+    let cuecue_load::ImportCause::Package(messages) = &failure.cause else {
+        panic!("expected package errors");
+    };
+    assert_eq!(messages, &[module, qualifier]);
+}
+
+#[test]
+fn import_errors_precede_embed_errors() {
+    let m = fs(&[(
+        "in.cue",
+        r#"@extern(embed)
+package demo
+import "example.com/lib"
+data: lib.Data @embed(file="missing.json")
+"#,
+    )]);
+    let loader = Loader::new(&m, "");
+    for args in [vec![], vec!["in.cue".to_owned()]] {
+        let err = loader.load(&args).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "import failed: imports are unavailable because there is no cue.mod/module.cue file:\n    ./in.cue:3:8",
+        );
+    }
+}

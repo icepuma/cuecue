@@ -349,6 +349,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       structs and JSON v2 tags. Compare generated files with both codecs.
       Go CUE can emit a reference to `#Dict` without a definition when it
       omits the generic declaration. The output comparison includes this case.
+- [x] Report syntax errors before resolving imports from invalid files.
+      Report both invalid package names and missing modules. Resolve imports
+      before reading embedded files.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
