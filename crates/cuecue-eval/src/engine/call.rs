@@ -117,6 +117,9 @@ impl Engine {
                     .primary()
                 } else {
                     Bottom::eval(format!("cannot call non-function {s} (type {})", k.name()))
+                        .at(src)
+                        .primary_if_placed()
+                        .at(self.prog.pos(func))
                 };
                 return Value::bottom(b);
             }
@@ -163,7 +166,9 @@ impl Engine {
         {
             vec![self.closed_arg(*arg, env)]
         } else {
-            let mode = if self.registry.func(f).is_some_and(|f| !f.raw) {
+            let mode = if self.registry.lookup("", "matchIf") == Some(f) && args.len() == 3 {
+                ReadMode::Schema
+            } else if self.registry.func(f).is_some_and(|f| !f.raw) {
                 ReadMode::FieldSet
             } else {
                 ReadMode::Value
@@ -336,7 +341,7 @@ impl Engine {
         (f, types): (FuncId, &[FuncType]),
         mut vals: Vec<Value>,
         arg_pos: &[Pos],
-        validation: Option<(u32, &mut Vec<Arc<Bottom>>)>,
+        validation: Option<(CloseCtx, &mut Vec<Arc<Bottom>>)>,
         (exprs, env): (&[ExprId], EnvId),
         pos: Pos,
     ) -> Value {
@@ -372,7 +377,9 @@ impl Engine {
             }
             return Value::Validator(Arc::new(Validator {
                 func: f,
-                def: 0,
+                close: CloseCtx::default(),
+                schemas: (self.registry.lookup("", "matchIf") == Some(f))
+                    .then(|| (exprs.to_vec(), env)),
                 args: vals,
                 src: pos,
                 arg_pos: arg_pos.to_vec(),
@@ -663,8 +670,10 @@ impl Engine {
             (vd.func, &[]),
             args,
             &arg_pos,
-            Some((vd.def, pending)),
-            (&[], EnvId(0)),
+            Some((vd.close, pending)),
+            vd.schemas
+                .as_ref()
+                .map_or((&[][..], EnvId(0)), |(xs, env)| (xs.as_slice(), *env)),
             Pos::NONE,
         ) {
             Value::Bool(true) => Ok(()),

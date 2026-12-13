@@ -221,14 +221,8 @@ fn match_n(c: &mut Call<'_>) -> R {
     if !c.kind_of(&u).is_bottom() {
         return Ok(Val::bool(true));
     }
-    // Go: `c.NewPosf(token.NoPos, "%v matches ...", matchVertex, ...)` adds the positions
-    // of the match vertex's conjuncts.
-    let at = c.positions(&m);
-    let (m, n) = (c.format(&m), c.format(&n));
-    fail(c, || format!("{m} matches {count} list items, want {n}")).map_err(|mut e| {
-        e.at_all(&at);
-        e
-    })
+    let n = c.format(&n);
+    Ok(c.validation_failure(&m, format!("matches {count} list items, want {n}")))
 }
 
 fn sum(c: &mut Call<'_>) -> Result<Num, CallError> {

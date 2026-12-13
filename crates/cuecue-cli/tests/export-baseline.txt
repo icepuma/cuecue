@@ -948,6 +948,7 @@ cue/cycle/051_resolved_self-reference_cycles_with_disjunction msg
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults
 cue/cycle/052_resolved_self-reference_cycles_with_disjunction_with_defaults msg
 cue/cycle/builtins
+cue/cycle/builtins msg
 cue/cycle/chain
 cue/cycle/chain msg
 cue/cycle/compbottom

@@ -62,11 +62,25 @@ fn data_or_self(c: &mut Call<'_>) -> Result<Option<Val>, CallError> {
             let w = c.eng.store.deref(*w);
             // Go's ToDataAll finalizes the input before copying its fields.
             c.eng.finish_closedness(w);
+            // All children are complete when checks run. A schema may now
+            // share the input without descending through its own parent.
+            if c.eng.store.v(w).status == crate::store::Status::Finalizing {
+                c.eng.store.vm(w).status = crate::store::Status::Final;
+            }
             if c.eng.fault(w).is_some() {
                 return Ok(None);
             }
         }
         _ => {}
+    }
+    if c.validation
+        .as_ref()
+        .is_some_and(|(ctx, _)| ctx.is_cyclic())
+    {
+        return Err(CallError {
+            code: crate::error::ErrCode::StructuralCycle,
+            ..CallError::raw("structural cycle")
+        });
     }
     Ok(Some(c.data_all(&v)))
 }
@@ -122,12 +136,20 @@ fn match_if(c: &mut Call<'_>) -> Result<Val, CallError> {
     let Some(v) = data_or_self(c)? else {
         return Ok(Val::bool(false));
     };
-    let cond = c.unify(vec![v.clone(), c.arg(1)]);
+    // Go's schemaArg replays the original reference in the current cycle chain.
+    let [cond, yes, no] = [1, 2, 3].map(|i| {
+        if let Some(&e) = c.exprs.get(i - 1) {
+            Val::vertex(c.eng.temp_vertex(crate::store::ConjExpr::Expr(e), c.env))
+        } else {
+            c.arg(i)
+        }
+    });
+    let cond = c.unify(vec![v.clone(), cond]);
     // Go validates with `finalCfg`: errors, incomplete ones too, but not concreteness.
     let branch = if c.validate_final(&cond).is_empty() {
-        c.arg(2)
+        yes
     } else {
-        c.arg(3)
+        no
     };
     let u = c.unify(vec![v, branch]);
     let mut errs = c.validate_final(&u).into_iter();

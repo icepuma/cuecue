@@ -167,7 +167,7 @@ impl Engine {
 
     /// `NewPosf` saves the current fields before their parent can acquire this
     /// error. Only copy the field IDs and let bindings. Their values stay live.
-    pub(super) fn message_value(&mut self, w: VertexId) -> VertexId {
+    pub(crate) fn message_value(&mut self, w: VertexId) -> VertexId {
         let x = self.store.v(w);
         if x.status == Status::Final || !(x.is_struct || x.is_list) {
             return w;

@@ -20,6 +20,7 @@ pub(super) enum ReadMode {
     Value,
     Concrete,
     ClosedArgument,
+    Schema,
     ErrorArgument,
     BottomCheck,
     FieldSet,
@@ -132,6 +133,12 @@ impl Engine {
                     b.deferred().disjunction = Some(w);
                     b.path = self.parked.last().map(|c| self.err_path(c.v));
                     Value::bottom(b.at(pos).primary_if_placed())
+                }
+                Ok(Some(w))
+                    if mode == ReadMode::Schema
+                        && self.store.v(self.store.deref(w)).status == Status::Expanding =>
+                {
+                    Value::Vertex(w)
                 }
                 Ok(Some(w)) => match self.read_operand(w, mode, pos) {
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,

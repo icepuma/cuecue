@@ -479,7 +479,11 @@ impl Engine {
                 self.store.vm(v).extra().pending_structural_cycle = true;
             } else {
                 let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle")
-                    .at(self.sharing_source)
+                    .at(if self.sharing_source.is_none() {
+                        self.validator_src
+                    } else {
+                        self.sharing_source
+                    })
                     .primary_if_placed();
                 self.add_err(v, b.arc());
             }
@@ -1871,7 +1875,10 @@ impl Engine {
                     return;
                 }
                 if self.store.v(w).conjuncts.is_empty() {
-                    ctx.update_cyclic_status(close);
+                    // A data struct contributes only its fields (Go's insertValueConjunct).
+                    if !self.store.v(w).is_struct {
+                        ctx.update_cyclic_status(close);
+                    }
                     if self.store.v(w).is_list {
                         ctx.queue.push_back(Task::ListVertex(w, close));
                     } else {
@@ -1908,6 +1915,12 @@ impl Engine {
                         .overlaps(Kind::LIST | Kind::STRUCT)
                 {
                     self.declare_open(ctx.v, close.group);
+                }
+                let mut other = other;
+                if let Value::Validator(vd) = &mut other {
+                    let info = &mut Arc::make_mut(vd).close;
+                    info.refs = close.refs;
+                    info.cycle = close.cycle;
                 }
                 self.meet_with(ctx.v, other, pos, close.def.id, &mut |e| e.unshare_ctx(ctx));
             }

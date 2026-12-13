@@ -7,7 +7,7 @@ use crate::engine::Engine;
 use crate::error::Bottom;
 use crate::ir::{BoundOp, ExprId, Pos};
 use crate::kind::Kind;
-use crate::store::{KindExpr, VertexId};
+use crate::store::{KindExpr, Status, VertexId};
 use crate::value::{Value, scalar_eq};
 
 // Only equality and pattern checks can run as soon as the scalar is
@@ -104,7 +104,7 @@ impl Engine {
                 if let Value::Validator(vd) = &mut val
                     && def != 0
                 {
-                    Arc::make_mut(vd).def = def;
+                    Arc::make_mut(vd).close.def.id = def;
                 }
                 self.add_constraint(v, val, pos);
             }
@@ -494,8 +494,20 @@ impl Engine {
                 }
             }
             if self.same_constraint(e, &c) {
-                // Finalizing a validator argument can re-enter evaluation and
-                // clear the checks. Replace only a surviving check (Go addValueConjunct).
+                // Go's SimplifyValidator finalizes both arguments. Re-entering
+                // an ancestor runs the scalar's installed check before it can
+                // be replaced. Our finalizer stops at an active ancestor, so
+                // leave that check for run_checks to execute once.
+                if let (Value::Validator(old), Value::Validator(new)) = (e, &c)
+                    && self.store.v(v).scalar.is_some()
+                    && old.args.iter().chain(&new.args).any(|arg| {
+                        matches!(arg, Value::Vertex(w)
+                            if self.store.v(*w).status == Status::Finalizing
+                                && self.is_ancestor(*w, v))
+                    })
+                {
+                    return;
+                }
                 if let Some(slot) = self.store.vm(v).extra().constraints.get_mut(i) {
                     *slot = (c, pos);
                 }

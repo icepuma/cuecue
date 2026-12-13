@@ -2123,6 +2123,43 @@ b: error("bad \(a)")"#,
     }
 
     #[test]
+    fn recursive_validators_keep_their_reference_paths() {
+        let errors = export_diagnostics("_x: matchN(2, [_x, _x])\nx: 3 & _x");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors[0].msg.ends_with("0 matched, expected 2"));
+        assert!(errors[1].msg.ends_with("structural cycle"));
+        assert_eq!(
+            errors[1].positions,
+            [
+                "./x.cue:1:5",
+                "./x.cue:1:12",
+                "./x.cue:1:16",
+                "./x.cue:1:20",
+                "./x.cue:2:4"
+            ]
+        );
+        let errors = export_diagnostics("_y: matchIf(_y,_y,_y)\ny: 3 & _y");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].msg.ends_with("structural cycle"));
+        assert_eq!(
+            errors[0].positions,
+            ["./x.cue:1:5", "./x.cue:1:19", "./x.cue:2:4"]
+        );
+    }
+
+    #[test]
+    fn recursive_validator_distinguishes_optional_and_required_fields() {
+        let errors = export_diagnostics("#S: matchN(1, [{n: #S}])\ns: #S & {n:n:_}");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[1].path, "s.n");
+        assert!(errors[1].msg.ends_with("structural cycle"));
+        let errors = export_diagnostics("#S: matchN(1, [{n?: #S}])\ns: #S & {n:n:_}");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "s.n.n");
+        assert_eq!(errors[0].msg, "incomplete value _");
+    }
+
+    #[test]
     fn match_n_cannot_override_a_nested_default() {
         let errors = export_diagnostics("v: {a: *3 | int} & matchN(1, [{a: 2}])");
         assert_eq!(errors.len(), 2, "{errors:?}");

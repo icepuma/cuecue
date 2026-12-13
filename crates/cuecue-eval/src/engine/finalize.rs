@@ -32,13 +32,6 @@ impl Engine {
                 }
                 continue;
             };
-            // A validator that unifies the value with a schema (`matchN(1, [#x])` embedded in
-            // the value) meets itself on that copy: only the outer application checks.
-            let key = (vd.func, p);
-            if self.validating.contains(&key) {
-                continue;
-            }
-            self.validating.push(key);
             // Go's `pkg.Struct` argument completes the vertex with typo checking
             // (`CompleteArcsRecursive`) while the validator is the source.
             if (self.registry.func(vd.func))
@@ -49,7 +42,6 @@ impl Engine {
                 self.validator_src = saved;
             }
             let r = self.run_validator(&vd, &value, &mut pending);
-            self.validating.pop();
             // The validator may have completed the input and exposed
             // a field error. Keep it just as at entry to run_checks.
             if self.fault(v).is_some() {
@@ -64,7 +56,9 @@ impl Engine {
         // Combine errors by severity, including the errors from nested schemas.
         // Value.Validate reports only the errors on the vertex itself.
         if !self.value_validation {
-            errs.extend(pending);
+            // Go's OpContext combines nested errors before adding them to
+            // the node. Their severity determines the first reported source.
+            errs.extend(pending.into_iter().reduce(crate::error::combine));
         }
         for b in errs {
             self.add_err(v, b);

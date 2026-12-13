@@ -548,8 +548,8 @@ pub struct Call<'a> {
     pub(crate) arg_pos: Vec<Pos>,
     pub(crate) name: String,
     /// Go's `OpContext` errors shared by the checks on one value.
-    pub(crate) validation: Option<(u32, &'a mut Vec<Arc<Bottom>>)>,
-    /// The argument expressions, when called from CUE (not as a validator).
+    pub(crate) validation: Option<(crate::store::CloseCtx, &'a mut Vec<Arc<Bottom>>)>,
+    /// The argument expressions of a CUE call or a validator with schema arguments.
     pub(crate) exprs: Vec<ExprId>,
     /// The environment of [`Call::exprs`].
     pub(crate) env: crate::store::EnvId,
@@ -621,6 +621,31 @@ impl Call<'_> {
     /// CUE syntax for a value, for messages.
     pub fn format(&mut self, v: &Val) -> String {
         self.eng.fmt_value(&v.0)
+    }
+
+    /// A failed validator returns false when called as a function. Otherwise
+    /// report the value and its source positions. As in Go's `NewPosf`, the
+    /// fields of the value can still change while validation finishes.
+    pub fn validation_failure(&mut self, value: &Val, detail: String) -> Val {
+        use crate::error::{Message, MessageArg};
+
+        if !self.in_validator() {
+            return Val::bool(false);
+        }
+        let mut error =
+            Bottom::eval(format!("{} {detail}", self.format(value))).at_all(&self.positions(value));
+        if let Value::Vertex(w) = value.0 {
+            let w = self.eng.store.deref(w);
+            error.deferred().message = Some(Message {
+                start: 0,
+                format: b"%v %s".to_vec(),
+                args: vec![
+                    MessageArg::Vertex(self.eng.message_value(w)),
+                    MessageArg::Scalar(detail.into_bytes()),
+                ],
+            });
+        }
+        Val(Value::bottom(error))
     }
 
     /// Whether a list or struct is open (`[...]`, `{...}`, not closed by a definition):
@@ -1214,10 +1239,7 @@ impl Call<'_> {
         let env = self.eng.root_env();
         self.eng.store.vm(v).arc_type = crate::ir::ArcType::Member;
         // Go clears FromDef and FromEmbed but retains the definition chain.
-        let mut close = crate::store::CloseCtx::default();
-        if let Some((id, _)) = &self.validation {
-            close.def.id = *id;
-        }
+        let close = self.validation.as_ref().map_or_default(|(ctx, _)| *ctx);
         for x in vals {
             let mut close = close;
             if let Value::Vertex(w) = x.0
