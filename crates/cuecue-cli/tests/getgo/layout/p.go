@@ -106,3 +106,9 @@ const (
 	InnerLength   = len([2][3]int{}[0])
 	LiteralLength = len(&[...]int{3: 1})
 )
+
+const (
+	BuiltinLength = len([...]int{min(1, 2), max(1, 2)})
+	ComplexLength = len([...]float64{real(1i), imag(complex(1, 2))})
+	NestedLength  = len([...]int{len([...]int{len(rows)})})
+)

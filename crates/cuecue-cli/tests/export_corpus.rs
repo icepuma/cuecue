@@ -557,6 +557,7 @@ fn get_go_target_layout() -> std::io::Result<()> {
             ("./nonconstant", false),
             ("./slicelen", false),
             ("./stringcap", false),
+            ("./stringcall", false),
         ] {
             let oracle = run("cue", pkg)?;
             let rust = run(env!("CARGO_BIN_EXE_cuecue"), pkg)?;

@@ -458,10 +458,15 @@ impl<'a> Writer<'a> {
                         Some(ConstantType::Builtin("uintptr")),
                     ));
                 }
-                let (v, _) = self.evaluate(s, &args[0], i, seen)?;
                 let typ = ConstantType::Declared(s, fun);
+                let name = typ.basic(self.e)?;
+                // Only a conversion to a constant type can preserve the value.
+                if matches!(name, "any" | "error") || self.e.target.basic(name).is_none() {
+                    return None;
+                }
+                let (v, _) = self.evaluate(s, &args[0], i, seen)?;
                 let value = match v {
-                    Num(n) if typ.basic(self.e) == Some("string") => {
+                    Num(n) if name == "string" => {
                         let c = u32::try_from(n.into_integer()?)
                             .ok()
                             .and_then(char::from_u32)

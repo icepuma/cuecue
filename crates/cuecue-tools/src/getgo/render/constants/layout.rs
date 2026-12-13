@@ -84,6 +84,26 @@ fn embedded_name(x: &Expr) -> Option<&str> {
     }
 }
 
+// A variable is enough to make min or complex nonconstant. Array
+// lengths, however, only depend on calls and channel receives.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Mode {
+    Constant,
+    Value,
+    CallOrReceive,
+}
+
+fn declaration_mode(pkg: &crate::getgo::Package, name: &str) -> Mode {
+    if pkg
+        .value_decl(name)
+        .is_some_and(|v| v.token == Token::Const)
+    {
+        Mode::Constant
+    } else {
+        Mode::Value
+    }
+}
+
 struct Measure<'w, 'a> {
     writer: &'w mut Writer<'a>,
     iota: usize,
@@ -335,7 +355,7 @@ impl<'a> Measure<'_, 'a> {
             _ => super::go_expression(s, x),
         };
         match shape.kind {
-            Kind::Array(_, count) if !self.has_call_or_receive(o) => return Some(count),
+            Kind::Array(_, count) if self.mode(o) != Mode::CallOrReceive => return Some(count),
             Kind::Basic("string") | Kind::Untyped(Token::String) => {
                 let value = self.writer.evaluate(s, x, self.iota, self.seen);
                 if op == "cap" {
@@ -369,52 +389,86 @@ impl<'a> Measure<'_, 'a> {
 
     // go/types checks only the expression passed to len or cap. A variable's
     // initializer and a function literal's body are outside that expression.
-    fn has_call_or_receive(&mut self, o: &Operand<'a>) -> bool {
-        let mut contains = |x: &'a Expr| self.has_call_or_receive(&o.at(x));
+    fn mode(&mut self, o: &Operand<'a>) -> Mode {
+        use Mode::{CallOrReceive, Constant, Value};
+        let s = o.scope;
+        let mut mode = |x: &'a Expr| self.mode(&o.at(x));
         match o.expr {
+            Expr::BasicLit(_) => Constant,
+            Expr::Ident(n) if matches!(n.name.as_str(), "true" | "false" | "iota") => Constant,
+            Expr::Ident(n) => declaration_mode(s.pkg, &n.name),
+            Expr::Selector { x, .. } => {
+                if let Some((pkg, name)) = s.named(self.writer.e, o.expr) {
+                    return declaration_mode(pkg, name);
+                }
+                Value.max(self.mode(&o.at(x)))
+            }
             Expr::Unary {
                 op: Token::Arrow, ..
-            } => true,
-            Expr::Paren { x, .. }
-            | Expr::Star { x, .. }
-            | Expr::Selector { x, .. }
-            | Expr::Unary { x, .. }
-            | Expr::TypeAssert { x, .. } => contains(x),
+            } => CallOrReceive,
+            Expr::Paren { x, .. } | Expr::Unary { x, .. } => mode(x),
+            Expr::Star { x, .. } | Expr::TypeAssert { x, .. } => Value.max(mode(x)),
             Expr::Binary { x, y, .. }
-            | Expr::Index { x, index: y, .. }
             | Expr::KeyValue {
                 key: x, value: y, ..
-            } => contains(x) || contains(y),
+            } => mode(x).max(mode(y)),
+            Expr::Index { x, index, .. } => Value.max(mode(x)).max(mode(index)),
             Expr::Slice {
                 x, low, high, max, ..
             } => {
-                contains(x)
-                    || [low, high, max]
-                        .into_iter()
-                        .filter_map(|e| e.as_deref())
-                        .any(contains)
+                let base = Value.max(mode(x));
+                [low, high, max]
+                    .into_iter()
+                    .filter_map(|e| e.as_deref())
+                    .map(mode)
+                    .fold(base, Mode::max)
             }
-            Expr::CompositeLit { elts, .. } => elts.iter().any(contains),
+            Expr::CompositeLit { elts, .. } => elts.iter().map(mode).fold(Value, Mode::max),
             Expr::Call { fun, args, .. } => {
-                if args.iter().any(contains) {
-                    return true;
-                }
-                let s = o.scope;
-                if operation(s, fun).is_some() {
-                    return false;
-                }
+                // Checking a nested len or cap already visits its operand.
                 if matches!(basic(fun), Some("len" | "cap")) {
-                    return self
-                        .writer
-                        .evaluate(s, o.expr, self.iota, self.seen)
-                        .is_none();
+                    let saved = self.writer.layout_error.take();
+                    let value = self.writer.evaluate(s, o.expr, self.iota, self.seen);
+                    self.writer.layout_error = saved;
+                    return if value.is_some() {
+                        Constant
+                    } else {
+                        CallOrReceive
+                    };
                 }
-                matches!(
-                    self.shape(&o.typ(fun)).map(|t| t.kind),
-                    None | Some(Kind::Function(_))
-                )
+                let arg = args
+                    .iter()
+                    .map(|x| self.mode(&o.at(x)))
+                    .max()
+                    .unwrap_or(Constant);
+                if arg == CallOrReceive {
+                    return arg;
+                }
+                if operation(s, fun).is_some() {
+                    return Constant;
+                }
+                if matches!(
+                    basic(fun),
+                    Some("min" | "max" | "complex" | "real" | "imag")
+                ) {
+                    return if arg == Constant {
+                        Constant
+                    } else {
+                        CallOrReceive
+                    };
+                }
+                if let Some((pkg, name)) = s.named(self.writer.e, fun)
+                    && pkg.decl(name).is_some()
+                {
+                    return arg;
+                }
+                match self.shape(&o.typ(fun)).map(|t| t.kind) {
+                    None | Some(Kind::Function(_)) => CallOrReceive,
+                    Some(Kind::Basic(_)) => arg,
+                    _ => Value,
+                }
             }
-            _ => false,
+            _ => Value,
         }
     }
 
