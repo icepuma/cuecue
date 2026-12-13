@@ -411,6 +411,9 @@ impl<'a> Measure<'_, 'a> {
             }
             _ => {}
         }
+        if !self.writer.require_constant {
+            return None;
+        }
         let pos = s.file.positions.position(call.pos());
         self.writer.constant_error = Some(format!(
             "{pos}: {op}({}) (value of type int) is not constant",

@@ -294,8 +294,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       receivers, method values, promoted fields and the error interface.
 - [x] Compare 185 operand cases. Check type expressions, nested literal
       keys, make argument counts, integer sizes and capacity bounds.
+- [x] Compare 107 conversions and runtime size expressions. Check numeric
+      bounds, pointer and slice conversions, interface constraints, nested
+      errors and dynamic sizes from len, cap, min and max.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
-      conversions and diagnostics for invalid expressions.
+      builtin calls and diagnostics for invalid expressions.
 - [x] Run all 521 CLI scripts. The language server and profiling scripts pass.
 - [x] Load CUE packages with editor overlays. Resolve definitions, references and rename edits across module imports. Refresh diagnostics after edits and file changes.
 - [x] Support immediate and deferred code actions. Add, remove and toggle struct braces. Organize imports with scope and comment tracking. Use the same bounded text diff for formatting and actions.

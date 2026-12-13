@@ -86,7 +86,7 @@ pub(super) fn check<'a>(
     // Resolve every type name before expanding aliases or type sets.
     checks.invalid = super::cycles::check(pkg, &checks.applications, errors);
     for task in delayed {
-        task.run(e, pkg, &checks.invalid, errors);
+        task.run(e, pkg, &mut checks.invalid, errors);
     }
     checks
 }
@@ -629,6 +629,22 @@ impl<'a> Checker<'a, '_> {
                 Expr::Call { fun, args, .. } => {
                     let before = self.errors.len();
                     let start = self.delayed.len();
+                    if is_type(self.e, self.pkg, self.file, fun) {
+                        self.type_operand(fun, false);
+                        if self.errors.len() == before {
+                            for arg in args {
+                                if args.len() == 1 {
+                                    self.initializer(arg);
+                                } else {
+                                    self.value_or_type(arg);
+                                }
+                            }
+                            if self.errors.len() == before {
+                                self.defer(constraints::Check::Conversion(expr));
+                            }
+                        }
+                        return false;
+                    }
                     let indexed = self.indexed(fun.unparen(), true);
                     if !indexed {
                         self.value_or_type(fun);

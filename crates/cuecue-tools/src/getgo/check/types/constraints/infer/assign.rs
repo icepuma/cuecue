@@ -2,7 +2,7 @@
 //! later untyped constant must still fit the chosen type.
 use super::{Actual, Diagnostic, Expr, Ty};
 
-fn nilable(ty: &Ty<'_>) -> bool {
+pub(super) fn nilable(ty: &Ty<'_>) -> bool {
     ty.interface()
         || matches!(
             ty.x,
@@ -49,7 +49,7 @@ fn assignable(actual: &Ty<'_>, want: &Ty<'_>) -> bool {
     a.key() == b.key()
 }
 
-fn source(call: &Ty<'_>, x: &Expr) -> String {
+pub(super) fn source(call: &Ty<'_>, x: &Expr) -> String {
     if let Expr::CompositeLit { typ: Some(t), .. } = x {
         return format!("{}{{}}", call.file.expression(t));
     }
@@ -180,7 +180,7 @@ impl Actual<'_> {
     }
 }
 
-fn constant(s: &str, text: &str, kind: Option<&str>, ty: &Ty<'_>) -> String {
+pub(super) fn constant(s: &str, text: &str, kind: Option<&str>, ty: &Ty<'_>) -> String {
     let desc = match kind {
         Some(k) if s == text => format!("untyped {k} constant"),
         Some(k) => format!("untyped {k} constant {text}"),

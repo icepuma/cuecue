@@ -70,6 +70,7 @@ pub(super) struct Writer<'a> {
     literal_spellings: BTreeMap<String, &'a crate::go::ast::BasicLit>,
     enum_members: BTreeMap<&'a str, Vec<&'a str>>,
     constant_error: Option<String>,
+    require_constant: bool,
 }
 
 fn basic(x: &Expr) -> Option<&str> {
@@ -295,6 +296,7 @@ impl<'a> Writer<'a> {
             literal_spellings: BTreeMap::new(),
             enum_members: BTreeMap::new(),
             constant_error: None,
+            require_constant: true,
         }
     }
 

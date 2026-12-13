@@ -687,7 +687,7 @@ impl<'a> Writer<'a> {
                         Some(ConstantType::Builtin("uintptr")),
                     ));
                 }
-                let typ = ConstantType::Declared(s, fun);
+                let typ = ConstantType::Declared(s, fun.unparen());
                 let name = typ.basic(self.e)?;
                 // Only a conversion to a constant type can preserve the value.
                 if matches!(name, "any" | "error") || self.e.target.basic(name).is_none() {
@@ -695,7 +695,7 @@ impl<'a> Writer<'a> {
                 }
                 let (v, from) = self.evaluate(s, &args[0], i, seen)?;
                 let value = match v {
-                    Num(n) if name == "string" => {
+                    Num(n) if name == "string" && !n.float => {
                         let c = u32::try_from(n.into_integer()?)
                             .ok()
                             .and_then(char::from_u32)
@@ -833,6 +833,31 @@ impl<'a> Writer<'a> {
 }
 
 impl super::Extractor<'_> {
+    // Runtime expressions are legal in variable initializers. An invalid
+    // constant still has to report its original diagnostic.
+    fn optional_constant<'a>(
+        &'a self,
+        pkg: &'a crate::getgo::Package,
+        file: &'a crate::getgo::File,
+        x: &'a Expr,
+    ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, String> {
+        let mut writer = Writer::empty_for(self, pkg);
+        writer.require_constant = false;
+        let value = writer.evaluate(Scope { pkg, file }, x, 0, &mut BTreeSet::new());
+        writer.constant_error.map_or(Ok(value), Err)
+    }
+
+    // A conversion to a basic type is checked with exact arithmetic.
+    // Other conversions require the source and target types instead.
+    pub(in crate::getgo) fn constant_conversion(
+        &self,
+        pkg: &crate::getgo::Package,
+        file: &crate::getgo::File,
+        call: &Expr,
+    ) -> Result<bool, String> {
+        Ok(self.optional_constant(pkg, file, call)?.is_some())
+    }
+
     // Unlike an array length, a make size may be a nonconstant integer.
     // The caller checks such operands by type.
     pub(in crate::getgo) fn index_constant(
@@ -848,12 +873,7 @@ impl super::Extractor<'_> {
                 file.positions.position(x.pos())
             ));
         }
-        let mut writer = Writer::empty_for(self, pkg);
-        let value = writer.evaluate(Scope { pkg, file }, x, 0, &mut BTreeSet::new());
-        if let Some(msg) = writer.constant_error {
-            return Err(msg);
-        }
-        value
+        self.optional_constant(pkg, file, x)?
             .map(|(v, typ)| self.checked_bound(file, x, &v, typ, true))
             .transpose()
     }

@@ -5,6 +5,9 @@ impl Context<'_> {
     pub(in super::super) fn make_sizes(&mut self, sizes: &[Expr]) {
         let mut length = None;
         for size in sizes {
+            if self.has_invalid_operand(size) {
+                continue;
+            }
             match self.e.index_constant(self.pkg, self.file, size) {
                 Err(msg) => self.errors.push(msg),
                 Ok(Some(n)) => {

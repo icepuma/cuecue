@@ -105,7 +105,7 @@ impl<'a> Writer<'a> {
                 };
             }
         }
-        if current.value.is_none() {
+        if current.value.is_none() && self.require_constant {
             self.constant_error = Some(format!(
                 "{}: {} (value of type {}) is not constant",
                 s.file.positions.position(call.pos()),

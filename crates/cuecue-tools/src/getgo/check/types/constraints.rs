@@ -502,6 +502,7 @@ impl<'a> Ty<'a> {
 pub(super) enum Check<'a> {
     Assignment(&'a str, Option<&'a Expr>, &'a Expr),
     Call(&'a Expr),
+    Conversion(&'a Expr),
     MakeSizes(&'a [Expr]),
     Value(&'a Expr),
     Key(&'a Expr),
@@ -552,9 +553,10 @@ impl Pending<'_> {
         self,
         e: &Extractor,
         pkg: &Package,
-        invalid: &BTreeSet<*const Expr>,
+        invalid: &mut BTreeSet<*const Expr>,
         errors: &mut Vec<String>,
     ) {
+        let before = errors.len();
         let mut c = Context {
             e,
             pkg,
@@ -566,6 +568,16 @@ impl Pending<'_> {
         match self.check {
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => c.call(t),
+            Check::Conversion(t) => {
+                if c.has_invalid_operand(t) {
+                    invalid.insert(std::ptr::from_ref(t));
+                    return;
+                }
+                c.conversion(t);
+                if errors.len() > before {
+                    invalid.insert(std::ptr::from_ref(t));
+                }
+            }
             Check::MakeSizes(sizes) => c.make_sizes(sizes),
             Check::Value(t) => c.value(t),
             Check::Key(t) => c.map_key(t),
@@ -577,6 +589,18 @@ impl Pending<'_> {
 }
 
 impl Context<'_> {
+    fn has_invalid_operand(&self, x: &Expr) -> bool {
+        if self.invalid.is_empty() {
+            return false;
+        }
+        let mut found = false;
+        crate::go::ast::inspect_exprs(x, &mut |v| {
+            found |= self.invalid.contains(&std::ptr::from_ref(v));
+            !found
+        });
+        found
+    }
+
     fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
         self.errors
             .push(format!("{}: {msg}", self.file.positions.position(pos)));
