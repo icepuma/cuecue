@@ -562,16 +562,9 @@ impl Session {
             _ => return Err(UNKNOWN),
         }
         let at = offset(src, &p["position"]).ok_or(INVALID)?;
-        if matches!(method, "textDocument/completion" | "textDocument/hover") {
-            return Ok(self.source_query(uri, src, at, method == "textDocument/hover"));
-        }
         if method == "textDocument/rename" && !p["newName"].is_string() {
             return Err(INVALID);
         }
-        Ok(self
-            .package(uri, src)
-            .ok()
-            .and_then(|package| self.navigate(&package, src, at, method, p))
-            .unwrap_or(Value::Null))
+        Ok(self.source_query(uri, src, at, method, p))
     }
 }

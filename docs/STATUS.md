@@ -293,9 +293,14 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Complete JSON and YAML field names. Preserve JSON quotes and YAML
       mapping scopes. Exclude variable suggestions in data files. Check
       341 requests against Go CUE, including incomplete keys and values.
-- [ ] Complete source-level navigation for incomplete files. Check completion
-      against schemas supplied by other packages and YAML document streams
+- [x] Use the source scopes for definition, references, and rename. Follow
+      imports in unfinished files and include references from test and tool
+      files. Go CUE v0.18.0 matched all 3,745 requests at 749 positions.
+- [ ] Check completion against schemas from other packages and YAML streams
       that contain a syntax error before the active document.
+- Go sometimes produces different edit ranges for the same completion
+  request. At the end of `x` in `[for v in x {v}]`, Go replaced `x` in 55
+  of 60 runs and inserted after it in five. Rust replaces the identifier.
 
 ### Shortcuts to remove (`docs/SHORTCUTS.md`)
 

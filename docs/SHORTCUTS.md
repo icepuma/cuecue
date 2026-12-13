@@ -23,11 +23,8 @@ goroutine stack must not overflow ours.
 | evaluation steps | none | none (opt-in `Limits::max_steps`) |
 | evaluation depth | none (1 GB goroutine stack) | none (opt-in `Limits::max_depth`); the stack grows |
 
-Every entry below is a known shortcut. Delete the entry when it is fixed.
-
-| Where | Shortcut | Root-cause fix | Owner |
-|---|---|---|---|
-| `cuecue-cli/src/cmd_lsp` | Module navigation uses evaluated packages. Incomplete source can prevent resolution. | Use the source scopes from completion and hover for navigation. | cli |
+The editor now resolves navigation from source scopes. Syntax errors in
+one declaration no longer prevent navigation to other declarations.
 
 Go CUE v0.18.0 overflows its stack for `x: {>3,a!:int}` during bound
 validation. Rust reports the required field conflict. Compare the diagnostic

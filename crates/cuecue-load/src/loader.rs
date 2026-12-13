@@ -84,6 +84,7 @@ pub struct Loader<'a> {
     /// Parsed files of this load by path.
     pub(crate) files: RefCell<HashMap<String, Arc<File>>>,
     pub(crate) used_tags: RefCell<BTreeSet<String>>,
+    pub(crate) source_only: bool,
     imports: RefCell<HashMap<String, Result<Arc<Instance>, FailedImport>>>,
     pub(crate) loading: RefCell<Vec<String>>,
     pub(crate) skipped: RefCell<Vec<SkippedDir>>,
@@ -146,6 +147,7 @@ impl<'a> Loader<'a> {
             cache: Arc::new(ParseCache::default()),
             files: RefCell::default(),
             used_tags: RefCell::default(),
+            source_only: false,
             imports: RefCell::default(),
             loading: RefCell::default(),
             skipped: RefCell::default(),
@@ -276,6 +278,20 @@ impl<'a> Loader<'a> {
             self.finish(inst)?;
         }
         Ok(out)
+    }
+
+    /// Loads source trees for editor navigation, including files with syntax
+    /// errors in [`Instance::files`]. Resolves every available import even when
+    /// another fails. These instances omit tag injection and embedded data and
+    /// are unsuitable for evaluation.
+    ///
+    /// # Errors
+    /// Returns errors that prevent package selection or reading the requested sources.
+    pub fn load_sources(mut self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
+        // Cached strict loads can contain failures from unrelated imports.
+        self.imports.get_mut().clear();
+        self.source_only = true;
+        self.load(args)
     }
 
     /// Package inputs for `cue fmt`. The loader checks the imports and tags
@@ -420,6 +436,9 @@ impl<'a> Loader<'a> {
             let loader = Loader::with_config(self.fs.base, cfg)
                 .with_resolver(&*abs.resolver)
                 .with_cache(Arc::clone(&self.cache));
+            if self.source_only {
+                return loader.load_sources(&args);
+            }
             return match inputs {
                 Inputs::All => loader.load(&args),
                 Inputs::CueSource => loader.unfinished(&args, inputs),
@@ -431,6 +450,9 @@ impl<'a> Loader<'a> {
         }
         if !files.is_empty() {
             out.push(self.load_files(&files, inputs)?);
+        }
+        if self.source_only {
+            return Ok(out);
         }
         let imports = self.check_imports(&out);
         let tags = self.inject_tags(&mut out);
@@ -984,6 +1006,9 @@ impl<'a> Loader<'a> {
     }
 
     fn finish_with(&self, loc: &Loc<'_>, inst: &mut Instance) -> Result<(), LoadError> {
+        if self.source_only {
+            return self.finish_imports(loc, inst);
+        }
         // Embeds.
         let mut embeds = Vec::new();
         for (i, f) in inst.files.iter().enumerate() {
@@ -1053,17 +1078,23 @@ impl<'a> Loader<'a> {
         inst.imports.clear();
         inst.import_error = None;
         for (p, (f, offset)) in specs {
-            let pos = self.pos(loc, f, offset);
             // A dependency's package names its imports by its own default major
             // versions and replaces (Go's `Package.CanonicalImportPath`).
             let canonical = match (loc.dep, self.resolver) {
                 (Some(dep), Some(r)) => r.canonical_import(dep, &p).map_err(LoadError::new),
                 _ => Ok(p.clone()),
             };
-            let failed = match canonical
+            let resolved = canonical
                 .map_err(FailedImport::from)
-                .and_then(|c| self.import_detailed(&c))
-            {
+                .and_then(|c| self.import_detailed(&c));
+            if self.source_only {
+                match resolved {
+                    Ok(i) => inst.imports.push((p, i)),
+                    Err(_) => inst.incomplete = true,
+                }
+                continue;
+            }
+            let failed = match resolved {
                 Ok(i) => {
                     let invalid: Vec<_> = i
                         .files
@@ -1082,6 +1113,7 @@ impl<'a> Loader<'a> {
                 }
                 Err(failed) => failed,
             };
+            let pos = self.pos(loc, f, offset);
             let FailedImport {
                 diagnostic: e,
                 mut cause,
@@ -1255,6 +1287,39 @@ mod tests {
         assert_eq!(from_root("foo", "foo/d.json", true), "./d.json");
         assert_eq!(from_root("foo", "json:", true), "json:");
         assert_eq!(from_root("foo", "-", true), "-");
+    }
+
+    #[test]
+    fn source_imports_survive_errors_in_dependencies() {
+        let fs: crate::MemFs = [
+            (
+                "cue.mod/module.cue",
+                "module: \"mod.com\"\nlanguage: version: \"v0.15.0\"\n",
+            ),
+            ("a.cue", "package app\nimport \"mod.com/lib\"\na: lib.b\n"),
+            (
+                "lib/a.cue",
+                "package lib\nimport \"mod.com/absent\"\na: absent.a\n",
+            ),
+            (
+                "lib/b.cue",
+                "package lib\nimport \"mod.com/sub@v0:sub\"\nb: sub.c\nbroken:\n",
+            ),
+            ("sub/broken.cue", "package sub\nbroken:\n"),
+        ]
+        .into_iter()
+        .map(|(p, s)| (p.to_owned(), s.to_owned()))
+        .collect();
+        let cfg = LoadConfig::new("").with_overlay("sub/new.cue", "package sub\nc: 1\n");
+        let loader = Loader::with_config(&fs, cfg);
+        assert!(loader.load(&[]).is_err());
+        let roots = loader.load_sources(&[]).unwrap();
+        let lib = roots[0].import("mod.com/lib").unwrap();
+        assert!(lib.incomplete);
+        assert!(!lib.files[1].parsed.diagnostics.is_empty());
+        let sub = lib.import("mod.com/sub@v0:sub").unwrap();
+        assert_eq!(sub.key(), "sub:sub");
+        assert!(sub.files.iter().any(|f| f.path == "sub/new.cue"));
     }
 
     #[test]

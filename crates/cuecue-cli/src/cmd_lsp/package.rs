@@ -126,24 +126,18 @@ impl Session {
         let fs = OsFs::new(root);
         let registry = Registry::new(self, root);
         let loader = self.loader(&fs, root, cfg, &registry);
-        for (mut inst, err) in loader.load_each(&[])? {
-            if inst.files.iter().any(|f| f.path == key)
-                || (partial && inst.invalid_files.iter().any(|f| f.path == key))
-            {
-                // Batch loading stops before resolving imports on syntax errors.
-                // The editor can still use every complete import declaration.
-                if partial && err.is_some() {
-                    for f in inst.files.iter().chain(&inst.invalid_files) {
-                        for path in &f.imports {
-                            if !inst.imports.iter().any(|(k, _)| k == path)
-                                && cuecue::builtin_source(path).is_none()
-                                && let Ok(import) = loader.load_import(path)
-                            {
-                                inst.imports.push((path.clone(), import.into()));
-                            }
-                        }
-                    }
-                } else if let Some(err) = err
+        let instances = if partial {
+            loader
+                .load_sources(&[])?
+                .into_iter()
+                .map(|i| (i, None))
+                .collect()
+        } else {
+            loader.load_each(&[])?
+        };
+        for (inst, err) in instances {
+            if inst.files.iter().any(|f| f.path == key) {
+                if let Some(err) = err
                     && inst.invalid_files.is_empty()
                 {
                     return Err(err);
@@ -160,47 +154,25 @@ impl Session {
 }
 
 impl Package {
-    // A module can contain unopened packages which import the edited file.
-    // Only evaluate packages whose input graph contains a target declaration.
-    pub(super) fn importers(
-        &self,
-        session: &Session,
-        files: &std::collections::HashSet<String>,
-    ) -> Result<Vec<Instance>, cuecue::LoadError> {
-        let Some(current) = &self.instance else {
-            return Ok(Vec::new());
-        };
-        if current.module.is_none() || files.is_empty() {
+    // Include the active package too. Unopened test and tool files can refer
+    // to the same declarations as any other importer in this module.
+    pub(super) fn workspace(&self, session: &Session) -> Result<Vec<Instance>, cuecue::LoadError> {
+        if self
+            .instance
+            .as_ref()
+            .and_then(|i| i.module.as_ref())
+            .is_none()
+        {
             return Ok(Vec::new());
         }
         let fs = OsFs::new(&self.root);
         let mut cfg = LoadConfig::new("").with_package("*");
-        for file in session
-            .docs
-            .keys()
-            .filter_map(|u| path(u))
-            .filter(|p| p.starts_with(&self.root))
-        {
-            let name = file.to_string_lossy();
-            cfg.tests |= name.ends_with("_test.cue");
-            cfg.tools |= name.ends_with("_tool.cue");
-        }
+        cfg.tests = true;
+        cfg.tools = true;
         let registry = Registry::new(session, &self.root);
-        let instances = session
+        session
             .loader(&fs, &self.root, cfg, &registry)
-            .load_each(&["./...".to_owned()])?;
-        Ok(instances
-            .into_iter()
-            .filter_map(|(inst, _)| {
-                ((inst.key() != current.key()
-                    || inst
-                        .files
-                        .iter()
-                        .any(|f| !current.files.iter().any(|c| c.path == f.path)))
-                    && inst.dependencies().files.iter().any(|f| files.contains(f)))
-                .then_some(inst)
-            })
-            .collect())
+            .load_sources(&["./...".to_owned()])
     }
 
     pub(super) fn build(

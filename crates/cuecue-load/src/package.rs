@@ -149,7 +149,9 @@ impl Processor<'_, '_, '_, '_> {
             true
         } else {
             if same_dir {
-                if let Some(d) = file.parsed.diagnostics.first() {
+                if !self.l.source_only
+                    && let Some(d) = file.parsed.diagnostics.first()
+                {
                     return Err(self.l.syntax_error(loc, &file, d));
                 }
                 self.main

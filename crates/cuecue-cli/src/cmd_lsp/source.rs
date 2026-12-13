@@ -1,7 +1,7 @@
 //! Source scopes used by the editor. An incomplete value still binds its label.
 //! Lexical lookup sees enclosing scopes, while selectors follow only members.
 mod data;
-mod hover;
+mod index;
 use super::session::{Session, range};
 use cuecue_load::FileKind;
 use cuecue_syntax::{
@@ -9,6 +9,7 @@ use cuecue_syntax::{
     ast::{Ast, BinaryOp, Clause, Decl, ExprId, ExprKind as E, Label, Slice, UnaryOp},
     literal, scope,
 };
+use index::Role;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -45,15 +46,27 @@ struct Cursor {
 #[derive(Default)]
 struct Graph<'a> {
     encoding: Option<FileKind>,
-    hover: Option<hover::Index<'a>>,
+    index: Option<index::Index<'a>>,
+    workspace: HashMap<String, &'a cuecue::Instance>,
     nodes: Vec<Node>,
     cursor: Cursor,
     invalid_import: bool,
+    // Suggestions include quoted labels, but only from the current file.
+    labels: HashMap<Id, Vec<(String, Id)>>,
     signatures: HashMap<Id, String>,
     packages: HashMap<String, Id>,
 }
 
 impl<'a> Graph<'a> {
+    fn navigating(&self) -> bool {
+        self.index.as_ref().is_some_and(index::Index::navigating)
+    }
+    fn site(&mut self, file: usize, span: Span, node: Id, role: Role) {
+        if let Some(index) = &mut self.index {
+            index.site(file, span, node, role);
+        }
+    }
+
     fn new_node(&mut self, parent: Option<Id>) -> Id {
         let id = self.nodes.len();
         self.nodes.push(Node {
@@ -81,9 +94,6 @@ impl<'a> Graph<'a> {
                 return Some(owner);
             }
             if let Some(v) = n.vars.get(name) {
-                return Some(*v);
-            }
-            if let Some(v) = n.fields.get(name) {
                 return Some(*v);
             }
             scope = n.parent?;
@@ -173,12 +183,13 @@ impl<'a> Graph<'a> {
 
     fn package(&mut self, pkg: &'a cuecue::Instance, active: &str, at: usize) -> Id {
         let key = pkg.key();
+        let pkg = self.workspace.get(&key).copied().unwrap_or(pkg);
         if let Some(&id) = self.packages.get(&key) {
             return id;
         }
         let root = self.new_node(None);
         self.packages.insert(key, root);
-        for f in pkg.files.iter().chain(&pkg.invalid_files) {
+        for f in &pkg.files {
             self.file(
                 root,
                 Some(pkg),
@@ -201,10 +212,9 @@ impl<'a> Graph<'a> {
         path: &str,
     ) {
         let ast = &parsed.ast;
-        let index = self
-            .hover
-            .as_mut()
-            .map_or(0, |h| h.file(path, src, parsed, at, root));
+        let index = self.index.as_mut().map_or(0, |h| {
+            h.file(path, src, parsed, at, root, pkg.is_none() && at.is_none())
+        });
         let file = self.new_node(Some(root));
         for spec in &ast[ast.file.imports] {
             let Some(path) = scope::go_unquote(spec.path.text(src)) else {
@@ -218,21 +228,32 @@ impl<'a> Graph<'a> {
             if name.is_empty() || name == "_" {
                 continue;
             }
-            let target = if let Some((_, import)) =
-                pkg.and_then(|p| p.imports.iter().find(|(k, _)| *k == path))
-            {
+            let target = if let Some(import) = pkg.and_then(|p| p.import(&path)) {
                 self.package(import, "", 0)
             } else {
                 self.builtin(&path)
             };
-            if let Some(h) = &mut self.hover
+            if let Some(h) = &mut self.index
                 && at.is_some_and(|p| {
                     (spec.span.start as usize..=spec.span.end as usize).contains(&p)
                 })
             {
                 h.definition = Some(target);
             }
-            self.nodes[file].vars.insert(name, target);
+            let binding = if self.navigating() {
+                let id = self.new_node(None);
+                self.nodes[id].links.push(target);
+                self.site(
+                    index,
+                    spec.name.map_or(spec.path, |n| n.span),
+                    id,
+                    Role::Import(target),
+                );
+                id
+            } else {
+                target
+            };
+            self.nodes[file].vars.insert(name, binding);
         }
         let source = Source {
             index,
@@ -297,13 +318,22 @@ impl<'a> Graph<'a> {
         let mut scope = if data { None } else { c.vars };
         let mut visible = HashSet::new();
         while let Some(id) = scope {
-            for (name, target) in &self.nodes[id].vars {
+            let Some(parent) = self.nodes[id].parent else {
+                break;
+            };
+            let labels = self
+                .labels
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| (k, v));
+            for (name, target) in self.nodes[id].vars.iter().chain(labels) {
                 if visible.insert(name) {
                     let detail = self.signatures.get(target).map_or("", String::as_str);
                     add(name, 6, false, detail);
                 }
             }
-            scope = self.nodes[id].parent;
+            scope = Some(parent);
         }
         for (root, kind) in [(c.fields, 5), (if data { None } else { c.receiver }, 6)] {
             if let Some(id) = root {
@@ -382,15 +412,37 @@ impl Source<'_> {
                             graph.nodes[target].fields.insert(name.clone(), id);
                             id
                         };
-                        if let Some(h) = &mut graph.hover {
+                        if let Some(h) = &mut graph.index {
                             h.parents.insert(id, (target, name.clone()));
                         }
-                        graph.nodes[scope].vars.insert(name, id);
+                        // File-level identifiers are visible throughout the package.
+                        // A quoted field supports selection but has no lexical binding.
+                        let package = graph.nodes[scope].parent == Some(target);
+                        let ident = matches!(f.label, Label::Ident(_));
+                        if (package || !ident) && self.at.is_some() && graph.index.is_none() {
+                            graph
+                                .labels
+                                .entry(scope)
+                                .or_default()
+                                .push((name.clone(), id));
+                        }
+                        if ident {
+                            let lexical = if package { target } else { scope };
+                            graph.nodes[lexical].vars.insert(name, id);
+                        }
                         id
                     } else {
                         graph.new_node(None)
                     };
+                    match f.label {
+                        Label::Ident(i) => graph.site(self.index, i.span, node, Role::Declaration),
+                        Label::String(e) if matches!(ast[e].kind, E::String) => {
+                            graph.site(self.index, ast[e].span, node, Role::Declaration);
+                        }
+                        _ => (),
+                    }
                     if let Some(alias) = f.alias.or(f.postfix_alias.map(|p| p.field)) {
+                        graph.site(self.index, alias.span, node, Role::Alias);
                         graph.nodes[scope]
                             .vars
                             .insert(ast.name(alias.name).to_owned(), node);
@@ -406,7 +458,7 @@ impl Source<'_> {
                             && (self.end(f.value).is_some_and(|end| at <= end as usize)
                                 || ast[f.attrs].iter().any(|t| self.contains(t.span)))
                     });
-                    if let Some(h) = &mut graph.hover {
+                    if let Some(h) = &mut graph.index {
                         h.declare(node, self.index, f.value, f.span.start);
                         if inside.is_some() {
                             h.field = matches!(f.label, Label::Ident(_) | Label::String(_))
@@ -463,8 +515,30 @@ impl Source<'_> {
                     if let Label::Dynamic(e) | Label::Pattern(e) | Label::String(e) = f.label
                         && !matches!(ast[e].kind, E::String)
                     {
-                        self.expr(graph, scope, e, None);
+                        let expr = if let E::Alias { expr, .. } = ast[e].kind {
+                            expr
+                        } else {
+                            e
+                        };
+                        self.expr(graph, scope, expr, None);
                     }
+                    let key_alias = if let Label::Pattern(e) = f.label
+                        && let E::Alias { ident, .. } = ast[e].kind
+                    {
+                        Some(ident)
+                    } else {
+                        f.postfix_alias.and_then(|a| a.label)
+                    };
+                    let scope = if let Some(k) = key_alias
+                        && ast.name(k.name) != "_"
+                    {
+                        let local = graph.new_node(Some(scope));
+                        let key = graph.bind(local, ast.name(k.name));
+                        graph.site(self.index, k.span, key, Role::Declaration);
+                        local
+                    } else {
+                        scope
+                    };
                     let e = Source {
                         at: inside,
                         ..*self
@@ -491,7 +565,8 @@ impl Source<'_> {
                 }
                 Decl::Let { ident, expr, .. } => {
                     let node = graph.bind(scope, ast.name(ident.name));
-                    if let Some(h) = &mut graph.hover {
+                    graph.site(self.index, ident.span, node, Role::Declaration);
+                    if let Some(h) = &mut graph.index {
                         h.declare(node, self.index, expr, ident.span.start);
                         if self.contains(ast[expr].span) {
                             h.field = None;
@@ -508,6 +583,34 @@ impl Source<'_> {
         }
     }
 
+    // A selector owns the gap after its separator through the next
+    // separator. Only the actual name is editable.
+    fn path_cursor(
+        &self,
+        graph: &mut Graph,
+        whole: Span,
+        (x, base): (ExprId, Id),
+        (token, member): (Span, Id),
+    ) {
+        let from = self.ast[x].span.end as usize;
+        if let Some(at) = self.at
+            && at > from
+            && at <= whole.end as usize
+            && let Some(h) = &mut graph.index
+            && h.navigating()
+        {
+            let Some(gap) = self.src.get(from..token.start as usize) else {
+                return;
+            };
+            let separator = cuecue_syntax::lexer::Scanner::new(gap, FileId(0)).scan();
+            h.reference = Some(if at <= from + separator.span.start as usize {
+                base
+            } else {
+                member
+            });
+        }
+    }
+
     fn expr(&self, graph: &mut Graph, scope: Id, x: ExprId, field: Option<Id>) -> Id {
         stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
             self.visit(graph, scope, x, field)
@@ -519,7 +622,7 @@ impl Source<'_> {
         let node = graph.new_node(None);
         let expr = ast[x];
         let pos = self.at.filter(|_| self.contains(expr.span));
-        if let Some(h) = &mut graph.hover {
+        if let Some(h) = &mut graph.index {
             h.expression(self.index, x, node, pos);
         }
         if let Some(at) = self.at
@@ -562,6 +665,7 @@ impl Source<'_> {
             }
             E::Selector { x, sel, quoted } => {
                 let base = self.expr(graph, scope, x, None);
+                self.path_cursor(graph, expr.span, (x, base), (sel.span, node));
                 let name = ast.name(sel.name);
                 graph.nodes[node].edge = Some(Edge::Member(
                     base,
@@ -586,6 +690,7 @@ impl Source<'_> {
                 let base = self.expr(graph, scope, x, None);
                 let key = ast[index].span.text(self.src);
                 if matches!(ast[index].kind, E::String | E::Int) {
+                    self.path_cursor(graph, expr.span, (x, base), (ast[index].span, node));
                     graph.nodes[node].edge = Some(Edge::Member(
                         base,
                         scope::go_unquote(key).unwrap_or_else(|| format!("__{key}")),
@@ -604,11 +709,21 @@ impl Source<'_> {
             E::List { elems, .. } => {
                 for (i, &e) in ast[elems].iter().enumerate() {
                     let slot = graph.new_node(None);
-                    if let Some(h) = &mut graph.hover
+                    let name = format!("__{i}");
+                    if let Some(h) = &mut graph.index
                         && !matches!(ast[e].kind, E::Ellipsis(_))
                     {
                         h.parents
-                            .insert(slot, (field.unwrap_or(node), format!("__{i}")));
+                            .insert(slot, (field.unwrap_or(node), name.clone()));
+                        // Go represents a list slot with the synthetic identifier __N.
+                        let start = ast[e].span.start;
+                        let len = u32::try_from(name.len()).unwrap_or_default();
+                        h.site(
+                            self.index,
+                            Span::new(start, start.saturating_add(len)),
+                            slot,
+                            Role::Element,
+                        );
                         h.declare(slot, self.index, e, ast[e].span.start);
                         if self.contains(ast[e].span) {
                             h.field = Some(slot);
@@ -616,7 +731,7 @@ impl Source<'_> {
                     }
                     let child = self.expr(graph, scope, e, Some(slot));
                     graph.nodes[slot].links.push(child);
-                    graph.nodes[node].fields.insert(format!("__{i}"), slot);
+                    graph.nodes[node].fields.insert(name, slot);
                 }
             }
             E::Unary {
@@ -626,9 +741,16 @@ impl Source<'_> {
             | E::Paren(e)
             | E::Optional(e)
             | E::Open(e)
-            | E::Alias { expr: e, .. }
             | E::Ellipsis(Some(e)) => {
                 let child = self.expr(graph, scope, e, field);
+                graph.nodes[node].links.push(child);
+            }
+            E::Alias { ident, expr } => {
+                let local = graph.new_node(Some(scope));
+                let alias = graph.bind(local, ast.name(ident.name));
+                graph.site(self.index, ident.span, alias, Role::Declaration);
+                graph.nodes[alias].links.push(field.unwrap_or(node));
+                let child = self.expr(graph, local, expr, field);
                 graph.nodes[node].links.push(child);
             }
             E::Unary { x, .. } => {
@@ -654,18 +776,22 @@ impl Source<'_> {
                 }
                 for arg in &ast[args] {
                     if let Some(label) = arg.label
-                        && self.contains(label.span)
+                        && (self.contains(label.span)
+                            || (graph.navigating() && !ast.is_unclosed(x)))
                     {
                         let params = graph.new_node(None);
                         graph.nodes[params].edge =
                             Some(Edge::Member(callee, "__params".to_owned()));
-                        if let Some(h) = &mut graph.hover {
+                        if let Some(h) = &mut graph.index {
                             let key = graph.nodes.len();
                             graph.nodes.push(Node {
                                 edge: Some(Edge::Member(params, ast.name(label.name).to_owned())),
                                 ..Node::default()
                             });
-                            h.reference = Some(key);
+                            h.site(self.index, label.span, key, Role::Reference);
+                            if self.contains(label.span) {
+                                h.reference = Some(key);
+                            }
                         }
                         graph.cursor = Cursor {
                             receiver: Some(params),
@@ -709,7 +835,7 @@ impl Source<'_> {
                         Clause::If { condition, .. } => (None, None, condition),
                         _ => continue,
                     };
-                    if let Some(h) = &mut graph.hover
+                    if let Some(h) = &mut graph.index
                         && self.contains(ast[source].span)
                     {
                         h.field = None;
@@ -717,10 +843,12 @@ impl Source<'_> {
                     let source = self.expr(graph, local, source, None);
                     local = graph.new_node(Some(local));
                     if let Some(k) = key {
-                        graph.bind(local, ast.name(k.name));
+                        let target = graph.bind(local, ast.name(k.name));
+                        graph.site(self.index, k.span, target, Role::Declaration);
                     }
                     if let Some(i) = value {
                         let target = graph.bind(local, ast.name(i.name));
+                        graph.site(self.index, i.span, target, Role::Declaration);
                         if matches!(clause, Clause::Let { .. }) {
                             graph.nodes[target].links.push(source);
                         }
@@ -744,17 +872,21 @@ impl Source<'_> {
                 graph.nodes[node]
                     .fields
                     .insert("__params".to_owned(), local);
-                if let Some(h) = &mut graph.hover {
+                if let Some(h) = &mut graph.index {
                     h.parents
                         .insert(local, (field.unwrap_or(node), "__params".to_owned()));
                 }
                 for p in &ast[f.params] {
                     let value = self.expr(graph, local, p.value, None);
-                    if let Some(h) = &mut graph.hover
+                    if let Some(h) = &mut graph.index
                         && let Some(label) = p.label
                     {
                         h.parents
                             .insert(value, (local, ast.name(label.name).to_owned()));
+                        h.site(self.index, label.span, value, Role::Declaration);
+                        if let Some(alias) = p.alias {
+                            h.site(self.index, alias.field.span, value, Role::Alias);
+                        }
                         h.declare(value, self.index, p.value, label.span.start);
                         if self.contains(label.span) {
                             h.field = Some(value);
@@ -801,16 +933,38 @@ impl Source<'_> {
 }
 
 impl Session {
-    pub(super) fn source_query(&self, uri: &str, src: &str, at: usize, hover: bool) -> Value {
+    pub(super) fn source_query(
+        &self,
+        uri: &str,
+        src: &str,
+        at: usize,
+        method: &str,
+        params: &Value,
+    ) -> Value {
+        let completion = method == "textDocument/completion";
+        let navigation = !completion && method != "textDocument/hover";
         let mut graph = Graph {
             encoding: FileKind::of_path(uri),
-            hover: hover.then(hover::Index::default),
+            index: (!completion).then(|| index::Index::new(navigation)),
             ..Graph::default()
         };
-        if !hover && graph.encoding == Some(FileKind::Yaml) {
+        if completion && graph.encoding == Some(FileKind::Yaml) {
             return graph.items(src, at);
         }
         let package = self.source_package(uri, src).ok();
+        // Prefer the complete workspace package over a narrower imported
+        // instance. The latter can omit test and tool files.
+        let workspace = if matches!(method, "textDocument/references" | "textDocument/rename")
+            && let Some(pkg) = &package
+        {
+            let Ok(instances) = pkg.workspace(self) else {
+                return Value::Null;
+            };
+            instances
+        } else {
+            Vec::new()
+        };
+        graph.workspace = workspace.iter().map(|pkg| (pkg.key(), pkg)).collect();
         if let Some(pkg) = &package
             && let Some(instance) = &pkg.instance
         {
@@ -820,10 +974,18 @@ impl Session {
             let root = graph.new_node(None);
             graph.file(root, None, &Arc::new(parsed), src, Some(at), uri);
         }
-        if graph.invalid_import {
+        for pkg in &workspace {
+            graph.package(pkg, "", 0);
+        }
+        if graph.invalid_import && !navigation {
             return Value::Null;
         }
-        if let Some(h) = &graph.hover {
+        if let Some(h) = &graph.index {
+            if navigation {
+                return h
+                    .navigate(&graph, self, package.as_ref(), method, params)
+                    .unwrap_or(Value::Null);
+            }
             return h.result(&graph, self, package.as_ref());
         }
         graph.items(src, at)
@@ -860,7 +1022,14 @@ mod tests {
         let complete = |marked: &str| {
             let at = marked.find('‸').expect("cursor");
             let src = marked.replace('‸', "");
-            session.source_query("untitled:test", &src, at, false)["items"].clone()
+            session.source_query(
+                "untitled:test",
+                &src,
+                at,
+                "textDocument/completion",
+                &serde_json::Value::Null,
+            )["items"]
+                .clone()
         };
         let prefix = "@experiment(functions)\nf: func(x: int, by: int = 2) -> int: x * by\ng: f\n";
         let args = complete(&format!("{prefix}r: g(b‸y: 2, x: 4)"));
@@ -912,7 +1081,13 @@ mod tests {
             ("close: func(x: _): 1\nf: close", false),
         ] {
             let text = format!("@experiment(functions)\n{binding}\nx: f({{a:1}}).");
-            let result = session.source_query("untitled:test", &text, text.len(), false);
+            let result = session.source_query(
+                "untitled:test",
+                &text,
+                text.len(),
+                "textDocument/completion",
+                &serde_json::Value::Null,
+            );
             assert_eq!(result["items"][0]["label"] == "a", expected, "{binding}");
         }
     }

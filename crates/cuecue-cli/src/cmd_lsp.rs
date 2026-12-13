@@ -3,7 +3,6 @@ mod actions;
 mod braces;
 mod connection;
 mod hover_format;
-mod navigation;
 mod organize;
 mod package;
 mod profile;

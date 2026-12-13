@@ -545,12 +545,281 @@ fn empty_list_comprehension_references() {
         ],
     );
     std::fs::remove_dir(dir).unwrap();
-    let result = |id: &str| &replies.iter().find(|r| r["id"] == id).unwrap()["result"];
+    let result = |id: &str| response(&replies, id);
     for (id, line) in [("source", 1), ("guard", 2)] {
         assert_eq!(
             result(id)[0]["range"]["start"],
             json!({"line":line,"character":0})
         );
+    }
+}
+
+fn response<'a>(replies: &'a [Value], id: &str) -> &'a Value {
+    replies
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap()
+        .get("result")
+        .unwrap()
+}
+
+fn location(uri: &str, line: u32, start: u32, end: u32) -> Value {
+    json!({"uri":uri,"range":{"start":{"line":line,"character":start},"end":{"line":line,"character":end}}})
+}
+
+const NAVIGATION_METHODS: [&str; 4] = ["definition", "references", "prepareRename", "rename"];
+
+fn navigation_requests(
+    dir: &std::path::Path,
+    client: &str,
+    text: &str,
+    sites: &[(&str, u32, u32)],
+) -> Vec<Value> {
+    let mut messages = vec![open(client, text, 7)];
+    for &(name, line, col) in sites {
+        for method in NAVIGATION_METHODS {
+            messages.push(request(
+                &format!("{name}-{method}"),
+                method,
+                client,
+                line,
+                col,
+            ));
+        }
+    }
+    let (_, line, col) = sites[0];
+    let mut uses = request("uses", "references", client, line, col);
+    uses["params"]["context"]["includeDeclaration"] = json!(false);
+    messages.push(uses);
+    exchange(
+        dir,
+        &messages,
+        &json!({
+            "capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}},
+            "textDocument":{"rename":{"prepareSupport":true}}},
+            "initializationOptions":{"diagnosticsDelay":"1m"}
+        }),
+    )
+}
+
+#[test]
+fn navigation_at_selector_boundaries_and_aliases() {
+    let quote = "\"key\": 1\nb: key\nx: {\"a-b\": 2}\ny: x[\"a-b\"]\nz: x.\"a-b\"\n";
+    let function = "@experiment(functions)\nf: func(x: int, by: int = 2) -> int: x * by\nr: f(x: ";
+    let spaced = "a: b: c: 1\nx: a . b . c\n";
+    let index = "arr: [7, {a:1}]\ny: arr[1].a\nz: arr[0]\n";
+    let pattern = "x: {[K=string]: {name: K}}\n";
+    let list = "arr: [A=1, A]\ny: arr[0]\n";
+    let param = [(1, 8, 9), (1, 37, 38)];
+    let alias = [(0, 5, 6), (0, 23, 24)];
+    let key = [(0, 0, 5)];
+    // Each list of spans starts with the declaration, followed by its uses.
+    let cases = [
+        (spaced, 1, 5, &[(0, 0, 1), (1, 3, 4)][..], None),
+        (spaced, 1, 6, &[(0, 3, 4), (1, 7, 8)], None),
+        (index, 1, 7, &[(0, 9, 12), (1, 7, 8)], Some("")),
+        (index, 1, 9, &[(0, 9, 12), (1, 7, 8)], None),
+        (index, 2, 7, &[(0, 6, 9), (2, 7, 8)], Some("")),
+        (quote, 0, 0, &key, Some("key")),
+        (quote, 0, 3, &key, Some("key")),
+        (quote, 0, 5, &key, Some("key")),
+        (quote, 1, 3, &[], None),
+        (pattern, 0, 5, &alias, Some("K")),
+        (pattern, 0, 23, &alias, Some("K")),
+        (list, 0, 6, &[(0, 6, 7)], Some("A")),
+        (function, 1, 8, &param, Some("x")),
+        (function, 1, 37, &param, Some("x")),
+        (function, 2, 3, &[], None),
+        (function, 2, 5, &[], None),
+    ];
+    for (text, line, col, spans, name) in cases {
+        let version = if text == pattern || text == list {
+            "v0.17.0"
+        } else {
+            "v0.18.0"
+        };
+        let dir = editor_workspace("boundaries", version);
+        let uri = format!("file://{}/a.cue", dir.display()).replace(' ', "%20");
+        let replies = navigation_requests(&dir, &uri, text, &[("site", line, col)]);
+        std::fs::remove_dir_all(dir).unwrap();
+        let check = |id: &str, want: Value| {
+            let reply = replies.iter().find(|r| r["id"] == id).unwrap();
+            assert_eq!(reply.get("result"), Some(&want), "{id} {line}:{col} {text}");
+        };
+        let replacement = if text == quote {
+            "\"socket\""
+        } else {
+            "socket"
+        };
+        let edits: Vec<_> = spans
+            .iter()
+            .map(|&(row, start, end)| edit(row, start, end, replacement))
+            .collect();
+        let refs: Vec<_> = edits
+            .iter()
+            .map(|e| json!({"uri":uri,"range":e["range"]}))
+            .collect();
+        check("site-definition", json!(refs.first().map(|r| [r])));
+        check(
+            "site-references",
+            json!((!refs.is_empty()).then_some(&refs)),
+        );
+        check("uses", json!((refs.len() > 1).then(|| &refs[1..])));
+        check(
+            "site-prepareRename",
+            name.map_or(Value::Null, |n| {
+                let pos = spans
+                    .iter()
+                    .position(|&(l, s, e)| l == line && (s..=e).contains(&col))
+                    .unwrap();
+                json!({"range":edits[pos]["range"],"placeholder":n})
+            }),
+        );
+        check(
+            "site-rename",
+            if name.is_some_and(|n| !n.is_empty()) {
+                json!({"documentChanges":[{"textDocument":{"uri":uri,"version":7},"edits":edits}]})
+            } else {
+                Value::Null
+            },
+        );
+    }
+}
+
+#[test]
+fn builtin_definitions_are_empty_arrays() {
+    let dir = editor_workspace("builtin", "v0.18.0");
+    let uri = format!("file://{}/a.cue", dir.display()).replace(' ', "%20");
+    for (text, points) in [
+        (
+            "import \"strings\"\ny: strings.ToUpper(\"x\")\nz: strings.ToUpper(\"z\")\n",
+            &[(0, 7), (0, 11), (1, 11), (2, 11)][..],
+        ),
+        (
+            "import s \"strings\"\ny: s.ToUpper(\"x\")\n",
+            &[(0, 7), (1, 5)],
+        ),
+    ] {
+        let mut messages = vec![open(&uri, text, 7)];
+        for &(line, col) in points {
+            messages.push(request(
+                &format!("{line}-{col}"),
+                "definition",
+                &uri,
+                line,
+                col,
+            ));
+        }
+        let replies = module_session(&dir, &messages);
+        for &(line, col) in points {
+            let id = format!("{line}-{col}");
+            let reply = replies.iter().find(|r| r["id"] == id).unwrap();
+            assert_eq!(reply.get("result"), Some(&json!([])), "{id} {text}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn navigation_in_unfinished_files() {
+    use std::fs;
+    let dir = editor_workspace("navigation", "v0.18.0");
+    fs::create_dir(dir.join("lib")).unwrap();
+    // Both closed files have usable declarations before their missing values.
+    fs::write(
+        dir.join("b.cue"),
+        "package p\nbase: 10\nuse: local\nmissing: ",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib/service.cue"),
+        "package lib\nservice: port: 42\nunfinished: ",
+    )
+    .unwrap();
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let client = format!("{root}/a.cue");
+    let sibling = format!("{root}/b.cue");
+    let library = format!("{root}/lib/service.cue");
+    let text = "package p\nimport \"example.org/test/lib\"\nlocal: 7\nfirst: local\nsecond: base\nthird: lib.service.port\npending: lib.service.";
+    let replies = navigation_requests(
+        &dir,
+        &client,
+        text,
+        &[
+            ("local", 3, 9),
+            ("base", 4, 9),
+            ("port", 5, 20),
+            ("service", 6, 16),
+            ("empty", 6, 21),
+        ],
+    );
+    fs::remove_dir_all(dir).unwrap();
+    let result = |id: &str| response(&replies, id);
+    for method in NAVIGATION_METHODS {
+        assert_eq!(result(&format!("empty-{method}")), &Value::Null);
+    }
+
+    let local = location(&client, 3, 7, 12);
+    let remote = location(&sibling, 2, 5, 10);
+    assert_eq!(result("uses"), &json!([local, remote]));
+    // References are sorted with the current document first. Rename edits
+    // are unordered, but must cover exactly those ranges and file versions.
+    let cases = [
+        (
+            "local",
+            0usize,
+            1usize,
+            vec![location(&client, 2, 0, 5), local, remote],
+        ),
+        (
+            "base",
+            1,
+            0,
+            vec![location(&client, 4, 8, 12), location(&sibling, 1, 0, 4)],
+        ),
+        (
+            "port",
+            1,
+            0,
+            vec![location(&client, 5, 19, 23), location(&library, 1, 9, 13)],
+        ),
+        (
+            "service",
+            2,
+            1,
+            vec![
+                location(&client, 5, 11, 18),
+                location(&client, 6, 13, 20),
+                location(&library, 1, 0, 7),
+            ],
+        ),
+    ];
+    for (name, decl, usage, locations) in cases {
+        assert_eq!(
+            result(&format!("{name}-definition")),
+            &json!([locations[decl]])
+        );
+        assert_eq!(result(&format!("{name}-references")), &json!(locations));
+        assert_eq!(
+            result(&format!("{name}-prepareRename")),
+            &json!({"placeholder":name,"range":locations[usage]["range"]})
+        );
+        let changes = result(&format!("{name}-rename"))["documentChanges"]
+            .as_array()
+            .unwrap();
+        assert_eq!(changes.len(), 2, "{name}");
+        let mut remaining = locations;
+        for change in changes {
+            let doc = &change["textDocument"];
+            assert_eq!(doc["version"], if doc["uri"] == client { 7 } else { 0 });
+            for edit in change["edits"].as_array().unwrap() {
+                assert_eq!(edit["newText"], "socket");
+                let target = json!({"uri":doc["uri"],"range":edit["range"]});
+                let index = remaining.iter().position(|v| v == &target).unwrap();
+                remaining.swap_remove(index);
+            }
+        }
+        assert!(remaining.is_empty(), "{name}: {remaining:?}");
     }
 }
 
@@ -604,7 +873,7 @@ fn imported_field_navigation_and_overlays() {
         ],
     );
     fs::remove_dir_all(dir).unwrap();
-    let result = |id: &str| &replies.iter().find(|r| r["id"] == id).unwrap()["result"];
+    let result = |id: &str| response(&replies, id);
     let decl = json!({"start":{"line":1,"character":8},"end":{"line":1,"character":12}});
     let usage = json!({"start":{"line":2,"character":18},"end":{"line":2,"character":22}});
     assert_eq!(

@@ -1,134 +1,26 @@
 //! Source declarations and references for hover. A field's value comes from
 //! its declarations across the expansion of its parent. Expanding the field
 //! itself would turn alternatives into conjuncts.
-use super::super::{hover_format, package::Package};
-use super::{Edge, Graph, Id, Session, range};
+use super::super::super::{hover_format, package::Package};
+use super::super::{Session, range};
+use super::{File, Graph, Id, Index};
 use cuecue_syntax::{
-    ParseResult,
-    ast::{BinaryOp, Decl, ExprId, ExprKind as E},
+    ast::{BinaryOp, ExprId, ExprKind as E},
     scope::{AstNode, AstScope, ScopeTree},
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     path::Path,
-    sync::Arc,
 };
 
-struct File<'a> {
-    path: String,
-    src: &'a str,
-    parsed: Arc<ParseResult>,
-    nodes: Vec<Option<Id>>,
-    chain_heads: HashMap<usize, usize>,
-    at: Option<usize>,
-}
-
-#[derive(Clone, Copy)]
-struct Declaration {
-    file: usize,
-    value: ExprId,
-    start: u32,
-}
-
-#[derive(Default)]
-pub(super) struct Index<'a> {
-    files: Vec<File<'a>>,
-    decls: HashMap<Id, Vec<Declaration>>,
-    packages: HashMap<Id, Vec<usize>>,
-    pub(super) parents: HashMap<Id, (Id, String)>,
-    pub(super) field: Option<Id>,
-    pub(super) reference: Option<Id>,
-    pub(super) definition: Option<Id>,
-}
-
-impl<'a> Index<'a> {
-    pub(super) fn file(
-        &mut self,
-        path: &str,
-        src: &'a str,
-        parsed: &Arc<ParseResult>,
-        at: Option<usize>,
-        root: Id,
-    ) -> usize {
-        let file = self.files.len();
-        self.packages.entry(root).or_default().push(file);
-        self.files.push(File {
-            path: path.to_owned(),
-            src,
-            parsed: Arc::clone(parsed),
-            nodes: vec![None; parsed.ast.expr_count()],
-            chain_heads: HashMap::new(),
-            at,
-        });
-        file
-    }
-    pub(super) fn declare(&mut self, node: Id, file: usize, value: ExprId, start: u32) {
-        self.decls
-            .entry(node)
-            .or_default()
-            .push(Declaration { file, value, start });
-        let f = &mut self.files[file];
-        let ast = &f.parsed.ast;
-        if f.chain(value)
-            && let E::Struct { decls, .. } = ast[value].kind
-            && let Some(Decl::Field(child)) = ast[decls].first()
-        {
-            let start = start as usize;
-            let head = f.chain_heads.get(&start).copied().unwrap_or(start);
-            f.chain_heads.insert(child.span.start as usize, head);
-        }
-    }
-
-    pub(super) fn expression(&mut self, file: usize, x: ExprId, node: Id, pos: Option<usize>) {
-        let f = &mut self.files[file];
-        f.nodes[x.0 as usize] = Some(node);
-        let ast = &f.parsed.ast;
-        let Some(at) = pos else { return };
-        match ast[x].kind {
-            E::Ident(_) | E::Selector { .. } | E::Index { .. } => self.reference = Some(node),
-            E::Call { func, .. } if at > ast[func].span.end as usize => self.field = None,
-            E::Interpolation { exprs, .. }
-                if ast[exprs].iter().any(|e| {
-                    let s = ast[*e].span;
-                    (s.start as usize..=s.end as usize).contains(&at)
-                }) =>
-            {
-                self.field = None;
-            }
-            E::Func(_) => self.field = None,
-            _ => (),
-        }
-    }
-
-    fn unified(&self, g: &Graph, id: Id) -> Vec<Id> {
-        let mut path = Vec::new();
-        let mut root = id;
-        while let Some((parent, name)) = self.parents.get(&root) {
-            path.push(name);
-            root = *parent;
-        }
-        let mut nodes = vec![root];
-        for name in path.into_iter().rev() {
-            nodes = g.select(&nodes, name);
-        }
-        if !nodes.contains(&id) {
-            nodes.push(id);
-        }
-        nodes
-    }
-
-    fn resolve(&self, g: &Graph, node: Id) -> Vec<Id> {
-        match &g.nodes[node].edge {
-            Some(Edge::Name(scope, name)) => g
-                .lookup(*scope, name)
-                .map_or_else(Vec::new, |v| self.unified(g, v)),
-            Some(Edge::Member(base, name)) => g.select(&[*base], name),
-            _ => Vec::new(),
-        }
-    }
-
-    pub(super) fn result(&self, g: &Graph, session: &Session, package: Option<&Package>) -> Value {
+impl Index<'_> {
+    pub(in super::super) fn result(
+        &self,
+        g: &Graph,
+        session: &Session,
+        package: Option<&Package>,
+    ) -> Value {
         let refs = self.reference.map_or_else(Vec::new, |v| self.resolve(g, v));
         let definitions = self
             .definition
@@ -186,25 +78,8 @@ impl<'a> Index<'a> {
         }
     }
 }
-
-impl Graph<'_> {
-    fn select(&self, roots: &[Id], name: &str) -> Vec<Id> {
-        let mut found = Vec::new();
-        for &root in roots {
-            for parent in self.expand(root) {
-                if let Some(&id) = self.nodes[parent].fields.get(name)
-                    && !found.contains(&id)
-                {
-                    found.push(id);
-                }
-            }
-        }
-        found
-    }
-}
-
 impl File<'_> {
-    fn chain(&self, x: ExprId) -> bool {
+    pub(super) fn chain(&self, x: ExprId) -> bool {
         let e = self.parsed.ast[x];
         matches!(e.kind, E::Struct { .. })
             && !e.span.text(self.src).starts_with('{')
@@ -249,7 +124,7 @@ impl File<'_> {
         }
         let line = 1 + self.src[..start].matches('\n').count();
         let path = &self.path;
-        let uri = if path.starts_with("cue-stdlib/") {
+        let uri = if self.builtin {
             let Ok(cwd) = std::env::current_dir() else {
                 return;
             };
