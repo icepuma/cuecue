@@ -10,7 +10,8 @@
 #   - `cuecue export` on the same corpus: stdout/exit, error messages, --out yaml
 #     (crates/cuecue-cli/tests/export_corpus.rs),
 #   - the ported `cue` CLI scripts (crates/cuecue-cli/tests/script.rs),
-#   - the schema ratchets (crates/cuecue-schema/tests).
+#   - the schema ratchets (crates/cuecue-schema/tests),
+#   - CUE evaluator counters against cue v0.18.0 on PATH.
 # The harnesses dump their failures (CUECUE_FAILURES, CUECUE_EXPORT_FAILURES,
 # CUECUE_SCRIPT_FAILURES, CUECUE_SCHEMA_FAILURES); scripts/parity_report.py groups them.
 # Ratchet tests may fail (that is what the report is about): their status is ignored.
@@ -47,5 +48,8 @@ run scripts env CUECUE_SCRIPT_FAILURES="$raw/scripts.failures" \
 run schema env CUECUE_SCHEMA_FAILURES=1 \
 	cargo test --release -p cuecue-schema --tests -- --nocapture --test-threads=1
 
-python3 -I "$root/scripts/parity_report.py" "$raw" "${PARITY_REV:-$(git -C "$root" rev-parse --short HEAD)}" >"$out"
+target="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')" || exit 1
+python3 -I "$root/scripts/parity_report.py" "$raw" "${PARITY_REV:-$(git -C "$root" rev-parse --short HEAD)}" \
+    "$target/release/cuecue" >"$raw/report.md" || exit 1
+cp "$raw/report.md" "$out" || exit 1
 echo "parity: wrote $out" >&2

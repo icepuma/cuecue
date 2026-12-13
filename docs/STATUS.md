@@ -1,6 +1,6 @@
 # cuecue status and handoff
 
-Snapshot: 2026-12-12. Branch `claude/repo-cleanup-2ecc97`, PR
+Snapshot: 2026-12-13. Branch `claude/repo-cleanup-2ecc97`, PR
 [icepuma/cuecue#1](https://github.com/icepuma/cuecue/pull/1) into an empty `main`.
 Tick items off here as they land; keep this file current when you hand over.
 
@@ -36,7 +36,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Upstream command cases | 328 / 328 | All 140 command error messages match. |
 | cuenv cases | 115 / 115 | |
 | Standard-library cases | 60 / 60 | |
-| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. Exact error messages match in 532 of 533 cases. The API and CLI agree on all 533 messages. |
+| Export corpus (CLI bytes) | output or failure 1,041/1,041, `--out yaml` 430/430 | Includes cuenv. The API and CLI match all 533 Go error messages. |
 | CLI test scripts (upstream `testdata/script`) | 521 pass, 0 fail | All 521 scripts run. |
 | JSON Schema / OpenAPI / CRDs, both directions | All recorded schema checks pass | JSON Schema generation passes 37/37. OpenAPI generation passes 34/34 v3 inputs. |
 | Registry and every `cue mod` command | complete | module zips byte-identical |
@@ -188,9 +188,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Match `cue/cycle/structural`. Report a cycle on the reference that
       points back to the active value. Keep the source of the enclosing
       builtin when it evaluates a recursive expression.
-- [ ] Match the remaining `cue/cycle/inline` diagnostics in `docs/PARITY.md`.
-      Also check `X: {a: b.a, b: X & {}}`. Go reports a structural cycle at
-      `X.b.b` and an undefined field at `X.b.a`. Rust omits the second error.
+- [x] Match `cue/cycle/inline`. Carry the reference chain into nested
+      expressions. Let selectors read fields before the final cycle check.
+      For `X: {a: b.a, b: X & {}}`, report both the structural cycle at
+      `X.b.b` and the undefined field at `X.b.a`.
 
 ### CLI
 
